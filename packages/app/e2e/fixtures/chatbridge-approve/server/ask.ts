@@ -1,0 +1,130 @@
+// From what an agent asks for to the record of a new send.
+import { waitsForJob, type Change, type JobTerms, type Refusal } from "../shared/approval";
+import { blanksOf } from "../shared/blanks";
+import { isEmpty, isUnclearMessage, isUnsentMessage, partCount } from "./content";
+import type { Attachment, SendRecord } from "./store";
+
+export interface MessageRequest {
+  text: string;
+  images: string[];
+  files: string[];
+  /** Names of the files that come with the job. */
+  later: string[];
+}
+
+export interface SendRequest {
+  platform: string;
+  ref: string;
+  chatId: string;
+  chatName: string | null;
+  profile: string;
+  agentId: string | null;
+  /** The time the agent proposes. */
+  at: number | null;
+  /** Set for a send that goes out when the agent's job is done. */
+  job: { sentence: string | null; waitMs: number | null } | null;
+  messages: MessageRequest[];
+}
+
+export type Stage = (message: number, index: number, kind: Attachment["kind"], from: string) => Attachment;
+
+export function checkJob(req: SendRequest): void {
+  const later = req.messages.flatMap((m) => m.later);
+  if (!req.job) {
+    if (later.length > 0) throw new Error("a file that comes later needs --when-done");
+    return;
+  }
+  if (req.at !== null) throw new Error("--when-done and --at do not go together");
+  if (new Set(later).size < later.length) throw new Error("two files that come later have the same name");
+  const { sentence } = req.job;
+  if (sentence !== null && !blanksOf(req.messages.map((m) => m.text)).includes(sentence)) {
+    throw new Error(`the text has no blank {${sentence}}`);
+  }
+}
+
+const comesLater = (name: string): Attachment => ({
+  kind: "file",
+  name,
+  from: "",
+  fromMark: null,
+  path: null,
+  size: null,
+  sha256: null,
+  later: true,
+  off: false,
+});
+
+export function newRecord(id: string, req: SendRequest, stage: Stage, terms: JobTerms, now: number): SendRecord {
+  const { job, messages, ...asked } = req;
+  return {
+    ...asked,
+    v: 3,
+    id,
+    messages: messages.map(({ text, images, files, later }, message) => {
+      const attachments = [
+        ...images.map((path, index) => stage(message, index, "image", path)),
+        ...files.map((path, index) => stage(message, images.length + index, "file", path)),
+        ...later.map(comesLater),
+      ];
+      return {
+        text,
+        attachments,
+        originalText: null,
+        filled: null,
+        state: "waiting",
+        attempt: null,
+        maybeOut: false,
+        error: null,
+        msgIds: [],
+        parts: partCount(req.platform, { text, attachments }),
+      };
+    }),
+    job: job && {
+      ...terms,
+      waitMs: job.waitMs ?? terms.waitMs,
+      suggestedWait: job.waitMs !== null && job.waitMs !== terms.waitMs,
+      blanks: blanksOf(messages.map((m) => m.text)),
+      sentence: job.sentence,
+      done: false,
+      validUntil: null,
+    },
+    askedAt: now,
+    due: null,
+    editingSince: null,
+    state: "waiting",
+    stateAt: now,
+    attempts: 0,
+    error: null,
+    closed: false,
+    byItself: false,
+    notices: [],
+  };
+}
+
+/** Puts his edits into the record. A refusal leaves it half changed: the caller puts it back. */
+export function applyChanges(record: SendRecord, changes: readonly Change[]): Refusal | null {
+  for (const { index, text, without = [] } of changes) {
+    const message = record.messages[index];
+    if (!message || !isUnsentMessage(message)) return "changed";
+    if (text === null) {
+      message.state = "removed";
+      continue;
+    }
+    for (const at of without) {
+      const file = message.attachments[at];
+      if (!file) return "changed";
+      file.off = true;
+    }
+    if (text !== message.text) {
+      if (waitsForJob(record) && blanksOf([text]).some((name) => !record.job?.blanks.includes(name))) return "blanks";
+      message.originalText ??= message.text;
+      message.text = text;
+      message.filled = null;
+      if (message.originalText === text) message.originalText = null;
+    }
+    message.parts = partCount(record.platform, message);
+  }
+  const kept = record.messages.filter(isUnsentMessage);
+  if (kept.some(isEmpty)) return "empty";
+  return kept.length === 0 && !record.messages.some(isUnclearMessage) ? "empty" : null;
+}

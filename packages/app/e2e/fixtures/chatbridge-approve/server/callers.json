@@ -1,0 +1,243 @@
+{
+  "beforeVia": {
+    "the app on this machine": {
+      "account": {
+        "id": "owner",
+        "service": false,
+        "label": "Owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "local_ipc"
+      }
+    },
+    "the app straight to this machine": {
+      "account": {
+        "id": "owner",
+        "service": false,
+        "label": "Owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct"
+      }
+    },
+    "the app over the relay": {
+      "account": {
+        "id": "owner",
+        "service": false,
+        "label": "Owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "relay"
+      }
+    },
+    "the Mac app through the Mac's Paseo": {
+      "account": {
+        "id": "owner",
+        "service": true,
+        "label": "owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct"
+      }
+    },
+    "the same with a relay between the machines": {
+      "account": {
+        "id": "owner",
+        "service": true,
+        "label": "owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct"
+      }
+    },
+    "a link that does not say who opened it": {
+      "account": {
+        "id": "owner",
+        "service": true,
+        "label": "owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct"
+      }
+    },
+    "a plugin on the Mac": {
+      "account": {
+        "id": "owner",
+        "service": true,
+        "label": "owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct"
+      }
+    },
+    "an agent's tools on the Mac": {
+      "account": {
+        "id": "owner",
+        "service": true,
+        "label": "owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct"
+      }
+    },
+    "another person on the Mac": {
+      "account": {
+        "id": "owner",
+        "service": true,
+        "label": "owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct"
+      }
+    }
+  },
+  "withVia": {
+    "the app on this machine": {
+      "account": {
+        "id": "owner",
+        "service": false,
+        "label": "Owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "local_ipc"
+      }
+    },
+    "the app straight to this machine": {
+      "account": {
+        "id": "owner",
+        "service": false,
+        "label": "Owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct"
+      }
+    },
+    "the app over the relay": {
+      "account": {
+        "id": "owner",
+        "service": false,
+        "label": "Owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "relay"
+      }
+    },
+    "the Mac app through the Mac's Paseo": {
+      "account": {
+        "id": "owner",
+        "service": false,
+        "label": "Owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct",
+        "via": {
+          "serverId": "srv_mac",
+          "openedBy": "owner"
+        }
+      }
+    },
+    "the same with a relay between the machines": {
+      "account": {
+        "id": "owner",
+        "service": false,
+        "label": "Owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "relay",
+        "via": {
+          "serverId": "srv_mac",
+          "openedBy": "owner"
+        }
+      }
+    },
+    "a link that does not say who opened it": {
+      "account": {
+        "id": "owner",
+        "service": false,
+        "label": "Owner",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct",
+        "via": {}
+      }
+    },
+    "a plugin on the Mac": {
+      "account": {
+        "id": "system",
+        "service": true,
+        "label": "System",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct",
+        "via": {
+          "serverId": "srv_mac",
+          "openedBy": "plugin:remote"
+        }
+      }
+    },
+    "an agent's tools on the Mac": {
+      "account": {
+        "id": "system",
+        "service": true,
+        "label": "System",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct",
+        "via": {
+          "serverId": "srv_mac",
+          "openedBy": "mcp"
+        }
+      }
+    },
+    "another person on the Mac": {
+      "account": {
+        "id": "system",
+        "service": true,
+        "label": "System",
+        "permissions": [],
+        "metadata": {}
+      },
+      "origin": {
+        "transport": "direct",
+        "via": {
+          "serverId": "srv_mac",
+          "openedBy": "acct_bob"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,88 @@
+// What the agent may hand in for a message he said yes to before the job was done.
+import { blanksOf, fillIn } from "../shared/blanks";
+import { keptOf } from "./content";
+import type { SendMessage, SendRecord } from "./store";
+
+/** What the agent hands in when its job is done. */
+export interface FillRequest {
+  id: string;
+  profile: string;
+  values: Record<string, string>;
+  files: string[];
+  /** The project's own check said no to the files, and why. */
+  refused: string | null;
+  /** The agent cannot fill all of it, and why. The owner gets the card with the gaps. */
+  giveUp: string | null;
+}
+
+/** What fits in a blank, in characters. */
+const FEW_WORDS = 40;
+const SENTENCE = 200;
+
+const nameOf = (path: string): string => path.split("/").pop() ?? path;
+
+/** Where one of its files goes. */
+export interface Slot {
+  message: SendMessage;
+  at: number;
+  from: string;
+}
+
+/**
+ * Checks the call before it changes anything. A mistake in it throws, and the agent can run it right. `slots` are
+ * the files to copy in.
+ */
+export function readFill(record: SendRecord, req: FillRequest): { values: Record<string, string>; slots: Slot[] } {
+  const { job } = record;
+  if (!job) throw new Error("this send was not asked for with --when-done");
+  if (record.state !== "armed" && record.state !== "waiting") throw new Error(`this send is over: ${record.state}`);
+  if (job.done) throw new Error("this send was filled already. If it is wrong, take it back and ask for a new one");
+  const strange = Object.keys(req.values).find((name) => !job.blanks.includes(name));
+  if (strange !== undefined) {
+    throw new Error(`no blank {${strange}}; this send has ${job.blanks.map((name) => `{${name}}`).join(", ") || "none"}`);
+  }
+  const promised = record.messages.flatMap((m) => m.attachments.flatMap((a) => (a.later ? [a.name] : [])));
+  const files = new Map(req.files.map((path) => [nameOf(path), path]));
+  const other = [...files.keys()].find((name) => !promised.includes(name));
+  if (other !== undefined) throw new Error(`the card says ${promised.join(", ") || "no file"}, not ${other}`);
+
+  const values = Object.fromEntries(
+    Object.entries(req.values).flatMap(([name, value]) => (value.trim() === "" ? [] : [[name, value.trim()]])),
+  );
+  const kept = keptOf(record);
+  const wanted = kept.flatMap((message) =>
+    message.attachments.flatMap((a, at) => (a.later && !a.off ? [{ message, at, name: a.name }] : [])),
+  );
+  const missing = [
+    ...blanksOf(kept.map((m) => m.text)).flatMap((name) => (job.blanks.includes(name) && !(name in values) ? [`{${name}}`] : [])),
+    ...wanted.flatMap(({ name }) => (files.has(name) ? [] : [name])),
+  ];
+  if (missing.length > 0 && req.giveUp === null) throw new Error(`still open: ${missing.join(", ")}`);
+  const slots = wanted.flatMap(({ message, at, name }) => {
+    const from = files.get(name);
+    return from === undefined ? [] : [{ message, at, from }];
+  });
+  return { values, slots };
+}
+
+/** Why the values are more than he said yes to. Empty when they fit their blanks. */
+export function tooMuch(values: Readonly<Record<string, string>>, sentence: string | null): string[] {
+  return Object.entries(values).flatMap(([name, value]) => {
+    // Invisible characters can turn a number around on the screen, and a line break makes room for a second message.
+    if (/[\p{C}\p{Zl}\p{Zp}]/u.test(value)) return [`{${name}} holds more than one line of plain text`];
+    const length = [...value].length;
+    const most = name === sentence ? SENTENCE : FEW_WORDS;
+    return length > most ? [`{${name}} is ${length} characters long, and the blank holds ${most}`] : [];
+  });
+}
+
+/** Puts the text of each message together from the fixed words and the values. */
+export function putIn(record: SendRecord, values: Readonly<Record<string, string>>): void {
+  for (const message of keptOf(record)) {
+    const here = blanksOf([message.text]).filter((name) => record.job?.blanks.includes(name));
+    if (here.length === 0) continue;
+    const own = Object.fromEntries(here.flatMap((name) => (name in values ? [[name, values[name] ?? ""]] : [])));
+    message.filled = { template: message.text, values: own };
+    message.text = fillIn(message.text, own);
+  }
+}

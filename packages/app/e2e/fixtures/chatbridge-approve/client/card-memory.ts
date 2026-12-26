@@ -1,0 +1,100 @@
+import { useCallback, useSyncExternalStore } from "react";
+
+/** One message he is typing in. */
+export interface Draft extends Edit {
+  index: number;
+}
+
+/** How he wants one message: his text, and the files he took off, by `index`. */
+export interface Edit {
+  text: string;
+  without: readonly number[];
+}
+
+/** What he changed but did not send yet, by message. Null for one he removed. */
+export type Changes = ReadonlyMap<number, Edit | null>;
+const NO_CHANGES: Changes = new Map();
+
+/** What the owner did to one card on this device. */
+interface CardMemory {
+  /** Unset until he folds it, or opens this one or another. */
+  folded?: boolean;
+  draft?: Draft;
+  changes?: Changes;
+  /** What a removed message was, for when he puts it back. */
+  removed?: ReadonlyMap<number, Edit>;
+}
+
+const memory = new Map<string, CardMemory>();
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+function change(id: string, next: CardMemory): void {
+  memory.set(id, { ...memory.get(id), ...next });
+  for (const listener of listeners) listener();
+}
+
+/**
+ * Kept outside the component: the card unmounts when he looks at another chat or at a file, and his
+ * half-written text must still be there when he comes back.
+ */
+export function useDraft(id: string): Draft | undefined {
+  const read = useCallback(() => memory.get(id)?.draft, [id]);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+export function useChanges(id: string): Changes {
+  const read = useCallback(() => memory.get(id)?.changes ?? NO_CHANGES, [id]);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+export const setDraft = (id: string, draft: Draft | undefined): void => change(id, { draft });
+
+/** `edit` undefined takes his change back. */
+export function setChange(id: string, index: number, edit: Edit | null | undefined): void {
+  const changes = new Map(memory.get(id)?.changes);
+  if (edit === undefined) changes.delete(index);
+  else changes.set(index, edit);
+  change(id, { changes });
+}
+
+/** Takes the message he is typing in out of the send. */
+export function removeMessage(id: string, { index, text, without }: Draft): void {
+  change(id, { removed: new Map(memory.get(id)?.removed).set(index, { text, without }), draft: undefined });
+  setChange(id, index, null);
+}
+
+/** Puts it back as it was when he removed it. */
+export function putMessageBack(id: string, index: number, asked: string): void {
+  const kept = memory.get(id)?.removed?.get(index);
+  setChange(id, index, kept && isChange(kept, asked) ? kept : undefined);
+}
+
+export const isChange = ({ text, without }: Edit, asked: string): boolean => text !== asked || without.length > 0;
+
+/** His changes are on the host now. A card that he said yes to folds by itself. */
+export const forgetEdits = (id: string): void =>
+  change(id, { draft: undefined, changes: undefined, removed: undefined, folded: undefined });
+
+/**
+ * Which one of a chat's open cards shows in full: the one he opened, else the oldest he never folded. A `quiet` one
+ * shows only when he opened it. `key` tells the times apart that one card asks for him.
+ */
+export function useOpenCard(cards: readonly { key: string; quiet: boolean }[]): {
+  openKey: string | null;
+  open(key: string | null): void;
+} {
+  const folded = (key: string) => memory.get(key)?.folded;
+  const read = () =>
+    (cards.find(({ key }) => folded(key) === false) ?? cards.find(({ key, quiet }) => !quiet && folded(key) === undefined))?.key ??
+    null;
+  return {
+    openKey: useSyncExternalStore(subscribe, read, read),
+    // Folding one folds all: another card must not jump into its place.
+    open: (chosen) => cards.forEach(({ key }) => change(key, { folded: key !== chosen })),
+  };
+}

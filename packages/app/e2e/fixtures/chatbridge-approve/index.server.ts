@@ -1,0 +1,145 @@
+import { readFileSync, statSync } from "node:fs";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { isOwner, type Caller } from "./server/caller";
+import { ChatDeliverer, chatBinary } from "./server/deliver";
+import { startServer } from "./server/http";
+import { Knocks } from "./server/knocks";
+import { NoticeRunner } from "./server/notices";
+import { Sends } from "./server/sends";
+import { SendStore } from "./server/store";
+import { YesBook } from "./server/yes";
+import { allCards, decideCard, openCards, previewImage, type SendCard } from "./shared/approval";
+import { DEFAULT_TERMS, sendSettings } from "./shared/settings";
+
+const DEFAULT_PORT = 47821;
+const TEN_MINUTES = 10 * 60 * 1000;
+const ONE_DAY = 24 * 60 * 60 * 1000;
+/** How close to its time a send goes out. */
+const TICK_MS = 5_000;
+const PREVIEW_MAX_BYTES = 3 * 1024 * 1024;
+
+/** A picture as a data URI, from its first bytes and not its name. Null when it is large or not one. */
+function pictureUri(path: string | null): string | null {
+  if (!path) return null;
+  try {
+    if (statSync(path).size > PREVIEW_MAX_BYTES) return null;
+    const bytes = readFileSync(path);
+    const head = bytes.toString("latin1", 0, 12);
+    const type = head.startsWith("\x89PNG")
+      ? "png"
+      : head.startsWith("\xff\xd8\xff")
+        ? "jpeg"
+        : head.startsWith("GIF8")
+          ? "gif"
+          : head.startsWith("RIFF") && head.endsWith("WEBP")
+            ? "webp"
+            : null;
+    return type && `data:image/${type};base64,${bytes.toString("base64")}`;
+  } catch {
+    return null; // sent or taken back meanwhile
+  }
+}
+
+export default function contribute(server: PluginServerContext) {
+  const store = new SendStore(server.dataDir);
+  let terms = DEFAULT_TERMS;
+  const settings = server.registerSettings(sendSettings);
+  const useTerms = (state: Awaited<ReturnType<typeof settings.read>>): void => {
+    if (state.status === "ready") terms = state.values;
+  };
+  const stopSettings = settings.subscribe(useTerms);
+  settings.read().then(useTerms, (err: unknown) => console.error("chatbridge approval: settings not read", err));
+
+  const sends = new Sends(store, new YesBook(server.dataDir), new ChatDeliverer(chatBinary()), {
+    tokenTtlMs: TEN_MINUTES,
+    keepMs: 7 * ONE_DAY,
+    terms: () => terms,
+    now: Date.now,
+  });
+  const notices = new NoticeRunner(sends, {
+    async tell(agentId, text, messageId) {
+      const agent = server.paseo.agents.ref(agentId);
+      const found = await agent.refresh();
+      if (!found || agent.archivedAt) return false; // a message would bring an archived chat back
+      await agent.send(text, { messageId, activeTurnBehavior: "queue" });
+      return true;
+    },
+  });
+
+  // The tap. Only the card's buttons in the Paseo UI call this.
+  server.handle(decideCard, async (input, context) => {
+    const owner = isOwner(context);
+    if (!owner) {
+      const { account, origin }: Caller = context;
+      console.warn("chatbridge approval: answer refused, not the owner", {
+        account: account.id,
+        service: account.service,
+        transport: origin.transport,
+        agentId: origin.agentId,
+        via: origin.via,
+      });
+    }
+    const reason = owner ? await sends.decide(input) : ("not-owner" as const);
+    return { ok: reason === null, reason };
+  });
+
+  const publishTo = (push: (event: { now: number; cards: SendCard[] }) => void, signal: AbortSignal, read: () => SendCard[]) => {
+    const publish = (): void => push({ now: Date.now(), cards: read() });
+    signal.addEventListener("abort", sends.subscribe(publish), { once: true });
+    publish();
+  };
+  server.handle(openCards, (_input, { push, signal }) => publishTo(push, signal, () => sends.cards()));
+  server.handle(allCards, (_input, { push, signal }) => publishTo(push, signal, () => sends.all()));
+
+  server.handle(previewImage, ({ id, message, index }) => ({
+    uri: pictureUri(sends.image(id, message, index)),
+  }));
+
+  const knocks = new Knocks(sends, async (knock) => (await server.notifications.send(knock)).status);
+  const stopListening = sends.subscribe(() => {
+    void notices.flush();
+    void knocks.flush();
+  });
+  void notices.flush();
+  if (store.unreadable > 0) {
+    server.notifications
+      .send({
+        title: `${store.unreadable} asked message${store.unreadable === 1 ? "" : "s"} cannot be read`,
+        body: "Nothing of it goes out. Ask the agent to send it again.",
+        key: "chatbridge-unreadable",
+      })
+      .catch((err: unknown) => console.error("chatbridge approval: no notification", err));
+  }
+
+  let ticking: NodeJS.Timeout | undefined;
+  let stopped = false;
+  const port = Number(process.env.CHATBRIDGE_APPROVE_PORT ?? DEFAULT_PORT);
+  const listening = startServer(sends, port).then(
+    (s) => {
+      console.log(`chatbridge approval listening on 127.0.0.1:${s.port}`);
+      // Only the plugin that holds the port starts sends by itself, so two of them never both do.
+      const tick = (): void => {
+        void sends.tick().then(() => knocks.flush());
+      };
+      if (!stopped) {
+        ticking = setInterval(tick, TICK_MS);
+        tick();
+      }
+      return s;
+    },
+    (err: unknown) => {
+      console.error(`chatbridge approval could not listen on 127.0.0.1:${port}`, err);
+      return null;
+    },
+  );
+
+  return async () => {
+    stopped = true;
+    clearInterval(ticking);
+    stopSettings();
+    stopListening();
+    notices.stop();
+    sends.dispose();
+    await (await listening)?.close();
+  };
+}

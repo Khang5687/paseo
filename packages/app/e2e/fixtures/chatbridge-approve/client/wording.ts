@@ -1,0 +1,181 @@
+import { DONE_LINE_MS, isUnclear, type CardMessage, type SendCard } from "../shared/approval";
+import { blanksOf, splitBlanks } from "../shared/blanks";
+import type { Mark } from "./review-parts";
+import { whenText } from "./times";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+export const APP_NAMES: Record<string, string> = { wa: "WhatsApp", zalo: "Zalo" };
+
+export function appName(card: SendCard): string {
+  return APP_NAMES[card.platform] ?? card.platform;
+}
+
+/** What the CLI calls the owner's own chat. */
+const OWN_CHAT = "self";
+
+/** Heads the card: the person, or "You" for his own chat. */
+export function chatTitle(card: SendCard): string {
+  return card.chatName === OWN_CHAT ? "You" : chatName(card);
+}
+
+/** Inside a sentence: "to Jordan", "to you". */
+export function chatName(card: SendCard): string {
+  return card.chatName === OWN_CHAT ? "you" : (card.chatName ?? card.chatId);
+}
+
+export function plural(count: number, unit: string): string {
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
+/** "just now", "5 minutes ago", "2 days ago". */
+export function ageText(then: number, now: number): string {
+  const age = Math.max(0, now - then);
+  if (age < MINUTE) return "just now";
+  if (age < HOUR) return `${plural(Math.floor(age / MINUTE), "minute")} ago`;
+  if (age < DAY) return `${plural(Math.floor(age / HOUR), "hour")} ago`;
+  return `${plural(Math.floor(age / DAY), "day")} ago`;
+}
+
+/** "now", "5 min", "4 h", "2 d": beside other words on a phone. */
+export function shortAge(then: number, now: number): string {
+  const age = Math.max(0, now - then);
+  if (age < MINUTE) return "now";
+  if (age < HOUR) return `${Math.floor(age / MINUTE)} min`;
+  if (age < DAY) return `${Math.floor(age / HOUR)} h`;
+  return `${Math.floor(age / DAY)} d`;
+}
+
+/** "12:28" today, "25 Dec 12:28" any other day. */
+export function clockText(at: number, now: number): string {
+  const date = new Date(at);
+  const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  if (date.toDateString() === new Date(now).toDateString()) return time;
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][date.getMonth()];
+  return `${date.getDate()} ${month} ${time}`;
+}
+
+export function sizeText(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/** Waits for a tap, or goes out soon unless he stops it. The others that go out by themselves are on the Sends page. */
+export function needsHim({ state }: SendCard): boolean {
+  return state === "waiting" || state === "holding" || state === "sending" || state === "failed" || state === "unknown";
+}
+
+/** The host drops these on its next change; the card's own clock takes the line away on time. */
+export function isGone(card: SendCard, now: number): boolean {
+  return card.state === "sent" && now - card.stateAt > DONE_LINE_MS;
+}
+
+/** The whole card in one line: what a folded or finished one says. */
+export function lineText(card: SendCard, now: number): string {
+  const to = chatName(card);
+  const count = card.messages.length;
+  const out = sentCount(card);
+  switch (card.state) {
+    case "waiting":
+      return count > 1 ? `${count} messages to ${to} wait` : `Message to ${to} waits`;
+    case "armed":
+      return `To ${to} when the job is done`;
+    case "holding":
+      return card.due === null ? `Goes out soon to ${to}` : `Goes out ${whenText(card.due, now)} to ${to}`;
+    case "scheduled":
+      return `To ${to} ${whenText(card.due ?? now, now)}`;
+    case "sending":
+      return `Sending to ${to}`;
+    case "failed":
+      if (card.messages.some(isPartly)) return `Only part went out to ${to}`;
+      if (out > 0) return `${out} of ${count} messages went out to ${to}`;
+      return count > 1 ? `${count} messages to ${to} did not go out` : `Message to ${to} did not go out`;
+    case "unknown":
+      return count > 1 ? `Did ${unclearName(card)} to ${to} go out?` : `Did the message to ${to} go out?`;
+    case "declined":
+    case "withdrawn":
+      return `Not sent to ${to}`;
+    case "sent":
+      return `Sent ${clockText(card.stateAt, now)} to ${to}${count > 1 ? `: ${count} messages` : ""}`;
+  }
+}
+
+/** What went wrong, in full. Null while nothing did. */
+export function problemText(card: SendCard): string | null {
+  const reason = card.error ? ` ${sentence(card.error)}` : "";
+  const count = card.messages.length;
+  if (card.state === "unknown" && (count === 1 || card.messages.some(isUnclear))) {
+    const it = count > 1 ? `${capital(unclearName(card))} of ${count}` : "It";
+    return `${it} may have gone out. Look in ${appName(card)} before you send it again.${reason}`;
+  }
+  if (card.state === "waiting") return card.error && sentence(card.error);
+  if (card.state !== "failed" && card.state !== "unknown") return null;
+  const [only] = card.messages;
+  if (only && count === 1 && only.partsSent > 0) {
+    return `${only.partsSent} of ${plural(only.parts, "message")} went out, then it stopped.${reason}`;
+  }
+  const partly = card.messages.findIndex(isPartly);
+  if (partly >= 0) return `Message ${partly + 1} of ${count} went out only in part.${reason}`;
+  if (sentCount(card) > 0) {
+    return `${sentCount(card)} of ${count} messages went out, then it stopped.${reason}`;
+  }
+  return `Not sent.${reason}`;
+}
+
+const isPartly = (m: CardMessage): boolean => m.state !== "sent" && m.partsSent > 0;
+export const sentCount = (card: SendCard): number => card.messages.filter((m) => m.state === "sent").length;
+
+/** "message 2": the bubble nobody can be sure of. */
+export function unclearName(card: SendCard): string {
+  const open = card.messages.findIndex(isUnclear);
+  return `message ${(open >= 0 ? open : card.messages.findIndex((m) => m.state === "unknown")) + 1}`;
+}
+
+/** What stands under one bubble of several once he tapped Send. */
+export function markOf(card: SendCard, message: CardMessage): Mark | null {
+  if (card.messages.length === 1 || !["sending", "failed", "unknown"].includes(card.state)) return null;
+  if (message.state === "sent") return { label: "Sent", tone: "good" };
+  if (message.state === "sending") return { label: "Sending", tone: "busy" };
+  if (message.partsSent > 0 && message.state === "unknown") {
+    return { label: `At least ${message.partsSent} of ${message.parts} parts went out`, tone: "bad" };
+  }
+  if (message.partsSent > 0) return { label: `${message.partsSent} of ${message.parts} parts went out`, tone: "bad" };
+  if (message.state === "unknown") return { label: "May have gone out", tone: "bad" };
+  if (card.state === "sending") return { label: "Waits its turn", tone: "quiet" };
+  return { label: "Not sent", tone: message.state === "failed" ? "bad" : "quiet" };
+}
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return capital(trimmed) + (/[.!?)]$/.test(trimmed) ? "" : ".");
+}
+
+/** A stretch of a message: plain words, a part the agent filled in, or a blank it still has to. */
+export interface Stretch {
+  text: string;
+  as: "plain" | "filled" | "blank";
+}
+
+/** The words of a message with its blanks. `edited`: his own words in their place. */
+export function stretchesOf(card: SendCard, message: CardMessage, edited?: string): Stretch[] {
+  const known = card.job?.blanks ?? [];
+  const filled = edited === undefined ? message.filled : null;
+  return splitBlanks(filled?.template ?? edited ?? message.text).map(({ text, blank }) => {
+    if (blank === null || !known.includes(blank)) return { text, as: "plain" };
+    const value = filled && Object.hasOwn(filled.values, blank) ? filled.values[blank] : undefined;
+    return value === undefined ? { text: blank, as: "blank" } : { text: value, as: "filled" };
+  });
+}
+
+/** The same rule as on the host: with one of these open it cannot go out. */
+export const openBlanks = (card: SendCard, message: CardMessage, edited?: string): string[] =>
+  stretchesOf(card, message, edited).flatMap(({ text, as }) => (as === "blank" ? [text] : []));
+
+/** Blanks in his words that the agent never asked for. It fills none of them. */
+export const strangeBlanks = (card: SendCard, text: string): string[] =>
+  card.job && !card.job.done ? blanksOf([text]).filter((name) => !card.job?.blanks.includes(name)) : [];

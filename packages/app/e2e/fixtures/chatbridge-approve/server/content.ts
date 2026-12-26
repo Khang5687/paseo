@@ -1,0 +1,105 @@
+// What a send holds, and the fingerprints of it. Nothing here changes a record.
+import { blanksOf, splitBlanks } from "../shared/blanks";
+import { isUnclear, isUnsent, type SendCard } from "../shared/approval";
+import { hashParts, type SendBinding } from "./digest";
+import { filesOf, type SendMessage, type SendRecord } from "./store";
+
+/** Unambiguous for any strings in it. */
+const hashOf = (value: unknown): string => hashParts([JSON.stringify(value)]);
+
+const outcome = (m: SendMessage) => ({ state: m.state, partsSent: m.msgIds.length });
+export const isUnsentMessage = (m: SendMessage): boolean => isUnsent(outcome(m));
+export const isUnclearMessage = (m: SendMessage): boolean => isUnclear(outcome(m));
+export const isEmpty = (m: SendMessage): boolean => m.text.trim() === "" && filesOf(m).length === 0;
+export const keptOf = (r: SendRecord): SendMessage[] => r.messages.filter((m) => m.state !== "removed");
+
+/** What is asked for: the chat, and every message in order with its blanks and files. */
+export function contentDigest(r: SendRecord): string {
+  return hashOf([
+    ...[r.platform, r.ref, r.chatId, r.chatName, r.profile],
+    r.job && [r.job.blanks, r.job.sentence],
+    keptOf(r).map((m) => [
+      ...[r.messages.indexOf(m), m.text, m.filled && [m.filled.template, Object.entries(m.filled.values).sort()]],
+      filesOf(m).map((a) => [a.kind, a.name, a.sha256, a.later]),
+    ]),
+  ]);
+}
+
+/** Field by field: the order of keys in an object changes when it is read back. */
+const planOf = ({ state, at, due, job }: SendRecord) => [
+  ...[state, at, due],
+  job && [job.waitMs, job.anyHour, job.validMs, job.suggestedWait, job.done, job.validUntil],
+];
+
+/**
+ * What was on the screen. How far each message got counts too, and so do the attempts: "Send again" for the
+ * first try is no yes to a third one.
+ */
+export function screenDigest(r: SendRecord): string {
+  return hashOf([contentDigest(r), planOf(r), r.error, r.attempts, r.messages.map((m) => m.state)]);
+}
+
+/** What an early yes covers: all he saw, and when it goes. */
+export function yesDigest(r: SendRecord): string {
+  return hashOf([contentDigest(r), planOf(r), r.agentId, r.attempts, r.messages.map((m) => m.state)]);
+}
+
+export function bindingOf(r: Pick<SendRecord, "platform" | "chatId">, m: SendMessage): SendBinding {
+  const marks = (kind: "image" | "file") =>
+    filesOf(m).flatMap((a) => (a.kind === kind ? [{ name: a.name, sha256: a.sha256 ?? "" }] : []));
+  return { platform: r.platform, chatId: r.chatId, text: m.text, images: marks("image"), files: marks("file") };
+}
+
+export function pathsOf(messages: readonly SendMessage[]): { images: string[]; files: string[] } {
+  const paths = (kind: "image" | "file") =>
+    messages.flatMap(filesOf).flatMap((a) => (a.kind === kind && a.path ? [a.path] : []));
+  return { images: paths("image"), files: paths("file") };
+}
+
+/** WhatsApp puts the text under the first picture; Zalo sends it as a message of its own. */
+export function partCount(platform: string, m: Pick<SendMessage, "text" | "attachments">): number {
+  const files = filesOf(m);
+  const captioned = platform === "wa" && files.some((a) => a.kind === "image");
+  return files.length + (m.text.trim() !== "" && !captioned ? 1 : 0);
+}
+
+/** The blanks of the job that still stand open in a message. */
+export function openBlanks(r: SendRecord, m: Pick<SendMessage, "text" | "filled">): string[] {
+  if (!r.job) return [];
+  const { blanks } = r.job;
+  const whole = m.filled && Object.keys(m.filled.values);
+  // After the fill his words count as they stand, and a filled-in value may look like a blank.
+  const names = whole
+    ? splitBlanks(m.filled?.template ?? "").flatMap(({ blank }) => (blank !== null && !whole.includes(blank) ? [blank] : []))
+    : blanksOf([m.text]);
+  return [...new Set(names)].filter((name) => blanks.includes(name));
+}
+
+/** What a send still lacks, in words. Empty when it can go out. */
+export function gapsOf(r: SendRecord, messages: readonly SendMessage[] = keptOf(r)): string[] {
+  return messages.flatMap((m) => [
+    ...openBlanks(r, m).map((name) => `{${name}}`),
+    ...filesOf(m).flatMap((a) => (a.path === null ? [a.name] : [])),
+  ]);
+}
+
+export function toCard(r: SendRecord): SendCard {
+  return {
+    ...{ id: r.id, platform: r.platform, chatName: r.chatName, chatId: r.chatId, profile: r.profile, agentId: r.agentId },
+    messages: r.messages.flatMap(({ text, filled, attachments, state, msgIds, parts }, index) =>
+      state === "removed"
+        ? []
+        : [
+            {
+              ...{ index, text, filled, state, parts, partsSent: msgIds.length },
+              attachments: attachments.flatMap(({ off, kind, name, size, path, later }, at) =>
+                off ? [] : [{ index: at, kind, name, size, path, later }],
+              ),
+            },
+          ],
+    ),
+    digest: screenDigest(r),
+    ...{ askedAt: r.askedAt, at: r.at, job: r.job, due: r.due, byItself: r.byItself },
+    ...{ state: r.state, stateAt: r.stateAt, error: r.error, maybeOut: r.messages.some((m) => m.maybeOut) },
+  };
+}
