@@ -100,19 +100,30 @@ export function createTimelineReadAhead(
       // One look at a time: from its pause until its read is done.
       let isLooking = false;
       let owesLook = false;
+      // Takes the last read back until the next look: stopped meanwhile, it is not done.
+      let undo: (() => void) | undefined;
 
       /** Reads the best chat that has news. Resolves to the pause before the next look, if any. */
       const readNext = async (): Promise<number | undefined> => {
+        undo = undefined;
         const next = source
           .candidates()
           .find(({ agentId, newsAt }) => (known.get(agentId) ?? -1) < newsAt);
         if (!next) return undefined;
         const wait = source.isQuiet() ? waitForRoom() : LOOK_MS;
         if (wait > 0) return wait;
+        const before = known.get(next.agentId);
+        undo = () =>
+          before === undefined ? known.delete(next.agentId) : known.set(next.agentId, before);
         known.set(next.agentId, next.newsAt);
         const read = { at: now(), chars: 0 };
         spent.push(read);
-        read.chars = await source.read(next.agentId).catch(() => 0);
+        try {
+          read.chars = await source.read(next.agentId);
+          undo = undefined;
+        } catch {
+          // The host does not hold it, or the link went and this stops.
+        }
         return NEXT_MS;
       };
 
@@ -141,6 +152,7 @@ export function createTimelineReadAhead(
         stop() {
           isStopped = true;
           clearTimeout(timer);
+          undo?.();
         },
       };
     },

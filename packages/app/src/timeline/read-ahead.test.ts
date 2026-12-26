@@ -199,6 +199,29 @@ it("tries a chat that cannot be read once, however often the app comes back", as
   expect(reads).toEqual(["broken"]);
 });
 
+it("reads a chat again when the app stopped during its read", async () => {
+  const { source, reads } = host(["a"]);
+  const answers: (() => void)[] = [];
+  source.read = (agentId) => {
+    reads.push(agentId);
+    return new Promise((_, reject) => answers.push(() => reject(new Error("disconnected"))));
+  };
+  const reader = readAhead();
+  for (const linkGoesFirst of [true, false]) {
+    const run = reader.start(source);
+    await vi.advanceTimersByTimeAsync(5_000);
+    if (linkGoesFirst) answers.shift()?.();
+    await vi.advanceTimersByTimeAsync(10);
+    run.stop();
+    answers.shift()?.();
+    await vi.advanceTimersByTimeAsync(5_000);
+  }
+  expect(reads).toEqual(["a", "a"]);
+  reader.start(source);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(reads).toEqual(["a", "a", "a"]);
+});
+
 it("goes on with the next chat when one cannot be read", async () => {
   const { source, reads } = host(["broken", "b"]);
   const read = source.read;

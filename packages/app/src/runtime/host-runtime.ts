@@ -4122,8 +4122,6 @@ export class HostRuntimeStore {
    * function is called.
    */
   readTimelinesAhead(serverId: string): () => void {
-    const directory = this.directorySyncByServer.get(serverId);
-    if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
     const session = () => useSessionStore.getState().sessions[serverId];
     const reader = timelineReadAhead.start({
       serverId,
@@ -4138,9 +4136,12 @@ export class HostRuntimeStore {
           ({ initializingAgents }) => ![...initializingAgents.values()].includes(true),
         ),
       read: async (agentId) => {
+        const client = this.getClient(serverId);
+        if (!client) throw new Error(`Host ${serverId} is offline`);
         let chars = 0;
         await session()?.viewedTimelineSync?.readAhead(agentId, async (request) => {
-          const page = await directory.fetchTimeline(agentId, { ...request, storedOnly: true });
+          // Straight to the client: a tap must not join this read, wait for it or fail with it.
+          const page = await client.fetchAgentTimeline(agentId, { ...request, storedOnly: true });
           chars += JSON.stringify(page.entries).length;
           return page;
         });

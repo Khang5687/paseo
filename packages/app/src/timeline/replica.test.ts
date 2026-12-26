@@ -848,6 +848,45 @@ describe("viewed timeline persistence", () => {
       chat.owner.dispose();
     });
 
+    it("saves the open turn of a chat that asks, so it does not look finished", async () => {
+      const chat = reader([page("tail", [reply(2, "May I?")])]);
+      const agent = normalizeAgentSnapshot(agentPayload(AGENT_ID), SERVER_ID);
+      const turn = {
+        phase: "open" as const,
+        turnId: "turn-1",
+        startedAt: new Date("2026-08-26T09:59:00.000Z"),
+        cancellationRequestId: null,
+      };
+      useSessionStore.getState().setAgents(SERVER_ID, new Map([[AGENT_ID, { ...agent, turn }]]));
+
+      await chat.readAhead();
+      expect(chat.saved.at(-1)?.unsettledTurn).toEqual({
+        turnId: turn.turnId,
+        startedAt: turn.startedAt,
+      });
+      chat.owner.dispose();
+    });
+
+    it("leaves a chat in memory alone when it is opened, or gets rows, during the read", async () => {
+      const chat = reader([
+        page("after", [reply(3, "Read ahead.")]),
+        page("after", [reply(3, "Read ahead.")]),
+      ]);
+      chat.owner.applyTimelineResponse(page("tail", [reply(2, "Old.")]));
+
+      const opens = () => chat.owner.replaceVisibleAgentIds("workspace", [AGENT_ID]);
+      await chat.readAhead(opens);
+      expect(shownAssistantTexts()).toEqual(["Old."]);
+
+      chat.owner.replaceVisibleAgentIds("workspace", []);
+      const getsRows = () =>
+        void chat.owner.applyTimelineResponse(page("after", [reply(3, "Live.")]));
+      await chat.readAhead(getsRows);
+      expect(shownAssistantTexts()).toEqual(["Old.", "Live."]);
+      expect(chat.asked).toEqual([2, 2]);
+      chat.owner.dispose();
+    });
+
     it("keeps what is saved when the answer is empty", async () => {
       const empty = { ...page("tail", [reply(2, "Gone.")]), entries: [] };
       const chat = reader([empty]);
