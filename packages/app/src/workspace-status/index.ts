@@ -13,7 +13,7 @@ interface EffectiveWorkspaceStatus {
 
 /**
  * The status every surface shows for a workspace: its row, its project's mark and count, Needs
- * you, the board, the dock badge. Read it from here, never from `workspace.status`.
+ * you, the board, the dock badge, the browser tab's icon. Read it from here, never from `workspace.status`.
  *
  * A chat's own open question wins over the host's word for the workspace, which travels apart from
  * the chat's and can be late. Once the chats are answered, an older `needs_input` counts no more.

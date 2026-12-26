@@ -11,7 +11,7 @@ A chat waits when its sidebar row is `needs_input`, the signature-color status (
 question box, open ❓ questions ([docs/questions.md](questions.md)), a to-do that names a command
 for you to run ([docs/owner-todos.md](owner-todos.md)), or a reply that asks something. The page asks
 `deriveEffectiveWorkspaceStatus` (`packages/app/src/workspace-status/index.ts`), as the sidebar row, the
-project's mark and count, the board and the dock badge do. One case differs: a chat that failed with questions or commands
+project's mark and count, the board, the dock badge and the browser tab's icon do. One case differs: a chat that failed with questions or commands
 still open keeps its red dot, and waits here all the same.
 
 - A chat's own open question wins over the host's word for its row. The two travel apart, and the
