@@ -1,0 +1,6 @@
+{
+  "pr": 625,
+  "title": "fix(app): Needs you closes the chat list that lies over the page on an iPad",
+  "tests": ["packages/app/src/components/sidebar/project-rail.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/back-forward.spec.ts"]
+}

@@ -6,6 +6,7 @@ import {
   navigateToWorkspace,
   type NavigateToWorkspaceInput,
 } from "@/stores/navigation-active-workspace-store";
+import { usePanelStore } from "@/stores/panel-store";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
 
 /**
@@ -48,10 +49,12 @@ export function returnToNeedsYou(): void {
 }
 
 /**
- * Every Needs you button uses it: the page starts at the chat that waits longest. On the page
- * itself it does nothing, so the kept place stays the one he sees.
+ * Every Needs you button uses it: the page starts at the chat that waits longest, and a chat list
+ * open over the page closes. On the page itself it only closes the list, so the kept place stays
+ * the one he sees.
  */
 export function openNeedsYou(): void {
+  usePanelStore.getState().showMobileAgent();
   if (isNeedsYouShown()) return;
   scrollPlace = 0;
   returnToNeedsYou();

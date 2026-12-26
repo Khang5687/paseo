@@ -15,6 +15,9 @@ import {
   SidebarModelProvider,
   useSidebarDisplayModel,
 } from "@/components/sidebar/workspaces/model";
+import { NO_VISITS } from "@/navigation/visit-history/model";
+import { useVisitStore } from "@/navigation/visit-history/store";
+import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
@@ -23,7 +26,11 @@ import { seedRuntimeWorkspaces } from "@/test/seed-session";
 import { WindowChromeProvider } from "@/utils/desktop-window";
 import { SidebarProjectChipRow, SidebarProjectRailLayout } from "./project-strip";
 
-const route = vi.hoisted(() => ({ pathname: "/" }));
+const route = vi.hoisted(() => ({ pathname: "/", opened: [] as string[] }));
+vi.mock("@/navigation/workspace-route-navigation", async (importActual) => ({
+  ...(await importActual<typeof import("@/navigation/workspace-route-navigation")>()),
+  navigateToRootPage: (_name: string, pathname: string) => route.opened.push(pathname),
+}));
 vi.mock("expo-router", async (importActual) => ({
   ...(await importActual<typeof import("expo-router")>()),
   usePathname: () => route.pathname,
@@ -33,8 +40,12 @@ const SERVER_ID = "srv-rail";
 const PROJECT_IDS = ["prj-paseo", "prj-fretz", "prj-bible"];
 const PAGES = ["/needs-you", "/", "/spend", "/notes", "/h/srv-rail/workspace/ws-paseo"];
 
+const initialPanels = usePanelStore.getState();
+
 afterEach(() => {
   unmountFromApp();
+  usePanelStore.setState(initialPanels, true);
+  useVisitStore.setState(NO_VISITS);
   useSidebarViewStore.setState({ hostFilters: [], projectFilters: [] });
   seedHosts([]);
 });
@@ -162,6 +173,35 @@ it("rule: the rail and the phone's chips mark Needs you or All, whichever he is 
       },
     ),
     { numRuns: 40 },
+  );
+}, 60_000);
+
+it("rule: Needs you closes the list that lies over the page, and leaves a list beside it", async () => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom<Picker>("rail", "chips"),
+      constantFrom("over the page", "beside the page"),
+      boolean(),
+      async (picker, list, onNeedsYou) => {
+        await openPicker(picker, onNeedsYou ? "/needs-you" : "/");
+        act(() => {
+          useVisitStore.setState({
+            ...NO_VISITS,
+            current: onNeedsYou ? { kind: "needs-you" } : null,
+          });
+          const panels = usePanelStore.getState();
+          if (list === "over the page") panels.showMobileAgentList();
+          else panels.openDesktopAgentList();
+        });
+        const docked = usePanelStore.getState().desktop.agentListOpen;
+        route.opened = [];
+        act(() => find(`${PICKER[picker].testID}-needs-you`)!.click());
+        expect(usePanelStore.getState().mobilePanel.target).toBe("agent");
+        expect(usePanelStore.getState().desktop.agentListOpen).toBe(docked);
+        expect(route.opened).toEqual(onNeedsYou ? [] : ["/needs-you"]);
+      },
+    ),
+    { numRuns: 25 },
   );
 }, 60_000);
 

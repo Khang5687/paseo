@@ -234,7 +234,7 @@ function SidebarProjectRail() {
   const clearProjectFilters = useSidebarViewStore((state) => state.clearProjectFilters);
   const open = useSidebarRailOpenStore((state) => state.open) && unfoldChatList === null;
   const hasPluginItems = useHasPluginProjectRailItems();
-  const { selected: needsYouOpen } = useOpenNeedsYou();
+  const needsYouOpen = useIsOnNeedsYou();
   const handleShowAll = useCallback(() => {
     clearProjectFilters();
     unfoldChatList?.();
@@ -619,14 +619,8 @@ function RailAllButton({
   );
 }
 
-function useOpenNeedsYou(beforeOpen?: () => void) {
-  const pathname = usePathname();
-  const selected = pathname === buildNeedsYouRoute();
-  const open = useCallback(() => {
-    beforeOpen?.();
-    openNeedsYou();
-  }, [beforeOpen]);
-  return { selected, open };
+function useIsOnNeedsYou(): boolean {
+  return usePathname() === buildNeedsYouRoute();
 }
 
 /**
@@ -637,7 +631,7 @@ function RailNeedsYouButton({ open }: { open: boolean }) {
   const { t } = useTranslation();
   const { hovered, onPointerEnter, onPointerLeave } = useHoverHandlers();
   const count = useNeedsYouCount();
-  const { selected, open: openPage } = useOpenNeedsYou();
+  const selected = useIsOnNeedsYou();
   const label = t("needsYou.title");
   return (
     <View
@@ -654,7 +648,7 @@ function RailNeedsYouButton({ open }: { open: boolean }) {
           aria-selected={isWeb ? undefined : selected}
           aria-current={isWeb && selected ? "page" : undefined}
           highlightStyle={styles.railButtonPressed}
-          onPress={openPage}
+          onPress={openNeedsYou}
           style={[
             open ? styles.railRow : styles.railButton,
             hovered && !selected ? styles.railButtonHovered : null,
@@ -736,12 +730,11 @@ function RailIconButton({
   );
 }
 
-/** The phone's Needs you: the first chip in the row, before All. Opening it closes the sidebar. */
+/** The phone's Needs you: the first chip in the row, before All. */
 function NeedsYouChip() {
   const { t } = useTranslation();
   const count = useNeedsYouCount();
-  const closeSidebar = usePanelStore((state) => state.showMobileAgent);
-  const { selected, open } = useOpenNeedsYou(closeSidebar);
+  const selected = useIsOnNeedsYou();
   return (
     <PressHighlight
       accessibilityRole="button"
@@ -749,7 +742,7 @@ function NeedsYouChip() {
       aria-selected={isWeb ? undefined : selected}
       aria-current={isWeb && selected ? "page" : undefined}
       highlightStyle={styles.chipPressed}
-      onPress={open}
+      onPress={openNeedsYou}
       style={[styles.chip, selected ? styles.chipSelected : null]}
       testID="sidebar-project-chip-needs-you"
     >
@@ -951,7 +944,7 @@ function dealIntoTwoRows<T>(items: readonly T[]): [T[], T[]] {
 }
 
 export function SidebarProjectChipRow() {
-  const { selected: needsYouOpen } = useOpenNeedsYou();
+  const needsYouOpen = useIsOnNeedsYou();
   const { t } = useTranslation();
   const model = useProjectStripModel();
   const showNumbers = useShowProjectShortcutBadges();
