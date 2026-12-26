@@ -1,0 +1,5 @@
+{
+  "pr": 610,
+  "title": "fix(fork): git decides whether a PR merges, not GitHub's CONFLICTING",
+  "tests": ["scripts/fork-stage-lib.test.mjs"]
+}
