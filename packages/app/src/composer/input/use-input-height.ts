@@ -71,7 +71,8 @@ export function useComposerInputHeight({
   }, [layout, release, resetPreferredHeight]);
 
   return {
-    minHeight: heldHeight ?? MIN_INPUT_HEIGHT,
+    /** The dragged height. It is not a minimum: with the keyboard up the box may have less room. */
+    height: heldHeight ?? undefined,
     maxHeight:
       heldHeight ??
       resolveComposerMaxInputHeight({ ...bounds, compact: isCompact, preferredHeight }),

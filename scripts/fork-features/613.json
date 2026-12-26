@@ -5,6 +5,7 @@
     "packages/app/src/appearance/theme-picker.browser.test.tsx",
     "packages/app/src/components/ui/isolated-bottom-sheet-modal/visibility-tracker.test.ts",
     "packages/app/src/composer/input/resize.browser.test.tsx",
+    "packages/app/src/composer/input/resize-over-keyboard.browser.test.tsx",
     "packages/app/src/screens/workspace/rename-keeps-name.browser.test.tsx",
     "packages/app/src/terminal-drawer/keyboard-room.browser.test.tsx"
   ],

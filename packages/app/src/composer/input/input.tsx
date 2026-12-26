@@ -789,8 +789,8 @@ interface ComposerTextSurfaceProps {
   value: string;
   editorRef: React.Ref<PromptEditorHandle>;
   monospace: boolean;
-  minHeight: number;
   maxHeight: number;
+  height: number | undefined;
   readOnlyTextStyle: React.ComponentProps<typeof Text>["style"];
   placeholder: string;
   accessibilityLabel: string;
@@ -864,8 +864,9 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
         accessibilityLabel={props.accessibilityLabel}
         editable={props.editable}
         autoFocus={false}
-        minHeight={props.minHeight}
+        minHeight={MIN_INPUT_HEIGHT}
         maxHeight={props.maxHeight}
+        height={props.height}
         fullscreen={props.fullscreen}
         trailingInset={trailingInset}
         reserveEnter={props.reserveEnter}
@@ -1672,7 +1673,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         const autoSend = sendAfterTranscriptRef.current;
         sendAfterTranscriptRef.current = false;
         if (text) spokenDrafts.add(voiceTargetKey);
-        if (text && autoSend) releaseInputHeight();
+        if (text && autoSend && !isSubmitDisabled) releaseInputHeight();
         applyDictationTranscript(text, {
           isSubmitDisabled,
           value: valueRef.current,
@@ -2357,7 +2358,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             documentKey={textReplacement.documentKey}
             editorRef={textInputRef}
             monospace={mode.isMonospace}
-            minHeight={inputHeight.minHeight}
+            height={inputHeight.height}
             maxHeight={inputHeight.maxHeight}
             readOnlyTextStyle={readOnlyTextStyle}
             placeholder={placeholder ?? t("composer.placeholders.fallback")}
@@ -2397,7 +2398,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         textReplacement,
         nextPromptResetKey,
         mode.isMonospace,
-        inputHeight.minHeight,
+        inputHeight.height,
         inputHeight.maxHeight,
         readOnlyTextStyle,
         placeholder,
