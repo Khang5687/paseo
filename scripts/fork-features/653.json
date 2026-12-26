@@ -1,0 +1,6 @@
+{
+  "pr": 653,
+  "title": "fix(android): a growing table draws only its changed rows again",
+  "tests": [],
+  "untested": "Android code; its unit test TableContainerViewTest runs with npm run test:android, which needs Gradle"
+}
