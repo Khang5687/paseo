@@ -1,253 +1,72 @@
-# Fork-only (Khang5687/paseo); never upstreamed. See "Fork features and fork-check" in CLAUDE.md.
-# The fork's test check (scripts/fork-check.mjs), split across machines that all start at once: one
-# for typecheck and lint, some for the unit tests, the rest for the e2e specs. Each job sets itself
-# up from caches and depends on no other job. scripts/fork-check-github.mjs starts it, for a fork
-# build or by hand: it pushes the commit to a throwaway branch, dispatches this file from main,
-# waits, and downloads each job's `results-*` artifact to name the failing fork PRs.
-#
-# The run name carries the build id, so its starter can find the run, and the git tree that was
-# checked. A later check of the same tree finds the passed run by that name and is skipped, so the
-# first job fails unless the name is true. A dispatch runs the workflow file from `main` and checks
-# out the commit it is given: a change to this file takes effect once it is on main, and the commit
-# must contain the scripts this file calls. Tags and pushes never trigger it.
-#
-# With `full` it runs every unit and browser test instead of the listed ones, and no specs. The name
-# then carries no tree, so such a run never spares another check (scripts/fork-check-weekly.mjs).
+# Throwaway lab branch: downloads of the Android app in an emulator. Never merged.
 name: Fork Check
-
-run-name: Fork check ${{ inputs.build }}${{ inputs.tree && format(' tree {0}', inputs.tree) }}
-
+run-name: Files lab ${{ inputs.build }}
 on:
   workflow_dispatch:
     inputs:
       sha:
-        description: "Commit to check (the merged fork main of one build)"
+        description: "name=commit pairs; the app's native code comes from the first"
         required: true
         type: string
       build:
-        description: "Fork build id; the run is found by it"
         required: true
         type: string
-      tree:
-        description: "The commit's git tree id; a pass then counts for every commit with this tree"
-        required: false
-        type: string
-      times:
-        description: "JSON of test file to seconds, to split the files evenly"
-        required: false
-        type: string
-
-      full:
-        description: "Every unit and browser test of the repo, also those no fork PR lists; no specs"
-        required: false
-        default: false
-        type: boolean
-
 permissions:
   contents: read
-
 env:
-  # Its postinstall fetches a CUDA build nothing here uses.
   ONNXRUNTIME_NODE_INSTALL: skip
-
 jobs:
-  check:
-    name: ${{ matrix.job }}
+  phone:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      # GitHub runs 20 jobs at once for the whole account, so 20 is the most that start together. A
-      # full run takes fewer: a check that starts while it makes way has machines at once.
-      matrix:
-        job: >-
-          ${{ fromJSON(inputs.full && '[
-            "unit 1/8", "unit 2/8", "unit 3/8", "unit 4/8", "unit 5/8", "unit 6/8", "unit 7/8",
-            "unit 8/8"
-          ]' || '[
-            "static", "unit 1/5", "unit 2/5", "unit 3/5", "unit 4/5", "unit 5/5", "e2e 1/14",
-            "e2e 2/14", "e2e 3/14", "e2e 4/14", "e2e 5/14", "e2e 6/14", "e2e 7/14", "e2e 8/14",
-            "e2e 9/14", "e2e 10/14", "e2e 11/14", "e2e 12/14", "e2e 13/14", "e2e 14/14"
-          ]') }}
+    timeout-minutes: 120
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.sha }}
-          # The feature-list check in `static` reads the merge history back to upstream/main; some
-          # upstream worktree tests of a full run need origin/main.
-          fetch-depth: ${{ (inputs.full || matrix.job == 'static') && '0' || '1' }}
-
-      - name: The run name says what is checked
-        if: matrix.job == 'static'
-        env:
-          BUILD: ${{ inputs.build }}
-          TREE: ${{ inputs.tree }}
-        run: |
-          [[ "$BUILD" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::build id may hold only letters, digits, . _ -"; exit 1; }
-          [[ -z "$TREE" || "$TREE" == "$(git rev-parse 'HEAD^{tree}')" ]] || { echo "::error::tree $TREE is not the tree of this commit"; exit 1; }
-
-      - name: Fetch upstream/main
-        if: matrix.job == 'static'
-        run: |
-          git remote add upstream https://github.com/getpaseo/paseo.git
-          git fetch --quiet upstream main
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      - name: Cache keys
-        id: keys
-        run: |
-          node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT" || {
-            echo "::error::This commit has no fork-prepare --keys: check it merged with fork main (node scripts/fork-check-github.mjs --pr <N>)"
-            exit 1
-          }
-
-      - name: Restore node_modules
-        id: modules
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - run: cp -r lab /tmp/lab
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
         with:
           path: |
             node_modules
             packages/*/node_modules
           key: fork-check-modules-${{ steps.keys.outputs.install }}
-
-      - name: Restore built packages
-        id: packages
-        if: steps.modules.outputs.cache-hit == 'true'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: &built |
-            node_modules/.fork-packages-stamp
-            packages/*/dist
-            packages/expo-two-way-audio/build
-            packages/highlight/src/generated
-            packages/protocol/codegen/generated
-            packages/protocol/src/generated
-          key: fork-check-packages-${{ steps.keys.outputs.packages }}
-
-      - name: Install what the cache did not bring
-        if: steps.modules.outputs.cache-hit != 'true'
-        run: node scripts/fork-prepare.mjs
-
-      # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
-      - name: Restore Metro cache
-        if: startsWith(matrix.job, 'e2e')
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@v4
         with:
           path: /tmp/metro-cache
           key: fork-check-metro-${{ github.run_id }}
           restore-keys: fork-check-metro-
-
-      # Side by side, since each mostly waits: the package builds when a source changed; the web app,
-      # exported as upstream's CI does it, so no spec waits for Metro; Chromium for the browser tests
-      # and specs; and the agent CLIs, which the provider tests resolve for real.
-      - name: Build, export, Chromium and agent CLIs
-        run: |
-          if [[ "$JOB" != static ]]; then
-            (cd packages/app && npx playwright install chromium) &
-            chromium=$!
-            clis=(@anthropic-ai/claude-code @openai/codex@0.105.0)
-            # Every spec daemon that finds OpenCode starts its server to list models: a quarter of a
-            # spec job's CPU, for specs that never use it. One that needs it fails without it.
-            if [[ "$JOB" == unit* ]]; then clis+=(opencode-ai); fi
-            node scripts/npm-retry.mjs install -g "${clis[@]}" &
-            installed=$!
-            # Types are the static job's to check.
-            NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
-          else
-            node scripts/fork-prepare.mjs
-          fi
-          if [[ "$JOB" == e2e* ]]; then
-            (cd packages/app && PASEO_WEB_PROFILING=1 npx expo export --platform web)
-          fi
-          if [[ "$JOB" != static ]]; then
-            wait "$chromium"
-            wait "$installed"
-          fi
-          # The grammars its C++ test compiles come with an install, not with the cached modules. That
-          # variable only leaves out the iOS math library.
-          # It ends well when a download failed, so a missing registry is the sign to try once more.
-          if [[ -n "$FULL" ]]; then
-            registry=packages/react-native-enriched-markdown/cpp/highlight/vendor/generated/generated_registry.cpp
-            for _ in 1 2; do
-              [[ -f "$registry" ]] || PASEO_FDROID_BUILD=1 node packages/react-native-enriched-markdown/postinstall.mjs
-            done
-          fi
+      - id: apk
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/apk
+          key: files-apk-1
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: bash /tmp/lab/apk.sh
         env:
-          JOB: ${{ matrix.job }}
-          FULL: ${{ inputs.full && '1' || '' }}
-
-      - name: Save Metro cache
-        if: startsWith(matrix.job, 'e2e 1/')
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+          VARIANTS: ${{ inputs.sha }}
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
-          path: /tmp/metro-cache
-          key: fork-check-metro-${{ github.run_id }}
-
-      # One job saves each cache. The native libraries of the phone apps go first: a third of the
-      # size, and no check here reads them.
-      - name: Drop what no check reads
-        if: matrix.job == 'static' && steps.modules.outputs.cache-hit != 'true'
-        run: |
-          rm -rf node_modules/react-native-skia-android node_modules/react-native-skia-apple-*
-          rm -rf node_modules/@anthropic-ai/claude-agent-sdk-linux-x64-musl
-          rm -rf packages/app/node_modules/@shopify/react-native-skia/libs
-          rm -rf packages/app/node_modules/expo-image/prebuilds
-
-      - name: Save node_modules
-        if: matrix.job == 'static' && steps.modules.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-          key: fork-check-modules-${{ steps.keys.outputs.install }}
-
-      - name: Save built packages
-        if: matrix.job == 'static' && steps.packages.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: *built
-          key: fork-check-packages-${{ steps.keys.outputs.packages }}
-
-      - name: Check
-        id: check
-        run: |
-          mkdir -p fork-check-results
-          node scripts/fork-check.mjs --job "$JOB" ${FULL:+--all} --results fork-check-results/results.json
-          echo "flaky=$(jq '.flaky | length' fork-check-results/results.json)" >> "$GITHUB_OUTPUT"
+          path: /tmp/apk
+          key: files-apk-1
+      - run: bash /tmp/lab/bundle.sh
         env:
-          JOB: ${{ matrix.job }}
-          FULL: ${{ inputs.full && '1' || '' }}
-          FORK_CHECK_TIMES: ${{ inputs.times }}
-          E2E_WEB_DIST_DIR: packages/app/dist
-          E2E_WORKERS: "3"
-          NODE_COMPILE_CACHE: /tmp/node-compile-cache
-
-      - name: Name the artifacts
-        id: name
-        if: always()
-        run: echo "slug=$(tr ' /' '--' <<< '${{ matrix.job }}')" >> "$GITHUB_OUTPUT"
-
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          VARIANTS: ${{ inputs.sha }}
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: bash /tmp/lab/run.sh
+        env:
+          VARIANTS: ${{ inputs.sha }}
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: results-${{ steps.name.outputs.slug }}
-          path: fork-check-results/results.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-      # A test that needed its second try left its first try's error and trace here too.
-      - name: Upload logs
-        if: failure() || steps.check.outputs.flaky > 0
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: logs-${{ steps.name.outputs.slug }}
-          path: |
-            packages/app/test-results/
-            packages/app/playwright-report/
-            /tmp/fork-check-*/
-          retention-days: 7
+          name: phone
+          path: /tmp/out
+          retention-days: 14
