@@ -1621,7 +1621,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       const previous = observation;
       const handle = ports.observe(requested, cursors);
       observation = { handle, generation };
-      // Sent after the attach request, but the daemon may read history before it has attached.
+      // The daemon may read history before it has attached. Right after a sign-in this even goes out
+      // before the attach request, which waits for the subscriptions the client restores.
       fetchWhileAttaching(sureToFetch);
       // A tail only beside an attach with no cursors: the daemon answers that one in the turn it
       // attaches, so no row can reach the client on a subscription it does not know yet.
