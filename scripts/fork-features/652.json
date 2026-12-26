@@ -1,0 +1,8 @@
+{
+  "pr": 652,
+  "title": "fix(app): a growing long list draws only its last items again",
+  "tests": [
+    "packages/app/src/components/markdown/list-items.browser.test.tsx",
+    "packages/app/src/components/markdown/streaming.test.ts"
+  ]
+}
