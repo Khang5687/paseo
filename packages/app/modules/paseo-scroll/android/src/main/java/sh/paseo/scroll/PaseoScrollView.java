@@ -30,6 +30,8 @@ final class PaseoScrollView extends ReactScrollView {
         clampToContentEnd();
         return true;
       };
+  // Above its reader: Java allows no lambda in a field to read a field declared below it.
+  private int cutOffTop = 0;
   private final ViewTreeObserver.OnPreDrawListener followCutOff =
       () -> {
         int top = measureCutOffTop();
@@ -40,7 +42,6 @@ final class PaseoScrollView extends ReactScrollView {
         return true;
       };
   private @Nullable MaintainVisibleScrollPositionHelper.Config visibleContentPosition = null;
-  private int cutOffTop = 0;
   private boolean isCutOffTracked = false;
   private boolean isClampPending = false;
   private boolean isUserDragging = false;
