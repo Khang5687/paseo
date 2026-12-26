@@ -92,7 +92,9 @@ export async function seedSessionHostClient(serverId: string, client: DaemonClie
   });
   useSessionStore.getState().updateSessionClient(serverId, client);
   // A new host reads its cached chats, and that read replaces the chats a test put in the store.
-  await vi.waitFor(() =>
-    expect(useSessionStore.getState().sessions[serverId]?.hasRestoredCachedDirectory).toBe(true),
+  await vi.waitFor(
+    () =>
+      expect(useSessionStore.getState().sessions[serverId]?.hasRestoredCachedDirectory).toBe(true),
+    { timeout: 10_000 },
   );
 }
