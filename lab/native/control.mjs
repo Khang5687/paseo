@@ -2,7 +2,30 @@
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import { createServer, connect } from "node:net";
 import { WebSocketServer } from "ws";
+
+// "far": the host at a distance. now-150 stands for 150 ms there and back; the seed and the lab itself stay near.
+const isFar = process.env.LABEL.includes("far");
+let roundTrip = 0;
+const carried = { up: 0, down: 0 };
+if (isFar)
+  createServer((phone) => {
+    const host = connect(6812, "127.0.0.1");
+    const carry = (from, to, way) => {
+      from.on("data", (chunk) => {
+        carried[way] += chunk.length;
+        setTimeout(() => to.destroyed || to.write(chunk), roundTrip / 2);
+      });
+      from.on("close", () => setTimeout(() => to.destroy(), roundTrip / 2));
+      from.on("error", () => to.destroy());
+    };
+    phone.setNoDelay(true);
+    host.setNoDelay(true);
+    carry(phone, host, "up");
+    carry(host, phone, "down");
+  }).listen(6813, "127.0.0.1");
+const hostPort = isFar ? "tcp:6813" : "tcp:6812";
 
 const [out, rounds, ...variants] = process.argv.slice(2);
 const APP = "sh.paseo.debug";
@@ -92,7 +115,7 @@ async function launch({ extras = "", isHostAway = false } = {}) {
   adb("reverse", "tcp:6900", "tcp:6900");
   // It fails when the phone has forgotten the way to the host by itself, which is the same.
   if (isHostAway) (shell("true"), await adbAnyway("reverse", "--remove", "tcp:6812"));
-  else adb("reverse", "tcp:6812", "tcp:6812");
+  else adb("reverse", "tcp:6812", hostPort);
   const hello = new Promise((resolve) => (onHello = resolve));
   const cold = new Promise((resolve) => (onCold = (at, detail) => resolve({ at, ...detail })));
   const start = performance.now();
@@ -473,6 +496,7 @@ async function againSession(variant, { measure, drawer }) {
 }
 
 async function session(variant, count) {
+  roundTrip = Number(/-(\d+)$/.exec(variant)?.[1] ?? 0);
   if (/warm|claim/.test(process.env.LABEL) && variant.endsWith("-empty")) {
     shell(`pm uninstall ${APP} || true`);
     adb("install", "-g", `/tmp/apk/${variant}.apk`);
@@ -534,7 +558,7 @@ async function session(variant, count) {
   if (process.env.LABEL.includes("boot") && !/typing|draw|again/.test(process.env.LABEL))
     return bootSession(variant);
 
-  if (!/draw|again|tapsoon|reply|stillmem/.test(process.env.LABEL))
+  if (!/draw|again|tapsoon|reply|stillmem|far/.test(process.env.LABEL))
     await attempt(variant, "cold", async () => {
       for (let time = 0; time < (count ? 1 : 3); time += 1) {
         const { start, helloAt, cold } = await launch();
@@ -1137,8 +1161,9 @@ async function session(variant, count) {
       : (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
     console.log(variant, "rows built", rows.length);
     const known = new Set(chats.map((chat) => chat.workspaceId));
-    const targets = rows.filter((id) => known.has(id) && id !== home.workspaceId).slice(0, 4);
+    const targets = rows.filter((id) => known.has(id) && id !== home.workspaceId).slice(0, isFar ? 8 : 4);
     if (targets.length < 3) throw new Error(`only ${targets.length} rows to open`);
+    if (isFar) record(variant, "carried", { ...carried });
     for (const [index, workspaceId] of targets.entries()) {
       if (index > 0) await drawer();
       const open = () =>
@@ -1151,6 +1176,18 @@ async function session(variant, count) {
       record(variant, "memory", memoryParts());
     }
   });
+  if (isFar) {
+    // Once more, now that every one of them is saved on the phone.
+    await launch();
+    await sleep(8000);
+    await attempt(variant, "saved", async () => {
+      for (const workspaceId of opened) {
+        await drawer();
+        await measure("saved", { ...opening(workspaceId), until: deck(workspaceId) });
+      }
+    });
+    return;
+  }
   if (process.env.LABEL.includes("opens")) return;
   if (process.env.LABEL.includes("film")) {
     // What he sees while a chat opens: one film per chat, no timing.
@@ -1677,7 +1714,7 @@ async function pushed(variant, mode, film) {
   shell(`input keyevent HOME; am force-stop ${APP}`);
   await sleep(2000);
   adb("reverse", "tcp:6900", "tcp:6900");
-  adb("reverse", "tcp:6812", "tcp:6812");
+  adb("reverse", "tcp:6812", hostPort);
   const cold = new Promise((resolve) => (onCold = (_, detail) => resolve(detail)));
   shell(`logcat -c; am broadcast -f 0x20 -n ${APP}/.LabWake --es mode ${mode}`);
   await sleep(14_000);
