@@ -8,6 +8,7 @@ import { createWorktree } from "../../utils/worktree.js";
 import {
   createDaemonTestContext,
   createTempGithubRepoName,
+  mayCreateGithubRepos,
   type DaemonTestContext,
 } from "../test-utils/index.js";
 
@@ -28,7 +29,7 @@ function hasGitHubTestAccess(): boolean {
   }
 }
 
-const githubTest = hasGitHubTestAccess() ? test : test.skip;
+const githubTest = test.runIf(mayCreateGithubRepos() && hasGitHubTestAccess());
 
 async function activeWorkspaceIds(context: DaemonTestContext): Promise<string[]> {
   return (await context.client.fetchWorkspaces()).entries.map((workspace) => workspace.id);

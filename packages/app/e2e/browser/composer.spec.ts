@@ -83,7 +83,11 @@ import {
   type DaemonWebSocketGate,
 } from "../support/helpers/daemon-websocket-gate";
 import { openFileExplorer } from "../support/helpers/file-explorer";
-import { createTempGithubRepo, hasGithubAuth } from "../support/helpers/github-fixtures";
+import {
+  createTempGithubRepo,
+  GITHUB_REPOS_NOT_ASKED,
+  mayCreateGithubRepos,
+} from "../support/helpers/github-fixtures";
 import { clickNewChat } from "../support/helpers/launcher";
 import {
   openAgentRoute,
@@ -1309,9 +1313,7 @@ test.describe("Composer attachments", () => {
 
   test("attaches an issue and a pull request from the repository picker", async ({ page }) => {
     test.setTimeout(120_000);
-    if (!hasGithubAuth()) {
-      test.skip(true, "GitHub auth not available in this environment");
-    }
+    test.skip(!mayCreateGithubRepos(), GITHUB_REPOS_NOT_ASKED);
     const ghRepo = await createTempGithubRepo({
       category: "attachments",
       issues: [{ title: "fix: attachment issue" }],

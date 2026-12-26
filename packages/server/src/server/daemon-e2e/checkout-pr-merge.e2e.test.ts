@@ -9,6 +9,7 @@ import { createGitFixture } from "../../test-utils/git-fixture.js";
 import {
   createDaemonTestContext,
   createTempGithubRepoName,
+  mayCreateGithubRepos,
   type DaemonTestContext,
 } from "../test-utils/index.js";
 import { createWorktree as createWorktreePrimitive } from "../../utils/worktree.js";
@@ -52,7 +53,8 @@ function hasGitHubCliDeleteRepoScope(): boolean {
   }
 }
 
-const hasRequiredGitHubCliAuth = hasGitHubCliAuth() && hasGitHubCliDeleteRepoScope();
+const hasRequiredGitHubCliAuth =
+  mayCreateGithubRepos() && hasGitHubCliAuth() && hasGitHubCliDeleteRepoScope();
 const testWithGitHubCliAuth = hasRequiredGitHubCliAuth ? test : test.skip;
 
 function getGhLogin(): string {

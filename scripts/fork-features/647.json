@@ -1,0 +1,9 @@
+{
+  "pr": 647,
+  "title": "test: real GitHub repos are created only when the person who runs the test asks",
+  "tests": ["packages/server/src/server/test-utils/temp-github-repo.test.ts"],
+  "e2e": [
+    "packages/app/e2e/browser/composer.spec.ts",
+    "packages/app/e2e/browser/new-workspace.spec.ts"
+  ]
+}
