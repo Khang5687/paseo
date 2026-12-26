@@ -450,6 +450,22 @@ describe("a row that waits for an answer", () => {
     expect(showsAsk(host)).toBe(true);
   });
 
+  test("a chat that left the list and comes back asking is not taken for answered", () => {
+    const host = new Host(true);
+    host.setChat("parent deleted", "open question");
+    host.deliverNews();
+    host.setChat("parent deleted", "working", true);
+    host.deliverNews();
+    useSessionStore.getState().setAgents(HOST, (agents) => {
+      const rest = new Map(agents);
+      rest.delete("parent deleted");
+      return rest;
+    });
+    host.setChat("parent deleted", "open question", true);
+    host.deliverNews();
+    expect(showsAsk(host)).toBe(true);
+  });
+
   test("the host's next word about who asks starts fresh", () => {
     const host = new Host(true);
     host.setChat("chat-a", "open question");

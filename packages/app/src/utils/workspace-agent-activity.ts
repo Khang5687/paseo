@@ -250,9 +250,11 @@ export function markAnsweredAsks(
   let next = workspaces;
   for (const [agentId, is] of after) {
     const was = before.get(agentId);
-    if (!was || was === is || !is.workspaceId) continue;
+    if (was === is || !is.workspaceId) continue;
     const asks = chatAsks(is, commandsWait);
-    if (asks === chatAsks(was, commandsWait)) continue;
+    // One that comes back asking after it left the list asks again; one that comes back quiet was
+    // not seen answered.
+    if (asks === (was !== undefined && chatAsks(was, commandsWait))) continue;
     const workspace = next.get(is.workspaceId);
     if (!workspace?.askedBy?.agentIds.includes(agentId)) continue;
     const others = (workspace.answeredAgentIds ?? []).filter((id) => id !== agentId);
