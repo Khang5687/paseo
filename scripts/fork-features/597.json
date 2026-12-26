@@ -1,0 +1,9 @@
+{
+  "pr": 597,
+  "title": "fix(app): archive says the host is away, not that it is too old",
+  "tests": [
+    "packages/app/src/sidebar-selection/internal/archive-selected.test.ts",
+    "packages/app/src/workspace/use-workspace-archive.browser.test.tsx",
+    "packages/client/src/connection.test.ts"
+  ]
+}
