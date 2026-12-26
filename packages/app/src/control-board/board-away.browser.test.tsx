@@ -130,10 +130,16 @@ it("rule: the board says a part of it is empty only while its computer is here, 
         }
       },
     ),
-    {
-      ...RUNS,
-      // The wide board with no chat says its counts in the head.
-      examples: [[{ width: 1440, height: 900 }, 0, "gave up"]],
-    },
+    RUNS,
   );
 }, 60_000);
+
+it("leaves the zero counts out of the wide head while its computer is away", async () => {
+  clearBoard();
+  setHostReached(BOARD_HOST, "online");
+  await board.resize({ width: 1440, height: 900 });
+  await vi.waitFor(() => expect(said()).toContain("0 working"));
+  setHostReached(BOARD_HOST, "gave up");
+  await shown("board-away");
+  expect(said()).not.toContain("0 working");
+});

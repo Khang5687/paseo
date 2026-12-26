@@ -34,6 +34,8 @@ function showApp(isVisible: boolean): void {
   act(() => void document.dispatchEvent(new Event("visibilitychange")));
 }
 
+const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
 const openPage = () => renderHook(() => useHostReaches(COMPUTERS));
 type Page = ReturnType<typeof openPage>;
 
@@ -87,7 +89,7 @@ it("rule: every page calls a computer away once it was gone two seconds in the o
             if (next.reached === "online") goneMs.delete(id);
             else if (!goneMs.has(id)) goneMs.set(id, 0);
           }
-          act(() => void vi.advanceTimersByTime(waitMs));
+          wait(waitMs);
           if (isVisible) for (const [id, ms] of goneMs) goneMs.set(id, ms + waitMs);
           expect(away(page)).toEqual(
             COMPUTERS.filter((id) => (goneMs.get(id) ?? 0) >= AWAY_AFTER_MS),
@@ -95,24 +97,32 @@ it("rule: every page calls a computer away once it was gone two seconds in the o
         }
       },
     ),
-    {
-      examples: [
-        // Another computer comes and goes meanwhile.
-        [
-          [
-            { change: { computer: 0, reached: "tries again" }, waitMs: 1_500 },
-            { change: { computer: 1, reached: "gave up" }, waitMs: 600 },
-          ],
-        ],
-        // He opens a page just after the drop.
-        [
-          [
-            { change: { computer: 0, reached: "gave up" }, waitMs: 500 },
-            { change: "opens another page", waitMs: 0 },
-            { change: { computer: 0, reached: "tries again" }, waitMs: 1_500 },
-          ],
-        ],
-      ],
-    },
   );
+});
+
+it("counts from the drop, whatever another computer does and also on a page he opens later", () => {
+  let page = openApp();
+  setHostReached("laptop", "tries again");
+  wait(1_500);
+  setHostReached("desk", "gave up");
+  page.unmount();
+  page = openPage();
+  expect(away(page)).toEqual([]);
+  wait(500);
+  expect(away(page)).toEqual(["laptop"]);
+  wait(1_500);
+  expect(away(page)).toEqual(["laptop", "desk"]);
+});
+
+it("counts a second drop from the start", () => {
+  const page = openApp();
+  setHostReached("laptop", "gave up");
+  wait(1_000);
+  setHostReached("laptop", "online");
+  wait(500);
+  setHostReached("laptop", "gave up");
+  wait(1_000);
+  expect(away(page)).toEqual([]);
+  wait(1_000);
+  expect(away(page)).toEqual(["laptop"]);
 });
