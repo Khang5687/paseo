@@ -201,6 +201,9 @@ it("rule: What's new marks the builds after this app's, and a number of changes 
       const allowed = between.map(buildId);
       for (const entry of marked) expect(allowed).toContain(entry.id);
       if (newest > own) expect(marked[0]?.id).toBe(buildId(newest));
+      // A build that is on the host but not on GitHub yet is not in the list.
+      const last = buildId(Math.max(own, newest));
+      expect(status.builds.filter((entry) => entry.id > last)).toEqual([]);
       if (hostHasBoth) expect(marked).toHaveLength(between.length);
       for (const entry of marked) {
         expect(entry.changes).toEqual(build(Number(entry.id.slice(13, 15))).changes);

@@ -112,16 +112,17 @@ export function describeIosUpdate(
   const onHost = new Set(hostBuilds.map((build) => build.id));
   const oldestOnHost = hostBuilds.at(-1)?.id ?? "";
   const hostCovers = onHost.has(id) && (onHost.has(own.id) || own.id < oldestOnHost);
-  const builds = (hostCovers ? hostBuilds : release.builds).map((build) => ({
-    id: build.id,
-    sha: build.id === own.id ? own.sha : build.sha,
-    // The host says when a build ended. This app only knows its own id, which says when it began.
-    builtAt: forkBuildTime(build.id) ?? build.builtAt,
-    changes: build.changes,
-  }));
-  const changes = builds
-    .filter((build) => build.id > own.id && build.id <= release.id)
-    .flatMap((build) => build.changes);
+  const builds = (hostCovers ? hostBuilds : release.builds)
+    // BariStore does not have the host's later builds yet.
+    .filter((build) => build.id <= id)
+    .map((build) => ({
+      id: build.id,
+      sha: build.id === own.id ? own.sha : build.sha,
+      // The host says when a build ended. This app only knows its own id, which says when it began.
+      builtAt: forkBuildTime(build.id) ?? build.builtAt,
+      changes: build.changes,
+    }));
+  const changes = builds.filter((build) => build.id > own.id).flatMap((build) => build.changes);
   return {
     serverId: null,
     status: {
