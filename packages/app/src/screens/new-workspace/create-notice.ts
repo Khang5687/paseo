@@ -40,13 +40,19 @@ export function resolveCreateNotice(input: CreateNoticeInput): CreateNotice | nu
 }
 
 /**
- * Whether Create has to wait: he can press it before this device knows which provider he uses,
- * which it reads from the host as the app starts.
+ * Whether Create can make the chat now. Without the host it `waits`. It also does while the form has
+ * no provider yet: the form takes the one he used last once the host has said what it offers. A
+ * device that remembers none `needsModel`, however long it waits, so Create says so at once.
  */
-export function isProviderStillResolving(input: {
+export function resolveCreateReadiness(input: {
   provider: string | null;
+  /** What this device remembers, or was opened with. Undefined while it still reads that. */
+  rememberedProvider: string | null | undefined;
   isModelLoading: boolean;
   isConnected: boolean;
-}): boolean {
-  return input.provider === null && (input.isModelLoading || !input.isConnected);
+}): "ready" | "waits" | "needsModel" {
+  if (input.provider === null && input.rememberedProvider === null) return "needsModel";
+  if (!input.isConnected) return "waits";
+  if (input.provider !== null) return "ready";
+  return input.isModelLoading || input.rememberedProvider === undefined ? "waits" : "needsModel";
 }

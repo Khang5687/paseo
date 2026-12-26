@@ -8,6 +8,7 @@ import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
+import { Button } from "@/components/ui/button";
 import {
   ALERT_ICON_SIZE,
   type AlertSize,
@@ -21,12 +22,20 @@ import { hexColorWithAlpha } from "@/utils/color";
 export type AlertVariant = "default" | "info" | "success" | "warning" | "error";
 export type { AlertSize };
 
+export interface AlertAction {
+  label: string;
+  onPress: () => void;
+  testID?: string;
+}
+
 export interface AlertProps {
   title?: string;
   description?: ReactNode;
   variant?: AlertVariant;
   size?: AlertSize;
   children?: ReactNode;
+  /** One small button beside the text. More than one go below it, as `children`. */
+  action?: AlertAction | null;
   /** Shows a close button. The owner of the message clears it. */
   onDismiss?: () => void;
   testID?: string;
@@ -52,6 +61,7 @@ export function Alert({
   variant = "default",
   size = "md",
   children,
+  action,
   onDismiss,
   testID,
   role = "alert",
@@ -92,6 +102,11 @@ export function Alert({
           <View style={[styles.iconSlot, sized.iconSlot]}>{resolvedIcon}</View>
         ) : null}
         {leadContent ? <View style={styles.leadText}>{leadContent}</View> : null}
+        {action ? (
+          <Button variant="outline" size="sm" onPress={action.onPress} testID={action.testID}>
+            {action.label}
+          </Button>
+        ) : null}
         {onDismiss ? (
           <AlertDismissButton
             onPress={onDismiss}

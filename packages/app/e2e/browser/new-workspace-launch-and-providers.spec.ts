@@ -735,6 +735,14 @@ test.describe("New workspace provider defaults", () => {
       await page.goto(buildNewWorkspaceRoute({ serverId: getServerId(), projectId }));
       await submitNewWorkspacePrompt(page, "Start when you can");
       await expect(createNotice(page, "waitsForHost")).toBeVisible();
+      // The app draws the form anew when the theme changes; the chat still waits.
+      const box = page.getByRole("textbox", { name: "Message agent..." });
+      await box.evaluate((element) => element.setAttribute("data-drawn-before", ""));
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(page.locator("[data-drawn-before]")).toHaveCount(0);
+      // Longer than a form may be gone, so the chat waits because the form is back.
+      await page.waitForTimeout(1_500);
+      await expect(createNotice(page, "waitsForHost")).toBeVisible();
 
       host.connect();
       await expect(page.getByRole("button", { name: /^Select model \(.*stream/i })).toBeVisible({
@@ -749,6 +757,56 @@ test.describe("New workspace provider defaults", () => {
           .filter(({ agent }) => agent.cwd === workspace.repoPath)
           .map(({ agent }) => agent.provider),
       ).toEqual(["mock"]);
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  test("rule: with no connection Create asks for a model where it has none, and Cancel takes a waiting chat back", async ({
+    page,
+  }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "create-cancel-" });
+    const { projectId } = workspace;
+    const form = buildNewWorkspaceRoute({ serverId: getServerId(), projectId });
+    const madeChats = async () =>
+      (await workspace.client.fetchAgents()).entries.filter(
+        ({ agent }) => agent.cwd === workspace.repoPath,
+      );
+    try {
+      await gotoAppShell(page);
+      const host = await holdHostConnection(page);
+      await savePreferencesForNextLoad(page, null);
+      await page.goto(form);
+      await submitNewWorkspacePrompt(page, "Start when you can");
+      await expect(
+        page.getByRole("alert").filter({ hasText: "No model picked yet" }),
+      ).toBeVisible();
+      await expect(createNotice(page, "waitsForHost")).toHaveCount(0);
+
+      await savePreferencesForNextLoad(page, {
+        provider: "mock",
+        providerPreferences: { mock: { model: "ten-second-stream" } },
+      });
+      await page.goto(form);
+      await submitNewWorkspacePrompt(page, "Start when you can");
+      await expect(createNotice(page, "waitsForHost")).toBeVisible();
+      await page.getByTestId("create-notice-cancel").click();
+      await expect(createNotice(page, "waitsForHost")).toHaveCount(0);
+      const box = page.getByRole("textbox", { name: "Message agent..." });
+      await expect(box).toHaveText("Start when you can");
+      await expect(box).toBeEditable();
+
+      host.connect();
+      host.listProjects();
+      const create = composerRoot(page).getByRole("button", { name: "Create" });
+      await expect(page.getByRole("button", { name: /^Select model \(.*stream/i })).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(create).toBeEnabled();
+      expect(await madeChats()).toEqual([]);
+      await create.click();
+      await expect(page).toHaveURL(/\/workspace\//, { timeout: 60_000 });
+      await expect.poll(async () => (await madeChats()).length).toBe(1);
     } finally {
       await workspace.cleanup();
     }

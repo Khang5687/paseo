@@ -110,6 +110,7 @@ export const zhCN: TranslationResources = {
     bottomSheetBackdrop: "底部面板背景",
     back: "返回",
     loading: "加载中...",
+    hostNotConnected: "{{host}} 未连接",
     actions: {
       save: "保存",
       back: "返回",
@@ -669,7 +670,6 @@ export const zhCN: TranslationResources = {
     startFailed: "无法启动命令",
     closeFailed: "无法关闭终端",
     hostOffline: "主机离线。重新连接后即可运行此命令。",
-    hostNotConnected: "{{host}} 未连接",
     hostUnknown: "{{host}} 不是你的主机",
     homeUnknown: "{{host}} 未报告其主目录",
     workspaceFailed: "无法在 {{host}} 上打开工作区：{{error}}",
@@ -2064,6 +2064,7 @@ export const zhCN: TranslationResources = {
       createWorktreeFailed: "创建 worktree 失败",
       composerStateRequired: "出了点问题。请关闭后重试。",
       selectModel: "请选择模型",
+      selectModelLater: "尚未选择模型。{{host}} 恢复连接后即可选择。",
       branchInProjectDirectory:
         "{{branch}} 已在项目目录中检出。选择“项目目录”以在其中工作，或从它创建新分支。",
       branchInWorktree:

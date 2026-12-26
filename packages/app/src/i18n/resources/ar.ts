@@ -110,6 +110,7 @@ export const ar: TranslationResources = {
     bottomSheetBackdrop: "خلفية اللوحة السفلية",
     back: "خلف",
     loading: "تحميل...",
+    hostNotConnected: "{{host}} غير متصل",
     actions: {
       save: "حفظ",
       back: "خلف",
@@ -698,7 +699,6 @@ export const ar: TranslationResources = {
     startFailed: "تعذر بدء الأمر",
     closeFailed: "تعذر إغلاق الطرفية",
     hostOffline: "المضيف غير متصل. أعد الاتصال لتشغيل هذا الأمر.",
-    hostNotConnected: "{{host}} غير متصل",
     hostUnknown: "{{host}} ليس من مضيفيك",
     homeUnknown: "لم يُبلغ {{host}} عن مجلد المنزل",
     workspaceFailed: "تعذر فتح مساحة عمل على {{host}}: {{error}}",
@@ -2124,6 +2124,7 @@ export const ar: TranslationResources = {
       createWorktreeFailed: "فشل في إنشاء شجرة العمل",
       composerStateRequired: "حدث خطأ ما. أغلق هذا وحاول مرة أخرى.",
       selectModel: "اختر نموذجا",
+      selectModelLater: "لم تختر نموذجًا بعد. يمكنك اختيار واحد عندما يعود {{host}}.",
       branchInProjectDirectory:
         "الفرع {{branch}} مفعّل في مجلد المشروع. اختر مجلد المشروع للعمل عليه، أو أنشئ فرعًا جديدًا منه.",
       branchInWorktree:

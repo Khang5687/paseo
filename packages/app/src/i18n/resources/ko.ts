@@ -110,6 +110,7 @@ export const ko: TranslationResources = {
     bottomSheetBackdrop: "하단 시트 배경",
     back: "뒤로",
     loading: "불러오는 중...",
+    hostNotConnected: "{{host}}이(가) 연결되어 있지 않습니다",
     actions: {
       save: "저장",
       back: "뒤로",
@@ -675,7 +676,6 @@ export const ko: TranslationResources = {
     startFailed: "명령을 시작하지 못했습니다",
     closeFailed: "터미널을 닫지 못했습니다",
     hostOffline: "호스트가 오프라인입니다. 다시 연결하면 이 명령을 실행할 수 있습니다.",
-    hostNotConnected: "{{host}}이(가) 연결되어 있지 않습니다",
     hostUnknown: "{{host}}은(는) 내 호스트가 아닙니다",
     homeUnknown: "{{host}}이(가) 홈 폴더를 알려 주지 않았습니다",
     workspaceFailed: "{{host}}에서 워크스페이스를 열지 못했습니다: {{error}}",
@@ -2088,6 +2088,8 @@ export const ko: TranslationResources = {
       createWorktreeFailed: "워크트리를 생성하지 못했습니다",
       composerStateRequired: "문제가 발생했습니다. 닫고 다시 시도하세요.",
       selectModel: "모델을 선택하세요",
+      selectModelLater:
+        "아직 모델을 선택하지 않았습니다. {{host}}이(가) 다시 연결되면 선택할 수 있습니다.",
       branchInProjectDirectory:
         "{{branch}} 브랜치는 프로젝트 디렉터리에 체크아웃되어 있습니다. 거기서 작업하려면 프로젝트 디렉터리를 선택하거나, 새 브랜치를 만드세요.",
       branchInWorktree:

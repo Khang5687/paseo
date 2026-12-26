@@ -111,6 +111,7 @@ export const ptBR: TranslationResources = {
     bottomSheetBackdrop: "Fundo do painel inferior",
     back: "Voltar",
     loading: "Carregando...",
+    hostNotConnected: "{{host}} não está conectado",
     actions: {
       save: "Salvar",
       back: "Voltar",
@@ -679,7 +680,6 @@ export const ptBR: TranslationResources = {
     startFailed: "Não foi possível iniciar o comando",
     closeFailed: "Não foi possível fechar o terminal",
     hostOffline: "Host offline. Reconecte para executar este comando.",
-    hostNotConnected: "{{host}} não está conectado",
     hostUnknown: "{{host}} não é um dos seus hosts",
     homeUnknown: "{{host}} não informou sua pasta pessoal",
     workspaceFailed: "Não foi possível abrir um workspace em {{host}}: {{error}}",
@@ -2111,6 +2111,8 @@ export const ptBR: TranslationResources = {
       createWorktreeFailed: "Falha ao criar worktree",
       composerStateRequired: "Algo deu errado. Feche isto e tente de novo.",
       selectModel: "Selecione um modelo",
+      selectModelLater:
+        "Nenhum modelo escolhido ainda. Você poderá escolher um quando {{host}} voltar.",
       branchInProjectDirectory:
         "{{branch}} está em uso no diretório do projeto. Escolha Diretório do projeto para trabalhar nela, ou crie uma branch a partir dela.",
       branchInWorktree:

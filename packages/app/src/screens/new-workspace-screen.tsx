@@ -133,10 +133,10 @@ import {
   type SetupInputs,
   type SetupPlacement,
 } from "./new-workspace/setup-model";
-import { isProviderStillResolving, resolveCreateNotice } from "./new-workspace/create-notice";
+import { resolveCreateNotice, resolveCreateReadiness } from "./new-workspace/create-notice";
 import { CreateNoticeLine } from "./new-workspace/create-notice-line";
 import type { PickedProject } from "./new-workspace/picked-project";
-import { useSubmitWhenReady } from "./new-workspace/use-submit-when-ready";
+import { useSubmitWhenReady, type HeldRequests } from "./new-workspace/use-submit-when-ready";
 import type { IsolationChoice } from "./new-workspace/form";
 import { shortenPath } from "@/utils/shorten-path";
 import {
@@ -1008,7 +1008,9 @@ export function NewWorkspaceScreen({
   const [creationResult, setCreationResult] = useState<
     WorkspaceCreationResult | { workspace: null }
   >({ workspace: null });
-  const [pendingAction, setPendingAction] = useState<"chat" | "empty" | "terminal" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"chat" | "empty" | "terminal" | null>(() =>
+    heldChats.has(draftKey) ? "chat" : null,
+  );
   const [pickerOpen, setPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const openAddProjectPicker = useOpenAddProject();
@@ -1574,13 +1576,28 @@ export function NewWorkspaceScreen({
     setErrorMessage(null);
     setPendingAction("chat");
   }, []);
-  const createChat = useCreateChat({
+  const handleReleaseChat = useCallback(() => setPendingAction(null), []);
+  const hostLabel = labelOfHost(allHosts, selectedServerId);
+  const handleNeedsModel = useCallback(
+    (canPick: boolean) =>
+      setErrorMessage(
+        canPick
+          ? t("newWorkspace.errors.selectModel")
+          : t("newWorkspace.errors.selectModelLater", { host: hostLabel }),
+      ),
+    [hostLabel, t],
+  );
+  const { create: createChat, cancel: cancelChat } = useCreateChat({
+    draftKey,
     composerState,
+    forkDraftSetup,
     isConnected,
     hostProjectsLoaded,
     workingDirectory,
     submit: submitNewWorkspace,
     onHold: handleHoldChat,
+    onRelease: handleReleaseChat,
+    onNeedsModel: handleNeedsModel,
   });
   const handleSubmitNewWorkspace = useCallback(
     (payload: MessagePayload) => {
@@ -1624,7 +1641,8 @@ export function NewWorkspaceScreen({
     blocksCreate,
     blocksVoiceChat,
   } = useCreateNotice({
-    host: allHosts.find((host) => host.serverId === selectedServerId),
+    hostLabel,
+    onCancel: cancelChat,
     composerState,
     draft: chatDraft,
     isPending,
@@ -1906,18 +1924,36 @@ export function NewWorkspaceScreen({
   );
 }
 
+function labelOfHost(hosts: readonly HostProfile[], serverId: string): string {
+  return hosts.find((host) => host.serverId === serverId)?.label ?? "";
+}
+
+/** The chats that wait for their host, by draft. */
+const heldChats: HeldRequests<ChatSubmission> = new Map();
+
 type DraftComposerState = ReturnType<typeof useAgentInputDraft>["composerState"];
 
-/** What makes the chat. Pressed before the app knows his project and provider, it waits for them. */
+/**
+ * What makes the chat. Pressed without the host, or before the app knows his project and provider,
+ * it waits for them; `cancel` takes that back and is null while nothing waits. With no model to wait
+ * for it asks for one.
+ */
 function useCreateChat({
+  draftKey,
   composerState,
+  forkDraftSetup,
   isConnected,
   hostProjectsLoaded,
   workingDirectory,
   submit,
   onHold,
+  onRelease,
+  onNeedsModel,
 }: {
+  draftKey: string;
   composerState: DraftComposerState;
+  /** A fork starts with the provider of the chat it comes from. */
+  forkDraftSetup: PendingWorkspaceDraftSetup | null;
   isConnected: boolean;
   hostProjectsLoaded: boolean;
   workingDirectory: string | null;
@@ -1926,28 +1962,54 @@ function useCreateChat({
     onAgentCreated?: CreateChatAgentInput["onAgentCreated"],
   ) => Promise<void>;
   onHold: () => void;
-}): (submission: ChatSubmission) => Promise<void> {
-  const isProjectKnown = workingDirectory !== null || hostProjectsLoaded;
-  const isProviderResolving = isProviderStillResolving({
+  onRelease: () => void;
+  /** `canPick`: whether the device has models to pick from. */
+  onNeedsModel: (canPick: boolean) => void;
+}): { create: (submission: ChatSubmission) => Promise<void>; cancel: (() => void) | null } {
+  const { preferences, isLoading: isPreferencesLoading } = useFormPreferences();
+  const lastProvider = isPreferencesLoading ? undefined : (preferences.provider ?? null);
+  const readiness = resolveCreateReadiness({
     provider: composerState?.selectedProvider ?? null,
+    rememberedProvider: forkDraftSetup?.setup.provider ?? lastProvider,
     isModelLoading: composerState?.isModelLoading ?? false,
     isConnected,
   });
-  const isReady = isProjectKnown && !isProviderResolving;
+  const isProjectKnown = workingDirectory !== null || hostProjectsLoaded;
+  const isReady = isProjectKnown && readiness !== "waits";
+  const canPickModel = isConnected || (composerState?.allProviderEntries?.length ?? 0) > 0;
   const submitChat = useCallback(
     ({ payload, onAgentCreated }: ChatSubmission) =>
       // The folder may have been unknown too when he pressed.
       submit({ ...payload, cwd: workingDirectory ?? payload.cwd }, onAgentCreated),
     [submit, workingDirectory],
   );
-  const submitWhenReady = useSubmitWhenReady(isReady, submitChat);
-  return useCallback(
-    (submission) => {
+  const { submit: submitWhenReady, cancel: dropHeld } = useSubmitWhenReady({
+    requests: heldChats,
+    form: draftKey,
+    isReady,
+    submit: submitChat,
+  });
+  const create = useCallback(
+    async (submission: ChatSubmission) => {
+      if (readiness === "needsModel") {
+        onNeedsModel(canPickModel);
+        return;
+      }
       if (!isReady) onHold();
-      return submitWhenReady(submission);
+      await submitWhenReady(submission);
     },
-    [isReady, onHold, submitWhenReady],
+    [canPickModel, isReady, onHold, onNeedsModel, readiness, submitWhenReady],
   );
+  const cancel = useMemo(
+    () =>
+      dropHeld &&
+      (() => {
+        dropHeld();
+        onRelease();
+      }),
+    [dropHeld, onRelease],
+  );
+  return { create, cancel };
 }
 
 type MessageDraft = Pick<ReturnType<typeof useAgentInputDraft>, "textSource" | "attachments">;
@@ -1960,7 +2022,8 @@ function useHasMessage({ textSource, attachments }: MessageDraft): boolean {
 
 /** The line above the message box, and whether Create has to wait for him to change something. */
 function useCreateNotice(input: {
-  host: HostProfile | undefined;
+  hostLabel: string;
+  onCancel: (() => void) | null;
   composerState: DraftComposerState;
   draft: MessageDraft;
   isPending: boolean;
@@ -1968,7 +2031,7 @@ function useCreateNotice(input: {
   isFork: boolean;
   isSubmissionInFlight: boolean;
 }): { line: ReactElement | null; blocksCreate: boolean; blocksVoiceChat: boolean } {
-  const { composerState, host, isSubmissionInFlight } = input;
+  const { composerState, hostLabel, isSubmissionInFlight, onCancel } = input;
   const startsChat = useHasMessage(input.draft);
   const { preferences } = useFormPreferences();
   const provider = composerState?.selectedProvider ?? null;
@@ -1985,7 +2048,7 @@ function useCreateNotice(input: {
   });
   const isProviderGone = notice?.kind === "providerGone";
   return {
-    line: notice ? <CreateNoticeLine notice={notice} host={host?.label ?? ""} /> : null,
+    line: notice ? <CreateNoticeLine notice={notice} host={hostLabel} onCancel={onCancel} /> : null,
     // With nothing in the box Create makes an empty workspace, which needs no provider.
     blocksCreate: isSubmissionInFlight || (isProviderGone && startsChat),
     blocksVoiceChat: isSubmissionInFlight || isProviderGone,
