@@ -4,10 +4,10 @@ const pkg = require("./package.json");
 const withAndroidAsyncStorageSize = require("./plugins/with-android-async-storage-size");
 const withAndroidDisableViewPreallocation = require("./plugins/with-android-disable-view-preallocation");
 const withAndroidIgnoreBoldText = require("./plugins/with-android-ignore-bold-text");
-const withAndroidOldStartLink = require("./plugins/with-android-old-start-link");
 const withAndroidOptionalCamera = require("./plugins/with-android-optional-camera");
 const withAndroidProfileable = require("./plugins/with-android-profileable");
 const withAndroidSplashWindowBackground = require("./plugins/with-android-splash-window-background");
+const withAndroidStartLink = require("./plugins/with-android-start-link");
 const withAndroidTransparentNavigationBar = require("./plugins/with-android-transparent-navigation-bar");
 const withFdroidAutolinking = require("./plugins/with-fdroid-autolinking");
 const withPasteInput = require("./plugins/with-paste-input");
@@ -204,7 +204,7 @@ module.exports = ({ config } = {}) => {
       withAndroidSavedState,
       withAndroidDisableViewPreallocation,
       withAndroidIgnoreBoldText,
-      withAndroidOldStartLink,
+      withAndroidStartLink,
       [withAndroidAsyncStorageSize, 64],
       ...buildProfile.cameraPlugins,
       withAndroidOptionalCamera,

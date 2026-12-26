@@ -166,9 +166,9 @@ near-empty bundle:
 ./gradlew :paseo-saved-state:connectedDebugAndroidTest --no-daemon --max-workers=2 -Dorg.gradle.parallel=false
 ```
 
-`plugins/with-android-old-start-link.js` makes `MainActivity` forget the link of an intent Android hands
-it a second time. Without it, an app that was opened by a link, shut by Android and opened with its
-icon opens that old link again.
+`plugins/with-android-start-link.js` keeps `getInitialURL` true after Android shut the app. Android
+starts the activity again with the intent it was first opened with, so without the plugin the icon
+opens an old link again, and a link tapped now is lost.
 
 ### Diagnostic logs without ADB
 
