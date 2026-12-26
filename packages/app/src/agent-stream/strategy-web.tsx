@@ -1701,12 +1701,16 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       scrollByPage: (direction) => {
         const scrollContainer = scrollContainerRef.current;
         if (!isActiveRef.current || !scrollContainer) return;
-        if (direction === -1) markUpwardViewportInput();
-        // At once, not smooth: a held key adds up, and the scroll counts as his while it is fresh.
+        const before = scrollContainer.scrollTop;
+        // At once, not smooth, so a held key adds up.
         scrollContainer.scrollBy({
           top: direction * scrollContainer.clientHeight * SCROLL_PAGE_RATIO,
           behavior: "auto",
         });
+        if (direction === 1) return;
+        markUpwardViewportInput();
+        // Not left to the scroll event: output that comes first would pull the chat back down.
+        if (scrollContainer.scrollTop < before) stopFollowingOutputFromUserIntent();
       },
       prepareForViewportChange: () => {
         if (!followOutputRef.current) {
@@ -1744,6 +1748,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     scheduleStickToBottom,
     scrollToMessage,
     setFollowOutput,
+    stopFollowingOutputFromUserIntent,
     stopJumpSettling,
     viewportRef,
   ]);

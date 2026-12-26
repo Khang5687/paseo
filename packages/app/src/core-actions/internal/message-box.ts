@@ -5,12 +5,13 @@ import {
   collectAllPanes,
   collectAllTabs,
   findPaneById,
+  findPaneContainingTab,
   type WorkspaceLayout,
 } from "@/stores/workspace-layout-actions";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { PaneTabFocusHistory } from "@/stores/workspace-tab-focus-policy";
 import { focusWithRetries } from "@/utils/web-focus";
-import { buildWorkspaceTabPersistenceKey, type WorkspaceTabTarget } from "@/workspace-tabs/model";
+import { buildWorkspaceTabPersistenceKey, type WorkspaceTab } from "@/workspace-tabs/model";
 import type { AppShell } from "./app-shell-runs";
 
 const DECLINED: ActionDeclined = { handled: false };
@@ -23,17 +24,18 @@ const DECLINED: ActionDeclined = { handled: false };
 export function findChatToWriteIn(
   layout: Pick<WorkspaceLayout, "root" | "focusedPaneId">,
   history: PaneTabFocusHistory,
-): WorkspaceTabTarget | null {
-  const targets = new Map(collectAllTabs(layout.root).map((tab) => [tab.tabId, tab.target]));
+): WorkspaceTab | null {
+  const tabs = new Map(collectAllTabs(layout.root).map((tab) => [tab.tabId, tab]));
   const focused = findPaneById(layout.root, layout.focusedPaneId);
-  if (focused?.focusedTabId && targets.get(focused.focusedTabId)?.kind === "browser") return null;
+  if (focused?.focusedTabId && tabs.get(focused.focusedTabId)?.target.kind === "browser")
+    return null;
   const others = collectAllPanes(layout.root).filter((pane) => pane.id !== focused?.id);
   const panes = focused ? [focused, ...others] : others;
   const onScreen = panes.map((pane) => pane.focusedTabId);
   const lastUsed = panes.flatMap((pane) => (history[pane.id] ?? []).concat(pane.tabIds));
   for (const tabId of onScreen.concat(lastUsed)) {
-    const target = tabId ? targets.get(tabId) : undefined;
-    if (target?.kind === "agent" || target?.kind === "draft") return target;
+    const tab = tabId ? tabs.get(tabId) : undefined;
+    if (tab?.target.kind === "agent" || tab?.target.kind === "draft") return tab;
   }
   return null;
 }
@@ -50,34 +52,57 @@ export function useGoToMessageBox({
   const actions = useActionRegistry();
   const isAskingChat = useRef(false);
 
-  useActionHandler("paseo/message-input.focus", () => {
+  const findDestination = () => {
     // Focus that comes back by itself stays in the tab he is on.
-    if (isAskingChat.current || isReturningFocus()) return DECLINED;
+    if (isAskingChat.current || isReturningFocus()) return null;
     const workspace = selectedWorkspace();
     const key = workspace && buildWorkspaceTabPersistenceKey(workspace);
-    if (!workspace || !key) return DECLINED;
+    if (!workspace || !key) return null;
     const store = useWorkspaceLayoutStore.getState();
     const layout = store.layoutByWorkspace[key];
     const chat =
       layout && findChatToWriteIn(layout, store.paneTabFocusHistoryByWorkspace[key] ?? {});
-    if (!chat) return DECLINED;
+    return chat ? { workspace, key, chat } : null;
+  };
+
+  const goToMessageBox = (): void | ActionDeclined => {
+    const destination = findDestination();
+    if (!destination) return DECLINED;
+    const { workspace, key, chat } = destination;
     navigateToWorkspace({
       serverId: workspace.serverId,
       workspaceId: workspace.workspaceId,
-      target: chat,
+      target: chat.target,
     });
-    let hasAnswered = false;
+    const isStillThere = () => {
+      const now = selectedWorkspace();
+      if (!now || buildWorkspaceTabPersistenceKey(now) !== key) return false;
+      const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[key];
+      return (
+        !!layout && findPaneContainingTab(layout.root, chat.tabId)?.focusedTabId === chat.tabId
+      );
+    };
+    let isDone = false;
     focusWithRetries({
       deferInitialAttempt: true,
       focus: () => {
+        if (!isStillThere()) {
+          isDone = true;
+          return;
+        }
         isAskingChat.current = true;
         try {
-          hasAnswered = actions.dispatch("paseo/message-input.focus");
+          isDone = actions.dispatch("paseo/message-input.focus");
         } finally {
           isAskingChat.current = false;
         }
       },
-      isFocused: () => hasAnswered,
+      isFocused: () => isDone,
     });
+  };
+
+  // Off when there is no chat to go to, so the key is free for another shortcut.
+  useActionHandler("paseo/message-input.focus", goToMessageBox, {
+    enabled: () => findDestination() !== null,
   });
 }

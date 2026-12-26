@@ -33,13 +33,14 @@ describe("findChatToWriteIn", () => {
   it("picks the chat used last in the pane, not the first one", () => {
     const root = pane("main", ["chat-1", "chat-2", "files"], "files");
     expect(
-      findChatToWriteIn({ root, focusedPaneId: "main" }, { main: ["files", "chat-2", "chat-1"] }),
-    ).toBe(TARGETS["chat-2"]);
+      findChatToWriteIn({ root, focusedPaneId: "main" }, { main: ["files", "chat-2", "chat-1"] })
+        ?.tabId,
+    ).toBe("chat-2");
   });
 
   it("picks a chat that was never opened here when no other was", () => {
     const root = pane("main", ["terminal", "chat-1"], "terminal");
-    expect(findChatToWriteIn({ root, focusedPaneId: "main" }, {})).toBe(TARGETS["chat-1"]);
+    expect(findChatToWriteIn({ root, focusedPaneId: "main" }, {})?.tabId).toBe("chat-1");
   });
 
   it("prefers the chat on screen beside the tab over one behind it", () => {
@@ -47,14 +48,14 @@ describe("findChatToWriteIn", () => {
       pane("left", ["chat-1", "files"], "files"),
       pane("right", ["chat-2", "chat-3"], "chat-3"),
     );
-    expect(findChatToWriteIn({ root, focusedPaneId: "left" }, { left: ["files", "chat-1"] })).toBe(
-      TARGETS["chat-3"],
-    );
+    expect(
+      findChatToWriteIn({ root, focusedPaneId: "left" }, { left: ["files", "chat-1"] })?.tabId,
+    ).toBe("chat-3");
   });
 
   it("takes a new chat that has not started yet", () => {
     const root = pane("main", ["draft", "files"], "files");
-    expect(findChatToWriteIn({ root, focusedPaneId: "main" }, {})).toBe(TARGETS.draft);
+    expect(findChatToWriteIn({ root, focusedPaneId: "main" }, {})?.tabId).toBe("draft");
   });
 
   it("finds none without a chat, and none from a browser tab, which has an address bar", () => {
