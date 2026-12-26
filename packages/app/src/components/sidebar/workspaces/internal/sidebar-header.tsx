@@ -37,7 +37,10 @@ import {
   sidebarGroupStyles,
 } from "@/components/sidebar/sidebar-group-header";
 import { sectionActionSlot } from "@/components/sidebar/sidebar-metrics";
-import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import {
+  getSidebarRowBackdrop,
+  useSidebarSurface,
+} from "@/components/sidebar/sidebar-row-backdrop";
 import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
 import { swallowTouchRelease } from "@/components/sidebar/swallow-touch-release";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
@@ -399,7 +402,9 @@ function GroupHeaderWithMenu({
     ],
     [isDragging, isHovered],
   );
+  const sidebarSurface = useSidebarSurface();
   const backdrop = getSidebarRowBackdrop({
+    sidebar: sidebarSurface,
     isDragging,
     isHighlighted,
     selected: false,
@@ -517,7 +522,9 @@ function PlainGroupHeader({
     ],
     [isDragging, isHovered],
   );
+  const sidebarSurface = useSidebarSurface();
   const backdrop = getSidebarRowBackdrop({
+    sidebar: sidebarSurface,
     isDragging,
     isHighlighted,
     selected: false,

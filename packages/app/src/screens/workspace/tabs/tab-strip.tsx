@@ -61,6 +61,7 @@ import {
 import { buildDeterministicWorkspaceTabId } from "@/workspace-tabs/identity";
 import { getCloseButtonTestId } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import {
   resolveWorkspaceTabChipBackdrop,
@@ -77,7 +78,7 @@ import {
 } from "@/components/ui/pane-content-toolbar";
 import { smallIconButtonChromeFrameSize } from "@/components/ui/icon-button-chrome";
 import {
-  HorizontalScrollBoundaryShades,
+  HorizontalScrollFade,
   useHorizontalScrollBoundary,
 } from "@/components/ui/horizontal-scroll-boundary";
 
@@ -473,6 +474,17 @@ const TabRowHover = createContext<{
   tabCount: number;
 } | null>(null);
 
+/**
+ * Whether the name ends before the close button instead of running under its fade: without a hover
+ * the button is always there, and over background art the fade has nothing to paint with while the
+ * spinner of a closing tab shows.
+ */
+function useNameEndsBeforeClose(isClosingTab: boolean): boolean {
+  const revealsWithoutHover = useRevealsWithoutHover();
+  const hasArtBehind = useArtBehindContent();
+  return revealsWithoutHover || (isClosingTab && hasArtBehind);
+}
+
 function TabChip({
   tab,
   index,
@@ -536,9 +548,7 @@ function TabChip({
     isFilled,
   });
   const showCloseButton = allowCloseButton && presentation.showCloseButton;
-  // Without a hover the close button is always there, so the name ends before it instead of
-  // running under its fade.
-  const hasOwnCloseRoom = showCloseButton && revealsWithoutHover;
+  const hasOwnCloseRoom = useNameEndsBeforeClose(isClosingTab) && showCloseButton;
   const showCloseControl = showCloseButton && (hovered || hasOwnCloseRoom || isClosingTab);
   // Capped, so only a tab too narrow for the full reach renders again after its first layout.
   const [closeReachWidth, setCloseReachWidth] = useState(TAB_FULL_CLOSE_REACH_WIDTH);
@@ -756,46 +766,43 @@ function buildWorkspaceTabLayoutMetrics(input: {
 
 /**
  * Owns its own scroll-boundary state so transitioning back into overflow mode always starts
- * with a clean zero scroll offset instead of carrying stale shade visibility from an earlier
+ * with a clean zero scroll offset instead of carrying stale fades from an earlier
  * overflow session.
  */
 function OverflowTabScrollView({
   scroll,
-  rail,
   children,
 }: {
   scroll: WorkspaceTabsScrollHandle;
-  rail: WorkspaceTabRailSurface;
   children: ReactNode;
 }) {
   const tabScrollBoundary = useHorizontalScrollBoundary({
     onViewportChange: scroll.onViewportChange,
   });
   return (
-    <>
-      <Animated.ScrollView
-        ref={scroll.ref}
-        horizontal
-        scrollEnabled
-        testID="workspace-tabs-scroll"
-        style={[styles.tabsScroll, styles.tabsScrollOverflow]}
-        contentContainerStyle={styles.tabsContent}
-        showsHorizontalScrollIndicator={false}
-        onLayout={tabScrollBoundary.onLayout}
-        onContentSizeChange={tabScrollBoundary.onContentSizeChange}
-        onScroll={tabScrollBoundary.onScroll}
-        scrollEventThrottle={16}
-      >
-        {children}
-      </Animated.ScrollView>
-      <HorizontalScrollBoundaryShades
-        visible
-        backdrop={rail}
-        testIDPrefix="workspace-tabs-scroll-shade"
-        leftStyle={tabScrollBoundary.leftShadeStyle}
-        rightStyle={tabScrollBoundary.rightShadeStyle}
-      />
-    </>
+    <HorizontalScrollFade
+      hidden={tabScrollBoundary.hidden}
+      style={[styles.tabsScroll, styles.tabsScrollOverflow]}
+    >
+      {(fade) => (
+        <Animated.ScrollView
+          {...fade.props}
+          ref={scroll.ref}
+          horizontal
+          scrollEnabled
+          testID="workspace-tabs-scroll"
+          style={[styles.tabsScroll, styles.tabsScrollOverflow, fade.style]}
+          contentContainerStyle={styles.tabsContent}
+          showsHorizontalScrollIndicator={false}
+          onLayout={tabScrollBoundary.onLayout}
+          onContentSizeChange={tabScrollBoundary.onContentSizeChange}
+          onScroll={tabScrollBoundary.onScroll}
+          scrollEventThrottle={16}
+        >
+          {children}
+        </Animated.ScrollView>
+      )}
+    </HorizontalScrollFade>
   );
 }
 
@@ -975,9 +982,7 @@ export function TabStrip({
       <WorkspaceExitFocusModeButton visible={focusModeEnabled} onPress={onExitFocusMode} />
       <View style={styles.tabsScrollContainer}>
         {layout.requiresHorizontalScrollFallback ? (
-          <OverflowTabScrollView scroll={tabsScroll} rail={rail}>
-            {tabItems}
-          </OverflowTabScrollView>
+          <OverflowTabScrollView scroll={tabsScroll}>{tabItems}</OverflowTabScrollView>
         ) : (
           <View
             testID="workspace-tabs-scroll"
