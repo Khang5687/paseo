@@ -10,9 +10,9 @@
 
 // Block segment view for fenced code blocks (see SegmentRenderer.m):
 // a fixed header bar (language name, copy button) above a horizontally
-// scrolling, non-wrapping code pane. The container's drawRect: draws
-// background, border, label, and divider; only the copy button and the
-// scroll view are subviews. Syntax coloring comes from the
+// scrolling, non-wrapping code pane. On iOS the container's layer is the
+// background and border, and a header view draws label and divider; on macOS
+// the container's drawRect: draws all four. Syntax coloring comes from the
 // ENRMCodeBlockHighlighter seam and falls back to plain text. The box
 // visuals must stay in sync with the commonmark flavor's CodeBlockBackground.
 //
@@ -145,8 +145,37 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   return (0.299 * r + 0.587 * g + 0.114 * b) < 0.5;
 }
 
-// Scrollable code pane content. Draws the attributed code unwrapped at a
-// fixed origin; the hosting ENRMCodeBlockContainerView draws everything else.
+// A growing block gets its code again many times a second. Its lines sit in views of this many, one
+// under the other, so that only the last one is laid out and drawn again.
+static const NSUInteger kENRMCodeLinesPerView = 40;
+
+static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nullable code)
+{
+  NSMutableArray<NSAttributedString *> *parts = [NSMutableArray array];
+  NSString *text = code.string;
+  NSUInteger partStart = 0;
+  NSUInteger lineStart = 0;
+  NSUInteger lineCount = 0;
+  while (lineStart < text.length) {
+    NSUInteger nextLine = 0;
+    NSUInteger lineEnd = 0;
+    [text getLineStart:NULL end:&nextLine contentsEnd:&lineEnd forRange:NSMakeRange(lineStart, 0)];
+    lineCount++;
+    // A part never ends on an empty line: TextKit sizes one at the end of a text on its own terms.
+    if (nextLine < text.length && lineCount >= kENRMCodeLinesPerView && lineEnd > lineStart) {
+      [parts addObject:[code attributedSubstringFromRange:NSMakeRange(partStart, lineEnd - partStart)]];
+      partStart = nextLine;
+      lineCount = 0;
+    }
+    lineStart = nextLine;
+  }
+  if (partStart < text.length) {
+    [parts addObject:[code attributedSubstringFromRange:NSMakeRange(partStart, text.length - partStart)]];
+  }
+  return parts;
+}
+
+// Some lines of the code. Draws them unwrapped at a fixed origin.
 //
 // The TextKit stack (storage/layout manager/container) is built and laid out
 // once, when attributedCode is set, then cached: drawRect: only paints the
@@ -155,21 +184,101 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
 // but the layout is no longer thrown away on every draw. The container is
 // unbounded (lines never wrap) with zero line-fragment padding and font leading
 // disabled, matching the NSStringDrawing origin the block used before.
-@interface ENRMCodeBlockContentView : RCTUIView
+@interface ENRMCodeBlockPartView : RCTUIView
 @property (nonatomic, strong, nullable) NSAttributedString *attributedCode;
 @property (nonatomic, assign) CGPoint textOrigin;
+@property (nonatomic, readonly) CGSize usedSize;
+@end
+
+@implementation ENRMCodeBlockPartView {
+  NSTextStorage *_textStorage;
+  NSLayoutManager *_layoutManager;
+  NSTextContainer *_textContainer;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+  self = [super initWithFrame:frame];
+#if !TARGET_OS_OSX
+  self.backgroundColor = [UIColor clearColor];
+  self.contentMode = UIViewContentModeRedraw;
+  self.userInteractionEnabled = NO;
+#endif
+  return self;
+}
+
+#if TARGET_OS_OSX
+- (BOOL)isFlipped
+{
+  return YES;
+}
+
+- (NSView *)hitTest:(NSPoint)point
+{
+  return nil;
+}
+#endif
+
+- (void)redraw
+{
+#if !TARGET_OS_OSX
+  [self setNeedsDisplay];
+#else
+  [self setNeedsDisplay:YES];
+#endif
+}
+
+- (void)setAttributedCode:(nullable NSAttributedString *)attributedCode
+{
+  _attributedCode = attributedCode;
+  _textStorage = [[NSTextStorage alloc] initWithAttributedString:attributedCode];
+  _layoutManager = [[NSLayoutManager alloc] init];
+  _layoutManager.usesFontLeading = ENRMLayoutManagerUsesFontLeading;
+  _textContainer = [[NSTextContainer alloc] initWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+  _textContainer.lineFragmentPadding = 0;
+  _textContainer.maximumNumberOfLines = 0;
+  [_layoutManager addTextContainer:_textContainer];
+  [_textStorage addLayoutManager:_layoutManager];
+  [_layoutManager ensureLayoutForTextContainer:_textContainer];
+  _usedSize = [_layoutManager usedRectForTextContainer:_textContainer].size;
+  [self redraw];
+}
+
+- (void)setTextOrigin:(CGPoint)textOrigin
+{
+  if (CGPointEqualToPoint(_textOrigin, textOrigin)) {
+    return;
+  }
+  _textOrigin = textOrigin;
+  [self redraw];
+}
+
+- (void)drawRect:(CGRect)rect
+{
+  // Only paint the glyphs intersecting the dirty rect. The rect is in view
+  // space, the layout in container space.
+  CGRect boundingRect = CGRectOffset(rect, -self.textOrigin.x, -self.textOrigin.y);
+  NSRange glyphRange = [_layoutManager glyphRangeForBoundingRect:boundingRect inTextContainer:_textContainer];
+  [_layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:self.textOrigin];
+}
+
+@end
+
+// Scrollable code pane content: the code in ENRMCodeBlockPartViews. The hosting
+// ENRMCodeBlockContainerView draws everything else.
+@interface ENRMCodeBlockContentView : RCTUIView
+@property (nonatomic, strong, nullable) NSAttributedString *attributedCode;
 // Laid-out content width, for the horizontal scroll extent. Free once the
-// cached stack exists; no separate measurement pass.
+// parts are laid out; no separate measurement pass.
 @property (nonatomic, readonly) CGFloat usedWidth;
 #if TARGET_OS_OSX
 @property (nonatomic, copy, nullable) NSMenu * (^menuProvider)(void);
 #endif
+- (void)layoutPartsFromOrigin:(CGPoint)origin;
 @end
 
 @implementation ENRMCodeBlockContentView {
-  NSTextStorage *_textStorage;
-  NSLayoutManager *_layoutManager;
-  NSTextContainer *_textContainer;
+  NSMutableArray<ENRMCodeBlockPartView *> *_partViews;
 }
 
 #if TARGET_OS_OSX
@@ -187,47 +296,62 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
 - (void)setAttributedCode:(nullable NSAttributedString *)attributedCode
 {
   _attributedCode = attributedCode;
-  if (attributedCode.length == 0) {
-    _textStorage = nil;
-    _layoutManager = nil;
-    _textContainer = nil;
-    return;
+  _partViews = _partViews ?: [NSMutableArray array];
+  NSArray<NSAttributedString *> *parts = ENRMCodeBlockParts(attributedCode);
+  while (_partViews.count > parts.count) {
+    [_partViews.lastObject removeFromSuperview];
+    [_partViews removeLastObject];
   }
-  _textStorage = [[NSTextStorage alloc] initWithAttributedString:attributedCode];
-  _layoutManager = [[NSLayoutManager alloc] init];
-  _layoutManager.usesFontLeading = ENRMLayoutManagerUsesFontLeading;
-  _textContainer = [[NSTextContainer alloc] initWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
-  _textContainer.lineFragmentPadding = 0;
-  _textContainer.maximumNumberOfLines = 0;
-  [_layoutManager addTextContainer:_textContainer];
-  [_textStorage addLayoutManager:_layoutManager];
-  [_layoutManager ensureLayoutForTextContainer:_textContainer];
+  _usedWidth = 0;
+  for (NSUInteger i = 0; i < parts.count; i++) {
+    if (i == _partViews.count) {
+      ENRMCodeBlockPartView *view = [[ENRMCodeBlockPartView alloc] initWithFrame:CGRectZero];
+      [_partViews addObject:view];
+      [self addSubview:view];
+    }
+    ENRMCodeBlockPartView *view = _partViews[i];
+    if (![parts[i] isEqualToAttributedString:view.attributedCode]) {
+      view.attributedCode = parts[i];
+    }
+    _usedWidth = MAX(_usedWidth, ceil(view.usedSize.width));
+  }
 }
 
-- (CGFloat)usedWidth
+- (void)layoutPartsFromOrigin:(CGPoint)origin
 {
-  if (!_layoutManager) {
-    return 0;
+  // Glyphs can reach out of their line, so each view covers the padding around its lines as well.
+  CGFloat bleed = MIN(origin.x, origin.y);
+  CGFloat left = floor(origin.x - bleed);
+  CGFloat y = origin.y;
+  for (ENRMCodeBlockPartView *view in _partViews) {
+    // The view sits on whole points, the text where it would be in one view for all lines.
+    CGFloat top = floor(y - bleed);
+    CGSize size = view.usedSize;
+    view.textOrigin = CGPointMake(origin.x - left, y - top);
+    view.frame = CGRectMake(left, top, ceil(origin.x - left + size.width + bleed), ceil(y - top + size.height + bleed));
+    y += size.height;
   }
-  return ceil([_layoutManager usedRectForTextContainer:_textContainer].size.width);
-}
-
-- (void)drawRect:(CGRect)rect
-{
-  if (!_layoutManager) {
-    return;
-  }
-  // Only paint the glyphs intersecting the dirty rect; tall blocks skip their
-  // off-screen lines. The rect is in view space, the layout in container space.
-  CGRect boundingRect = CGRectOffset(rect, -self.textOrigin.x, -self.textOrigin.y);
-  NSRange glyphRange = [_layoutManager glyphRangeForBoundingRect:boundingRect inTextContainer:_textContainer];
-  [_layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:self.textOrigin];
 }
 
 @end
 
 #if !TARGET_OS_OSX
 @interface ENRMCodeBlockContainerView () <UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate>
+- (void)drawHeader;
+@end
+
+// The line of the language. The box around the code is a layer without a picture of its own: painting
+// one as high as the block for each new line is what made a long block slow.
+@interface ENRMCodeBlockHeaderView : UIView
+@end
+
+@implementation ENRMCodeBlockHeaderView
+
+- (void)drawRect:(CGRect)rect
+{
+  [(ENRMCodeBlockContainerView *)self.superview drawHeader];
+}
+
 @end
 #endif
 
@@ -247,6 +371,7 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   UIFont *_headerFont;
   UIButton *_copyButton;
   UITapGestureRecognizer *_tapRecognizer;
+  ENRMCodeBlockHeaderView *_headerView;
 #else
   NSFont *_headerFont;
   NSButton *_copyButton;
@@ -312,12 +437,9 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   [self rebuildAttributedCode];
 #if !TARGET_OS_OSX
   [self setNeedsLayout];
-  [self setNeedsDisplay];
-  [_codeContentView setNeedsDisplay];
 #else
   self.needsLayout = YES;
   [self setNeedsDisplay:YES];
-  [_codeContentView setNeedsDisplay:YES];
 #endif
 }
 
@@ -331,11 +453,14 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
     _dynamicProps = [[ENRMDynamicBlockProps alloc] init];
     _headerFont = ENRMCodeBlockHeaderFont(config);
     _headerLabelLineHeight = ENRMCodeBlockHeaderLabelLineHeight(_headerFont);
+#if !TARGET_OS_OSX
+    [self setupBox];
+#else
     self.backgroundColor = [RCTUIColor clearColor];
+#endif
     [self setupScrollView];
 
 #if !TARGET_OS_OSX
-    self.contentMode = UIViewContentModeRedraw;
     self.isAccessibilityElement = YES;
 
     UIContextMenuInteraction *contextMenu = [[UIContextMenuInteraction alloc] initWithDelegate:self];
@@ -359,6 +484,27 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   return self;
 }
 
+#if !TARGET_OS_OSX
+- (void)setupBox
+{
+  CGFloat borderWidth = [_config codeBlockBorderWidth];
+  CGFloat radius = [_config codeBlockBorderRadius];
+  self.backgroundColor = [_config codeBlockBackgroundColor] ?: [UIColor clearColor];
+  // The radius is that of the middle of the border.
+  self.layer.cornerRadius = radius > 0 ? radius + borderWidth / 2 : 0;
+  if (borderWidth > 0 && [_config codeBlockBorderColor]) {
+    self.layer.borderWidth = borderWidth;
+    self.layer.borderColor = [_config codeBlockBorderColor].CGColor;
+  }
+
+  _headerView = [[ENRMCodeBlockHeaderView alloc] initWithFrame:CGRectZero];
+  _headerView.backgroundColor = [UIColor clearColor];
+  _headerView.contentMode = UIViewContentModeRedraw;
+  _headerView.userInteractionEnabled = NO;
+  [self addSubview:_headerView];
+}
+#endif
+
 - (void)setupScrollView
 {
   _scrollView = [[ENRMHorizontalScrollView alloc] init];
@@ -373,7 +519,6 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   _scrollView.accessibilityElementsHidden = YES;
   _scrollView.indicatorStyle = darkBackground ? UIScrollViewIndicatorStyleWhite : UIScrollViewIndicatorStyleDefault;
   _codeContentView.backgroundColor = [UIColor clearColor];
-  _codeContentView.contentMode = UIViewContentModeRedraw;
   [_scrollView addSubview:_codeContentView];
   [_codeContentView addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
 #else
@@ -399,8 +544,8 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
 
   CGFloat horizontalPad = MAX(inset - borderW, 0);
   CGFloat contentWidth = MAX(_codeSize.width + horizontalPad * 2, frame.size.width);
-  _codeContentView.textOrigin = CGPointMake(horizontalPad, inset);
   _codeContentView.frame = CGRectMake(0, 0, contentWidth, frame.size.height);
+  [_codeContentView layoutPartsFromOrigin:CGPointMake(horizontalPad, inset)];
 #if !TARGET_OS_OSX
   _scrollView.contentSize = CGSizeMake(contentWidth, frame.size.height);
   _scrollView.scrollEnabled = contentWidth > frame.size.width;
@@ -428,6 +573,7 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
 - (void)layoutSubviews
 {
   [super layoutSubviews];
+  _headerView.frame = CGRectMake(0, 0, self.bounds.size.width, ceil([self headerHeight] + [self contentInset]));
   [self layoutHeaderButton];
   [self layoutScrollArea];
 }
@@ -460,7 +606,7 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   NSAttributedString *highlighted =
       _pending ? nil : ENRMHighlightedAttributedCode(plainCode, _cachedCode, _cachedLanguage, _config);
   _attributedCode = highlighted ?: plainCode;
-  // Setting attributedCode builds and lays out the cached TextKit stack once;
+  // Setting attributedCode builds and lays out the TextKit stack of each changed part once;
   // width then reads out of that layout, and height stays analytic.
   _codeContentView.attributedCode = _attributedCode;
   _codeSize = CGSizeMake(_codeContentView.usedWidth, ENRMCodeBlockCodeHeight(_cachedCode, _config));
@@ -477,6 +623,9 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
     _cachedLanguage = newLanguage;
     _displayLanguage = ENRMCodeBlockDisplayLanguageName(newLanguage);
     [self rebuildLanguageLabel];
+#if !TARGET_OS_OSX
+    [_headerView setNeedsDisplay];
+#endif
   }
 
   [self rebuildAttributedCode];
@@ -490,12 +639,9 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
 
 #if !TARGET_OS_OSX
   [self setNeedsLayout];
-  [self setNeedsDisplay];
-  [_codeContentView setNeedsDisplay];
 #else
   self.needsLayout = YES;
   [self setNeedsDisplay:YES];
-  [_codeContentView setNeedsDisplay:YES];
 #endif
 }
 
@@ -540,17 +686,13 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
   return codeHeight + inset * 2 + headerH;
 }
 
+#if TARGET_OS_OSX
 - (void)drawRect:(CGRect)rect
 {
   CGFloat borderWidth = [_config codeBlockBorderWidth];
   CGFloat radius = [_config codeBlockBorderRadius];
   CGRect borderRect = CGRectInset(self.bounds, borderWidth / 2, borderWidth / 2);
-
-#if !TARGET_OS_OSX
-  UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:borderRect cornerRadius:radius];
-#else
   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:borderRect xRadius:radius yRadius:radius];
-#endif
 
   RCTUIColor *backgroundColor = [_config codeBlockBackgroundColor];
   if (backgroundColor) {
@@ -566,6 +708,13 @@ static BOOL ENRMColorIsDark(RCTUIColor *color)
     }
   }
 
+  [self drawHeader];
+}
+#endif
+
+- (void)drawHeader
+{
+  CGFloat borderWidth = [_config codeBlockBorderWidth];
   CGFloat inset = [self contentInset];
   CGFloat headerH = [self headerHeight];
 
