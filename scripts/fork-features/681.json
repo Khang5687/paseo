@@ -1,0 +1,5 @@
+{
+  "pr": 681,
+  "title": "feat(app): PDFs open inside Paseo on Android",
+  "tests": ["packages/app/src/file-panels/catalog.test.ts"]
+}

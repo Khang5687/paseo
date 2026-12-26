@@ -1,0 +1,12 @@
+{
+  "pr": 680,
+  "title": "feat(app): one page for a file Paseo can't show, with Open with first",
+  "tests": [
+    "packages/app/src/stores/download-store.test.ts",
+    "packages/app/src/workspace/file-actions/internal/commands.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/assistant-file-links.spec.ts",
+    "packages/app/e2e/browser/file-explorer-tree.spec.ts"
+  ]
+}

@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import * as LegacyFileSystem from "expo-file-system/legacy";
-import { saveBrowserFile } from "@/downloads/browser-download";
 import { resolveDownloadTargetFile } from "@/downloads/cache-file";
 import { readSavedContent } from "@/downloads/saved-content";
 import { saveFile } from "@/downloads/save-file";
-import { shareSavedFile } from "@/downloads/share-file";
+import type { OpenWithFile } from "@/downloads/open-with";
 import type { SaveOutcome, SavePreferences } from "@/downloads/types";
+import type { OfflineFile } from "@/offline-files/store";
 import type { OfflineSaveProgress, OfflineSaveResult } from "@/offline-files/saver";
 import type { HostProfile } from "@/types/host-connection";
 import { buildDaemonWebSocketUrl } from "@/utils/daemon-endpoints";
@@ -22,12 +22,6 @@ interface DownloadProgress {
 
 /** A transfer under this size finishes before a progress bar would help, so it gets none. */
 const TRANSFER_PROGRESS_MIN_BYTES = 5 * 1024 * 1024;
-
-export interface DownloadedBytes {
-  bytes: Uint8Array;
-  fileName: string;
-  mimeType: string | null;
-}
 
 function addDownloadEntry(input: { serverId: string; scopeId: string; fileName: string }): string {
   const id = generateDownloadId();
@@ -84,8 +78,12 @@ export interface Download {
   message?: string;
   /** Where a finished download went, when Paseo put it in a known folder. */
   savedTo?: string;
+  /** Android: the folder the owner picked is gone, so the file went to the default one. */
+  folderGone?: boolean;
   /** Desktop: the saved file, so the bar can show it in the file manager. */
   revealPath?: string;
+  /** Android: the file in the folder it was saved to, so the bar can open it with another app. */
+  openWith?: OpenWithFile;
   /** A file kept in Saved on this device, so the note can open it or, for an APK, install it. */
   saved?: { serverId: string; path: string };
   progress?: DownloadProgress;
@@ -121,6 +119,15 @@ interface DownloadState {
     saveFile?: typeof saveFile;
     readSaved?: typeof readSavedContent;
     fetchFile?: typeof fetch;
+  }) => Promise<void>;
+
+  /** Puts a copy this device already has where a Download goes; the host is not asked. */
+  deliverSaved: (params: {
+    file: OfflineFile;
+    fileName: string;
+    destination: SavePreferences;
+    saveFile?: typeof saveFile;
+    readSaved?: typeof readSavedContent;
   }) => Promise<void>;
 
   updateProgress: (id: string, progress: DownloadProgress) => void;
@@ -188,6 +195,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
             content: await readSaved(result.file, resolvedFileName),
             fileName: resolvedFileName,
             mimeType: tokenResponse.mimeType,
+            byteLength: result.file.size,
             preferences: destination,
           }),
         );
@@ -209,6 +217,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
             content: file,
             fileName: resolvedFileName,
             mimeType: tokenResponse.mimeType,
+            byteLength: null,
             preferences: destination,
           }),
         );
@@ -251,6 +260,10 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
       if (!result) {
         throw new Error(i18n.t("downloads.cancelled"));
       }
+      // An error page is saved like a file, so the status has to say this is the file.
+      if (result.status !== 200) {
+        throw new Error(downloadRefused(result.status));
+      }
 
       get().completeDownload(
         id,
@@ -258,12 +271,37 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
           content: { uri: result.uri },
           fileName: resolvedFileName,
           mimeType: tokenResponse.mimeType,
+          byteLength: contentLength(result.headers),
           preferences: destination,
         }),
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : i18n.t("downloads.failed");
       get().failDownload(id, message);
+    }
+  },
+
+  deliverSaved: async ({
+    file,
+    fileName,
+    destination,
+    saveFile: save = saveFile,
+    readSaved = readSavedContent,
+  }) => {
+    const id = addDownloadEntry({ serverId: file.serverId, scopeId: file.serverId, fileName });
+    try {
+      get().completeDownload(
+        id,
+        await save({
+          content: await readSaved(file, fileName),
+          fileName,
+          mimeType: file.mimeType,
+          byteLength: file.size,
+          preferences: destination,
+        }),
+      );
+    } catch (error) {
+      get().failDownload(id, error instanceof Error ? error.message : i18n.t("downloads.failed"));
     }
   },
 
@@ -298,6 +336,8 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
           ? {
               savedTo: outcome.where,
               ...(outcome.revealPath ? { revealPath: outcome.revealPath } : {}),
+              ...(outcome.openWith ? { openWith: outcome.openWith } : {}),
+              ...(outcome.folderGone ? { folderGone: true } : {}),
             }
           : {}),
       });
@@ -431,10 +471,15 @@ function buildDownloadUrl(baseUrl: string, token: string): string {
   return url.toString();
 }
 
-/** Hands bytes to other apps: the share sheet on native, a browser download on web. */
-export async function shareFileBytes(file: DownloadedBytes): Promise<void> {
-  const uri = await saveDownloadedBytes(file);
-  if (uri) await shareSavedFile(uri, file.mimeType, file.fileName);
+/** The size the host announced, or `null` when something on the way left it out. */
+function contentLength(headers: Record<string, string>): number | null {
+  const byName = new Map(
+    Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]),
+  );
+  // Packed on the way, the announced size is not the file's.
+  if (byName.has("content-encoding")) return null;
+  const length = byName.get("content-length");
+  return length === undefined ? null : Number(length);
 }
 
 /** What to say when the host, or a proxy in front of it, answers with an error. */
@@ -466,27 +511,6 @@ async function fetchDownload(fetchFile: typeof fetch, url: string): Promise<Blob
   } catch {
     throw new Error(i18n.t("downloads.failed"));
   }
-}
-
-/**
- * Saves bytes read over the session. Web and Electron hand them to the browser's download
- * manager and return `null`; native writes the file and returns its URI for the share sheet.
- */
-async function saveDownloadedBytes({
-  bytes,
-  fileName,
-  mimeType,
-}: DownloadedBytes): Promise<string | null> {
-  if (isWeb) {
-    const buffer = new ArrayBuffer(bytes.byteLength);
-    new Uint8Array(buffer).set(bytes);
-    saveBrowserFile(new Blob([buffer], { type: mimeType ?? "application/octet-stream" }), fileName);
-    return null;
-  }
-  // Resolve and write in one tick so two downloads of the same name cannot pick the same path.
-  const targetFile = resolveDownloadTargetFile(fileName);
-  targetFile.write(bytes);
-  return targetFile.uri;
 }
 
 export function formatSpeed(bytesPerSecond: number): string {
