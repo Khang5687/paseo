@@ -38,6 +38,7 @@ import {
   toDaemonServerInfo,
   useSessionStore,
 } from "@/stores/session-store";
+import { runAfterActiveSwitch } from "@/mobile-panels/switch-activity";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { sendOsNotification } from "@/utils/os-notifications";
 import { noteNotificationData } from "@/notes/notification";
@@ -195,6 +196,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   useEffect(() => {
     viewedTimelineSyncRef.current?.setActive(isAppVisible);
   }, [isAppVisible]);
+
+  // COMPAT(timelineStoredOnly): added after v0.22.4, remove gate after 2027-06-26.
+  const canReadAhead = useHostFeature(serverId, "timelineStoredOnly");
+  useEffect(() => {
+    if (!canReadAhead || !isConnected || !isAppVisible) return undefined;
+    return getHostRuntimeStore().readTimelinesAhead(serverId);
+  }, [canReadAhead, isAppVisible, isConnected, serverId]);
 
   // Client activity tracking (heartbeat, push token registration)
   useClientActivity({
@@ -376,6 +384,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
       afterPaint: afterPaintScheduler,
+      whenRevealed: runAfterActiveSwitch,
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
       observe: (agentIds, cursors) => {
@@ -425,13 +434,17 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
     sync.setActive(getIsAppVisible(appStateRef.current));
-    // An online client replacement leaves isConnected unchanged, so seed each new owner.
-    sync.setConnected(client.getConnectionState().status === "connected");
+    // Straight from the client: after a sign-in the whole app draws again, and the question for the
+    // chat on screen would wait behind that.
+    const stopFollowingLink = client.subscribeConnectionStatus(({ status }) =>
+      sync.setConnected(status === "connected"),
+    );
     const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>
       sync.replaceOpenTabAgentIds(agentIds),
     );
 
     return () => {
+      stopFollowingLink();
       stopObservingOpenChats();
       if (viewedTimelineSyncRef.current === sync) {
         viewedTimelineSyncRef.current = null;
@@ -441,6 +454,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
   }, [client, serverId, setInitializingAgents, setViewedTimelineSync, voiceRuntime]);
 
+<<<<<<< origin/main
   useEffect(() => {
     viewedTimelineSyncRef.current?.setConnected(isConnected);
   }, [isConnected]);
@@ -502,6 +516,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
   }, [client, serverId, supportsSendToDevice]);
 
+=======
+>>>>>>> 730fb12a6b5048f176697bb921f17b831dc8bdbd
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {
     const feeds = client.observeEvents(

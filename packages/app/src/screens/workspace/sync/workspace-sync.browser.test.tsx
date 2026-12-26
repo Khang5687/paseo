@@ -59,6 +59,7 @@ const timelineOwner: ViewedTimelineOwner = {
   setConnected: () => {},
   recoverGap: () => {},
   dispose: () => {},
+  readAhead: async () => {},
   applyTimelineResponse: () => "applied",
   applyStreamEvent: () => {},
   flushStreamAgent: () => {},

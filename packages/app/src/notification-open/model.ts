@@ -1,6 +1,7 @@
 import type { Note } from "@/notes/model";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { PluginNotificationOpenTarget } from "@getpaseo/protocol/messages";
+import { announcedNews } from "@/timeline/news";
 import { buildHostRootRoute } from "@/utils/host-routes";
 import type { NotificationOpenSource, NotificationTap } from "./source";
 
@@ -133,6 +134,8 @@ interface NotificationOpenRouterDeps {
     target: Extract<NotificationOpenTarget, { kind: "plugin" }>,
   ) => void | Promise<void>;
   whenReadyToNavigate: () => Promise<void>;
+  /** Connects to the host if its link is gone. */
+  callHost?: (serverId: string) => void;
 }
 
 export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
@@ -159,8 +162,8 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
   async function receive(tap: NotificationTap) {
     if (handledIds.has(tap.id)) return;
     handledIds.add(tap.id);
-    await deps.whenReadyToNavigate();
     const target = parseNotificationOpenTarget(tap.data);
+<<<<<<< origin/main
     if (target?.kind === "note") {
       await openNoteTarget(target);
     } else if (target?.kind === "file") {
@@ -175,6 +178,22 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
         await deps
           .pauseAgent?.({ serverId: target.serverId, agentId: target.agentId })
           .catch(() => {});
+=======
+    // Before the app can navigate: the chat it restores at a start can be the one of the notification.
+    if (target?.kind === "agent") announcedNews.add(target.serverId, target.agentId);
+    // The tap is known before the app hears that it is in front, and building the chat holds that up.
+    if (target) deps.callHost?.(target.serverId);
+    await deps.whenReadyToNavigate();
+    if (target?.kind === "agent") {
+      deps.openAgent({ serverId: target.serverId, agentId: target.agentId });
+    } else if (target?.kind === "terminal") {
+      deps.openTerminal(target);
+    } else if (target?.kind === "plugin") {
+      if (deps.openPlugin) {
+        await deps.openPlugin(target);
+      } else {
+        deps.openRoute(buildHostRootRoute(target.serverId));
+>>>>>>> 730fb12a6b5048f176697bb921f17b831dc8bdbd
       }
       const opened = openPlace(target);
       if (opened) await opened;

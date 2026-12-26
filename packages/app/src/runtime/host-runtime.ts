@@ -117,6 +117,7 @@ import {
   type WorkspaceDescriptor,
   type ProjectDescriptor,
 } from "@/stores/session-store";
+import { selectReadAheadChats, timelineReadAhead } from "@/timeline/read-ahead";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { invalidateCheckoutGitQueriesForServer } from "@/git/query-keys";
@@ -3968,6 +3969,11 @@ export class HostRuntimeStore {
     return earliestServerId;
   }
 
+  /** Connects to one host now, or checks the link it has. */
+  callHost(serverId: string): void {
+    this.controllers.get(serverId)?.ensureConnected({ verify: true });
+  }
+
   ensureConnectedAll(options?: { verify?: boolean }): void {
     for (const controller of this.controllers.values()) {
       controller.ensureConnected(options);
@@ -4175,15 +4181,58 @@ export class HostRuntimeStore {
           const keepAgents = directory.captureSubscribedAgents(agentIds);
           const observation = ports.observe(agentIds, cursors);
           return {
-            ready: observation.ready.then((answer) => {
-              if (answer?.agents) keepAgents(answer.agents);
-              return answer;
-            }),
+            ready: observation.ready,
+            keepAgents,
             release: () => observation.release(),
           };
         },
       },
     });
+  }
+
+  /**
+   * Reads the last messages of the chats he is likely to open next and saves them on this device.
+   * The host answers from what it holds, so no agent starts for it. Runs until the returned
+   * function is called.
+   */
+  readTimelinesAhead(serverId: string): () => void {
+    const session = () => useSessionStore.getState().sessions[serverId];
+    const reader = timelineReadAhead.start({
+      serverId,
+      candidates: () => {
+        const { agents, viewedTimelineSync } = session() ?? {};
+        return selectReadAheadChats(agents?.values() ?? [], Date.now()).filter(
+          ({ agentId }) => !viewedTimelineSync?.isVisible(agentId),
+        );
+      },
+      isQuiet: () =>
+        Object.values(useSessionStore.getState().sessions).every(
+          ({ initializingAgents }) => ![...initializingAgents.values()].includes(true),
+        ),
+      read: async (agentId) => {
+        const client = this.getClient(serverId);
+        if (!client) throw new Error(`Host ${serverId} is offline`);
+        let chars = 0;
+        await session()?.viewedTimelineSync?.readAhead(agentId, async (request) => {
+          // Straight to the client: a tap must not join this read, wait for it or fail with it.
+          const page = await client.fetchAgentTimeline(agentId, { ...request, storedOnly: true });
+          chars += JSON.stringify(page.entries).length;
+          return page;
+        });
+        return chars;
+      },
+    });
+    let agents = session()?.agents;
+    const stopListening = useSessionStore.subscribe((state) => {
+      const next = state.sessions[serverId]?.agents;
+      if (next === agents) return;
+      agents = next;
+      reader.wake();
+    });
+    return () => {
+      stopListening();
+      reader.stop();
+    };
   }
 
   private emit(serverId: string): void {
