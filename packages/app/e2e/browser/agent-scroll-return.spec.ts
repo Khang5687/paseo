@@ -18,6 +18,7 @@ import {
 } from "../support/helpers/questions";
 import { openMobileAgentSidebar } from "../support/helpers/sidebar";
 import {
+  expectTimelineBackAtPrompt,
   expectTimelinePromptVisible,
   seedLongMockAgentTimeline,
 } from "../support/helpers/timeline-pagination";
@@ -250,6 +251,31 @@ test("the chat opens where he was reading after the app starts again", async ({ 
     await expect
       .poll(async () => (await readScrollMetrics(page)).distanceFromBottom)
       .toBeGreaterThan(300);
+  } finally {
+    await longChat.cleanup();
+  }
+});
+
+test("the chat opens where he was reading when the device does not have that place", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const longChat = await seedLongMockAgentTimeline({ turns: 30 });
+
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentChat(page, longChat);
+    await expectTimelinePromptVisible(page, longChat.newestPrompt);
+    await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
+    const readPlaces = () => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? "");
+    await expect.poll(readPlaces).toContain(longChat.agentId);
+    // A jump would leave its page on the device, so the place is written by hand: his message 5.
+    const places = (await readPlaces()).replace(/"seq":\d+/, '"seq":9');
+    await page.evaluate((value) => localStorage.setItem("chat-reading-places", value), places);
+
+    await page.reload();
+
+    await expectTimelineBackAtPrompt(page, longChat.prompts[4]);
   } finally {
     await longChat.cleanup();
   }

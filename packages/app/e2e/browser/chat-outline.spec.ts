@@ -47,6 +47,7 @@ import {
   scrollTimelineToNewestLoadedEdge,
   seedLongMockAgentTimeline,
   type LongTimelineAgent,
+  expectTimelineBackAtPrompt,
 } from "../support/helpers/timeline-pagination";
 
 // Wide enough that the timeline panel clears the rail's MIN_PANEL_WIDTH with room
@@ -525,15 +526,18 @@ test.describe("your messages on a phone", () => {
       await page.getByTestId("chat-outline-scripts").click();
       await expect(scriptRow).toHaveCount(0);
 
-      await page.getByTestId("chat-outline-messages").hover();
-      const fifth = page.getByRole("button", { name: /^Message 5, / });
-      await expect(async () => {
-        await page.mouse.wheel(0, -4_000);
-        await expect(fifth).toBeInViewport({ timeout: 500 });
-      }).toPass();
-      await fifth.click();
-      await expect(page.getByTestId("chat-outline-messages")).toHaveCount(0);
-      await expectTimelinePromptLandedBelowTop(page, agent.prompts[4]);
+      const goToFifth = async () => {
+        await page.getByTestId("chat-outline-messages").hover();
+        const fifth = page.getByRole("button", { name: /^Message 5, / });
+        await expect(async () => {
+          await page.mouse.wheel(0, -4_000);
+          await expect(fifth).toBeInViewport({ timeout: 500 });
+        }).toPass();
+        await fifth.click();
+        await expect(page.getByTestId("chat-outline-messages")).toHaveCount(0);
+        await expectTimelinePromptLandedBelowTop(page, agent.prompts[4]);
+      };
+      await goToFifth();
       // From the end, the arrow is the way back.
       await expect(page.getByTestId("chat-outline-back")).toHaveCount(0);
       await expect(page.getByTestId("scroll-to-bottom-button")).toBeVisible();
@@ -560,11 +564,21 @@ test.describe("your messages on a phone", () => {
         await expect(handle).toBeVisible({ timeout: 700 });
       }).toPass();
 
-      // Opened again, the chat holds its newest messages and what was kept of the jump far back.
+      // Opened again, the chat holds its newest messages and has to load the place it was read at.
+      await openList();
+      await goToFifth();
+      // The place is kept a moment after the scroll rests.
+      await page.waitForTimeout(1_000);
       await page.reload();
+      await expectTimelineBackAtPrompt(page, agent.prompts[4]);
       await openList();
       await expect(page.getByText(`Messages: ${TURNS}`, { exact: true })).toBeVisible();
-      await expect(newest).toBeInViewport();
+      await expect(newest).toHaveCount(0);
+      await page.getByTestId("chat-outline-messages").hover();
+      await expect(async () => {
+        await page.mouse.wheel(0, 4_000);
+        await expect(newest).toBeInViewport({ timeout: 500 });
+      }).toPass();
     } finally {
       await agent.cleanup();
     }

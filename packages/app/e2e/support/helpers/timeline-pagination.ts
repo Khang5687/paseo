@@ -321,6 +321,17 @@ export async function expectTimelineAtMaximumScrollWithPromptVisible(
     .toBe(true);
 }
 
+/** The chat has gone back to a prompt after a reload. */
+export async function expectTimelineBackAtPrompt(page: Page, prompt: string): Promise<void> {
+  await expect(
+    page
+      .locator('[data-testid="agent-chat-scroll"]:visible')
+      .first()
+      .getByTestId("user-message")
+      .filter({ hasText: prompt }),
+  ).toBeInViewport({ timeout: 60_000 });
+}
+
 export async function expectTimelinePromptVisible(page: Page, prompt: string): Promise<void> {
   const timeline = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
   await expect(timeline.getByText(prompt, { exact: true })).toBeVisible({ timeout: 30_000 });

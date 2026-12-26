@@ -3,7 +3,11 @@ import { useStableEvent } from "@/hooks/use-stable-event";
 import { hasMessageJump } from "@/message-search";
 import { subscribeLatest, takeLatest } from "@/navigation/open-latest";
 import { useNoteFocusStore } from "@/notes/focus-store";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  isHostRuntimeConnected,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
 import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
 import type { StreamItem } from "@/types/stream";
 import type { NearBottom } from "../near-bottom";
@@ -39,6 +43,7 @@ export function useReadingPlace(input: {
 }) {
   const { serverId, workspaceId, agentId, active, epoch, items, followingEnd } = input;
   const { shownMessageIds } = input;
+  const isConnected = useHostRuntimeIsConnected(serverId);
   const latest = useRef(input);
   latest.current = input;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -53,6 +58,7 @@ export function useReadingPlace(input: {
     const model = new ReadingPlace({
       read: () => useReadingPlaceStore.getState().places[key] ?? null,
       save,
+      isConnected: () => isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(serverId)),
       load: (target) =>
         getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelinePromptJump(target)),
       reveal: (messageId) => latest.current.revealLoadedMessage(messageId),
@@ -79,7 +85,7 @@ export function useReadingPlace(input: {
     goToEnd();
     return subscribeLatest(goToEnd);
   }, [active, agentId, serverId, visit, workspaceId]);
-  useEffect(goBack, [epoch, goBack, items, visit, shownMessageIds]);
+  useEffect(goBack, [epoch, goBack, isConnected, items, visit, shownMessageIds]);
   useEffect(() => useReadingPlaceStore.persist.onFinishHydration(goBack), [goBack]);
   // The list can report the row at the top before it reports that it stopped following the end.
   // Scrolling away before the chat got back means the reader is already elsewhere.

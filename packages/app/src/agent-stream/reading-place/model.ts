@@ -11,6 +11,8 @@ export interface ReadingPlaceOperations {
   read(): Place | null;
   /** Null forgets it: the reader is at the end. */
   save(place: Place | null): void;
+  isConnected(): boolean;
+  /** Fails at once for a chat drawn from what the device kept, before its host is connected. */
   load(place: Place): Promise<unknown>;
   /** Opens a folded turn or older rows so the message can be drawn. */
   reveal(messageId: string): void;
@@ -42,23 +44,33 @@ export class ReadingPlace {
 
   constructor(private operations: ReadingPlaceOperations) {}
 
-  /** The chat shows. Call it on every change of its history until it returns true. */
+  /** The chat shows. Call it on every change of its history or connection until it returns true. */
   open(epoch: string | null, items: readonly StreamItem[]): boolean {
     if (this.returning === undefined) this.returning = this.operations.read();
     const place = this.returning;
     if (!place) return true;
-    if (epoch === null || this.isLoading) return false;
+    if (epoch === null) return false;
     // The host numbered the history anew, so the place means nothing.
     if (epoch !== place.epoch) return this.stop();
+    // The rows of the page can be here before the load has settled, and nothing may change after it.
     const message = findMessage(items, place);
     if (!message) {
+      if (this.isLoading) return false;
       if (this.hasLoaded) return this.stop();
       this.isLoading = true;
-      const settle = () => {
-        this.isLoading = false;
-        this.hasLoaded = true;
-      };
-      this.operations.load(place).then(settle, settle);
+      this.operations.load(place).then(
+        () => {
+          this.isLoading = false;
+          this.hasLoaded = true;
+          return undefined;
+        },
+        () => {
+          this.isLoading = false;
+          // Without a connection it is asked for again once the host is there. Else the chat stays
+          // where it is, also when a later jump brings the place along.
+          if (this.operations.isConnected()) this.stop();
+        },
+      );
       return false;
     }
     const messageId = getStreamItemMessageId(message);
