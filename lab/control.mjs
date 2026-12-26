@@ -252,6 +252,25 @@ async function opens(variant, link) {
     picture(at("13-other-reader"));
     console.log(at("13"), "in front:", inFront().trim(), JSON.stringify(texts()).slice(0, 600));
   });
+  await step("large text", async () => {
+    await ask("settings", { updates: { uiBaseFontSize: 18, contentFontSize: 18 } });
+    await openFromChat(LETTER);
+    picture(at("18-page"));
+    await tapText(/^Open with$/);
+    await listOfApps(at("18-list"));
+    await back();
+    await ask("route", { path: "/saved" });
+    await sleep(2500);
+    await tapText(/Thư gửi Ken/);
+    await sleep(2500);
+    picture(at("18-saved-file"));
+    await clean();
+    await ask("go", { serverId, workspaceId: chats.Files });
+    await sleep(2000);
+    await ask("sentFile", { serverId, path: `${dir}/${LETTER}` });
+    await sleep(2500);
+    picture(at("18-sent-note"));
+  });
   await ask("skin", { skin: "off" });
 }
 
@@ -322,6 +341,14 @@ async function straight(variant, link) {
   await step("own folder", async () => {
     await download("report.docx");
     console.log("work holds", shell("ls -l /sdcard/Documents/Work"));
+  });
+  await step("large text", async () => {
+    await ask("settings", { updates: { uiBaseFontSize: 18, contentFontSize: 18 } });
+    await ask("route", { path: "/settings/files" });
+    await sleep(2500);
+    picture(at("18-settings"));
+    await download(LETTER);
+    await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
   });
   await step("own folder gone", async () => {
     shell("rm -rf /sdcard/Documents/Work /sdcard/Download/Paseo");
