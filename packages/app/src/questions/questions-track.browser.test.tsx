@@ -18,7 +18,7 @@ import {
   record,
 } from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
@@ -26,6 +26,9 @@ import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { raiseSheetKeyboard } from "@/test/phone-sheet";
 import { useQuestionAnswerStore } from "./answer-store";
+import { sendQuestionAnswers } from "./send-answers";
+import { createPaneFocusContextValue, PaneFocusProvider } from "@/panels/pane-context";
+import { focusWaitingBox } from "@/waiting-focus";
 import { OpenQuestionsTrack } from "./questions-track";
 
 /**
@@ -79,7 +82,9 @@ vi.mock("@/questions/answer-files", () => ({
 vi.mock("@/components/markdown/renderer", () => ({
   MarkdownRenderer: ({ text }: { text: string }) => <div>{text}</div>,
 }));
-vi.mock("@/questions/send-answers", () => ({ sendQuestionAnswers: vi.fn() }));
+vi.mock("@/questions/send-answers", () => ({
+  sendQuestionAnswers: vi.fn(() => Promise.resolve()),
+}));
 vi.mock("@/contexts/toast-context", () => ({ useToast: vi.fn() }));
 
 const SEND_ROW = ["open-questions-summary", "open-questions-copy", "open-questions-send"];
@@ -149,6 +154,12 @@ interface Asked {
   held: boolean;
 }
 
+const PANE_FOCUS = createPaneFocusContextValue({
+  isWorkspaceFocused: true,
+  isPaneFocused: true,
+  onFocusPane: () => {},
+});
+
 const find = (testID: string) => document.querySelector<HTMLElement>(`[data-testid="${testID}"]`);
 
 function element(testID: string): HTMLElement {
@@ -176,7 +187,11 @@ async function settle() {
   if (still < 8) throw new Error("the panel never came to rest");
 }
 
-async function openPanel(asked: readonly Asked[], room: Room) {
+async function openPanel(
+  asked: readonly Asked[],
+  room: Room,
+  open = () => element("open-questions-pill").click(),
+) {
   act(() => root.render(null));
   keyboard.move(0);
   await page.viewport(room.width, room.height);
@@ -205,14 +220,18 @@ async function openPanel(asked: readonly Asked[], room: Room) {
     root.render(
       <App clock={room.clock}>
         <div ref={composerRef} style={COMPOSER}>
-          <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
+          <PaneFocusProvider value={PANE_FOCUS}>
+            <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
+          </PaneFocusProvider>
         </div>
       </App>,
     );
   });
-  act(() => element("open-questions-pill").click());
+  act(open);
   await settle();
 }
+
+const focusedID = () => document.activeElement?.getAttribute("data-testid");
 
 /** The keyboard comes up: the composer with the pill rides it, and the sheet hears of it. */
 async function raiseKeyboard(height: number) {
@@ -448,5 +467,99 @@ describe("the row with Send in the panel of the questions bar", () => {
     const pill = element("open-questions-pill").getBoundingClientRect();
     expect(panel.bottom).toBeLessThanOrEqual(pill.top);
     expect(pill.top - panel.bottom).toBeLessThan(24);
+  });
+});
+
+describe("answering with the keyboard alone", () => {
+  const room = { width: 1440, height: 900, keyboard: 0 };
+  const openFields = (asked: readonly Asked[]) =>
+    asked.flatMap((question, index) =>
+      question.held || question.answered ? [] : [`open-question-Q${index}-text`],
+    );
+  const goToAnswer = () =>
+    focusWaitingBox({ serverId, agentId, kind: "questions" }, () => undefined);
+
+  it("rule: each answer moves the cursor to the next open question, and the last one to Send", async () => {
+    await assertProperty(
+      asyncProperty(askedQuestions, async (asked) => {
+        const waiting = openFields(asked);
+        if (waiting.length === 0) return;
+        await openPanel(asked, room, goToAnswer);
+        for (const field of waiting) {
+          expect(focusedID()).toBe(field);
+          await userEvent.keyboard("mine{Enter}");
+          await settle();
+        }
+        expect(focusedID()).toBe("open-questions-send");
+      }),
+      { numRuns: 8 },
+    );
+  }, 120_000);
+
+  it("moves on from a pick taken with the keyboard, and stays put for the mouse", async () => {
+    await openPanel(cards(3), room, goToAnswer);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(focusedID()).toBe("open-question-Q0-pick");
+    await userEvent.keyboard(" ");
+    await settle();
+    expect(focusedID()).toBe("open-question-Q1-text");
+
+    await userEvent.click(element("open-question-Q1-pick"));
+    await settle();
+    expect(find("open-question-Q1-answered")).not.toBeNull();
+    expect(focusedID()).not.toBe("open-question-Q2-text");
+  });
+
+  /** Real key events, in the order a fast typist makes them: a letter comes up after Enter is down. */
+  const sendKey = (type: "keyDown" | "keyUp", key: "n" | "Enter", autoRepeat = false) => {
+    const isEnter = key === "Enter";
+    const typed = isEnter ? "\r" : key;
+    return (cdp() as unknown as { send(name: string, event: object): Promise<void> }).send(
+      "Input.dispatchKeyEvent",
+      {
+        type,
+        key,
+        code: isEnter ? "Enter" : "KeyN",
+        windowsVirtualKeyCode: isEnter ? 13 : 78,
+        ...(type === "keyDown" ? { text: typed } : {}),
+        autoRepeat,
+      },
+    );
+  };
+
+  it("does not send, or finish the next half answer, with an Enter that is still held", async () => {
+    vi.mocked(sendQuestionAnswers).mockClear();
+    const answerAndHoldEnter = async () => {
+      await userEvent.keyboard("mi");
+      await sendKey("keyDown", "n");
+      await sendKey("keyDown", "Enter");
+      await sendKey("keyUp", "n");
+      await settle();
+      for (let repeat = 0; repeat < 4; repeat += 1) {
+        await sendKey("keyDown", "Enter", true);
+        await settle();
+      }
+    };
+    await openPanel(cards(2), room, goToAnswer);
+    const { sessions, setAgents } = useSessionStore.getState();
+    const agent = sessions[serverId]?.agents.get(agentId) as Agent;
+    const half = { pick: false, draft: true, text: "half", updatedAt: 5 };
+    const openQuestions = agent.openQuestions?.map((question, index) =>
+      index === 1 ? { ...question, answer: half } : question,
+    );
+    act(() => setAgents(serverId, new Map([[agentId, { ...agent, openQuestions } as Agent]])));
+    await settle();
+
+    await answerAndHoldEnter();
+    expect(focusedID()).toBe("open-question-Q1-text");
+    expect(find("open-question-Q1-answered")).toBeNull();
+    await sendKey("keyUp", "Enter");
+
+    await answerAndHoldEnter();
+    expect(focusedID()).toBe("open-questions-send");
+    expect(sendQuestionAnswers).not.toHaveBeenCalled();
+    await sendKey("keyUp", "Enter");
+    await userEvent.keyboard("{Enter}");
+    expect(sendQuestionAnswers).toHaveBeenCalledOnce();
   });
 });

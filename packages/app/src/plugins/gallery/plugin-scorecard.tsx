@@ -7,6 +7,7 @@ import type { TFunction } from "i18next";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   pluginHealthScore,
@@ -449,7 +450,7 @@ const styles = StyleSheet.create((theme) => ({
   noticeText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 18,
+    lineHeight: textLine(theme, 18),
   },
   cardBody: { padding: theme.spacing[4] },
   sectionHeaderRow: {
@@ -502,7 +503,7 @@ const styles = StyleSheet.create((theme) => ({
   signalValue: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 19,
+    lineHeight: textLine(theme, 19),
   },
   group: { marginTop: theme.spacing[6] },
   groupHeader: {
@@ -535,7 +536,7 @@ const styles = StyleSheet.create((theme) => ({
   findingText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 19,
+    lineHeight: textLine(theme, 19),
   },
   findingLabel: { color: theme.colors.foreground, fontWeight: theme.fontWeight.medium },
   findingChevron: { marginTop: 2 },
@@ -550,7 +551,7 @@ const styles = StyleSheet.create((theme) => ({
   findingDrawerText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 18,
+    lineHeight: textLine(theme, 18),
   },
   glanceCard: {
     borderRadius: theme.borderRadius.lg,

@@ -1,7 +1,8 @@
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement, ReactNode, Ref } from "react";
 import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
+import { ANSWERS_FOOTER_DATASET } from "./card-marks";
 import { CopyAnswersButton } from "./copy-answers-button";
 
 /** Under a list of questions: how many he answered, Copy answers, and the one Send. */
@@ -15,6 +16,7 @@ export function AnswersFooter({
   onSend,
   style,
   ids,
+  rowRef,
 }: {
   summary: string;
   sendLabel: string;
@@ -27,9 +29,10 @@ export function AnswersFooter({
   style?: StyleProp<ViewStyle>;
   /** The test IDs' prefix. */
   ids: string;
+  rowRef?: Ref<View>;
 }): ReactElement {
   return (
-    <View style={[styles.footer, style]}>
+    <View ref={rowRef} style={[styles.footer, style]} dataSet={ANSWERS_FOOTER_DATASET}>
       <Text style={styles.summary} testID={`${ids}-summary`}>
         {summary}
       </Text>

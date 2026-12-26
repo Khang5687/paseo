@@ -1,6 +1,6 @@
 import { test } from "../support/fixtures";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
-import { openAgentChat } from "../support/helpers/mock-agent";
+import { openAgentChat, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import {
   expectTimelinePresentationUnchanged,
   expectTimelinePromptNotMounted,
@@ -37,6 +37,9 @@ import {
   watchColdAndReloadLoadingSurfaces,
   watchForUpdatingToast,
 } from "../support/helpers/timeline-resume";
+import { waitForMessageInReplicaCache } from "../support/helpers/replica-cache-storage";
+import { getServerId } from "../support/helpers/server-id";
+import { switchWorkspaceViaSidebar } from "../support/helpers/workspace-ui";
 
 test.describe("Agent timeline resume", () => {
   test("a long disconnected run lands as one latest-tail update", async ({ page }) => {
@@ -178,6 +181,42 @@ test.describe("Agent timeline resume", () => {
     } finally {
       gate.restore();
       await agent.cleanup();
+    }
+  });
+
+  test("a chat never opened here shows its latest news while the host is silent", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const gate = await installDaemonWebSocketGate(page);
+    const prompt = "read-ahead: emit 1 coalesced agent stream updates";
+    const news = "news: emit 1 coalesced agent stream updates";
+    const open = await seedLongMockAgentTimeline({ turns: 1 });
+    const fresh = await seedMockAgentWorkspace({
+      repoPrefix: "timeline-read-ahead-",
+      title: "Started by another agent",
+      initialPrompt: prompt,
+    });
+    try {
+      await fresh.client.waitForFinish(fresh.agentId, 15_000);
+      await openAgentChat(page, open);
+      await waitForMessageInReplicaCache(page, fresh.agentId, prompt);
+      await fresh.client.sendAgentMessage(fresh.agentId, news);
+      await waitForMessageInReplicaCache(page, fresh.agentId, news);
+
+      gate.holdTimelineResponses(fresh.agentId);
+      await switchWorkspaceViaSidebar({
+        page,
+        serverId: getServerId(),
+        workspaceId: fresh.workspaceId,
+      });
+      await expectTimelinePromptVisible(page, prompt);
+      await expectTimelinePromptVisible(page, news);
+    } finally {
+      gate.releaseHeldTimelineResponses();
+      gate.restore();
+      await fresh.cleanup();
+      await open.cleanup();
     }
   });
 

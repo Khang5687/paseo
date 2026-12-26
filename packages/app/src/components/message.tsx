@@ -117,6 +117,7 @@ import {
   type LayoutChangeEvent,
   type TextStyle,
 } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { capAssistantMessageForRender } from "./assistant-message-render-limit";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
@@ -374,7 +375,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     alignSelf: "flex-end",
     flexDirection: "row",
     alignItems: "center",
-    height: 24,
+    minHeight: 24,
     gap: messageActionGap(theme),
     marginTop: theme.spacing[2],
   },
@@ -772,7 +773,7 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
   },
   actions: {
-    height: 24,
+    minHeight: 24,
     flexDirection: "row",
     alignItems: "center",
     gap: messageActionGap(theme),
@@ -1492,7 +1493,7 @@ const notificationStylesheet = StyleSheet.create((theme) => ({
   messageText: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
   },
 }));
 

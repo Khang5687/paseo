@@ -3044,6 +3044,9 @@ export const FetchAgentTimelineRequestMessageSchema = z.object({
   projection: z.enum(["projected", "canonical"]).optional(),
   // Allow the client to merge this bounded page outside its contiguous loaded range.
   mergeWindow: z.boolean().optional(),
+  // Answer only from history the host already holds, and fail instead of starting the agent for it.
+  // Gate on `server_info.features.timelineStoredOnly`: an older host starts it.
+  storedOnly: z.boolean().optional(),
 });
 
 export const AgentTimelineSearchRequestMessageSchema = z.object({
@@ -6438,6 +6441,8 @@ export const ServerInfoStatusPayloadSchema = z
         selectiveAgentTimeline: z.boolean().optional(),
         // COMPAT(timelineFreshnessCheck): added after v0.15.3, remove after 2027-05-09.
         timelineFreshnessCheck: z.boolean().optional(),
+        // COMPAT(timelineStoredOnly): added after v0.22.4, remove gate after 2027-06-26.
+        timelineStoredOnly: z.boolean().optional(),
         explicitEventSubscriptions: z.boolean().optional(),
         ownedSubscriptions: z.boolean().optional(),
         providerOptionControls: z.boolean().optional(),
@@ -6927,6 +6932,11 @@ export const WorkspaceDescriptorPayloadSchema = z
     // to-dos wait on the user (no question, permission or prompt): the dot takes the command
     // colour. Absent from older daemons and otherwise, which reads as a question.
     commandsOnly: z.boolean().optional(),
+    // COMPAT(askedBy): fork, added in v0.23.0, remove optional after 2027-06-26. Sent with
+    // `needs_input`: the chats that ask, and whether an agent in a terminal asks too. A client that
+    // saw each of these chats answered need not wait for the next status. Absent from older daemons,
+    // which reads as "cannot tell".
+    askedBy: z.object({ agentIds: z.array(z.string()), terminal: z.boolean() }).optional(),
     /** The sum of `waitingOn` over the workspace's non-background agents. Absent from older daemons. */
     waitingOn: z.number().int().nonnegative().optional(),
     /**

@@ -1,0 +1,5 @@
+{
+  "pr": 649,
+  "title": "fix(server): a hook that never ends after the commit does not send you to commit again",
+  "tests": ["packages/server/src/utils/git-open-operation.test.ts"]
+}

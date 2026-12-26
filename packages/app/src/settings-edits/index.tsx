@@ -13,15 +13,18 @@ import { i18n } from "@/i18n/i18next";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { createSettingsEdits, type SettingsEdit } from "./model";
 
-const edits = createSettingsEdits(() =>
-  confirmDialog({
+/** Asks before typed words are thrown away. */
+export function askToDiscard(): Promise<boolean> {
+  return confirmDialog({
     title: i18n.t("settingsHelp.unsaved.title"),
     message: i18n.t("settingsHelp.unsaved.message"),
     confirmLabel: i18n.t("settingsHelp.unsaved.discard"),
     cancelLabel: i18n.t("settingsHelp.unsaved.keep"),
     destructive: true,
-  }),
-);
+  });
+}
+
+const edits = createSettingsEdits(askToDiscard);
 
 export const peekSettingsEdit = edits.peek;
 export const dropSettingsEdit = edits.drop;

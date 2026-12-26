@@ -6,6 +6,7 @@ import Monitor from "lucide-react-native/icons/monitor";
 import Network from "lucide-react-native/icons/network";
 import Terminal from "lucide-react-native/icons/terminal";
 import Waypoints from "lucide-react-native/icons/waypoints";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { TailscaleIcon } from "@/components/icons/tailscale-icon";
 import { describeDisplayedConnection, type HostConnectionKind } from "@/hosts/connection-display";
@@ -176,27 +177,27 @@ const styles = StyleSheet.create((theme) => ({
   },
   connectionKind: {
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     color: theme.colors.foregroundMuted,
     flexShrink: 0,
   },
   connectionEndpoint: {
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     color: theme.colors.foregroundExtraMuted,
     flexShrink: 1,
     minWidth: 0,
   },
   latency: {
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     color: theme.colors.foregroundMuted,
     fontVariant: ["tabular-nums"],
     flexShrink: 0,
   },
   statusText: {
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     color: theme.colors.foregroundExtraMuted,
     flexShrink: 0,
   },

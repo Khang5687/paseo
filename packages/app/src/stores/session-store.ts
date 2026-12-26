@@ -69,6 +69,9 @@ import {
 } from "@/stores/session-agent-index";
 import {
   buildWorkspaceAgentActivityIndex,
+  keepAllAnsweredAsks,
+  keepAnsweredAsks,
+  markAnsweredAsks,
   type WorkspaceAgentActivity,
 } from "@/utils/workspace-agent-activity";
 import { buildThreadAgentIndex, buildWorkspaceParentIndex } from "@/subagents/policies";
@@ -125,6 +128,8 @@ export interface Agent {
   requiresAttention?: boolean;
   attentionReason?: "finished" | "error" | "permission" | null;
   attentionTimestamp?: Date | null;
+  /** The unread finished reply asks the user something. */
+  awaitingAnswer?: boolean;
   archivedAt?: Date | null;
   /** Background agents stay out of tabs, the subagent track and agent lists. Open them by id. */
   background?: boolean;
@@ -191,6 +196,13 @@ export interface WorkspaceDescriptor {
   heartbeatCount?: number;
   /** `status` is needs_input only because commands wait on the user. Absent from older daemons. */
   commandsOnly?: boolean;
+  /** Set with needs_input: the chats that ask, and whether a terminal does. Absent from older daemons. */
+  askedBy?: WorkspaceDescriptorPayload["askedBy"];
+  /**
+   * This client's own note, never the host's: the chats of `askedBy` it has seen answered since.
+   * It lasts as long as the host's word about who asks (`keepAnsweredAsks`).
+   */
+  answeredAgentIds?: readonly string[];
   archivingAt: string | null;
   /** Fork (docs/save-before-archive.md): the host saves its chats before archiving, or failed to. */
   archiveSave?: WorkspaceDescriptorPayload["archiveSave"];
@@ -274,6 +286,7 @@ export function normalizeWorkspaceDescriptor(
     waitingOn: payload.waitingOn,
     heartbeatCount: payload.heartbeatCount,
     commandsOnly: payload.commandsOnly,
+    askedBy: payload.askedBy,
     archivingAt: payload.archivingAt ?? null,
     ...archiveSaveField(payload),
     diffStat: payload.diffStat ?? null,
@@ -1150,18 +1163,41 @@ function createInitialSessionState(
   };
 }
 
+function commandsWaitOnUser(serverInfo: DaemonServerInfo | null): boolean {
+  return serverInfo?.features?.ownerTodoCommands === true;
+}
+
 /** The only way to write `agents`, so what is derived from it cannot fall behind. */
 function replaceSessionAgents(
   session: SessionState,
   agents: Map<string, Agent>,
 ): Pick<
   SessionState,
-  "agents" | "agentIndex" | "workspaceAgentActivity" | "workspaceParents" | "threadAgents"
+  | "agents"
+  | "agentIndex"
+  | "workspaceAgentActivity"
+  | "workspaces"
+  | "workspaceParents"
+  | "threadAgents"
 > {
   if (agents === session.agents) {
-    const { agentIndex, workspaceAgentActivity, workspaceParents, threadAgents } = session;
-    return { agents, agentIndex, workspaceAgentActivity, workspaceParents, threadAgents };
+    const { agentIndex, workspaceAgentActivity, workspaces, workspaceParents, threadAgents } =
+      session;
+    return {
+      agents,
+      agentIndex,
+      workspaceAgentActivity,
+      workspaces,
+      workspaceParents,
+      threadAgents,
+    };
   }
+  const commandsWait = commandsWaitOnUser(session.serverInfo);
+  const workspaceAgentActivity = buildWorkspaceAgentActivityIndex(
+    agents,
+    session.workspaceAgentActivity,
+    { commandsWait },
+  );
   return {
     agents,
     agentIndex: updateSessionAgentIndex({
@@ -1170,10 +1206,11 @@ function replaceSessionAgents(
       previous: session.agents,
       next: agents,
     }),
-    workspaceAgentActivity: buildWorkspaceAgentActivityIndex(
-      agents,
-      session.workspaceAgentActivity,
-    ),
+    workspaceAgentActivity,
+    workspaces:
+      agents.size > 0
+        ? markAnsweredAsks(session.workspaces, session.agents, agents, commandsWait)
+        : session.workspaces,
     workspaceParents: buildWorkspaceParentIndex(agents, session.workspaceParents),
     threadAgents: buildThreadAgentIndex(agents, session.threadAgents),
   };
@@ -1437,6 +1474,15 @@ export const useSessionStore = create<SessionStore>()(
               ...prev.sessions,
               [serverId]: {
                 ...session,
+                // The chats may be here before the host said whether commands wait on the user.
+                workspaceAgentActivity:
+                  commandsWaitOnUser(session.serverInfo) === commandsWaitOnUser(info)
+                    ? session.workspaceAgentActivity
+                    : buildWorkspaceAgentActivityIndex(
+                        session.agents,
+                        session.workspaceAgentActivity,
+                        { commandsWait: commandsWaitOnUser(info) },
+                      ),
                 serverInfo: {
                   ...converted,
                   hostname: nextHostname,
@@ -2284,7 +2330,10 @@ export const useSessionStore = create<SessionStore>()(
           }
           const nextWorkspaces =
             typeof workspaces === "function" ? workspaces(session.workspaces) : workspaces;
-          const preservedWorkspaces = preserveMapIdentity(session.workspaces, nextWorkspaces);
+          const preservedWorkspaces = preserveMapIdentity(
+            session.workspaces,
+            keepAllAnsweredAsks(nextWorkspaces, session.workspaces),
+          );
           if (session.workspaces === preservedWorkspaces) {
             return prev;
           }
@@ -2409,7 +2458,10 @@ export const useSessionStore = create<SessionStore>()(
               changed = true;
             }
             const existing = next.get(workspace.id);
-            const nextWorkspace = preserveWorkspaceDescriptorIdentity(workspace, existing);
+            const nextWorkspace = preserveWorkspaceDescriptorIdentity(
+              keepAnsweredAsks(workspace, existing),
+              existing,
+            );
             if (existing === nextWorkspace) {
               continue;
             }

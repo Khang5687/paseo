@@ -81,6 +81,9 @@ interface WorkspaceStatusHolder {
   runningSubagentCount?: number;
   /** Something here waits on the user for more than a command: a question, permission or prompt. */
   asksMoreThanCommands?: boolean;
+  /** The chats that ask, and whether an agent in a terminal does, which shows in no chat. */
+  askingAgentIds?: string[];
+  terminalAsks?: boolean;
 }
 
 interface WorkspaceBucketTimestampEntry {
@@ -445,6 +448,17 @@ export function matchesWorkspaceFilterFields(input: {
   return { matched: true, matchClass: null };
 }
 
+function describeAskers(holder: WorkspaceStatusHolder | undefined): {
+  agentIds: string[];
+  terminal: boolean;
+} {
+  // Sorted, so the same chats in another order are not news.
+  return {
+    agentIds: [...(holder?.askingAgentIds ?? [])].sort(),
+    terminal: holder?.terminalAsks === true,
+  };
+}
+
 export class WorkspaceDirectory {
   /**
    * Per-workspace last-seen winning bucket + entered-at. Persists across
@@ -646,8 +660,9 @@ export class WorkspaceDirectory {
       if (holder?.runningSubagentCount) {
         descriptor.runningSubagentCount = holder.runningSubagentCount;
       }
-      if (descriptor.status === "needs_input" && !holder?.asksMoreThanCommands) {
-        descriptor.commandsOnly = true;
+      if (descriptor.status === "needs_input") {
+        if (!holder?.asksMoreThanCommands) descriptor.commandsOnly = true;
+        descriptor.askedBy = describeAskers(holder);
       }
     }
 
@@ -849,8 +864,9 @@ export class WorkspaceDirectory {
         continue;
       }
       recordWorkspaceBucket(existing, bucket);
-      if (bucket === "needs_input" && !isAgentWaitingOnlyOnCommands(bucketInput)) {
-        existing.asksMoreThanCommands = true;
+      if (bucket === "needs_input") {
+        (existing.askingAgentIds ??= []).push(agent.id);
+        if (!isAgentWaitingOnlyOnCommands(bucketInput)) existing.asksMoreThanCommands = true;
       }
     }
   }
@@ -880,7 +896,10 @@ export class WorkspaceDirectory {
       }
       recordWorkspaceBucket(existing, bucket);
       // An agent in a terminal that asks for input asks a question, not a command.
-      if (bucket === "needs_input") existing.asksMoreThanCommands = true;
+      if (bucket === "needs_input") {
+        existing.asksMoreThanCommands = true;
+        existing.terminalAsks = true;
+      }
       const entries = activityEntriesByWorkspaceId.get(workspaceId) ?? [];
       entries.push({ bucket, changedAtIso: new Date(activity.changedAt).toISOString() });
       activityEntriesByWorkspaceId.set(workspaceId, entries);

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { Image, Pressable, Text, View, type ViewStyle } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleX from "lucide-react-native/icons/circle-x";
@@ -1202,7 +1203,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.normal,
     color: theme.colors.foreground,
-    lineHeight: 22,
+    lineHeight: textLine(theme, 22),
   },
   titleNumber: {
     color: theme.colors.foregroundMuted,

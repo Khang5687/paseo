@@ -8,7 +8,8 @@ import {
 } from "../support/helpers/pr-pane";
 import { gotoWorkspace } from "../support/helpers/launcher";
 import {
-  hasGithubAuth,
+  GITHUB_REPOS_NOT_ASKED,
+  mayCreateGithubRepos,
   createTempGithubRepo,
   type GhRepoFixture,
 } from "../support/helpers/github-fixtures";
@@ -18,7 +19,7 @@ import {
   type WorkspaceSetupDaemonClient,
 } from "../support/helpers/workspace-setup";
 
-const GITHUB_AUTH = hasGithubAuth();
+const MAY_CREATE_REPOS = mayCreateGithubRepos();
 
 test.describe("PR pane", () => {
   test.describe.configure({ retries: 1 });
@@ -28,7 +29,7 @@ test.describe("PR pane", () => {
   const workspaceByTitle = new Map<string, string>();
 
   test.beforeAll(async () => {
-    if (!GITHUB_AUTH) return;
+    if (!MAY_CREATE_REPOS) return;
 
     seedClient = await connectWorkspaceSetupClient();
 
@@ -65,7 +66,7 @@ test.describe("PR pane", () => {
   });
 
   test.beforeEach(async () => {
-    test.skip(!GITHUB_AUTH, "Requires GitHub authentication (gh auth login)");
+    test.skip(!MAY_CREATE_REPOS, GITHUB_REPOS_NOT_ASKED);
     test.setTimeout(60_000);
   });
 

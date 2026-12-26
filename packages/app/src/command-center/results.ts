@@ -331,11 +331,11 @@ export function joinSubtitleParts(parts: readonly (string | null | undefined)[])
 function contributionSearchFields(
   contribution: CommandCenterContribution,
 ): CommandCenterSearchFields {
-  const visible =
-    contribution.presentation.kind === "action"
-      ? [contribution.presentation.title, contribution.presentation.subtitle ?? ""]
-      : [...contribution.presentation.path];
-  return { visible, hidden: contribution.keywords };
+  const { presentation, keywords: hidden } = contribution;
+  if (presentation.kind === "choice") return { visible: [...presentation.path], hidden };
+  const { title, subtitle, searchSubtitle } = presentation;
+  const visible = subtitle && searchSubtitle !== false ? [title, subtitle] : [title];
+  return { visible, hidden };
 }
 
 /** How many lines of text the row draws, which decides its height. */

@@ -1,0 +1,5 @@
+{
+  "pr": 634,
+  "title": "chore(fork): start branches at the synced upstream commit and refuse newer ones",
+  "tests": ["scripts/fork-ready.test.mjs", "scripts/fork-worktree.test.mjs"]
+}

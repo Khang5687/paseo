@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { getOverlayRoot } from "@/lib/overlay-root";
+import { blurFocusedTextInput } from "@/keyboard";
 import { requestTerminalAutofocus } from "./terminal-autofocus";
 
 it("allows a pane shortcut from Attach but protects the composer editor", () => {
@@ -22,6 +23,21 @@ it("allows a pane shortcut from Attach but protects the composer editor", () => 
   } finally {
     cancel?.();
     composer.remove();
+  }
+});
+
+it("takes the keyboard from the message box at once when its own key asks for it", () => {
+  const editor = document.createElement("textarea");
+  document.body.append(editor);
+  let requests = 0;
+  editor.focus();
+  blurFocusedTextInput();
+  const cancel = requestTerminalAutofocus(() => requests++);
+  try {
+    expect(requests).toBe(1);
+  } finally {
+    cancel?.();
+    editor.remove();
   }
 });
 

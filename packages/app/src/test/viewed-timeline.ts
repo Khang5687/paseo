@@ -15,6 +15,7 @@ export const PENDING_VIEWED_TIMELINE: ViewedTimelineOwner = {
   setConnected: NOOP,
   recoverGap: NOOP,
   dispose: NOOP,
+  readAhead: async () => {},
   applyTimelineResponse: () => "discarded",
   applyStreamEvent: NOOP,
   flushStreamAgent: NOOP,

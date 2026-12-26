@@ -474,7 +474,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
   },
   itemFailed: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.sm,
   },
   // Never wider than the row, so with big text the buttons wrap instead of running off the screen.

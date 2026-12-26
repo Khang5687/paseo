@@ -7,6 +7,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { scrollActiveOptionIntoView } from "@/components/ui/scroll-active-option";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { create } from "zustand";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet } from "react-native-unistyles";
 import { HostStatusDot } from "@/components/host-status-dot";
 import { isWeb } from "@/constants/platform";
@@ -434,12 +435,12 @@ const styles = StyleSheet.create((theme) => ({
   rowTrailing: {
     flexDirection: "row",
     alignItems: "center",
-    height: 20,
+    height: textLine(theme, 20),
     flexShrink: 0,
   },
   rowIconSlot: {
     width: 16,
-    height: 20,
+    height: textLine(theme, 20),
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
@@ -463,7 +464,7 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
   },
   rowSubtitle: {
     color: theme.colors.foregroundMuted,

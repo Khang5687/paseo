@@ -96,6 +96,13 @@ function createRepo(t) {
   return { home, main, env, git, write, worktree, start };
 }
 
+/** Fork main and upstream are both at the checkout's commit, as after a sync. */
+function sync(main, git) {
+  for (const remote of ["origin", "upstream"]) {
+    git(main, "update-ref", `refs/remotes/${remote}/main`, "HEAD");
+  }
+}
+
 /** Puts a program called `name` first on the PATH and returns that PATH. */
 function fakeProgram({ home, env, write }, name, script) {
   const real = spawnSync("sh", ["-c", `command -v ${name}`], { env, encoding: "utf8" }).stdout;
@@ -153,7 +160,7 @@ test("a new worktree shares the install read-only and gets its own build and sta
 
 test("a new worktree starts at the base when its spare is behind, and two adds get two spares", (t) => {
   const { home, main, git, write, worktree } = createRepo(t);
-  const setBase = () => git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  const setBase = () => sync(main, git);
   setBase();
   assert.ok(worktree("spare").ok);
   const scriptsFile = path.join(home, ".paseo-spare-upstream-main", SCRIPTS_FILE);
@@ -176,9 +183,38 @@ test("a new worktree starts at the base when its spare is behind, and two adds g
   }
 });
 
+test("a new branch starts at the newest upstream commit fork main has, or at a base named by hand", (t) => {
+  const { home, main, git, worktree } = createRepo(t);
+  const commit = (message) => {
+    git(main, "commit", "-q", "--allow-empty", "-m", message);
+    return git(main, "rev-parse", "HEAD");
+  };
+  const synced = commit("upstream, in fork main");
+  sync(main, git);
+  assert.ok(worktree("spare").ok);
+  git(main, "switch", "-qc", "upstream");
+  const ahead = commit("upstream, not in fork main yet");
+  git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  git(main, "switch", "-q", "main");
+  const fork = commit("a fork change");
+  git(main, "update-ref", "refs/remotes/origin/main", "HEAD");
+
+  const startOf = (slug, ...base) => {
+    const added = worktree("add", slug, `feat/${slug}`, ...base, "--no-refill");
+    assert.ok(added.ok, added.output);
+    return git(path.join(home, `paseo-${slug}`), "rev-parse", "HEAD");
+  };
+  // The first two take a spare, the others make their own worktree.
+  assert.equal(startOf("one"), synced);
+  assert.equal(startOf("two", "upstream/main"), ahead);
+  assert.equal(startOf("three", "origin/main"), fork);
+  assert.equal(startOf("four"), synced);
+  assert.equal(startOf("five", ahead), ahead);
+});
+
 test("a `spare` in a heavy job waits for another one that works", async (t) => {
   const { home, main, git, start } = createRepo(t);
-  git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  sync(main, git);
   const lock = path.join(home, ".paseo-fork-build/worktree-store/spares.lock");
   mkdirSync(path.dirname(lock), { recursive: true });
   writeFileSync(lock, String(process.pid));
@@ -193,7 +229,7 @@ test("a `spare` in a heavy job waits for another one that works", async (t) => {
 test("a spare that waits for its turn in `heavy` holds up no new worktree", async (t) => {
   const repo = createRepo(t);
   const { home, main, git, write, worktree, start } = repo;
-  const upstream = () => git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  const upstream = () => sync(main, git);
   assert.ok(worktree("add", "zero", "feat/zero", "origin/main", "--no-refill").ok);
   write(main, "packages/protocol/src/index.ts", "export const a = 2;\n");
   git(main, "commit", "-qam", "nobody built this yet");
@@ -257,7 +293,7 @@ mkdir -p packages/expo-two-way-audio/build`,
 
 test("making the spares cleans up what would make the first commit of a new worktree slow", (t) => {
   const { main, git, write, worktree } = createRepo(t);
-  git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  sync(main, git);
   const looseObjects = () => Number.parseInt(git(main, "count-objects"), 10);
   const addUnused = (count) => {
     const files = Array.from({ length: count }, (_, i) => `node_modules/unused/${count}-${i}`);
@@ -299,7 +335,7 @@ mkdir -p packages/expo-two-way-audio/build`,
     write(main, "packages/protocol/src/index.ts", source);
     git(main, "add", ".");
     git(main, "commit", "-qm", "newer");
-    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    sync(main, git);
     const made = worktree("spare");
     assert.ok(made.ok, made.output);
   };
@@ -323,7 +359,7 @@ mkdir -p packages/expo-two-way-audio/build`,
     write(main, file, "three\n");
     git(main, "add", ".");
     git(main, "commit", "-qm", "newest");
-    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    sync(main, git);
   };
   moveBase("packages/protocol/src/index.ts");
   assert.equal(lockfileOnly(), false, "nothing to install");
@@ -367,7 +403,7 @@ esac`,
     );
     git(main, "add", ".");
     git(main, "commit", "-qm", version);
-    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    sync(main, git);
   };
   const calls = () => readFileSync(path.join(home, "npm-calls"), "utf8").trim().split("\n");
   const spare = path.join(home, ".paseo-spare-upstream-main");
@@ -455,13 +491,13 @@ case "$2" in build:server*)
   [ ! -e "$HOME/fails" ] || exit 1
 esac`,
   );
-  git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  sync(main, git);
   assert.ok(worktree("spare").ok);
   const moveBase = (source) => {
     write(main, "packages/protocol/src/index.ts", source);
     git(main, "add", ".");
     git(main, "commit", "-qm", source);
-    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    sync(main, git);
   };
   const add = async (slug) => {
     const added = worktree("add", slug, `feat/${slug}`, "upstream/main", "--no-refill");
@@ -538,7 +574,7 @@ mkdir -p packages/expo-two-way-audio/build`,
     write(main, "package-lock.json", version);
     git(main, "add", ".");
     git(main, "commit", "-qm", version);
-    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    sync(main, git);
   };
   moveBase("one");
   assert.ok(worktree("spare").ok);
@@ -577,7 +613,7 @@ test("a spare that was stopped while it got its packages gets the rest the next 
   ]) {
     const repo = createRepo(t);
     const { home, main, git, worktree, start } = repo;
-    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    sync(main, git);
     // Fills the store.
     assert.ok(worktree("add", "zero", "feat/zero", "origin/main", "--no-refill").ok);
     const half = path.join(home, "half");

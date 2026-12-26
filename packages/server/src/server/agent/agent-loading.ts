@@ -58,6 +58,21 @@ export interface LoadAgentHistoryDeps extends EnsureAgentLoadedDeps {
 }
 
 /**
+ * Resolves an agent for reading its history only when the host already holds that history. Nothing
+ * starts, and a background read of the chat still closes what it loaded.
+ */
+export async function findStoredAgentHistory(
+  agentId: string,
+  deps: Pick<LoadAgentHistoryDeps, "agentManager" | "agentStorage">,
+): Promise<AgentHistorySource | null> {
+  const live = deps.agentManager.getAgent(agentId);
+  if (live) return { kind: "live", agent: live };
+  const record = await deps.agentStorage.get(agentId);
+  if (!record || !(await deps.agentManager.hasStoredHistory(agentId))) return null;
+  return { kind: "stored", record };
+}
+
+/**
  * Resolves an agent for reading its history. A loaded agent is read live. A stored agent whose
  * history the timeline holds is read without resuming its provider, so it reads even when its
  * provider is no longer available. Otherwise the provider is resumed, which imports its history

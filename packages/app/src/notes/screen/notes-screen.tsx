@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useTranslation } from "react-i18next";
@@ -37,6 +37,7 @@ import { filterNotes, type HostNote, type NoteFilter } from "@/notes/model";
 import { deleteNote, editNote, useAllNotes, type NotesHostError } from "@/notes/store";
 import { openNoteEditor } from "@/notes/composer-store";
 import { openNote } from "@/notes/open-note";
+import { usePageGutter } from "@/styles/page-gutter";
 import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -104,6 +105,7 @@ export function NotesScreen(): ReactElement {
 
 function NotesScreenContent(): ReactElement {
   const { t } = useTranslation();
+  const filterRowStyle = usePageGutter(styles.filterRow);
   const { notes, hostErrors, unsupportedHosts, loading } = useAllNotes();
   const { agents } = useAggregatedAgents({ includeArchived: true });
   const hosts = useHosts();
@@ -161,7 +163,7 @@ function NotesScreenContent(): ReactElement {
     content = <NotesEmptyState filter={filter} />;
   } else {
     content = (
-      <View style={styles.listContent}>
+      <PageGutter>
         <HostsAwayLine
           hosts={awayHosts}
           missing="notes"
@@ -173,14 +175,14 @@ function NotesScreenContent(): ReactElement {
             <NoteRow key={model.key} note={note} model={model} isFirst={index === 0} />
           ))}
         </View>
-      </View>
+      </PageGutter>
     );
   }
 
   return (
     <View style={styles.container}>
       <MenuHeader title={t("notes.screen.title")} />
-      <View style={styles.filterRow}>
+      <View style={filterRowStyle}>
         <SegmentedControl
           size="sm"
           value={filter}
@@ -197,17 +199,23 @@ function NotesScreenContent(): ReactElement {
       >
         {hostErrors.length > 0 ? <NotesHostErrorsBanner errors={hostErrors} /> : null}
         {unsupportedHosts.length > 0 ? (
-          <Text style={styles.quietLine} testID="notes-unsupported-hosts">
-            {t("notes.screen.unsupportedHosts", {
-              count: unsupportedHosts.length,
-              hosts: unsupportedHosts.map((host) => host.serverName).join(", "),
-            })}
-          </Text>
+          <PageGutter>
+            <Text style={styles.quietLine} testID="notes-unsupported-hosts">
+              {t("notes.screen.unsupportedHosts", {
+                count: unsupportedHosts.length,
+                hosts: unsupportedHosts.map((host) => host.serverName).join(", "),
+              })}
+            </Text>
+          </PageGutter>
         ) : null}
         {content}
       </ScrollView>
     </View>
   );
+}
+
+function PageGutter({ children }: { children: ReactNode }): ReactElement {
+  return <View style={usePageGutter()}>{children}</View>;
 }
 
 function NotesEmptyState({ filter }: { filter: NoteFilter }): ReactElement {
@@ -226,7 +234,7 @@ function NotesEmptyState({ filter }: { filter: NoteFilter }): ReactElement {
 function NotesHostErrorsBanner({ errors }: { errors: NotesHostError[] }): ReactElement {
   const { t } = useTranslation();
   return (
-    <View style={styles.listContent}>
+    <PageGutter>
       <View style={styles.errorsBanner} testID="notes-host-errors">
         {errors.map((error) => (
           <Text key={error.serverId} style={styles.errorsBannerText}>
@@ -234,7 +242,7 @@ function NotesHostErrorsBanner({ errors }: { errors: NotesHostError[] }): ReactE
           </Text>
         ))}
       </View>
-    </View>
+    </PageGutter>
   );
 }
 
@@ -511,7 +519,6 @@ const styles = StyleSheet.create((theme) => ({
   filterRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
   },
   scroll: {
@@ -523,9 +530,6 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[3],
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
-  },
-  listContent: {
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
   },
   centered: {
     flexGrow: 1,
@@ -591,7 +595,6 @@ const styles = StyleSheet.create((theme) => ({
   quietLine: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
   },
   awayAlone: {
     textAlign: "center",

@@ -25,6 +25,8 @@ import {
   togglePick,
   type AnswerDraft,
 } from "./answer-message";
+import { ANSWERED_CARD_DATASET, OPEN_CARD_DATASET } from "./card-marks";
+import { moveOnFromAnswer } from "./move-on";
 import {
   answerKey,
   changeAnswerFiles,
@@ -138,10 +140,12 @@ export function QuestionCard({
     typedRef.current = fieldText;
     setFieldKey((key) => key + 1);
   }, [fieldText]);
+  const cardRef = useRef<View>(null);
   // A lit pick tapped again is taken back and the card stays open.
   const handleGoWithPick = useCallback(() => {
     const next = togglePick(answer);
     save(next);
+    if (next.pick) moveOnFromAnswer(cardRef.current);
     setEditing(!next.pick);
   }, [answer, save]);
   const handleChangeText = useCallback(
@@ -158,6 +162,7 @@ export function QuestionCard({
     const text = answer?.pick ? "" : (answer?.text ?? "");
     if (!text.trim()) return;
     save({ pick: false, text, files });
+    moveOnFromAnswer(cardRef.current);
     setEditing(false);
   }, [answer?.pick, answer?.text, files, save]);
   // Change takes a pick back (the card opens fresh); typed words stay to be edited.
@@ -192,6 +197,7 @@ export function QuestionCard({
           variant="ghost"
           size="sm"
           onPress={handleChange}
+          accessibilityLabel={`${t("questions.change")}: ${heading}`}
           testID={`open-question-${question.id}-change`}
         >
           {t("questions.change")}
@@ -201,7 +207,12 @@ export function QuestionCard({
   }
 
   return (
-    <View style={styles.card} testID={`open-question-${question.id}`}>
+    <View
+      ref={cardRef}
+      style={styles.card}
+      dataSet={answered ? ANSWERED_CARD_DATASET : OPEN_CARD_DATASET}
+      testID={`open-question-${question.id}`}
+    >
       <Text style={styles.title}>{heading}</Text>
       {question.body ? <MarkdownRenderer text={question.body} compact muted /> : null}
       {question.pick ? (
@@ -218,6 +229,7 @@ export function QuestionCard({
             variant={answer?.pick ? "default" : "secondary"}
             size="sm"
             onPress={handleGoWithPick}
+            accessibilityLabel={`${t("questions.goWithPick")}: ${heading}`}
             testID={`open-question-${question.id}-pick`}
           >
             {t("questions.goWithPick")}
@@ -227,6 +239,7 @@ export function QuestionCard({
           client={client}
           files={files}
           onAdd={handleAddFiles}
+          about={heading}
           testID={`open-question-${question.id}-attach`}
         />
       </View>
@@ -237,6 +250,7 @@ export function QuestionCard({
         onChangeText={handleChangeText}
         onSubmit={handleFinishText}
         placeholder={t("questions.ownPlaceholder")}
+        about={heading}
         testID={`open-question-${question.id}-text`}
       />
       {answer?.draft && fieldText.trim() ? (
@@ -248,6 +262,7 @@ export function QuestionCard({
             variant="ghost"
             size="sm"
             onPress={handleFinishText}
+            accessibilityLabel={`${t("questions.useDraft")}: ${heading}`}
             testID={`open-question-${question.id}-use-draft`}
           >
             {t("questions.useDraft")}

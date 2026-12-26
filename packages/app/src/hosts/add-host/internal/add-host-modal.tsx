@@ -96,7 +96,7 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.accent,
   },
   error: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.base,
   },
 }));

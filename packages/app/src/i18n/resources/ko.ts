@@ -5347,7 +5347,7 @@ export const ko: TranslationResources = {
         jumpToTab: "탭으로 이동",
         previousWorkspace: "이전 워크스페이스",
         nextWorkspace: "다음 워크스페이스",
-        nextWaitingWorkspace: "응답을 기다리는 다음 워크스페이스",
+        nextWaitingWorkspace: "나를 기다리는 항목으로 이동",
         pinChat: "채팅 고정",
         undoArchiveWorkspace: "워크스페이스 보관 실행 취소",
         previousTab: "이전 탭",

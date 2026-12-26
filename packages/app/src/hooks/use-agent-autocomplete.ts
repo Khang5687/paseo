@@ -94,6 +94,8 @@ interface AgentAutocompleteResult {
   status: AutocompleteStatus | null;
   onSelectOption: (option: AutocompleteOption, input?: AgentAutocompleteInputSnapshot) => void;
   onKeyPress: (event: AgentAutocompleteKeyPressEvent) => boolean;
+  /** Closes the list; false when none is open. The key that calls it then does nothing else. */
+  dismiss: () => boolean;
 }
 
 interface AgentAutocompleteSnapshot {
@@ -540,6 +542,50 @@ function useLoadingRevealed(isMenuOpen: boolean): boolean {
   return revealed;
 }
 
+function countMarks(text: string, mark: string): number {
+  return text.split(mark).length - 1;
+}
+
+/**
+ * Closes the list and keeps it closed for the `/` or `@` that opened it, also after the cursor was
+ * elsewhere; a new one opens a list again. A message that is only a half command goes with its
+ * list.
+ */
+function useListDismissal(input: {
+  targetKey: string;
+  mode: AutocompleteMode;
+  text: string;
+  range: { start: number; end: number } | null;
+  clear: () => void;
+}) {
+  const { targetKey, mode, text, range } = input;
+  const mark = mode === "file" ? "@" : "/";
+  // Which of the marks in the text it is: its place moves when he fixes a word before it.
+  const before = range ? countMarks(text.slice(0, range.start), mark) : 0;
+  const nth = mode === "argument" ? before - 1 : before;
+  // One that starts the message is new: he put it in place of the words that were there.
+  const place = range?.start === 0 ? "first" : `${nth}`;
+  const opener = range && (mode === "argument" ? `argument:${range.start}` : `${mark}:${place}`);
+  const holdsOnlyCommand = mode === "command" && range?.start === 0 && range.end === text.length;
+  const [dismissed, setDismissed] = useKeyedState<{
+    opener: string;
+    mark: string;
+    nth: number;
+  } | null>(targetKey, null);
+  const isGone = dismissed !== null && countMarks(text, dismissed.mark) <= dismissed.nth;
+  const isOther = dismissed !== null && opener !== null && dismissed.opener !== opener;
+  useEffect(() => {
+    if (isGone || isOther) setDismissed(null);
+  }, [isGone, isOther, setDismissed]);
+  return {
+    isDismissed: opener !== null && dismissed?.opener === opener,
+    closeList: () => {
+      if (holdsOnlyCommand) input.clear();
+      else if (opener !== null) setDismissed({ opener, mark, nth });
+    },
+  };
+}
+
 /** The names command rows and status rows show: the provider's label and each plugin's name. */
 function useCommandSourceNames(input: {
   serverId: string;
@@ -779,12 +825,21 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsAgentFork = useHostFeature(serverId, "agentFork");
 
-  const canShowAutocomplete = resolveAutocompleteIsVisible({
+  const { isDismissed, closeList } = useListDismissal({
+    targetKey,
     mode,
-    canLoadCommands,
-    serverId,
-    autocompleteCwd,
+    text: userInput,
+    range: activeFileMention ?? activeSlashCommand ?? activeSlashArgument,
+    clear: () => setUserInput(""),
   });
+  const canShowAutocomplete =
+    !isDismissed &&
+    resolveAutocompleteIsVisible({
+      mode,
+      canLoadCommands,
+      serverId,
+      autocompleteCwd,
+    });
 
   const commandsState = resolveCommandsState({
     canListCommands,
@@ -1046,12 +1101,15 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     }),
     scope: targetKey,
     onSelectOption: selectOptionFromKeyPress,
-    onEscape:
-      mode === "command" && activeSlashCommand?.position === "start"
-        ? () => setUserInput("")
-        : undefined,
     enterSelects: argumentAutocomplete.enterSelects,
   });
+
+  // The command list counts as open from the `/` on, also while its commands still load.
+  const isOpen = isMenuVisible || isCommandMenuOpen;
+  const dismiss = () => {
+    if (isOpen) closeList();
+    return isOpen;
+  };
 
   return {
     isVisible: isMenuVisible,
@@ -1060,6 +1118,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     status,
     onSelectOption,
     onKeyPress,
+    dismiss,
   };
 }
 

@@ -96,9 +96,11 @@ Windows reports AltGr as Ctrl+Alt, so AltGr+7 on a German layout arrives as Ctrl
 | Jump                                                           | Mac desktop              | Windows/Linux desktop    | Web                  |
 | -------------------------------------------------------------- | ------------------------ | ------------------------ | -------------------- |
 | Switch recent workspace (Shift goes back), upstream's switcher | Ctrl+Tab, Ctrl+Shift+Tab | Ctrl+Tab, Ctrl+Shift+Tab | Alt+\`, Alt+Shift+\` |
-| Next workspace waiting on you, in any project                  | Cmd+J                    | Ctrl+J                   | Alt+J                |
+| Go to what waits for me, in any project                        | Cmd+J                    | Ctrl+J                   | Alt+J                |
 
 The switcher (`packages/app/src/workspace-switcher`) works from terminal focus too; web uses Alt+\` because the browser owns Ctrl+Tab. A quick tap opens the previous workspace, holding shows the list, and releasing the modifier opens the pick. Web uses Alt+J because the browser owns Cmd/Ctrl+J for downloads. Ctrl+J is off in the terminal, where it types a newline.
+
+Cmd+J also puts the keyboard where you answer: on the permission or plan box, or in the first open question's field (`packages/app/src/waiting-focus`). In a chat that waits itself, the first press goes to its own box, the next presses to the other boxes of its workspace, then to the next workspace. The box takes the focus, never its Allow button, so an Enter you still hold answers nothing; Tab goes on to the buttons. A key you type or a click before the box shows cancels the move. The Command Center lists the same action while a chat waits. iOS and Android have no focus to give a box: there the chat opens and its questions panel with it.
 
 Find in the open chat (`paseo/agent.find`) is Cmd+F on Apple devices and Ctrl+F elsewhere, on a
 hardware keyboard too. It runs in the chat of the focused pane. A focused terminal, a browser pane
@@ -191,6 +193,13 @@ does not need a DOM ref. Web adds focus trapping and restoration through its ada
 Declaring Tab takes it from the web focus trap and hands it to `onKeyDown`; the command
 center rotates its tabs with it. Native sources drop Tab from the declarations.
 
+On the web the keyboard goes back to where it was when the overlay opened. That place is often gone:
+the menu row that opened a dialog closed with its menu. Then the open chat's message box takes it, on a
+fine pointer only (`packages/app/src/keyboard/focus-return.ts`). `confirmDialog` does the same after a
+No; after a Yes the thing he agreed to decides. An overlay with a `restoreFocusRef`, such as a menu and
+its trigger, returns there or nowhere. The message box is a stand-in until he types or clicks: a
+terminal that opens meanwhile takes the keyboard from it.
+
 Capture a global overlay’s layer in state for its opening lifetime. Memo caches can
 be discarded or removed by React Compiler; recomputing against the registry lets an
 open modal rise above its own children and creates competing focus traps.
@@ -220,6 +229,7 @@ surface must not clear a newer owner's declaration during a tab switch. Web keep
 its DOM-derived scope.
 
 Escape interrupts an agent only in the message input or an unclaimed surface.
+While the composer's `/` or `@` list is open, the composer's handler closes the list instead.
 A focused terminal excludes that binding. The source leaves terminal Escape alone;
 terminal Escape/Ctrl forwarding is a separate feature. `` Ctrl+` ``, the terminal drawer
 toggle on every platform, is the exception: it fires from a focused terminal so the

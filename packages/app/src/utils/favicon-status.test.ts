@@ -18,14 +18,20 @@ function stateWith(...agents: Agent[]) {
 }
 
 function stateWithWorkspaces(
-  workspaces: Array<Pick<WorkspaceDescriptor, "id" | "background">>,
+  workspaces: Array<Partial<WorkspaceDescriptor> & { id: string }>,
   ...agents: Agent[]
 ) {
   return {
     sessions: {
       srv: {
         agents: new Map(agents.map((entry) => [entry.id, entry])),
-        workspaces: new Map(workspaces.map((entry) => [entry.id, entry])),
+        workspaces: new Map(
+          workspaces.map((entry) => [
+            entry.id,
+            { status: "done", ...entry } as WorkspaceDescriptor,
+          ]),
+        ),
+        workspaceAgentActivity: new Map(),
       },
     },
   };
@@ -41,6 +47,17 @@ describe("deriveFaviconStatus", () => {
         ),
       ),
     ).toBe("running");
+  });
+
+  it("shows a workspace that asks while another chat runs", () => {
+    const working = agent({ id: "a", status: "running" });
+    const asking = { id: "ws-asks", status: "needs_input" as const };
+    expect(deriveFaviconStatus(stateWithWorkspaces([{ id: "ws" }], working))).toBe("running");
+    expect(deriveFaviconStatus(stateWithWorkspaces([asking], working))).toBe("attention");
+    // One the sidebar hides asks for nothing there.
+    const hidden = stateWithWorkspaces([{ ...asking, background: true }], working);
+    expect(deriveFaviconStatus(hidden)).toBe("running");
+    expect(deriveFaviconStatus(hidden, { showBackground: true })).toBe("attention");
   });
 
   it("stays quiet for an agent on hold, whatever it asks", () => {
@@ -136,8 +153,19 @@ describe("createFaviconStatusSelector", () => {
     );
     expect(select(state)).toBe("attention");
     // The agent synced before its workspace; only the workspace map changes.
-    const workspaces = new Map([["ws-hidden", { id: "ws-hidden", background: true }]]);
+    const { workspaces } = stateWithWorkspaces([{ id: "ws-hidden", background: true }]).sessions
+      .srv;
     expect(select({ sessions: { srv: { ...state.sessions.srv, workspaces } } })).toBe("none");
+  });
+
+  it("looks again when a workspace starts to ask through one of its chats", () => {
+    const select = createFaviconStatusSelector();
+    const state = stateWithWorkspaces([{ id: "ws" }], agent({ id: "a", status: "running" }));
+    expect(select(state)).toBe("running");
+    const workspaceAgentActivity = new Map([["ws", { status: "needs_input" }]]) as never;
+    expect(select({ sessions: { srv: { ...state.sessions.srv, workspaceAgentActivity } } })).toBe(
+      "attention",
+    );
   });
 
   it("rescans when an agent map is replaced", () => {

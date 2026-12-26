@@ -2,6 +2,7 @@ import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import type { ChatFindProps } from "@/agent-stream/chat-find/types";
 import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
 import { PermissionAnswerNotice } from "@/agent-stream/permission-answer-notice";
+import { WaitingPermissionBox } from "@/waiting-focus/permission-box";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
   forwardRef,
@@ -25,6 +26,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
@@ -194,12 +196,15 @@ function renderPendingPermissionsNode(input: {
   }
   return (
     <View style={stylesheet.permissionsContainer}>
-      {input.pendingPermissions.map((permission) => (
-        <PermissionRequestCard
+      {input.pendingPermissions.map((permission, index) => (
+        <WaitingPermissionBox
           key={permission.key}
-          permission={permission}
           serverId={input.serverId}
-        />
+          agentId={permission.agentId}
+          isNext={index === 0}
+        >
+          <PermissionRequestCard permission={permission} serverId={input.serverId} />
+        </WaitingPermissionBox>
       ))}
     </View>
   );
@@ -2291,12 +2296,12 @@ const permissionStyles = StyleSheet.create((theme) => ({
   },
   title: {
     fontSize: theme.fontSize.base,
-    lineHeight: 22,
+    lineHeight: textLine(theme, 22),
     color: theme.colors.foreground,
   },
   description: {
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
     color: theme.colors.foregroundMuted,
   },
   section: {

@@ -4,7 +4,8 @@
 //
 //   node scripts/fork-worktree.mjs add <slug> <branch> [<base>]  ../paseo-<slug> on <branch>; a new
 //                                                                branch starts at <base>
-//                                                                (default upstream/main)
+//                                                                (default: the newest upstream
+//                                                                commit fork main has)
 //                                                                --no-refill: do not make the next
 //                                                                spare afterwards
 //   node scripts/fork-worktree.mjs remove <slug>                 refuses with work left in it
@@ -87,10 +88,13 @@ const TOOL_CACHES = [".cache", ".vite", ".vite-temp", ".vitest"];
 const KEEP = { modules: 2, outputs: 6 };
 const TYPECHECK_STATE = ".dev/typecheck";
 const STORE = path.join(os.homedir(), ".paseo-fork-build", "worktree-store");
+// The newest upstream commit fork main has. Not upstream/main: until the next sync that one can be
+// hundreds of commits ahead, and merging a branch cut from it would bring them all into main.
+const SYNCED = "synced upstream";
 // Agents start at most two worktrees at once, and nearly always from upstream.
 const SPARES = [
-  { base: "upstream/main", name: "upstream-main" },
-  { base: "upstream/main", name: "upstream-main-2" },
+  { base: SYNCED, name: "upstream-main" },
+  { base: SYNCED, name: "upstream-main-2" },
   { base: "origin/main", name: "origin-main" },
 ];
 // Git's own limit is 6,700. Above it, the first commit in each worktree starts a clean-up of the
@@ -118,6 +122,12 @@ function run(command, args, options = {}) {
 }
 
 const git = (cwd, ...args) => run("git", ["-C", cwd, ...args]);
+
+/** The commit a base stands for now. */
+const commitOf = (root, base) =>
+  base === SYNCED
+    ? git(root, "merge-base", "origin/main", "upstream/main")
+    : git(root, "rev-parse", `${base}^{commit}`);
 
 export function parseKeys(output) {
   const keys = Object.fromEntries(
@@ -324,7 +334,7 @@ function runLater(script, args, cwd, output = "ignore") {
 
 /** The spare with the least to do for `base`, taken so that a second `add` cannot take it too. */
 function takeSpare(root, main, base) {
-  const isBehind = ({ dir }) => git(dir, "rev-parse", "HEAD") !== git(root, "rev-parse", base);
+  const isBehind = ({ dir }) => git(dir, "rev-parse", "HEAD") !== commitOf(root, base);
   const cost = (spare) => (spare.base === base ? 0 : 2) + (isBehind(spare) ? 1 : 0);
   const ready = sparesOf(main).filter(({ dir }) => existsSync(path.join(dir, SPARE_READY)));
   for (const spare of ready.toSorted((a, b) => cost(a) - cost(b))) {
@@ -344,7 +354,7 @@ function changedInputs(worktree, commit) {
   return git(worktree, "diff", "--name-only", commit, "HEAD", "--", ...inputs) !== "";
 }
 
-function add(root, { slug, branch, base = "upstream/main", refill }) {
+function add(root, { slug, branch, base = SYNCED, refill }) {
   const timer = createTimer(log);
   const main = checkouts(root)[0];
   const worktree = path.join(path.dirname(main), `paseo-${slug}`);
@@ -358,6 +368,7 @@ function add(root, { slug, branch, base = "upstream/main", refill }) {
     `refs/heads/${branch}`,
   ]);
   const isNew = known.status !== 0;
+  const start = isNew ? commitOf(root, base) : null;
 
   const spare = takeSpare(root, main, base);
   let isChanged = true;
@@ -365,12 +376,12 @@ function add(root, { slug, branch, base = "upstream/main", refill }) {
     timer.run("take the spare", () => {
       const commit = git(spare, "rev-parse", "HEAD");
       git(root, "worktree", "move", spare, worktree);
-      git(worktree, "switch", "-q", ...(isNew ? ["--no-track", "-c", branch, base] : [branch]));
+      git(worktree, "switch", "-q", ...(isNew ? ["--no-track", "-c", branch, start] : [branch]));
       isChanged = changedInputs(worktree, commit);
     });
   } else {
     timer.run("git worktree add", () => {
-      const target = isNew ? ["--no-track", "-b", branch, worktree, base] : [worktree, branch];
+      const target = isNew ? ["--no-track", "-b", branch, worktree, start] : [worktree, branch];
       git(root, "worktree", "add", "-q", ...target);
     });
   }
@@ -391,8 +402,9 @@ function makeSpares(root, { lockfile }) {
   const release = acquireLock(path.join(STORE, "spares.lock"), log);
   const isBehind = ({ base, dir }) =>
     lockfile
-      ? git(dir, "diff", "--name-only", "HEAD", base, "--", ...INSTALL_INPUTS) !== ""
-      : git(dir, "rev-parse", "HEAD") !== git(root, "rev-parse", base);
+      ? git(dir, "diff", "--name-only", "HEAD", commitOf(root, base), "--", ...INSTALL_INPUTS) !==
+        ""
+      : git(dir, "rev-parse", "HEAD") !== commitOf(root, base);
   const isOld = (spare) => !existsSync(path.join(spare.dir, SPARE_READY)) || isBehind(spare);
   // The first check in a worktree could not use what other versions of the scripts saved.
   const scripts = typecheckScripts(import.meta.dirname);
@@ -417,9 +429,10 @@ function cleanUpObjects(root) {
 
 function refresh(root, { base, dir }) {
   const timer = createTimer(log);
-  if (!existsSync(dir)) git(root, "worktree", "add", "-q", "--detach", dir, base);
+  const commit = commitOf(root, base);
+  if (!existsSync(dir)) git(root, "worktree", "add", "-q", "--detach", dir, commit);
   rmSync(path.join(dir, SPARE_READY), { force: true });
-  git(dir, "switch", "-q", "--detach", base);
+  git(dir, "switch", "-q", "--detach", commit);
   prepareCheckout(root, dir, timer, { canBuildLater: false });
   // The first check in the new worktree then only looks at what its own change touches.
   // A base with type errors still makes a good spare: the state holds them.
@@ -441,7 +454,8 @@ const systemctl = (...args) => run("systemctl", ["--user", ...args]);
 function installUnit(root) {
   const main = checkouts(root)[0];
   const header = `# Written by scripts/fork-worktree.mjs ("uninstall" removes it).`;
-  const refs = [...new Set(SPARES.map(({ base }) => base))];
+  // The synced commit moves only when fork main does.
+  const refs = [...new Set(SPARES.map(({ base }) => (base === SYNCED ? "origin/main" : base)))];
   mkdirSync(path.dirname(UNIT), { recursive: true });
   // No time limit: an install can wait in the `heavy` line for long.
   writeFileSync(

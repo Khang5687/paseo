@@ -299,18 +299,21 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     id: "workspace-waiting-next-cmd-j-mac",
     actionId: "paseo/workspace.waiting.next",
     combo: "Cmd+J",
+    repeat: false,
     when: { mac: true, desktop: true, commandCenter: false },
   },
   {
     id: "workspace-waiting-next-ctrl-j-non-mac",
     actionId: "paseo/workspace.waiting.next",
     combo: "Ctrl+J",
+    repeat: false,
     when: { mac: false, desktop: true, commandCenter: false, terminal: false },
   },
   {
     id: "workspace-waiting-next-alt-j-web",
     actionId: "paseo/workspace.waiting.next",
     combo: "Alt+J",
+    repeat: false,
     when: { desktop: false, commandCenter: false },
   },
   // --- Fast MRU workspace switcher ---

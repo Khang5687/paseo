@@ -11,6 +11,7 @@ import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 
 export type PlanOutcome = "pending" | "approved" | "rejected" | "canceled";
@@ -134,12 +135,12 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     flexShrink: 1,
     fontSize: theme.fontSize.base,
-    lineHeight: 22,
+    lineHeight: textLine(theme, 22),
   },
   description: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
   },
   footer: {
     gap: theme.spacing[2],

@@ -623,7 +623,7 @@ function GroupHeaderBody({
           {onOpenPage ? (
             <PressHighlight
               accessibilityRole="link"
-              accessibilityLabel={t("sidebar.project.actions.openPage")}
+              accessibilityLabel={`${t("sidebar.project.actions.openPage")}: ${header.title}`}
               onPress={onOpenPage}
               onLongPress={onNameLongPress}
               style={styles.titleLink}

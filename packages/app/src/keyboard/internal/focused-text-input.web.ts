@@ -1,7 +1,12 @@
-import { resolveKeyboardFocusScope } from "../focus-scope";
+import { getFocusedEditor, resolveKeyboardFocusScope } from "../focus-scope";
 
 export function registerFocusedTextInput(): () => void {
   return () => {};
+}
+
+export function blurFocusedTextInput(): void {
+  const editor = getFocusedEditor();
+  if (editor instanceof HTMLElement) editor.blur();
 }
 
 export function hasFocusedTextInput(): boolean {

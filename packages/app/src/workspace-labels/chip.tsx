@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import { Text, View } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet } from "react-native-unistyles";
 import {
   type WorkspaceLabelColor,
@@ -57,7 +58,7 @@ const styles = StyleSheet.create((theme) => ({
   // baseline as the bare text beside it and centring is whatever the line already does.
   name: {
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     flexShrink: 1,
     minWidth: 0,
   },
