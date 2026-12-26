@@ -486,7 +486,8 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
       },
       { text: "The packing list is here.", files: [path.join(files, "price-list-december.pdf")] },
     ]);
-    await expect(card).toContainText("3 messages");
+    await expect(card).toContainText("WhatsApp · 3 messages · just now");
+    await expect(card.getByTestId("send-card-more")).toBeVisible();
     await expect(main).toHaveText("Send 3 messages");
     await page.waitForTimeout(800);
     await shootEverywhere(page, "set", "send-card-main");
@@ -510,7 +511,7 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await card.getByTestId("send-card-Put back").nth(1).click();
     await card.getByTestId("send-card-Put back").nth(1).click();
     await expect(main).toHaveText("Send 2 messages");
-    await expect(card).toContainText("Please check these first");
+    await expect(card).toContainText("please check these first");
     await card.getByTestId("send-card-Edit").first().click();
     await page.getByTestId("send-card-input").fill("Two are fragile. Please check them first.");
     await main.click();
@@ -606,7 +607,7 @@ test("pictures of a set: failed, unclear, part, long, Needs you", async ({ page 
     const two = [path.join(files, "packing-notes.md"), path.join(files, "price-list-december.pdf")];
     await askSet(agent.agentId, [{ text: words[0]!, files: two }, { text: words[1]! }, { text: words[2]! }], { platform: "zalo" });
     await main.click();
-    await expect(card).toContainText("0 of 3 messages went out");
+    await expect(card).toContainText("Message 1 of 3 went out only in part");
     await shoot(page, "set-part-phone", "send-card-problem");
     await main.click();
     await expect(main).toHaveText("Close", { timeout: 30_000 });
@@ -638,7 +639,12 @@ test("pictures of a set: failed, unclear, part, long, Needs you", async ({ page 
     await expect(main).toBeInViewport({ ratio: 1 });
     await shoot(page, "set-long-keyboard-phone", "send-card-main");
     await page.setViewportSize(PHONE);
-    await card.getByTestId("send-card-body").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    for (let n = 0; n < 12 && (await card.getByTestId("send-card-more").count()) > 0; n += 1) {
+      await card.getByTestId("send-card-more").click();
+      await page.waitForTimeout(500);
+    }
+    await expect(card.getByTestId("send-card-more")).toHaveCount(0);
+    await expect(card.getByText(words[2]!)).toBeInViewport();
     await shoot(page, "set-long-end-phone", "send-card-main");
     await page.goto("/needs-you");
     await expect(card).toHaveCount(1, { timeout: 60_000 });
