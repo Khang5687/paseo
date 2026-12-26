@@ -773,6 +773,53 @@ describe("viewed timeline persistence", () => {
     owner.dispose();
   });
 
+  it("saves a page read ahead without showing it, and leaves an open chat alone", () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    const commits: CachedTimeline[] = [];
+    const replica = createTimelineReplica({
+      serverId: SERVER_ID,
+      storage: {
+        readTimeline: async () => undefined,
+        commitTimeline: (_serverId, _agentId, timeline) => commits.push(timeline),
+      },
+      prepareAgent: async () => undefined,
+    });
+    const page = projectedPage({
+      direction: "tail",
+      epoch: "epoch-1",
+      startSeq: 2,
+      endSeq: 4,
+      maxSeq: 4,
+      hasNewer: false,
+      entries: [
+        {
+          provider: "codex",
+          item: { type: "assistant_message", text: "Done.", messageId: "reply-1" },
+          timestamp: "2026-08-26T10:00:02.000Z",
+          seqStart: 2,
+          seqEnd: 4,
+          sourceSeqRanges: [{ startSeq: 2, endSeq: 4 }],
+          collapsed: ["assistant_merge"],
+        },
+      ],
+    });
+
+    replica.saveAhead(page);
+    expect(commits).toMatchObject([
+      {
+        agentId: AGENT_ID,
+        items: [{ kind: "assistant_message", text: "Done." }],
+        range: { epoch: "epoch-1", startSeq: 2, endSeq: 4 },
+        hasOlder: true,
+      },
+    ]);
+    expect(shownAssistantTexts()).toEqual([]);
+
+    applySynced(AGENT_ID, 5);
+    replica.saveAhead(page);
+    expect(commits).toHaveLength(1);
+  });
+
   it("applies and persists authoritative pages inside the owner", () => {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     const keys: string[] = [];

@@ -122,6 +122,19 @@ export async function readReplicaCache(page: Page): Promise<ReplicaCacheRecord |
   return rows.length > 0 ? assembleCache(rows) : null;
 }
 
+export async function waitForChatInReplicaCache(page: Page, agentId: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const cache = await readReplicaCache(page);
+        const timelines = cache?.hosts?.flatMap((host) => host.timelines) ?? [];
+        return timelines.some((timeline) => timeline.agentId === agentId);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+}
+
 export async function waitForWorkspaceInReplicaCache(
   page: Page,
   workspaceId: string,
