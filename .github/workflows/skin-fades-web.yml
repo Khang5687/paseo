@@ -1,0 +1,67 @@
+# Throwaway lab: web pictures with a background picture on. Never merged.
+name: Skin fades web
+on: { push: { branches: ["scratch/skin-fades-web*"] } }
+permissions: { contents: read }
+env: { ONNXRUNTIME_NODE_INSTALL: skip }
+jobs:
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: before, sha: 287c218e5079d632c88722f6a634240329cc01b6 }
+          - { variant: after, sha: 6c02edd53cf2eb7bb37de850bfd3033460f70d92 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          cp -r lab /tmp/lab
+          git switch --detach ${{ matrix.sha }}
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - id: modules
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - if: steps.modules.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules/.fork-packages-stamp
+            packages/*/dist
+            packages/expo-two-way-audio/build
+            packages/highlight/src/generated
+            packages/protocol/codegen/generated
+            packages/protocol/src/generated
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/metro-cache
+          key: fork-check-metro-${{ github.run_id }}
+          restore-keys: fork-check-metro-
+      - run: |
+          bash /tmp/lab/skin-on.sh
+          cp /tmp/lab/lab-skin.ts packages/app/src/skins/lab-skin.ts
+          cp /tmp/lab/lab-pictures.spec.ts packages/app/e2e/browser/
+          (cd packages/app && npx playwright install chromium) &
+          node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 &
+          NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+          (cd packages/app && PASEO_WEB_PROFILING=1 npx expo export --platform web)
+          wait
+      - run: cd packages/app && timeout 1500 npx playwright test --project=browser --retries=0 lab-pictures --reporter=line || true
+        env:
+          E2E_WEB_DIST_DIR: packages/app/dist
+          E2E_WORKERS: "3"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-${{ matrix.variant }}
+          path: /tmp/pictures
+          retention-days: 7
