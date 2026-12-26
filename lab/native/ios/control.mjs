@@ -101,17 +101,18 @@ async function session(variant) {
   await sleep(8000);
   picture(`${variant}-home`);
   const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
-  const client = new DaemonClient({
-    url: "ws://127.0.0.1:6812/ws",
-    clientId: `speed-${Date.now()}`,
-    clientType: "cli",
-    appVersion: "0.99.0",
-    reconnect: { enabled: false },
-  });
-  await client.connect();
   for (let time = 0; time < 3; time += 1)
     for (const [index, [part, prompt]] of PARTS.entries()) {
       const { agentId, workspaceId } = world.streams[index % world.streams.length];
+      // One per try: the host ends a link that this script leaves alone for a minute.
+      const client = new DaemonClient({
+        url: "ws://127.0.0.1:6812/ws",
+        clientId: `speed-${Date.now()}`,
+        clientType: "cli",
+        appVersion: "0.99.0",
+        reconnect: { enabled: false },
+      });
+      await client.connect();
       try {
         if (prompt) {
           await client.sendAgentMessage(agentId, `Write ${prompt}`);
@@ -122,11 +123,11 @@ async function session(variant) {
         console.log(variant, part, "failed:", error.message);
         picture(`${variant}-${part}-failed`);
       }
-      await client.cancelAgent(agentId).catch(() => {});
+      await client.cancelAgent(agentId).catch((error) => console.log("cancel:", error.message));
+      await client.close();
       await sleep(1500);
       writeFileSync(`${out}/results.json`, JSON.stringify(results));
     }
-  await client.close();
 }
 
 for (let round = 0; round < Number(rounds); round += 1)
