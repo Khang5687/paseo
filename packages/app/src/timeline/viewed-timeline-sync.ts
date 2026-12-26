@@ -293,7 +293,7 @@ class TimelineReplicaOwner implements TimelineReplica {
       currentCursor: held?.range ?? undefined,
       isInitializing: true,
       hasActiveInitDeferred: true,
-      initRequestDirection: page.direction,
+      initRequestDirection: held ? "after" : "tail",
       sendingClientMessageIds: [],
     });
     this.storage.commitTimeline(this.serverId, agentId, {
