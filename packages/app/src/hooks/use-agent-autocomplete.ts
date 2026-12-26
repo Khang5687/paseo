@@ -563,7 +563,9 @@ function useListDismissal(input: {
   // Which of the marks in the text it is: its place moves when he fixes a word before it.
   const before = range ? countMarks(text.slice(0, range.start), mark) : 0;
   const nth = mode === "argument" ? before - 1 : before;
-  const opener = range && (mode === "argument" ? `argument:${range.start}` : `${mark}:${nth}`);
+  // One that starts the message is new: he put it in place of the words that were there.
+  const place = range?.start === 0 ? "first" : `${nth}`;
+  const opener = range && (mode === "argument" ? `argument:${range.start}` : `${mark}:${place}`);
   const holdsOnlyCommand = mode === "command" && range?.start === 0 && range.end === text.length;
   const [dismissed, setDismissed] = useKeyedState<{
     opener: string;

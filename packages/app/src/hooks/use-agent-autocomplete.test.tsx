@@ -192,6 +192,13 @@ it("rule: Escape closes an open / list once, loses no other word, and a new / op
           expect(composer.menu().isVisible).toBe(false);
         }
 
+        // A / typed over the whole message is a new one.
+        if (before !== "") {
+          await composer.type("/");
+          await pass(2_000);
+          expect(composer.menu().isVisible).toBe(true);
+        }
+
         await composer.type(before);
         await composer.type(`${before}/`);
         await pass(2_000);
