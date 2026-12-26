@@ -9,6 +9,8 @@ export const READ_AHEAD_READS_PER_HOUR = 60;
 export const READ_AHEAD_CHARS_PER_HOUR = 2_000_000;
 /** Pause before a look at the list, so one that changes often starts one read and not many. */
 const LOOK_MS = 1_000;
+/** Pause after a link comes up. In its first two seconds the lists arrive and the host is at its busiest. */
+const START_MS = 3_000;
 /** Pause between two chats, for a tap that wants the link or the JS thread. */
 const NEXT_MS = 200;
 
@@ -146,7 +148,7 @@ export function createTimelineReadAhead(
         timer = setTimeout(() => whenIdle(() => void (line = line.then(look))), delay);
       };
 
-      wake();
+      wake(START_MS);
       return {
         wake: () => wake(),
         stop() {
