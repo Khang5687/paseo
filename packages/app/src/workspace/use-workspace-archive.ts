@@ -236,8 +236,8 @@ async function archiveWorkspaceRecord(
 ): Promise<void> {
   const { serverId, workspaceId, toast } = request;
   const client = getHostRuntimeStore().getClient(serverId);
-  if (!client) {
-    toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
+  if (!client?.isConnected) {
+    toast.error(hostAwayText(i18n.t, serverId));
     return;
   }
   const workspace = { serverId, workspaceId };
