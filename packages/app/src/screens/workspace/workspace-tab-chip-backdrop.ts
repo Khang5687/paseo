@@ -23,8 +23,8 @@ export function resolveWorkspaceTabChipBackdrop({
 }): SurfaceBackdrop {
   if (rail === "sidebar") {
     if (isActiveFocused) return "surfaceSidebarSelected";
-    return isFilled ? "surfaceSidebarHover" : "surfaceSidebar";
+    return isFilled ? "surfaceSidebarHover" : "canvasSidebar";
   }
   if (isActiveFocused) return "surfaceSelected";
-  return isFilled ? "surfaceHover" : "surface0";
+  return isFilled ? "surfaceHover" : "canvas";
 }

@@ -1,8 +1,10 @@
 import type { PluginBadge } from "@getpaseo/plugin/client";
-import { Text, View } from "react-native";
+import { Text, View, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { bySizing } from "@/components/ui/control-geometry";
+import { knockoutRing } from "@/styles/surface-backdrop";
 import { badgeCountText } from "./badge-count";
+import { type SidebarSurface, useSidebarSurface } from "./sidebar-row-backdrop";
 
 /** The row's own label with the badge's count after it, for screen readers. */
 export function sidebarBadgeAccessibilityLabel(
@@ -30,11 +32,12 @@ export function SidebarBadge({
   placement: "inline" | "corner" | "glyph";
   ownerTestID?: string;
 }) {
+  const sidebar = useSidebarSurface();
   if (!badge) return null;
   const count = badge.count !== undefined && badge.count > 0 ? badge.count : null;
   const corner = placement !== "inline";
-  let shapeStyle = count === null ? styles.dot : styles.pill;
-  if (corner) shapeStyle = count === null ? styles.cornerDot : styles.cornerPill;
+  let shapeStyle: ViewStyle = count === null ? styles.dot : styles.pill;
+  if (corner) shapeStyle = count === null ? styles.cornerDot(sidebar) : styles.cornerPill(sidebar);
   let glyphStyle = null;
   if (placement === "glyph") glyphStyle = count === null ? styles.glyphDot : styles.glyphPill;
   return (
@@ -68,19 +71,17 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.full,
   },
   // The 2px ring is drawn inside the box, so the corner shapes are 4px wider for the same fill.
-  cornerPill: {
-    minWidth: 22,
-    height: 22,
+  cornerPill: (sidebar: SidebarSurface) => ({
+    ...knockoutRing(theme.colors[sidebar], { size: 22, width: 2 }),
     paddingHorizontal: 5,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: theme.borderRadius.full,
-  },
-  cornerDot: {
-    width: 12,
-    height: 12,
+  }),
+  cornerDot: (sidebar: SidebarSurface) => ({
+    ...knockoutRing(theme.colors[sidebar], { size: 12, width: 2 }),
     borderRadius: theme.borderRadius.full,
-  },
+  }),
   attention: {
     backgroundColor: theme.colors.statusDotDanger,
   },
@@ -94,8 +95,6 @@ const styles = StyleSheet.create((theme) => ({
     position: "absolute",
     top: -5,
     right: -5,
-    borderWidth: 2,
-    borderColor: theme.colors.surfaceSidebar,
   },
   // Touch: a 20pt glyph centred in a 44pt frame spans 12 to 32. The dot's centre lands just off
   // the glyph's top right corner; the wider count pill sits a little further out, over less of

@@ -129,6 +129,7 @@ import {
   deriveRouteBottomAnchorIntent,
   deriveRouteBottomAnchorRequest,
 } from "@/screens/agent/agent-ready-screen-bottom-anchor";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
 import { AgentTracks } from "@/panels/agent-tracks";
@@ -1646,7 +1647,11 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     <View
       testID={`agent-chat-${agentId}`}
       aria-busy={!historyPresentation.isHistoryShown}
-      style={animatedStaticStyles.content}
+      style={
+        historyPresentation.hidesChatItself
+          ? animatedStaticStyles.contentUnderCover
+          : animatedStaticStyles.content
+      }
       pointerEvents="box-none"
       onStartShouldSetResponderCapture={handleAttentionInteraction}
     >
@@ -1803,6 +1808,7 @@ function useHistoryPresentation({
   const isHistoryUnavailable = historyReplacement !== null;
   const isInitialHistoryLoading =
     isInitialEntry && !hasCachedHistory && !showHistorySyncError && !isHistoryUnavailable;
+  const hasArtBehind = useArtBehindContent();
   // A hidden pane reports no sync progress, but keeps what it shows in place of history.
   const timelineSync = isPaneVisible ? sync : null;
   const { isRevealed, onVisibilityChange: onInitialHistoryOverlayVisibilityChange } =
@@ -1861,6 +1867,8 @@ function useHistoryPresentation({
     suppressInitialHide: presentation.suppressInitialHide,
     showInitialHistoryOverlay: presentation.showInitialHistoryOverlay,
     isHistoryShown: presentation.isHistoryShown,
+    // The covers are see-through over a background picture, so they hide nothing.
+    hidesChatItself: hasArtBehind && presentation.isHistoryCovered,
     historyReplacement,
     isInitialHistoryLoading,
     revealInitialHistory: hasCachedHistory || showHistorySyncError,
@@ -2738,6 +2746,10 @@ const animatedStaticStyles = RNStyleSheet.create({
   content: {
     flex: 1,
   },
+  contentUnderCover: {
+    flex: 1,
+    opacity: 0,
+  },
   inputAreaWrapper: {
     width: "100%",
     flexShrink: 1,
@@ -2806,7 +2818,7 @@ const styles = StyleSheet.create((theme) => ({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     alignItems: "center",
     justifyContent: "center",
     zIndex: 40,

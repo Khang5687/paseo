@@ -38,6 +38,8 @@ function TrailingActionScrimSvg({ gradientId, color }: { gradientId: string; col
 const ThemedTrailingActionScrimSvg = withUnistyles(TrailingActionScrimSvg);
 
 const backdropColorMappings: Record<SurfaceBackdrop, (theme: Theme) => { color: string }> = {
+  canvas: (theme) => ({ color: theme.colors.canvas }),
+  canvasSidebar: (theme) => ({ color: theme.colors.canvasSidebar }),
   surface0: (theme) => ({ color: theme.colors.surface0 }),
   surface1: (theme) => ({ color: theme.colors.surface1 }),
   surface2: (theme) => ({ color: theme.colors.surface2 }),

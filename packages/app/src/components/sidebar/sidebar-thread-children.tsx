@@ -34,6 +34,7 @@ import { SidebarThreadChildrenMenu } from "@/components/sidebar/sidebar-thread-c
 import { useSubagentRowPresentation } from "@/subagents/track";
 import { bySizing } from "@/components/ui/control-geometry";
 import { sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
+import { type SidebarSurface, useSidebarSurface } from "@/components/sidebar/sidebar-row-backdrop";
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { prepareWorkspaceTab } from "@/utils/workspace-navigation";
@@ -212,6 +213,7 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
   const noteBadge = useChatNoteBadge(serverId, noteAgentIds);
   const copyAgentId = useCopyAgentId();
   const isTouch = useRevealsWithoutHover();
+  const sidebarSurface = useSidebarSurface();
   const handleCopyAgentId = useCallback(() => {
     if (!noteAgentId) return;
     void copyAgentId(
@@ -270,7 +272,7 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
             <>
               <WorkspaceTabIcon
                 presentation={presentation}
-                backdrop={rowBackdrop(hovered, pressed)}
+                backdrop={rowBackdrop(sidebarSurface, hovered, pressed)}
               />
               <Text style={styles.label} numberOfLines={isTouch ? 2 : 1}>
                 {label}
@@ -307,9 +309,13 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
   );
 });
 
-function rowBackdrop(hovered = false, pressed: boolean): SidebarSurfaceBackdrop {
+function rowBackdrop(
+  sidebar: SidebarSurface,
+  hovered = false,
+  pressed: boolean,
+): SidebarSurfaceBackdrop {
   if (pressed) return "surface2";
-  return hovered ? "surfaceSidebarHover" : "surfaceSidebar";
+  return hovered ? "surfaceSidebarHover" : sidebar;
 }
 
 const styles = StyleSheet.create((theme) => {

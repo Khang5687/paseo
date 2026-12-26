@@ -21,6 +21,6 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 0,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
 }));

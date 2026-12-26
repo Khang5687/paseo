@@ -10,7 +10,7 @@ import {
 } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { densityIconBox } from "@/styles/density";
-import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
+import { knockoutRing, type SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { ICON_SIZE } from "@/styles/theme";
 import { STATUS_INDICATOR_DOT_SIZE } from "@/utils/status-indicator-geometry";
 
@@ -90,6 +90,10 @@ function statusStyle(status: HostRuntimeConnectionStatus): ViewStyle {
 
 function backdropStyle(backdrop: SurfaceBackdrop): ViewStyle {
   switch (backdrop) {
+    case "canvas":
+      return styles.backdropCanvas;
+    case "canvasSidebar":
+      return styles.backdropCanvasSidebar;
     case "surface0":
       return styles.backdropSurface0;
     case "surface1":
@@ -108,6 +112,9 @@ function backdropStyle(backdrop: SurfaceBackdrop): ViewStyle {
       return styles.backdropSurfaceSidebarSelected;
   }
 }
+
+const dotRing = (surface: string) =>
+  knockoutRing(surface, { size: STATUS_INDICATOR_DOT_SIZE, width: 1 });
 
 const styles = StyleSheet.create((theme) => ({
   container: {
@@ -136,10 +143,7 @@ const styles = StyleSheet.create((theme) => ({
     position: "absolute",
     right: STATUS_DOT_OFFSET,
     bottom: STATUS_DOT_OFFSET,
-    width: STATUS_INDICATOR_DOT_SIZE,
-    height: STATUS_INDICATOR_DOT_SIZE,
     borderRadius: theme.borderRadius.full,
-    borderWidth: 1,
   },
   dotOnline: {
     backgroundColor: theme.colors.statusSuccess,
@@ -150,28 +154,14 @@ const styles = StyleSheet.create((theme) => ({
   dotOffline: {
     backgroundColor: theme.colors.statusDanger,
   },
-  backdropSurface0: {
-    borderColor: theme.colors.surface0,
-  },
-  backdropSurface1: {
-    borderColor: theme.colors.surface1,
-  },
-  backdropSurface2: {
-    borderColor: theme.colors.surface2,
-  },
-  backdropSurfaceHover: {
-    borderColor: theme.colors.surfaceHover,
-  },
-  backdropSurfaceSelected: {
-    borderColor: theme.colors.surfaceSelected,
-  },
-  backdropSurfaceSidebar: {
-    borderColor: theme.colors.surfaceSidebar,
-  },
-  backdropSurfaceSidebarHover: {
-    borderColor: theme.colors.surfaceSidebarHover,
-  },
-  backdropSurfaceSidebarSelected: {
-    borderColor: theme.colors.surfaceSidebarSelected,
-  },
+  backdropCanvas: dotRing(theme.colors.canvas),
+  backdropCanvasSidebar: dotRing(theme.colors.canvasSidebar),
+  backdropSurface0: dotRing(theme.colors.surface0),
+  backdropSurface1: dotRing(theme.colors.surface1),
+  backdropSurface2: dotRing(theme.colors.surface2),
+  backdropSurfaceHover: dotRing(theme.colors.surfaceHover),
+  backdropSurfaceSelected: dotRing(theme.colors.surfaceSelected),
+  backdropSurfaceSidebar: dotRing(theme.colors.surfaceSidebar),
+  backdropSurfaceSidebarHover: dotRing(theme.colors.surfaceSidebarHover),
+  backdropSurfaceSidebarSelected: dotRing(theme.colors.surfaceSidebarSelected),
 }));
