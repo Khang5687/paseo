@@ -3,6 +3,7 @@ import { WebSocket } from "ws";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { createTempDirSync, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
+import { PROGRESS_FRAME_BYTES } from "../websocket/physical-socket.js";
 
 let ctx: DaemonTestContext;
 let cwd: string;
@@ -97,7 +98,7 @@ test("a direct client receives progress before its large timeline page completes
     }
     // The client can only observe liveness when a whole WebSocket message arrives.
     // A single message carrying the entire page hides progress on slow links.
-    expect(Math.max(...receivedMessageSizes)).toBeLessThanOrEqual(512 * 1024);
+    expect(Math.max(...receivedMessageSizes)).toBeLessThanOrEqual(PROGRESS_FRAME_BYTES);
   } finally {
     await client.close();
   }

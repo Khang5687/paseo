@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import GitBranch from "lucide-react-native/icons/git-branch";
+import ArchiveRestore from "lucide-react-native/icons/archive-restore";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { Theme } from "@/styles/theme";
@@ -25,6 +26,8 @@ const foregroundMutedIconColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
 const ThemedGitBranch = withUnistyles(GitBranch);
+const ThemedArchiveRestore = withUnistyles(ArchiveRestore);
+const RESTORE_ICON = <ThemedArchiveRestore size={14} uniProps={foregroundMutedIconColorMapping} />;
 
 export function BranchSwitcher({
   currentBranchName,
@@ -49,6 +52,8 @@ export function BranchSwitcher({
     isOpen,
     setIsOpen,
     handleBranchSelect,
+    hasSavedWork,
+    handleRestoreSavedWork,
   } = useBranchSwitcher({
     client,
     normalizedServerId: serverId,
@@ -85,20 +90,37 @@ export function BranchSwitcher({
   if (isLoadingBranches) emptyText = t("common.states.loading");
   else if (branchError) emptyText = "";
 
-  const errorFooter = useMemo(
-    () =>
-      branchError ? (
+  const footer = useMemo(() => {
+    if (branchError) {
+      return (
         <View style={styles.footer}>
           <Text accessibilityRole="alert" style={styles.error}>
             {isFetchingBranches ? t("common.states.loading") : t("branchSwitcher.failedToLoad")}
           </Text>
         </View>
-      ) : undefined,
-    [branchError, isFetchingBranches, t],
-  );
+      );
+    }
+    if (!hasSavedWork) return undefined;
+    return (
+      <View style={styles.restore}>
+        <ComboboxItem
+          testID="branch-switcher-restore-saved"
+          label={t("branchSwitcher.restoreSaved")}
+          leadingSlot={RESTORE_ICON}
+          onPress={handleRestoreSavedWork}
+        />
+      </View>
+    );
+  }, [branchError, handleRestoreSavedWork, hasSavedWork, isFetchingBranches, t]);
 
   if (!currentBranchName) {
-    return null;
+    // A commit is checked out, or the repository has no commits yet. Work stashed from here has no
+    // branch to be offered back on, so there is nothing to switch from.
+    return (
+      <Text style={styles.noBranch} numberOfLines={1} testID={testID}>
+        {t("branchSwitcher.noBranch")}
+      </Text>
+    );
   }
 
   return (
@@ -129,7 +151,7 @@ export function BranchSwitcher({
         placeholder={t("branchSwitcher.placeholder")}
         searchPlaceholder={t("branchSwitcher.searchPlaceholder")}
         emptyText={emptyText}
-        footer={errorFooter}
+        footer={footer}
         title={t("branchSwitcher.title")}
         open={isOpen}
         onOpenChange={setIsOpen}
@@ -149,6 +171,13 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
   },
   footer: { padding: theme.spacing[3], gap: theme.spacing[2] },
+  restore: { paddingVertical: theme.spacing[1] },
+  noBranch: {
+    flexShrink: 1,
+    paddingHorizontal: theme.spacing[2],
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
   error: { color: theme.colors.destructive, fontSize: theme.fontSize.sm },
   tooltipText: {
     color: theme.colors.popoverForeground,

@@ -2,6 +2,7 @@ import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import { describe, expect, it } from "vitest";
 import { buildDiffDocumentModel } from "./model";
 import { hitTestDiffBodyPoint } from "./native-hit-testing";
+import { testDiffLabels } from "./testing";
 import type { BuildDiffDocumentModelInput } from "./types";
 
 describe("native diff body-coordinate hit testing", () => {
@@ -114,7 +115,7 @@ function build(layout: "unified" | "split") {
       statusWarning: "orange",
       syntax: {},
     },
-    labels: { binary: "Binary", tooLarge: "Too large" },
+    labels: testDiffLabels,
   };
   return buildDiffDocumentModel(input);
 }

@@ -1,37 +1,66 @@
+import { findInlineRefTokens } from "@/composer/attachments/inline-refs";
 import { AppearanceText } from "@/appearance/text";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
-import { MessageAuthor, MessagePreview, MessageSender } from "@/components/user-message";
+import {
+  MessageAuthor,
+  MessagePreview,
+  MessageRelay,
+  MessageSender,
+} from "@/components/user-message";
+import { TodoRunOutput } from "@/components/user-message/todo-run-output";
+import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
 import { useStableEvent } from "@/hooks/use-stable-event";
+import { useUserMessageFiles } from "@/attachments/use-user-message-files";
+import type { AttachmentMetadata } from "@/attachments/types";
 import { AssistantForkMenu, type AssistantForkTarget } from "@/components/assistant-fork-menu";
 import { TurnMetricsButton } from "@/components/turn-metrics";
+import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import { PinChecklist } from "@/markup/pin-checklist";
 import { CompactMessageAttachments } from "@/components/message-attachments";
+import { MessageNoteControls } from "@/chat-notes/add-note-button";
+import { useMessageHasWaitingNote } from "@/chat-notes/context";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
+import { MarkdownBlockStack } from "@/components/markdown/block-stack";
+import { splitQuestionLines } from "@/questions/question-lines";
+import { AnsweredQuestionLine } from "@/questions/answered-line";
+import { HeldQuestionLines, HeldQuestionsContext, HeldQuestionTag } from "@/questions/held-line";
+import { WithdrawnQuestionLines } from "@/questions/withdrawn-line";
+import { useHostFeature } from "@/runtime/host-features";
 import {
   isRewindableMessage,
   RewindMenu,
   useRewindAgentMutation,
   type RewindMode,
 } from "@/components/rewind";
+import {
+  selectSentMessageImages,
+  useSentMessageImagesStore,
+} from "@/stores/sent-message-images-store";
 import { TaskListRow } from "@/components/task-list-row";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { MESSAGE_ACTION_SLOP, messageActionGap, useTouchSlop } from "@/components/ui/touch-slop";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
+import { FilePathMenu, useFilePathMenuPaths } from "@/file-path-menu/menu";
 import { useMeasuredWidth, type MeasuredWidthReader } from "@/hooks/use-measured-width";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
-import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { CONTENT_LINE_RATIO, ICON_SIZE, type Theme } from "@/styles/theme";
 import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
 import type {
+  DaemonUploadedImageAttachment,
   ResolvedAuthor,
   TaskActivity,
   TodoEntry,
   UserMessageImageAttachment,
 } from "@/types/stream";
 import { setAssistantMessageHeight } from "@/utils/assistant-message-height-estimate";
+import { findMarkBackground, findTextMarks } from "@/utils/text-mark";
+import type { ChatFindMark } from "@/agent-stream/chat-find/types";
 import { isRenderProfileEnabled } from "@/utils/render-profiler";
 import { writeMarkdownToRichClipboard } from "@/utils/rich-clipboard";
 import { getDefaultMarkdownClipboardEnvironment } from "@/utils/rich-clipboard-default-environment";
@@ -40,13 +69,14 @@ import { resolveToolCallIcon } from "@/utils/tool-call-icon";
 import { useToolCallExpanded } from "@/tool-calls/expansion-context";
 import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type { AgentMessage, OwnerRelay } from "@getpaseo/protocol/agent-message";
 import type {
   AgentCapabilityFlags,
   AgentMetric,
   AgentProvider,
   ProviderSwitchContextSummary,
   ToolCallDetail,
+  UserMessageAttachmentFile,
   McpToolIdentity,
 } from "@getpaseo/protocol/agent-types";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
@@ -101,6 +131,8 @@ interface UserMessageProps {
   /** The timeline item's id, which keeps the message's expanded state. */
   itemId: string;
   sender?: AgentMessage["sender"];
+  /** The owner's ask, passed on by a hidden chat: reads as the owner's message, with a line under it. */
+  ownerRelay?: OwnerRelay;
   /**
    * Names the human who wrote the prompt above its bubble; null when the thread is solo. Pass the
    * same object for the same author, so a row that did not change stays memoized.
@@ -109,9 +141,14 @@ interface UserMessageProps {
   serverId?: string;
   agentId?: string;
   messageId?: string;
+  clientMessageId?: string;
   message: string;
+  /** Words a search result jumped to, marked until the mark fades (native). */
+  findMark?: ChatFindMark | null;
   images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
+  /** Files the host saved for the message, named by its `[Image #N]`/`[File #N]` labels. */
+  attachmentFiles?: UserMessageAttachmentFile[];
   timestamp: number;
   capabilities?: AgentCapabilityFlags;
   client?: DaemonClient | null;
@@ -298,6 +335,14 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     maxWidth: "100%",
     flexShrink: 1,
   },
+  inlineRef: {
+    color: theme.colors.accent,
+    backgroundColor: theme.colors.surface1,
+    borderRadius: theme.borderRadius.sm,
+  },
+  findMark: (opacity: number) => ({
+    backgroundColor: findMarkBackground(theme.colors.statusWarning, opacity),
+  }),
   // Measures the room a bubble's attachment line may take, which the bubble itself cannot say
   // because it hugs the line.
   attachmentLineRuler: {
@@ -309,12 +354,11 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
   text: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.content,
-    ...(isWeb
-      ? {
-          lineHeight: Math.round(theme.fontSize.content * 1.4),
-          overflowWrap: "anywhere" as const,
-        }
+    // Native keeps the font's own line height until the reader asks for more.
+    ...(isWeb || theme.contentLineRatio !== CONTENT_LINE_RATIO
+      ? { lineHeight: Math.round(theme.fontSize.content * theme.contentLineRatio) }
       : {}),
+    ...(isWeb ? { overflowWrap: "anywhere" as const } : {}),
   },
   attachmentPreviewContainer: {
     flexDirection: "row",
@@ -334,7 +378,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     height: 24,
-    gap: theme.spacing[2],
+    gap: messageActionGap(theme),
     marginTop: theme.spacing[2],
   },
   trailingRowHidden: {
@@ -352,8 +396,9 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
 const MESSAGE_TEXT_DATASET = { messageText: "true" };
 
 interface UserMessageAttachmentsProps {
-  images: UserMessageImageAttachment[];
+  images: readonly UserMessageImageAttachment[];
   attachments: AgentAttachment[];
+  hostFiles: readonly UserMessageAttachmentFile[];
   hasText: boolean;
   client?: DaemonClient | null;
   serverId?: string;
@@ -364,13 +409,14 @@ interface UserMessageAttachmentsProps {
 function UserMessageAttachments({
   images,
   attachments,
+  hostFiles,
   hasText,
   client,
   serverId,
   room,
 }: UserMessageAttachmentsProps) {
   const style = useAttachmentPreviewStyle(hasText);
-  if (images.length === 0 && attachments.length === 0) {
+  if (images.length === 0 && attachments.length === 0 && hostFiles.length === 0) {
     return null;
   }
   return (
@@ -378,6 +424,7 @@ function UserMessageAttachments({
       <CompactMessageAttachments
         images={images}
         attachments={attachments}
+        hostFiles={hostFiles}
         client={client}
         serverId={serverId}
         room={room}
@@ -396,16 +443,111 @@ function useAttachmentPreviewStyle(hasText: boolean) {
   );
 }
 
+function InlineImageRef({
+  image,
+  onOpen,
+  children,
+}: {
+  image: UserMessageImageAttachment;
+  onOpen: (image: UserMessageImageAttachment) => void;
+  children: string;
+}) {
+  const handlePress = useCallback(() => onOpen(image), [image, onOpen]);
+  return (
+    <Text
+      style={userMessageStylesheet.inlineRef}
+      onPress={handlePress}
+      accessibilityRole="button"
+      testID="user-message-inline-image-ref"
+    >
+      {children}
+    </Text>
+  );
+}
+
+function renderFindMarks(text: string, mark: ChatFindMark | null, keyAt: number): ReactNode {
+  if (!mark) return text;
+  const ranges = findTextMarks(text, mark.text);
+  if (ranges.length === 0) return text;
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const range of ranges) {
+    if (range.start > at) parts.push(text.slice(at, range.start));
+    parts.push(
+      <Text
+        key={`mark:${keyAt + range.start}`}
+        style={userMessageStylesheet.findMark(mark.opacity)}
+      >
+        {text.slice(range.start, range.end)}
+      </Text>,
+    );
+    at = range.end;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  return parts;
+}
+
+/**
+ * `[Image #1]`-style attachment tokens render as chips where the user typed them. A chip whose
+ * image is shown opens it. Words a search result jumped to are marked in the text between chips.
+ */
+function renderInlineRefChips(
+  text: string,
+  imagesByLabel: ReadonlyMap<string, UserMessageImageAttachment>,
+  onOpenImage: (image: UserMessageImageAttachment) => void,
+  findMark: ChatFindMark | null,
+): ReactNode {
+  const tokens = findInlineRefTokens(text);
+  if (tokens.length === 0) return renderFindMarks(text, findMark, 0);
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const token of tokens) {
+    if (token.start > at) parts.push(renderFindMarks(text.slice(at, token.start), findMark, at));
+    const image = imagesByLabel.get(token.label);
+    const label = text.slice(token.start, token.end);
+    parts.push(
+      image ? (
+        <InlineImageRef key={token.start} image={image} onOpen={onOpenImage}>
+          {label}
+        </InlineImageRef>
+      ) : (
+        <Text key={token.start} style={userMessageStylesheet.inlineRef}>
+          {label}
+        </Text>
+      ),
+    );
+    at = token.end;
+  }
+  if (at < text.length) parts.push(renderFindMarks(text.slice(at), findMark, at));
+  return parts;
+}
+
+// The time and actions row shows on hover, on touch screens, and while a waiting note's clock is up.
+function shouldShowTrailingRow(input: {
+  isPending: boolean;
+  hasContent: boolean;
+  revealsWithoutHover: boolean;
+  isHovered: boolean;
+  hasWaitingNote: boolean;
+}): boolean {
+  if (input.isPending || !input.hasContent) return false;
+  return input.revealsWithoutHover || input.isHovered || input.hasWaitingNote;
+}
+
 export const UserMessage = memo(function UserMessage({
   itemId,
   sender,
+  ownerRelay,
   author = null,
   serverId,
   agentId,
   messageId,
   message,
-  images = [],
+  findMark = null,
+  clientMessageId,
+  images: ownImages = [],
   attachments = [],
+  attachmentFiles,
   timestamp,
   capabilities,
   client,
@@ -418,15 +560,67 @@ export const UserMessage = memo(function UserMessage({
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
+  // To-do Run results the message carries (`ran C19, exit 0` and the end of the output) show
+  // folded under the owner's own words.
+  const { text: ownText, runs } = useMemo(() => splitTodoRunResults(message), [message]);
+  // Results never reorder inside a sent message, so the place names one.
+  const todoRuns = useMemo(
+    () => runs.map((run, place) => ({ run, id: `${itemId}:run:${place}` })),
+    [itemId, runs],
+  );
   const hasText = message.trim().length > 0;
-  const hasAttachments = images.length > 0 || attachments.length > 0;
+  const hasOwnText = ownText.trim().length > 0;
+  const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
+  const handleLightboxClose = useCallback(() => setLightboxMetadata(null), []);
+  const lightboxSource = useMemo<ImageLightboxSource | null>(
+    () => (lightboxMetadata ? { type: "attachment", metadata: lightboxMetadata } : null),
+    [lightboxMetadata],
+  );
+  const indexedImages = useSentMessageImagesStore((state) =>
+    selectSentMessageImages(state, { serverId, agentId, messageIds: [clientMessageId, messageId] }),
+  );
+  const ownLocalImages = useMemo(
+    () =>
+      ownImages.filter(
+        (image): image is AttachmentMetadata => image.storageType !== "daemon-upload",
+      ),
+    [ownImages],
+  );
+  const ownDaemonImages = useMemo(
+    () =>
+      ownImages.filter(
+        (image): image is DaemonUploadedImageAttachment => image.storageType === "daemon-upload",
+      ),
+    [ownImages],
+  );
+  const { images, imagesByLabel, hostFiles } = useUserMessageFiles({
+    serverId,
+    client,
+    localImages: ownLocalImages.length > 0 ? ownLocalImages : indexedImages,
+    hasLocalAttachments: attachments.length > 0,
+    attachmentFiles,
+    uploadedImages: ownDaemonImages,
+  });
+  // An `[Image #N]` chip in the text opens its image here; the attachment line has its own viewer.
+  const openInlineImage = useCallback((image: UserMessageImageAttachment) => {
+    if (image.storageType !== "daemon-upload") setLightboxMetadata(image);
+  }, []);
+  const hasAttachments = images.length > 0 || attachments.length + hostFiles.length > 0;
   const attachmentRoom = useMeasuredWidth();
   const handleColumnLayout = useCallback(
     (event: LayoutChangeEvent) => attachmentRoom.set(event.nativeEvent.layout.width),
     [attachmentRoom],
   );
+  const getMessageContent = useCallback(() => message, [message]);
+  const hasWaitingNote = useMessageHasWaitingNote();
   const hasContent = hasText || hasAttachments;
-  const showTrailingRow = !isPending && hasContent && (revealsWithoutHover || isHovered);
+  const showTrailingRow = shouldShowTrailingRow({
+    isPending,
+    hasContent,
+    revealsWithoutHover,
+    isHovered,
+    hasWaitingNote,
+  });
   const formattedTimestamp = useMemo(
     () => formatMessageTimestamp(new Date(timestamp)),
     [timestamp],
@@ -436,13 +630,26 @@ export const UserMessage = memo(function UserMessage({
     agentId,
     client,
     messageId,
+    clientMessageId,
     images,
     attachments,
   });
 
+  // Optimistic rows know both ids; remember the daemon id so the images still resolve once
+  // the row is rebuilt from the daemon timeline.
+  useEffect(() => {
+    if (ownImages.length === 0 || !serverId || !agentId || !clientMessageId || !messageId) return;
+    if (messageId === clientMessageId) return;
+    useSentMessageImagesStore.getState().alias({
+      serverId,
+      agentId,
+      fromMessageId: clientMessageId,
+      toMessageId: messageId,
+    });
+  }, [agentId, clientMessageId, messageId, ownImages.length, serverId]);
+
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
-  const getMessageContent = useCallback(() => message, [message]);
   const handleRewind = useCallback(
     (input: { mode: RewindMode; rewoundText: string }) => {
       return rewindMutation.rewindAgent(input);
@@ -478,29 +685,35 @@ export const UserMessage = memo(function UserMessage({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
-        {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
+        {sender && !ownerRelay ? <MessageSender sender={sender} serverId={serverId} /> : null}
         <MessageAuthor serverId={serverId} author={author} />
         <View style={userMessageStylesheet.bubble}>
           <MessagePreview itemId={itemId}>
             <UserMessageAttachments
               images={images}
               attachments={attachments}
+              hostFiles={hostFiles}
               hasText={hasText}
               client={client}
               serverId={serverId}
               room={attachmentRoom}
             />
-            {hasText ? (
+            {hasOwnText ? (
               <AppearanceText
                 selectable
                 style={userMessageStylesheet.text}
                 dataSet={MESSAGE_TEXT_DATASET}
               >
-                {message}
+                {renderInlineRefChips(ownText, imagesByLabel, openInlineImage, findMark)}
               </AppearanceText>
             ) : null}
+            {todoRuns.map(({ run, id }) => (
+              <TodoRunOutput key={id} expansionId={id} run={run} />
+            ))}
           </MessagePreview>
         </View>
+        {ownerRelay ? <MessageRelay relay={ownerRelay} serverId={serverId} /> : null}
+        <PinChecklist serverId={serverId} agentId={agentId} itemId={itemId} images={images} />
         <View
           style={trailingRowStyle}
           pointerEvents={showTrailingRow ? "auto" : "none"}
@@ -518,11 +731,14 @@ export const UserMessage = memo(function UserMessage({
             />
           ) : null}
           {hasText ? (
-            <TurnCopyButton
-              getContent={getMessageContent}
-              containerStyle={userMessageStylesheet.copyButton}
-              accessibilityLabel={t("message.actions.copyMessage")}
-            />
+            <>
+              <MessageNoteControls getQuote={getMessageContent} />
+              <TurnCopyButton
+                getContent={getMessageContent}
+                containerStyle={userMessageStylesheet.copyButton}
+                accessibilityLabel={t("message.actions.copyMessage")}
+              />
+            </>
           ) : null}
         </View>
       </View>
@@ -533,6 +749,7 @@ export const UserMessage = memo(function UserMessage({
           pointerEvents="none"
         />
       ) : null}
+      <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
     </View>
   );
 });
@@ -559,7 +776,7 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     height: 24,
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[2],
+    gap: messageActionGap(theme),
   },
   copyButton: {
     alignSelf: "center",
@@ -598,6 +815,7 @@ const TIMESTAMP_REVEAL_MS = 3000;
  * Shows the turn duration and swaps to the end timestamp when both are known.
  * A turn without a visible start shows its end timestamp directly.
  */
+// oxlint-disable-next-line complexity
 export const AssistantTurnFooter = memo(function AssistantTurnFooter({
   getContent,
   completedAt,
@@ -667,6 +885,7 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
             />
           ) : null}
           {canFork ? <AssistantForkMenu onFork={handleFork} /> : null}
+          {getContent ? <MessageNoteControls getQuote={getContent} /> : null}
           {hasMetrics ? <TurnMetricsButton metrics={metrics} /> : null}
         </View>
       ) : null}
@@ -751,6 +970,8 @@ export const LiveElapsed = memo(function LiveElapsed({
 
 interface AssistantMessageProps {
   renderFullContent?: boolean;
+  /** Words a search result jumped to, marked until the mark fades (native). */
+  findMark?: ChatFindMark | null;
   occurrenceKey: string;
   message: string;
   timestamp: number;
@@ -847,6 +1068,7 @@ export const TurnCopyButton = memo(function TurnCopyButton({
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchSlop = useTouchSlop(MESSAGE_ACTION_SLOP);
 
   const handleCopy = useCallback(async () => {
     const content = getContent();
@@ -884,6 +1106,7 @@ export const TurnCopyButton = memo(function TurnCopyButton({
     <Pressable
       onPress={handleCopy}
       style={pressableStyle}
+      hitSlop={touchSlop.hitSlop}
       accessibilityRole="button"
       accessibilityLabel={
         copied
@@ -895,10 +1118,15 @@ export const TurnCopyButton = memo(function TurnCopyButton({
         const iconColor = hovered
           ? turnCopyButtonStylesheet.iconHoveredColor.color
           : turnCopyButtonStylesheet.iconColor.color;
-        return copied ? (
-          <Check size={ICON_SIZE.sm} color={iconColor} />
-        ) : (
-          <Copy size={ICON_SIZE.sm} color={iconColor} />
+        return (
+          <>
+            {copied ? (
+              <Check size={ICON_SIZE.sm} color={iconColor} />
+            ) : (
+              <Copy size={ICON_SIZE.sm} color={iconColor} />
+            )}
+            {touchSlop.area}
+          </>
         );
       }}
     </Pressable>
@@ -1014,6 +1242,7 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
 
 export const AssistantMessage = memo(function AssistantMessage({
   renderFullContent = false,
+  findMark = null,
   occurrenceKey,
   message,
   timestamp,
@@ -1057,10 +1286,45 @@ export const AssistantMessage = memo(function AssistantMessage({
         : MESSAGE_TEXT_DATASET,
     [occurrenceKey, revealedMessage.length],
   );
+  const streaming = phase !== "complete" || revealedMessage.length < renderedMessage.text.length;
+  // COMPAT(questionWithdraw): a host that does not close withdrawn questions shows ✖️ lines as
+  // written, so the chat never says "withdrawn" while the question stays open.
+  const withdrawSupported = useHostFeature(serverId, "questionWithdraw");
+  // COMPAT(questionHold): the same for ⏸️ lines on a host that does not hold questions.
+  const holdSupported = useHostFeature(serverId, "questionHold");
+  // COMPAT(questionAnswered): the same for ✅ lines on a host that does not close answered questions.
+  const answeredSupported = useHostFeature(serverId, "questionAnswered");
+  const heldLabels = useContext(HeldQuestionsContext);
+  const segments = useMemo(
+    () =>
+      splitQuestionLines(revealedMessage, streaming, {
+        withdraw: withdrawSupported,
+        hold: holdSupported,
+        answered: answeredSupported,
+        heldLabels,
+      }),
+    [answeredSupported, heldLabels, holdSupported, revealedMessage, streaming, withdrawSupported],
+  );
 
   const measureMessage = useStableEvent((event: import("react-native").LayoutChangeEvent) => {
     setAssistantMessageHeight({ markdown: revealedMessage, ...event.nativeEvent.layout });
   });
+  const renderMarkdown = (text: string, key?: string) => (
+    <MarkdownRenderer
+      key={key}
+      text={text}
+      agentCommands
+      streaming={streaming}
+      client={client}
+      workspaceRoot={workspaceRoot}
+      serverId={serverId}
+      messageAt={timestamp}
+      occurrenceKey={occurrenceKey && key ? `${occurrenceKey}:${key}` : occurrenceKey}
+      itemTimestampMs={phase === "complete" ? timestamp : undefined}
+      findMark={findMark}
+    />
+  );
+  const split = segments.some((segment) => segment.kind !== "markdown") ? segments : null;
   return (
     <View
       testID="assistant-message"
@@ -1068,16 +1332,41 @@ export const AssistantMessage = memo(function AssistantMessage({
       style={assistantContainerStyle}
       onLayout={measureMessage}
     >
-      <MarkdownRenderer
-        text={revealedMessage}
-        agentCommands
-        streaming={phase !== "complete" || revealedMessage.length < renderedMessage.text.length}
-        client={client}
-        workspaceRoot={workspaceRoot}
-        serverId={serverId}
-        occurrenceKey={occurrenceKey}
-        itemTimestampMs={phase === "complete" ? timestamp : undefined}
-      />
+      {split ? (
+        <MarkdownBlockStack>
+          {split.map((segment, index) => {
+            switch (segment.kind) {
+              case "markdown":
+                return renderMarkdown(segment.text, `markdown-${index}`);
+              case "withdrawn":
+                return (
+                  <WithdrawnQuestionLines
+                    key={`withdrawn-${segment.questions.map((question) => question.label).join("-")}`}
+                    questions={segment.questions}
+                  />
+                );
+              case "held":
+                return (
+                  <HeldQuestionLines
+                    key={`held-${segment.holds.map((hold) => hold.labels.join("-")).join("_")}`}
+                    holds={segment.holds}
+                  />
+                );
+              case "answered":
+                return (
+                  <AnsweredQuestionLine
+                    key={`answered-${segment.labels.join("-")}`}
+                    labels={segment.labels}
+                  />
+                );
+              case "heldTag":
+                return <HeldQuestionTag key={`held-tag-${segment.label}`} label={segment.label} />;
+            }
+          })}
+        </MarkdownBlockStack>
+      ) : (
+        renderMarkdown(revealedMessage)
+      )}
       {fullMessageByteLength !== null ? (
         <Text
           testID="assistant-message-capped-notice"
@@ -1118,7 +1407,7 @@ const speakMessageStylesheet = StyleSheet.create((theme) => ({
   text: {
     fontFamily: theme.fontFamily.ui,
     fontSize: theme.fontSize.content,
-    lineHeight: Math.round(theme.fontSize.content * 1.4),
+    lineHeight: Math.round(theme.fontSize.content * theme.contentLineRatio),
     color: theme.colors.foreground,
   },
 }));
@@ -1595,6 +1884,8 @@ interface ExpandableBadgeProps {
   style?: StyleProp<ViewStyle>;
   onToggle?: () => void;
   onOpenFile?: () => void;
+  /** Right click (web) or long press (native) on the header, at the gesture's page point. */
+  onFileContextMenu?: (point: { x: number; y: number }) => void;
   renderDetails?: () => ReactNode;
   isLoading?: boolean;
   isError?: boolean;
@@ -1770,6 +2061,7 @@ export const ExpandableBadge = memo(function ExpandableBadge({
   isExpanded,
   onToggle,
   onOpenFile,
+  onFileContextMenu,
   renderDetails,
   isLoading = false,
   isError = false,
@@ -1805,6 +2097,25 @@ export const ExpandableBadge = memo(function ExpandableBadge({
   );
   const handleOpenFileHoverIn = useCallback(() => setIsOpenFileHovered(true), []);
   const handleOpenFileHoverOut = useCallback(() => setIsOpenFileHovered(false), []);
+  const handleFileContextMenu = useCallback(
+    (event: {
+      preventDefault: () => void;
+      stopPropagation: () => void;
+      pageX: number;
+      pageY: number;
+    }) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onFileContextMenu?.({ x: event.pageX, y: event.pageY });
+    },
+    [onFileContextMenu],
+  );
+  const handleFileLongPress = useCallback(
+    (event: GestureResponderEvent) => {
+      onFileContextMenu?.({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+    },
+    [onFileContextMenu],
+  );
 
   useDetailWheelPropagationBlocker({
     detailWrapperRef,
@@ -1897,6 +2208,11 @@ export const ExpandableBadge = memo(function ExpandableBadge({
       <View style={[pressableStyle, expandableBadgeStylesheet.headerRow]}>
         <Pressable
           {...pressHandlers}
+          {...buildFileContextMenuProps({
+            onFileContextMenu,
+            onLongPress: handleFileLongPress,
+            onContextMenu: handleFileContextMenu,
+          })}
           disabled={!isInteractive}
           accessibilityState={accessibilityState}
           style={expandableBadgeStylesheet.disclosureButton}
@@ -1937,6 +2253,18 @@ export const ExpandableBadge = memo(function ExpandableBadge({
   );
 }, areExpandableBadgePropsEqual);
 
+// Long press on native; right click, or a phone browser's long press, on web.
+function buildFileContextMenuProps<TLongPress, TContextMenu>(input: {
+  onFileContextMenu: ExpandableBadgeProps["onFileContextMenu"];
+  onLongPress: TLongPress;
+  onContextMenu: TContextMenu;
+}): { onLongPress?: TLongPress; onContextMenu?: TContextMenu } {
+  if (!input.onFileContextMenu) {
+    return {};
+  }
+  return isNative ? { onLongPress: input.onLongPress } : { onContextMenu: input.onContextMenu };
+}
+
 function areExpandableBadgePropsEqual(previous: ExpandableBadgeProps, next: ExpandableBadgeProps) {
   if (previous.label !== next.label) return false;
   if (previous.secondaryLabel !== next.secondaryLabel) return false;
@@ -1951,6 +2279,7 @@ function areExpandableBadgePropsEqual(previous: ExpandableBadgeProps, next: Expa
   if (previous.testID !== next.testID) return false;
   if (previous.onToggle !== next.onToggle) return false;
   if (previous.onOpenFile !== next.onOpenFile) return false;
+  if (previous.onFileContextMenu !== next.onFileContextMenu) return false;
   if (previous.renderDetails !== next.renderDetails) return false;
   return true;
 }
@@ -2052,18 +2381,19 @@ export const ToolCall = memo(function ToolCall({
     }
     return () => onOpenFilePath(openFilePath);
   }, [presentation.openFilePath, onOpenFilePath]);
+  const filePathMenuPaths = useFilePathMenuPaths({
+    serverId: serverId ?? "",
+    workspaceRoot: cwd ?? "",
+    path: presentation.openFilePath,
+  });
 
   const handleToggle = useCallback(() => {
     if (!shouldRenderInline) {
       openToolCall({
-        toolName,
-        mcp,
-        displayName: presentation.displayName,
-        summary: presentation.summary,
-        detail: presentation.detail,
-        errorText: presentation.errorText,
-        icon: presentation.icon,
-        showLoadingSkeleton: presentation.isLoadingDetails,
+        itemId,
+        cwd,
+        serverId,
+        call: { toolName, mcp, status, error, detail: effectiveDetail, metadata },
       });
     } else {
       hold(toggleExpanded);
@@ -2073,14 +2403,15 @@ export const ToolCall = memo(function ToolCall({
     shouldRenderInline,
     toggleExpanded,
     openToolCall,
+    itemId,
+    cwd,
+    serverId,
     toolName,
     mcp,
-    presentation.detail,
-    presentation.displayName,
-    presentation.summary,
-    presentation.errorText,
-    presentation.icon,
-    presentation.isLoadingDetails,
+    status,
+    error,
+    effectiveDetail,
+    metadata,
   ]);
 
   useEffect(() => {
@@ -2138,7 +2469,7 @@ export const ToolCall = memo(function ToolCall({
     );
   }
 
-  return (
+  const renderBadge = (onFileContextMenu?: (point: { x: number; y: number }) => void) => (
     <ExpandableBadge
       testID="tool-call-badge"
       label={presentation.displayName}
@@ -2147,6 +2478,7 @@ export const ToolCall = memo(function ToolCall({
       isExpanded={shouldRenderInline && isExpanded}
       onToggle={presentation.canOpenDetails ? handleToggle : undefined}
       onOpenFile={handleOpenFile}
+      onFileContextMenu={onFileContextMenu}
       renderDetails={presentation.canOpenDetails && shouldRenderInline ? renderDetails : undefined}
       isLoading={status === "running" || status === "executing"}
       isError={status === "failed"}
@@ -2154,6 +2486,15 @@ export const ToolCall = memo(function ToolCall({
       disableOuterSpacing={disableOuterSpacing}
     />
   );
+
+  if (serverId && filePathMenuPaths) {
+    return (
+      <FilePathMenu serverId={serverId} workspaceRoot={cwd ?? ""} paths={filePathMenuPaths}>
+        {renderBadge}
+      </FilePathMenu>
+    );
+  }
+  return renderBadge();
 }, areToolCallPropsEqual);
 
 function areToolCallPropsEqual(previous: ToolCallProps, next: ToolCallProps) {

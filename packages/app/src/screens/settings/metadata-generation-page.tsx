@@ -100,7 +100,6 @@ function MetadataInstructionsSheet({
         autoFocus
         editable={!isSaving}
         invalid={error !== null}
-        style={styles.instructionsInput}
         testID="metadata-generation-instructions-input"
       />
       {error ? (
@@ -345,9 +344,6 @@ const styles = StyleSheet.create((theme) => ({
   sheetSubtitle: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-  },
-  instructionsInput: {
-    minHeight: 112,
   },
   sheetActions: {
     flexDirection: "row",

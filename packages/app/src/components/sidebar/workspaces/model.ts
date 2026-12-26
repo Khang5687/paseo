@@ -1,5 +1,6 @@
 export {
   SidebarModelProvider,
+  useSidebarAllWorkspaceEntries,
   useSidebarDisplayModel,
   useSidebarEntriesMap,
   useSidebarListMeta,

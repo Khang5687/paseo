@@ -10,7 +10,8 @@ export type AttachmentLead =
 /** What tapping an attachment does. Images open in the viewer the attachment views own. */
 export type AttachmentOpen =
   | { type: "image"; metadata: AttachmentMetadata }
-  | { type: "call"; run: () => void };
+  // `opensModal`: what it opens is a modal, so it waits for the list to leave first.
+  | { type: "call"; run: () => void; opensModal?: boolean };
 
 /** What the summary counts an attachment as: images together, files by type, the rest by name. */
 export type AttachmentKind =
@@ -26,6 +27,11 @@ export interface AttachmentEntry {
   key: string;
   lead: AttachmentLead;
   title: string;
+  /**
+   * The end of the name, kept whole when a long `title` is cut, such as " · exit 0". When it is set,
+   * even to "", a long name is cut before the short ones beside it.
+   */
+  titleEnd?: string;
   /** Shown after the name, such as "CSV". Empty when the attachment has none. */
   type: string;
   /** What the list shows beneath the name when it says more than `type`, such as a file's path. */
@@ -36,4 +42,6 @@ export interface AttachmentEntry {
   onRemove: (() => void) | null;
   removeLabel: string;
   testID?: string;
+  /** A chip that reports a failure, such as a run that did not end with exit 0, reads red. */
+  tone?: "danger";
 }

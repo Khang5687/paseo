@@ -80,7 +80,7 @@ export function PageLayout({
       {isCompact ? (
         <BackHeader title={title} onBack={onBack} rightContent={actions} />
       ) : (
-        <MenuHeader borderless />
+        <MenuHeader borderless showsVisitHistory={false} />
       )}
       <PageScrollView
         // Leave room for field borders and padding around the focused native input.
@@ -184,7 +184,7 @@ const separatorColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted 
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   scroll: {
     flex: 1,

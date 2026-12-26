@@ -191,6 +191,20 @@ Add any agent that speaks [ACP](https://agentclientprotocol.com) over stdio by s
 }
 ```
 
+## Disabling models
+
+Turn off individual models in **Settings → Providers**: click a provider to open its settings, where every discovered model has a toggle and the search field filters long lists. Disabled models disappear from model pickers and from the `list_models` tool agents call, and new agents can't be started on them. Agents already running on a model keep running. The toggles write `disabledModels`:
+
+```json
+{
+  "agents": {
+    "providers": {
+      "omp": { "disabledModels": ["openai/gpt-4.1"] }
+    }
+  }
+}
+```
+
 ## Disabling a provider
 
 Set `enabled` to `false` to hide a built-in provider from the app:
@@ -207,7 +221,7 @@ Set `enabled` to `false` to hide a built-in provider from the app:
 
 ## Full reference
 
-- See [docs/custom-providers.md](https://github.com/getpaseo/paseo/blob/main/docs/custom-providers.md) on GitHub for the complete field reference (`extends`, `label`, `command`, `env`, `options`, `models`, `additionalModels`, `disallowedTools`, `paseoTools`, `enabled`, `order`), model and thinking-option schemas, and deeper examples for each plan.
+- See [docs/custom-providers.md](https://github.com/getpaseo/paseo/blob/main/docs/custom-providers.md) on GitHub for the complete field reference (`extends`, `label`, `command`, `env`, `options`, `mcpServers`, `models`, `additionalModels`, `disabledModels`, `disallowedTools`, `paseoTools`, `enabled`, `order`), model and thinking-option schemas, and deeper examples for each plan.
 - See [Limit Paseo tools by provider](/docs/mcp#limit-paseo-tools-by-provider) for `paseoTools` configuration.
 - See [`config.json` reference](/docs/reference/configuration#configjson) for top-level daemon configuration and reload behavior.
 - See [Provider plugins](/docs/plugins/providers) to package a provider integration as an installable plugin.

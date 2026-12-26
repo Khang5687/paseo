@@ -1,0 +1,6 @@
+{
+  "pr": 258,
+  "title": "fix(fork): one fork-update.sh fetch or install at a time",
+  "tests": [],
+  "untested": "macOS install script; checked with two concurrent runs of the lock block under bash"
+}

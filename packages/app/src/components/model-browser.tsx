@@ -1461,6 +1461,11 @@ function IndependentModelList({
       activeModelIndex,
     }),
     hasHeader: Boolean(header),
+    // Pressing a row focuses it on pointer down, which activates it. Until the list has
+    // reported which rows are fully visible, a reveal would guess and center the row, moving
+    // it out from under the pointer before release, so the browser sends the click to the
+    // list and the press never selects. Wait for the visible rows instead.
+    waitForViewable: true,
     listKey: rows,
   });
 
@@ -1474,6 +1479,10 @@ function IndependentModelList({
         ListHeaderComponent={header}
         keyExtractor={getModelRowKey}
         onScrollToIndexFailed={reveal.onScrollToIndexFailed}
+        // Without getItemLayout the list only scrolls as far as it has measured, so revealing an
+        // unmeasured row (ArrowUp wrapping to the end of a long catalog) advances one render
+        // batch at a time. Every content growth must retry or the reveal stalls.
+        onContentSizeChange={reveal.onContentSizeChange}
         onViewableItemsChanged={reveal.onViewableItemsChanged}
         viewabilityConfig={reveal.viewabilityConfig}
         style={styles.virtualizedModelList}

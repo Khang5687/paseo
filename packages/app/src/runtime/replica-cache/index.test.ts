@@ -1,4 +1,17 @@
-import { describe, expect, it } from "vitest";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constant,
+  constantFrom,
+  nat,
+  oneof,
+  option,
+  record,
+  string,
+} from "fast-check";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import {
   normalizeProjectDescriptor,
@@ -11,7 +24,7 @@ import {
   createPluginAgentSnapshot,
   createPluginWorkspaceSnapshot,
 } from "@/plugins/client-state/snapshots";
-import { ReplicaCache } from ".";
+import { ReplicaCache, UNSAVED_AGENT_FIELDS } from ".";
 import type { DirectoryCheckpoint } from "@/runtime/replica-cache";
 import { replicaPayloadBytes } from "./payload-bytes";
 import type {
@@ -133,6 +146,13 @@ function requireTimelineRow(storage: MemoryStorage): ReplicaRow {
   const row = [...storage.rows.values()].find((candidate) => candidate.kind === "timeline");
   if (!row) throw new Error("timeline row was not written");
   return row;
+}
+
+function storedBytes(storage: MemoryStorage): number {
+  return [...storage.rows.values()].reduce(
+    (total, row) => total + Buffer.byteLength(row.payload),
+    0,
+  );
 }
 
 function agent(id = "agent-1"): Agent {
@@ -512,6 +532,10 @@ describe("ReplicaCache", () => {
     [
       "before asleep agents persisted modes, controls, options, and runtimeInfo",
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 4, cursors: checkpoint }),
+    ],
+    [
+      "by a build that kept only half of an agent row",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 5, cursors: checkpoint }),
     ],
   ])(
     "rejects checkpoints written %s without discarding cached rows or timelines",
@@ -916,6 +940,30 @@ describe("ReplicaCache", () => {
     expect((await reader.readTimeline(SERVER_ID, "agent-1"))?.items).toEqual([answer]);
   });
 
+  it("keeps the host files of a user message across cache reopen", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const message: StreamItem = {
+      kind: "user_message",
+      id: "provider-1",
+      messageId: "provider-1",
+      text: "see [Image #1]",
+      attachmentFiles: [{ label: "Image #1", path: "/tmp/uploads/image-1.png" }],
+      timestamp: new Date("2026-11-27T08:00:00.000Z"),
+      timelineCursor: { epoch: "epoch-1", seq: 12, anchorSeq: 12 },
+    };
+    writer.commitTimeline(SERVER_ID, "agent-1", {
+      agentId: "agent-1",
+      items: [message],
+      range: { epoch: "epoch-1", startSeq: 12, endSeq: 12 },
+      hasOlder: false,
+    });
+    await writer.flush();
+
+    const reader = createCache(storage);
+    expect((await reader.readTimeline(SERVER_ID, "agent-1"))?.items).toEqual([message]);
+  });
+
   it("round-trips plugin timeline items", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);
@@ -1088,11 +1136,11 @@ describe("ReplicaCache", () => {
     async ({ slack, retained }) => {
       const unbounded = new MemoryStorage();
       await cacheMultiByteTimelineAfterOtherHost(unbounded);
-      let storedBytes = 0;
-      for (const row of unbounded.rows.values()) storedBytes += Buffer.byteLength(row.payload);
+      let unboundedBytes = 0;
+      for (const row of unbounded.rows.values()) unboundedBytes += Buffer.byteLength(row.payload);
       const storage = new MemoryStorage();
 
-      await cacheMultiByteTimelineAfterOtherHost(storage, storedBytes + slack);
+      await cacheMultiByteTimelineAfterOtherHost(storage, unboundedBytes + slack);
 
       const cachedHosts = new Set<string>();
       for (const row of storage.rows.values()) cachedHosts.add(row.serverId);
@@ -1239,6 +1287,47 @@ describe("ReplicaCache", () => {
     expect((await cache.readTimeline(SERVER_ID, "agent-1"))?.items).toEqual([
       timelineItem("Persisted timeline"),
     ]);
+  });
+
+  describe("when the cache is full", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function chat(agentId: string) {
+      return { ...timeline("x".repeat(1_000)), agentId };
+    }
+
+    async function saveChat(cache: ReplicaCache, agentId: string, day: number): Promise<void> {
+      vi.setSystemTime(Date.UTC(2026, 10, day));
+      cache.commitTimeline(SERVER_ID, agentId, chat(agentId));
+      await cache.flush();
+    }
+
+    it("drops the least recently saved chat and keeps the host's other chats", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const storage = new MemoryStorage();
+      const previousSession = createCache(storage);
+      commitDirectory(previousSession, SERVER_ID, directory());
+      await previousSession.flush();
+      await saveChat(previousSession, "chat-a", 1);
+      await saveChat(previousSession, "chat-b", 2);
+      await saveChat(previousSession, "chat-c", 3);
+      // Opened again, so chat-b is now the least recently saved.
+      await saveChat(previousSession, "chat-a", 4);
+      const fullBytes = storedBytes(storage);
+
+      // Fits everything stored so far, but not one more chat.
+      const cache = createCache(storage, fullBytes + 100);
+      await saveChat(cache, "chat-d", 5);
+
+      const reopened = createCache(storage);
+      expect((await reopened.readDirectory(SERVER_ID)).agents.has("agent-1")).toBe(true);
+      expect(await reopened.readTimeline(SERVER_ID, "chat-b")).toBeUndefined();
+      for (const agentId of ["chat-a", "chat-c", "chat-d"]) {
+        expect((await reopened.readTimeline(SERVER_ID, agentId))?.agentId).toBe(agentId);
+      }
+    });
   });
 
   it("rebuilds every directory row before restoring its checkpoint after eviction", async () => {
@@ -1722,6 +1811,167 @@ it("restores agent metadata for plugins when the directory cache reopens", async
     createPluginAgentSnapshot(restored.agents.get("agent-1")!, "workspace-1").metadata,
   ).toEqual(metadata);
   expect(restored.checkpoint).toEqual(baseline.checkpoint);
+});
+
+/**
+ * `Required` makes a new `Agent` field a type error here until it has a value, and the round trip
+ * below then fails until the cache saves it or names it in `UNSAVED_AGENT_FIELDS`.
+ */
+function agentWithEveryField(): Required<Agent> {
+  const at = new Date("2026-07-18T08:03:00.000Z");
+  const iso = at.toISOString();
+  return {
+    serverId: SERVER_ID,
+    id: "agent-full",
+    provider: "codex",
+    status: "running",
+    backgroundWork: { count: 1 },
+    waitingOn: 2,
+    turn: { phase: "open", turnId: "turn-1", startedAt: at, cancellationRequestId: null },
+    createdAt: at,
+    updatedAt: at,
+    lastUserMessageAt: at,
+    lastActivityAt: at,
+    capabilities: agent().capabilities,
+    currentModeId: "plan",
+    availableModes: [{ id: "plan", label: "Plan" }],
+    pendingPermissions: [
+      {
+        id: "permission-1",
+        provider: "codex",
+        name: "shell",
+        kind: "tool",
+        title: "Run the build?",
+        input: { command: "npm run build" },
+        actions: [{ id: "allow", label: "Allow", behavior: "allow" }],
+      },
+    ],
+    persistence: { provider: "codex", sessionId: "session-1" },
+    runtimeInfo: { provider: "codex", sessionId: "session-1" },
+    usageScopeKey: "account-1",
+    lastUsage: { inputTokens: 10 },
+    sessionMetrics: [{ label: "Turns", value: "3" }],
+    lastError: "The last turn failed",
+    title: "Every field",
+    cwd: "/repo/paseo",
+    workspaceId: "workspace-1",
+    model: "model-1",
+    options: { effort: "high" },
+    controls: [],
+    thinkingOptionId: "high",
+    requiresAttention: true,
+    attentionReason: "permission",
+    attentionTimestamp: at,
+    archivedAt: at,
+    background: true,
+    parentAgentId: "agent-parent",
+    labels: { "paseo.parent-agent-id": "agent-parent" },
+    metadata: { note: "kept" },
+    projectPlacement: null,
+    openQuestions: [
+      { id: "Q1", label: "Q1", title: "Colors", body: "Which one?", pick: "blue", askedAt: iso },
+    ],
+    ownerTodos: [
+      {
+        id: "todo-1",
+        text: "run C1",
+        commands: [{ label: "C1", code: "echo hello", info: "bash" }],
+        listedAt: iso,
+      },
+    ],
+    runResults: [{ id: "run-1", label: "C1", exitCode: 0, lines: ["hello"], at: iso }],
+    todoProgress: { completed: 3, total: 7 },
+    pausedAt: iso,
+    hiddenFromAgents: true,
+    ownerDrafts: [{ id: "draft-1", text: "From a hidden chat", createdAt: iso }],
+  };
+}
+
+it("rule: after the app closes and opens, each chat still shows the same questions, to-dos and requests", async () => {
+  const at = constantFrom("2026-12-23T01:00:00.000Z", "2026-12-22T01:00:00.000Z");
+  const words = oneof(string(), constantFrom("Đổi màu 🙂", "one\ntwo", ""));
+  const optional = { nil: undefined };
+  const cardQuestion = record(
+    {
+      id: words,
+      label: option(constantFrom("Q1", "Q12")),
+      title: words,
+      body: words,
+      pick: option(words),
+      askedAt: at,
+      answer: record({ pick: boolean(), text: words, updatedAt: nat() }),
+      hold: record({ reason: words, heldAt: at }),
+      reply: record({ text: words, sentAt: at }),
+    },
+    { requiredKeys: ["id", "label", "title", "body", "pick", "askedAt"] },
+  );
+  const todo = record(
+    {
+      id: words,
+      text: words,
+      listedAt: at,
+      commands: array(record({ label: constant("C1"), code: words, info: words }), {
+        maxLength: 2,
+      }),
+    },
+    { requiredKeys: ["id", "text", "listedAt"] },
+  );
+  const request = record({
+    id: words,
+    provider: constant("codex" as const),
+    name: words,
+    kind: constantFrom("tool" as const, "question" as const, "plan" as const),
+    title: words,
+  });
+  const waitingChat = record({
+    openQuestions: option(array(cardQuestion, { minLength: 1, maxLength: 3 }), optional),
+    ownerTodos: option(array(todo, { minLength: 1, maxLength: 3 }), optional),
+    pendingPermissions: array(request, { maxLength: 2 }),
+  });
+  await assertProperty(
+    asyncProperty(array(waitingChat, { minLength: 1, maxLength: 3 }), async (chats) => {
+      const storage = new MemoryStorage();
+      const writer = createCache(storage);
+      writer.commitDirectoryMutations(
+        SERVER_ID,
+        chats.map((asks, index) => ({
+          kind: "agent",
+          type: "upsert",
+          id: `agent-${index}`,
+          value: { ...agent(`agent-${index}`), ...asks },
+        })),
+      );
+      await writer.flush();
+
+      const { agents } = await createCache(storage).readDirectory(SERVER_ID);
+      const shown = chats.map((_, index) => {
+        const chat = agents.get(`agent-${index}`);
+        return {
+          openQuestions: chat?.openQuestions,
+          ownerTodos: chat?.ownerTodos,
+          pendingPermissions: chat?.pendingPermissions,
+        };
+      });
+      expect(shown).toEqual(chats);
+    }),
+  );
+}, 60_000);
+
+it("restores every agent field it does not name as unsaved", async () => {
+  const storage = new MemoryStorage();
+  const writer = createCache(storage);
+  const full = agentWithEveryField();
+  writer.commitDirectoryMutations(SERVER_ID, [
+    { kind: "agent", type: "upsert", id: full.id, value: full },
+  ]);
+  await writer.flush();
+
+  const restored = await createCache(storage).readDirectory(SERVER_ID);
+
+  const unsaved = new Set<string>(UNSAVED_AGENT_FIELDS);
+  const savedFields = (value: Agent) =>
+    Object.fromEntries(Object.entries(value).filter(([field]) => !unsaved.has(field)));
+  expect(savedFields(restored.agents.get(full.id)!)).toEqual(savedFields(full));
 });
 
 it("discards the agent cursor when a pre-metadata agent row is restored", async () => {

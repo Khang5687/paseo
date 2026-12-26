@@ -1,0 +1,6 @@
+{
+  "pr": 379,
+  "title": "feat(app): show waiting command to-dos in the chat",
+  "tests": ["packages/app/src/needs-you/model.test.ts"],
+  "e2e": ["packages/app/e2e/browser/owner-todos.spec.ts"]
+}

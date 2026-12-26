@@ -2004,10 +2004,10 @@ describe("DirectorySync workspace labels", () => {
   it("drops the previous catalog when a host loses label support", async () => {
     const serverId = "workspace-labels-unsupported";
     const { directory, client } = createWorkspaceLabelDirectory(serverId);
-    await directory.connectWorkspaceLabels();
+    await directory.connectHostSidebarState();
     expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toHaveLength(1);
     client.supportsWorkspaceLabels = false;
-    await directory.connectWorkspaceLabels();
+    await directory.connectHostSidebarState();
     expect(useWorkspaceLabels.getState().hosts[serverId]).toMatchObject({
       status: "unsupported",
       labels: [],
@@ -2018,7 +2018,7 @@ describe("DirectorySync workspace labels", () => {
   it("retains labels through disconnect but forgets them on removal before the same ID returns", async () => {
     const serverId = "workspace-labels-removed";
     const { directory } = createWorkspaceLabelDirectory(serverId);
-    await directory.connectWorkspaceLabels();
+    await directory.connectHostSidebarState();
     directory.connectionChanged({
       client: null,
       status: "offline",
@@ -2028,7 +2028,7 @@ describe("DirectorySync workspace labels", () => {
     directory.dispose();
     expect(useWorkspaceLabels.getState().hosts[serverId]).toBeUndefined();
     const replacement = createWorkspaceLabelDirectory(serverId);
-    const pending = replacement.directory.connectWorkspaceLabels();
+    const pending = replacement.directory.connectHostSidebarState();
     expect(useWorkspaceLabels.getState().hosts[serverId]?.labels ?? []).toEqual([]);
     await pending;
     replacement.directory.dispose();

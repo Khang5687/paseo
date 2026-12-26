@@ -44,6 +44,7 @@ import {
   sweepPointerAcrossWorkspaceRows,
   workspaceRowTestId,
 } from "../support/helpers/sidebar";
+import { toggleProjectGroup } from "../support/helpers/sidebar-sections";
 import { withCleanups } from "../support/helpers/sidebar-views";
 import {
   workspaceRow as archiveWorkspaceRow,
@@ -417,12 +418,12 @@ async function switchToFrench(page: Page): Promise<void> {
   await expect(page).not.toHaveURL(/\/settings(\/|$)/);
 }
 
-async function collapseProjectSection(page: Page, projectDisplayName: string, workspaceId: string) {
+async function collapseProjectSection(page: Page, project: SeededWorkspace, workspaceId: string) {
   const header = page
     .locator('[data-testid^="sidebar-project-row-"]')
-    .filter({ hasText: projectDisplayName });
+    .filter({ hasText: project.projectDisplayName });
   await expect(header).toHaveCount(1, { timeout: 30_000 });
-  await header.click();
+  await toggleProjectGroup(page, project.projectKey);
   await expect(header).toHaveAttribute("aria-expanded", "false", { timeout: 10_000 });
   await expect(workspaceRow(page, workspaceId)).toHaveCount(1);
 }
@@ -498,14 +499,14 @@ async function exitSelection(page: Page) {
 async function exerciseClickMatrix(page: Page, rows: readonly Locator[]) {
   const [first, second, third, fourth] = rows;
   await first.click();
-  await expect(first).toHaveAttribute("aria-selected", "true");
+  await expect(first).toHaveAttribute("aria-current", "page");
 
   await third.click({ modifiers: [MOD] });
-  await expect(third).toHaveAttribute("aria-selected", "true");
+  await expect(third).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("workspace-selection-toast")).toHaveCount(0);
 
   await first.click({ modifiers: [MOD, "Shift"] });
-  await expect(first).toHaveAttribute("aria-selected", "true");
+  await expect(first).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("workspace-selection-toast")).toHaveCount(0);
   const openWorkspaceUrl = page.url();
 
@@ -544,32 +545,32 @@ async function exerciseClickMatrix(page: Page, rows: readonly Locator[]) {
 async function exerciseMouseDownOpen(page: Page, rows: readonly Locator[]) {
   const [first, second, third] = rows;
   await first.click();
-  await expect(first).toHaveAttribute("aria-selected", "true");
+  await expect(first).toHaveAttribute("aria-current", "page");
 
   await second.hover();
   await page.mouse.down({ button: "right" });
-  await expect(second).toHaveAttribute("aria-selected", "false");
+  await expect(second).not.toHaveAttribute("aria-current", "page");
   await page.mouse.up({ button: "right" });
   await page.keyboard.press("Escape");
-  await expect(second).toHaveAttribute("aria-selected", "false");
+  await expect(second).not.toHaveAttribute("aria-current", "page");
 
   await third.hover();
   const kebab = third.getByTestId(/^sidebar-workspace-kebab-/);
   await expect(kebab).toBeVisible();
   await kebab.hover();
   await page.mouse.down();
-  await expect(third).toHaveAttribute("aria-selected", "false");
+  await expect(third).not.toHaveAttribute("aria-current", "page");
   await page.mouse.up();
   await page.keyboard.press("Escape");
-  await expect(third).toHaveAttribute("aria-selected", "false");
+  await expect(third).not.toHaveAttribute("aria-current", "page");
 
   await second.hover();
   await page.mouse.down();
-  await expect(second).toHaveAttribute("aria-selected", "true");
-  await expect(first).toHaveAttribute("aria-selected", "false");
+  await expect(second).toHaveAttribute("aria-current", "page");
+  await expect(first).not.toHaveAttribute("aria-current", "page");
   const openedUrl = page.url();
   await page.mouse.up();
-  await expect(second).toHaveAttribute("aria-selected", "true");
+  await expect(second).toHaveAttribute("aria-current", "page");
   expect(page.url()).toBe(openedUrl);
 }
 
@@ -670,6 +671,12 @@ async function runRowIdentityAndHoverJourney(page: Page): Promise<void> {
         await expectWorkspaceHoverCardClosed(page);
 
         await focusWorkspaceRowWithKeyboard(page, gitProject.workspaceId);
+        await expectWorkspaceHoverCardOpen(page);
+        // The row's own drag grip is the next stop, then focus leaves the row.
+        await page.keyboard.press("Tab");
+        await expect(
+          page.getByTestId(`sidebar-workspace-grip-${getServerId()}:${gitProject.workspaceId}`),
+        ).toBeFocused();
         await expectWorkspaceHoverCardOpen(page);
         await page.keyboard.press("Tab");
         await expectWorkspaceHoverCardClosed(page);
@@ -1207,7 +1214,7 @@ async function runPinShortcutJourney(page: Page, workspace: SeededWorkspace): Pr
   });
 
   await test.step("pins the active workspace while its project section is collapsed", async () => {
-    await collapseProjectSection(page, workspace.projectDisplayName, workspace.workspaceId);
+    await collapseProjectSection(page, workspace, workspace.workspaceId);
     await page.keyboard.press(PIN_SHORTCUT);
     await expect(pinnedSection(page)).toBeVisible({ timeout: 10_000 });
     await expect(
@@ -1266,14 +1273,14 @@ async function runArchiveShortcutJourney(page: Page, project: SeededWorkspace): 
   await test.step("archives active workspace while its project section is collapsed", async () => {
     await openWorkspaceFromSidebar(page, second.workspace!.id);
     const url = page.url();
-    await collapseProjectSection(page, project.projectDisplayName, second.workspace!.id);
+    await collapseProjectSection(page, project, second.workspace!.id);
     await pressArchiveShortcut(page);
     await expectArchived(page, project, second.workspace!.id, url);
 
     const header = page
       .locator('[data-testid^="sidebar-project-row-"]')
       .filter({ hasText: project.projectDisplayName });
-    await header.click();
+    await toggleProjectGroup(page, project.projectKey);
     await expect(header).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
   });
 

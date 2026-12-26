@@ -31,30 +31,21 @@ function hostTarget(input: {
   };
 }
 
-export function resolveSidebarProjectIconTarget(
-  project: SidebarProjectEntry,
-): SidebarProjectHostTarget | null {
-  for (const host of project.hosts) {
-    const target = hostTarget(host);
-    if (target) {
-      return target;
-    }
-  }
-  return null;
-}
-
 export type SidebarProjectIconTarget = ProjectIconTarget;
 
+/** One target per host: the icon may exist on any host the project lives on. */
 export function resolveSidebarProjectIconTargets(
   projects: readonly SidebarProjectEntry[],
 ): SidebarProjectIconTarget[] {
-  return projects.flatMap((project) => {
-    const target = resolveSidebarProjectIconTarget(project);
-    const iconTarget = target
-      ? createProjectIconTarget({ projectViewKey: project.viewKey, placement: target })
-      : null;
-    return iconTarget ? [iconTarget] : [];
-  });
+  return projects.flatMap((project) =>
+    project.hosts.flatMap((host) => {
+      const iconTarget = createProjectIconTarget({
+        projectViewKey: project.viewKey,
+        placement: host,
+      });
+      return iconTarget ? [iconTarget] : [];
+    }),
+  );
 }
 
 export function resolveSidebarProjectLocalPath(

@@ -324,7 +324,9 @@ describe("ReplicaCache readTimelineSync over SQLite", () => {
         return baseStore.apply(changes, options);
       },
     };
-    const cache = new ReplicaCache(failingStore, { ...noLegacyCleanup, maxBytes: 700 });
+    // Too small for one chat and the other host's directory, so dropping the old chat is not enough
+    // and the whole host goes.
+    const cache = new ReplicaCache(failingStore, { ...noLegacyCleanup, maxBytes: 640 });
     cache.setHosts([SERVER_ID, OTHER_SERVER_ID]);
     cache.commitTimeline(SERVER_ID, "agent-old", timeline("agent-old", "x".repeat(300)));
     await cache.flush();

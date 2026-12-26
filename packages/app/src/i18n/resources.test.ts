@@ -11,9 +11,10 @@ import { ja } from "./resources/ja";
 import { ko } from "./resources/ko";
 import { ptBR } from "./resources/pt-BR";
 import { ru } from "./resources/ru";
+import { vi } from "./resources/vi";
 import { zhCN } from "./resources/zh-CN";
 
-const locales = { ar, es, fr, ja, ko, "pt-BR": ptBR, ru, "zh-CN": zhCN } satisfies Record<
+const locales = { ar, es, fr, ja, ko, "pt-BR": ptBR, ru, vi, "zh-CN": zhCN } satisfies Record<
   Exclude<SupportedLocale, "en">,
   unknown
 >;
@@ -211,6 +212,7 @@ describe("translation resources", () => {
     expect(canonicalKeys(ko)).toEqual(englishKeys);
     expect(canonicalKeys(ptBR)).toEqual(englishKeys);
     expect(canonicalKeys(ru)).toEqual(englishKeys);
+    expect(canonicalKeys(vi)).toEqual(englishKeys);
     expect(canonicalKeys(zhCN)).toEqual(englishKeys);
   });
 
@@ -253,7 +255,8 @@ describe("translation resources", () => {
       ),
     });
     const english = i18n.getFixedT("en");
-    for (const locale of Object.keys(locales)) {
+    // Vietnamese keeps "heartbeat" as a loanword and has no plural, so it matches English.
+    for (const locale of Object.keys(locales).filter((name) => name !== "vi")) {
       const t = i18n.getFixedT(locale);
       for (let count = 0; count <= 120; count++) {
         expect(t("sidebar.heartbeatCount", { count }), `${locale} ${count}`).not.toBe(
@@ -312,6 +315,7 @@ describe("translation resources", () => {
     expect(countMatchingEnglishStrings(ko)).toBeLessThan(maxFallbackStrings);
     expect(countMatchingEnglishStrings(ptBR)).toBeLessThan(maxFallbackStrings);
     expect(countMatchingEnglishStrings(ru)).toBeLessThan(maxFallbackStrings);
+    expect(countMatchingEnglishStrings(vi)).toBeLessThan(maxFallbackStrings);
     expect(countMatchingEnglishStrings(zhCN)).toBeLessThan(maxFallbackStrings);
   });
 
@@ -360,7 +364,16 @@ describe("translation resources", () => {
 
     expect(matchingKeys).toEqual(
       [
+        "codeRun.keys.enter",
+        "codeRun.keys.interrupt",
+        "codeRun.keys.tab",
         "desktop.daemon.status.pid",
+        "panels.file.filePanels.builtin.pdf",
+        "settings.appearance.background.blur.value",
+        "settings.voice.elevenlabs.sttTitle",
+        "settings.voice.mistral.sttTitle",
+        "settings.voice.providers.elevenlabs",
+        "settings.voice.providers.mistral",
         "devices.auth.hub",
         "devices.kind.hub",
         "devices.transport.hub",
@@ -408,7 +421,7 @@ describe("translation resources", () => {
   });
 
   it("localizes the pull request empty state in every supported language", () => {
-    for (const resource of [ar, es, fr, ja, ko, ptBR, ru, zhCN]) {
+    for (const resource of [ar, es, fr, ja, ko, ptBR, ru, vi, zhCN]) {
       expect(resource.panels.pullRequest.emptyTitle).not.toBe(en.panels.pullRequest.emptyTitle);
       expect(resource.panels.pullRequest.emptyDescription).not.toBe(
         en.panels.pullRequest.emptyDescription,
@@ -416,17 +429,11 @@ describe("translation resources", () => {
     }
   });
 
-  it("distinguishes Git stashing from staging in Chinese action and restore guidance", () => {
-    const unavailable = zhCN.workspace.git.actions.unavailable;
+  it("distinguishes Git stashing from staging in Chinese switch and restore guidance", () => {
     const branchSwitcher = zhCN.branchSwitcher;
     const stashGuidance = [
-      unavailable.pullDirty,
-      unavailable.pullAndPushDirty,
-      unavailable.mergeDirty,
-      unavailable.updateDirty,
       branchSwitcher.uncommittedMessage,
       branchSwitcher.stashAndSwitch,
-      branchSwitcher.failedToStash,
       branchSwitcher.restoreStashTitle,
       branchSwitcher.restoreStashMessage,
       branchSwitcher.stashRestored,
@@ -446,6 +453,7 @@ describe("translation resources", () => {
     expect(findInterpolationMismatches(ko)).toEqual([]);
     expect(findInterpolationMismatches(ptBR)).toEqual([]);
     expect(findInterpolationMismatches(ru)).toEqual([]);
+    expect(findInterpolationMismatches(vi)).toEqual([]);
     expect(findInterpolationMismatches(zhCN)).toEqual([]);
   });
 
@@ -549,7 +557,7 @@ describe("translation resources", () => {
 
   it("keeps pull request panel and sidebar status group labels translated", () => {
     expect(findUntranslatedPullRequestPanelLabels()).toEqual([]);
-    for (const resource of [ar, es, fr, ja, ko, ptBR, ru, zhCN]) {
+    for (const resource of [ar, es, fr, ja, ko, ptBR, ru, vi, zhCN]) {
       const pr = resource.workspace.git.pr;
       const englishPr = en.workspace.git.pr;
       expect(pr.sections.activity).not.toBe(englishPr.sections.activity);
@@ -746,7 +754,7 @@ describe("translation resources", () => {
   it("includes shared utility chrome keys for the Batch 4F migration", () => {
     expect(en.realtimeVoice.actions.mute).toBe("Mute realtime voice");
     expect(en.rewind.actions.conversation).toBe("Rewind conversation");
-    expect(en.rewind.warning).toBe("This action cannot be undone");
+    expect(en.consequences.rewind.cannotUndo).toBe("You cannot undo this.");
     expect(en.diffViewer.empty).toBe("No changes to display");
     expect(en.serviceUrl.title).toBe("Open service URL");
   });
@@ -895,7 +903,6 @@ describe("translation resources", () => {
       "You have uncommitted changes. Stash them before switching branches?",
     );
     expect(en.branchSwitcher.stashAndSwitch).toBe("Stash & Switch");
-    expect(en.branchSwitcher.failedToStash).toBe("Failed to stash changes");
     expect(en.branchSwitcher.failedToSwitch).toBe("Failed to switch branch");
     expect(en.workspaceSetup.errors.failedCreateWorktree).toBe("Failed to create worktree");
     expect(en.workspaceSetup.errors.failedOpenProject).toBe("Failed to open project");

@@ -44,6 +44,10 @@ describe("composeRewoundAttachments", () => {
     expect(splitComposerAttachmentsForSubmit(restored)).toEqual({
       images: [image],
       attachments: [file],
+      attachmentRefs: [
+        { imageIndex: 0, label: "Image #1" },
+        { attachmentIndex: 0, label: "File #2" },
+      ],
     });
   });
 

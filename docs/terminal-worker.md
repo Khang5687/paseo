@@ -37,7 +37,7 @@ The worker writes `$PASEO_HOME/terminal-worker/<pid>.json` (owner-only) with its
 
 ## Protocol versions
 
-`TERMINAL_WORKER_PROTOCOL_VERSION` (`terminal-worker-protocol.ts`) is bumped whenever a request, response or event changes shape. A daemon classifies each live worker at start:
+`TERMINAL_WORKER_PROTOCOL_VERSION` (`terminal-worker-protocol.ts`) is bumped whenever one side would misread the other: a new or changed request, or a field or event the reader cannot do without. An event type or optional field the other side may ignore needs no bump: every daemon's event switch drops a type it does not know, and a missing optional field reads as "not reported". `terminalSecretInputChange` and `secretInput` ([Hidden input](#hidden-input)) were added that way, so a daemon rolled back past them keeps driving a newer worker. A daemon classifies each live worker at start:
 
 | Worker reports                     | Daemon does                                                                                                                                                 |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -50,7 +50,9 @@ Never more than two workers run. A new worker launches only when none is current
 
 **The frozen envelope never changes across versions:** the frame format (4-byte length + `v8.serialize`), `hello`/`helloAck`, the `listTerminals` info fields and `shutdown`. That is what lets any daemon close any worker: a kill stop sends `shutdown` to a newer worker it cannot otherwise drive. Protocol 5 hard cuts unreleased protocols 1 through 4, including the acknowledgement-based replay contract: those workers are obsolete and close. For future versions, keep a previous-version adapter so the draining worker can still be driven, and drop the adapter for the version before that.
 
-Protocol 8 moves manual title changes into the worker and acknowledges them after it applies them. Protocol 7 workers keep serving their existing terminals, but renaming one returns an error asking you to open a new terminal: those workers have no title-mutation request. Protocol 6 workers are now two versions old and close during startup.
+Protocol 9 adds `joinWrapped` to `captureTerminal`. A draining protocol 8 worker ignores it and answers with the screen's rows, so a long line in a Run card stays cut until that terminal closes. The daemon does not join the rows itself: a line that is exactly as wide as the terminal looks the same as a wrapped one. Protocol 7 workers are two versions old and close during startup.
+
+`terminal-worker-protocol.test.ts` holds a digest of every request type and fails when one changes without a new version. The numbers are shared with upstream: when a sync brings upstream's own next version, take the number after both, or a worker of one would be adopted as the other.
 
 Tests stand up other versions with `PASEO_TERMINAL_WORKER_PROTOCOL_OVERRIDE`, read by the worker. It is test-only.
 
@@ -79,9 +81,24 @@ Each create carries the controlling daemon's environment and Paseo CLI path (`ba
 
 ## Desktop
 
-Desktop app updates and version-mismatch restarts stop the daemon with "keep terminals" on macOS and Linux, through `daemon stop --keep-terminals` (the shutdown RPC; SIGTERM always means "stop and close"). A daemon that predates the feature cannot keep terminals: the CLI refuses before sending anything, and desktop logs that and stops it with its terminals closed.
+Desktop app updates and version-mismatch restarts stop the daemon with "keep terminals" on macOS and Linux, through `daemon stop --keep-terminals` (the shutdown RPC; SIGTERM always means "stop and close"). A daemon that predates the feature cannot keep terminals: the CLI refuses before sending anything, and desktop logs that and stops it with its terminals closed. The stop waits for requests it already sent (an owner move, for example) before it closes the worker socket; the worker drops them otherwise.
 
 On Windows every desktop stop closes terminals. In the desktop app the worker runs as `Paseo.exe` with `ELECTRON_RUN_AS_NODE`, and a surviving one would lock the install folder the NSIS update replaces. Restarts, crashes and npm self-updates keep terminals on Windows too.
+
+## Hidden input
+
+When a program reads a line with echo off (sudo, ssh's password prompt, `read -s`), the phone keyboard turns into a password keyboard. The session reads that from the pty, never from the prompt text (`terminal-secret-input.ts`).
+
+- It runs `stty -a` on the pty's slave device (node-pty's `ptsName`; `-F` on Linux, `-f` on macOS). Linux reports the slave's flags through the master too, macOS does not, so both read the slave.
+- Hidden means echo off in canonical mode. Raw mode (`-icanon`) turns echo off as well: the bash and zsh line editors at the prompt, full-screen programs, and the ssh and tmux clients. Raw mode reads as "cannot tell", so a password asked on the far side of ssh or inside tmux is not seen.
+- A look runs only after output or input, at most twice a second, with one more look 600 ms later; an idle terminal spawns nothing. A capture (`captureTerminal`) looks first, so the Run card's answer field matches the screen it got.
+- Windows has no reading.
+
+The worker sends `terminalSecretInputChange` when the line turns hidden or visible. The daemon puts `secretInput: true` on that terminal in `terminals_changed` and `list_terminals`; `capture_terminal_response` carries `true`, `false`, or nothing for "cannot tell". Hosts with it set `server_info.features.terminalSecretInput`.
+
+In the app, the native terminal input sets the password keyboard while `secretInput` is set: Android adds `TYPE_TEXT_VARIATION_PASSWORD` and restarts the input; iOS sets `secureTextEntry` and refocuses once, since React Native changes the trait on a focused input without reloading its keyboard. The web terminal types into xterm's own textarea, which has no password mode, so web keeps its keyboard. The Run card reads the capture value ([markdown-renderer.md](markdown-renderer.md#mermaid-and-runnable-fences)).
+
+Check route: in the Paseo Debug app on the phone, open a terminal, tap it so the keyboard opens, and run `stty -echo; read x; stty echo`. While `read` waits, `adb shell dumpsys input_method | grep -m1 inputType` prints `inputType=0x80081` (text, no suggestions, password); after Enter it prints `0x80001` again. `sudo -k; sudo true` does the same through sudo. The tests: `terminal-secret-input.test.ts` (flag parsing, look throttling) and the "secret input" case in `terminal.posix.test.ts` (a real pty).
 
 ## Known limits
 

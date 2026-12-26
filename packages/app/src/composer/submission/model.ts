@@ -5,6 +5,8 @@ export interface PendingMessageSubmission {
 export type MessageSubmissionRecord = PendingMessageSubmission & {
   providerAcknowledged: boolean;
   rpcSettled: boolean;
+  /** When the host last took a message, on its clock, as known when this send began. */
+  hostPromptedAt: number | null;
 };
 
 const EMPTY_MESSAGE_SUBMISSIONS: readonly MessageSubmissionRecord[] = [];
@@ -25,6 +27,32 @@ export function hasActiveMessageSubmission(
   );
 }
 
+/**
+ * Sends that may still start a turn. A host whose last message is newer than the one known when
+ * the send began has taken it, so from then on the agent's own status speaks for that send. On a
+ * slow link that status arrives long before the canonical row that acknowledges the send.
+ */
+export function hasSubmissionAwaitingHost(
+  submissions: readonly MessageSubmissionRecord[] | null | undefined,
+  hostPromptedAt: number | null,
+): boolean {
+  return (submissions ?? EMPTY_MESSAGE_SUBMISSIONS).some(
+    (submission) =>
+      !submission.providerAcknowledged &&
+      (hostPromptedAt === null ||
+        (submission.hostPromptedAt !== null && hostPromptedAt <= submission.hostPromptedAt)),
+  );
+}
+
+/** Sends the host accepted whose canonical row this client has not seen yet. */
+export function getHostConfirmedClientMessageIds(
+  submissions: readonly MessageSubmissionRecord[] | null | undefined,
+): string[] {
+  return (submissions ?? [])
+    .filter((submission) => submission.rpcSettled && !submission.providerAcknowledged)
+    .map((submission) => submission.clientMessageId);
+}
+
 export function getSendingClientMessageIds(
   submissions: readonly MessageSubmissionRecord[] | null | undefined,
 ): string[] {
@@ -43,11 +71,15 @@ export interface MessageSubmissionRejectionResult {
 export function beginMessageSubmission(
   submissions: readonly MessageSubmissionRecord[],
   input: PendingMessageSubmission,
+  hostPromptedAt: number | null = null,
 ): MessageSubmissionRecord[] {
   if (submissions.some((submission) => submission.clientMessageId === input.clientMessageId)) {
     throw new Error(`Message submission already exists: ${input.clientMessageId}`);
   }
-  return [...submissions, { ...input, providerAcknowledged: false, rpcSettled: false }];
+  return [
+    ...submissions,
+    { ...input, providerAcknowledged: false, rpcSettled: false, hostPromptedAt },
+  ];
 }
 
 export function acceptMessageSubmission(

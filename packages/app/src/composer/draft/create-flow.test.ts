@@ -1,12 +1,67 @@
 /**
  * @vitest-environment jsdom
  */
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  oneof,
+  string,
+} from "fast-check";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
+import { useSessionStore } from "@/stores/session-store";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "./create-flow";
+
+it("rule: the first message I dictate in a new chat reaches the agent marked as spoken, a typed one does not, and I see my own words", async () => {
+  const words = oneof(
+    constantFrom("build this", " mở fedex\nand the logs ", "a < b & c", "🙂"),
+    string({ minLength: 1 }).filter((text) => text.trim() !== ""),
+  );
+  let drafts = 0;
+  await assertProperty(
+    asyncProperty(words, boolean(), async (text, spoken) => {
+      const createRequest = vi.fn(async (_ctx: { attempt: DraftCreateAttempt; text: string }) => ({
+        agentId: "agent-1",
+        result: { id: "agent-1" },
+      }));
+      const draftId = `draft-rule-${++drafts}`;
+      const { result, unmount } = renderHook(() =>
+        useDraftAgentCreateFlow({
+          draftId,
+          getPendingServerId: () => "server-1",
+          buildDraftAgent: (attempt) => ({ text: attempt.text }),
+          createRequest,
+          onCreateSuccess: () => undefined,
+        }),
+      );
+      try {
+        await act(async () => {
+          await result.current.handleCreateFromInput({
+            text,
+            attachments: [],
+            cwd: "/repo",
+            spoken,
+          });
+        });
+        const mine = text.trim();
+        expect(createRequest).toHaveBeenCalledTimes(1);
+        expect(createRequest.mock.calls[0][0].text).toBe(
+          spoken ? wrapSpokenInput(mine, "dictation") : mine,
+        );
+        expect(result.current.draftAgent).toEqual({ text: mine });
+      } finally {
+        unmount();
+      }
+    }),
+  );
+}, 60_000);
 
 describe("useDraftAgentCreateFlow", () => {
   beforeEach(() => {
@@ -75,6 +130,38 @@ describe("useDraftAgentCreateFlow", () => {
       cwd: "/repo",
     });
     expect(onCreateSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a dictated first message to the agent in the spoken-input tag", async () => {
+    const createRequest = vi.fn(async (_ctx: { attempt: DraftCreateAttempt; text: string }) => ({
+      agentId: "agent-1",
+      result: { id: "agent-1" },
+    }));
+    const { result } = renderHook(() =>
+      useDraftAgentCreateFlow({
+        draftId: "draft-dictated",
+        getPendingServerId: () => "server-1",
+        buildDraftAgent: (attempt) => ({ text: attempt.text }),
+        createRequest,
+        onCreateSuccess: () => undefined,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.handleCreateFromInput({
+        text: " build this ",
+        attachments: [],
+        cwd: "/repo",
+        spoken: true,
+      });
+    });
+
+    expect(createRequest).toHaveBeenCalledTimes(1);
+    const ctx = createRequest.mock.calls[0][0];
+    expect(ctx.text).toBe(wrapSpokenInput("build this", "dictation"));
+    // The chat shows the words; only the agent's copy carries the tag.
+    expect(ctx.attempt.text).toBe("build this");
+    expect(result.current.draftAgent).toEqual({ text: "build this" });
   });
 
   it("keeps the submitted preview when the pending provider selection disappears", () => {
@@ -298,5 +385,33 @@ describe("useDraftAgentCreateFlow", () => {
       cwd: "/repo",
     });
     expect(onCreateSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no empty user message in a chat made without a first message", async () => {
+    const serverId = "server-empty-first-message";
+    useSessionStore.getState().initializeSession(serverId, {} as DaemonClient, 1);
+    const attempt: DraftCreateAttempt = {
+      clientMessageId: "msg-empty",
+      text: "",
+      timestamp: new Date("2026-12-15T00:00:00.000Z"),
+    };
+    const { result } = renderHook(() =>
+      useDraftAgentCreateFlow({
+        draftId: "draft-empty",
+        getPendingServerId: () => serverId,
+        initialAttempt: attempt,
+        buildDraftAgent: (currentAttempt) => ({ currentAttempt }),
+        createRequest: async () => ({ agentId: "agent-empty", result: { id: "agent-empty" } }),
+        onCreateSuccess: () => undefined,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.continueCreateFromAttempt({ attempt, cwd: "/repo" });
+    });
+
+    const session = useSessionStore.getState().sessions[serverId];
+    expect(session?.agentStreamTail.get("agent-empty") ?? []).toEqual([]);
+    expect(session?.agentStreamHead.get("agent-empty") ?? []).toEqual([]);
   });
 });

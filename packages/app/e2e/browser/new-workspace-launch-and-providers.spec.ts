@@ -115,11 +115,11 @@ function newWorkspaceHeader(page: Page) {
   return page.getByTestId("new-workspace-header").filter({ visible: true });
 }
 
-/** Fullscreen hides the header and shows only exit and the mode's submit. */
+/** Fullscreen hides the header and keeps its title bar with exit, and the mode's submit. */
 async function expectNewWorkspaceFullscreen(page: Page, submitLabel: string): Promise<void> {
   const frame = page.getByTestId("composer-fullscreen");
-  await expect(page.getByRole("button", { name: "Exit fullscreen", exact: true })).toBeVisible();
-  await expect(frame.getByRole("button")).toHaveCount(2);
+  await expect(frame.getByRole("button", { name: "Exit fullscreen", exact: true })).toBeVisible();
+  await expect(frame.getByRole("heading")).toBeVisible();
   await expect(frame.getByRole("button", { name: submitLabel })).toBeVisible();
   await expect(newWorkspaceHeader(page)).toHaveCount(0);
 }
@@ -422,7 +422,7 @@ test.describe("New workspace launch targets", () => {
         await expectNewWorkspaceDraft(page, `${draft} wide`);
       });
 
-      await test.step("the terminal prompt's phone fullscreen shows only exit and Launch", async () => {
+      await test.step("the terminal prompt's phone fullscreen keeps its bar and Launch", async () => {
         const multiline = "Prompt first line\nPrompt second line\nPrompt third line";
         await resizeComposerViewport(page, "portrait");
         await selectLaunchFromSheet(page, PROMPT_PROFILE);

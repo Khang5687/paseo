@@ -16,6 +16,8 @@ import {
   resolveWorkspaceDeckEntries,
   shouldKeepWorkspaceDeckEntryMounted,
 } from "@/screens/workspace/workspace-deck-retention";
+import { setBuiltWorkspaces } from "@/screens/workspace/built-workspaces";
+import { subscribeWorkspaceDeckMemory } from "@/screens/workspace/workspace-deck-memory";
 import {
   resolveWorkspaceDeckSlots,
   type WorkspaceDeckSlots,
@@ -63,6 +65,17 @@ function WorkspaceDeck({
       : ([] as RetainedWorkspaceSelection[]),
   }));
 
+  const unmountInactiveWorkspaces = useCallback(() => {
+    setRetentionState((current) => ({
+      ...current,
+      entries: current.entries.filter((entry) => entry.inactiveSince === null),
+    }));
+  }, []);
+  useEffect(
+    () => subscribeWorkspaceDeckMemory(unmountInactiveWorkspaces),
+    [unmountInactiveWorkspaces],
+  );
+
   const reconciliationNow = Date.now();
   let currentRetainedSelections = retentionState.entries;
   if (
@@ -104,8 +117,11 @@ function WorkspaceDeck({
   );
 
   useLayoutEffect(() => {
-    models.retain(new Set(currentRetainedSelections.map((entry) => entry.selection.key)));
+    const keys = new Set(currentRetainedSelections.map((entry) => entry.selection.key));
+    models.retain(keys);
+    setBuiltWorkspaces(keys);
   }, [currentRetainedSelections, models]);
+  useLayoutEffect(() => () => setBuiltWorkspaces(new Set()), []);
 
   useEffect(() => {
     const expirationDelay = getNextWorkspaceDeckExpirationDelay({

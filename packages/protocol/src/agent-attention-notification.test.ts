@@ -145,6 +145,58 @@ describe("buildAgentAttentionNotificationPayload", () => {
       },
     });
   });
+
+  it("names the chat and a short reason in an error notification", () => {
+    const nowMs = new Date(2026, 11, 10, 17, 15).getTime();
+    const errorBody = (agentTitle: string | null, errorMessage: string | null) =>
+      buildAgentAttentionNotificationPayload({
+        reason: "error",
+        serverId: "srv-3",
+        workspaceId: "workspace-3",
+        agentId: "agent-3",
+        agentTitle,
+        errorMessage,
+        nowMs,
+      }).body;
+    const usageLimit = "You have hit your ChatGPT usage limit (plus plan). Try again in ~45 min.";
+
+    expect(errorBody("Wenan chat", usageLimit)).toBe(
+      "Wenan chat: ChatGPT usage limit, back at 18:00",
+    );
+    expect(errorBody(null, usageLimit)).toBe("ChatGPT usage limit, back at 18:00");
+    expect(errorBody("Wenan chat", null)).toBe("Wenan chat: encountered an error");
+    expect(errorBody(`Retire the ${"very ".repeat(20)}old chat`, "401 Unauthorized")).toBe(
+      "Retire the very very very very very v...: login expired",
+    );
+  });
+});
+
+describe("a finished reply that asks something", () => {
+  const ask = (question: { title: string; body: string }, agentTitle: string | null) =>
+    buildAgentAttentionNotificationPayload({
+      reason: "finished",
+      serverId: "srv-1",
+      workspaceId: "ws-1",
+      agentId: "agent-1",
+      assistantMessage: "Built it.",
+      question,
+      agentTitle,
+    });
+
+  it("names the chat and the question, without Markdown marks", () => {
+    expect(ask({ title: "Strip `icons`", body: "**Round** or square?" }, "Sidebar")).toMatchObject({
+      title: "Sidebar asks: Strip icons",
+      body: "Round or square?",
+      data: { question: true },
+    });
+  });
+
+  it("shows the reply when the question has only a title, and says Agent without a chat title", () => {
+    expect(ask({ title: "Ship it?", body: "" }, null)).toMatchObject({
+      title: "Agent asks: Ship it?",
+      body: "Built it.",
+    });
+  });
 });
 
 describe("findLatestAssistantMessageFromTimeline", () => {

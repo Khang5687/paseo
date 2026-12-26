@@ -1,0 +1,11 @@
+{
+  "pr": 249,
+  "title": "feat: script jobs as chat pills, agent steps on the sidebar row",
+  "tests": [
+    "packages/server/src/server/agent/script-jobs/index.test.ts",
+    "packages/server/src/server/agent/todo-progress.test.ts",
+    "packages/app/src/background-work/script-job.test.ts",
+    "packages/app/src/utils/workspace-agent-activity.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/script-jobs.spec.ts"]
+}

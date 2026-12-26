@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { BackToBoardButton } from "@/control-board/back-to-board-button";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
 import type { WorkspaceCompactHeaderTabs } from "@/screens/workspace/adaptive-workspace-chrome";
 import {
@@ -8,17 +9,26 @@ import {
   WorkspaceWindowActions,
 } from "@/screens/workspace/compact-workspace-header";
 import { WorkspaceHeaderMenuMobile } from "@/screens/workspace/workspace-header-menu";
+import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { usePanelStore } from "@/stores/panel-store";
 import { useWorkspaceRef, useWorkspaceScreenModel } from "@/workspace/context";
 import { useCanReopenClosedWorkspaceTab } from "@/workspace-tabs/close";
 import type { WorkspaceHeaderFields } from "./header-fields";
-import { useHeaderMenuActions, useHeaderProjectRow, useHeaderScripts } from "./use-header-bindings";
+import {
+  useHeaderActiveChat,
+  useHeaderChatTerminalToggle,
+  useHeaderMenuActions,
+  useHeaderProjectRow,
+  useHeaderScripts,
+} from "./use-header-bindings";
 
 export interface WorkspaceCompactHeaderProps {
   /** `"full"` draws only the window actions, for layouts showing the full header. */
   headerVariant: "compact" | "full";
   isFocused: boolean;
   fields: WorkspaceHeaderFields;
+  /** The focused pane's tab: its chat gets the menus' chat rows and the terminal drawer toggle. */
+  activeTab: WorkspaceTabDescriptor | null;
   /** The presented pane's tabs, or `null` above a split, whose panes keep their tab rails. */
   paneTabs: WorkspaceCompactHeaderTabs | null;
   liveTerminalIds: readonly string[];
@@ -38,6 +48,7 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
   headerVariant,
   isFocused,
   fields,
+  activeTab,
   paneTabs,
   liveTerminalIds,
   createTerminalDisabled,
@@ -48,7 +59,7 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
   onReloadAgent,
 }: WorkspaceCompactHeaderProps) {
   const workspace = useWorkspaceRef();
-  const { serverId } = workspace;
+  const { serverId, workspaceId } = workspace;
   const { commands, dialogs } = useWorkspaceScreenModel();
   const isCompact = useIsCompactFormFactor();
   const isFocusModeEnabled = usePanelStore((state) => state.desktop.focusModeEnabled);
@@ -69,8 +80,29 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
     [isFocused, isCompact],
   );
 
-  const subtitle = useHeaderProjectRow(fields);
-  const hostNotice = useMemo(() => <HostRefusalHeaderButton serverId={serverId} />, [serverId]);
+  const activeChat = useHeaderActiveChat(activeTab);
+  const chatTerminalToggle = useHeaderChatTerminalToggle(activeTab, isCompact);
+  const actions = useMemo(
+    () => (
+      <>
+        {chatTerminalToggle}
+        {explorerAction}
+      </>
+    ),
+    [chatTerminalToggle, explorerAction],
+  );
+  const subtitle = useHeaderProjectRow(fields, activeChat?.agentId ?? null);
+  const hostNotice = useMemo(
+    () => (
+      <>
+        {headerVariant === "compact" ? (
+          <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />
+        ) : null}
+        <HostRefusalHeaderButton serverId={serverId} />
+      </>
+    ),
+    [headerVariant, serverId, workspaceId],
+  );
   const tabSwitcher = useMemo(
     () =>
       paneTabs ? (
@@ -111,9 +143,11 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
         onReopenClosedTab={commands.tabs.reopenClosed}
         onCreateTerminal={commands.create.terminal}
         onCreateBrowser={commands.create.browser}
+        activeChat={activeChat}
       />
     ),
     [
+      activeChat,
       menuActions,
       paneTabs?.actions.pane,
       isFocusModeEnabled,
@@ -137,7 +171,7 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
       hostNotice={hostNotice}
       tabSwitcher={tabSwitcher}
       menu={menu}
-      explorerAction={explorerAction}
+      explorerAction={actions}
       renderWindowActions={renderWindowActions}
     />
   );

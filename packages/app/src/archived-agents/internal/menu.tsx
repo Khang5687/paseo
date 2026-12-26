@@ -99,7 +99,10 @@ export interface ArchivedAgentsMenu {
  * The workspace's archived agents as a page of a header menu: a row on the root, and a page with
  * the latest few and Show all. The page reads the workspace's synced head.
  */
-export function useArchivedAgentsMenu(workspace: WorkspaceRef | null): ArchivedAgentsMenu {
+export function useArchivedAgentsMenu(
+  workspace: WorkspaceRef | null,
+  testID = "workspace-header-archived-agents",
+): ArchivedAgentsMenu {
   const { t } = useTranslation();
   const supported = useCanListArchivedAgents(workspace?.serverId ?? null);
   const serverId = workspace?.serverId ?? null;
@@ -109,11 +112,7 @@ export function useArchivedAgentsMenu(workspace: WorkspaceRef | null): ArchivedA
     const title = t("archivedAgents.title");
     return {
       trigger: (
-        <DropdownMenuSubTrigger
-          id={PAGE_ID}
-          leading={TRIGGER_ICON}
-          testID="workspace-header-archived-agents"
-        >
+        <DropdownMenuSubTrigger id={PAGE_ID} leading={TRIGGER_ICON} testID={testID}>
           {title}
         </DropdownMenuSubTrigger>
       ),
@@ -125,7 +124,7 @@ export function useArchivedAgentsMenu(workspace: WorkspaceRef | null): ArchivedA
         },
       ],
     };
-  }, [serverId, supported, t, workspaceId]);
+  }, [serverId, supported, t, testID, workspaceId]);
 }
 
 const styles = StyleSheet.create((theme) => ({

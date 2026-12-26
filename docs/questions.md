@@ -1,0 +1,123 @@
+# Questions agents ask in chat text
+
+Agents ask the user questions in plain reply text, in the grilling format:
+
+```
+❓ **Q12** - **Strip icons**: round or square?
+
+➡️ square icons with the project letter
+```
+
+The daemon turns each one into an open question on the agent, so every client counts the same questions and a question stays findable after the reply scrolls away or the chat is compacted. Code: `packages/server/src/server/agent/text-questions.ts`; wire shape `AgentOpenQuestion` on `AgentSnapshotPayload.openQuestions`.
+
+## Finding questions
+
+- Only a line that starts with `❓` opens a question, the same rule as the needs-you icon (`awaiting-answer.ts`). A `❓` after a bullet, indent or quote is prose.
+- The label (`Q12`), the bold title and the `➡️` pick are each optional. Without bold, the title runs to the first colon. A question without a label gets an id from its title.
+- The body runs to the `➡️` line. Without a pick nothing marks the end, so the body is the first paragraph and the list right after it, the options you choose from; the rest of a reply (Goal, Left to do) is not part of the question.
+- The pick runs to the next blank line, rule (`---`) or question, and keeps the agent's words. A leading "My pick:" is dropped.
+- When a turn ends, the daemon parses every reply written since the last turn it read, the ones before a message the owner sent mid-turn included, in order with the owner's messages between them. It remembers how far it read as a timeline position per agent, in memory. An owner message in that stretch answers only the questions the stretch asked before it, so an earlier reply cannot reopen a question the owner answered after it; it answered the older questions when it arrived. A turn that fails is read with the next one. With no position to start from (the first turn after a daemon restart), the daemon reads only the reply that ends the turn, and only when no user message came after it, so a turn that ends without text cannot re-read an older reply and reopen answered questions.
+- A question asked again replaces its earlier copy. The same words keep the half-written answer; new words drop it ([an answer belongs to one wording](#an-answer-belongs-to-one-wording)). An agent keeps at most 50 open questions; the oldest go first.
+- A line that starts with `✖️` withdraws one of the agent's own open questions: `✖️ Q630 → Q653: folded into "When the pause ends"` or `✖️ Q640: dropped, no longer needed`. The same parse rules apply: line start only, in every reply the daemon reads. A reply may hold several. An unknown label is ignored, and a label the same reply asks again with `❓` stays open. The parser is shared with the app: `packages/protocol/src/question-withdraw.ts`.
+- A line that starts with `⏸️` puts the agent's own open questions on hold: `⏸️ Q742 Q743 Q744: after the demo page`. Same parse rules as `✖️`. The questions stay open with `hold: { reason, heldAt }`; asking a label again with `❓` clears its hold. The parser is shared with the app: `packages/protocol/src/question-hold.ts`.
+- A line that starts with `✅` closes the agent's own open questions the owner answered in plain words that name no label: `✅ Q818: answered, you said "q828 yes"`, or `✅ Q818 Q819: answered, …`. Same parse rules as `✖️`; it belongs in the first reply after the owner's message, even when the owner wrote mid-turn and the agent works on after it. It closes held questions too. An unknown label is ignored, and a label the same reply asks again with `❓` stays open. The parser is shared with the app: `packages/protocol/src/question-answered.ts`.
+- Internal and background agents raise no attention and track no questions: they report to their creator.
+
+## What closes a question
+
+A question closes when a user message answers it, when the agent withdraws it, when the agent says the owner answered it (a `✅` line), or when a tool outside the chat closes it. Either way it leaves `openQuestions`, so the purple count, Needs you, the questions bar and the rail peek drop it on every device at once, and the stored record keeps it closed through a restart.
+
+A user message answers:
+
+- every open question whose label it names with an answer. The words for a label are the text after it, up to the next label; labels with only a comma or "and" between them share the words after the last (`Q5 Q6 gwr`). Any words answer (`Q12 yes`, `Q1 a Q2 b`, `Q380 (Search engine) yes`, where an echoed title is skipped, `Q104 round chips first` typed in the questions bar) unless they push back: a pushback word or a `?` (`Q380 ... Research`, `Q386 merged? idk challenge my idea`). Pushback and a bare `Q12` leave it open, so the agent holds or asks it again. `Q12 (Title) yes: <pick>` is what "Go with pick" writes and always answers, whatever words the pick holds. The names in a trailing `[files: …]` are never read as words. A line that opens with a question's own title, `Q12 (Same as Q9?) yes: like Q4`, answers Q12 alone; another label in it counts only with its own title after it, and none counts after `yes:`, since a pick may quote another card. Brackets with other words in them are your own shorthand, so `Q1 (icons) yes, Q2 no` answers both. The word lists live in `packages/server/src/server/agent/question-words.ts` and mirror agent-home's `hooks/question-log/answer-words.json`, so agent-home's question log closes the same questions; change both together;
+- with no label named, a short blanket answer (`gwr`, `yes`, `ok go`, 120 characters at most) answers the unheld questions from the latest reply that asked any. `gwr for all` answers every unheld question. A held question closes only when a message names its label. These are the owner's answer words (agent-home `GLOSSARY.md`: gwr, "a plain yes takes your pick");
+- a question without a label, whatever the message says, since nothing can name it.
+
+A question a message names but leaves open keeps your words as `reply: { text, sentAt }`, and the typed answer they came from is cleared on every device. The card then reads `You sent: "…". Waiting for the agent.`, so sent words are neither lost nor sent twice.
+
+Anything else leaves labelled questions open. Messages from other agents arrive as user messages too; only the user's own words answer. Neither does a script's message sent with `paseo send` that opens with `[agent-watchdog]` or `<system-agent-home`.
+
+### Closing from outside the chat
+
+A tool that tracks the owner's answers somewhere else (agent-home `q close`) closes questions with:
+
+```bash
+paseo agent question close <agent-id> Q12 Q13 [--json] [--host <host>]
+```
+
+It takes an ID, prefix or name, and `Q12`, `q12` or `12` for a label. It sends `agent.question.close.request` and prints the labels it closed and the ones that were not open; `--json` prints `{ "agentId", "closed", "notOpen" }`. An archived agent's record is closed too, without starting it. The daemon keeps no record of why a question closed, so the command takes no reason; the caller keeps its own. A host without `features.questionClose` makes the command fail with `DAEMON_UPDATE_REQUIRED`.
+
+A question asked in a reply of a turn that still runs is not open until the turn ends, so the command reports it under not open; close it again after the turn.
+
+To check it again: `npx vitest run src/server/agent/agent-manager.test.ts -t "mid-turn"` from `packages/server` covers the mid-turn read and the close. For the command, start a test daemon from `packages/server` with `createTestPaseoDaemon` and `createTestAgentClients` (`test-utils/`), create a codex agent, and run it with the prompt `respond with exactly: ❓ **Q12** - **Port**: 6769?`, which opens Q12. Then, from the repo root with `PASEO_HOME` set to a scratch folder, `npm run cli -- agent question close <id prefix> Q12 13 --host 127.0.0.1:<port> --json` prints `"closed": ["Q12"]` and `"notOpen": ["Q13"]`, and the agent's record under the daemon's `agents/` folder has no `openQuestions` left.
+
+## Status
+
+An idle agent with open questions is `needs_input` (`deriveAgentStateBucket`, `openQuestionCount`) even after its chat is read, unlike the `awaitingAnswer` flag, which clears with the attention. A running agent shows as running. For a read chat the workspace's `statusEnteredAt` is when the newest open question was asked. Held questions do not count: `openQuestionCount` comes from `countUnheldQuestions`, so an agent that only holds questions is not waiting on you. A to-do that names a command waits the same way ([docs/owner-todos.md](owner-todos.md)).
+
+## Withdrawn questions
+
+A `✖️` line shows in the chat as one small gray line, "Q630 withdrawn → Q653", without the agent's reason; the old `❓` question keeps its words. Tapping a line that names a replacement jumps to the newest loaded reply that asks it: on web to the question's own line, which flashes once; on native to the top of that reply. A replacement that is not in the loaded chat shows a toast. Hosts without `features.questionWithdraw` do not close withdrawn questions, so the app shows their `✖️` lines as plain Markdown.
+
+A withdrawn question's half answer goes with it. The host refuses `agent.question.answer.set` for a question that is not open, so a late write from another device cannot reopen it, and each device drops its own copy once the question leaves `openQuestions` (`packages/app/src/questions/answer-store.ts`), so the same label asked again starts empty.
+
+## Answered lines
+
+The owner often answers in words that carry no label ("the round ones, and the new port"), so the daemon's label rules close nothing. The agent knows which questions the words answer and says so with a `✅` line. The chat shows it as one small gray line, "Q818 · Q820 answered", without the agent's note (owner decision Q291); the note stays in the reply's source for whoever reads it. The line is not a control. Consecutive `✅` lines in one reply share one gray line. Hosts without `features.questionAnswered` do not close the questions, so the app shows their `✅` lines as plain Markdown.
+
+To check it again: `npx vitest run src/server/agent/text-questions.test.ts` and `npx vitest run src/server/agent/agent-manager.test.ts -t "✅ line"` from `packages/server`; `npx vitest run src/question-answered.test.ts` from `packages/protocol`; `npx vitest run src/questions/question-lines.test.ts` from `packages/app`; `npx playwright test --project=browser e2e/browser/answered-questions.spec.ts` from `packages/app`. The spec seeds a mock agent that asks Q818-Q821, then answers two and then the rest with `✅` lines after owner messages that name no label, and saves phone and desktop screenshots under `test-results/`.
+
+## Questions on hold
+
+An agent holds a question when it cannot be answered yet: it waits on a demo, a fact or a build (owner decision Q244). The question stays open, so nothing is lost, but nothing asks you for it: no purple count, no Needs you card, no rail peek, and voice says it is on hold instead of waiting. When the thing is ready, the agent asks it again with `❓` and the same label, and it is a normal open question again.
+
+- **Chat:** each `⏸️` line shows as one small gray line, "Q742 · Q743 · Q744 on hold: after the demo page", keeping the reason because it says what the questions wait on. Each `❓` line whose question is held now gets a small "on hold" tag.
+- **Questions bar:** with only held questions the pill is gray, "3 on hold · after the demo page", and its panel lists them in gray with nothing to answer. Beside open questions the purple pill counts only the open ones, and the held ones are listed in gray under the cards; Send and Copy answers skip them.
+- **Needs you:** one gray line per chat at the bottom, "On hold: project › chat · 3 · after the demo page" (the phone drops the reason). Tapping it opens the chat.
+
+Hosts without `features.questionHold` keep held questions open and waiting, so the app shows their `⏸️` lines as plain Markdown.
+
+To check it again: `npx vitest run src/server/agent/text-questions.test.ts` and `npx vitest run src/server/agent/agent-manager.test.ts -t "⏸️"` from `packages/server`; `npx vitest run src/questions/question-lines.test.ts src/needs-you/model.test.ts` from `packages/app`; `npx playwright test --project=browser e2e/browser/held-questions.spec.ts` from `packages/app`. The spec seeds a mock agent that asks Q742-Q744, holds them, then asks Q742 again, and saves phone and desktop screenshots under `test-results/`.
+
+## The questions bar
+
+A chat with open questions shows a pill in the composer track, "2 open questions · Q100 · Q104" (`packages/app/src/questions/questions-track.tsx`). While cards hold answers or words nobody sent, the pill says that first: "2 answers not sent · 3 open questions". Tapping it opens every card in one panel: a popover on wide screens, a sheet on the phone, like every track pill. A card has "Go with pick", a field for your own answer, and a paperclip for up to 100 files. An answered card folds to one green line with Change. Change on a pick takes the pick back: the card opens with nothing lit and is unanswered again, on every device, so Send and Copy answers skip it. Tapping a lit "Go with pick" does the same. Change on typed words keeps them, to be edited. Files stay either way (`togglePick`, `answerAfterChange` in `packages/app/src/questions/answer-message.ts`).
+
+Send writes one message with one line per answered card, in the order the agent asked them, and leaves the skipped cards open:
+
+```
+Q100 (Strip icons) round, like the avatars
+Q104 (Sidebar order) yes: newest first [files: order.png]
+```
+
+The line names the title and carries the pick's own words, because a bare "yes" means nothing once the reply that asked has left the agent's context. The words are English on every locale: agents read them and the daemon matches the label.
+
+Your own words go on while you type: the field grows to five lines, Enter finishes the answer and folds the card, Shift+Enter breaks the line. Words you left without Enter are a **draft** once the card closes, and on every other device from the start. A draft shows in its field with "Not finished, so Send skips it." and "Use it". The card you are typing in counts as answered, so Send right after typing works.
+
+Card text is Markdown. One-line places (the folded card's pick, the rail peek) show it as plain text through `stripMarkdownToText`.
+
+Copy answers sits left of Send and puts that same text on the clipboard without sending anything, so every question stays open. It is disabled at 0 answered and reads "Copied" for 1.5 s after a tap. It calls `buildAnswerMessage`, the builder Send uses, never a second formatter; the Needs you page copies the same lines per chat ([docs/needs-you.md](needs-you.md#one-send-for-many-chats)).
+
+### Half answers on every device
+
+A half-answered set of cards shows the same answers on every device. The app writes each answer to the host with `agent.question.answer.set` once typing pauses, and the host keeps it on the question (`AgentOpenQuestion.answer`) and sends it with the agent. The newer copy wins on `updatedAt`, this device's or the host's (`resolveAnswer`); a cleared answer keeps its time so an older write cannot bring it back. Files are uploaded to the host when you pick them, so the answer carries only their upload record. Hosts without `features.questionAnswers` never see half answers: they stay on the device until sent.
+
+Send gives the host the newest words before the message with them (`pushAnswersBeforeSend`), so the host knows them and clears them. Holding older words, it would keep those, and the card would offer words you replaced. Words typed while the message is on its way stay on the card.
+
+The device keeps its answers on disk until the question closes, 30 days at most. An answer given while the host is away goes to it on the next connection (`syncAnswers` in `answer-store.ts`), once per connection.
+
+### An answer belongs to one wording
+
+Agents ask a label again with new words. `questionVersion` (`packages/protocol/src/question-version.ts`) names a wording by its title, body and pick, and every saved answer carries the version it was given for. An answer to an older wording never answers the new one: the host refuses it, and a device that still holds one takes its pick back and shows its words as a draft. An answer without a version, from an older app, is taken as given for the wording that is open. A host from before versions cannot refuse one, so the app does not push an answer to a wording it knows is gone, and does not trust such a host's copy of its own answer.
+
+To check it again: `npx vitest run src/server/agent/text-questions.test.ts` and `npx vitest run src/server/agent/agent-manager.test.ts -t "open questions"` from `packages/server`; `npx vitest run --project unit src/questions`, `npx vitest run --project browser src/questions/question-card.browser.test.tsx` and `npx playwright test --project=browser e2e/browser/open-questions-bar.spec.ts` from `packages/app` (it seeds a mock agent whose reply asks Q100, Q101 and Q104, and saves phone and desktop screenshots under `test-results/`).
+
+## Question boxes
+
+A provider's own multi-question box (`AskUserQuestion`, a pending permission with `kind: "question"`, `packages/app/src/components/question-form-card.tsx`) follows the same rules where they fit:
+
+- **Picks on every device.** The box writes its picks, typed words and files to the host with `agent.permission.draft.set` once typing pauses. The host keeps them on the pending permission (`AgentPermissionRequest.draftAnswers`) and sends them with the agent's state, so a box opened on another device starts from them, and an open box takes a newer copy as it arrives. The newer `updatedAt` wins. The draft lives only as long as the box is pending: the daemon does not persist it, so a daemon restart, which ends the box anyway, drops it. Hosts without `features.questionBoxDrafts` keep the picks on the device.
+- **Send what I have.** With more than one question, at least one answered and not all, the box offers "Send what I have". It answers the box with every open question set to `No answer yet: use your pick or ask me again` (`NO_ANSWER_YET`), so the agent goes on with what it has. Unlike the questions bar, the provider's tool call needs an answer for every question to return, which is why the box fills them in instead of leaving them open.
+- **Files.** Each question takes up to 100 files through the same paperclip as the questions bar (`packages/app/src/questions/answer-files.tsx`). Its answer ends with `Files: <path>, <path>`, the host paths of the uploads.
+
+To check it again: `npx vitest run src/server/agent/agent-manager.test.ts -t "question box"` from `packages/server`; `npx vitest run src/components/question-form-card-core.test.ts` from `packages/app`.

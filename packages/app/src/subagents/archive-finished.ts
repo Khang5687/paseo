@@ -1,6 +1,6 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import type { Agent } from "@/stores/session-store";
-import type { SubagentRow } from "./select";
+import type { ProviderSubagentRow, SubagentRow } from "./select";
 
 export type ArchiveFinishedStatus =
   | { kind: "idle" }
@@ -38,11 +38,18 @@ export interface ArchiveFinishedProviderResult {
 }
 
 export interface ArchiveFinishedSubagentsDeps {
-  parentAgentId: string;
+  /**
+   * Re-checked against the live agent right before each archive: false skips it. Scopes the
+   * action to one agent's direct children (the track) or to every depth of a thread (the sidebar).
+   */
+  isInScope: (agent: ManagedSubagentSnapshot) => boolean;
   getManagedSubagent: (address: AgentAddress) => ManagedSubagentSnapshot | undefined;
   archiveManagedSubagentsBatch: (items: readonly ArchiveFinishedManagedBatchItem[]) => void;
   whenManagedSubagentSettled: (address: AgentAddress) => Promise<void>;
-  archiveProviderSubagents: (ids: readonly string[]) => Promise<ArchiveFinishedProviderResult>;
+  /** Provider rows archive under the agent that owns them, so each carries its owner. */
+  archiveProviderSubagents: (
+    rows: readonly ProviderSubagentRow[],
+  ) => Promise<ArchiveFinishedProviderResult>;
   reportError?: (error: unknown) => void;
 }
 
@@ -71,12 +78,12 @@ export function isFinishedSubagent(row: SubagentRow): boolean {
 
 function canArchiveManagedSubagent(
   agent: ManagedSubagentSnapshot | undefined,
-  parentAgentId: string,
+  isInScope: ArchiveFinishedSubagentsDeps["isInScope"],
 ): boolean {
   return Boolean(
     agent &&
     !agent.archivedAt &&
-    agent.parentAgentId === parentAgentId &&
+    isInScope(agent) &&
     hasNothingPending(agent) &&
     isArchivableManagedStatus(agent.status),
   );
@@ -197,14 +204,14 @@ async function runArchiveFinished(
   rows: readonly SubagentRow[],
   deps: ArchiveFinishedSubagentsDeps,
 ): Promise<{ outcome: ArchiveFinishedOutcome; retryableFailureIds: Set<string> }> {
-  const providerIds = rows.filter((row) => row.kind === "provider").map((row) => row.id);
+  const providerRows = rows.filter((row) => row.kind === "provider");
   const paseoAddresses = rows.filter((row) => row.kind === "paseo").map((row) => row.address);
   const outcome = emptyOutcome();
   const retryableFailureIds = new Set<string>();
 
   const eligiblePaseoAddresses: AgentAddress[] = [];
   for (const address of paseoAddresses) {
-    if (canArchiveManagedSubagent(deps.getManagedSubagent(address), deps.parentAgentId)) {
+    if (canArchiveManagedSubagent(deps.getManagedSubagent(address), deps.isInScope)) {
       eligiblePaseoAddresses.push(address);
     } else {
       outcome.skippedPaseoIds.push(address.agentId);
@@ -225,7 +232,7 @@ async function runArchiveFinished(
     );
   }
   const providerPromise =
-    providerIds.length > 0 ? deps.archiveProviderSubagents(providerIds) : null;
+    providerRows.length > 0 ? deps.archiveProviderSubagents(providerRows) : null;
   const paseoSettledPromise =
     eligiblePaseoAddresses.length > 0
       ? Promise.all(
@@ -239,7 +246,7 @@ async function runArchiveFinished(
     const identity = managedRowIdentity(address);
     if (paseoFailures.has(identity)) {
       outcome.failures.push({ id: address.agentId, error: paseoFailures.get(identity) });
-      if (canArchiveManagedSubagent(deps.getManagedSubagent(address), deps.parentAgentId)) {
+      if (canArchiveManagedSubagent(deps.getManagedSubagent(address), deps.isInScope)) {
         retryableFailureIds.add(identity);
       }
     } else {

@@ -4,6 +4,8 @@ export interface PushPayload {
   title: string;
   body: string;
   data?: Record<string, unknown>;
+  /** Notification category: the app registers its action buttons (spend_warning: Open, Pause it). */
+  categoryId?: string;
 }
 
 interface ExpoPushMessage {
@@ -13,6 +15,7 @@ interface ExpoPushMessage {
   data?: Record<string, unknown>;
   sound?: "default";
   priority?: "default" | "normal" | "high";
+  categoryId?: string;
 }
 
 interface ExpoPushTicket {
@@ -59,6 +62,7 @@ export class PushService {
       data: payload.data,
       sound: "default",
       priority: "high",
+      ...(payload.categoryId ? { categoryId: payload.categoryId } : {}),
     }));
 
     // Batch tokens (max 100 per request per Expo limits)

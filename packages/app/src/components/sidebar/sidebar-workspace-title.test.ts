@@ -52,6 +52,7 @@ describe("resolveSidebarWorkspaceAccessibilityLabel", () => {
         name: "Investigate search",
         currentBranch: "fix/search",
         statusBucket: "running",
+        isNew: true,
       },
       workspaceTitleSource: "branch",
       leadingProjectName: "Search project",
@@ -62,7 +63,7 @@ describe("resolveSidebarWorkspaceAccessibilityLabel", () => {
     });
 
     expect(label).toBe(
-      "Search project, fix/search, Build host, Pull request 42, Service web running, Working",
+      "Search project, fix/search, Build host, Pull request 42, Service web running, Working, New",
     );
   });
 

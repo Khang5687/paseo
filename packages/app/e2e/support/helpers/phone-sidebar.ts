@@ -61,18 +61,3 @@ export async function expectPhoneListOrder(page: Page, testIDs: readonly string[
     .poll(() => parts.evaluateAll((elements) => elements.map((element) => element.dataset.testid)))
     .toEqual(testIDs);
 }
-
-export function phonePluginsHeader(page: Page): Locator {
-  return page.locator('[data-testid="sidebar-plugins-header"]:visible');
-}
-
-/** Folds or unfolds the phone list's Plugins group from its header. */
-export async function togglePhonePlugins(page: Page): Promise<void> {
-  await phonePluginsHeader(page).click();
-}
-
-export async function expectPhonePluginsFolded(page: Page, folded: boolean): Promise<void> {
-  await expect(phonePluginsHeader(page)).toHaveAttribute("aria-expanded", String(!folded));
-  const rows = page.locator('[data-testid="sidebar-plugins"]:visible');
-  await expect(rows).toHaveCount(folded ? 0 : 1);
-}

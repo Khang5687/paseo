@@ -29,6 +29,7 @@ class PaseoTerminalInputView(context: Context) : View(context), ComposingTextOwn
   private var keySink: ((TerminalKeyPayload) -> Unit)? = null
   private var focusSink: ((Boolean) -> Unit)? = null
   private var inputConnection: TerminalInputConnection? = null
+  private var secure = false
 
   init {
     isFocusable = true
@@ -43,7 +44,7 @@ class PaseoTerminalInputView(context: Context) : View(context), ComposingTextOwn
   override fun onCheckIsTextEditor(): Boolean = true
 
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-    TerminalInputConnection.configureEditorInfo(outAttrs)
+    TerminalInputConnection.configureEditorInfo(outAttrs, secure)
     val connection = ensureInputConnection()
     connection.resetState()
     return connection
@@ -82,6 +83,14 @@ class PaseoTerminalInputView(context: Context) : View(context), ComposingTextOwn
     } else {
       onFocusChange(mapOf("focused" to gainFocus))
     }
+  }
+
+  /** The keyboard reads the input type only when it connects, so a change restarts the input. */
+  fun setSecure(value: Boolean) {
+    if (secure == value) return
+    secure = value
+    inputConnection?.resetState()
+    context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
   }
 
   fun focusInput() {

@@ -14,7 +14,9 @@ import {
   useSubscribeToWorkspaceSwitchActivity,
 } from "@/mobile-panels/switch-cover";
 import { MobilePanelOverlay } from "@/mobile-panels/presentation";
-import { RetainedPanelActivity } from "@/components/retained-panel";
+import { useFoldedRailShown } from "@/changed-file-reader/shell";
+import { RetainedPanel, RetainedPanelActivity } from "@/components/retained-panel";
+import { PROJECT_RAIL_WIDTH } from "@/components/sidebar/project-strip-model";
 import { resolveExplorerSidebarWidth } from "@/components/explorer-sidebar-layout";
 import { useEdgeResize } from "@/components/resize-handle";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
@@ -35,6 +37,7 @@ function MountOnFirstUse({ needed, children }: { needed: boolean; children: Reac
 
 function ExplorerFrameBase({
   children,
+  reader,
   surfaceColor,
   isWorkspaceActive,
   persistenceKey,
@@ -69,14 +72,16 @@ function ExplorerFrameBase({
     selectIsExplorerSidebarVisible(state, persistenceKey),
   );
   // A docked Explorer needs content once it is on screen. An overlay also needs it before a swipe
-  // reveals it, which only native can defer to idle time.
+  // reveals it, which only native can defer to idle time. A changed file covers a docked one.
   const contentNeeded = overlay
     ? shouldMountExplorerContent({ defer: isNative, requested, previewReady })
-    : active && openHere;
-  const resizeEnabled = isWorkspaceActive && dockOpen;
+    : active && openHere && !reader;
+  const resizeEnabled = isWorkspaceActive && dockOpen && !reader;
   const { gesture, gestureRef } = useCloseFileExplorerGesture(isWorkspaceActive && overlay);
   const resize = useWorkspaceLayoutStore((state) => state.resizeExplorerSidebar);
-  const resolvedWidth = trailing.width;
+  // While the chat list is folded, the region also carries the project rail at the other edge.
+  const railShown = useFoldedRailShown(persistenceKey);
+  const resolvedWidth = trailing.width - (railShown ? PROJECT_RAIL_WIDTH : 0);
   const onResize = useCallback(
     (width: number) => {
       if (width === resolvedWidth) return;
@@ -134,9 +139,12 @@ function ExplorerFrameBase({
             divider={dockOpen}
           >
             <View style={contentStyle}>
-              <MountOnFirstUse key={persistenceKey} needed={contentNeeded}>
-                {children}
-              </MountOnFirstUse>
+              <RetainedPanel active={!reader}>
+                <MountOnFirstUse key={persistenceKey} needed={contentNeeded}>
+                  {children}
+                </MountOnFirstUse>
+              </RetainedPanel>
+              {reader}
             </View>
           </ResizableDockFrame>
         </MobilePanelOverlay>

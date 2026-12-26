@@ -145,6 +145,7 @@ function HostLayoutScreen() {
     startupBlocker: { kind: "none" },
     hostRegistryStatus: "ready",
     hosts: harness.knownHosts,
+    isWaitingForHost: false,
   });
 
   useLayoutEffect(() => {

@@ -6,6 +6,7 @@ import type { LucideIcon } from "lucide-react-native";
 import Archive from "lucide-react-native/icons/archive";
 import Blocks from "lucide-react-native/icons/blocks";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
+import Joystick from "lucide-react-native/icons/joystick";
 import GitBranch from "lucide-react-native/icons/git-branch";
 import Server from "lucide-react-native/icons/server";
 import Settings from "lucide-react-native/icons/settings";
@@ -24,6 +25,7 @@ import { ScrollView, Text, View } from "react-native";
 import { ScrollView as GHScrollView } from "react-native-gesture-handler";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { WINDOW_NO_DRAG_DATASET } from "@/components/desktop/titlebar-drag-region";
+import { useOpenBoard } from "@/control-board/open";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
 import { WindowSidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { resolveDesktopSidebarWidth } from "@/components/desktop-sidebar-layout";
@@ -41,6 +43,7 @@ import { SidebarToastRegion, SidebarToastStage } from "@/components/sidebar/side
 import { SidebarSelectionHost, useIsSidebarSelectionMode } from "@/sidebar-selection";
 import {
   SidebarNavRows,
+  SidebarShortcutsSheet,
   useOpenNewWorkspace,
   useVisibleSidebarNavItems,
 } from "@/components/sidebar/sidebar-nav-rows";
@@ -113,9 +116,15 @@ import {
 import { getSettingsSidebarWorkspace } from "@/navigation/settings-presentation";
 import { openSettingsFromSidebar } from "@/navigation/settings-navigation";
 import { UsageSidebarItem, UsageSidebarRoot, useOpenSidebarUsage } from "@/usage";
+import { SavedSidebarItem } from "@/offline-files/sidebar-item";
+import { useOfflineFiles } from "@/offline-files/store";
 import { SidebarAgentListSkeleton } from "./sidebar-agent-list-skeleton";
 import { SidebarCalloutSlot } from "./sidebar-callout-slot";
+import { ForkUpdateSidebarSlot } from "@/fork-updates/sidebar-slot";
 import { PhoneSidebarChrome, type PhoneMoreActions } from "./sidebar/phone";
+import { SidebarProjectChipRow, SidebarProjectRailLayout } from "./sidebar/project-strip";
+import { ProjectChangeIconSheetHost } from "./project-change-icon-sheet";
+import { NextWaitingButton } from "./sidebar/next-waiting-button";
 
 /** The footer icon line's inset; the overflow layout counts it as space the buttons can't use. */
 const FOOTER_ROW_PADDING = SPACING[2];
@@ -282,10 +291,8 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
 
   const isDocked = leading.placement === "dock";
   const isOverlay = leading.placement === "overlay";
-  useCompactSidebarBackHandler({
-    enabled: isCompactLayout && isOverlay,
-    closeSidebar,
-  });
+  // Fork: a wide layout can show the list as an overlay too, so it does not ask for compact.
+  useCompactSidebarBackHandler({ enabled: isOverlay, closeSidebar });
   const hasDivision = isDocked && !leading.resizable;
   // The built-in list draws no scrollbar. A plugin's view may, along the edge the handle sits on.
   const showsDefaultView = useIsDefaultSidebarViewShown();
@@ -328,7 +335,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
   // PhoneSidebarChrome's floating controls and top capsule clear the bottom and right insets.
   const sidebarSurfaceStyle = useMemo(
     () => [
-      styles.sidebarSurface,
+      styles.sidebarSurface(isCompactLayout),
       {
         paddingTop: leading.insets.top,
         paddingBottom: isCompactLayout ? 0 : leading.insets.bottom,
@@ -370,14 +377,34 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     desktopTopScrimHeight = hasDesktopNavRows ? SPACING[2] : SPACING[4];
   }
 
+  // Fork: the project chip row (with Needs you), the next-waiting button and the update card lead
+  // the list after the Plugins group, so they scroll with it.
+  const phoneExtras = useMemo(
+    () => (
+      <>
+        <SidebarProjectChipRow />
+        <NextWaitingButton onNavigate={closeSidebar} />
+        <ForkUpdateSidebarSlot />
+      </>
+    ),
+    [closeSidebar],
+  );
+
   const renderSidebarContent = useCallback(
     (phoneListTop: ReactNode) => {
       let listLeading = phoneListTop;
       if (!isCompactLayout) {
-        listLeading = hasDesktopNavRows ? undefined : desktopListTopGapNode;
+        // Fork: a touch screen may have no keyboard for Cmd+J, so it gets the phone's button.
+        listLeading = (
+          <>
+            {hasDesktopNavRows ? null : desktopListTopGapNode}
+            {finePointer ? null : <NextWaitingButton onNavigate={closeSidebar} />}
+          </>
+        );
       }
+      // Fork: on desktop the project rail runs down the left of everything below the top chrome.
       return (
-        <>
+        <SidebarProjectRailLayout enabled={!isCompactLayout}>
           {!isCompactLayout ? <DesktopSidebarNavRows onBeforeNavigate={closeSidebar} /> : null}
 
           <SidebarListTopScrimProvider height={desktopTopScrimHeight}>
@@ -407,7 +434,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
               onBeforeNavigate={closeSidebar}
             />
           ) : null}
-        </>
+        </SidebarProjectRailLayout>
       );
     },
     [
@@ -415,6 +442,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       closeGestureRef,
       closeSidebar,
       desktopTopScrimHeight,
+      finePointer,
       handleAddHost,
       handleArchived,
       handleManageHosts,
@@ -459,6 +487,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
               <PhoneSidebarChrome
                 enabled={isCompactLayout}
                 showCloseButton={finePointer}
+                extras={phoneExtras}
                 actions={phoneMoreActions}
               >
                 {renderSidebarContent}
@@ -468,6 +497,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
         </MobilePanelOverlay>
       </RetainedPanelActivity>
       {importSessionSheet}
+      <ProjectChangeIconSheetHost />
     </>
   );
 });
@@ -476,11 +506,15 @@ type SidebarWorkspaceListProps = React.ComponentProps<typeof SidebarWorkspaceLis
 
 function DesktopSidebarNavRows({ onBeforeNavigate }: { onBeforeNavigate: () => void }) {
   const hasNavRows = useVisibleSidebarNavItems().length > 0;
-  if (!hasNavRows) return null;
   return (
-    <SidebarNavScroll>
-      <SidebarNavRows style={styles.sidebarHeaderGroup} onBeforeNavigate={onBeforeNavigate} />
-    </SidebarNavScroll>
+    <>
+      {hasNavRows ? (
+        <SidebarNavScroll>
+          <SidebarNavRows style={styles.sidebarHeaderGroup} onBeforeNavigate={onBeforeNavigate} />
+        </SidebarNavScroll>
+      ) : null}
+      <SidebarShortcutsSheet />
+    </>
   );
 }
 
@@ -736,8 +770,11 @@ export function SidebarFooter({
       item.kind === "plugin" && isPluginSidebarFooterIcon(item.group),
   );
   const iconKeys = iconItems.map((item) => item.key);
+  const openBoard = useOpenBoard(onBeforeNavigate);
+  const { t } = useTranslation();
+  // Board always keeps its place at the line's end (owner Q579), so the others share one slot less.
   const layout = resolveSidebarFooterLayout({
-    rowWidth: geometry.footerRowWidth,
+    rowWidth: geometry.footerRowWidth - geometry.footerControlSize,
     controlSize: geometry.footerControlSize,
     rowPadding: FOOTER_ROW_PADDING,
     actions: sidebarFooterActions({
@@ -766,13 +803,14 @@ export function SidebarFooter({
   const isInline = (action: SidebarFooterAction) => inline.includes(action);
 
   // One line of icons: Add project, Usage (unless the Usage item above opens it), Hosts,
-  // Schedules, Archived, Plugins, then Help and Settings at the end. Actions that don't fit move
-  // behind a caret before Settings. The one whose screen is open is highlighted.
+  // Schedules, Archived, Plugins, then Help, Settings and Board at the end. Actions that don't fit
+  // move behind a caret before Settings; Board never does. The one whose screen is open is
+  // highlighted.
   return (
     <UsageSidebarRoot>
       <View style={styles.footerContainer} testID="sidebar-footer">
         <SidebarFooterRows
-          visibleItems={footerItems.filter((item) => !iconKeys.includes(item.key))}
+          items={footerItems.filter((item) => !iconKeys.includes(item.key))}
           onBeforeNavigate={onBeforeNavigate}
         />
         <View
@@ -864,6 +902,14 @@ export function SidebarFooter({
               shortcutKeys={settingsKeys}
             />
           ) : null}
+          {geometry.footerRowWidth > 0 ? (
+            <FooterIconButton
+              onPress={openBoard}
+              testID="sidebar-board"
+              label={t("board.title")}
+              icon={Joystick}
+            />
+          ) : null}
         </View>
       </View>
     </UsageSidebarRoot>
@@ -882,23 +928,31 @@ function SidebarUsageIcon({ label }: { label: string }) {
   );
 }
 
-/** A row for each built-in item of the footer. */
-const FOOTER_BUILTIN_ROWS: Record<BuiltinSidebarItemId<"footer">, ComponentType> = {
+/** A row for each built-in item of the footer. Saved on this device takes its count, so it has its own branch. */
+const FOOTER_BUILTIN_ROWS: Record<
+  Exclude<BuiltinSidebarItemId<"footer">, "saved">,
+  ComponentType
+> = {
   usage: UsageSidebarItem,
 };
 
 /**
- * The footer rows in the user's `sidebarFooterItems` order: the Usage item and plugin rows. Each
- * row the user keeps on is there from the first frame, whatever its data.
+ * The footer rows in the user's `sidebarFooterItems` order: Saved on this device, the Usage item
+ * and plugin rows. Each row the user keeps on is there from the first frame, whatever its data,
+ * except Saved, which is left out while nothing is saved.
  */
 function SidebarFooterRows({
-  visibleItems,
+  items,
   onBeforeNavigate,
 }: {
-  visibleItems: readonly SidebarNavItem<"footer">[];
+  items: readonly SidebarNavItem<"footer">[];
   onBeforeNavigate?: () => void;
 }) {
+  const savedCount = useOfflineFiles()?.length ?? 0;
   const rowsRef = useRef<View | null>(null);
+  const visibleItems = items.filter(
+    (item) => item.kind === "plugin" || item.id !== "saved" || savedCount > 0,
+  );
   if (visibleItems.length === 0) return null;
   return (
     <>
@@ -911,6 +965,15 @@ function SidebarFooterRows({
                 group={item.group}
                 section="footer"
                 fallbackAnchorRef={rowsRef}
+                onBeforeNavigate={onBeforeNavigate}
+              />
+            );
+          }
+          if (item.id === "saved") {
+            return (
+              <SavedSidebarItem
+                key={item.key}
+                count={savedCount}
                 onBeforeNavigate={onBeforeNavigate}
               />
             );
@@ -974,11 +1037,12 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     maxHeight: "50%",
   },
-  sidebarSurface: {
+  // Fork: the desktop sidebar sits on the skin's canvas; the phone sheet stays an opaque surface.
+  sidebarSurface: (isCompact: boolean) => ({
     flex: 1,
     minHeight: 0,
-    backgroundColor: theme.colors.surfaceSidebar,
-  },
+    backgroundColor: isCompact ? theme.colors.surfaceSidebar : theme.colors.canvasSidebar,
+  }),
   sidebarDragArea: {
     position: "relative",
   },

@@ -258,7 +258,6 @@ function AgentProfileAdvancedFields({
           placeholder={t("settings.host.agentProfiles.systemPromptPlaceholder")}
           multiline
           numberOfLines={3}
-          style={styles.multilineInput}
           editable={!state.isSubmitting}
           size={controlSize}
           accessibilityLabel={t("settings.host.agentProfiles.systemPromptLabel")}
@@ -277,7 +276,6 @@ function AgentProfileAdvancedFields({
           placeholder={t("settings.host.agentProfiles.notesPlaceholder")}
           multiline
           numberOfLines={3}
-          style={styles.multilineInput}
           editable={!state.isSubmitting}
           size={controlSize}
           accessibilityLabel={t("settings.host.agentProfiles.notesLabel")}
@@ -580,10 +578,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   featureCardPending: {
     opacity: theme.opacity[50],
-  },
-  multilineInput: {
-    minHeight: theme.spacing[20],
-    textAlignVertical: "top",
   },
   submitError: {
     color: theme.colors.palette.red[300],

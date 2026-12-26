@@ -174,6 +174,7 @@ it("feeds restored layout to timeline sync as a release signal, not a subscripti
     prepare: () => ({ withoutHistory: false, done: Promise.resolve() }),
     isArchived: () => false,
     isInUse: () => false,
+    liveScope: "opened",
     hiddenTimelineLimit: Number.POSITIVE_INFINITY,
     residentAgentIds: [],
     onMembershipPublished: () => undefined,

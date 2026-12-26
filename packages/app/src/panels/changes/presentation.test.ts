@@ -12,21 +12,19 @@ it.each([
 ] as const)(
   "Changes compact=%s workspaceViews=%s inline=%s renders %s",
   (isCompact, opensSupportingViewsInWorkspace, inlineDiff, expected) => {
-    expect(
-      resolveChangesPresentation({
-        isTree: true,
-        isCompact,
-        opensSupportingViewsInWorkspace,
-        inlineDiff,
-      }),
-    ).toBe(expected);
-    expect(
-      resolveChangesPresentation({
-        isTree: false,
-        isCompact,
-        opensSupportingViewsInWorkspace,
-        inlineDiff,
-      }),
-    ).toBe("diff");
+    const input = { isCompact, opensSupportingViewsInWorkspace, inlineDiff, readsBeside: false };
+    expect(resolveChangesPresentation({ ...input, isTree: true })).toBe(expected);
+    expect(resolveChangesPresentation({ ...input, isTree: false })).toBe("diff");
   },
 );
+
+it("leaves the diff out of a native strip whose files open beside the chat", () => {
+  const input = {
+    isTree: true,
+    isCompact: false,
+    opensSupportingViewsInWorkspace: false,
+    readsBeside: true,
+  };
+  expect(resolveChangesPresentation({ ...input, inlineDiff: false })).toBe("tree");
+  expect(resolveChangesPresentation({ ...input, inlineDiff: true })).toBe("combined");
+});

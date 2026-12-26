@@ -199,8 +199,8 @@ export class TerminalE2EHarness {
     const index = rowIds.findIndex((id) => id?.endsWith(`:${this.workspaceId}`)) + 1;
     expect(index).toBeGreaterThan(0);
     expect(index).toBeLessThanOrEqual(9);
-    // Browser Alt+Digit routes the same workspace action as desktop Cmd+Digit.
-    await page.keyboard.press(`Alt+${index}`);
+    // Browser Ctrl+Alt+Digit opens the Nth visible row; plain Alt+Digit belongs to projects.
+    await page.keyboard.press(`Control+Alt+${index}`);
     await expect(page).toHaveURL(new RegExp(`/workspace/${this.workspaceId}`));
   }
 

@@ -15,6 +15,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useViewedAgent } from "@/timeline/use-viewed-agent";
 import { openWorkspaceExplorerDirectory } from "@/file-explorer/workspace-tree";
 import { useOpenOutsideWorkspaceFolder } from "@/workspace/open-in-file-manager/outside-folder";
+import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { parseWorkspaceRef } from "@/workspace/ref";
 import { useEmbedFocus, useEmbedSurfaceActive } from "./focus";
 
@@ -25,6 +26,18 @@ export interface AgentEmbedProps {
   agentId: string;
   /** `null` shows the conversation without a composer. */
   composer: EmbeddedComposer | null;
+  /**
+   * Showing an embed with a composer clears the agent's unread mark, as its tab does. False leaves
+   * the mark to the host around the embed.
+   */
+  readsAgent?: boolean;
+  /**
+   * The host shows the agent's pending asks with keys of its own, and its name: the embed leaves
+   * out the permission cards, and draws nothing in place of a `null` composer.
+   */
+  timelineOnly?: boolean;
+  /** Opens a file the chat links to; without it the file opens in the agent's workspace. */
+  onOpenFile?: (request: WorkspaceFileOpenRequest) => void;
   testID?: string;
 }
 
@@ -39,7 +52,15 @@ export interface AgentEmbedProps {
  * composer's key handlers, and only while its pane or screen is the one in front. Each embed edits
  * in its own composer session, even inside a workspace panel that has one of its own.
  */
-export function AgentEmbed({ serverId, agentId, composer, testID }: AgentEmbedProps) {
+export function AgentEmbed({
+  serverId,
+  agentId,
+  composer,
+  readsAgent = true,
+  timelineOnly = false,
+  onOpenFile,
+  testID,
+}: AgentEmbedProps) {
   const viewerId = `embed:${useId()}`;
   useViewedAgent({ sourceId: viewerId, serverId, agentId });
   const isSurfaceActive = useEmbedSurfaceActive();
@@ -47,8 +68,16 @@ export function AgentEmbed({ serverId, agentId, composer, testID }: AgentEmbedPr
   const claimProps = useClaimFocusProps(claim);
   const isPaneFocused = composer !== null && isSurfaceActive && isFocused;
   const surface = useMemo<ConversationSurface>(
-    () => ({ kind: "embed", id: viewerId, composer, isActive: isSurfaceActive, claimFocus: claim }),
-    [claim, composer, isSurfaceActive, viewerId],
+    () => ({
+      kind: "embed",
+      id: viewerId,
+      composer,
+      readsAgent,
+      timelineOnly,
+      isActive: isSurfaceActive,
+      claimFocus: claim,
+    }),
+    [claim, composer, isSurfaceActive, readsAgent, timelineOnly, viewerId],
   );
   const focus = useMemo(
     () => createPaneFocusContextValue({ isWorkspaceFocused: isSurfaceActive, isPaneFocused }),
@@ -91,6 +120,7 @@ export function AgentEmbed({ serverId, agentId, composer, testID }: AgentEmbedPr
               target={target}
               surface={surface}
               isPaneFocused={isPaneFocused}
+              onOpenWorkspaceFile={onOpenFile}
               onOpenWorkspaceDirectory={workspace ? openWorkspaceDirectory : undefined}
             />
           </RetainedChatContent>

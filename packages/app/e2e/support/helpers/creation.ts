@@ -196,8 +196,8 @@ export async function createCreationScenario(page: Page) {
       await requests.settled();
       await expect(
         page
-          .getByTestId("assistant-message")
-          .filter({ hasText: "[System Error] Requested mock prompt rejection", visible: true }),
+          .getByTestId("turn-failure")
+          .filter({ hasText: "Requested mock prompt rejection", visible: true }),
       ).toBeVisible();
       await expect(
         page
@@ -214,10 +214,11 @@ export async function createCreationScenario(page: Page) {
       const messages = page
         .getByTestId("user-message")
         .or(page.getByTestId("assistant-message"))
+        .or(page.getByTestId("turn-failure"))
         .filter({ visible: true });
       await expect(messages).toHaveCount(2);
       await expect(messages.nth(0)).toContainText(prompt);
-      await expect(messages.nth(1)).toContainText("[System Error]");
+      await expect(messages.nth(1)).toContainText("The agent stopped:");
       await expect(messages.nth(1)).toBeInViewport();
     },
     async reloadAgent() {
@@ -227,10 +228,7 @@ export async function createCreationScenario(page: Page) {
     },
     async expectAssistantReply() {
       await expect(
-        page
-          .getByTestId("assistant-message")
-          .filter({ visible: true, hasNotText: "[System Error]" })
-          .first(),
+        page.getByTestId("assistant-message").filter({ visible: true }).first(),
       ).toBeVisible();
     },
     async expectStartupFailure() {

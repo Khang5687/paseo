@@ -72,7 +72,7 @@ export async function selectFileView(page: Page, view: "Preview" | "Source"): Pr
     exact: true,
   });
   await option.click();
-  await expect(option).toHaveAttribute("aria-selected", "true");
+  await expect(option).toHaveAttribute("aria-pressed", "true");
 }
 
 export async function expectFileText(filePath: string, expected: string): Promise<void> {

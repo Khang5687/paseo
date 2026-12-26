@@ -23,7 +23,10 @@ import {
   showAllArchivedAgents,
 } from "../support/helpers/archived-agents";
 import { expectCommandCenterTab } from "../support/helpers/command-center";
-import { openCompactWorkspaceMenu } from "../support/helpers/compact-workspace-scripts";
+import {
+  openCompactWorkspaceMenu,
+  toolsMenuRow,
+} from "../support/helpers/compact-workspace-scripts";
 import { expectComposerVisible, submitMessage } from "../support/helpers/composer";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { openFileExplorer, openFileFromExplorer } from "../support/helpers/file-explorer";
@@ -167,7 +170,7 @@ async function expectAgentTabTooltip(
   page: Page,
   agent: { id: string; tabName: string; tooltipTitle: string },
 ): Promise<void> {
-  await page.getByRole("button", { name: agent.tabName, exact: true }).hover();
+  await page.getByRole("tab", { name: agent.tabName, exact: true }).hover();
   const tooltip = page.getByTestId(`workspace-tab-tooltip-agent_${agent.id}`);
   await expect(tooltip).toBeVisible();
   await expect(tooltip.getByText(agent.tooltipTitle, { exact: true })).toBeVisible();
@@ -414,7 +417,7 @@ test.describe("Workspace tabs", () => {
         await submitMessage(page, `${promptTitle}\n\nMake the UI state deterministic.`);
         await createdStatus.waitForCreateRequest();
         await createdStatus.waitForDelayedCreatedStatus();
-        await expect(page.getByRole("button", { name: promptTitle }).first()).toBeVisible({
+        await expect(page.getByRole("tab", { name: promptTitle }).first()).toBeVisible({
           timeout: 15_000,
         });
         await expect(loadingTitle).toHaveCount(0);
@@ -437,7 +440,7 @@ test.describe("Workspace tabs", () => {
       await test.step("a daemon title update replaces the prompt title", async () => {
         await workspace.client.updateAgent(agentId, { name: generatedTitle });
         await expectAgentTitle(workspace.client, agentId, generatedTitle);
-        await expect(page.getByRole("button", { name: generatedTitle }).first()).toBeVisible({
+        await expect(page.getByRole("tab", { name: generatedTitle }).first()).toBeVisible({
           timeout: 15_000,
         });
       });
@@ -538,7 +541,7 @@ test.describe("Workspace tabs", () => {
       await second.focus();
       await openNewTabMenuWithShortcut(page);
       const blankTab = page
-        .getByRole("button", { name: "New tab", exact: true })
+        .getByRole("tab", { name: "New tab", exact: true })
         .and(page.locator('[aria-selected="true"]'));
       await middleClickWithoutDefaultMouseUp(blankTab);
       await expect(terminalInput).toBeFocused();
@@ -761,6 +764,9 @@ test.describe("Workspace tab recovery", () => {
     page,
   }) => {
     test.setTimeout(90_000);
+    // Closing an agent tab asks "Archive …?" for every agent, not only running ones.
+    // Accept each prompt so the bursts exercise the same close and reopen path.
+    page.on("dialog", (dialog) => void dialog.accept());
     const workspace = await seedWorkspace({ repoPrefix: "tab-rapid-reconcile-" });
     try {
       const gate = await installDaemonWebSocketGate(page);
@@ -972,7 +978,10 @@ test.describe("Workspace tabs on a phone", () => {
           .getByRole("button", { name: `Open menu for ${renamed}` })
           .first()
           .click();
-        await tapSettledRow(page.getByRole("menuitem", { name: "Close", exact: true }));
+        // Closing a root agent's tab archives it, which asks first.
+        const confirmed = acceptNextDialog(page);
+        await tapSettledRow(page.getByRole("menuitem", { name: "Archive chat", exact: true }));
+        await confirmed;
 
         await expect(page.getByText("Agent archived", { exact: true })).toBeVisible();
         await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveText("Undo");
@@ -983,7 +992,9 @@ test.describe("Workspace tabs on a phone", () => {
         await tapSheetBackdrop(page);
         await expectNoSheetOpen(page);
         await openCompactWorkspaceMenu(page);
+        // Archived agents is on the menu's first page; Reopen closed tab is under Tabs and tools.
         await expect(page.getByRole("menuitem", { name: /^Archived agents/ })).toBeVisible();
+        await toolsMenuRow(page).click();
         await tapSettledRow(page.getByTestId("workspace-header-reopen-closed-tab"));
         await expectAgentArchivedState(session.client, session.agentId, false);
         await expectTabCount(page, 1);

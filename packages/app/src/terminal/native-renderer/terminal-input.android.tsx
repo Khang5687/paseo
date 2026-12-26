@@ -38,7 +38,10 @@ export {
 } from "./terminal-input.types";
 
 export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>(
-  function TerminalInput({ isKeyboardVisible, onFocus, onInput, onTerminalKey, style }, ref) {
+  function TerminalInput(
+    { isKeyboardVisible, secure = false, onFocus, onInput, onTerminalKey, style },
+    ref,
+  ) {
     const nativeRef = useRef<PaseoTerminalInputViewHandle>(null);
     const isFocusedRef = useRef(false);
     const releaseFocusedInputRef = useRef<(() => void) | null>(null);
@@ -161,6 +164,7 @@ export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>
         onFocusChange={handleFocusChange}
         onTerminalInput={handleTerminalInput}
         onTerminalKey={handleNativeTerminalKey}
+        secure={secure}
         style={inputStyle}
         testID="terminal-native-input"
       />

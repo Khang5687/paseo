@@ -1,0 +1,6 @@
+{
+  "pr": 290,
+  "title": "fix(fork): follow upstream's build:desktop split into build:package",
+  "tests": [],
+  "untested": "build script; the fork build desktop step proves it"
+}

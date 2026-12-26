@@ -41,6 +41,7 @@ import {
   getWindowBackgroundColor,
   resolveSystemWindowTheme,
   resolveWindowBounds,
+  setupWindowFocusEvents,
   setupWindowResizeEvents,
   setupWindowStatePersistence,
   setupDefaultContextMenu,
@@ -52,6 +53,8 @@ import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { resolveDesktopWindowChromeMode, windowChromeModeArgument } from "./window/chrome.js";
 import { registerDialogHandlers, showExternalProtocolPrompt } from "./features/dialogs.js";
 import { createExternalProtocolPolicy } from "./features/external-protocol-policy.js";
+import { openCleanShotCapture } from "./features/cleanshot-capture.js";
+import { registerFileSaveHandlers } from "./features/file-save-handlers.js";
 import {
   registerNotificationHandlers,
   ensureNotificationCenterRegistration,
@@ -61,6 +64,7 @@ import { createBrowserCaptureService } from "./features/browser-capture.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
 import { resolveAppIconPath } from "./features/stamped-icon.js";
 import { setupApplicationMenu } from "./features/menu.js";
+import { registerQuitConfirm } from "./features/quit-confirm/index.js";
 import {
   BROWSER_NEW_TAB_REQUEST_EVENT,
   buildBrowserPopupWebPreferences,
@@ -922,6 +926,7 @@ async function createWindow(
   setupDarwinCompositorWatchdog(mainWindow);
   reloadWhenRendererExits(mainWindow);
   setupWindowResizeEvents(mainWindow);
+  setupWindowFocusEvents(mainWindow);
   if (windowStateStore) {
     setupWindowStatePersistence(mainWindow, windowStateStore);
   }
@@ -1179,23 +1184,33 @@ async function bootstrap(): Promise<void> {
   );
 
   await applyAppIcon();
+  const onQuitShortcut = registerQuitConfirm();
   setupApplicationMenu({
     onNewWindow: () => {
       void desktopWindowOwner.openAdditional().catch((error) => {
         log.error("[window] failed to create window from menu", error);
       });
     },
+    onQuitShortcut,
   });
   ensureNotificationCenterRegistration();
   registerDaemonManager({ attachments: desktopAttachments });
   registerWindowManager({ mode: DESKTOP_WINDOW_CHROME_MODE });
   registerDialogHandlers();
+  registerFileSaveHandlers();
   registerNotificationHandlers();
   ipcMain.handle("paseo:opener:openUrl", async (event, value: unknown) => {
     await externalUrlOpener.open(value, {
       parentWindow: BrowserWindow.fromWebContents(event.sender),
     });
   });
+  ipcMain.handle("paseo:capture:openCleanShot", () =>
+    openCleanShotCapture({
+      platform: process.platform,
+      applicationNameForProtocol: (url) => app.getApplicationNameForProtocol(url),
+      openExternal: (url) => shell.openExternal(url),
+    }),
+  );
   ipcMain.handle("paseo:opener:listAllowedProtocols", () =>
     externalProtocolPolicy.listAllowedProtocols(),
   );

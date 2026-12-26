@@ -40,6 +40,11 @@ const SHORTCUT_SECTIONS: readonly ShortcutSectionDefinition[] = [
       },
       { actionId: "paseo/settings.toggle", labelKey: "settings.shortcuts.help.toggleSettings" },
       { actionId: "paseo/theme.cycle", labelKey: "settings.shortcuts.help.cycleTheme" },
+      {
+        actionId: "paseo/capture.plain-background",
+        labelKey: "settings.shortcuts.help.plainCapture",
+        noteKey: "settings.shortcuts.helpNotes.plainCapture",
+      },
     ],
   },
   {
@@ -48,6 +53,10 @@ const SHORTCUT_SECTIONS: readonly ShortcutSectionDefinition[] = [
     rows: [
       { actionId: "paseo/project.open", labelKey: "settings.shortcuts.help.openProject" },
       { actionId: "paseo/workspace.new", labelKey: "settings.shortcuts.help.newWorkspace" },
+      {
+        actionId: "paseo/sidebar.project.navigate.index",
+        labelKey: "settings.shortcuts.help.showProject",
+      },
       {
         actionId: "paseo/workspace.switcher.next",
         labelKey: "settings.shortcuts.help.switchRecentWorkspace",
@@ -65,9 +74,16 @@ const SHORTCUT_SECTIONS: readonly ShortcutSectionDefinition[] = [
         labelKey: "settings.shortcuts.help.previousWorkspace",
       },
       { actionId: "paseo/workspace.next", labelKey: "settings.shortcuts.help.nextWorkspace" },
-      { actionId: "paseo/workspace.pin", labelKey: "Pin chat" },
+      {
+        actionId: "paseo/workspace.waiting.next",
+        labelKey: "settings.shortcuts.help.nextWaitingWorkspace",
+      },
+      { actionId: "paseo/workspace.pin", labelKey: "settings.shortcuts.help.pinChat" },
       { actionId: "paseo/workspace.archive", labelKey: "settings.shortcuts.help.archiveWorkspace" },
-      { actionId: "paseo/workspace.archive.undo", labelKey: "Undo archive workspace" },
+      {
+        actionId: "paseo/workspace.archive.undo",
+        labelKey: "settings.shortcuts.help.undoArchiveWorkspace",
+      },
     ],
   },
   {
@@ -166,6 +182,10 @@ const SHORTCUT_SECTIONS: readonly ShortcutSectionDefinition[] = [
       {
         actionId: "paseo/workspace.focus.toggle",
         labelKey: "settings.shortcuts.help.toggleFocusMode",
+      },
+      {
+        actionId: "paseo/workspace.terminal.drawer.toggle",
+        labelKey: "settings.shortcuts.help.toggleChatTerminal",
       },
     ],
   },

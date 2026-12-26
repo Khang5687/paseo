@@ -1,0 +1,5 @@
+{
+  "pr": 260,
+  "title": "fix(fork): nightly sync messages the Paseo manager instead of starting an agent",
+  "tests": ["scripts/fork-build-lib.test.mjs"]
+}

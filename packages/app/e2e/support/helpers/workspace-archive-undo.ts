@@ -29,16 +29,37 @@ export function undoButton(page: Page) {
   return page.getByRole("button", { name: /^Undo/ });
 }
 
+const archivePromptsToAccept = new WeakMap<Page, number>();
+
+/**
+ * Fork: every archive asks first. Accepts one more archive prompt; one listener serves all of
+ * them, so two archives that wait at the same time each get their own answer.
+ */
+export function acceptArchivePrompt(page: Page): void {
+  const waiting = archivePromptsToAccept.get(page) ?? 0;
+  archivePromptsToAccept.set(page, waiting + 1);
+  if (waiting > 0) return;
+  const accept = (dialog: Dialog) => {
+    void dialog.accept();
+    const left = (archivePromptsToAccept.get(page) ?? 1) - 1;
+    archivePromptsToAccept.set(page, left);
+    if (left === 0) page.off("dialog", accept);
+  };
+  page.on("dialog", accept);
+}
+
 /** Archives a workspace with its row's hover button and waits for the undo toast. */
 export async function archiveFromRowButton(page: Page, workspaceId: string): Promise<void> {
-  page.once("dialog", (dialog) => void dialog.accept());
+  acceptArchivePrompt(page);
   await workspaceRow(page, workspaceId).hover();
   await rowArchiveButton(page, workspaceId).click();
   await expectWorkspaceAbsentFromSidebar(page, workspaceId);
   await expect(undoButton(page)).toBeVisible();
 }
 
+/** Archives the open workspace with its shortcut and accepts the prompt it raises. */
 export async function pressArchiveShortcut(page: Page): Promise<void> {
+  acceptArchivePrompt(page);
   await page.keyboard.press(ARCHIVE_SHORTCUT);
 }
 
@@ -156,15 +177,5 @@ export function pressArchiveShortcutAnswering(
   page: Page,
   answer: "accept" | "dismiss",
 ): Promise<Dialog> {
-  return answerArchiveWarning(page, answer, () => pressArchiveShortcut(page));
-}
-
-/** Dismisses every dialog from now on and keeps what each said, so a test can assert none opened. */
-export function recordDialogs(page: Page): string[] {
-  const messages: string[] = [];
-  page.on("dialog", (dialog) => {
-    messages.push(dialog.message());
-    void dialog.dismiss();
-  });
-  return messages;
+  return answerArchiveWarning(page, answer, () => page.keyboard.press(ARCHIVE_SHORTCUT));
 }

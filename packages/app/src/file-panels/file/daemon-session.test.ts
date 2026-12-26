@@ -21,6 +21,29 @@ function makeMinimalPng(width: number, height: number): Uint8Array {
   return bytes;
 }
 
+it.each([
+  { path: "src/deep/notes.md", parentPath: "src/deep", name: "notes.md" },
+  { path: "notes.md", parentPath: ".", name: "notes.md" },
+])("creates $path again in its own folder", async ({ path, parentPath, name }) => {
+  const requests: unknown[] = [];
+  const client = {
+    createFileEntry: async (request: unknown) => {
+      requests.push(request);
+      return requests.length === 1
+        ? { success: true, error: null }
+        : { success: false, error: "The folder is gone" };
+    },
+  } as unknown as DaemonClient;
+  const session = createDaemonFileSession(client, {
+    workspaceFileEditing: true,
+    fileByteWrites: true,
+  });
+
+  await session.create({ cwd: "/repo", path });
+  expect(requests).toEqual([{ cwd: "/repo", parentPath, name, kind: "file" }]);
+  await expect(session.create({ cwd: "/repo", path })).rejects.toThrow("The folder is gone");
+});
+
 describe("createDaemonFileSession conditional file cache", () => {
   it("reuses cached local image bytes on notModified when ImagePanel remounts after disposal", async () => {
     const storageData = new Map<string, string>();

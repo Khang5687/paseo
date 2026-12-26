@@ -90,6 +90,10 @@ const SECONDARY_HOST_LABEL = "Secondary host";
 const SHARED_PROJECT_NAME = "Paseo";
 const SHARED_REMOTE_URL = "https://github.com/getpaseo/paseo.git";
 
+function acceptDialog(dialog: { accept: () => Promise<void> }): void {
+  void dialog.accept();
+}
+
 interface CreatedProject {
   projectId: string;
   projectKey: string;
@@ -395,6 +399,20 @@ test.describe("New workspace form", () => {
         await expectNewWorkspaceDraft(page, DRAFT);
       });
 
+      await test.step("each project's own button keeps a separate draft", async () => {
+        await openNewWorkspaceComposer(page, projectA);
+        await expectNewWorkspaceProjectSelected(page, projectA.projectDisplayName);
+        await fillNewWorkspaceDraft(page, DRAFT);
+
+        await openNewWorkspaceComposer(page, projectC);
+        await expectNewWorkspaceProjectSelected(page, projectC.projectDisplayName);
+        await expectNewWorkspaceDraft(page, "");
+
+        await openNewWorkspaceComposer(page, projectA);
+        await expectNewWorkspaceProjectSelected(page, projectA.projectDisplayName);
+        await expectNewWorkspaceDraft(page, DRAFT);
+      });
+
       await test.step("Isolation is absent for a non-git project and shown for a git one", async () => {
         await selectNewWorkspaceProject(page, plainDirectory);
         await expect(page.getByTestId("workspace-create-isolation-trigger")).toHaveCount(0);
@@ -461,6 +479,8 @@ test.describe("New workspace form", () => {
         await expect(composer).toBeEditable({ timeout: 30_000 });
         await composer.fill("keep this new workspace draft");
 
+        // Archiving a workspace asks first.
+        page.once("dialog", acceptDialog);
         await clickArchiveWorkspaceMenuItem(page, projectC.workspaceId);
         await expectWorkspaceAbsentFromSidebar(page, projectC.workspaceId);
 
@@ -624,7 +644,8 @@ test.describe("New workspace form", () => {
         await expectComposerText(page, "");
         await expect(composer).toBeEditable();
         expect(creation.agentRequests).toHaveLength(1);
-        await resizeComposerViewport(page, "landscape");
+        // A landscape phone beside its open sidebar has no room for the project in the header.
+        await page.setViewportSize({ width: 1280, height: 720 });
         await expectNewWorktreeOpened(page, project);
       });
 

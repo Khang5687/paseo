@@ -1,5 +1,7 @@
-import { PILL_HEIGHT } from "@/components/ui/pill";
+import { StyleSheet } from "react-native-unistyles";
+import { PILL_HEIGHT, pillStyles } from "@/components/ui/pill";
 import { SPACING } from "@/styles/theme";
+import { COMPOSER_STATUS_LINE_HEIGHT, useComposerStatusLine } from "./status-line";
 
 export const COMPOSER_PILL_CLEARANCE = {
   compact: SPACING[2],
@@ -19,4 +21,25 @@ export function resolveComposerTrackTailClearance(isCompact: boolean): number {
 export function resolveComposerTrackControlClearance(isCompact: boolean): number {
   const clearance = resolveComposerPillClearance(isCompact);
   return clearance + PILL_HEIGHT + clearance;
+}
+
+// Inside the phone's status line the line is the chrome: a pill is its mark and label, and the
+// hover and press fill is its only shape.
+const statusLineStyles = StyleSheet.create((theme) => ({
+  bodyLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    minHeight: COMPOSER_STATUS_LINE_HEIGHT,
+    paddingHorizontal: theme.spacing[2],
+    borderRadius: theme.borderRadius.full,
+    // Drawn over `pillStyles.body` where a `Pill` adds it as `style`: drop the pill's border.
+    borderWidth: 0,
+    backgroundColor: "transparent",
+  },
+}));
+
+/** The pill body for where the pill draws: the bordered pill, or its status-line form. */
+export function useComposerPillBody() {
+  return useComposerStatusLine() ? statusLineStyles.bodyLine : pillStyles.body;
 }

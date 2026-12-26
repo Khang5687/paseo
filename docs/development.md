@@ -641,10 +641,13 @@ npm run cli -- ls -a -g              # List all agents globally
 npm run cli -- ls -a -g --json       # Same, as JSON
 npm run cli -- inspect <id>          # Show detailed agent info
 npm run cli -- logs <id>             # View agent timeline
+npm run cli -- logs <id> --seq <n> --epoch <e> --context 2 # Rows a Paseo debug reference points at
 npm run cli -- agent open <id>       # Focus an existing agent in Paseo Desktop
 npm run cli -- daemon status         # Check daemon status
 npm run cli -- clone owner/repo --dir ~/workspace # Clone GitHub repo and register project
 ```
+
+`logs --seq` takes the agent id, epoch, and seq from a Paseo debug reference and prints the projected timeline row whose `sourceSeqRanges` contain that seq, one JSON object per line, with `"target": true` on that row. One projected row can merge many seqs (a streamed assistant reply, a tool call and its completion), so any seq inside the row finds it. `--context <k>` adds the `k` rows displayed before and after it (default 0). A seq is only meaningful within its epoch: when `--epoch` differs from the agent's current epoch, the command fails and names both rather than matching a different row. `--subagent <subagentId>` searches that provider subagent's timeline, with `<id>` as the parent agent. `--seq` cannot be combined with `--follow`, `--tail`, `--filter`, or `--since`. There is no canonical-row view: the daemon keeps only projected rows (see [timeline-sync.md](timeline-sync.md)).
 
 `attach <id> --json` (or `--format json` / `-o json`, including `agent attach`)
 streams compact NDJSON: one full received timeline item per line, first all
@@ -744,3 +747,20 @@ Always run typecheck after changes:
 ```bash
 npm run typecheck
 ```
+
+It checks the files your change can reach and nothing else, so run it after every edit. The pre-commit hook runs the same command with `--bail`, which stops soon after the first error. You do not need to build packages first: a type change in `packages/protocol` reaches the server and the app directly.
+
+- `npm run typecheck -- --force` forgets what it knows and checks everything.
+- `npm run typecheck:full` is the plain compiler run of every package, about 6 GB and most of a minute on a quiet machine. GitHub Actions runs this one, so its answer never depends on the quick check.
+- `npm run typecheck -- --light` fails instead of starting a big first check. Use it where memory is short.
+- `npm run lint -- <files>` remembers the files that passed until something in the checkout changes. Run typecheck and lint before you commit, and the hook has nothing left to do.
+
+The saved state is in `packages/*/.dev/typecheck`. The first check in a worktree starts from a copy of the closest worktree's state. If you think an answer is wrong, compare it with `typecheck:full` and report the edit that showed it; `--force` hides the evidence.
+
+The quick check checks one file against the declarations of the others. It can miss an error only in three cases: a type is inferred in a circle through several files; a private member's type changes and another file reads it through a longer path such as `Parameters<typeof f>[0]["member"]`; an installed package lists all members of a global type, such as `keyof Window`, and the file that adds one is not loaded. GitHub's full check catches all three.
+
+## Worktrees for fork work
+
+`node scripts/fork-worktree.mjs add <slug> <branch>` takes a worktree made ahead of time, so it is ready at once. A new branch always starts at the base as your checkout knows it, so fetch first. When nobody has built that base's packages yet, they are built in the background, and the worktree has an older build until then. Typecheck, lint and commit do not need the builds, but a test of one package that uses another does; the command prints how to wait for them. Only a new lockfile makes `add` wait for an install. Stop the command and its install stops too. `remove <slug>` refuses while work is left in it. A `git worktree add` by hand gives you a checkout without an install.
+
+Every worktree hardlinks its `node_modules` from one read-only store. `npm ci` and `npm install` are safe, because npm replaces files. To try an edit inside a dependency, make that file your own first: `cp <file> <file>.own && mv -f <file>.own <file> && chmod u+w <file>`.

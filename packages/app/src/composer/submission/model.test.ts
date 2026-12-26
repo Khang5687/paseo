@@ -3,6 +3,7 @@ import {
   acceptMessageSubmission,
   beginMessageSubmission,
   getActiveMessageSubmissions,
+  getHostConfirmedClientMessageIds,
   getSendingClientMessageIds,
   hasActiveMessageSubmission,
   observeMessageSubmissionCanonical,
@@ -33,6 +34,7 @@ describe("message submission transactions", () => {
         clientMessageId: "client-2",
         providerAcknowledged: false,
         rpcSettled: false,
+        hostPromptedAt: null,
       },
     ]);
   });
@@ -46,11 +48,14 @@ describe("message submission transactions", () => {
         clientMessageId: "client-1",
         providerAcknowledged: false,
         rpcSettled: true,
+        hostPromptedAt: null,
       },
     ]);
     expect(getActiveMessageSubmissions(accepted).map((item) => item.clientMessageId)).toEqual([
       "client-1",
     ]);
+    expect(getHostConfirmedClientMessageIds(accepted)).toEqual(["client-1"]);
+    expect(getHostConfirmedClientMessageIds(sending)).toEqual([]);
     expect(observeMessageSubmissionCanonical(accepted, ["client-1"])).toEqual([]);
   });
 
@@ -81,11 +86,13 @@ describe("message submission transactions", () => {
         clientMessageId: "client-1",
         providerAcknowledged: true,
         rpcSettled: false,
+        hostPromptedAt: null,
       },
       {
         clientMessageId: "client-2",
         providerAcknowledged: false,
         rpcSettled: false,
+        hostPromptedAt: null,
       },
     ]);
     expect(getSendingClientMessageIds(observed)).toEqual(["client-2"]);

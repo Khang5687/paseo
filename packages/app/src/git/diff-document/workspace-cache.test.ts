@@ -1,6 +1,11 @@
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import { describe, expect, it } from "vitest";
-import { createTestDiffFile, createTestDiffModelInput, testDiffPalette } from "./testing";
+import {
+  createTestDiffFile,
+  createTestDiffModelInput,
+  testDiffLabels,
+  testDiffPalette,
+} from "./testing";
 import { createDiffDocumentWorkspaceCache } from "./workspace-cache";
 import type { DiffDocumentModel, TextMeasurer } from "./types";
 
@@ -142,7 +147,7 @@ describe("diff document workspace cache", () => {
     const first = cache.buildModel(createTestDiffModelInput(files, measureText));
     const second = cache.buildModel(
       createTestDiffModelInput(files, measureText, {
-        labels: { binary: "Binary blob", tooLarge: "Too large" },
+        labels: { ...testDiffLabels, binary: "Binary blob" },
       }),
     );
 

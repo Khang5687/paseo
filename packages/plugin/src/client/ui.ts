@@ -20,7 +20,7 @@ import type {
 } from "react-native";
 import type { PluginIconProps } from "../icons.js";
 import type { ProjectRef } from "../refs.js";
-import type { PluginIcon, PluginProviderIconProps } from "./contracts.js";
+import type { PluginBadge, PluginIcon, PluginProviderIconProps } from "./contracts.js";
 
 export interface ModalProps {
   title: string;
@@ -193,6 +193,11 @@ export interface SidebarRowProps {
   active?: boolean;
   /** Right slot. Renders beside the row's pressable, so a button here presses on its own. */
   trailing?: ReactNode;
+  /**
+   * A count or dot after the label. Unlike `trailing`, it also shows on the phone's icon row,
+   * where a header row is one round button.
+   */
+  badge?: PluginBadge | null;
 }
 /** A sidebar navigation row. Render it from a sidebar item's `Component`. */
 export declare const SidebarRow: ComponentType<SidebarRowProps>;

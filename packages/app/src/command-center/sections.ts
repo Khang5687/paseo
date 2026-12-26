@@ -6,7 +6,10 @@ import {
   LEADING_SECTION_BAND,
   PINNED_SECTION_BAND,
   REMOTE_SECTION_BAND,
+  type CommandCenterContributionResult,
   type CommandCenterFileResult,
+  type CommandCenterFootnote,
+  type CommandCenterMessageResult,
   type CommandCenterResult,
   type CommandCenterResultSection,
   type CommandCenterShowAllResult,
@@ -20,6 +23,18 @@ import type { WorkspaceRanker, WorkspaceVisitOrder } from "./workspace-search";
  * out, as the sidebar leaves them out by default.
  */
 const RECENT_WORKSPACE_LIMIT = 3;
+/** How many matching chats All shows under Workspaces; See all lists the rest. */
+const MESSAGE_PREVIEW_LIMIT = 5;
+
+/** Chats whose messages matched the query on their hosts, newest match first. */
+export interface CommandCenterMessageMatches {
+  title: string;
+  results: readonly CommandCenterMessageResult[];
+  /** Opens the full list with the filter chips. Null when nothing matched. */
+  seeAll: CommandCenterContributionResult | null;
+  /** Hosts not searched, and how far their indexes are. */
+  footnotes: readonly CommandCenterFootnote[];
+}
 /** Archived workspaces on All before Show all archived. */
 const ALL_ARCHIVED_PREVIEW_LIMIT = 2;
 /** Archived workspaces at the end of Workspaces before Show all archived. */
@@ -75,6 +90,8 @@ export interface CommandCenterSectionsInput {
   currentWorkspaceId: string | null;
   contributions: readonly CommandCenterContribution[];
   files: readonly CommandCenterFileResult[];
+  /** Absent until the hosts answer the query, and on hosts that cannot search messages. */
+  messages?: CommandCenterMessageMatches;
   titles: CommandCenterSectionTitles;
 }
 
@@ -196,6 +213,22 @@ function archivedSections(input: CommandCenterSectionsInput): CommandCenterResul
   return sections;
 }
 
+/**
+ * All's preview: the newest few matching chats, then See all. Sits under every archived run, so
+ * its late answer never moves the rows above it.
+ */
+function messagesSection(messages: CommandCenterMessageMatches): CommandCenterResultSection {
+  const preview = messages.results.slice(0, MESSAGE_PREVIEW_LIMIT);
+  return {
+    id: "messages",
+    band: REMOTE_SECTION_BAND,
+    rank: Number.MAX_SAFE_INTEGER,
+    title: messages.title,
+    results: messages.seeAll ? [...preview, messages.seeAll] : preview,
+    footnotes: messages.footnotes,
+  };
+}
+
 function filesSection(
   input: CommandCenterSectionsInput,
   options: { hideTitle?: boolean } = {},
@@ -228,6 +261,18 @@ export function buildCommandCenterSections(
     if (input.sublist.kind === "workspace-files") {
       return [filesSection(input, { hideTitle: true })];
     }
+    if (input.sublist.kind === "messages") {
+      // The hosts matched these; they stay newest match first.
+      return [
+        {
+          id: "messages",
+          band: PINNED_SECTION_BAND,
+          rank: 0,
+          results: input.messages?.results ?? [],
+          footnotes: input.messages?.footnotes,
+        },
+      ];
+    }
     return buildContributionSections(input.sublist.items, input.query, {
       includeQueryOnly: true,
       hideSectionTitle: true,
@@ -237,7 +282,9 @@ export function buildCommandCenterSections(
     case "all": {
       const actions = buildContributionSections(input.contributions, input.query);
       if (input.query.trim()) {
-        return [...actions, workspacesSection(input), ...archivedSections(input)];
+        const all = [...actions, workspacesSection(input), ...archivedSections(input)];
+        if (input.messages) all.push(messagesSection(input.messages));
+        return all;
       }
       const archivedPreview = archivedPreviewSection({
         workspaces: input.archivedPreview,

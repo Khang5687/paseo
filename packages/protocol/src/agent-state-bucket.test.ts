@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  boolean,
+  constant,
+  constantFrom,
+  oneof,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   deriveAgentStateBucket,
@@ -6,7 +15,32 @@ import {
   isAgentBusy,
   isAgentRunning,
   isAgentTurnRunning,
+  isAgentWaitingOnlyOnCommands,
 } from "./agent-state-bucket.js";
+import { countWaitingCommandTodos } from "./owner-todo-commands.js";
+
+it("rule: a chat that ended its turn with a question for me waits on me, whatever still runs behind it", () => {
+  const settled = record({
+    status: constantFrom("idle" as const, "closed" as const, "error" as const),
+    backgroundWork: oneof(constant(null), constantFrom({ count: 1 }, { count: 3 })),
+    waitingOn: constantFrom(undefined, 0, 1, 4),
+    attentionReason: constantFrom(null, "finished" as const),
+    requiresAttention: boolean(),
+  });
+  const asks = constantFrom(
+    { requiresAttention: true, awaitingAnswer: true },
+    { openQuestionCount: 1 },
+    { openQuestionCount: 5, awaitingAnswer: true },
+    { waitingCommandCount: 2 },
+    { pendingPermissionCount: 1 },
+  );
+  assertProperty(
+    property(settled, asks, (chat, ask) => {
+      expect(deriveAgentStateBucket({ ...chat, ...ask })).toBe("needs_input");
+      expect(deriveAgentStateBucket(chat)).not.toBe("needs_input");
+    }),
+  );
+});
 
 describe("deriveAgentStateBucket", () => {
   it("shows idle agents with background work as waiting while preserving attention precedence", () => {
@@ -140,6 +174,98 @@ describe("deriveAgentStateBucket", () => {
         attentionReason: "finished",
       }),
     ).toBe("attention");
+  });
+
+  it("puts an unread reply that asks a question in needs_input", () => {
+    expect(
+      deriveAgentStateBucket({
+        status: "idle",
+        requiresAttention: true,
+        attentionReason: "finished",
+        awaitingAnswer: true,
+      }),
+    ).toBe("needs_input");
+  });
+
+  it("lets a running turn and a read reply drop the question", () => {
+    expect(
+      deriveAgentStateBucket({
+        status: "running",
+        requiresAttention: true,
+        attentionReason: "finished",
+        awaitingAnswer: true,
+      }),
+    ).toBe("running");
+    expect(
+      deriveAgentStateBucket({ status: "idle", requiresAttention: false, awaitingAnswer: true }),
+    ).toBe("done");
+  });
+
+  it("keeps a settled agent with open questions in needs_input after it is read", () => {
+    expect(deriveAgentStateBucket({ status: "idle", openQuestionCount: 2 })).toBe("needs_input");
+    expect(deriveAgentStateBucket({ status: "running", openQuestionCount: 2 })).toBe("running");
+    expect(deriveAgentStateBucket({ status: "idle", openQuestionCount: 0 })).toBe("done");
+  });
+
+  it("keeps a settled agent with a command to-do in needs_input, like an open question", () => {
+    expect(deriveAgentStateBucket({ status: "idle", waitingCommandCount: 1 })).toBe("needs_input");
+    expect(deriveAgentStateBucket({ status: "running", waitingCommandCount: 1 })).toBe("running");
+    expect(
+      countWaitingCommandTodos([
+        { commands: [{ label: "C35" }] },
+        { commands: [] },
+        {},
+        { commands: [{ label: "C1" }, { label: "C2" }] },
+      ]),
+    ).toBe(2);
+    expect(countWaitingCommandTodos(undefined)).toBe(0);
+  });
+
+  it("tells an agent that waits only on commands from one that asks a question or permission", () => {
+    expect(isAgentWaitingOnlyOnCommands({ status: "idle", waitingCommandCount: 2 })).toBe(true);
+    expect(
+      isAgentWaitingOnlyOnCommands({
+        status: "idle",
+        waitingCommandCount: 1,
+        openQuestionCount: 1,
+      }),
+    ).toBe(false);
+    expect(
+      isAgentWaitingOnlyOnCommands({
+        status: "idle",
+        waitingCommandCount: 1,
+        pendingPermissionCount: 1,
+      }),
+    ).toBe(false);
+    expect(
+      isAgentWaitingOnlyOnCommands({
+        status: "idle",
+        waitingCommandCount: 1,
+        requiresAttention: true,
+        awaitingAnswer: true,
+      }),
+    ).toBe(false);
+    expect(isAgentWaitingOnlyOnCommands({ status: "running", waitingCommandCount: 1 })).toBe(false);
+    expect(isAgentWaitingOnlyOnCommands({ status: "idle" })).toBe(false);
+  });
+
+  it("keeps a settled agent that asks the user in needs_input while its background jobs run", () => {
+    const backgroundWork = { count: 1, runningCount: 1 };
+    expect(deriveAgentStateBucket({ status: "idle", backgroundWork, openQuestionCount: 2 })).toBe(
+      "needs_input",
+    );
+    expect(
+      deriveAgentStateBucket({
+        status: "idle",
+        backgroundWork,
+        requiresAttention: true,
+        attentionReason: "finished",
+        awaitingAnswer: true,
+      }),
+    ).toBe("needs_input");
+    expect(
+      deriveAgentStateBucket({ status: "running", backgroundWork, openQuestionCount: 2 }),
+    ).toBe("running");
   });
 
   it("does not count initializing agents as running for workspace buckets", () => {

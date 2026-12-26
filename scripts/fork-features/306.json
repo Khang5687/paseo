@@ -1,0 +1,6 @@
+{
+  "pr": 306,
+  "title": "By the way: one header in the phone sheet",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/by-the-way.spec.ts"]
+}

@@ -10,6 +10,8 @@ import {
   consumeForcedTimelineTailReplacement,
   createViewedTimelineSync,
   FRESHNESS_CHECK_QUIET_MS,
+  resolveLiveTimelineAgentIds,
+  type TimelineLiveScope,
   type TimelineResponseApplyOptions,
   type TimelineResponsePayload,
   type TimelineSettledOutcome,
@@ -67,6 +69,19 @@ test("split panes catch up together before hidden open chats start fetching", as
   world.expectNoPendingFetch();
   right.respond({ hasNewer: false });
   (await world.nextFetch("a-hidden")).respond({ hasNewer: false });
+  world.sync.dispose();
+});
+
+test("leaving a chat that stays open tells listeners it is no longer shown", () => {
+  const world = new TimelineWorld();
+  world.openedEarlier(["chat"]);
+  world.sync.replaceVisibleAgentIds("pane", ["chat"]);
+  const heard: boolean[] = [];
+  const unsubscribe = world.sync.subscribe(() => heard.push(world.sync.isVisible("chat")));
+  world.sync.replaceVisibleAgentIds("pane", []);
+  expect(heard).toContain(false);
+  expect(world.sync.isVisible("chat")).toBe(false);
+  unsubscribe();
   world.sync.dispose();
 });
 
@@ -135,6 +150,59 @@ test("switching chats promotes the newly visible catch-up while another visible 
   world.sync.dispose();
 });
 
+test("live subscriptions follow the platform scope", () => {
+  const chats = { openedAgentIds: ["a-earlier", "b-tab"], visibleAgentIds: ["c-shown"] };
+
+  expect({
+    desktop: resolveLiveTimelineAgentIds({ scope: "opened", active: true, ...chats }),
+    desktopHidden: resolveLiveTimelineAgentIds({ scope: "opened", active: false, ...chats }),
+    phone: resolveLiveTimelineAgentIds({ scope: "visible", active: true, ...chats }),
+    phoneBackgrounded: resolveLiveTimelineAgentIds({ scope: "visible", active: false, ...chats }),
+  }).toEqual({
+    desktop: ["a-earlier", "b-tab", "c-shown"],
+    desktopHidden: ["a-earlier", "b-tab", "c-shown"],
+    phone: ["c-shown"],
+    phoneBackgrounded: [],
+  });
+});
+
+test("on phones, leaving a chat unsubscribes it and returning resumes after its cursor", async () => {
+  const world = new TimelineWorld(undefined, false, "visible");
+  world.sync.setConnected(true);
+  world.show("pane", ["agent-a"]);
+  (await world.nextMembership()).succeed();
+  (await world.nextFetch("agent-a")).respond({ hasNewer: false, seq: 7 });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+  world.cursors.set("agent-a", { epoch: "epoch-agent-a", endSeq: 7 });
+
+  world.show("pane", ["agent-b"]);
+  const switched = await world.nextMembership();
+  switched.succeed();
+  (await world.nextFetch("agent-b")).respond({ hasNewer: false });
+
+  world.show("pane", ["agent-a"]);
+  const returned = await world.nextMembership();
+  returned.succeed();
+  const resume = await world.nextFetch("agent-a");
+  resume.respond({ hasNewer: false, seq: 9 });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+
+  expect({
+    switched: switched.agentIds,
+    returned: returned.agentIds,
+    resume: resume.request,
+  }).toEqual({
+    switched: ["agent-b"],
+    returned: ["agent-a"],
+    resume: expect.objectContaining({
+      direction: "after",
+      cursor: { epoch: "epoch-agent-a", seq: 7 },
+    }),
+  });
+  world.expectNoPendingFetch();
+  world.sync.dispose();
+});
+
 test("reconnect drains hidden chats two at a time after the visible chat settles", async () => {
   const world = new TimelineWorld();
   const hidden = Array.from({ length: 15 }, (_, index) => `hidden-${10 + index}`);
@@ -172,6 +240,46 @@ test("reconnect drains hidden chats two at a time after the visible chat settles
   world.sync.dispose();
 });
 
+test("on phones, backgrounding drops every subscription and foregrounding catches the shown chat up", async () => {
+  const world = new TimelineWorld(undefined, false, "visible");
+  world.sync.setConnected(true);
+  world.show("pane", ["agent-a"]);
+  (await world.nextMembership()).succeed();
+  (await world.nextFetch("agent-a")).respond({ hasNewer: false, seq: 3 });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+  world.cursors.set("agent-a", { epoch: "epoch-agent-a", endSeq: 3 });
+  const reportedBeforeBackground = world.reportedCurrent.length;
+
+  world.sync.setActive(false);
+  const background = await world.nextMembership();
+  background.succeed();
+  world.expectNoPendingFetch();
+  // Backgrounding keeps the catch-up obligation, unlike navigating away.
+  expect(world.reportedCurrent.slice(reportedBeforeBackground)).toEqual([]);
+
+  world.sync.setActive(true);
+  const foreground = await world.nextMembership();
+  foreground.succeed();
+  const resume = await world.nextFetch("agent-a");
+  resume.respond({ hasNewer: false, seq: 5 });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+
+  expect({
+    background: background.agentIds,
+    foreground: foreground.agentIds,
+    resume: resume.request,
+  }).toEqual({
+    background: [],
+    foreground: ["agent-a"],
+    resume: expect.objectContaining({
+      direction: "after",
+      cursor: { epoch: "epoch-agent-a", seq: 3 },
+    }),
+  });
+  world.expectNoPendingFetch();
+  world.sync.dispose();
+});
+
 test("focusing a queued chat starts it while both hidden catch-ups are running", async () => {
   const world = new TimelineWorld();
   world.openedEarlier(["hidden-a", "hidden-b", "next-visible"]);
@@ -196,7 +304,10 @@ class TimelineWorld {
   constructor(
     private readonly observeMembership?: ViewedTimelineSyncPorts["observe"],
     private readonly checksFreshness = false,
-  ) {}
+    liveScope: TimelineLiveScope = "opened",
+  ) {
+    this.ports.liveScope = liveScope;
+  }
   readonly errors: string[] = [];
   readonly appliedCurrent: string[] = [];
   readonly releasedMemberships: string[][] = [];
@@ -208,7 +319,8 @@ class TimelineWorld {
   readonly paint = createManualAfterPaintScheduler();
   /** Chats a synchronous cache read proved to have no history. */
   readonly withoutHistory = new Set<string>();
-  readonly sync = createViewedTimelineSync({
+  private readonly ports: ViewedTimelineSyncPorts = {
+    liveScope: "opened",
     afterPaint: this.paint,
     replaceDemandedAgentIds: () => undefined,
     onCatchUpEnded: (agentId) => {
@@ -289,7 +401,8 @@ class TimelineWorld {
       const waiter = this.errorWaiters.shift();
       if (waiter) waiter(this.errors.at(-1) ?? "");
     },
-  });
+  };
+  readonly sync = createViewedTimelineSync(this.ports);
 
   show(sourceId: string, agentIds: string[]): void {
     this.sync.replaceVisibleAgentIds(sourceId, agentIds);

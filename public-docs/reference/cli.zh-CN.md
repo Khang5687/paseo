@@ -112,12 +112,16 @@ paseo attach abc123 --json
 | `--tail <n>`      | 仅显示最后 `n` 条记录。跟踪模式下默认为 `10`；单次读取模式省略时返回完整历史。 |
 | `--filter <type>` | 按 `tools`、`text`、`errors`、`permissions` 或时间线类型子串筛选。             |
 | `--since <time>`  | 仅显示指定时间戳及之后的记录（例如 `2026-01-01T00:00:00Z`）。                  |
+| `--seq <n>`       | 以 JSON 行输出包含 seq `n`（来自 Paseo 调试引用）的时间线行。                  |
+| `--epoch <epoch>` | 与 `--seq` 一起使用：时间线已不在该 epoch 时报错。                             |
+| `--context <k>`   | 与 `--seq` 一起使用：同时输出目标前后各 `k` 行。                               |
 
 传入 `--json` 时，单次模式返回 `{ agentId, items }`，跟踪模式输出 NDJSON。
 
 ```bash
 paseo logs abc123 --tail 20
 paseo logs abc123 -f --filter tools
+paseo logs abc123 --seq 42 --epoch <epoch> --context 2
 ```
 
 :::
@@ -271,22 +275,27 @@ paseo workspace archive ws_123
 
 :::
 
-:::entry[`paseo project <create|ls|rename|delete>` — 管理项目 {#paseo-project}]
+:::entry[`paseo project <create|ls|rename|delete|icon>` — 管理项目 {#paseo-project}]
 在选定 daemon 上注册和管理项目根目录。
 
-| 子命令                                     | 参数与行为                                                                                                                                                             |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paseo project create [path]`              | 将目录注册为项目。默认为当前目录（配合 `--host` 时请提供目标 daemon 本机可访问的路径）。                                                                               |
-| `paseo project ls`                         | 列出 daemon 已知的所有项目。                                                                                                                                           |
-| `paseo project rename <project-id> [name]` | 设置自定义项目显示名称，或传入 `--reset` 恢复为目录名。                                                                                                                |
-| `paseo project delete <project-id>`        | 归档其活跃工作区、清理 Paseo 托管的 worktree 并移除项目记录，不删除项目目录本身。若工作区存在警告且未传入 `--force`，会以状态码 `1` 和 `PROJECT_REMOVE_BLOCKED` 退出。 |
+| 子命令                                     | 参数与行为                                                                                                                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paseo project create [path]`              | 将目录注册为项目。默认为当前目录（配合 `--host` 时请提供目标 daemon 本机可访问的路径）。                                                                                        |
+| `paseo project ls`                         | 列出 daemon 已知的所有项目。                                                                                                                                                    |
+| `paseo project rename <project-id> [name]` | 设置自定义项目显示名称，或传入 `--reset` 恢复为目录名。                                                                                                                         |
+| `paseo project delete <project-id>`        | 归档其活跃工作区、清理 Paseo 托管的 worktree 并移除项目记录，不删除项目目录本身。若工作区存在警告且未传入 `--force`，会以状态码 `1` 和 `PROJECT_REMOVE_BLOCKED` 退出。          |
+| `paseo project icon [file]`                | 用 PNG、JPEG、GIF、WebP 或 ICO 图片（正方形，最大 1024×1024 像素、512 KB）设置项目图标，或传入 `--automatic` 改回自动图标。效果与应用里的“更改图标”相同，不会往仓库里添加文件。 |
 
 ```bash
 paseo project create ~/dev/my-app
 paseo project ls
 paseo project rename prj_0123456789abcdef "My app"
 paseo project delete prj_0123456789abcdef --force
+paseo project icon ./logo.png
+paseo project icon --automatic --project prj_0123456789abcdef
 ```
+
+`project icon` 默认作用于包含当前目录（或 `--cwd`）的项目，包括它的 worktree；`--project <project-id>` 则按 ID 指定。使用 `--host` 或 `PASEO_HOST` 时，请传入目标 daemon 机器上的 `--cwd` 路径，或传入 `--project`；图片始终在 CLI 所在机器上读取。
 
 :::
 

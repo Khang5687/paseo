@@ -3,6 +3,15 @@ import { useDraftStore } from "@/stores/draft-store";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { DaemonConnectionError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { QueryClient } from "@tanstack/react-query";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  oneof,
+  record as shape,
+} from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBrowserStore } from "@/desktop/browser/store";
 import { setPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
@@ -13,17 +22,19 @@ import {
 } from "@/runtime/agent-archive-reconciler";
 import { AgentDirectoryReplica } from "@/runtime/directory-sync/agent-replica";
 import { buildTerminalsQueryKey } from "@/screens/workspace/terminals/state";
+import { buildWorkspaceTabMenuEntries } from "@/screens/workspace/workspace-tab-menu";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import {
   collectAllPanes,
   collectAllTabs,
   useWorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
+import { chatFamily, readStops, seedProviderWork, workFields } from "@/test/chat-family";
 import { seedSessionHosts } from "@/test/seed-session";
 import type { ConfirmDialogInput } from "@/utils/confirm-dialog";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { workspaceRef } from "@/workspace/ref";
-import { createWorkspaceTabClose } from "./command";
+import { createWorkspaceTabClose, doesTabCloseArchiveChat } from "./command";
 
 const SERVER_ID = "server-close";
 const WORKSPACE_ID = "workspace-1";
@@ -268,10 +279,14 @@ function seedAgent(
     .setAgents(SERVER_ID, (current) => new Map(current).set(agent.id, agent));
 }
 
-function setModified(tabId: string, suspendPendingSave?: () => () => void): void {
+function setModified(
+  tabId: string,
+  suspendPendingSave?: () => () => void,
+  savePendingChanges?: () => Promise<boolean>,
+): void {
   setPanelInstanceAttributes(
     { workspace: WORKSPACE, tabId },
-    { modified: true, suspendPendingSave },
+    { modified: true, suspendPendingSave, savePendingChanges },
   );
 }
 
@@ -297,6 +312,142 @@ afterEach(() => {
   }
   seedSessionHosts([]);
   useDraftStore.setState({ drafts: {} });
+});
+
+it("rule: closing a file saves the words in it, and asks only when they could not be saved", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(shape({ typed: boolean(), saves: boolean() }), { minLength: 1, maxLength: 4 }),
+      constantFrom("one by one", "together"),
+      async (files, how) => {
+        useWorkspaceLayoutStore.setState({ layoutByWorkspace: {} });
+        const { closeTab, closeTabs, dialog } = setup();
+        open({ kind: "file", path: "src/stays.ts" });
+        const stays = openTabIds();
+        const written: string[] = [];
+        const tabIds = files.map((file, index) => {
+          const tabId = open({ kind: "file", path: `src/${index}.ts` });
+          const save = async () => file.saves && written.push(tabId) > 0;
+          setPanelInstanceAttributes({ workspace: WORKSPACE, tabId }, { modified: false });
+          if (file.typed) setModified(tabId, undefined, save);
+          return tabId;
+        });
+        const unsaved = files.filter((file) => file.typed && !file.saves).length;
+        dialog.answer(...files.map(() => true));
+        if (how === "together") {
+          await closeTabs(WORKSPACE_KEY, tabIds, "others");
+          expect(dialog.prompts).toHaveLength(1);
+          expect(dialog.prompts[0]?.message.includes("unsaved changes")).toBe(unsaved > 0);
+        } else {
+          for (const tabId of tabIds) await closeTab(WORKSPACE_KEY, tabId);
+          expect(dialog.prompts).toHaveLength(unsaved);
+        }
+        expect(written).toHaveLength(files.filter((file) => file.typed && file.saves).length);
+        expect(openTabIds()).toEqual(stays);
+      },
+    ),
+  );
+});
+
+function clearTabsAndChats(): void {
+  useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+  useWorkspaceLayoutStore.setState({ layoutByWorkspace: {} });
+  seedSessionHosts([]);
+  seedSessionHosts([SERVER_ID]);
+}
+
+it("rule: closing a chat's tab, alone or with others, says how many agents and jobs it stops", async () => {
+  await assertProperty(
+    asyncProperty(chatFamily(SERVER_ID), boolean(), async (family, alone) => {
+      clearTabsAndChats();
+      const { closeTab, closeTabs, dialog, toasts } = setup();
+      for (const { id, ...chat } of family.chats) seedAgent(id, chat);
+      seedProviderWork(SERVER_ID, family);
+      const tabId = open({ kind: "agent", agentId: family.rootId });
+      const fileTabId = open({ kind: "file", path: "src/a.ts" });
+      dialog.answer(false);
+
+      if (alone) await closeTab(WORKSPACE_KEY, tabId);
+      else await closeTabs(WORKSPACE_KEY, [tabId, fileTabId], "others");
+
+      expect(readStops(dialog.prompts[0]!.message)).toEqual(family.stops);
+      expect({ asked: dialog.prompts.length, archived: toasts.length }).toEqual({
+        asked: 1,
+        archived: 0,
+      });
+    }),
+  );
+});
+
+/** Every kind of tab, and every place a chat can have in a family. */
+const closableTab = oneof(
+  constantFrom<WorkspaceTabTarget>(
+    { kind: "file", path: "src/a.ts" },
+    { kind: "terminal", terminalId: "terminal-1" },
+  ),
+  shape({
+    known: boolean(),
+    archived: boolean(),
+    parent: constantFrom("none", "here", "in another workspace", "archived", "unknown"),
+    status: constantFrom<Agent["status"]>("idle", "running", "closed"),
+  }),
+);
+
+it('rule: a tab\'s menu says "Archive chat" exactly when closing the tab archives the chat', async () => {
+  await assertProperty(
+    asyncProperty(closableTab, async (tab) => {
+      clearTabsAndChats();
+      const { closeTab, dialog, toasts } = setup();
+      let target: WorkspaceTabTarget = { kind: "agent", agentId: "chat" };
+      if ("kind" in tab) {
+        target = tab;
+      } else if (tab.known) {
+        if (tab.parent !== "none" && tab.parent !== "unknown") {
+          seedAgent("parent", {
+            workspaceId: tab.parent === "in another workspace" ? "workspace-2" : WORKSPACE_ID,
+            archivedAt: tab.parent === "archived" ? new Date(0) : null,
+          });
+        }
+        seedAgent("chat", {
+          status: tab.status,
+          archivedAt: tab.archived ? new Date(0) : null,
+          parentAgentId: tab.parent === "none" ? null : "parent",
+        });
+      }
+      const tabId = open(target);
+      let closing: Promise<boolean> | undefined;
+      const close = buildWorkspaceTabMenuEntries({
+        surface: "mobile",
+        tab: { key: tabId, tabId, kind: target.kind, target },
+        index: 0,
+        tabCount: 1,
+        menuTestIDBase: "menu",
+        onCopyResumeCommand: () => {},
+        onCopyAgentId: () => {},
+        onCopyTerminalId: () => {},
+        onReloadAgent: () => {},
+        onRenameTab: () => {},
+        onCloseTab: (id) => {
+          closing = closeTab(WORKSPACE_KEY, id);
+        },
+        onCloseTabsBefore: () => {},
+        onCloseTabsAfter: () => {},
+        onCloseOtherTabs: () => {},
+        closeArchivesChat: doesTabCloseArchiveChat(
+          useSessionStore.getState().sessions,
+          SERVER_ID,
+          target,
+        ),
+      }).find((entry) => entry.key === "close");
+      if (close?.kind !== "item") throw new Error("The menu has no close row");
+      dialog.answer(true);
+
+      close.onSelect();
+      await expect(closing).resolves.toBe(true);
+
+      expect(close.label).toBe(toasts.length > 0 ? "Archive chat" : "Close");
+    }),
+  );
 });
 
 describe("closing a tab with no guard", () => {
@@ -350,6 +501,21 @@ describe("closing a tab with unsaved work", () => {
     expect(openTabIds()).toContain(tabId);
     expect(saves).toEqual(["suspended", "resumed"]);
   });
+});
+
+it("asks after a while when the host does not answer the save", async () => {
+  vi.useFakeTimers();
+  const { closeTab, dialog } = setup();
+  const tabId = open({ kind: "file", path: "src/a.ts" });
+  setModified(tabId, undefined, () => new Promise(() => {}));
+  dialog.answer(false);
+
+  const closing = closeTab(WORKSPACE_KEY, tabId);
+  await vi.advanceTimersByTimeAsync(3_000);
+
+  await expect(closing).resolves.toBe(false);
+  expect(dialog.prompts).toHaveLength(1);
+  vi.useRealTimers();
 });
 
 describe("closing a New Agent tab", () => {
@@ -565,9 +731,11 @@ describe("closing one tab concurrently", () => {
   });
 
   it("archives an agent once when two closes race", async () => {
-    const { closeTab, daemon, toasts } = setup();
+    const { closeTab, daemon, dialog, toasts } = setup();
     seedAgent("a-race");
     const tabId = open({ kind: "agent", agentId: "a-race" });
+    // The fork asks before archiving an agent from its tab; only the first close asks.
+    dialog.answer(true);
 
     const first = closeTab(WORKSPACE_KEY, tabId);
     const second = closeTab(WORKSPACE_KEY, tabId);
@@ -580,16 +748,36 @@ describe("closing one tab concurrently", () => {
 });
 
 describe("closing an agent tab", () => {
-  it("archives an idle agent without asking", async () => {
+  it("asks before archiving an idle agent", async () => {
     const { closeTab, dialog, daemon } = setup();
     seedAgent("a1");
     const tabId = open({ kind: "agent", agentId: "a1" });
+    dialog.answer(true);
 
     await expect(closeTab(WORKSPACE_KEY, tabId)).resolves.toBe(true);
 
     expect(openTabIds()).not.toContain(tabId);
-    expect(dialog.prompts).toEqual([]);
+    expect(dialog.prompts).toHaveLength(1);
     await vi.waitFor(() => expect(daemon.requests).toEqual([["archiveAgent", "a1"]]));
+  });
+
+  it("counts the working subagents of an idle chat before closing its tab", async () => {
+    const { closeTab, dialog } = setup();
+    seedAgent("a1", { title: "Fix login" });
+    const working = workFields({ working: true, jobs: 0, jobsReportedAs: "summary" });
+    for (const id of ["c1", "c2", "c3"]) seedAgent(id, { ...working, parentAgentId: "a1" });
+    const tabId = open({ kind: "agent", agentId: "a1" });
+    dialog.answer(false);
+
+    await closeTab(WORKSPACE_KEY, tabId);
+
+    expect(dialog.prompts).toMatchObject([
+      {
+        title: "Archive “Fix login”?",
+        message:
+          "3 running agents will be stopped (Undo cannot resume a stopped turn)\nYou can restore it from Archived.",
+      },
+    ]);
   });
 
   it("asks before archiving a running agent", async () => {
@@ -810,7 +998,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   it("records closed agent and utility tabs, skips terminals/drafts/new_tab/browser, and isolates stacks per workspace", async () => {
     const OTHER_WORKSPACE_KEY = `${SERVER_ID}:workspace-2`;
     const { closeTab, closedTabs, reopenClosedTab, dialog } = setup();
-    dialog.answer(true);
+    // The agent's archive confirm, then the terminal's close confirm.
+    dialog.answer(true, true);
     seedAgent("a-rec");
 
     const fileTab = open({ kind: "file", path: "src/index.ts" });
@@ -882,7 +1071,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("reopening a closed agent tab unarchives it live and focuses it at its original position", async () => {
-    const { closeTab, reopenClosedTab, daemon } = setup();
+    const { closeTab, reopenClosedTab, daemon, dialog } = setup();
+    dialog.answer(true);
     seedAgent("a-first");
     seedAgent("a-mid");
     seedAgent("a-last");
@@ -909,7 +1099,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("removes the dead tab and opens the next closed entry if a closed agent was deleted on the host", async () => {
-    const { closeTab, reopenClosedTab, daemon } = setup();
+    const { closeTab, reopenClosedTab, daemon, dialog } = setup();
+    dialog.answer(true);
     const keepTab = open({ kind: "file", path: "src/keep.ts" });
     const fallbackTab = open({ kind: "file", path: "src/fallback.ts" });
     seedAgent("a-gone");
@@ -930,8 +1121,9 @@ describe("closed-tab recovery and archive undo toast", () => {
   it("shows a single Agent archived toast with Undo that collapses cleanly within the grace window", async () => {
     vi.useFakeTimers();
     try {
-      const { closeTab, daemon, toasts } = setup();
+      const { closeTab, daemon, dialog, toasts } = setup();
       seedAgent("a-undo-grace");
+      dialog.answer(true);
       const stayedTab = open({ kind: "file", path: "src/stay.ts" });
       const agentTab = open({ kind: "agent", agentId: "a-undo-grace" });
 
@@ -950,7 +1142,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("shows a single Agent archived toast with Undo that awaits in-flight archive and unarchives live", async () => {
-    const { closeTab, daemon, toasts } = setup();
+    const { closeTab, daemon, dialog, toasts } = setup();
+    dialog.answer(true);
     seedAgent("a-undo");
     const stayedTab = open({ kind: "file", path: "src/stay.ts" });
     const agentTab = open({ kind: "agent", agentId: "a-undo" });
@@ -1059,7 +1252,9 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("uses unarchiveAgent when supported and does not let an older Undo supersede a newer close", async () => {
-    const { closeTab, daemon, toasts, replica } = setup();
+    const { closeTab, daemon, dialog, toasts, replica } = setup();
+    // Both closes archive, and each asks first.
+    dialog.answer(true, true);
     daemon.supportsUnarchiveAgent = true;
     seedAgent("a-race", {}, replica);
     const stayTab = open({ kind: "file", path: "src/stay.ts" });
@@ -1245,7 +1440,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("keeps the reopened agent tab and reports the error when resume fails with a generic 'not found' provider error", async () => {
-    const { closeTab, reopenClosedTab, daemon, errors } = setup();
+    const { closeTab, reopenClosedTab, daemon, dialog, errors } = setup();
+    dialog.answer(true);
     const keepTab = open({ kind: "file", path: "src/keep.ts" });
     const olderTab = open({ kind: "file", path: "src/older.ts" });
     seedAgent("a-cli-missing");

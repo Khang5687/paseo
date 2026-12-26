@@ -59,6 +59,12 @@ closes, because the tab replaces the pane the menu belongs to. The subagents tra
 store which sheet tab a row would show (`useSubagentSheetTab`), since the answer changes with the
 layout; a row with none opens its tab.
 
+On a popover the same `opensPage` row opens its page as a flyout beside the row, so the row has to
+tell the surface where it is: `ComposerTrackRow` registers itself as the page's anchor, the way a
+`MenuSubTrigger` does. A row that names a page without an anchor opens nothing on a wide screen
+(the flyout has nothing to sit beside), while the same row works on a phone, where pages replace
+the list.
+
 ## Pages
 
 A submenu is a page, declared as data on the surface and reached by a `MenuSubTrigger` whose `id`
@@ -207,6 +213,26 @@ per option. A menu whose every option is on screen at once does not survive its 
 Independent toggles stay on their page as a checkmark list. A pick-one group can share that page
 below a `MenuSeparator`; make selecting the checked row clear it, so "none" doesn't need a row of
 its own.
+
+## The chat menu
+
+A chat's menu is one list wherever it opens: the sidebar row's kebab, right click and long press,
+a Paseo subagent row's kebab, and the workspace top bar ⋯. Every surface renders `ChatMenuItems`
+(`packages/app/src/chat-menu/chat-menu-items.tsx`), which draws two labelled groups, This chat and
+Workspace, in the order `CHAT_MENU_GROUPS` fixes (`chat-menu/layout.ts`). A surface passes only the
+rows it can offer; a row left out keeps its neighbours in order, and an empty group draws nothing.
+
+- Add a chat or workspace row to `CHAT_MENU_GROUPS` and `ChatMenuItems`, never to one surface.
+  The sidebar and top bar menus were separate lists once and drifted into different rows and
+  orders.
+- Each surface keeps its own testIDs through the `testID(slug)` it passes.
+- Rows that are not about the chat or its workspace stay out of the list. The phone ⋯ puts its
+  tab, pane, script and plugin rows on one Tabs and tools page under the two groups; the ⋯ and
+  that row carry the dot while a script is unhealthy.
+
+Check route: at phone width (390×844) on the web app, tap a sidebar row's kebab and the top bar ⋯.
+Both show This chat then Workspace with the same rows in the same order, and the ⋯ ends with Tabs
+and tools ›, whose page holds Scripts, Reopen closed tab and the terminal profiles.
 
 ## Gotchas
 

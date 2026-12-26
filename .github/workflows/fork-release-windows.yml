@@ -1,0 +1,79 @@
+# Fork-only (Khang5687/paseo); never upstreamed. See docs/fork-releases.md.
+# Builds the Windows x64 installer of one commit and attaches it to a draft fork release.
+# scripts/fork-release.mjs dispatches it: `gh workflow run fork-release-windows.yml --ref main`.
+# A dispatch runs the workflow file from `main` and checks out any commit it is given, so a
+# release of a commit older than this file still gets a Windows build. Tags are never the trigger:
+# a tag push would run the file of the tagged commit, which may not have it.
+name: Fork Release Windows
+
+run-name: Fork release Windows ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit of fork main to build"
+        required: true
+        type: string
+      tag:
+        description: "Fork release tag (fork-YYYY.MM.DD.N)"
+        required: true
+        type: string
+      release:
+        description: "Lookup name of the draft release (gh release upload <this>)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      DESKTOP_PACKAGE_PATH: packages/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Install JS dependencies
+        run: node scripts/npm-retry.mjs ci
+
+      # Upstream's Windows job minus signing, arm64 and the update channel: the fork has no
+      # update feed for desktop installers, and the installer is never auto-updated.
+      - name: Build desktop installer
+        shell: bash
+        env:
+          EP_GH_IGNORE_TIME: true
+          PASEO_DESKTOP_SMOKE: "1"
+          PASEO_DESKTOP_SMOKE_ARTIFACT_DIR: ${{ runner.temp }}/desktop-smoke
+        run: npm run build:desktop -- --publish never --win nsis --x64
+
+      - name: Upload packaged smoke diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-smoke-windows-x64
+          path: ${{ runner.temp }}/desktop-smoke
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Attach the installer to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          installers=("$DESKTOP_PACKAGE_PATH"/release/Paseo-Setup-*-x64.exe)
+          test -f "${installers[0]}"
+          gh release upload "$RELEASE" "${installers[0]}" --clobber --repo "${{ github.repository }}"

@@ -1,7 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { darkHighlightColors, resolveSyntaxColors } from "@getpaseo/highlight/themes";
-import { DEFAULT_UI_FONT_STACK, REGISTERED_THEMES, type Theme } from "@/styles/theme";
-import { applyAppearance, type AppearanceInput } from "./apply";
+import {
+  darkHighlightColors,
+  resolveSyntaxColors,
+  SYNTAX_THEME_IDS,
+  type SyntaxColors,
+} from "@getpaseo/highlight/themes";
+import { assert as assertProperty, constantFrom, property } from "fast-check";
+import {
+  DEFAULT_DOT_COLORS,
+  DEFAULT_UI_FONT_STACK,
+  DOT_COLOR_SWATCHES,
+  REGISTERED_THEMES,
+  type Theme,
+} from "@/styles/theme";
+import { contrastRatio } from "@/utils/color";
+import { applyAppearance, resolveThemeSyntax, type AppearanceInput } from "./apply";
 
 // Override the global react-native-unistyles mock (vitest.setup.ts) so that
 // UnistylesRuntime.updateTheme is a spy that records (themeName, updater) calls.
@@ -37,8 +50,16 @@ interface FakeTheme {
     "4xl": number;
   };
   lineHeight: { diff: number };
+  contentLineRatio: number;
   contentMaxWidth: Theme["contentMaxWidth"];
-  colors: { foreground: string; syntax: Record<string, string> };
+  colors: {
+    foreground: string;
+    surface2: string;
+    signature: string;
+    statusDotCommand?: string;
+    statusDotWaiting?: string;
+    syntax: Record<string, string>;
+  };
 }
 
 function makeFakeTheme(): FakeTheme {
@@ -57,8 +78,9 @@ function makeFakeTheme(): FakeTheme {
       "4xl": 26,
     },
     lineHeight: { diff: 22 },
+    contentLineRatio: 1.4,
     contentMaxWidth: 820,
-    colors: { foreground: "#fff", syntax: {} },
+    colors: { foreground: "#fff", surface2: "#27272a", signature: "#seed", syntax: {} },
   };
 }
 
@@ -71,6 +93,9 @@ function makeInput(overrides: Partial<AppearanceInput> = {}): AppearanceInput {
     codeFontSize: 12,
     contentMaxWidth: 820,
     syntaxTheme: "one",
+    dotColors: DEFAULT_DOT_COLORS,
+    moreLineSpace: false,
+    biggerButtons: false,
     ...overrides,
   };
 }
@@ -112,6 +137,20 @@ describe("applyAppearance", () => {
     applyAppearance(makeInput({ contentMaxWidth }));
 
     expect(runCapturedUpdater().contentMaxWidth).toBe(cssWidth);
+  });
+
+  it("sets chat lines further apart on every theme, and leaves code lines alone", () => {
+    applyAppearance(makeInput({ moreLineSpace: true }));
+
+    for (let call = 0; call < ALL_THEME_KEYS.length; call++) {
+      const theme = runCapturedUpdater(call);
+      expect(theme.contentLineRatio).toBe(1.6);
+      expect(theme.lineHeight.diff).toBe(18);
+    }
+
+    updateTheme.mockClear();
+    applyAppearance(makeInput());
+    expect(runCapturedUpdater().contentLineRatio).toBe(1.4);
   });
 
   it("resolves an empty UI font family to the default stack", () => {
@@ -192,11 +231,36 @@ describe("applyAppearance", () => {
     expect(runCapturedUpdater().lineHeight.diff).toBe(Math.round(18 * 1.5)); // 27
   });
 
+  it.each([
+    ["purple", DOT_COLOR_SWATCHES.purple.dark],
+    ["orange", DOT_COLOR_SWATCHES.orange.dark],
+  ] as const)("paints colors.signature %s on every registered theme", (name, color) => {
+    applyAppearance(makeInput({ dotColors: { ...DEFAULT_DOT_COLORS, asksYou: name } }));
+
+    for (let call = 0; call < ALL_THEME_KEYS.length; call++) {
+      expect(runCapturedUpdater(call).colors.signature).toBe(color);
+    }
+  });
+
+  it("paints each Dot colours row into its own token, apart from Asks you", () => {
+    applyAppearance(
+      makeInput({ dotColors: { ...DEFAULT_DOT_COLORS, command: "pink", waiting: "amber" } }),
+    );
+
+    const { colors } = runCapturedUpdater();
+    expect(colors.signature).toBe(DOT_COLOR_SWATCHES.purple.dark);
+    expect(colors.statusDotCommand).toBe(DOT_COLOR_SWATCHES.pink.dark);
+    expect(colors.statusDotWaiting).toBe(DOT_COLOR_SWATCHES.amber.dark);
+  });
+
   it("swaps colors.syntax to the resolved palette for the named theme", () => {
     applyAppearance(makeInput({ syntaxTheme: "dracula" }));
 
-    const { colors } = runCapturedUpdater();
-    expect(colors.syntax).toEqual(resolveSyntaxColors("dracula", "dark"));
+    // Its comments are lifted to read on the code box, so they are not the palette's own.
+    const { comment, meta, ...syntax } = runCapturedUpdater().colors.syntax as SyntaxColors;
+    expect(resolveSyntaxColors("dracula", "dark")).toMatchObject(syntax);
+    expect(contrastRatio(comment, "#27272a")).toBeGreaterThanOrEqual(4.5);
+    expect(meta).toBe(comment);
   });
 
   it("resolves a syntax theme using the theme's own color scheme", () => {
@@ -206,4 +270,28 @@ describe("applyAppearance", () => {
     expect(runCapturedUpdater().colors.syntax).toEqual(darkHighlightColors);
     expect(runCapturedUpdater().colors.syntax).toEqual(resolveSyntaxColors("github", "dark"));
   });
+});
+
+const themeKeys = constantFrom(
+  ...(Object.keys(REGISTERED_THEMES) as (keyof typeof REGISTERED_THEMES)[]),
+);
+
+it("rule: a comment in a code box is easy to read, whatever theme and code colors he picks", () => {
+  assertProperty(
+    property(themeKeys, constantFrom(...SYNTAX_THEME_IDS), (key, syntaxTheme) => {
+      updateTheme.mockClear();
+      applyAppearance(makeInput({ syntaxTheme }));
+      const [, updater] = updateTheme.mock.calls.find(([name]) => name === key)!;
+      const { colors } = (updater as (theme: Theme) => Theme)(REGISTERED_THEMES[key]);
+      // WCAG's floor for text of this size.
+      expect(contrastRatio(colors.syntax.comment, colors.surface2)).toBeGreaterThanOrEqual(4.5);
+    }),
+  );
+});
+
+it("lifts One's comments on Ghostty's grey box", () => {
+  const { colors } = REGISTERED_THEMES.darkGhostty;
+  const { comment } = resolveThemeSyntax("one", { colorScheme: "dark", colors });
+  expect(contrastRatio("#5c6370", colors.surface2)).toBeLessThan(2.5);
+  expect(contrastRatio(comment, colors.surface2)).toBeGreaterThanOrEqual(4.5);
 });

@@ -6,7 +6,6 @@ import { StyleSheet } from "react-native-unistyles";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ProjectIconSource } from "@getpaseo/protocol/messages";
-import { getUploadMaxBytes } from "@/attachments/upload-limit";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { Button } from "@/components/ui/button";
@@ -23,14 +22,19 @@ import {
 } from "@/projects/edit-form";
 import { importProjectIconFromUrl } from "@/projects/import-project-icon";
 import { toErrorMessage } from "@/utils/error-messages";
+import { readUploadSourceBytes } from "@/attachments/upload-source";
+
+/** One host's copy of the project. A save writes the same name and icon to every target. */
+export interface ProjectEditTarget {
+  projectId: string;
+  client: DaemonClient;
+}
 
 export interface ProjectEditSheetProps {
   visible: boolean;
   onClose: () => void;
-  serverId: string;
-  projectId: string;
+  targets: readonly ProjectEditTarget[];
   projectViewKey: string;
-  client: DaemonClient;
   /** False on hosts that predate custom project icons — the icon field is hidden. */
   supportsCustomIcon: boolean;
   snapshot: ProjectEditFormSnapshot;
@@ -40,9 +44,8 @@ export interface ProjectEditSheetProps {
 export function ProjectEditSheet({
   visible,
   onClose,
-  projectId,
+  targets,
   projectViewKey,
-  client,
   supportsCustomIcon,
   snapshot,
 }: ProjectEditSheetProps) {
@@ -55,8 +58,7 @@ export function ProjectEditSheet({
   const state = useSyncExternalStore(form.subscribe, form.getState, form.getState);
 
   const mutation = useMutation({
-    mutationFn: (submission: ProjectEditSubmission) =>
-      submitProjectEdit({ client, projectId, submission }),
+    mutationFn: (submission: ProjectEditSubmission) => submitProjectEdit({ targets, submission }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast.show(t("settings.project.edit.savedToast"), { variant: "success" });
@@ -81,9 +83,9 @@ export function ProjectEditSheet({
     form.setPickedImage({
       fileName: file.fileName,
       mimeType: file.mimeType,
-      data: Buffer.from(await file.readBytes(getUploadMaxBytes(client))).toString("base64"),
+      data: Buffer.from(await readUploadSourceBytes(await file.openSource())).toString("base64"),
     });
-  }, [client, form, pickFiles]);
+  }, [form, pickFiles]);
 
   const handleChooseImage = useCallback(() => {
     void chooseImage();
@@ -222,24 +224,25 @@ async function step<T>(scope: ProjectEditFormError["scope"], run: () => Promise<
 }
 
 /**
- * One submit, up to two RPCs. Icon bytes are acquired before either RPC runs
- * because that is the step most likely to fail; past that point both RPCs take
- * the same inputs on a retry, so a failure between them is safe to submit again.
+ * One submit, up to two RPCs per target. Icon bytes are acquired once, before any RPC runs,
+ * because that is the step most likely to fail; past that point every RPC takes the same
+ * inputs on a retry, so a failure part way through is safe to submit again.
  */
-async function submitProjectEdit(input: {
-  client: DaemonClient;
-  projectId: string;
+export async function submitProjectEdit(input: {
+  targets: readonly ProjectEditTarget[];
   submission: ProjectEditSubmission;
 }): Promise<void> {
-  const { client, projectId, submission } = input;
+  const { targets, submission } = input;
   const { rename, icon } = submission;
 
   const source = icon ? await step("icon", () => acquireIconSource(icon)) : null;
-  if (rename) {
-    await step("name", () => client.renameProject(projectId, rename.customName));
-  }
-  if (source) {
-    await step("icon", () => client.setProjectIcon(projectId, source));
+  for (const { client, projectId } of targets) {
+    if (rename) {
+      await step("name", () => client.renameProject(projectId, rename.customName));
+    }
+    if (source) {
+      await step("icon", () => client.setProjectIcon(projectId, source));
+    }
   }
 }
 

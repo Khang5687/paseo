@@ -15,7 +15,13 @@ import { startWatchdog } from "./src/watchdog";
 import { RootApp } from "./src/root-app";
 
 import { startAppRuntime } from "./src/bootstrap-app-runtime";
+import { startSendOutbox } from "./src/composer/outbox";
+import { startAnswerSync } from "./src/questions/answer-store";
 
 startWatchdog();
+// Sends photos left unsent when the app last closed; registers the Android sending service's task.
+startSendOutbox();
+// Answers to open questions given while a host was away reach it when it is back.
+startAnswerSync();
 startAppRuntime();
 renderRootComponent(RootApp);

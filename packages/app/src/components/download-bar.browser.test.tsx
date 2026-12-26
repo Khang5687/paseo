@@ -1,0 +1,84 @@
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { i18n as testI18n } from "@/i18n/i18next";
+import { RetainedPanelActivity } from "@/components/retained-panel";
+import { useDownloadStore, type Download } from "@/stores/download-store";
+import type * as Layout from "@/constants/layout";
+import { DownloadStrip } from "./download-bar";
+
+void testI18n;
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+vi.mock("@/constants/layout", async (importOriginal) => ({
+  ...(await importOriginal<typeof Layout>()),
+  useIsCompactFormFactor: () => true,
+}));
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
+  useDownloadStore.setState({ downloads: new Map(), activeDownloadId: null });
+});
+
+function showDownload(): void {
+  const download: Download = {
+    id: "d1",
+    serverId: "omen",
+    scopeId: "omen",
+    fileName: "invoice-dec.pdf",
+    status: "downloading",
+    startedAt: 0,
+  };
+  useDownloadStore.setState({ downloads: new Map([["d1", download]]), activeDownloadId: "d1" });
+}
+
+// A header as a screen holds it: kept but hidden (a workspace the owner left), or on screen.
+function Header({ name, active }: { name: string; active: boolean }) {
+  return (
+    <RetainedPanelActivity active={active}>
+      <div data-testid={name}>
+        <DownloadStrip />
+      </div>
+    </RetainedPanelActivity>
+  );
+}
+
+function stripOwners(): string[] {
+  return [...document.querySelectorAll('[data-testid="download-bar"]')].map(
+    (strip) => strip.closest("[data-testid^='header-']")?.getAttribute("data-testid") ?? "",
+  );
+}
+
+describe("the phone's download strip", () => {
+  it("shows once, under the newest header on screen, however many headers are mounted", () => {
+    showDownload();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const render = (pushed: boolean) =>
+      act(() =>
+        root?.render(
+          <>
+            <Header name="header-kept-workspace" active={false} />
+            <Header name="header-chat" active />
+            {pushed ? <Header name="header-saved-file" active /> : null}
+          </>,
+        ),
+      );
+
+    render(true);
+    expect(stripOwners()).toEqual(["header-saved-file"]);
+    expect(document.body.textContent).toContain("invoice-dec.pdf");
+
+    // Back from the pushed screen: the chat's header holds it again.
+    render(false);
+    expect(stripOwners()).toEqual(["header-chat"]);
+  });
+});

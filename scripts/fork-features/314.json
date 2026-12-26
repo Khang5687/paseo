@@ -1,0 +1,10 @@
+{
+  "pr": 314,
+  "title": "feat(app): Agent usage page from the usage store",
+  "tests": [
+    "packages/server/src/server/usage-store/reader.test.ts",
+    "packages/app/src/usage-store/model.test.ts",
+    "packages/app/src/sidebar-nav/model.test.ts",
+    "packages/app/src/sidebar-nav/arrangement.test.ts"
+  ]
+}

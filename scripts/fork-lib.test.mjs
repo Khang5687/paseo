@@ -1,0 +1,434 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import {
+  conflictBlocks,
+  FEATURES_DIR,
+  featureVerdicts,
+  forkOwnersAt,
+  loadFeatures,
+  parseBlameOwners,
+  parseHunks,
+  memAvailableGb,
+  parseNameStatusLog,
+  pickE2eWorkers,
+  planShards,
+  planTestRuns,
+  playwrightFileResults,
+  playwrightFileSeconds,
+  playwrightRetried,
+  riskReport,
+  validateFeatures,
+  vitestFileResults,
+  vitestFileSeconds,
+} from "./fork-lib.mjs";
+
+const queue = {
+  pr: 58,
+  title: "keep images on queued messages",
+  tests: ["packages/app/src/composer/daemon-queue.test.ts"],
+  e2e: ["packages/app/e2e/browser/queue-controls.spec.ts"],
+};
+const relay = {
+  pr: 57,
+  title: "relay hello rejection",
+  tests: ["packages/server/src/server/websocket-server.relay-reconnect.test.ts"],
+};
+const docs = { pr: 8, title: "handoff docs", untested: "docs only", tests: [] };
+
+test("a test upstream deleted fails validation", () => {
+  const exists = (file) => file !== queue.tests[0];
+  assert.deepEqual(validateFeatures([queue, relay, docs], { exists, mergedPrs: [] }), [
+    "#58: test packages/app/src/composer/daemon-queue.test.ts no longer exists (moved or deleted upstream?).",
+  ]);
+});
+
+test("a merged fork PR without an entry, or an entry with nothing guarding it, fails", () => {
+  const bare = { pr: 60, title: "new feature", tests: [] };
+  const errors = validateFeatures([queue, bare], {
+    exists: () => true,
+    mergedPrs: [58, 59, 60],
+  });
+  assert.deepEqual(errors, [
+    "#59 is merged on main but has no scripts/fork-features/59.json.",
+    '#60 lists no tests and no "untested" reason.',
+  ]);
+});
+
+test("retired features are neither validated nor run", () => {
+  const retired = { ...queue, retired: "upstream shipped its own" };
+  assert.deepEqual(validateFeatures([retired], { exists: () => false, mergedPrs: [58] }), []);
+  assert.deepEqual(featureVerdicts([retired], new Map()), []);
+});
+
+test("test runs split by package, with app browser tests in the browser project", () => {
+  const runs = planTestRuns([
+    "packages/app/src/a.test.ts",
+    "packages/app/src/b.browser.test.tsx",
+    "packages/server/src/c.test.ts",
+    "plugins/muse-provider/test/provider.test.ts",
+    "scripts/fork-lib.test.mjs",
+    "packages/app/src/a.test.ts",
+  ]);
+  assert.deepEqual(
+    runs.map((run) => [run.kind, run.cwd, run.project, run.files]),
+    [
+      ["vitest", "packages/app", "unit", ["packages/app/src/a.test.ts"]],
+      ["vitest", "packages/app", "browser", ["packages/app/src/b.browser.test.tsx"]],
+      ["vitest", "packages/server", undefined, ["packages/server/src/c.test.ts"]],
+      ["vitest", "plugins", undefined, ["plugins/muse-provider/test/provider.test.ts"]],
+      ["node-test", ".", undefined, ["scripts/fork-lib.test.mjs"]],
+    ],
+  );
+});
+
+test("a test file missing from the runner's report counts as failed", () => {
+  const report = {
+    testResults: [
+      {
+        name: "/repo/packages/app/src/a.test.ts",
+        status: "passed",
+        assertionResults: [{ status: "passed" }],
+      },
+    ],
+  };
+  const results = vitestFileResults(report, "/repo", [
+    "packages/app/src/a.test.ts",
+    "packages/app/src/crashed.test.ts",
+  ]);
+  assert.deepEqual(
+    [...results],
+    [
+      ["packages/app/src/a.test.ts", true],
+      ["packages/app/src/crashed.test.ts", false],
+    ],
+  );
+  assert.equal(vitestFileResults(null, "/repo", ["x.test.ts"]).get("x.test.ts"), false);
+});
+
+test("a file Vitest calls passed without running a test in it counts as failed", () => {
+  // What Vitest writes for every browser file when Chromium is missing.
+  const report = {
+    testResults: [
+      { name: "/repo/packages/app/src/a.browser.test.tsx", status: "passed", assertionResults: [] },
+    ],
+  };
+  const file = "packages/app/src/a.browser.test.tsx";
+  assert.equal(vitestFileResults(report, "/repo", [file]).get(file), false);
+});
+
+test("the seconds of a Vitest run are shared out by test time and add up to the run", () => {
+  const report = {
+    testResults: [
+      { name: "/repo/a.test.ts", startTime: 0, endTime: 8_500 },
+      { name: "/repo/b.test.ts", startTime: 0, endTime: 500 },
+    ],
+  };
+  const seconds = vitestFileSeconds(report, "/repo", 5);
+  assert.equal(seconds.get("a.test.ts") + seconds.get("b.test.ts"), 5);
+  assert.equal(seconds.get("a.test.ts") / seconds.get("b.test.ts"), 9);
+});
+
+test("a spec's seconds are its tests' last tries, nested describes included", () => {
+  const spec = (...durations) => ({
+    ok: true,
+    tests: [{ results: durations.map((duration) => ({ duration })) }],
+  });
+  const report = {
+    suites: [
+      { file: "a.spec.ts", specs: [spec(30_000, 4_000)], suites: [{ specs: [spec(2_000)] }] },
+    ],
+  };
+  assert.deepEqual([...playwrightFileSeconds(report, "e2e")], [["e2e/a.spec.ts", 6]]);
+});
+
+test("a spec that passed only on its second try is named, with the first try's cost and error", () => {
+  const message = "\u001b[31mTest timeout of 240000ms exceeded.\u001b[39m\nat a.spec.ts:3";
+  const failed = { status: "timedOut", duration: 240_100, errors: [{ message }] };
+  const passed = { status: "passed", duration: 9_000, errors: [] };
+  const spec = (title, ...results) => ({ title, tests: [{ results }] });
+  const report = {
+    suites: [
+      {
+        file: "a.spec.ts",
+        specs: [spec("first try", passed), spec("never", failed, failed)],
+        suites: [{ specs: [spec("second try", failed, passed)] }],
+      },
+    ],
+  };
+  assert.deepEqual(playwrightRetried(report, "e2e"), [
+    'e2e/a.spec.ts "second try" (240 s, Test timeout of 240000ms exceeded.)',
+  ]);
+});
+
+test("the shards hold every file exactly once, for any count and any known times", () => {
+  const files = Array.from({ length: 37 }, (_, index) => `t${index}.test.ts`);
+  const seconds = Object.fromEntries(files.slice(0, 20).map((file, index) => [file, index ** 2]));
+  for (const count of [1, 2, 7, 40]) {
+    const shards = planShards(
+      [...files, files[0]],
+      { ...seconds, "deleted.test.ts": 999 },
+      count,
+      3,
+    );
+    assert.equal(shards.length, count);
+    assert.deepEqual(shards.flat().sort(), [...files].sort());
+  }
+});
+
+test("every machine computes the same shards whatever order it lists the files in", () => {
+  const files = ["a", "b", "c", "d", "e"];
+  assert.deepEqual(
+    planShards(files, { a: 5 }, 2, 1),
+    planShards(files.toReversed(), { a: 5 }, 2, 1),
+  );
+});
+
+test("one long file gets a shard of its own while the short ones share", () => {
+  const shards = planShards(["long", "x", "y", "z"], { long: 90, x: 30, y: 30, z: 30 }, 2, 1);
+  assert.deepEqual(shards, [["long"], ["x", "y", "z"]]);
+});
+
+test("a spec file fails if any test in any nested describe failed", () => {
+  const report = {
+    suites: [
+      {
+        file: "queue-controls.spec.ts",
+        specs: [{ ok: true }],
+        suites: [{ specs: [{ ok: false }] }],
+      },
+      { file: "skins.spec.ts", specs: [{ ok: true }] },
+    ],
+  };
+  const results = playwrightFileResults(report, "packages/app/e2e/browser", [
+    "packages/app/e2e/browser/queue-controls.spec.ts",
+    "packages/app/e2e/browser/skins.spec.ts",
+  ]);
+  assert.deepEqual([...results.values()], [false, true]);
+});
+
+test("a spec file missing from Playwright's report counts as failed", () => {
+  const report = { suites: [{ file: "skins.spec.ts", specs: [{ ok: true }] }] };
+  const results = playwrightFileResults(report, "packages/app/e2e/browser", [
+    "packages/app/e2e/browser/queue-controls.spec.ts",
+    "packages/app/e2e/browser/skins.spec.ts",
+  ]);
+  assert.deepEqual([...results.values()], [false, true]);
+});
+
+test("a feature fails when any guard fails and is not-run when none ran", () => {
+  const results = new Map([
+    [queue.tests[0], true],
+    [queue.e2e[0], false],
+  ]);
+  assert.deepEqual(
+    featureVerdicts([queue, relay, docs], results).map((v) => [v.pr, v.status, v.failed]),
+    [
+      [58, "fail", [queue.e2e[0]]],
+      [57, "not-run", []],
+      [8, "untested", []],
+    ],
+  );
+});
+
+const FORK = "a".repeat(40);
+const UPSTREAM = "b".repeat(40);
+
+/** A blame of `lines`, where each entry is [owner, text] and owner "fork" means PR #57. */
+function blameOf(lines) {
+  const porcelain = lines
+    .map(([owner, text], index) =>
+      [
+        `${owner === "fork" ? FORK : UPSTREAM} ${index + 1} ${index + 1} 1`,
+        "author x",
+        `\t${text}`,
+      ].join("\n"),
+    )
+    .join("\n");
+  return parseBlameOwners(porcelain, (sha) => (sha === FORK ? 57 : null));
+}
+
+const serverFile = blameOf([
+  ["up", "const WS_CLOSE_SERVER_SHUTDOWN = 1001;"],
+  ["up", "const WS_PROTOCOL_VERSION = 1;"],
+  ["fork", "// Let relay clients read the rejection before the close."],
+  ["fork", "export const RELAY_HELLO_REJECTION_CLOSE_DELAY_MS = 1_000;"],
+  ["up", "const WS_RUNTIME_METRICS_FLUSH_MS = 30_000;"],
+  ["up", "const OWNER_SESSION_ADMISSION = {"],
+  ["up", "};"],
+  ["up", ""],
+  ["up", "function a() {"],
+  ["up", "  return 1;"],
+  ["up", "}"],
+  ["up", ""],
+  ["up", "function b() {"],
+  ["up", "  return 2;"],
+  ["up", "}"],
+]);
+
+test("blame lines written by a fork PR are owned by it, upstream lines by nobody", () => {
+  assert.deepEqual(serverFile.owners.slice(0, 5), [null, null, 57, 57, null]);
+  assert.equal(serverFile.lines[3], "export const RELAY_HELLO_REJECTION_CLOSE_DELAY_MS = 1_000;");
+});
+
+test("an upstream hunk next to fork lines names the fork PR; one far away names nobody", () => {
+  const near = parseHunks(
+    ["@@ -6,3 +6,3 @@", " const OWNER_SESSION_ADMISSION = {", "-};", "+} as const;", " "].join(
+      "\n",
+    ),
+  );
+  const far = parseHunks(
+    ["@@ -13,3 +13,3 @@", " function b() {", "-  return 2;", "+  return 3;", " }"].join("\n"),
+  );
+  assert.deepEqual([...forkOwnersAt(serverFile, near, 3)], [57]);
+  assert.deepEqual([...forkOwnersAt(serverFile, far, 3)], []);
+});
+
+test("an upstream hunk spanning lines the fork inserted between is found through its unique lines", () => {
+  // Upstream's old side has the two constants adjacent; on fork main the fork's lines sit between.
+  const hunks = parseHunks(
+    [
+      "@@ -2,2 +2,3 @@",
+      " const WS_PROTOCOL_VERSION = 1;",
+      "-const WS_RUNTIME_METRICS_FLUSH_MS = 30_000;",
+      "+// Flush once a minute.",
+      "+const WS_RUNTIME_METRICS_FLUSH_MS = 60_000;",
+    ].join("\n"),
+  );
+  assert.deepEqual([...forkOwnersAt(serverFile, hunks, 0)], [57]);
+});
+
+test("a block that is not in the file and has no unique line names every fork PR in the file", () => {
+  // "}" appears twice and never twice in a row, so the block cannot be placed.
+  assert.deepEqual([...forkOwnersAt(serverFile, [["}", "}"]], 0)], [57]);
+  assert.deepEqual([...forkOwnersAt(serverFile, [[]], 0)], [57]);
+});
+
+test("conflict blocks are the ours side, in both merge and diff3 marker styles", () => {
+  const text = [
+    "a",
+    "<<<<<<< HEAD",
+    "ours 1",
+    "=======",
+    "theirs 1",
+    ">>>>>>> upstream/main",
+    "b",
+    "<<<<<<< HEAD",
+    "ours 2",
+    "||||||| base",
+    "base 2",
+    "=======",
+    "theirs 2",
+    ">>>>>>> upstream/main",
+  ].join("\n");
+  assert.deepEqual(conflictBlocks(text), [["ours 1"], ["ours 2"]]);
+});
+
+test("name-status logs keep each change's status, both paths of a rename", () => {
+  const commits = parseNameStatusLog(
+    [
+      "\0abc1234\tfix(queue): rework queue track",
+      "M\tpackages/app/src/composer/daemon-queue.ts",
+      "D\tpackages/app/src/composer/daemon-queue.test.ts",
+      "",
+      "\0def5678\trefactor: move relay code",
+      "R100\tpackages/server/src/server/websocket-server.ts\tpackages/server/src/server/ws/server.ts",
+    ].join("\n"),
+  );
+  assert.deepEqual(commits, [
+    {
+      sha: "abc1234",
+      subject: "fix(queue): rework queue track",
+      changes: [
+        { status: "M", file: "packages/app/src/composer/daemon-queue.ts" },
+        { status: "D", file: "packages/app/src/composer/daemon-queue.test.ts" },
+      ],
+    },
+    {
+      sha: "def5678",
+      subject: "refactor: move relay code",
+      changes: [
+        { status: "R", file: "packages/server/src/server/websocket-server.ts" },
+        { status: "R", file: "packages/server/src/server/ws/server.ts" },
+      ],
+    },
+  ]);
+});
+
+test("the risk report groups touches by fork owner, most-touched first", () => {
+  const report = riskReport([
+    { sha: "abc", subject: "one", file: "a.ts", owners: new Set([58]) },
+    { sha: "abc", subject: "one", file: "b.ts", owners: new Set([58, 57]) },
+    { sha: "def", subject: "two", file: "a.ts", owners: new Set([58]) },
+  ]);
+  assert.deepEqual(report, [
+    {
+      owner: 58,
+      commits: [
+        { sha: "abc", subject: "one", files: ["a.ts", "b.ts"] },
+        { sha: "def", subject: "two", files: ["a.ts"] },
+      ],
+    },
+    { owner: 57, commits: [{ sha: "abc", subject: "one", files: ["b.ts"] }] },
+  ]);
+});
+
+test("features load from one file per PR, ordered by PR number", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-features-"));
+  try {
+    mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
+    for (const feature of [queue, docs, relay]) {
+      writeFileSync(path.join(root, FEATURES_DIR, `${feature.pr}.json`), JSON.stringify(feature));
+    }
+    assert.deepEqual(
+      loadFeatures(root).map((feature) => feature.pr),
+      [8, 57, 58],
+    );
+    writeFileSync(path.join(root, FEATURES_DIR, "99.json"), JSON.stringify(relay));
+    assert.throws(() => loadFeatures(root), /99\.json has "pr": 57/);
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+test("a feature file with a missing or wrong test list is a named problem, not a crash", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-features-"));
+  try {
+    mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
+    const write = (feature) =>
+      writeFileSync(path.join(root, FEATURES_DIR, `${feature.pr}.json`), JSON.stringify(feature));
+    write({ pr: 1, title: "no tests" });
+    write({ pr: 2, title: "wrong e2e", tests: [], e2e: "a.spec.ts" });
+    write({ pr: 3, title: "empty is valid", tests: [], untested: "docs only" });
+    const features = loadFeatures(root);
+    assert.deepEqual(validateFeatures(features, { exists: () => true, mergedPrs: [] }), [
+      'scripts/fork-features/1.json: "tests" must be a list of test files.',
+      'scripts/fork-features/2.json: "e2e" must be a list of test files.',
+    ]);
+    assert.deepEqual(
+      featureVerdicts(features, new Map()).map((verdict) => verdict.status),
+      ["not-run", "not-run", "untested"],
+    );
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+test("e2e workers follow free memory, less what the parallel steps may still claim", () => {
+  assert.deepEqual(
+    [5.9, 6, 8.9, 9, 20].map((gb) => pickE2eWorkers(gb)),
+    [1, 2, 2, 3, 3],
+  );
+  assert.equal(pickE2eWorkers(14, 5), 3);
+  assert.equal(pickE2eWorkers(13.9, 5), 2);
+  assert.equal(pickE2eWorkers(11, 5), 2);
+  assert.equal(pickE2eWorkers(10.9, 5), 1);
+});
+
+test("MemAvailable is read from /proc/meminfo text", () => {
+  const meminfo = "MemTotal:       31457280 kB\nMemFree:  100 kB\nMemAvailable:   10485760 kB\n";
+  assert.equal(memAvailableGb(meminfo), 10);
+  assert.equal(memAvailableGb("MemTotal: 1 kB\n"), null);
+});

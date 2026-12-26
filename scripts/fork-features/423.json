@@ -1,0 +1,6 @@
+{
+  "pr": 423,
+  "title": "fix(app): give the line above the message box its room back on phones",
+  "tests": ["packages/app/src/markup/show-me.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/phone-chat-room.spec.ts"]
+}

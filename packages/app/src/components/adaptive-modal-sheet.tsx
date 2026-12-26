@@ -766,7 +766,18 @@ export function getDialogPresentation({
   };
 }
 
+/**
+ * Nothing is built until the sheet is first shown: most sheets are never opened, and a closed one
+ * would run again each time its panel is hidden or shown.
+ */
 export function AdaptiveModalSheet(props: AdaptiveModalSheetProps) {
+  const { visible } = props;
+  const [used, setUsed] = useState(visible);
+  if (visible && !used) setUsed(true);
+  return used ? <UsedModalSheet {...props} /> : null;
+}
+
+function UsedModalSheet(props: AdaptiveModalSheetProps) {
   const panelActive = isWeb ? use(RetainedPanelActiveContext) : true;
   const isCompact = useIsCompactFormFactor();
   const { visible, onClose, onDismiss } = props;

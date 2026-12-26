@@ -1,3 +1,4 @@
+import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
 import {
   supportsConfigurableComposerSendKeys,
   useHardwareKeyboardPresent,
@@ -13,6 +14,7 @@ import {
   useComposerFullscreen,
   type ComposerEditingSession,
 } from "@/composer/editing-session";
+import { useComfortPart } from "@/appearance/comfort";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { View, Platform, Text, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import {
@@ -33,7 +35,7 @@ import {
   TOOLBAR_CONTROL_GAP,
   TOOLBAR_CONTROL_HEIGHT,
   TOOLBAR_DISC_GLYPH_SIZES,
-  TOOLBAR_DISC_SIZE,
+  toolbarDiscSize,
   toolbarGlyphsFor,
   toolbarGlyphTone,
   type ToolbarGlyph,
@@ -58,11 +60,15 @@ import Plus from "lucide-react-native/icons/plus";
 import Square from "lucide-react-native/icons/square";
 import * as Haptics from "expo-haptics";
 import { awaitsDictationDecision, useDictation } from "@/hooks/use-dictation";
-import { hasFinePointer } from "@/hooks/pointer-capabilities";
+import { hasFinePointer, usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { DictationOverlay } from "@/components/dictation-controls";
 import { RealtimeVoiceOverlay } from "@/components/realtime-voice-overlay";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
+import {
+  useComposerInputHeightStore,
+  type ComposerInputLayout,
+} from "@/stores/composer-input-height-store";
 import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
@@ -75,6 +81,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Shortcut } from "@/components/ui/shortcut";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
@@ -89,8 +96,14 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { RenderProfile } from "@/utils/render-profiler";
 import { ComposerInputPresentation } from "./presentation";
+import { ComposerResizeGrip } from "./resize-grip";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { convertLinkedPasteToMarkdown } from "@/composer/pasted-text";
+import {
+  type PrimaryActionKind,
+  showsStopBesideSend,
+  showsVoiceModeBesidePrimary,
+} from "@/composer/voice-mode-offer";
 import type { NativePastedFile } from "@/composer/native-pasted-image";
 import {
   PromptEditor,
@@ -104,6 +117,7 @@ import {
 } from "@/rich-text";
 import { renderPromptToken } from "@/composer/token-pill";
 import { composerLineHeight } from "@/composer/line-height";
+import { recordTap } from "@/usage-store/taps";
 import {
   resolveSendTooltipLabel,
   resolveSubmitAccessibilityHint,
@@ -113,20 +127,24 @@ import {
 } from "./labels";
 import {
   applyDictationTranscript,
+  clampComposerInputHeight,
   computeCanStartDictation,
   resolveAlternateSendAction,
   resolveComposerSubmitBehavior,
   resolveComposerSurfacePresentation,
+  resolveComposerMaxInputHeight,
   resolveComposerSurfaceText,
   resolvePromptResetKey,
   shouldResetPromptInput,
   resolveMessageInputEnterAction,
   resolveRetainedSelection,
+  resolveSendNowBehavior,
   resolveShouldSubmitOnEnter,
   runAlternateSendAction,
   runDefaultSendAction,
   runMessageInputKeyboardAction,
   stopRealtimeVoice,
+  type SendBehavior,
   type MessageInputKeyboardActionKind,
 } from "./state";
 
@@ -143,6 +161,9 @@ export interface AttachmentMenuItem {
   onSelect: () => void;
   disabled?: boolean;
   icon?: React.ReactElement | null;
+  description?: string;
+  /** Makes the row an on/off toggle that keeps the menu open; `onSelect` flips it. */
+  checked?: boolean;
 }
 
 export interface ComposerInputSnapshot {
@@ -163,6 +184,14 @@ export interface MessageInputProps {
   submissionError?: React.ReactNode;
   value: string;
   onChangeText: (text: string) => void;
+  /**
+   * Runs on each user edit before it is published. A non-null result replaces the edit, for
+   * example to delete a whole attachment token when a keystroke touched part of it.
+   */
+  reconcileTextEdit?: (
+    previous: string,
+    next: string,
+  ) => { text: string; selection: { start: number; end: number } } | null;
   onSubmit: (payload: MessagePayload) => void;
   /** When true, the submit button is enabled even without text or images (e.g. external attachment selected). */
   hasExternalContent?: boolean;
@@ -201,12 +230,19 @@ export interface MessageInputProps {
   activeActionContent?: React.ReactNode;
   voiceServerId?: string;
   voiceAgentId?: string;
+  /** The chat's agent id for the dictation stream. None in a draft composer, which has no agent. */
+  dictationAgentId?: string;
+  /** Where a failed dictation is kept on the device until it is sent or discarded. */
+  dictationKeepKey?: string;
   /** When true and there's sendable content, calls onQueue instead of onSubmit */
   isAgentRunning?: boolean;
   /** Controls what the default send action (Enter, send button, dictation) does when the agent is
    *  running. "interrupt" and "steer" send immediately, "queue" queues. Required so the default
    *  lives only in DEFAULT_CLIENT_SETTINGS. */
-  defaultSendBehavior: "interrupt" | "steer" | "queue";
+  defaultSendBehavior: SendBehavior;
+  /** What the alternate send action (Mod+Enter under the Enter shortcut, long-press on Send)
+   *  does when the agent is running. */
+  alternateSendBehavior: SendBehavior;
   sendShortcut: SendShortcut;
   /** Callback for queue button when agent is running */
   onQueue?: (payload: MessagePayload) => void;
@@ -244,10 +280,10 @@ export interface MessageInputRef {
   /** Clamped to the text the input holds. */
   setSelection: (selection: PromptSelection) => void;
   runKeyboardAction: (action: MessageInputKeyboardActionKind) => boolean;
+  /** Marks the draft as spoken, as if its text came from the message box mic. */
+  markSpoken: () => void;
 }
 
-const DEFAULT_MAX_INPUT_HEIGHT = 160;
-const MAX_INPUT_VIEWPORT_RATIO = 0.5;
 const MIN_INPUT_HEIGHT = composerMinInputHeight;
 function glyphColorMapping(glyph: ToolbarGlyph, hovered: boolean) {
   return toolbarGlyphTone(glyph, hovered) === "foreground"
@@ -278,17 +314,32 @@ function AttachButtonIcon({
 function AttachmentMenuList({ items }: { items: AttachmentMenuItem[] }) {
   return (
     <>
-      {items.map((item) => (
-        <DropdownMenuItem
-          key={item.id}
-          testID={`message-input-attachment-menu-item-${item.id}`}
-          disabled={item.disabled}
-          onSelect={item.onSelect}
-          leading={item.icon ?? null}
-        >
-          {item.label}
-        </DropdownMenuItem>
-      ))}
+      {items.map((item) =>
+        item.checked === undefined ? (
+          <DropdownMenuItem
+            key={item.id}
+            testID={`message-input-attachment-menu-item-${item.id}`}
+            disabled={item.disabled}
+            onSelect={item.onSelect}
+            leading={item.icon ?? null}
+            description={item.description}
+          >
+            {item.label}
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuCheckboxItem
+            key={item.id}
+            testID={`message-input-attachment-menu-item-${item.id}`}
+            disabled={item.disabled}
+            checked={item.checked}
+            onToggle={item.onSelect}
+            leading={item.icon ?? null}
+            description={item.description}
+          >
+            {item.label}
+          </DropdownMenuCheckboxItem>
+        ),
+      )}
     </>
   );
 }
@@ -597,6 +648,14 @@ function useAutoFocusOnWebEffect(
   }, [autoFocus, autoFocusKey]);
 }
 
+function shouldShowFocusBorder(input: {
+  focused: boolean;
+  readOnly: boolean;
+  disabled: boolean;
+}): boolean {
+  return input.focused && !input.readOnly && !input.disabled;
+}
+
 function MessageInputAutoFocus({
   enabled,
   autoFocusKey,
@@ -627,6 +686,7 @@ function MessageInputOverlay({
   onRetryFailedRecording,
   onDiscardFailedRecording,
   onRealtimeVoiceStop,
+  agentStopContent,
 }: {
   showDictationOverlay: boolean;
   showRealtimeOverlay: boolean;
@@ -650,6 +710,7 @@ function MessageInputOverlay({
   onRetryFailedRecording: () => void;
   onDiscardFailedRecording: () => void;
   onRealtimeVoiceStop: () => void;
+  agentStopContent: React.ReactNode;
 }) {
   if (showDictationOverlay) {
     const awaitsAcknowledgement = awaitsDictationDecision(dictationStatus);
@@ -672,6 +733,7 @@ function MessageInputOverlay({
   if (showRealtimeOverlay && voice) {
     return (
       <RealtimeVoiceOverlay
+        agentStop={agentStopContent}
         isMuted={voice.isMuted}
         isSwitching={voice.isVoiceSwitching}
         onToggleMute={voice.toggleMute}
@@ -738,6 +800,7 @@ interface ComposerTextSurfaceProps {
   focusHintVisible: boolean;
   focusInputKeys: ShortcutChord | null | undefined;
   focusHintLabel: string;
+  onInputLayout: (event: LayoutChangeEvent) => void;
   tokenize: PromptTokenizer | undefined;
 }
 
@@ -778,7 +841,10 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
     );
   }
   return (
-    <View style={[styles.textInputScrollWrapper, props.fullscreen && styles.fullscreenTextSurface]}>
+    <View
+      style={[styles.textInputScrollWrapper, props.fullscreen && styles.fullscreenTextSurface]}
+      onLayout={props.onInputLayout}
+    >
       <ThemedPromptEditor
         ref={props.editorRef}
         uniProps={props.monospace ? monoPromptAppearance : uiPromptAppearance}
@@ -926,8 +992,6 @@ function SendButtonTooltip({
   );
 }
 
-type PrimaryActionKind = "send" | "active" | "voiceMode" | "none";
-
 function hasSendableComposerContent(input: {
   hasText: boolean;
   attachments: readonly ComposerAttachment[];
@@ -977,10 +1041,8 @@ interface ToggleRealtimeVoiceContext {
   voiceAgentId: string | undefined;
   isConnected: boolean;
   disabled: boolean;
-  isAgentRunning: boolean;
   handleStopRealtimeVoice: () => Promise<unknown> | void;
   toast: { error: (msg: string) => void };
-  interruptBeforeVoiceMessage: string;
   exitFullscreen: () => void;
 }
 
@@ -993,11 +1055,8 @@ function toggleRealtimeVoiceImpl(ctx: ToggleRealtimeVoiceContext): void {
     void ctx.handleStopRealtimeVoice();
     return;
   }
-  if (ctx.isAgentRunning) {
-    ctx.toast.error(ctx.interruptBeforeVoiceMessage);
-    return;
-  }
   ctx.exitFullscreen();
+  recordTap("voice_mode_start");
   void ctx.voice.startVoice(ctx.voiceServerId, ctx.voiceAgentId).catch((error) => {
     console.error("[MessageInput] Failed to start realtime voice", error);
     const message = extractErrorMessage(error);
@@ -1012,7 +1071,6 @@ interface StartDictationContext {
   canStartDictation: () => boolean;
   toast: { error: (msg: string) => void };
   startDictation: () => Promise<void>;
-  exitFullscreen: () => void;
 }
 
 async function startDictationIfAvailableImpl(ctx: StartDictationContext): Promise<void> {
@@ -1023,7 +1081,7 @@ async function startDictationIfAvailableImpl(ctx: StartDictationContext): Promis
   if (!ctx.canStartDictation()) {
     return;
   }
-  ctx.exitFullscreen();
+  recordTap("voice_dictation_start");
   await ctx.startDictation();
 }
 
@@ -1049,11 +1107,13 @@ async function handleVoicePressImpl(ctx: VoicePressContext): Promise<void> {
 
 interface SendMessageContext {
   value: string;
+  spoken: boolean;
   attachments: ComposerAttachment[];
   hasExternalContent: boolean;
   allowEmptySubmit: boolean;
   cwd: string;
   isAgentRunning: boolean;
+  activeTurnBehavior: ActiveTurnBehavior;
   onSubmit: (payload: MessagePayload) => void;
   exitFullscreen: () => void;
 }
@@ -1074,12 +1134,16 @@ function sendMessageImpl(ctx: SendMessageContext): void {
     attachments: ctx.attachments,
     cwd: ctx.cwd,
     forceSend: ctx.isAgentRunning || undefined,
+    activeTurnBehavior: ctx.activeTurnBehavior,
+    spoken: ctx.spoken,
   });
 }
 
 interface QueueMessageContext {
   value: string;
+  spoken: boolean;
   attachments: ComposerAttachment[];
+  allowEmptySubmit: boolean;
   cwd: string;
   onQueue: ((payload: MessagePayload) => void) | undefined;
   replaceText: (text: string) => void;
@@ -1089,9 +1153,9 @@ interface QueueMessageContext {
 function queueMessageImpl(ctx: QueueMessageContext): void {
   if (!ctx.onQueue) return;
   const trimmed = ctx.value.trim();
-  if (!trimmed && ctx.attachments.length === 0) return;
+  if (!trimmed && ctx.attachments.length === 0 && !ctx.allowEmptySubmit) return;
   ctx.exitFullscreen();
-  ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd });
+  ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd, spoken: ctx.spoken });
   ctx.replaceText("");
 }
 
@@ -1120,18 +1184,12 @@ function computeIsDictationStartEnabled(
   return (isReadyForDictation ?? isConnected) && !disabled;
 }
 
-function resolveMaxInputHeight(windowHeight: number, compact: boolean): number {
-  if (compact) return DEFAULT_MAX_INPUT_HEIGHT;
-  if (!Number.isFinite(windowHeight) || windowHeight <= 0) return DEFAULT_MAX_INPUT_HEIGHT;
-  return Math.max(DEFAULT_MAX_INPUT_HEIGHT, Math.floor(windowHeight * MAX_INPUT_VIEWPORT_RATIO));
-}
-
 interface SendButtonStateInput {
   disabled: boolean;
   isSubmitDisabled: boolean;
   isSubmitLoading: boolean;
   onSubmitLoadingPress: (() => void) | undefined;
-  defaultSendBehavior: "interrupt" | "steer" | "queue";
+  defaultSendBehavior: SendBehavior;
   isAgentRunning: boolean;
 }
 
@@ -1181,8 +1239,11 @@ interface ResolvedMessageInputProps {
   activeActionContent: React.ReactNode;
   voiceServerId: string | undefined;
   voiceAgentId: string | undefined;
+  dictationAgentId: string | undefined;
+  dictationKeepKey: string | undefined;
   isAgentRunning: boolean;
-  defaultSendBehavior: "interrupt" | "steer" | "queue";
+  defaultSendBehavior: SendBehavior;
+  alternateSendBehavior: SendBehavior;
   sendShortcut: SendShortcut;
   onQueue: ((payload: MessagePayload) => void) | undefined;
   onSubmitLoadingPress: (() => void) | undefined;
@@ -1231,8 +1292,11 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     activeActionContent: props.activeActionContent,
     voiceServerId: props.voiceServerId,
     voiceAgentId: props.voiceAgentId,
+    dictationAgentId: props.dictationAgentId,
+    dictationKeepKey: props.dictationKeepKey,
     isAgentRunning: props.isAgentRunning ?? false,
     defaultSendBehavior: props.defaultSendBehavior,
+    alternateSendBehavior: props.alternateSendBehavior,
     sendShortcut: props.sendShortcut,
     onQueue: props.onQueue,
     onSubmitLoadingPress: props.onSubmitLoadingPress,
@@ -1315,8 +1379,11 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       activeActionContent,
       voiceServerId,
       voiceAgentId,
+      dictationAgentId,
+      dictationKeepKey,
       isAgentRunning,
       defaultSendBehavior,
+      alternateSendBehavior,
       sendShortcut,
       onQueue,
       onSubmitLoadingPress,
@@ -1336,11 +1403,32 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const mode = resolveComposerInputMode(inputMode);
     const { t } = useTranslation();
     const isCompact = useIsCompactFormFactor();
+    // "Ctrl+L to focus" names a key; a touch screen has no keyboard to press it on.
+    const { finePointer: hasMousePointer } = usePointerCapabilities();
     const { height: windowHeight } = useWindowDimensions();
     const editingSession = useComposerEditingSession(inputMode, props.editingSession);
     const isFullscreen = useComposerFullscreen(editingSession);
-    const maxInputHeight = resolveMaxInputHeight(windowHeight, isCompact);
+    const inputLayout: ComposerInputLayout = isCompact ? "compact" : "wide";
+    const preferredMaxInputHeight = useComposerInputHeightStore((state) => state[inputLayout]);
+    const setPreferredMaxInputHeight = useComposerInputHeightStore(
+      (state) => state.setMaxInputHeight,
+    );
+    const resetPreferredMaxInputHeight = useComposerInputHeightStore(
+      (state) => state.resetMaxInputHeight,
+    );
+    // While the grab bar is held the input asks for exactly the dragged height, so
+    // the box follows the pointer even when the draft is shorter than the new cap.
+    const [draggedInputHeight, setDraggedInputHeight] = useState<number | null>(null);
+    const maxInputHeight =
+      draggedInputHeight ??
+      resolveComposerMaxInputHeight({
+        windowHeight,
+        compact: isCompact,
+        minHeight: MIN_INPUT_HEIGHT,
+        preferredHeight: preferredMaxInputHeight,
+      });
     const controlSizing = controlSizingForLayout(isCompact);
+    const biggerButtons = useComfortPart("biggerButtons");
     const toolbarGlyph = toolbarGlyphsFor(controlSizing).icon;
     const discGlyphSize = TOOLBAR_DISC_GLYPH_SIZES[controlSizing];
     const toast = useToast();
@@ -1361,6 +1449,11 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const isInputFocusedRef = useRef(false);
     const focusIntentRef = useRef(false);
     const valueRef = useRef(value);
+    const voiceTargetKey = buildComposerTargetKey(voiceServerId, voiceAgentId);
+    // The drafts that hold words from the message box mic. Emptying a draft takes it out, so a
+    // draft whose dictated words were all deleted sends as typed. One composer shows many chats,
+    // so the mark stays with the chat it was spoken in.
+    const [spokenDrafts] = useState(() => new Set<string>());
     const selectionRef = useRef({ start: value.length, end: value.length });
     const paneFocusedRef = useRef(isPaneFocused);
     paneFocusedRef.current = isPaneFocused;
@@ -1370,12 +1463,19 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     if (nextPromptResetKey !== promptResetKey) setPromptResetKey(nextPromptResetKey);
     // Counted per loaded text; the editor reports again for the next one.
     const [renderedLines, setRenderedLines] = useKeyedState(promptResetKey, 1);
-    const updateLiveTextPresence = useCallback((text: string) => {
+    const showLiveTextPresence = useCallback((text: string) => {
       const nextHasLiveText = text.trim().length > 0;
       if (hasLiveTextRef.current === nextHasLiveText) return;
       hasLiveTextRef.current = nextHasLiveText;
       setHasLiveText(nextHasLiveText);
     }, []);
+    const updateLiveTextPresence = useCallback(
+      (text: string) => {
+        if (text.trim() === "") spokenDrafts.delete(voiceTargetKey);
+        showLiveTextPresence(text);
+      },
+      [showLiveTextPresence, spokenDrafts, voiceTargetKey],
+    );
 
     const readInputSnapshot = useCallback(
       () =>
@@ -1428,6 +1528,41 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         });
       };
     }, [editingSession, forgetInputFocus, readInputSnapshot]);
+    // Fork: while the grab bar is held the editor's minimum is the dragged height too, so the box
+    // follows the pointer even when the draft is shorter.
+    const editorMinHeight = draggedInputHeight ?? MIN_INPUT_HEIGHT;
+
+    // The rendered input height, so a drag starts from what the user sees.
+    const inputSurfaceHeightRef = useRef(MIN_INPUT_HEIGHT);
+    const dragOriginHeightRef = useRef(MIN_INPUT_HEIGHT);
+    const draggedInputHeightRef = useRef<number | null>(null);
+    const handleInputSurfaceLayout = useCallback((event: LayoutChangeEvent) => {
+      inputSurfaceHeightRef.current = event.nativeEvent.layout.height;
+    }, []);
+    const handleResizeStart = useCallback(() => {
+      dragOriginHeightRef.current = inputSurfaceHeightRef.current;
+    }, []);
+    const handleResizeMove = useCallback(
+      (deltaY: number) => {
+        const nextHeight = clampComposerInputHeight(dragOriginHeightRef.current - deltaY, {
+          windowHeight,
+          minHeight: MIN_INPUT_HEIGHT,
+        });
+        draggedInputHeightRef.current = nextHeight;
+        setDraggedInputHeight(nextHeight);
+      },
+      [windowHeight],
+    );
+    const handleResizeEnd = useCallback(() => {
+      const committedHeight = draggedInputHeightRef.current;
+      draggedInputHeightRef.current = null;
+      setDraggedInputHeight(null);
+      if (committedHeight !== null) setPreferredMaxInputHeight(inputLayout, committedHeight);
+    }, [inputLayout, setPreferredMaxInputHeight]);
+    const handleResizeReset = useCallback(
+      () => resetPreferredMaxInputHeight(inputLayout),
+      [inputLayout, resetPreferredMaxInputHeight],
+    );
 
     const exitFullscreen = useCallback(() => editingSession.setFullscreen(false), [editingSession]);
     const enterFullscreen = useCallback(() => editingSession.setFullscreen(true), [editingSession]);
@@ -1485,6 +1620,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         selectionRef.current = clamped;
         textInputRef.current?.setSelection(clamped);
       },
+      markSpoken: () => {
+        spokenDrafts.add(voiceTargetKey);
+      },
       runKeyboardAction: (action) =>
         runMessageInputKeyboardAction(action, {
           focusInput: () => textInputRef.current?.focus(),
@@ -1520,9 +1658,13 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       appliedTextReplacementKeyRef.current = textReplacement.key;
       const resetInput = shouldResetPromptInput(valueRef.current, textReplacement, isNative);
       valueRef.current = textReplacement.text;
-      updateLiveTextPresence(textReplacement.text);
-      const retainedSelection =
-        textReplacement.kind === "replace" ? null : retainedSelectionRef.current;
+      // Another draft's initial text is empty until it is read from the device.
+      if (textReplacement.kind === "initial") showLiveTextPresence(textReplacement.text);
+      else updateLiveTextPresence(textReplacement.text);
+      // A loaded draft restores the caret its editor kept; remote text keeps the live one.
+      let retainedSelection: { start: number; end: number } | null = null;
+      if (textReplacement.kind === "remote") retainedSelection = selectionRef.current;
+      else if (textReplacement.kind !== "replace") retainedSelection = retainedSelectionRef.current;
       // Another draft's initial text is followed by its hydrated text, which needs the caret too.
       if (textReplacement.kind !== "initial") retainedSelectionRef.current = null;
       if (resetInput) {
@@ -1540,7 +1682,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           textInputRef.current?.setSelection(selection);
         }
       }
-    }, [textReplacement, updateLiveTextPresence]);
+    }, [showLiveTextPresence, textReplacement, updateLiveTextPresence]);
 
     useEffect(() => {
       return () => {
@@ -1548,14 +1690,21 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       };
     }, [onFocusChange]);
 
+    const sendNowBehavior = resolveSendNowBehavior({
+      sendBehavior: defaultSendBehavior,
+      alternateSendBehavior,
+    });
+
     const handleDictationTranscript = useCallback(
       (text: string, _meta: { requestId: string }) => {
         const autoSend = sendAfterTranscriptRef.current;
         sendAfterTranscriptRef.current = false;
+        if (text) spokenDrafts.add(voiceTargetKey);
         applyDictationTranscript(text, {
           isSubmitDisabled,
           value: valueRef.current,
           defaultSendBehavior,
+          sendNowBehavior,
           isAgentRunning,
           onQueue,
           onSubmit,
@@ -1573,7 +1722,10 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         cwd,
         isAgentRunning,
         defaultSendBehavior,
+        sendNowBehavior,
         isSubmitDisabled,
+        spokenDrafts,
+        voiceTargetKey,
       ],
     );
 
@@ -1609,7 +1761,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       disabled,
     );
 
-    const voiceTargetKey = buildComposerTargetKey(voiceServerId, voiceAgentId);
     useLayoutEffect(() => {
       sendAfterTranscriptRef.current = false;
     }, [voiceTargetKey]);
@@ -1633,6 +1784,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     } = useDictation({
       targetKey: voiceTargetKey,
       client,
+      agentId: dictationAgentId,
+      keepKey: dictationKeepKey,
       onTranscript: handleDictationTranscript,
       onError: handleDictationError,
       canStart: canStartDictation,
@@ -1700,7 +1853,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         canStartDictation,
         toast,
         startDictation,
-        exitFullscreen,
       });
     }, [
       canStartDictation,
@@ -1708,7 +1860,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       dictationUnavailableMessage,
       startDictation,
       toast,
-      exitFullscreen,
     ]);
 
     const handleVoicePress = useCallback(
@@ -1753,13 +1904,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const handleStopRealtimeVoice = useCallback(async () => {
       try {
-        await stopRealtimeVoice({
-          voice,
-          isRealtimeVoiceForCurrentAgent,
-          isAgentRunning,
-          client,
-          voiceAgentId,
-        });
+        await stopRealtimeVoice({ voice, isRealtimeVoiceForCurrentAgent });
       } catch (error) {
         console.error("[MessageInput] Failed to stop realtime voice", error);
         const message = extractErrorMessage(error);
@@ -1767,7 +1912,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           toast.error(message);
         }
       }
-    }, [client, isAgentRunning, isRealtimeVoiceForCurrentAgent, toast, voice, voiceAgentId]);
+    }, [isRealtimeVoiceForCurrentAgent, toast, voice]);
 
     const handleToggleRealtimeVoiceShortcut = useCallback(() => {
       toggleRealtimeVoiceImpl({
@@ -1776,93 +1921,112 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         voiceAgentId,
         isConnected,
         disabled,
-        isAgentRunning,
         handleStopRealtimeVoice,
         toast,
-        interruptBeforeVoiceMessage: t("composer.voice.interruptBeforeVoice"),
         exitFullscreen,
       });
     }, [
       disabled,
       handleStopRealtimeVoice,
       exitFullscreen,
-      isAgentRunning,
       isConnected,
-      t,
       toast,
       voice,
       voiceAgentId,
       voiceServerId,
     ]);
 
-    const handleSendMessage = useCallback(() => {
-      const liveValue = textInputRef.current?.getText() ?? valueRef.current;
-      if (!preserveTextOnSubmit) {
-        updateLiveTextPresence("");
-      }
-      sendMessageImpl({
-        value: liveValue,
-        attachments,
-        hasExternalContent,
+    const handleSendMessage = useCallback(
+      (activeTurnBehavior: ActiveTurnBehavior) => {
+        const liveValue = textInputRef.current?.getText() ?? valueRef.current;
+        // Read before the empty-text update below clears it.
+        const spoken = spokenDrafts.has(voiceTargetKey);
+        if (!preserveTextOnSubmit) {
+          updateLiveTextPresence("");
+        }
+        sendMessageImpl({
+          value: liveValue,
+          spoken,
+          attachments,
+          hasExternalContent,
+          allowEmptySubmit,
+          cwd,
+          isAgentRunning,
+          activeTurnBehavior,
+          onSubmit,
+          exitFullscreen,
+        });
+      },
+      [
         allowEmptySubmit,
+        attachments,
         cwd,
-        isAgentRunning,
         onSubmit,
+        isAgentRunning,
+        hasExternalContent,
+        preserveTextOnSubmit,
+        spokenDrafts,
+        updateLiveTextPresence,
+        voiceTargetKey,
         exitFullscreen,
-      });
-    }, [
-      allowEmptySubmit,
-      attachments,
-      cwd,
-      onSubmit,
-      isAgentRunning,
-      hasExternalContent,
-      preserveTextOnSubmit,
-      updateLiveTextPresence,
-      exitFullscreen,
-    ]);
+      ],
+    );
 
     const handleQueueMessage = useCallback(
       () =>
         queueMessageImpl({
           value: textInputRef.current?.getText() ?? valueRef.current,
+          spoken: spokenDrafts.has(voiceTargetKey),
           attachments,
+          allowEmptySubmit,
           cwd,
           onQueue,
           replaceText,
           exitFullscreen,
         }),
-      [attachments, cwd, onQueue, replaceText, exitFullscreen],
+      [
+        allowEmptySubmit,
+        attachments,
+        cwd,
+        onQueue,
+        replaceText,
+        exitFullscreen,
+        spokenDrafts,
+        voiceTargetKey,
+      ],
+    );
+
+    const sendActionContext = useMemo(
+      () => ({
+        defaultSendBehavior,
+        alternateSendBehavior,
+        isAgentRunning,
+        onQueue,
+        handleSendMessage,
+        handleQueueMessage,
+      }),
+      [
+        defaultSendBehavior,
+        alternateSendBehavior,
+        isAgentRunning,
+        onQueue,
+        handleSendMessage,
+        handleQueueMessage,
+      ],
     );
 
     const handleDefaultSendAction = useCallback(() => {
-      runDefaultSendAction({
-        defaultSendBehavior,
-        isAgentRunning,
-        onQueue,
-        handleSendMessage,
-        handleQueueMessage,
-      });
+      runDefaultSendAction(sendActionContext);
       if (hasFinePointer()) {
         textInputRef.current?.focus();
       }
-    }, [defaultSendBehavior, isAgentRunning, onQueue, handleQueueMessage, handleSendMessage]);
+    }, [sendActionContext]);
 
     const handleAlternateSendAction = useCallback(() => {
-      runAlternateSendAction({
-        defaultSendBehavior,
-        isAgentRunning,
-        onQueue,
-        handleSendMessage,
-        handleQueueMessage,
-      });
-    }, [defaultSendBehavior, isAgentRunning, handleSendMessage, handleQueueMessage, onQueue]);
+      runAlternateSendAction(sendActionContext);
+    }, [sendActionContext]);
 
-    const alternateSendAction = resolveAlternateSendAction({
-      defaultSendBehavior,
-      isAgentRunning,
-      onQueue,
-    });
+    const alternateSendAction = resolveAlternateSendAction(sendActionContext);
 
     const handleLongPressSend = useCallback(() => {
       if (alternateSendAction && supportsTouchHaptics) {
@@ -1932,17 +2096,32 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       ],
     );
 
+    const hasSendableContent = hasSendableComposerContent({
+      hasText: hasLiveText,
+      attachments,
+      hasExternalContent,
+    });
     const primaryActionKind = resolvePrimaryActionKind({
-      hasSendableContent: hasSendableComposerContent({
-        hasText: hasLiveText,
-        attachments,
-        hasExternalContent,
-      }),
+      hasSendableContent,
       allowEmptySubmit,
       isAgentRunning,
       isSubmitLoading,
       offersVoiceMode: voiceModeContent != null,
     });
+    let besidePrimaryContent: React.ReactNode = null;
+    if (
+      showsStopBesideSend({
+        primaryActionKind,
+        allowEmptySubmit,
+        hasSendableContent,
+        isAgentRunning,
+      })
+    )
+      besidePrimaryContent = activeActionContent;
+    else if (
+      showsVoiceModeBesidePrimary({ primaryActionKind, allowEmptySubmit, hasSendableContent })
+    )
+      besidePrimaryContent = voiceModeContent;
     const { canPressLoadingButton, isSendButtonDisabled, defaultActionQueues } =
       computeSendButtonState({
         disabled,
@@ -1961,6 +2140,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       canPressLoadingButton,
       defaultActionQueues,
       defaultSendBehavior,
+      sendNowBehavior,
       isAgentRunning,
       t,
     });
@@ -1989,13 +2169,20 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       t,
     });
 
+    const reconcileTextEditRef = useRef(props.reconcileTextEdit);
+    reconcileTextEditRef.current = props.reconcileTextEdit;
     const handleInputChange = useCallback(
       (nextValue: string) => {
+        const reconciled = reconcileTextEditRef.current?.(valueRef.current, nextValue);
+        if (reconciled) {
+          replaceText(reconciled.text, reconciled.selection);
+          return;
+        }
         valueRef.current = nextValue;
         updateLiveTextPresence(nextValue);
         onChangeText(nextValue);
       },
-      [onChangeText, updateLiveTextPresence],
+      [onChangeText, replaceText, updateLiveTextPresence],
     );
 
     const handleInputFocus = useCallback(() => {
@@ -2044,7 +2231,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       void handleStopRealtimeVoice();
     }, [handleStopRealtimeVoice]);
 
-    const showFocusBorder = isInputFocused && !readOnly && !disabled;
+    const showFocusBorder = shouldShowFocusBorder({ focused: isInputFocused, readOnly, disabled });
     const inputWrapperCombinedStyle = useMemo(
       () => [
         styles.inputWrapper,
@@ -2091,12 +2278,15 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       ],
       [isPresentedSendDisabled],
     );
+    // Fullscreen keeps the text in view while dictating: the overlay covers only the bar.
     const overlayContainerStyle = useMemo(
       () => [
-        !hasEmptyResult && styles.overlayContainer,
+        // An empty result hides the text and takes the bar's place in the flow.
+        !hasEmptyResult &&
+          (isFullscreen ? styles.fullscreenOverlayContainer : styles.overlayContainer),
         { opacity: surfacePresentation.overlay.opacity },
       ],
-      [hasEmptyResult, surfacePresentation.overlay.opacity],
+      [hasEmptyResult, isFullscreen, surfacePresentation.overlay.opacity],
     );
 
     const renderAttachButtonIcon = useCallback(
@@ -2186,7 +2376,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             documentKey={textReplacement.documentKey}
             editorRef={textInputRef}
             monospace={mode.isMonospace}
-            minHeight={MIN_INPUT_HEIGHT}
+            minHeight={editorMinHeight}
             maxHeight={maxInputHeight}
             readOnlyTextStyle={readOnlyTextStyle}
             placeholder={placeholder ?? t("composer.placeholders.fallback")}
@@ -2209,6 +2399,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             focusHintVisible={
               !isFullscreen &&
               supportsConfigurableComposerSendKeys &&
+              hasMousePointer &&
               !isInputFocused &&
               !hasLiveText
             }
@@ -2216,6 +2407,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             focusHintLabel={t("composer.input.focusHint", {
               shortcut: focusInputKeys ? formatShortcut(focusInputKeys[0], getShortcutOs()) : "",
             })}
+            onInputLayout={handleInputSurfaceLayout}
           />
         </RenderProfile>
       ),
@@ -2224,6 +2416,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         textReplacement,
         nextPromptResetKey,
         mode.isMonospace,
+        editorMinHeight,
         maxInputHeight,
         readOnlyTextStyle,
         placeholder,
@@ -2246,8 +2439,10 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         isCompact,
         isInputFocused,
         hasLiveText,
+        hasMousePointer,
         value,
         focusInputKeys,
+        handleInputSurfaceLayout,
         tokenize,
         setRenderedLines,
       ],
@@ -2262,62 +2457,69 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       () => [
         styles.buttonRow,
         {
-          marginLeft: -composerToolbarOverhang(leadingEdge, controlSizing),
-          marginRight: -composerToolbarOverhang(trailingEdge, controlSizing),
+          marginLeft: -composerToolbarOverhang(leadingEdge, controlSizing, biggerButtons),
+          marginRight: -composerToolbarOverhang(trailingEdge, controlSizing, biggerButtons),
         },
+        // Inline, the whole input wrapper fades under the voice overlay; fullscreen, only the bar.
+        isFullscreen && { opacity: surfacePresentation.input.opacity },
       ],
-      [controlSizing, leadingEdge, trailingEdge],
+      [
+        biggerButtons,
+        controlSizing,
+        leadingEdge,
+        trailingEdge,
+        isFullscreen,
+        surfacePresentation.input.opacity,
+      ],
     );
     const toolbar = useMemo(
       () => (
         <>
-          {!isFullscreen && !showOverlay && dictationStartError ? (
+          {!showOverlay && dictationStartError ? (
             <Text accessibilityRole="alert" style={styles.dictationStartError}>
               {t(`message.dictation.${dictationStartError}`)}
             </Text>
           ) : null}
-          <View style={isFullscreen ? styles.hiddenToolbar : buttonRowStyle}>
+          <View style={buttonRowStyle}>
             {/* Toolbar left: attachment button + agent controls */}
             <View style={styles.leftButtonGroup}>
-              {!isFullscreen && (
-                <AttachmentDropdown
-                  visible={mode.showAttachments}
-                  isConnected={isConnected}
-                  disabled={disabled}
-                  attachButtonStyle={attachButtonStyle}
-                  renderAttachButtonIcon={renderAttachButtonIcon}
-                  attachmentMenuItems={attachmentMenuItems}
-                  addAttachmentLabel={t("composer.input.addAttachment")}
-                />
-              )}
+              <AttachmentDropdown
+                visible={mode.showAttachments}
+                isConnected={isConnected}
+                disabled={disabled}
+                attachButtonStyle={attachButtonStyle}
+                renderAttachButtonIcon={renderAttachButtonIcon}
+                attachmentMenuItems={attachmentMenuItems}
+                addAttachmentLabel={t("composer.input.addAttachment")}
+              />
               {leftContent}
             </View>
 
             {/* Right: dictation, then the trailing action (voice mode, send or stop) */}
-            {!isFullscreen && (
-              <View style={styles.rightButtonGroup}>
-                {beforeVoiceContent}
-                <VoiceButtonTooltip
-                  visible={mode.showVoice}
-                  onVoicePress={handleVoicePress}
-                  isDictationStartEnabled={isDictationStartEnabled}
-                  voiceButtonAccessibilityLabel={voiceButtonAccessibilityLabel}
-                  voiceButtonStyle={voiceButtonStyle}
-                  renderVoiceButtonIcon={renderVoiceButtonIcon}
-                  voiceTooltipText={voiceTooltipText}
-                  isRealtimeVoiceForCurrentAgent={isRealtimeVoiceForCurrentAgent}
-                  voiceMuteToggleKeys={voiceMuteToggleKeys}
-                  dictationToggleKeys={dictationToggleKeys}
-                />
-                <View style={styles.trailingDisc}>{sendButton}</View>
-              </View>
-            )}
+            <View style={styles.rightButtonGroup}>
+              {beforeVoiceContent}
+              <VoiceButtonTooltip
+                visible={mode.showVoice}
+                onVoicePress={handleVoicePress}
+                isDictationStartEnabled={isDictationStartEnabled}
+                voiceButtonAccessibilityLabel={voiceButtonAccessibilityLabel}
+                voiceButtonStyle={voiceButtonStyle}
+                renderVoiceButtonIcon={renderVoiceButtonIcon}
+                voiceTooltipText={voiceTooltipText}
+                isRealtimeVoiceForCurrentAgent={isRealtimeVoiceForCurrentAgent}
+                voiceMuteToggleKeys={voiceMuteToggleKeys}
+                dictationToggleKeys={dictationToggleKeys}
+              />
+              {/* Stop, or a Send that needs no words, takes the trailing disc; what it replaced
+                  stays beside it. */}
+              {besidePrimaryContent}
+              <View style={styles.trailingDisc}>{sendButton}</View>
+            </View>
           </View>
         </>
       ),
       [
         buttonRowStyle,
-        isFullscreen,
         mode.showAttachments,
         isConnected,
         disabled,
@@ -2340,6 +2542,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         voiceMuteToggleKeys,
         dictationToggleKeys,
         sendButton,
+        besidePrimaryContent,
       ],
     );
     const voiceOverlay = useMemo(
@@ -2364,6 +2567,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             onRetryFailedRecording={handleRetryFailedRecording}
             onDiscardFailedRecording={handleDiscardFailedRecording}
             onRealtimeVoiceStop={handleRealtimeVoiceStop}
+            agentStopContent={isAgentRunning ? activeActionContent : null}
           />
         </View>
       ),
@@ -2385,7 +2589,22 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         handleRetryFailedRecording,
         handleDiscardFailedRecording,
         handleRealtimeVoiceStop,
+        isAgentRunning,
+        activeActionContent,
       ],
+    );
+    const resizeGrip = useMemo(
+      () =>
+        readOnly ? null : (
+          <ComposerResizeGrip
+            accessibilityLabel={t("composer.input.resizeInput")}
+            onDragStart={handleResizeStart}
+            onDragMove={handleResizeMove}
+            onDragEnd={handleResizeEnd}
+            onReset={handleResizeReset}
+          />
+        ),
+      [readOnly, t, handleResizeStart, handleResizeMove, handleResizeEnd, handleResizeReset],
     );
     return (
       <View
@@ -2410,10 +2629,10 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         />
         <ComposerInputPresentation
           fullscreen={isFullscreen}
+          title={t(mode.fullscreenTitleKey)}
           controlSizing={controlSizing}
           surface={textSurface}
           toolbar={toolbar}
-          send={sendButton}
           error={props.submissionError}
           onExit={exitFullscreen}
           inputWrapperRef={inputWrapperRef}
@@ -2428,6 +2647,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           )}
           onEnter={enterFullscreen}
           overlay={voiceOverlay}
+          resizeGrip={resizeGrip}
         />
       </View>
     );
@@ -2506,7 +2726,15 @@ const styles = StyleSheet.create((theme: Theme) => ({
   readOnlyTextMonospace: {
     fontFamily: theme.fontFamily.mono,
   },
-  hiddenToolbar: { display: "none" },
+  // Anchored to the bar's bottom and taller than it, so it rises over the last lines of text.
+  fullscreenOverlayContainer: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: "center",
+    backgroundColor: theme.colors.surface1,
+  },
   // The row keeps a full touch target's height; its disc-sized controls centre in it.
   buttonRow: {
     minHeight: TOOLBAR_CONTROL_HEIGHT,
@@ -2543,49 +2771,49 @@ const styles = StyleSheet.create((theme: Theme) => ({
   // Touch-sized the plus is all thin arms, so beside the picker's glyph the same gap reads wider.
   // Its highlight can overlap the picker's: only one control is ever pressed.
   attachButton: {
-    ...toolbarSlot(),
+    ...toolbarSlot(theme),
     marginRight: bySizing({ touch: -2, pointer: 0 }),
     borderRadius: theme.borderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
   attachButtonAnchor: {
-    width: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    width: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     alignItems: "center",
     justifyContent: "center",
   },
   voiceButton: {
-    ...toolbarSlot(),
+    ...toolbarSlot(theme),
     borderRadius: theme.borderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
   voiceButtonRecordingDisc: {
-    width: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    width: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     borderRadius: theme.borderRadius.full,
     backgroundColor: theme.colors.destructive,
     alignItems: "center",
     justifyContent: "center",
   },
   sendButton: {
-    minWidth: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    minWidth: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     alignItems: "center",
     justifyContent: "center",
   },
   sendButtonDisc: {
-    width: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    width: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     borderRadius: theme.borderRadius.full,
     backgroundColor: theme.colors.accent,
     alignItems: "center",
     justifyContent: "center",
   },
   sendButtonDiscLabeled: {
-    minWidth: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    minWidth: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     paddingHorizontal: theme.spacing[3],
     borderRadius: theme.borderRadius.full,
     backgroundColor: theme.colors.accent,
@@ -2615,15 +2843,16 @@ const styles = StyleSheet.create((theme: Theme) => ({
   buttonDisabled: {
     opacity: 0.5,
   },
+  // Pinned to the bottom with the composer's height as its least, so a taller overlay (a
+  // dictation failure with its reason) grows up over the chat, not down off the screen.
   overlayContainer: {
     position: "absolute",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    top: 0,
     left: 0,
     width: "100%",
-    height: "100%",
+    minHeight: "100%",
     right: 0,
     bottom: 0,
   },

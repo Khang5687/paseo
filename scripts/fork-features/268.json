@@ -1,0 +1,6 @@
+{
+  "pr": 268,
+  "title": "fix(app): read the fork Expo project only for native builds",
+  "untested": "config reads a fixed gitignored path; checked by hand with `expo config` under web and Android env, see the PR body",
+  "tests": []
+}

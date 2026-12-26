@@ -277,7 +277,7 @@ test("enforces discovered capabilities and preserves day-0 runtime identity with
     providerOptions: { fast_mode: true, ultracode: true },
   });
   try {
-    expect(session.controls.map((c) => c.key)).toEqual(["fast_mode", "ultracode"]);
+    expect(session.controls.map((c) => c.key)).toEqual(["fast_mode", "ultracode", "output_style"]);
     await expect(session.setThinkingOption?.("off")).rejects.toThrow(
       `Thinking option 'off' is not available for model '${model}'`,
     );

@@ -8,7 +8,8 @@ type RewoundMessage = Pick<UserMessageItem, "text" | "attachments"> & {
 };
 
 interface RewindComposerRestoreContextValue {
-  completeRewind: (message: RewoundMessage) => void;
+  /** Returns whether the composer took the message; it does only while it is empty. */
+  completeRewind: (message: RewoundMessage) => boolean;
 }
 
 interface RewindComposerRestoreProviderProps {
@@ -46,6 +47,7 @@ export function RewindComposerRestoreProvider({
         attachments: composeRewoundAttachments(message),
       });
       onRewindComplete(restored && message.text.length > 0);
+      return restored;
     },
     [onRewindComplete, restoreIfEmpty],
   );

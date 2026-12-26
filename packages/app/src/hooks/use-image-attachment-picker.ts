@@ -14,6 +14,26 @@ interface UseImageAttachmentPickerResult {
   pickImages: () => Promise<PickedImageAttachmentInput[] | null>;
 }
 
+/**
+ * The system photo library, multi-select; null when the owner cancelled. A pick Android finished
+ * after it killed the app comes back first. The caller asks for permission. The composer's image
+ * button asks for images; voice's "attach a photo" for images and videos.
+ */
+export async function launchImageLibrary(
+  mediaTypes: ImagePicker.MediaType[],
+): Promise<ImagePicker.ImagePickerAsset[] | null> {
+  const pendingResult = await ImagePicker.getPendingResultAsync();
+  if (pendingResult && "canceled" in pendingResult && !pendingResult.canceled) {
+    return pendingResult.assets;
+  }
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes,
+    allowsMultipleSelection: true,
+    quality: 1,
+  });
+  return result.canceled ? null : result.assets;
+}
+
 export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
   const { t } = useTranslation();
   const [mediaPermission, requestMediaPermission] = ImagePicker.useMediaLibraryPermissions();
@@ -63,22 +83,8 @@ export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
         return null;
       }
 
-      const pendingResult = await ImagePicker.getPendingResultAsync();
-      if (pendingResult && "canceled" in pendingResult && !pendingResult.canceled) {
-        return await normalizePickedImageAssets(pendingResult.assets);
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"] as ImagePicker.MediaType[],
-        allowsMultipleSelection: true,
-        quality: 1,
-      });
-
-      if (result.canceled) {
-        return null;
-      }
-
-      return await normalizePickedImageAssets(result.assets);
+      const assets = await launchImageLibrary(["images"]);
+      return assets ? await normalizePickedImageAssets(assets) : null;
     } catch (error) {
       console.error("[ImageAttachmentPicker] Failed to pick image:", error);
       Alert.alert(t("imageAttachmentPicker.errorTitle"), t("imageAttachmentPicker.failedToSelect"));

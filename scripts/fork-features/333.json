@@ -1,0 +1,11 @@
+{
+  "pr": 333,
+  "title": "fix(app): phone update download freezes the app and dies in the background",
+  "tests": [
+    "scripts/fork-android-publish.test.mjs",
+    "scripts/fork-updates-feed.test.mjs",
+    "packages/app/src/fork-updates/model.test.ts",
+    "packages/app/src/fork-updates/store.test.ts",
+    "packages/server/src/server/fork-updates/service.test.ts"
+  ]
+}

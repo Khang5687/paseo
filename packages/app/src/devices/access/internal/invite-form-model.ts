@@ -6,6 +6,7 @@ import {
   type AccessPermissionPreset,
 } from "@getpaseo/protocol/access";
 import { composeInviteLinks, type DirectEndpoint } from "@getpaseo/protocol/invite-links";
+import { DaemonRpcError } from "@getpaseo/client";
 import {
   followInvite,
   UNLISTED_INVITE,
@@ -81,9 +82,37 @@ export interface InviteFormDeps {
 /** Why no invite came back. A failure without a message of its own is worded by the view. */
 export type InviteSubmitError = { kind: "failed"; message: string } | { kind: "noLink" };
 
+/**
+ * Why the host would not say who is signed in. `noAccount`: this connection has no account on the
+ * host, which then refuses every invite, so the view says how to pair the device instead.
+ */
+export type InviteAccountError = { kind: "noAccount" } | { kind: "failed"; message: string };
+
+/**
+ * The host answers `permission_denied` to an access status request only when the connection has no
+ * account; any other failure keeps the host's own words.
+ */
+export function inviteAccountErrorOf(error: unknown): InviteAccountError {
+  if (error instanceof DaemonRpcError && error.code === "permission_denied") {
+    return { kind: "noAccount" };
+  }
+  return { kind: "failed", message: messageOf(error) };
+}
+
+function sameAccountError(a: InviteAccountError | null, b: InviteAccountError | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind === "failed" && b.kind === "failed") return a.message === b.message;
+  return a.kind === b.kind;
+}
+
 interface InviteFormFields {
   /** Waiting for the host to say how it can be reached, or who is signed in. */
   loading: boolean;
+  /**
+   * The host would not say who is signed in and the form needs it. Shown in place of the spinner,
+   * and nothing can be submitted while it stands.
+   */
+  accountError: InviteAccountError | null;
   audience: InviteAudience;
   name: string;
   role: InviteRole;
@@ -128,6 +157,8 @@ export interface InviteFormModel {
   subscribe(listener: () => void): () => void;
   /** Null when the host stops saying; the form goes back to loading. */
   applyCurrentAccount(accountId: string | null): void;
+  /** Null once the host answers again. */
+  applyAccountError(error: InviteAccountError | null): void;
   applyEndpoints(endpoints: InviteEndpoints | null): void;
   /** The host's accounts directory, each time it arrives. It tells what became of the invite. */
   applyDirectory(directory: AccessAccountsSnapshot): void;
@@ -173,6 +204,7 @@ interface Inputs {
   /** The connection the form last showed as chosen, so its disappearance is not silent. */
   shownConnection: InviteConnection | null;
   currentAccountId: string | null;
+  accountError: InviteAccountError | null;
   endpoints: InviteEndpoints | null;
   /** The last directory to arrive; it can list a new invite before the create request answers. */
   directory: AccessAccountsSnapshot | null;
@@ -284,6 +316,7 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     connectionChoice: null,
     shownConnection: null,
     currentAccountId: seed.currentAccountId,
+    accountError: null,
     endpoints: seed.endpoints,
     directory: null,
     phase: { step: "form" },
@@ -315,6 +348,21 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     return audience === "other" ? name.trim() || null : null;
   }
 
+  /**
+   * What the form still waits for, or why it never will. No account means the host refuses every
+   * invite, whoever it is for; any other failure only stops the audience that needs the account.
+   */
+  function waitingOn(
+    current: Inputs,
+    needsCurrentAccount: boolean,
+  ): { accountError: InviteAccountError | null; loading: boolean } {
+    const missingAccount = needsCurrentAccount && current.currentAccountId === null;
+    const accountError =
+      current.accountError?.kind === "noAccount" || missingAccount ? current.accountError : null;
+    if (accountError) return { accountError, loading: false };
+    return { accountError: null, loading: current.endpoints === null || missingAccount };
+  }
+
   function deriveFields(current: Inputs): InviteFormFields {
     const available = availableConnections(current.endpoints);
     const { phase } = current;
@@ -332,10 +380,10 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
       connection === "relay" &&
       current.endpoints !== null &&
       current.endpoints.relayPairingUrl === null;
-    const loading =
-      current.endpoints === null || (needsCurrentAccount && current.currentAccountId === null);
+    const { accountError, loading } = waitingOn(current, needsCurrentAccount);
     return {
       loading,
+      accountError,
       audience,
       name,
       role,
@@ -353,7 +401,12 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
         connection,
         recipientRole(targetAccount, asksWho, role) === "collaborator",
       ),
-      canSubmit: phase.step === "form" && !loading && connection !== null && !relayIsOff,
+      canSubmit:
+        phase.step === "form" &&
+        !loading &&
+        accountError === null &&
+        connection !== null &&
+        !relayIsOff,
     };
   }
 
@@ -503,6 +556,9 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     },
     applyCurrentAccount(currentAccountId) {
       if (inputs.currentAccountId !== currentAccountId) publish({ currentAccountId });
+    },
+    applyAccountError(accountError) {
+      if (!sameAccountError(inputs.accountError, accountError)) publish({ accountError });
     },
     applyEndpoints(endpoints) {
       if (!sameEndpoints(inputs.endpoints, endpoints)) publish({ endpoints });

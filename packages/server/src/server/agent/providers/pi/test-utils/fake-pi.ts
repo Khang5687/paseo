@@ -148,6 +148,10 @@ export class FakePiSession implements PiRuntimeSession {
   readonly prompts: Array<{ message: string; imageCount: number }> = [];
   readonly steerCalls: Array<{ message: string; imageCount: number }> = [];
   steerError: Error | null = null;
+  /** Holds Pi's answer to a steer. */
+  steerAnswer: Promise<void> | null = null;
+  /** Steers Pi queued and has not run. */
+  queuedSteers: string[] = [];
   readonly controlRequests: string[] = [];
   clearQueueError: Error | null = null;
   clearQueueCompletion: Promise<void> | null = null;
@@ -284,9 +288,18 @@ export class FakePiSession implements PiRuntimeSession {
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
   ): Promise<void> {
     this.steerCalls.push({ message, imageCount: images?.length ?? 0 });
+    await this.steerAnswer;
     if (this.steerError) {
       throw this.steerError;
     }
+  }
+
+  async withdrawSteers(): Promise<boolean> {
+    this.controlRequests.push("clear_queue");
+    if (this.clearQueueError) {
+      throw this.clearQueueError;
+    }
+    return this.queuedSteers.splice(0).length > 0;
   }
 
   async clearQueue(): Promise<void> {

@@ -38,7 +38,8 @@ export interface IsolatedHostDaemon {
   port: number;
   paseoHome: string;
   getPid(): number | undefined;
-  restart(): Promise<void>;
+  /** `whileStopped` runs between the stop and the start, to change the files in `paseoHome`. */
+  restart(whileStopped?: () => void | Promise<void>): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -247,6 +248,12 @@ export async function startIsolatedHostDaemon(
       cwd: serverDir,
       env: {
         ...withDisabledE2ESpeechEnv(process.env),
+        // Fork: without this the daemon reads the build host's real feed
+        // (~/.paseo-fork-build/updates.json) and the sidebar grows an "Update available" card.
+        PASEO_FORK_UPDATES_FEED: path.join(paseoHome, "fork-updates-feed.json"),
+        // Same for the agent usage store: with the real one the More sheet grows an "Agent usage"
+        // row that runners without it do not have, and usage taps land in the owner's file.
+        PASEO_USAGE_DB: path.join(paseoHome, "usage.db"),
         ...options.environment,
         PASEO_HOME: paseoHome,
         PASEO_SERVER_ID: serverId,
@@ -323,9 +330,10 @@ export async function startIsolatedHostDaemon(
     port,
     paseoHome,
     getPid: () => child?.pid,
-    restart: async () => {
+    restart: async (whileStopped) => {
       if (closed) throw new Error(`Cannot restart closed isolated daemon ${serverId}`);
       await stopDaemon();
+      await whileStopped?.();
       await spawnDaemon();
     },
     close: async () => {

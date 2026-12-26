@@ -4,7 +4,9 @@ import { startStaticWebServer } from "./static-web-server";
 export { startStaticWebServer } from "./static-web-server";
 import { spawn, type ChildProcess } from "node:child_process";
 import { killProcessTree } from "./helpers/spawn-node";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import dotenv from "dotenv";
@@ -130,11 +132,22 @@ export async function waitForMetro(port: number, options: WaitForServerOptions):
 function startMetro(port: number, buffer: ReturnType<typeof createLineBuffer>): ChildProcess {
   const appDir = path.resolve(__dirname, "../..");
   const expoCli = require.resolve("expo/bin/cli");
+  // Metro caches transforms in os.tmpdir(), shared with every dev server on the machine, and the
+  // cache key leaves out env values app.config.js inlines: a dev server started with a fake
+  // PASEO_FORK_BUILD_SHA left an Update card in later e2e runs. So e2e gets its own folder.
+  // GitHub runners start empty and restore /tmp/metro-cache (ci.yml), so they keep the default.
+  // The check is not on CI: agent shells set CI=true on machines that also run dev servers.
+  // Both sit in the machine's temp folder, not the run's, so the cache survives the run.
+  const hostTmp = process.env[HOST_TMPDIR_ENV] ?? os.tmpdir();
+  const metroTmp = process.env.GITHUB_ACTIONS ? hostTmp : path.join(hostTmp, "paseo-e2e-metro");
+  mkdirSync(metroTmp, { recursive: true });
+  const metroEnv: NodeJS.ProcessEnv = { ...process.env };
+  setTempDirEnv(metroEnv, metroTmp);
   // Spawns Node directly to bypass Windows .cmd shim execution restrictions without shell: true.
   const child = spawn(process.execPath, [expoCli, "start", "--web", "--port", String(port)], {
     cwd: appDir,
     env: {
-      ...process.env,
+      ...metroEnv,
       BROWSER: "none",
       // Automation never opens native DevTools or installs its desktop shell.
       EXPO_UNSTABLE_HEADLESS: "1",
@@ -201,6 +214,26 @@ export async function startMetroServer(options?: {
   }
 }
 
+const HOST_TMPDIR_ENV = "PASEO_E2E_HOST_TMPDIR";
+
+function setTempDirEnv(env: NodeJS.ProcessEnv, directory: string): void {
+  // POSIX reads TMPDIR, Windows TEMP and TMP.
+  env.TMPDIR = directory;
+  env.TEMP = directory;
+  env.TMP = directory;
+}
+
+// Specs, helpers and daemons leave homes and repos in the temp folder, and OMP unpacks a 155 MB
+// file into each home it runs from. Everything a run makes goes in one folder that teardown removes.
+function redirectTempDir(): () => Promise<void> {
+  const hostTmp = os.tmpdir();
+  process.env[HOST_TMPDIR_ENV] = hostTmp;
+  // Short: daemon socket paths sit below it.
+  const runTmp = mkdtempSync(path.join(hostTmp, "pe2e-"));
+  setTempDirEnv(process.env, runTmp);
+  return () => rm(runTmp, { recursive: true, force: true, maxRetries: 10 });
+}
+
 export default async function globalSetup() {
   if (process.env.PASEO_REPLICA_CACHE_MEASUREMENT === "1") {
     if (!process.env.PASEO_REPLICA_CACHE_MEASUREMENT_URL) {
@@ -210,6 +243,7 @@ export default async function globalSetup() {
   }
   const repoRoot = path.resolve(__dirname, "../../../..");
   await loadHarnessEnvironment(repoRoot);
+  const removeRunTempDir = redirectTempDir();
 
   const staticWebDir = process.env.E2E_WEB_DIST_DIR?.trim();
   if (staticWebDir) {
@@ -219,6 +253,7 @@ export default async function globalSetup() {
     console.log(`[e2e] Static web export ready on port ${server.port} (${resolvedDir})`);
     return async () => {
       await server.close();
+      await removeRunTempDir();
       console.log("[e2e] Static web server stopped");
     };
   }
@@ -229,6 +264,7 @@ export default async function globalSetup() {
 
   return async () => {
     await metro.close();
+    await removeRunTempDir();
     console.log("[e2e] Metro stopped");
   };
 }

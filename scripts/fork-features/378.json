@@ -1,0 +1,10 @@
+{
+  "pr": 378,
+  "title": "Control board: scene test (three.js in a web view, kept warm)",
+  "tests": [
+    "packages/app/src/control-board/scene/stats.test.ts",
+    "packages/app/src/control-board/scene/host-model.test.ts",
+    "packages/app/src/control-board/scene/readout.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}

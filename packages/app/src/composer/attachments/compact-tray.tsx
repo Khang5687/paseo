@@ -21,6 +21,7 @@ import {
   type AttachmentEntryActions,
 } from "@/components/compact-attachments/entries";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
+import { canEditPhoto } from "@/composer/photo-editor/can-edit";
 import { getWorkspaceFileAttachmentKey } from "@/attachments/workspace-file";
 import { getAttachmentKey } from "@/composer/attachments/workspace-cleanup";
 import { getPluginResourcePillContent } from "@/plugins/attachments/pill";
@@ -44,6 +45,11 @@ export interface ComposerAttachmentLabels {
 interface ComposerCompactAttachmentsProps {
   serverId: string;
   attachments: readonly ComposerAttachment[];
+  /**
+   * Fork: the `[Image #N]` / `[File #N]` label of each inline-referenced attachment, by index, so
+   * its chip names the token the draft text carries. Null where the host takes no inline refs.
+   */
+  refLabels: ReadonlyMap<number, string> | null;
   pendingFiles: readonly ComposerPendingFile[];
   /** The glyph a file shows while it uploads. */
   pendingIcon: ReactElement;
@@ -79,6 +85,7 @@ function restoredUploadedImage(attachment: ComposerAttachment): UploadedImageWir
 function useComposerAttachmentEntries({
   serverId,
   attachments,
+  refLabels,
   pendingFiles,
   pendingIcon,
   onOpen,
@@ -120,6 +127,7 @@ function useComposerAttachmentEntries({
         labels,
         t,
         index,
+        refLabel: refLabels?.get(index) ?? null,
         open: () => onOpen(attachment),
         remove: () => onRemove(index),
       });
@@ -149,6 +157,7 @@ function useComposerAttachmentEntries({
     pendingFiles,
     pendingIcon,
     plugins,
+    refLabels,
     restoredMetadata,
     restoredUploads,
     serverId,
@@ -165,34 +174,57 @@ interface DescribeComposerAttachmentInput {
   labels: ComposerAttachmentLabels;
   t: TFunction;
   index: number;
+  /** "Image #1": the inline token naming this attachment, if it has one. */
+  refLabel: string | null;
   open: () => void;
   remove: () => void;
 }
 
+/** "#1 · PNG": the token's number ahead of the type, so the chip matches the draft text. */
+function withRefNumber(type: string, refLabel: string | null): string {
+  const refNumber = refLabel?.replace(/^\S+ /, "");
+  if (!refNumber) return type;
+  return type ? `${refNumber} · ${type}` : refNumber;
+}
+
 function describeComposerAttachment(input: DescribeComposerAttachmentInput): AttachmentEntry {
-  const { serverId, attachment, downloadedImage, plugins, labels, t, index, open, remove } = input;
+  const {
+    serverId,
+    attachment,
+    downloadedImage,
+    plugins,
+    labels,
+    t,
+    index,
+    refLabel,
+    open,
+    remove,
+  } = input;
   const call = { type: "call", run: open } as const;
 
   if (attachment.kind === "image") {
     const { metadata } = attachment;
-    return imageEntry({
+    const entry = imageEntry({
       key: `image:${metadata.id}`,
       metadata,
       fileName: metadata.fileName,
       mimeType: metadata.mimeType,
       untitled: t("composer.attachments.untitledImage"),
-      open: { type: "image", metadata },
+      open: canEditPhoto(metadata)
+        ? { type: "call", run: open, opensModal: true }
+        : { type: "image", metadata },
       openLabel: labels.openImage,
       onRemove: remove,
       removeLabel: labels.removeImage,
       testID: "composer-image-attachment-pill",
     });
+    return { ...entry, type: withRefNumber(entry.type, refLabel) };
   }
   if (attachment.kind === "file") {
     const content = getFilePillContent(attachment.attachment.fileName, t);
     return contentEntry({
       key: `file:${attachment.attachment.id}`,
-      content,
+      content: { ...content, subtitle: withRefNumber(content.subtitle, refLabel) },
       kind: fileKind(content.title, content.subtitle),
       open: null,
       openLabel: content.title,

@@ -15,11 +15,13 @@ export interface SeedWorkspaceDescriptor {
   workspaceDirectory: string;
   diffStat: { additions: number; deletions: number } | null;
   labels?: string[];
+  background?: boolean;
 }
 
 interface SeedProjectDescriptor {
   projectId: string;
   projectKey?: string;
+  projectCustomIconRevision?: string | null;
 }
 
 /**
@@ -30,6 +32,7 @@ interface SeedProjectDescriptor {
  */
 export interface SeedDaemonClient {
   fetchAgentTimeline: import("@getpaseo/client/internal/daemon-client").DaemonClient["fetchAgentTimeline"];
+  addAgentRunResult: import("@getpaseo/client/internal/daemon-client").DaemonClient["addAgentRunResult"];
   patchDaemonConfig(
     config: import("@getpaseo/protocol/messages").MutableDaemonConfigPatch,
   ): Promise<{ config: import("@getpaseo/protocol/messages").MutableDaemonConfig }>;
@@ -53,17 +56,33 @@ export interface SeedDaemonClient {
   }>;
   removeProject(projectId: string): Promise<{ removedWorkspaceIds: string[] }>;
   renameProject(projectId: string, customName: string | null): Promise<void>;
-  fetchWorkspaces(options?: { filter?: { projectId?: string } }): Promise<{
+  fetchWorkspaces(options?: {
+    filter?: { projectId?: string };
+    includeBackground?: boolean;
+  }): Promise<{
     entries: SeedWorkspaceDescriptor[];
   }>;
   setWorkspaceTitle(workspaceId: string, title: string | null): Promise<{ title: string | null }>;
   setWorkspacePinned(workspaceId: string, pinned: boolean): Promise<{ pinnedAt: string | null }>;
+  setSidebarProjectOrder(input: {
+    order: string[];
+    updatedAt: number;
+  }): Promise<{ accepted: boolean; order: string[]; updatedAt: number }>;
+  setSidebarWorkspaceOrder(input: {
+    projects: Record<string, { order: string[]; updatedAt: number }>;
+    sort?: { value: string; updatedAt: number };
+  }): Promise<{
+    projects: Record<string, { order: string[]; updatedAt: number }>;
+    sort?: { value: string; updatedAt: number };
+  }>;
   clearWorkspaceAttention(workspaceId: string): Promise<void>;
   setWorkspaceLabel(input: {
     workspaceId: string;
     label: { name: string; color: "red" };
     assigned: boolean;
   }): Promise<unknown>;
+  listWorkspaceLabels(): Promise<{ labels: { name: string }[] }>;
+  deleteWorkspaceLabel(input: { name: string }): Promise<unknown>;
   listProjects(): Promise<{ projects: SeedProjectDescriptor[] }>;
   createWorkspace(input: {
     source:
@@ -152,6 +171,7 @@ export interface SeedDaemonClient {
         status: string;
         title?: string | null;
         metadata?: Record<string, unknown>;
+        labels?: Record<string, string>;
       };
     }>;
   }>;
@@ -189,9 +209,21 @@ export interface SeedDaemonClient {
       activeTurnBehavior?: "interrupt" | "steer" | "queue";
     },
   ): Promise<void>;
+  listAgentQueue(agentId: string): Promise<import("@getpaseo/client").PaseoAgentQueueState>;
   listAgentBackgroundWork(
     agentId: string,
   ): Promise<import("@getpaseo/client").PaseoAgentBackgroundWorkItem[]>;
+  startScriptJob(input: {
+    agentId: string;
+    name: string;
+    logPath: string;
+    pid?: number;
+  }): Promise<{ jobId: string; estimateMs: number | null }>;
+  endScriptJob(input: {
+    jobId: string;
+    status: "ok" | "failed";
+    summary?: string;
+  }): Promise<boolean>;
   scheduleCreate(options: {
     prompt: string;
     name?: string | null;
@@ -240,6 +272,14 @@ export interface SeedDaemonClient {
     handler: (event: { terminalId: string; type: string; data?: Uint8Array }) => void,
   ): () => void;
   killTerminal(terminalId: string): Promise<{ error: string | null }>;
+  /** Writes the agent's synced draft, as a client's composer does. A cleared draft leaves a snapshot. */
+  setAgentDraft(input: {
+    agentId: string;
+    text: string;
+    attachments: [];
+    updatedAt: number;
+    baseRevision: number | null;
+  }): Promise<{ state: { draft: { revision: number } | null } | null }>;
   scheduleCreate(input: {
     name?: string;
     prompt: string;

@@ -1,11 +1,15 @@
 import type { Logger } from "pino";
+import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 
 import {
   AgentRunCancellationError,
   type AgentRunCancellationResult,
   type ManagedAgent,
 } from "./agent-manager.js";
-import type { StoredAgentRecord } from "./agent-storage.js";
+import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
+import { unarchiveAgentState, type AgentUnarchiveController } from "./agent-prompt.js";
+import { AgentNotFoundError } from "./agent-loading.js";
+import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
 import type { DaemonCaller } from "../authorization/index.js";
 
 export type LifecycleAgentSnapshot = Pick<ManagedAgent, "id" | "cwd" | "lifecycle" | "internal">;
@@ -113,6 +117,128 @@ export async function archiveAgentCommand(
     : await dependencies.agentManager.archiveAgentForClient(agentId);
   const record = await dependencies.agentStorage.get(agentId);
   return { agentId, archivedAt, record };
+}
+
+export interface UnarchiveAgentDependencies {
+  agentManager: AgentUnarchiveController;
+  agentStorage: Pick<AgentStorage, "get" | "listArchivedAt">;
+  getWorkspace(workspaceId: string): Promise<PersistedWorkspaceRecord | null>;
+  /** Clears the workspace's archivedAt and publishes the restored workspace to clients. */
+  restoreWorkspace(workspace: PersistedWorkspaceRecord): Promise<void>;
+  isDirectory(path: string): Promise<boolean>;
+}
+
+export interface UnarchiveAgentResult {
+  agentId: string;
+  /** False when the agent was already active; the call was then a no-op. */
+  wasArchived: boolean;
+  workspaceId: string | null;
+  workspaceRestored: boolean;
+  warning: string | null;
+}
+
+/**
+ * The subagents that one archive took along with `parent`, parents before their children. The
+ * cascade stamps each with the parent's own `archivedAt`, so one archived on its own keeps a
+ * different time and stays archived.
+ */
+function selectSubagentsArchivedWith(
+  parent: StoredAgentRecord,
+  archivedTogether: readonly StoredAgentRecord[],
+): StoredAgentRecord[] {
+  const byParent = new Map<string, StoredAgentRecord[]>();
+  for (const record of archivedTogether) {
+    if (record.internal) continue;
+    const parentId = getParentAgentIdFromLabels(record.labels);
+    if (!parentId) continue;
+    const siblings = byParent.get(parentId);
+    if (siblings) siblings.push(record);
+    else byParent.set(parentId, [record]);
+  }
+
+  const selected: StoredAgentRecord[] = [];
+  const seen = new Set([parent.id]);
+  const queue = [parent.id];
+  for (const parentId of queue) {
+    for (const child of byParent.get(parentId) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      selected.push(child);
+      queue.push(child.id);
+    }
+  }
+  return selected;
+}
+
+/** Restores each subagent on its own, so one the provider refuses does not hold back the rest. */
+async function unarchiveSubagentsArchivedWith(
+  dependencies: UnarchiveAgentDependencies,
+  parent: StoredAgentRecord,
+): Promise<{ failedCount: number }> {
+  const { agentManager, agentStorage } = dependencies;
+  let failedCount = 0;
+  if (!parent.archivedAt) return { failedCount };
+  const archivedTogether = await agentStorage.listArchivedAt(parent.archivedAt);
+  for (const child of selectSubagentsArchivedWith(parent, archivedTogether)) {
+    try {
+      await unarchiveAgentState(agentStorage, agentManager, child.id);
+    } catch {
+      failedCount += 1;
+    }
+  }
+  return { failedCount };
+}
+
+/**
+ * Bring an archived agent back to the active list without starting a turn, with the subagents its
+ * archive took along. Restores its archived workspace first so clients can place the agent when it
+ * reappears.
+ */
+export async function unarchiveAgentCommand(
+  dependencies: UnarchiveAgentDependencies,
+  agentId: string,
+): Promise<UnarchiveAgentResult> {
+  const record = await dependencies.agentStorage.get(agentId);
+  if (!record || record.internal) {
+    throw new AgentNotFoundError(agentId);
+  }
+  const workspace = record.workspaceId ? await dependencies.getWorkspace(record.workspaceId) : null;
+  const directory = workspace?.cwd ?? record.cwd;
+  const directoryExists = await dependencies.isDirectory(directory);
+
+  // A workspace whose directory is gone stays archived: the app's workspace recovery
+  // can recreate a removed worktree, and an unarchived record would only show it broken.
+  const workspaceRestored = Boolean(workspace?.archivedAt && directoryExists);
+  if (workspace && workspaceRestored) {
+    await dependencies.restoreWorkspace(workspace);
+  }
+  const wasArchived = await unarchiveAgentState(
+    dependencies.agentStorage,
+    dependencies.agentManager,
+    agentId,
+  );
+  const { failedCount } = wasArchived
+    ? await unarchiveSubagentsArchivedWith(dependencies, record)
+    : { failedCount: 0 };
+
+  let warning: string | null = null;
+  if (failedCount > 0) {
+    warning = `${failedCount} of its subagents could not be restored and stay archived.`;
+  }
+  if (!directoryExists) {
+    warning = `${warning ? `${warning} ` : ""}The agent's directory ${directory} no longer exists, so it cannot run until that directory exists again.`;
+    if (workspace?.archivedAt) {
+      warning += ` Its workspace ${workspace.workspaceId} stays archived; restore it from the app to recreate the worktree.`;
+    }
+  }
+
+  return {
+    agentId,
+    wasArchived,
+    workspaceId: workspace?.workspaceId ?? record.workspaceId ?? null,
+    workspaceRestored,
+    warning,
+  };
 }
 
 export async function closeAgentCommand(

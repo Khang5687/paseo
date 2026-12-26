@@ -11,6 +11,7 @@ const FOOTER_LINE_TEST_IDS = [
   "sidebar-help",
   "sidebar-footer-overflow",
   "sidebar-settings",
+  "sidebar-board",
 ];
 
 /** Open the app with the docked sidebar at `width`, as if the user had dragged it there. */

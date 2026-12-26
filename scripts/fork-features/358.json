@@ -1,0 +1,5 @@
+{
+  "pr": 358,
+  "title": "feat(scripts): run fork-sync in the background and message an agent when it ends",
+  "tests": ["scripts/fork-build-lib.test.mjs"]
+}

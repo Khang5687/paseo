@@ -1,17 +1,31 @@
-import { assertUploadSize } from "@/attachments/upload-limit";
+import {
+  uploadSourceFromBlob,
+  uploadSourceFromBytes,
+  type FileUploadSource,
+} from "@/attachments/upload-source";
 import { prepareTerminalPath } from "../drop/terminal-path";
 
-/** File bytes from a paste or drop gesture, before they become a file on the host. */
+/** A file from a paste or drop gesture, before it becomes a file on the host. */
 export interface TerminalFile {
   fileName: string;
   mimeType: string;
-  bytes: Uint8Array;
+  source: FileUploadSource;
+}
+
+/** A file over the upload limit; the pane words it for the user. */
+export class TerminalFileTooLargeError extends Error {
+  constructor(
+    readonly fileName: string,
+    readonly limitBytes: number,
+  ) {
+    super(`${fileName} exceeds the upload limit`);
+  }
 }
 
 /** The pane's host and terminal: where a file is stored and where its path is pasted. */
 export interface TerminalFilePasteTarget {
-  /** Largest file the host connection carries, or null for no limit. */
-  maxUploadBytes: number | null;
+  /** The largest file this device uploads, from Settings. */
+  uploadLimitBytes: number;
   /** Stores the file on the host and returns its host path. */
   upload(file: TerminalFile): Promise<string>;
   paste(text: string): void;
@@ -64,11 +78,9 @@ export class TerminalFilePasteQueue {
       if (!file || !isCurrent()) {
         return;
       }
-      assertUploadSize({
-        fileName: file.fileName,
-        size: file.bytes.byteLength,
-        maxBytes: target.maxUploadBytes,
-      });
+      if (file.source.size > target.uploadLimitBytes) {
+        throw new TerminalFileTooLargeError(file.fileName, target.uploadLimitBytes);
+      }
       this.setUploading(true);
       const path = await target.upload({ ...file, fileName: toShellSafeFileName(file.fileName) });
       if (isCurrent()) {
@@ -102,11 +114,7 @@ function toShellSafeFileName(fileName: string): string {
 }
 
 export async function readTerminalFile(file: File): Promise<TerminalFile> {
-  return {
-    fileName: file.name,
-    mimeType: file.type,
-    bytes: new Uint8Array(await file.arrayBuffer()),
-  };
+  return { fileName: file.name, mimeType: file.type, source: uploadSourceFromBlob(file) };
 }
 
 export function terminalFileFromBase64(input: {
@@ -119,7 +127,11 @@ export function terminalFileFromBase64(input: {
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index);
   }
-  return { fileName: input.fileName, mimeType: input.mimeType, bytes };
+  return {
+    fileName: input.fileName,
+    mimeType: input.mimeType,
+    source: uploadSourceFromBytes(bytes),
+  };
 }
 
 /** File extension for a clipboard image, which arrives as bytes with only a MIME type. */

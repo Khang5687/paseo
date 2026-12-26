@@ -16,6 +16,7 @@ import {
   visibleFileEditor,
   visibleFilePane,
 } from "../support/helpers/file-explorer";
+import { markdownEditor } from "../support/helpers/markdown-editor";
 import { dragChipTo } from "../support/helpers/workspace-tabs";
 import type { WithWorkspace } from "../support/helpers/with-workspace";
 
@@ -57,7 +58,7 @@ async function expectPageHandlesFragment(
 }
 
 async function expectMarkdownImageLoaded(page: Page, name: string): Promise<void> {
-  const image = page.getByRole("button", { name, exact: true });
+  const image = markdownEditor(page).getByRole("img", { name, exact: true });
   await expect(image).toBeVisible();
   await expect
     .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
@@ -101,7 +102,7 @@ async function panZoomedImage(page: Page, viewportTestId: string): Promise<void>
 
 /**
  * Moves the view's visible scroller to `offset` when given, and returns its offset. The
- * scroller is Markdown's scroll view, CodeMirror's scroller, or the HTML page itself.
+ * scroller is the live Markdown editor's, the source editor's, or the HTML page itself.
  */
 async function viewScroll(page: Page, view: FileView, offset?: number): Promise<number> {
   if (view === "html preview") {
@@ -120,13 +121,13 @@ async function viewScroll(page: Page, view: FileView, offset?: number): Promise<
         scroller =
           [...document.querySelectorAll<HTMLElement>(".cm-scroller")].find(visible) ?? null;
       } else {
+        // The editor's own scroller; table cells hold nested editors further down.
         scroller =
           [
-            ...document.querySelectorAll<HTMLElement>('[data-testid="markdown-preview-frame"]'),
+            ...document.querySelectorAll<HTMLElement>(
+              '[data-testid="markdown-live-editor"] .cm-editor > .cm-scroller',
+            ),
           ].find(visible) ?? null;
-        while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 10)) {
-          scroller = scroller.parentElement;
-        }
       }
       if (!scroller) throw new Error(`No visible scroller for the ${input.view}.`);
       if (input.offset !== undefined) scroller.scrollTop = input.offset;
@@ -232,7 +233,7 @@ test.describe("Markdown and image previews", () => {
       await expect(page.getByTestId("workspace-tab-modified-file_notes.md")).toBeVisible();
       await selectFileView(page, "Preview");
       await expect(
-        filePane.getByRole("heading", { name: "Saved from source", exact: true }),
+        markdownEditor(page).getByText("Saved from source", { exact: true }),
       ).toBeVisible();
       await expect(toolbar.getByLabel("Line 1, column 1")).toHaveCount(0);
       await expectFileText(markdownPath, "# Saved from source\n");
@@ -716,7 +717,7 @@ test.describe("File view scroll restoration", () => {
     const offset = await scrollDown(page, "source");
 
     await selectFileView(page, "Preview");
-    await expect(page.getByTestId("markdown-preview-frame")).toBeVisible();
+    await expect(page.getByTestId("markdown-live-editor")).toBeVisible();
     await selectFileView(page, "Source");
 
     await expectOffsetKept(page, "source", offset);

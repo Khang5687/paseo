@@ -28,6 +28,7 @@ function child(status: "idle" | "running") {
 
 class Host implements HostObservation {
   handler?: Parameters<HostObservation["observe"]>[1];
+  current = child("running");
   released = false;
   failure?: (error: unknown) => void;
   async observe(
@@ -39,7 +40,7 @@ class Host implements HostObservation {
     this.handler = handler;
     this.failure = onError;
     return {
-      current: child("running"),
+      current: this.current,
       readTurnReply: async () => null,
       release: async () => {
         this.released = true;
@@ -159,6 +160,25 @@ test("a terminal event observed after newer work starts emits activity and waits
     expect((await observation.next()).kind).toBe("activity");
     host.emit("idle", { type: "turn_completed", provider: "codex" });
     expect(await observation.next()).toMatchObject({ kind: "outcome", status: "idle" });
+  } finally {
+    await observation.close();
+  }
+});
+
+test("a finish that happened before the observation opened is reported first", async () => {
+  const host = new Host();
+  host.current = child("idle");
+  const observation = await openSubscriptionObservation({
+    resolver: { use: async (_server, action) => action(host) },
+    record: makeRecord(),
+    signal: new AbortController().signal,
+  });
+  try {
+    expect(await observation.next()).toMatchObject({
+      kind: "outcome",
+      status: "idle",
+      fromInitial: true,
+    });
   } finally {
     await observation.close();
   }

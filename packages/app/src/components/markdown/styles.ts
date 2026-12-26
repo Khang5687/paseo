@@ -1,9 +1,13 @@
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 import type { Theme } from "@/styles/theme";
 import { isWeb } from "@/constants/platform";
+import { looksAlike } from "@/utils/color";
 
 // iOS Safari needs the prefix to override the gesture host's selection suppression.
 const WEB_CONTAINER = { userSelect: "text", WebkitUserSelect: "text" } as const;
+
+/** The height of a picture's box, and the most a picture of a known size takes. */
+export const IMAGE_BOX_HEIGHT = 320;
 
 export function createMarkdownStyles(
   theme: Theme,
@@ -19,10 +23,12 @@ export function createMarkdownStyles(
   const paragraph = {
     fontSize,
     fontFamily: theme.fontFamily.ui,
-    lineHeight: Math.round(fontSize * 1.4),
+    lineHeight: Math.round(fontSize * theme.contentLineRatio),
     color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
     ...block,
   };
+  // Zinc's bright accent is white, the color of the words around a link.
+  const underline = looksAlike(theme.colors.accentBright, paragraph.color);
   const heading = (scale: number) => ({
     ...paragraph,
     fontSize: Math.round(fontSize * scale),
@@ -64,10 +70,11 @@ export function createMarkdownStyles(
           caution: { color: theme.colors.statusDanger, backgroundColor: theme.colors.surface2 },
         },
       },
-      link: { color: theme.colors.accentBright, underline: false },
+      link: { color: theme.colors.accentBright, underline },
       linkVariants: {
         "^(?!https?://).+": {
           color: theme.colors.accentBright,
+          ...(underline ? { underline } : null),
         },
       },
       code: {
@@ -102,7 +109,7 @@ export function createMarkdownStyles(
         borderColor: theme.colors.foregroundMuted,
       },
       inlineImage: { size: paragraph.lineHeight },
-      image: { ...block, height: 320, resizeMode: "contain", borderRadius: 8 },
+      image: { ...block, height: IMAGE_BOX_HEIGHT, resizeMode: "contain", borderRadius: 8 },
       thematicBreak: { ...block, color: theme.colors.border, height: 1 },
       math: {
         fontSize,

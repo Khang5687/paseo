@@ -133,6 +133,7 @@ async function renderHeader({
           headerVariant={headerVariant}
           isFocused={isFocused}
           fields={FIELDS}
+          activeTab={null}
           paneTabs={paneTabs}
           liveTerminalIds={NO_TERMINAL_IDS}
           createTerminalDisabled={false}

@@ -5,7 +5,11 @@ import { useFetchQuery } from "@/data/query";
 import { useRelayPairing, type RelayEnabling } from "@/devices/use-relay-pairing";
 import { useSessionStore } from "@/stores/session-store";
 import { useHostRuntimeClient, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
-import type { InviteEndpoints } from "./invite-form-model";
+import {
+  inviteAccountErrorOf,
+  type InviteAccountError,
+  type InviteEndpoints,
+} from "./invite-form-model";
 import { useAccessStatus } from "./use-daemon-access";
 
 /** A TCP listener is `host:port`; anything else (a socket path) has no address to share. */
@@ -46,6 +50,8 @@ export function useInviteEndpoints(serverId: string): {
   endpoints: InviteEndpoints | null;
   /** The account this connection signed in as; a reconnect can sign in as another one. */
   currentAccountId: string | null;
+  /** Why the host would not say who is signed in; null while it answers or is still asked. */
+  accountError: InviteAccountError | null;
   enableRelay: RelayEnabling;
 } {
   const { t } = useTranslation();
@@ -112,5 +118,10 @@ export function useInviteEndpoints(serverId: string): {
   const currentAccountId =
     isConnected && !accessQuery.isError ? (accessQuery.data?.currentAccount?.id ?? null) : null;
 
-  return { endpoints, currentAccountId, enableRelay };
+  const accountError = useMemo(
+    () => (accessQuery.isError ? inviteAccountErrorOf(accessQuery.error) : null),
+    [accessQuery.error, accessQuery.isError],
+  );
+
+  return { endpoints, currentAccountId, accountError, enableRelay };
 }

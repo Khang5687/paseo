@@ -160,7 +160,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   gateScreen: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   gateRow: {
     zIndex: 0,

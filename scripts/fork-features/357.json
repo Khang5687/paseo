@@ -1,0 +1,8 @@
+{
+  "pr": 357,
+  "title": "fix(app): hide upstream's desktop updater in fork builds",
+  "tests": [
+    "packages/app/src/desktop/updates/update-callout-source.browser.test.tsx",
+    "packages/app/src/desktop/updates/resolve-update-callout.test.ts"
+  ]
+}

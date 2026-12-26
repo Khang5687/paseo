@@ -1,0 +1,5 @@
+{
+  "pr": 351,
+  "title": "fix(app): a new chat opens to an endless spinner on iOS and Android",
+  "tests": ["packages/app/src/agent-stream/use-initial-history-visibility-report.test.tsx"]
+}

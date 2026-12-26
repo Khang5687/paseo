@@ -1,0 +1,9 @@
+{
+  "pr": 285,
+  "title": "fix(voice): talk in the send hold joins the held message; quiet lead-in for the send beep",
+  "tests": [
+    "packages/server/src/server/session/voice/send-gate.test.ts",
+    "packages/server/src/server/session/voice/send-cue.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts"
+  ]
+}

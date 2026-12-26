@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useNativeSplashHold } from "@/native-splash";
 import { useTranslation } from "react-i18next";
-import type { StreamItem } from "@/types/stream";
+import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
 import type { Theme } from "@/styles/theme";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { afterPaintScheduler, type AfterPaintScheduler } from "@/utils/after-paint-scheduler";
@@ -66,6 +66,7 @@ import {
   type HistoryStartPaginationInput,
 } from "./history-start-pagination";
 import { useHistoryStartPagination } from "./use-history-start-pagination";
+import { useInitialHistoryVisibilityReport } from "./use-initial-history-visibility-report";
 import { nativeHistoryStartGeometry } from "./native-history-start-geometry";
 import { useStreamTopOverlayInset } from "./top-overlay";
 import {
@@ -207,6 +208,8 @@ function NativeStreamViewport(
     suppressInitialHide,
     onInitialHistoryVisibilityChange,
     onNearBottomChange,
+    onFollowingEndChange,
+    onReadingPositionChange,
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
@@ -330,34 +333,16 @@ function NativeStreamViewport(
     () => historyStartPagination.state.status === "settling",
   );
   const finishInitialFill = useStableEvent(() => historyStartPagination.reveal());
-  const lastReportedVisibilityRef = useRef<{ agentId: string; visible: boolean } | null>(null);
-  const reportInitialHistoryVisibility = useStableEvent((visible: boolean) => {
-    const previous = lastReportedVisibilityRef.current;
-    if (previous && previous.agentId === agentId && previous.visible === visible) {
-      return;
-    }
-    lastReportedVisibilityRef.current = { agentId, visible };
-    onInitialHistoryVisibilityChange?.(visible);
-  });
   const historyStartVisible = isHistoryStartVisible(
     historyStartPaginationState.visible,
     Boolean(revealInitialHistory),
   );
-  useLayoutEffect(() => {
-    reportInitialHistoryVisibility(
-      isNativeHistoryVisible(
-        isListPlacedRef.current,
-        historyStartPaginationState.visible,
-        Boolean(revealInitialHistory),
-      ),
-    );
-  }, [
+  // The ref, not the state: placement commits after the paint it is reported before.
+  const reportInitialHistoryVisibility = useInitialHistoryVisibilityReport(
+    isListPlacedRef.current && historyStartVisible,
+    onInitialHistoryVisibilityChange,
     agentId,
-    isListPlaced,
-    historyStartPaginationState.visible,
-    revealInitialHistory,
-    reportInitialHistoryVisibility,
-  ]);
+  );
   const retryHistoryStart = useStableEvent(() => historyStartPagination.rearm());
   const scheduleHistoryStartSettle = useStableEvent(() => {
     let scheduler = historyStartSettleSchedulerRef.current;
@@ -534,6 +519,9 @@ function NativeStreamViewport(
   // - Detached: the visible rows. LegendList keeps the first visible row in place, so history loading
   //   above or rows growing below leave what the user is reading where it is.
   const isFollowingEnd = bottomAnchorController.mode === "sticky-bottom";
+  useLayoutEffect(() => {
+    onFollowingEndChange?.(isFollowingEnd);
+  }, [isFollowingEnd, onFollowingEndChange]);
   // An end hold pins the end only while its row's bottom is the end. A reply landing below the row
   // drops the pin in the commit that mounts the reply, so the reply grows below the held row.
   const isEndHeld =
@@ -587,6 +575,23 @@ function NativeStreamViewport(
     };
   }, [clearPendingUserScrollEnd, disposeHistoryStart, evaluateHistoryStart]);
 
+  // A jump to one message, such as the question a withdrawn question's line names. Following output
+  // stops first, so the end pin lets go before the list moves.
+  const scrollToMessage = useStableEvent((messageId: string) => {
+    if (!rows.some((item) => getStreamItemMessageId(item) === messageId)) return;
+    bottomAnchorController.detachByUser();
+    requestAnimationFrame(() => {
+      const index = rows.findIndex((item) => getStreamItemMessageId(item) === messageId);
+      if (index < 0) return;
+      void listRef.current?.scrollToIndex({
+        index,
+        animated: true,
+        viewPosition: 0,
+        viewOffset: topOverlayInset,
+      });
+    });
+  });
+
   useEffect(() => {
     const handle: StreamViewportHandle = {
       scrollToBottom: (reason = "jump-to-bottom") => {
@@ -599,6 +604,7 @@ function NativeStreamViewport(
         bottomAnchorController.prepareForStickyViewportChange();
       },
       holdRow,
+      scrollToMessage,
     };
     viewportRef.current = handle;
     return () => {
@@ -606,7 +612,7 @@ function NativeStreamViewport(
         viewportRef.current = null;
       }
     };
-  }, [agentId, bottomAnchorController, holdRow, viewportRef]);
+  }, [agentId, bottomAnchorController, holdRow, scrollToMessage, viewportRef]);
 
   // The scroll-to-bottom button shows whenever following would not resume on its own. A detached
   // list resumes only from the end, so the button shows anywhere short of it. While following, the
@@ -703,6 +709,7 @@ function NativeStreamViewport(
     publishNearBottom();
     if (!isEndPinnedRef.current && isListPlacedRef.current) {
       lastReadingAnchorRef.current = listRef.current?.anchorVisibleContent({ hold: false }) ?? null;
+      onReadingPositionChange?.(lastReadingAnchorRef.current?.key ?? null);
     }
 
     evaluateHistoryStart();

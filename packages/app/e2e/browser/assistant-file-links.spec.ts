@@ -383,6 +383,8 @@ test.describe("Assistant link context menus and URL classification", () => {
         "Download",
         "Copy path",
         "Copy relative path",
+        "Copy file name",
+        "Save offline",
       ]);
       await dismissMenu(page);
 

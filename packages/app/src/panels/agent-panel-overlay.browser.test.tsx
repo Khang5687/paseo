@@ -314,6 +314,7 @@ function openOfflineTimelines() {
     replaceDemandedAgentIds: (agentIds) => {
       demanded = agentIds;
     },
+    liveScope: "opened",
     applyTurnLiveness: NOOP,
     ports: {
       afterPaint: createManualAfterPaintScheduler(),

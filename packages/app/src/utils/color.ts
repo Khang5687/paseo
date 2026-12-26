@@ -210,3 +210,26 @@ export function paintHexOver(surface: string, hex: string): string {
   if (alpha >= 1) return hex;
   return mixHexColors(surface, hex, alpha);
 }
+
+/**
+ * `ink` moved toward `toward` only as far as it takes to read on `surface` at `ratio` WCAG
+ * contrast. Ink that already reads comes back as it is; a ratio out of reach gives `toward`.
+ */
+export function readableInk(surface: string, ink: string, toward: string, ratio: number): string {
+  if (contrastRatio(surface, ink) >= ratio) return ink;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 8; step += 1) {
+    const middle = (low + high) / 2;
+    if (contrastRatio(surface, mixHexColors(ink, toward, middle)) < ratio) low = middle;
+    else high = middle;
+  }
+  return mixHexColors(ink, toward, high);
+}
+
+/** Whether two colours are too close to tell words in one from words in the other. */
+export function looksAlike(a: string, b: string): boolean {
+  const first = requireRgb(a);
+  const second = requireRgb(b);
+  return first.every((channel, index) => Math.abs(channel - second[index]) < 0.2);
+}

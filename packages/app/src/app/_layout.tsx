@@ -19,6 +19,10 @@ import { onLinkOpened } from "@/hosts/opened-links";
 import { isImportableConnectionLink } from "@/components/direct-connection-host";
 import { HostRefusalSheetHost } from "@/hosts/host-refusal-sheet";
 import { useActiveWorkspaceExplorerIntent } from "@/shell-layout/use-active-workspace-explorer-intent";
+import {
+  useChangedFileReaderAvailability,
+  useChangedFileShellIntent,
+} from "@/changed-file-reader/shell";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { useUsageInSidebar } from "@/usage";
 import { ComposerEditingSessionsProvider } from "@/composer/editing-session";
@@ -45,18 +49,24 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { AppearanceProvider, useContributedThemes } from "@/appearance/provider";
 import { resolveWindowChromeAppearance } from "@/appearance/theme-catalog";
+import { RootWarmTint } from "@/appearance/warm-tint";
+import { SkinBackdrop } from "@/skins";
+import { PlainCaptureHost } from "@/plain-capture";
 import { CommandCenter } from "@/command-center/command-center";
 import { WorkspaceSwitcherHud } from "@/workspace-switcher";
 import { CommandCenterRootActions } from "@/command-center/root-registration";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
 import { PluginCommandCenterActions } from "@/plugins/command-center/registration";
+import { PluginNeedsYouCounters } from "@/plugins/needs-you-items";
+import { TapRecorderHost } from "@/usage-store/tap-recorder-host";
 import { PluginShortcuts, pluginActionOwnerOrder } from "@/plugins/shortcuts";
 import { pluginRegistry } from "@/plugins/registry";
 import { AddProjectFlowHost } from "@/components/add-project-flow-host";
 import { WorktreeSetupCalloutSource } from "@/components/worktree-setup-callout-source";
-import { DownloadToast } from "@/components/download-toast";
+import { DownloadBar } from "@/components/download-bar";
 import { QuittingOverlay } from "@/components/quitting-overlay";
+import { QuitConfirmToast } from "@/components/quit-confirm-toast";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
 import { ChangelogHost } from "@/changelog";
 import { OnboardingHost, useIsSetupDecisionPending } from "@/onboarding";
@@ -77,7 +87,11 @@ import { WorkspaceSetupDialog } from "@/components/workspace-setup-dialog";
 import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-shortcut-targets-subscriber";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
+import { FileLinkChooserSheet } from "@/assistant-file-links/file-link-chooser";
+import { SaveBeforeArchiveHost } from "@/workspace/save-before-archive";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
+import { NoteComposerHost } from "@/notes/composer/note-composer-host";
+import { MarkUpHost } from "@/markup/host";
 import { ExternalProtocolPromptSheet } from "@/external-protocol";
 import { PluginExecutionApprovalSheet } from "@/plugins/execution-approval/sheet";
 import { McpServerApprovalPrompts } from "@/mcp-server";
@@ -94,6 +108,7 @@ import { SidebarCalloutProvider } from "@/contexts/sidebar-callout-context";
 import { ToastProvider } from "@/contexts/toast-context";
 import { WorkspaceTabCloseErrorToasts } from "@/workspace-tabs/close";
 import { VoiceProvider } from "@/contexts/voice-context";
+import { VoiceStartedChatsCleanup } from "@/voice/voice-started-chats-cleanup";
 import {
   resolveStartupBlocker,
   resolveStartupNavigationReady,
@@ -115,6 +130,7 @@ import {
   useSettingsRouteEntry,
 } from "@/navigation/settings-presentation";
 import { AppRootStack } from "@/navigation/root-stack";
+import { VisitHistoryHost } from "@/navigation/visit-history/host";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { AgentNavigationListener } from "@/desktop/agent-navigation";
 import { EditCommandListener } from "@/desktop/edit-command-listener";
@@ -126,6 +142,8 @@ import { getDesktopHost } from "@/desktop/host";
 import { loadDesktopSettings } from "@/desktop/settings/desktop-settings";
 import { RosettaCalloutSource } from "@/desktop/updates/rosetta-callout-source";
 import { UpdateCalloutSource } from "@/desktop/updates/update-callout-source";
+import { ForkUpdateHost } from "@/fork-updates/fork-update-host";
+import { ControlBoardSceneHost } from "@/control-board/scene/scene-host";
 import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-action";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useFaviconStatus } from "@/hooks/use-favicon-status";
@@ -164,6 +182,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { installWebScrollbarStyles } from "@/styles/install-web-scrollbar-styles";
 import type { HostProfile } from "@/types/host-connection";
 import {
+  removeWindowChromeCorner,
   useHasWindowChromeObstruction,
   WindowChromeProvider,
   WindowChromeRegion,
@@ -171,6 +190,11 @@ import {
 } from "@/utils/desktop-window";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { NotificationOpenRouter } from "@/notification-open/react";
+import { SendToHost } from "@/send-to/send-to-host";
+import { NoteRemindersHost } from "@/notes/reminders-host";
+import { WatchColumn } from "@/needs-you/watch-column";
+import { useWatchColumnVisible, WatchColumnProvider } from "@/needs-you/watch-column/provider";
+import { ChatNoteBadgesHost } from "@/notes/chat-badges-store";
 import { ensureOsNotificationPermission } from "@/utils/os-notifications";
 
 polyfillCrypto();
@@ -424,7 +448,7 @@ function AppShellLayoutProvider({
   const { inSidebar: leadingUsageItemShown } = useUsageInSidebar();
   const hasMountedSidebar = useLatchedBoolean(chromeEnabled);
 
-  const intent = useMemo<ShellIntent>(
+  const regionsIntent = useMemo<ShellIntent>(
     () => ({
       chromeEnabled,
       focusMode: isWorkspaceFocusModeEnabled,
@@ -457,8 +481,13 @@ function AppShellLayoutProvider({
       mobilePanelTarget,
     ],
   );
+  const intent = useChangedFileShellIntent(regionsIntent, isWorkspaceRoute);
 
-  return <ShellLayoutProvider intent={intent}>{children}</ShellLayoutProvider>;
+  return (
+    <WatchColumnProvider intent={intent}>
+      <ShellLayoutProvider intent={intent}>{children}</ShellLayoutProvider>
+    </WatchColumnProvider>
+  );
 }
 
 function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppContainerProps) {
@@ -479,6 +508,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       .getState()
       .setLayoutMode(resolveWorkspaceLayoutMode({ canDockSidebars: layout.canDockSidebars }));
   }, [layout.canDockSidebars]);
+  useChangedFileReaderAvailability(layout);
 
   const cycleTheme = useCallback(() => {
     void updateSettings({ theme: getNextThemePreference(settings.theme) });
@@ -491,7 +521,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const isWorkspaceFocusModeEnabled = isWorkspaceRoute && isFocusModeEnabled;
   const chromeEnabled = chromeEnabledOverride ?? daemons.length > 0;
   const hasMountedSidebar = useLatchedBoolean(chromeEnabled);
-  const toggleAgentList = isCompactLayout ? toggleMobileAgentList : toggleDesktopAgentList;
+  const toggleAgentList = layout.canDockLeading ? toggleDesktopAgentList : toggleMobileAgentList;
   // TODO: stop matching route here as a branch. `chromeEnabled` should not
   // conflate workspace/project-specific chrome (sidebar, mobile gesture) with
   // global concerns like keyboard shortcuts. Split those out so settings (and
@@ -510,8 +540,12 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const desktopSidebarVisible = layout.leading.placement === "dock";
   const sidebarPresentation: LeftSidebarPresentation = layout.leading.placement;
   const sidebarCorners = layout.chromeCorners.leading;
-  const contentCorners =
+  const outerCorners =
     !isCompactLayout && sidebarCorners === "top-left" ? ("top-right" as const) : ("both" as const);
+  // The Watch column sits right of the content, so the window's top right corner is its own.
+  const contentCorners = useWatchColumnVisible()
+    ? removeWindowChromeCorner(outerCorners, "top-right")
+    : outerCorners;
   const sidebarToggleOwner = layout.chromeCorners.sidebarToggleOwner;
   const sidebarChrome = (
     <SidebarChrome
@@ -539,6 +573,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
           <WorkspaceSwitchDeck>{children}</WorkspaceSwitchDeck>
         </WindowChromeRegion>
       </WorkspaceExplorerOpenGesture>
+      <WatchColumn />
     </WindowLayoutSurface>
   );
 
@@ -546,7 +581,10 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   // Their tracked styles update in place; web numeric styles still need remounting.
   const surface = (
     <View style={layoutStyles.surfaceFill}>
+      <SkinBackdrop />
       {workspaceChrome}
+      {/* Above the board, below every sheet and menu; outside the remounts below, so its page stays warm. */}
+      <ControlBoardSceneHost />
       <AddHostFlowHost />
       <HostRefusalSheetHost />
       <WorkspaceArchiveShortcutHandler />
@@ -567,14 +605,19 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <FloatingPanelPortalHost />
       </AppearanceStyleBoundary>
       <AppearanceStyleBoundary>
-        <DownloadToast />
+        <DownloadBar />
         <RosettaCalloutSource />
         <UpdateCalloutSource />
+        <ForkUpdateHost />
         <LegacyAgentSkillsMigration />
         <WorktreeSetupCalloutSource />
         <CommandCenterRootActions />
+        <PlainCaptureHost />
         <CommandCenterWorkspaceActions />
         <PluginCommandCenterActions />
+        <PluginNeedsYouCounters />
+        <TapRecorderHost />
+        <VisitHistoryHost />
         <PluginShortcuts plugins={pluginRegistry} />
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
@@ -583,7 +626,11 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <WorkspaceSwitcherHud />
         <AddProjectFlowHost />
         <HostChooserModal />
+        <FileLinkChooserSheet />
+        <SaveBeforeArchiveHost />
         <HostConfirmationSheet />
+        <NoteComposerHost />
+        <MarkUpHost />
         <ExternalProtocolPromptSheet />
         <PluginExecutionApprovalSheet />
         <McpServerApprovalPrompts />
@@ -592,6 +639,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <KeyboardShortcutsDialog />
         <AppDiagnosticHost />
         <ChangelogHost />
+        <QuitConfirmToast />
         <QuittingOverlay />
       </AppearanceStyleBoundary>
       {/* Setup changes the theme while it is open, so it stays out of the remount above. Its
@@ -608,7 +656,11 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   });
 
   return (
-    <AppContainerLifetime sidebarGesturesEnabled={sidebarGesturesEnabled}>
+    <AppContainerLifetime
+      sidebarGesturesEnabled={sidebarGesturesEnabled}
+      sidebarPresentation={sidebarPresentation}
+      keyboardShortcutsEnabled={keyboardShortcutsEnabled}
+    >
       <SheetHostScope enabled={isCompactLayout}>{surface}</SheetHostScope>
     </AppContainerLifetime>
   );
@@ -617,18 +669,62 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
 function AppContainerLifetime({
   children,
   sidebarGesturesEnabled,
+  sidebarPresentation,
+  keyboardShortcutsEnabled,
 }: {
   children: ReactNode;
   sidebarGesturesEnabled: boolean;
+  sidebarPresentation: LeftSidebarPresentation;
+  keyboardShortcutsEnabled: boolean;
 }) {
   return (
     <ComposerEditingSessionsProvider>
       <CommandCenterProvider>
         <MobileGestureWrapper chromeEnabled={sidebarGesturesEnabled}>
-          {children}
+          <WorkspaceSidebarModel
+            presentation={sidebarPresentation}
+            keyboardShortcutsEnabled={keyboardShortcutsEnabled}
+          >
+            {children}
+          </WorkspaceSidebarModel>
         </MobileGestureWrapper>
       </CommandCenterProvider>
     </ComposerEditingSessionsProvider>
+  );
+}
+
+function useSidebarActive(presentation: LeftSidebarPresentation): boolean {
+  const isMobileActive = useIsMobilePanelActive("agent-list");
+  return resolveSidebarActivity(
+    presentation !== "hidden",
+    presentation === "overlay",
+    isMobileActive,
+  );
+}
+
+/**
+ * The sidebar's projects and chats, for the sidebar and the workspace beside it: the rail that
+ * stands in for a folded chat list sits at the edge of the workspace.
+ */
+function WorkspaceSidebarModel({
+  presentation,
+  keyboardShortcutsEnabled,
+  children,
+}: {
+  presentation: LeftSidebarPresentation;
+  keyboardShortcutsEnabled: boolean;
+  children: ReactNode;
+}) {
+  const sidebarActive = useSidebarActive(presentation);
+  const folded = usePanelStore((state) => state.agentListFolded);
+  const hardwareKeyboardPresent = useHardwareKeyboardPresent();
+  return (
+    <SidebarModelProvider
+      active={sidebarActive || folded}
+      keyboardNavigationActive={keyboardShortcutsEnabled && hardwareKeyboardPresent}
+    >
+      {children}
+    </SidebarModelProvider>
   );
 }
 
@@ -641,18 +737,12 @@ function SidebarChrome({
   presentation: LeftSidebarPresentation;
   keyboardShortcutsEnabled: boolean;
 }) {
-  const isMobileActive = useIsMobilePanelActive("agent-list");
-  const overlay = presentation === "overlay";
-  const active = resolveSidebarActivity(presentation !== "hidden", overlay, isMobileActive);
-  const hardwareKeyboardPresent = useHardwareKeyboardPresent();
+  const active = useSidebarActive(presentation);
   return (
-    <SidebarModelProvider
-      active={active}
-      keyboardNavigationActive={keyboardShortcutsEnabled && hardwareKeyboardPresent}
-    >
+    <>
       {mounted ? <LeftSidebar active={active} /> : null}
       <WorkspaceShortcutTargetsSubscriber enabled={keyboardShortcutsEnabled} />
-    </SidebarModelProvider>
+    </>
   );
 }
 
@@ -686,6 +776,7 @@ function ProvidersWrapper({ children }: { children: ReactNode }) {
         <DesktopWindowControlsSync />
         <OfferLinkListener />
         <HostSessionManager />
+        <VoiceStartedChatsCleanup />
         <FaviconStatusSync />
         {children}
       </VoiceProvider>
@@ -901,6 +992,9 @@ function RuntimeProviders({ children }: { children: ReactNode }) {
   return (
     <HostRuntimeBootstrapProvider>
       <NotificationOpenBridge />
+      <NoteRemindersHost />
+      <ChatNoteBadgesHost />
+      <SendToHost />
       <SidebarCalloutProvider>
         <ProvidersWrapper>{children}</ProvidersWrapper>
       </SidebarCalloutProvider>
@@ -973,6 +1067,7 @@ function RootAppTree() {
         </IconStrokeProvider>
       </View>
       <LaunchScreen />
+      <RootWarmTint />
     </GestureHandlerRootView>
   );
 }

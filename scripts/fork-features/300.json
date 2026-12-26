@@ -1,0 +1,10 @@
+{
+  "pr": 300,
+  "title": "feat(app): land search jumps in native chats with the word marked",
+  "tests": [
+    "packages/app/src/utils/text-mark.test.ts",
+    "packages/app/src/components/markdown/find-mark.browser.test.tsx",
+    "packages/app/src/agent-stream/chat-find/model.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/message-search.spec.ts"]
+}

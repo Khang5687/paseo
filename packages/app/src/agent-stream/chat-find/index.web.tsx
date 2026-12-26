@@ -8,27 +8,23 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { View, Text } from "react-native";
+import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { useTranslation } from "react-i18next";
-import { PaneFind, findShortcutPlatform, isFindShortcut, type PaneFindHandle } from "@/pane-find";
-import { Button } from "@/components/ui/button";
+import { findShortcutPlatform, isFindShortcut } from "@/pane-find";
 import { usePaneFocus } from "@/panels/pane-context";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { hasActiveOverlay } from "@/keyboard";
 import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
-import { ChatFindModel, type ChatFindFailure } from "./model";
+import { ChatFindBar, useChatFindRequests } from "./bar";
+import { ChatFindModel } from "./model";
 import { createFindViewport } from "./viewport.web";
 import type { ChatFindProps, ChatFindExpansionProps } from "./types";
+import { useLandedMatch } from "./landing.web";
 
 const SelectedMessage = createContext<string | null>(null);
-const FAILURE_TEXT: Record<ChatFindFailure, string> = {
-  connection: "paneFind.connectionFailure",
-  historyChanged: "paneFind.historyChangedFailure",
-  reveal: "paneFind.revealFailure",
-};
+const Search = createContext<((query: string) => void) | null>(null);
 const WIDGET_DATASET = { chatFindWidget: "true" };
 const ROOT_STYLE = {
   display: "flex",
@@ -48,8 +44,17 @@ export function useChatFindSelectedMessageId(): string | null {
   return useContext(SelectedMessage);
 }
 
+/**
+ * Opens chat find on a query, for a jump to text whose message is not loaded: the host search
+ * locates it in the whole history and find loads and reveals it.
+ */
+export function useChatFindSearch(): ((query: string) => void) | null {
+  return useContext(Search);
+}
+
+// Web marks a landed match with a CSS highlight, so no message draws a mark itself.
 export function ChatFindExpansion({ messageId, children }: ChatFindExpansionProps) {
-  return children(useChatFindSelectedMessageId() === messageId);
+  return children(useChatFindSelectedMessageId() === messageId, null);
 }
 
 export function ChatFind({
@@ -63,8 +68,6 @@ export function ChatFind({
   visibleMessageIds,
   children,
 }: ChatFindProps) {
-  const { t } = useTranslation();
-  const widget = useRef<PaneFindHandle>(null);
   const root = useRef<HTMLDivElement>(null);
   const bindings = useRef({ viewportRef, revealLoadedMessage, visibleMessageIds });
   bindings.current = { viewportRef, revealLoadedMessage, visibleMessageIds };
@@ -95,10 +98,29 @@ export function ChatFind({
     [agentId, serverId, highlightName],
   );
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+  const search = useCallback(
+    (query: string) => {
+      model.open();
+      model.setQuery(query);
+    },
+    [model],
+  );
   useEffect(() => {
     model.updateHistory(epoch, items, rewindSeq);
   }, [model, epoch, items, rewindSeq]);
   useEffect(() => () => model.close(), [model]);
+  const widget = useChatFindRequests({ model, serverId, agentId, active });
+  const fadeStyle = useRef<HTMLStyleElement>(null);
+  useLandedMatch({
+    model,
+    state,
+    serverId,
+    agentId,
+    active,
+    highlightName,
+    color: styles.highlight.backgroundColor,
+    fadeStyle,
+  });
   useEffect(() => {
     if (!active) model.close();
   }, [active, model]);
@@ -116,43 +138,29 @@ export function ChatFind({
     // React Native TextInput stops bubbling key events, including from the composer.
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [active, isInteractive, model]);
+  }, [active, isInteractive, model, widget]);
   const close = useCallback(() => {
     model.close();
     viewportRef.current?.focus?.();
   }, [model, viewportRef]);
-  let status = "";
-  if (state.phase === "searching") status = t("paneFind.searching");
-  else if (state.phase === "loading") status = t("paneFind.loading");
-  else if (state.phase === "error") status = t("paneFind.failed");
-  else if (state.query.trim())
-    status = state.count
-      ? t("paneFind.position", { current: state.occurrence + 1, total: state.count })
-      : t("paneFind.noMatches");
   return (
     <div ref={root} tabIndex={-1} style={ROOT_STYLE}>
       <style>{`::highlight(${highlightName}) { background-color: ${styles.highlight.backgroundColor}; color: ${styles.highlight.color}; }`}</style>
-      <SelectedMessage.Provider value={state.selectedItemId}>{children}</SelectedMessage.Provider>
+      {/* A search result's landed match fades out through this one; it stays empty otherwise. */}
+      <style ref={fadeStyle} />
+      <Search.Provider value={search}>
+        <SelectedMessage.Provider value={state.selectedItemId}>{children}</SelectedMessage.Provider>
+      </Search.Provider>
       {state.open && (
         <View style={styles.overlay} dataSet={WIDGET_DATASET}>
-          <PaneFind
-            ref={widget}
-            query={state.query}
-            status={status}
-            canNavigate={state.phase === "ready" && state.count > 0}
-            onQueryChange={model.setQuery}
+          <ChatFindBar
+            model={model}
+            state={state}
+            widget={widget}
             onNext={model.next}
             onPrevious={model.previous}
             onClose={close}
           />
-          {state.failure && (
-            <View style={styles.error}>
-              <Text style={styles.errorText}>{t(FAILURE_TEXT[state.failure])}</Text>
-              <Button size="sm" variant="ghost" onPress={model.retry}>
-                {t("paneFind.retry")}
-              </Button>
-            </View>
-          )}
         </View>
       )}
     </div>
@@ -166,12 +174,5 @@ const styles = StyleSheet.create((theme) => ({
     zIndex: 10,
     maxWidth: "100%",
   },
-  error: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: theme.spacing[2],
-    backgroundColor: theme.colors.surface1,
-  },
-  errorText: { color: theme.colors.foreground, fontSize: theme.fontSize.sm, flex: 1 },
   highlight: { backgroundColor: theme.colors.statusWarning, color: theme.colors.surface0 },
 }));

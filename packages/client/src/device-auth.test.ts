@@ -2,7 +2,12 @@ import { ed25519 } from "@noble/curves/ed25519.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { buildDeviceAuthTranscript, createMemoryDeviceKeyStore, createPaseoApi } from "./index.js";
-import { generateDeviceKeypair, type DeviceKeypair, type DeviceKeyStore } from "./device-auth.js";
+import {
+  deriveEd25519PublicKeyB64,
+  generateDeviceKeypair,
+  type DeviceKeypair,
+  type DeviceKeyStore,
+} from "./device-auth.js";
 import {
   DaemonClient,
   DaemonConnectionError,
@@ -1202,5 +1207,17 @@ describe("DaemonClient device authentication and access SDK", () => {
       expect(messages).toContainEqual(expect.objectContaining(expected));
     }
     await paseo.dispose();
+  });
+});
+
+describe("device keys", () => {
+  it("derives the public key of RFC 8032 test 1", () => {
+    const privateKey = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    expect(
+      Buffer.from(
+        deriveEd25519PublicKeyB64(new Uint8Array(Buffer.from(privateKey, "hex"))),
+        "base64",
+      ).toString("hex"),
+    ).toBe("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
   });
 });

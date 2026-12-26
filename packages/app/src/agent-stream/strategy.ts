@@ -100,8 +100,10 @@ export interface StreamRenderInput {
   /** When supplied, the host pane owns the full-pane initial-fill loading overlay. */
   onInitialHistoryVisibilityChange?: (visible: boolean) => void;
   onNearBottomChange: (value: boolean) => void;
-  // The history row under the top of the viewport, for surfaces that mark where the reader
-  // is in the transcript. Only the web viewport measures it today.
+  /** Whether new output keeps the view at the end. False from the reader's first scroll up. */
+  onFollowingEndChange?: (value: boolean) => void;
+  // The history row under the top of the viewport, for surfaces that mark or keep where the reader
+  // is in the transcript.
   onReadingPositionChange?: (rowId: string | null) => void;
   onNearHistoryStart: () => Promise<boolean>;
   isLoadingOlderHistory: boolean;

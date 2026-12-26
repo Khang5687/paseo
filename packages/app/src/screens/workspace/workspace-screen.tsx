@@ -1,5 +1,6 @@
 import { memo, useEffect } from "react";
 import invariant from "tiny-invariant";
+import { BackToBoardPress } from "@/control-board/back-to-board-button";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
 import { traceInstant } from "@/performance/native-trace";
 import { WorkspaceGate } from "@/screens/workspace/gate";
@@ -51,7 +52,7 @@ export const WorkspaceScreen = memo(function WorkspaceScreen({
 });
 
 function WorkspaceScreenContent({ slotKey, isFocused }: { slotKey: string; isFocused: boolean }) {
-  const { key: workspaceKey } = useWorkspaceRef();
+  const { serverId, workspaceId, key: workspaceKey } = useWorkspaceRef();
   const screen = useWorkspaceScreenState(isFocused);
   const { gate, focusedPane, layoutTabs, headerFields } = screen;
   const markdownPaths = useWorkspaceMarkdownPathOpener({
@@ -65,6 +66,8 @@ function WorkspaceScreenContent({ slotKey, isFocused }: { slotKey: string; isFoc
   });
   return (
     <>
+      {/* First, so whatever opened over the workspace gets Android's Back before it. */}
+      <BackToBoardPress serverId={serverId} workspaceId={workspaceId} isFocused={isFocused} />
       <WorkspaceActions
         enabled={isFocused}
         focusedPane={focusedPane}

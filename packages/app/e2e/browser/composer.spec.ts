@@ -38,6 +38,7 @@ import {
   expectComposerFocused,
   expectComposerFullscreenControls,
   expectComposerFullscreenFitsVisibleViewport,
+  expectComposerFullscreenToolbar,
   expectComposerNotFocused,
   expectComposerText,
   expectComposerVisible,
@@ -167,12 +168,36 @@ const TEST_COMMANDS = [
     argumentHint: "[agent]",
   },
   {
+    name: "compact",
+    description: "Compact the conversation",
+    argumentHint: "[soft|remote|snapcompact] [focus]",
+    subcommands: [
+      {
+        name: "soft",
+        description: "Summarize locally with the active model",
+        usage: "[focus]",
+      },
+      {
+        name: "remote",
+        description: "Summarize via server compaction",
+        usage: "[focus]",
+      },
+      {
+        name: "snapcompact",
+        description: "Archive history onto dense bitmap images",
+      },
+    ],
+  },
+  {
     name: "review",
     description: "Review the current change",
     argumentHint: "",
     kind: "skill",
   },
 ] as const;
+
+/** A pasted, dropped or picked image or file puts its inline reference in the draft. */
+const ONLY_INLINE_REFS = /^(\[(Image|File) #\d+\] ?)*$/;
 
 interface ListCommandsReply {
   commands: readonly { name: string; description: string; argumentHint: string; kind?: string }[];
@@ -428,7 +453,8 @@ test.describe("Composer focus, paging, and paste", () => {
 
       const code = feed.locator('[data-paseo-markdown-language="bash"]');
       await code.hover();
-      await code.locator("[data-paseo-markdown-ignore]").click();
+      // A bash block also has a Run button; both controls sit outside the copied text.
+      await code.getByRole("button", { name: "Copy code" }).click();
       await expect(feed).not.toBeFocused();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("echo example");
       await expectComposerText(page, "Keep this draft");
@@ -732,6 +758,9 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
       await expectComposerVisible(page);
       const exitButton = page.getByRole("button", { name: "Exit fullscreen", exact: true });
       const fullscreenButton = page.getByRole("button", { name: "Fullscreen", exact: true });
+      const attachmentSummary = page
+        .getByTestId("composer-attachment-tray")
+        .getByTestId("attachment-summary");
 
       await test.step("long compact drafts keep header, fullscreen button, and send button in view", async () => {
         await writeCompactDraft(page, "A long draft line\n".repeat(40));
@@ -791,9 +820,14 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
         await selectComposerDraftRange(page, 4, 17);
         await enterComposerFullscreen(page);
         await expectComposerFullscreenControls(page);
+        await expectComposerFullscreenToolbar(page);
         await expectWorkspaceHeaderHidden(page);
         await expectComposerDraftSelection(page, 4, 17);
-        await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
+        // The fullscreen editor keeps the composer's files, and its + menu adds to the same row.
+        await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(1);
+        await attachComposerTestImage(page);
+        // On a phone, several attachments are one summary line rather than a pill each.
+        await expect(attachmentSummary).toContainText("2 attachments");
         await writeCompactDraft(page, "Edited fullscreen draft\nSecond line\nThird line");
         await selectComposerDraftRange(page, 3, 12);
 
@@ -801,11 +835,12 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
         await expectWorkspaceHeaderVisible(page);
         await expectComposerText(page, "Edited fullscreen draft\nSecond line\nThird line");
         await expectComposerDraftSelection(page, 3, 12);
-        await expectAttachmentPill(page, "composer-image-attachment-pill");
+        await expect(attachmentSummary).toContainText("2 attachments");
         await expectComposerFocused(page);
 
         await sendComposerWithButton(page);
         await expectComposerText(page, "");
+        await expect(attachmentSummary).toHaveCount(0);
         await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
         await writeCompactDraft(page, "Typed after the fullscreen cycle");
         await sendComposerWithButton(page);
@@ -819,9 +854,9 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
         await enterComposerFullscreen(page);
         expect(await pasteComposerTestImage(page)).toBe(true);
         await exitComposerFullscreen(page);
-        await expect(page.getByTestId("attachment-summary")).toContainText("2 attachments");
+        await expect(attachmentSummary).toContainText("2 attachments");
         expect(await pasteComposerTestImage(page)).toBe(true);
-        await expect(page.getByTestId("attachment-summary")).toContainText("3 attachments");
+        await expect(attachmentSummary).toContainText("3 attachments");
         await sendComposerWithButton(page);
         await expectComposerText(page, "");
       });
@@ -1105,7 +1140,7 @@ test.describe("Composer attachments", () => {
         html: "<p>Copied paragraph with 한글.</p><p>Second line.</p>",
         png: MINIMAL_PNG,
       });
-      await expectComposerText(page, text);
+      await expectComposerText(page, `${text} [Image #1] `);
       await expectAttachmentPill(page, "composer-image-attachment-pill");
       await removeAttachmentPill(page, "composer-image-attachment-pill", "Remove image attachment");
       await fillComposerDraft(page, "");
@@ -1114,7 +1149,7 @@ test.describe("Composer attachments", () => {
     await test.step("pasting image without text leaves draft empty", async () => {
       await pasteClipboardIntoComposer({ page, png: MINIMAL_PNG });
       await expectAttachmentPill(page, "composer-image-attachment-pill");
-      await expectComposerText(page, "");
+      await expectComposerText(page, ONLY_INLINE_REFS);
       await removeAttachmentPill(page, "composer-image-attachment-pill", "Remove image attachment");
     });
 
@@ -1147,7 +1182,7 @@ test.describe("Composer attachments", () => {
       expect(await pasteFilesIntoComposer(page, [file])).toBe(true);
       await expect(page.getByText(file.name, { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: file.name, exact: true })).toBeVisible();
-      await expectComposerText(page, "");
+      await expectComposerText(page, ONLY_INLINE_REFS);
 
       await blurComposerInput(page);
       await expectComposerNotFocused(page);
@@ -1157,6 +1192,8 @@ test.describe("Composer attachments", () => {
 
       await removeAttachmentPill(page, "composer-image-attachment-pill", "Remove image attachment");
       await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
+      // A fourth chip would fold the row into its summary.
+      await removeAttachmentPill(page, "composer-file-attachment-pill", "Remove file attachment");
       const clipboardJson = { ...TEST_JSON, name: "clipboard.json" };
       await pasteFilesIntoComposer(page, [clipboardJson, TEST_IMAGE]);
       await expect(
@@ -1169,7 +1206,7 @@ test.describe("Composer attachments", () => {
         text: "copied text",
       });
       expect(cancelled).toBe(true);
-      await expectComposerText(page, "");
+      await expectComposerText(page, ONLY_INLINE_REFS);
     });
 
     await test.step("compact Plus menu opens sheet and GitHub combobox renders lazily", async () => {
@@ -1202,17 +1239,19 @@ test.describe("Composer attachments", () => {
     await expectComposerVisible(page);
 
     upload.hold();
-    await attachFileFromMenu(page, TEST_JSON);
+    // The host numbers a file name it already has, and an earlier test uploads TEST_JSON.
+    const pendingJson = { ...TEST_JSON, name: "pending-upload.json" };
+    await attachFileFromMenu(page, pendingJson);
     await upload.waitForUpload();
 
     const pending = page.getByTestId("composer-pending-file-attachment");
-    await expect(pending).toContainText(TEST_JSON.name);
+    await expect(pending).toContainText(pendingJson.name);
     await expect(pending.getByRole("progressbar")).toBeVisible();
     await expect(page.getByTestId("composer-file-attachment-pill")).toHaveCount(0);
 
     upload.complete();
     await expect(pending).toHaveCount(0);
-    await expect(page.getByTestId("composer-file-attachment-pill")).toContainText(TEST_JSON.name);
+    await expect(page.getByTestId("composer-file-attachment-pill")).toContainText(pendingJson.name);
     await expectComposerEditable(page);
   });
 
@@ -1519,12 +1558,13 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
       await expect(page.getByTestId("composer-file-attachment-pill")).toContainText("note.txt");
 
       await message.getByRole("link", { name: "/mock", exact: true }).click();
-      await expectComposerText(page, "/mock ");
+      await expectComposerText(page, "[File #1] /mock ");
+      // A command behind the inline file ref is not at the start, so no command or argument menu opens.
       await expect(autocompletePopover(page)).toHaveCount(0);
       await expectComposerFocused(page);
 
       await message.getByRole("link", { name: "Run mock" }).click();
-      await expectComposerText(page, "/mock /mock ");
+      await expectComposerText(page, "[File #1] /mock /mock ");
       await expect(autocompletePopover(page)).toHaveCount(0);
       await expectComposerFocused(page);
       await expect(page.getByTestId("composer-file-attachment-pill")).toContainText("note.txt");
@@ -1700,6 +1740,43 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
     }
   });
 
+  test("picks a command choice with Tab and leaves Enter to send the bare command", async ({
+    page,
+  }) => {
+    const gate = await installDaemonWebSocketGate(page);
+    installCommandsTransformer(gate);
+    const session = await seedMockAgentWorkspace({
+      repoPrefix: "autocomplete-arguments-",
+      title: "Autocomplete command arguments",
+    });
+    try {
+      await openAgentRoute(page, session);
+      const input = composerLocator(page);
+      await expect(input).toBeEditable({ timeout: 30_000 });
+      const popover = autocompletePopover(page);
+
+      await input.fill("/compact s");
+      await expect(popover.getByText("snapcompact", { exact: true }).last()).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(popover.getByText("soft", { exact: true }).last()).toBeVisible();
+      await expect(popover.getByText("remote", { exact: true })).toHaveCount(0);
+
+      await input.fill("/compact sn");
+      await expect(popover.getByText("soft", { exact: true })).toHaveCount(0);
+      await input.press("Tab");
+      await expectComposerText(page, "/compact snapcompact ");
+      await expect(popover).toHaveCount(0);
+
+      await input.fill("/compact ");
+      await expect(popover.getByText("remote", { exact: true }).last()).toBeVisible();
+      await input.press("Enter");
+      await expectComposerText(page, "");
+    } finally {
+      await session.cleanup();
+    }
+  });
+
   test("shows loading until a slow command host responds", async ({ page }) => {
     const gate = await installDaemonWebSocketGate(page);
     installCommandsTransformer(gate, () => TEST_COMMANDS_REPLY);
@@ -1853,6 +1930,36 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
 
 test.describe("touch autocomplete and fullscreen mention keys", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("offers a command's choices after its name and fills in the tapped one", async ({
+    page,
+  }) => {
+    const gate = await installDaemonWebSocketGate(page);
+    installCommandsTransformer(gate);
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "composer-touch-arguments-",
+      title: "Touch command arguments",
+    });
+    try {
+      await openAgentRoute(page, agent);
+      const input = composerLocator(page);
+      await expect(input).toBeEditable({ timeout: 30_000 });
+      await input.fill("/compact ");
+
+      const popover = autocompletePopover(page);
+      const snapcompact = popover.getByText("snapcompact", { exact: true }).last();
+      await expect(snapcompact).toBeVisible({ timeout: 30_000 });
+      await expect(popover.getByText("soft", { exact: true }).last()).toBeVisible();
+      await expect(popover).toContainText("Archive history onto dense bitmap images");
+      await expect(popover).not.toContainText("/help");
+
+      await snapcompact.tap();
+      await expectComposerText(page, "/compact snapcompact ");
+      await expect(popover).toHaveCount(0);
+    } finally {
+      await agent.cleanup();
+    }
+  });
 
   test("keeps mobile agent sidebar above autocomplete and treats fullscreen mention keys as draft edits", async ({
     page,

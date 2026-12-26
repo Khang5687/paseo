@@ -3,13 +3,13 @@ import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { useMutation } from "@tanstack/react-query";
-import { getUploadMaxBytes } from "@/attachments/upload-limit";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { AccountAvatar } from "@/components/account-avatar";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { useToast } from "@/contexts/toast-context";
 import { useFilePicker } from "@/hooks/use-file-picker";
+import { readUploadSourceBytes } from "@/attachments/upload-source";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useAccountAvatarUri } from "./avatar";
 import { MAX_NAME_LENGTH, openEditProfileForm, type ProfileFormError } from "./edit-profile-form";
@@ -76,10 +76,10 @@ function OpenEditAccountSheet({ onClose, serverId, account }: EditAccountSheetPr
       if (!file) return null;
       return {
         mimeType: file.mimeType,
-        readBytes: () => file.readBytes(getUploadMaxBytes(client)),
+        readBytes: async () => readUploadSourceBytes(await file.openSource()),
       };
     });
-  }, [client, form, pickFiles]);
+  }, [form, pickFiles]);
 
   const header = useMemo<SheetHeader>(() => ({ title: t("accounts.profile.title") }), [t]);
   const footer = useMemo(

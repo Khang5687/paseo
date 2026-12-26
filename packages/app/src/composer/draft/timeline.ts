@@ -27,6 +27,7 @@ export interface DraftConversation {
   workspaceId: string;
   draftId: string;
   setup?: WorkspaceDraftTabSetup;
+  labels?: Record<string, string>;
 }
 
 /** The timeline a draft shows while its first prompt creates the agent. */

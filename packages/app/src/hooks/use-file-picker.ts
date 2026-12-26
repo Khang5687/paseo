@@ -1,15 +1,14 @@
 import { useCallback, useRef } from "react";
 import * as DocumentPicker from "expo-document-picker";
-import { File } from "expo-file-system";
 import { getDesktopHost, isElectronRuntime } from "@/desktop/host";
 import { isWeb } from "@/constants/platform";
 import { getMimeTypeFromPath } from "@/attachments/file-types";
-import { assertUploadSize } from "@/attachments/upload-limit";
 import {
   selectedFileFromDesktopPath,
   selectedFileFromWebFile,
   type SelectedFile,
 } from "@/attachments/selected-file";
+import { uploadSourceFromNativeUri } from "@/attachments/native-upload-source";
 
 async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
   const dialog = getDesktopHost()?.dialog;
@@ -76,36 +75,13 @@ async function pickFilesWithDocumentPicker(): Promise<SelectedFile[] | null> {
     return null;
   }
 
-  return result.assets.map((asset) => selectedFileFromPickerAsset({ asset, files: nativeFiles }));
-}
-
-export interface PickedFileAccess {
-  size(uri: string): number;
-  bytes(uri: string): Promise<Uint8Array>;
-}
-
-const nativeFiles: PickedFileAccess = {
-  size: (uri) => new File(uri).size,
-  bytes: (uri) => new File(uri).bytes(),
-};
-
-export function selectedFileFromPickerAsset(input: {
-  asset: Pick<DocumentPicker.DocumentPickerAsset, "name" | "mimeType" | "size" | "uri">;
-  files: PickedFileAccess;
-}): SelectedFile {
-  const { asset, files } = input;
-  return {
+  // Streams the cached copy through a file handle, so an oversized pick is never read whole;
+  // uploadFileAttachments rejects it by size before the first read.
+  return result.assets.map((asset) => ({
     fileName: asset.name,
     mimeType: asset.mimeType ?? getMimeTypeFromPath(asset.name),
-    readBytes: async (maxBytes) => {
-      // Android File.bytes() holds the whole file in the Java heap, so an oversized file must be
-      // rejected before it is read. The picker reports no size on Android when the provider has
-      // none, and 0 on iOS when it cannot stat the file, so fall back to the cached copy.
-      const size = asset.size || files.size(asset.uri);
-      assertUploadSize({ fileName: asset.name, size, maxBytes });
-      return files.bytes(asset.uri);
-    },
-  };
+    openSource: async () => uploadSourceFromNativeUri(asset.uri),
+  }));
 }
 
 export function useFilePicker() {

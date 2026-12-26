@@ -958,6 +958,46 @@ export class MergeFromBaseConflictError extends Error {
   }
 }
 
+/** The commit would hold conflict marks, because these files still have them. */
+export class UnresolvedConflictError extends Error {
+  readonly files: string[];
+
+  constructor(files: string[]) {
+    const names = listFiles(files);
+    super(
+      files.length === 1
+        ? `${names} still has a merge conflict. Fix it, then commit.`
+        : `${names} still have merge conflicts. Fix them, then commit.`,
+    );
+    this.name = "UnresolvedConflictError";
+    this.files = files;
+  }
+}
+
+/** The pull was undone, because both sides changed the same lines. */
+export class PullConflictError extends Error {
+  readonly files: string[];
+
+  constructor(files: string[]) {
+    super(
+      `Nothing was pulled. Your commits and the new ones change the same lines${
+        files.length > 0 ? ` in ${listFiles(files)}` : ""
+      }. Merge them in a terminal, or ask an agent to.`,
+    );
+    this.name = "PullConflictError";
+    this.files = files;
+  }
+}
+
+const NAMED_FILES_MAX = 3;
+
+function listFiles(files: string[]): string {
+  const named = files.slice(0, NAMED_FILES_MAX);
+  const rest = files.length - named.length;
+  if (rest > 0) return `${named.join(", ")} and ${rest} more`;
+  return new Intl.ListFormat("en").format(named);
+}
+
 export interface AheadBehind {
   ahead: number;
   behind: number;
@@ -4970,12 +5010,55 @@ export async function commitChanges(
   await requireGitRepo(cwd, context);
   const runGit = getRunGitCommand(context);
   if (options.addAll ?? true) {
+    const conflicted = await listFilesWithConflictMarks(cwd, context);
+    if (conflicted.length > 0) throw new UnresolvedConflictError(conflicted);
     await runGit(["add", "-A"], { cwd, timeout: 120_000 });
   }
   await runGit(["commit", "-m", options.message], {
     cwd,
     timeout: 120_000,
   });
+}
+
+async function listUnmergedFiles(cwd: string, context?: CheckoutContext): Promise<string[]> {
+  const { stdout } = await getRunGitCommand(context)(
+    ["diff", "--name-only", "--diff-filter=U", "-z"],
+    { cwd, envOverlay: READ_ONLY_GIT_ENV },
+  );
+  return [...new Set(stdout.split("\0").filter(Boolean))];
+}
+
+/**
+ * Staging everything tells git that every conflict is solved. A file whose marks are gone may be:
+ * the app has no other way to say so. One that still has them is not.
+ */
+async function listFilesWithConflictMarks(
+  cwd: string,
+  context?: CheckoutContext,
+): Promise<string[]> {
+  const worktreeRoot = await requireGitWorktreeRoot(cwd, context);
+  const unmerged = await listUnmergedFiles(worktreeRoot, context);
+  if (unmerged.length === 0) return [];
+  const { stdout } = await getRunGitCommand(context)(
+    [
+      "--literal-pathspecs",
+      "grep",
+      "--no-color",
+      "--files-with-matches",
+      "-z",
+      "-I",
+      "--all-match",
+      "-e",
+      "^<<<<<<<",
+      "--or",
+      "-e",
+      "^>>>>>>>",
+      "--",
+      ...unmerged,
+    ],
+    { cwd: worktreeRoot, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] },
+  );
+  return [...new Set(stdout.split("\0").filter(Boolean))];
 }
 
 export async function commitAll(cwd: string, message: string): Promise<void> {
@@ -4992,6 +5075,20 @@ export async function discardChanges(
     return;
   }
   const runGit = getRunGitCommand(context);
+  const uncommitted = await runGit(
+    [
+      "--literal-pathspecs",
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=normal",
+      "--",
+      ...pathspecs,
+    ],
+    { cwd: worktreeRoot, timeout: DISCARD_CHANGES_TIMEOUT_MS },
+  );
+  if (!uncommitted.stdout.trim()) {
+    throw new Error("Nothing to discard. The changes in this file are already committed.");
+  }
   try {
     await runGit(["--literal-pathspecs", "reset", "-q", "HEAD", "--", ...pathspecs], {
       cwd: worktreeRoot,
@@ -5333,14 +5430,35 @@ export async function pullCurrentBranch(
     throw new Error("Unable to determine current branch for pull");
   }
   // Git decides whether there is something to pull from. It does not need origin, and it can
-  // pull some branches that have no upstream, as in a single-branch clone.
+  // pull some branches that have no upstream, as in a single-branch clone. With commits on both
+  // sides it refuses to choose between merge and rebase, so a checkout that sets neither gets a
+  // merge.
+  const chosen = await hasPullRebaseSetting(cwd, currentBranch, context);
   try {
-    await getRunGitCommand(context)(["pull"], { cwd, timeout: 120_000 });
+    await getRunGitCommand(context)(chosen ? ["pull"] : ["pull", "--no-rebase"], {
+      cwd,
+      timeout: 120_000,
+    });
     forgeService?.invalidate({ cwd });
   } catch (error) {
+    const conflicted = await listUnmergedFiles(cwd, context).catch(() => []);
     await abortGitPullConflictState(cwd, context);
-    throw error;
+    throw conflicted.length > 0 ? new PullConflictError(conflicted) : error;
   }
+}
+
+async function hasPullRebaseSetting(
+  cwd: string,
+  branch: string,
+  context?: CheckoutContext,
+): Promise<boolean> {
+  const { stdout } = await getRunGitCommand(context)(
+    ["config", "--name-only", "-z", "--get-regexp", "^(pull|branch\\..*)\\.rebase$"],
+    { cwd, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] },
+  );
+  return stdout
+    .split("\0")
+    .some((name) => name === "pull.rebase" || name === `branch.${branch}.rebase`);
 }
 
 // The remote `git pull` fetches a branch from when the branch has a configured upstream, which

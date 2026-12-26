@@ -1,9 +1,16 @@
 import type { Theme } from "@/styles/theme";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 
+/**
+ * The status a dot paints. `needs_command` is a `needs_input` that waits only on C-number commands
+ * (`isAgentWaitingOnlyOnCommands`, the workspace's `commandsOnly`): it still counts as waiting on
+ * the user everywhere, and only its colour differs (owner decision Q604).
+ */
+export type StatusDotBucket = SidebarStateBucket | "needs_command";
+
 export function getStatusDotColor(input: {
   theme: Theme;
-  bucket: SidebarStateBucket;
+  bucket: StatusDotBucket;
   showDoneAsInactive?: boolean;
 }): string | null {
   const { theme, bucket, showDoneAsInactive = false } = input;
@@ -12,23 +19,22 @@ export function getStatusDotColor(input: {
   // badges on the same row — see the band's note in theme.ts — so going through the status
   // family here instead would quietly put the row's state below its metadata.
   //
-  // needs_input is amber because it wants something from you. Working is blue: an agent doing
-  // its job is the one busy state that asks for nothing, so it should not sit in the same
-  // color as the states that do.
-  if (bucket === "needs_input") {
-    return theme.colors.statusDotWarning;
+  // Every token here is one row of Settings > Appearance > Dot colours (`DOT_COLOR_KINDS`):
+  // needs_input is theme.colors.signature (Asks you), needs_command statusDotCommand, and so on.
+  switch (bucket) {
+    case "needs_input":
+      return theme.colors.signature;
+    case "needs_command":
+      return theme.colors.statusDotCommand;
+    case "failed":
+      return theme.colors.statusDotDanger;
+    case "running":
+      return theme.colors.statusDotRunning;
+    case "waiting":
+      return theme.colors.statusDotWaiting;
+    case "attention":
+      return theme.colors.statusDotSuccess;
+    case "done":
+      return showDoneAsInactive ? theme.colors.border : null;
   }
-  if (bucket === "failed") {
-    return theme.colors.statusDotDanger;
-  }
-  if (bucket === "running" || bucket === "waiting") {
-    return theme.colors.statusDotRunning;
-  }
-  if (bucket === "attention") {
-    return theme.colors.statusDotSuccess;
-  }
-  if (bucket === "done") {
-    return showDoneAsInactive ? theme.colors.border : null;
-  }
-  return null;
 }

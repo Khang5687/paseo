@@ -63,8 +63,19 @@ final class PaseoScrollView extends ReactScrollView {
   // scrolled the timeline by up to a screen under the user's finger. Text the user touched is
   // already where they are looking, so its focus does not scroll. Inputs, and focus moved by a
   // keyboard, still scroll into view.
+  //
+  // An input with autoFocus takes focus when it attaches to the window, and Fabric attaches a new
+  // view before it applies the view's layout. Its rect is still empty at the top of its parent, so
+  // the reveal scrolled the timeline toward that point, a screen or more away: a Run card's password
+  // box, which mounts focused and mounts again after every Send, threw the chat up and back down.
+  // The input reveals itself once laid out: a focused TextView brings its cursor on screen on its
+  // first draw, through requestChildRectangleOnScreen below, with a real rect.
   @Override
   public void requestChildFocus(View child, View focused) {
+    if (focused != null && !focused.isLaidOut()) {
+      requestChildFocusWithoutScroll(child, focused);
+      return;
+    }
     if (isTouchedReadOnlyText(focused)) {
       requestChildFocusWithoutScroll(child, focused);
       return;

@@ -1,0 +1,11 @@
+{
+  "pr": 299,
+  "title": "feat(app): search every chat's messages from Cmd+K",
+  "tests": [
+    "packages/app/src/message-search/internal/merge.test.ts",
+    "packages/app/src/command-center/sections.test.ts",
+    "packages/app/src/command-center/results.test.ts",
+    "packages/app/src/agent-stream/chat-find/model.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/message-search.spec.ts"]
+}

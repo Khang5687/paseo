@@ -95,6 +95,20 @@ describe("createPromptTokenizer: files", () => {
   });
 });
 
+describe("createPromptTokenizer: attachment references", () => {
+  it("reads image and file references anywhere, even with no commands", () => {
+    const text = "[File #1] /compact and [Image #2] here";
+    expect(createPromptTokenizer(NO_PROMPT_COMMANDS)(text)).toMatchObject([
+      { kind: "attachment", label: "File #1", start: 0, end: 9 },
+      { kind: "attachment", label: "Image #2", start: 23, end: 33 },
+    ]);
+  });
+
+  it("leaves a reference inside a quoted file path to the path", () => {
+    expect(sources('see @"shots/[Image #1].png" now')).toEqual(['@"shots/[Image #1].png"']);
+  });
+});
+
 describe("createPromptTokenizer: commands and skills", () => {
   it("reads a known command at the very start, followed by whitespace", () => {
     expect(tokenize("/compact now")).toEqual([

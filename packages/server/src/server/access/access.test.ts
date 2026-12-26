@@ -6,7 +6,12 @@ import path from "node:path";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import pino from "pino";
 import { afterEach, describe, expect, test } from "vitest";
-import { ACCESS_PERMISSION_PRESETS } from "@getpaseo/protocol/messages";
+import {
+  ACCESS_PERMISSION_PRESETS,
+  type SessionInboundMessage,
+  type SessionOutboundMessage,
+} from "@getpaseo/protocol/messages";
+import { SessionDelivery } from "../session/owned-subscriptions/index.js";
 import { hashDaemonPasswordAsync } from "../auth.js";
 import { DaemonPasswordStore } from "../auth/daemon-password-store.js";
 import { OWNER_PERMISSIONS, type DaemonPermission } from "../authorization/index.js";
@@ -24,6 +29,7 @@ import {
   buildDeviceAuthTranscript,
   isValidEd25519PublicKeyB64,
 } from "./index.js";
+import { AccessSession } from "./session.js";
 import { avatarFilePath } from "./internal/avatars.js";
 import { AccessError } from "./internal/errors.js";
 
@@ -115,6 +121,7 @@ describe("AccessService", () => {
         }
         return realDatabase.write(fn);
       },
+      flush: () => realDatabase.flush(),
       close: () => realDatabase.close(),
     };
     const passwordStore =
@@ -1545,6 +1552,50 @@ describe("AccessService", () => {
     ]);
   });
 
+  test("every account a client receives still carries kind for apps before v0.22.4", async () => {
+    const { service } = await createHarness();
+    const sent: SessionOutboundMessage[] = [];
+    const emit = (message: SessionOutboundMessage) => void sent.push(message);
+    const session = new AccessSession({
+      accessService: service,
+      delivery: new SessionDelivery(() => {}),
+      emit,
+      caller: () => LOCAL_OWNER,
+      knowsServiceAccounts: () => true,
+      logger: pino({ level: "silent" }),
+    });
+    const requests: SessionInboundMessage[] = [
+      { type: "access.status.get.request", requestId: "1" },
+      { type: "access.accounts.list.request", requestId: "2" },
+      {
+        type: "access.account.upsert_external.request",
+        requestId: "3",
+        provider: "hub",
+        subject: "ci",
+        label: "CI",
+        service: true,
+        permissions: ["workspace.read"],
+      },
+      { type: "access.account.update.request", requestId: "4", accountId: "owner", label: "Mo" },
+    ];
+    for (const request of requests) await session.dispatch(request);
+
+    const kinds = sent.flatMap((message) => {
+      if (message.type === "access.status.get.response") return [message.payload.currentAccount];
+      if (message.type === "access.accounts.list.response") return message.payload.accounts;
+      if (message.type === "access.account.upsert_external.response") {
+        return [message.payload.account];
+      }
+      if (message.type === "access.account.update.response") return [message.payload.account];
+      throw new Error(`Unexpected ${message.type}`);
+    });
+    expect(kinds.length).toBeGreaterThanOrEqual(4);
+    for (const { id, service: isService, kind } of kinds) {
+      const otherKind = isService ? "service" : "user";
+      expect([id, kind]).toEqual([id, id === "owner" ? "owner" : otherKind]);
+    }
+  });
+
   test("a throwing listener never fails an already-committed operation or starves other listeners", async () => {
     const { service } = await createHarness();
     const seen: string[] = [];
@@ -2002,8 +2053,6 @@ describe("AccessService", () => {
 
   test("AccessSession.promptAuthor skips service accounts", async () => {
     const { service } = await createHarness();
-    const { AccessSession } = await import("./session.js");
-    const { SessionDelivery } = await import("../session/owned-subscriptions/index.js");
 
     service.ensureServiceAccount({
       id: "plugin:helper",
@@ -2027,6 +2076,7 @@ describe("AccessService", () => {
       delivery,
       emit: () => {},
       caller: () => ({ accountId: "plugin:helper", permissions: OWNER_PERMISSIONS }),
+      knowsServiceAccounts: () => true,
       logger: pino({ level: "silent" }),
     });
     expect(serviceSession.promptAuthor()).toBeUndefined();
@@ -2036,6 +2086,7 @@ describe("AccessService", () => {
       delivery,
       emit: () => {},
       caller: () => ({ accountId: "owner", permissions: OWNER_PERMISSIONS }),
+      knowsServiceAccounts: () => true,
       logger: pino({ level: "silent" }),
     });
     expect(ownerSession.promptAuthor()).toMatchObject({ accountId: "owner", label: "Owner" });

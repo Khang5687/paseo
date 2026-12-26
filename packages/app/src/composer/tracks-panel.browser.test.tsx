@@ -197,6 +197,28 @@ describe("composer track panel", () => {
     expect(select).toHaveBeenCalledTimes(1);
     expect(isPanelOpen()).toBe(false);
   });
+
+  it("titles the popover with the panel title and the pill's own text", () => {
+    mount(
+      <ComposerTrackPill
+        testID="pill"
+        segments={[
+          { bucket: "running", text: "1 working" },
+          { bucket: "failed", text: "2 failed" },
+        ]}
+        panelTitle="Subagents"
+      >
+        <ComposerTrackRow accessibilityLabel="Subagent one" testID="row">
+          <Text>Subagent one</Text>
+        </ComposerTrackRow>
+      </ComposerTrackPill>,
+    );
+
+    expect(row("pill-panel-title")).toBeNull();
+    openPanel();
+
+    expect(row("pill-panel-title")?.textContent).toBe("Subagents · 1 working · 2 failed");
+  });
 });
 
 const BAR_PILL_STYLE = { width: 120, height: 32 };
@@ -256,6 +278,44 @@ describe("composer track bar", () => {
     expect(emptyX).toBeGreaterThan(pillRect.right);
 
     expect(hitTest(emptyX, pillRect.top + pillRect.height / 2)).toBe(transcript);
+  });
+
+  it("caps a pill with a long label, so the next pill stays in view", () => {
+    const reason =
+      "on hold while you work through the account list yourself. The list is in the shared drive under accounts, sorted by region and then by the date each account was opened.";
+    mount(
+      <MobilePanelsProvider>
+        <View style={WIDE_HOST}>
+          <View testID="transcript" style={TRANSCRIPT_STYLE} />
+          <ComposerTrackBar>
+            <ComposerTrackPill
+              testID="pill"
+              segments={[{ bucket: "done", text: `5 on hold · ${reason}` }]}
+              panelTitle="On hold"
+            >
+              <Text testID="full-reason">{reason}</Text>
+            </ComposerTrackPill>
+            <View testID="bar-pill-next" style={BAR_PILL_STYLE} />
+          </ComposerTrackBar>
+        </View>
+      </MobilePanelsProvider>,
+    );
+
+    const pillRect = pill().getBoundingClientRect();
+    expect(pillRect.width).toBeLessThanOrEqual(320);
+    const labelText = Array.from(byTestID("pill-segment-0").querySelectorAll("*")).find(
+      (element) => element.textContent?.startsWith("5 on hold") && element.children.length === 0,
+    );
+    if (!(labelText instanceof HTMLElement)) throw new Error("pill label did not render");
+    expect(getComputedStyle(labelText).textOverflow).toBe("ellipsis");
+    expect(labelText.scrollWidth).toBeGreaterThan(labelText.clientWidth);
+
+    const next = byTestID("bar-pill-next").getBoundingClientRect();
+    expect(next.left).toBeLessThan(byTestID("composer-track-scroll").getBoundingClientRect().right);
+
+    openPanel();
+    expect(isPanelOpen()).toBe(true);
+    expect(row("full-reason")?.textContent).toBe(reason);
   });
 
   it("does not intercept touches on the right edge fade shade", () => {

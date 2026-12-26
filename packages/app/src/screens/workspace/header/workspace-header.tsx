@@ -1,9 +1,13 @@
 import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { BackToBoardButton } from "@/control-board/back-to-board-button";
 import { WorkspaceActions as WorkspaceGitActions } from "@/git/workspace-actions";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
+import { VisitHistoryButtons } from "@/navigation/visit-history/buttons";
 import { PluginHeaderButtons } from "@/plugins";
+import { useAgentTaskUrl } from "@/screens/workspace/agent-task-link";
+import { AgentTaskLinkButton } from "@/screens/workspace/agent-task-link-button";
 import { WorkspaceScriptsButton } from "@/screens/workspace/scripts";
 import { WorkspaceHeaderMenuDesktop } from "@/screens/workspace/workspace-header-menu";
 import { getWorkspaceDirectory } from "@/screens/workspace/workspace-selectors";
@@ -15,10 +19,14 @@ import { useWorkspaceRef } from "@/workspace/context";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
 import { WorkspaceOpenInEditorButton } from "@/workspace/open-in-editor/button";
 import type { WorkspaceHeaderFields } from "./header-fields";
-import { useHeaderMenuActions, useHeaderProjectRow, useHeaderScripts } from "./use-header-bindings";
+import {
+  useHeaderActiveChat,
+  useHeaderChatTerminalToggle,
+  useHeaderMenuActions,
+  useHeaderProjectRow,
+  useHeaderScripts,
+} from "./use-header-bindings";
 import { WorkspaceHeaderBar } from "./workspace-header-bar";
-
-const SIDEBAR_MENU_TOGGLE = <SidebarMenuToggle />;
 
 export interface WorkspaceHeaderProps {
   fields: WorkspaceHeaderFields;
@@ -53,18 +61,37 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
     onOpenSetupTab,
   });
   const scripts = useHeaderScripts(liveTerminalIds);
-  const subtitle = useHeaderProjectRow(fields);
+  const activeChat = useHeaderActiveChat(activeTab);
+  const agentTaskUrl = useAgentTaskUrl(serverId, activeTab);
+  const chatTerminalToggle = useHeaderChatTerminalToggle(activeTab, isCompact);
+  const subtitle = useHeaderProjectRow(fields, activeChat?.agentId ?? null);
   const menu = useMemo(
     () =>
       actionsInBar ? null : (
-        <WorkspaceHeaderMenuDesktop key={workspace.key} workspace={workspace} {...menuActions} />
+        <WorkspaceHeaderMenuDesktop
+          key={workspace.key}
+          workspace={workspace}
+          {...menuActions}
+          activeChat={activeChat}
+        />
       ),
-    [actionsInBar, workspace, menuActions],
+    [actionsInBar, workspace, menuActions, activeChat],
+  );
+  const leading = useMemo(
+    () => (
+      <>
+        <SidebarMenuToggle />
+        <VisitHistoryButtons />
+        <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />
+      </>
+    ),
+    [serverId, workspaceId],
   );
   const trailing = useMemo(
     () => (
       // Its menus and pending actions belong to the workspace they were opened from.
       <Fragment key={workspace.key}>
+        {agentTaskUrl ? <AgentTaskLinkButton url={agentTaskUrl} /> : null}
         {actionsInBar ? null : <HostRefusalHeaderButton serverId={serverId} />}
         <PluginHeaderButtons serverId={serverId} workspaceId={workspaceId} />
         {scripts.scripts.length > 0 ? <WorkspaceScriptsButton {...scripts} hideLabels /> : null}
@@ -82,6 +109,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
               workspaceId={workspaceId}
               cwd={workspaceDirectory}
             />
+            {chatTerminalToggle}
             {actionsInBar ? null : explorerAction}
           </>
         ) : null}
@@ -89,6 +117,8 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
     ),
     [
       workspace.key,
+      agentTaskUrl,
+      chatTerminalToggle,
       actionsInBar,
       serverId,
       workspaceId,
@@ -109,7 +139,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
       isLoading={fields.isLoading}
       title={fields.title}
       subtitle={subtitle}
-      leading={SIDEBAR_MENU_TOGGLE}
+      leading={leading}
       menu={menu}
       trailing={trailing}
     />

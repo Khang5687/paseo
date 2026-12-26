@@ -21,6 +21,7 @@ import {
   type DesktopAppUpdateStatus,
 } from "@/desktop/updates/desktop-app-updater";
 import { formatMessageTimestamp } from "@/utils/time";
+import { useStockDesktopUpdaterAllowed } from "@/fork-updates/store";
 
 export type { DesktopAppUpdateStatus };
 
@@ -101,7 +102,9 @@ export interface UseDesktopAppUpdaterReturn {
 }
 
 export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
-  const isDesktopApp = shouldShowDesktopUpdateSection();
+  // Fork-only (Khang5687/paseo): a fork build hides upstream's updater and never runs its checks.
+  const stockUpdaterAllowed = useStockDesktopUpdaterAllowed();
+  const isDesktopApp = shouldShowDesktopUpdateSection() && stockUpdaterAllowed;
   const { settings: desktopSettings, isLoading: isLoadingSettings } = useDesktopSettings();
   const releaseChannel = desktopSettings.releaseChannel;
   const updateMode = desktopSettings.updates.mode;

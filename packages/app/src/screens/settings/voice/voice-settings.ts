@@ -1,16 +1,37 @@
-import type {
-  LocalSpeechModel,
-  SpeechSettings,
-  SpeechSettingsPatch,
+import {
+  DEFAULT_MISTRAL_TTS_VOICE,
+  DEFAULT_OPENROUTER_ELEVENLABS_VOICE,
+  MISTRAL_TTS_VOICES,
+  OPENROUTER_ELEVENLABS_VOICES,
+  type LocalSpeechModel,
+  type SpeechSettings,
+  type SpeechSettingsPatch,
 } from "@getpaseo/protocol/speech/rpc-schemas";
 
 // What the Voice page needs to know about speech providers and models, kept free of React
 // so the option lists and model states are testable on their own.
 
-export type SpeechProvider = "local" | "openai";
+/**
+ * Which key the host holds for ElevenLabs: `direct` is ELEVENLABS_API_KEY, `openrouter` is
+ * OPENROUTER_API_KEY. Absent from hosts that predate the OpenRouter route.
+ */
+export type ElevenLabsRoute = "direct" | "openrouter";
+/** `voice` is dictation's "Same as voice mode": it uses whatever voice mode listens with. */
+export type SpeechProvider = "voice" | "local" | "openai" | "elevenlabs" | "mistral";
 export type SpeechModelKind = "stt" | "tts";
 
-export const SPEECH_PROVIDERS: readonly SpeechProvider[] = ["local", "openai"];
+export interface SpeechProviderSupport {
+  /** Read-back with ElevenLabs (`server_info.features.voiceElevenLabs`). */
+  tts: boolean;
+  /** Speech-to-text with ElevenLabs Scribe (`server_info.features.voiceElevenLabsStt`). */
+  stt: boolean;
+  /** Speech-to-text with Mistral Voxtral (`server_info.features.voiceMistralStt`). */
+  mistralStt: boolean;
+  /** Read-back with Mistral Voxtral (`server_info.features.voiceMistralTts`). */
+  mistralTts: boolean;
+  /** Dictation can follow voice mode (`server_info.features.dictationSttFollowsVoice`). */
+  followVoice: boolean;
+}
 
 // The three places that use speech. Each carries its own provider settings in config.json
 // under `features.<site>`.
@@ -27,6 +48,21 @@ export function speechSiteFieldPath(siteId: SpeechSiteId, field: string): string
   return `features.${siteId}.${field}`;
 }
 
+/**
+ * The providers a site can choose from, the host's support decides which. Dictation lists
+ * "Same as voice mode" first: it is the default.
+ */
+export function speechProvidersFor(
+  siteId: SpeechSiteId,
+  support: SpeechProviderSupport,
+): readonly SpeechProvider[] {
+  const kind = SPEECH_SITE_KIND[siteId];
+  const providers: SpeechProvider[] = ["local", "openai"];
+  if (support[kind]) providers.push("elevenlabs");
+  if (kind === "stt" ? support.mistralStt : support.mistralTts) providers.push("mistral");
+  return siteId === "dictation.stt" && support.followVoice ? ["voice", ...providers] : providers;
+}
+
 /** One site's settings as the daemon reports them, narrowed to what the app can edit. */
 export type SpeechSite =
   | { provider: "local"; model?: string; language?: string }
@@ -38,6 +74,16 @@ export type SpeechSite =
       language?: string;
       voice?: string;
     }
+  | {
+      provider: "elevenlabs";
+      hasApiKey: boolean;
+      route?: ElevenLabsRoute;
+      voice?: string;
+      language?: undefined;
+    }
+  | { provider: "mistral"; hasApiKey: boolean; voice?: string; language?: undefined }
+  /** Dictation following voice mode; `uses` is voice mode's speech-to-text. */
+  | { provider: "voice"; uses: SpeechSite; language?: undefined }
   | { provider: "unknown"; id: string };
 
 type SpeechSiteSettings = SpeechSettings["dictation"]["stt"] | SpeechSettings["voiceMode"]["tts"];
@@ -45,7 +91,9 @@ type SpeechSiteSettings = SpeechSettings["dictation"]["stt"] | SpeechSettings["v
 export function getSpeechSite(features: SpeechSettings, siteId: SpeechSiteId): SpeechSite {
   switch (siteId) {
     case "dictation.stt":
-      return toSpeechSite(features.dictation.stt);
+      return features.dictation.sttFollowsVoiceMode === true
+        ? { provider: "voice", uses: toSpeechSite(features.dictation.stt) }
+        : toSpeechSite(features.dictation.stt);
     case "voiceMode.stt":
       return toSpeechSite(features.voiceMode.stt);
     case "voiceMode.tts":
@@ -64,6 +112,22 @@ function toSpeechSite(settings: SpeechSiteSettings): SpeechSite {
       baseUrl: text(settings.baseUrl),
       model: text(settings.model),
       language: text(settings.language),
+      voice: text(settings.voice),
+    };
+  }
+  if (settings.provider === "elevenlabs") {
+    return {
+      provider: "elevenlabs",
+      hasApiKey: settings.hasApiKey === true,
+      route:
+        settings.route === "direct" || settings.route === "openrouter" ? settings.route : undefined,
+      voice: text(settings.voice),
+    };
+  }
+  if (settings.provider === "mistral") {
+    return {
+      provider: "mistral",
+      hasApiKey: settings.hasApiKey === true,
       voice: text(settings.voice),
     };
   }
@@ -142,6 +206,33 @@ export function buildOpenAiVoiceOptions(selected: string): SpeechModelOption[] {
   );
 }
 
+/** The voice the OpenRouter route speaks: a saved name it knows, else Sarah. */
+export function resolveOpenRouterVoice(voice: string | undefined): string {
+  const name = voice?.toLowerCase();
+  return (
+    OPENROUTER_ELEVENLABS_VOICES.find((candidate) => candidate === name) ??
+    DEFAULT_OPENROUTER_ELEVENLABS_VOICE
+  );
+}
+
+export const OPENROUTER_VOICE_OPTIONS: readonly SpeechModelOption[] =
+  OPENROUTER_ELEVENLABS_VOICES.map((voice) => ({ value: voice, label: voice }));
+
+export function resolveMistralVoice(voice: string | undefined): string {
+  return voice ?? DEFAULT_MISTRAL_TTS_VOICE;
+}
+
+/** Voxtral's preset voices, plus the saved one when config.json names a voice of its own. */
+export function buildMistralVoiceOptions(selected: string): SpeechModelOption[] {
+  return withSelected(
+    MISTRAL_TTS_VOICES.map((voice) => ({
+      value: voice.id,
+      label: `${voice.name} · ${voice.locale}`,
+    })),
+    selected,
+  );
+}
+
 function withSelected(options: SpeechModelOption[], selected: string): SpeechModelOption[] {
   if (!selected || options.some((option) => option.value === selected)) return options;
   return [...options, { value: selected, label: selected }];
@@ -151,6 +242,9 @@ function withSelected(options: SpeechModelOption[], selected: string): SpeechMod
 export type SpeechSiteSummary =
   | { kind: "local"; model: string | null }
   | { kind: "openai"; model: string; missingKey: boolean }
+  | { kind: "elevenlabs"; missingKey: boolean; route?: ElevenLabsRoute }
+  | { kind: "mistral"; missingKey: boolean }
+  | { kind: "voice"; uses: SpeechSiteSummary }
   | { kind: "unknown"; provider: string };
 
 export function summarizeSpeechSite(input: {
@@ -171,6 +265,15 @@ export function summarizeSpeechSite(input: {
         kind: "openai",
         model: resolveOpenAiModel(kind, site.model),
         missingKey: !site.hasApiKey && !input.envOverrides[speechSiteFieldPath(siteId, "apiKey")],
+      };
+    case "elevenlabs":
+      return { kind: "elevenlabs", missingKey: !site.hasApiKey, route: site.route };
+    case "mistral":
+      return { kind: "mistral", missingKey: !site.hasApiKey };
+    case "voice":
+      return {
+        kind: "voice",
+        uses: summarizeSpeechSite({ ...input, siteId: "voiceMode.stt", site: site.uses }),
       };
     case "unknown":
       return { kind: "unknown", provider: site.id };

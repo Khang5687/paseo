@@ -12,7 +12,7 @@ import {
   recordQueries,
 } from "../test-utils/receipt-stores.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
-import { fingerprintRequest, MessageReceipts } from "./index.js";
+import { fingerprintRequest, MessageNotSubmittedError, MessageReceipts } from "./index.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -80,6 +80,27 @@ test("ambiguous provider delivery is never blindly replayed after restart", asyn
   await expect(startDaemon(directory).requests.send(input)).rejects.toThrow(
     "agent_request_outcome_unknown",
   );
+  expect(deliveries).toBe(1);
+});
+
+test("a message the provider provably did not take can be retried with the same id", async () => {
+  const { requests } = await fixture();
+  let turnChanged = true;
+  let deliveries = 0;
+  const input = {
+    agentId: "agent",
+    messageId: "arrival",
+    request: {},
+    send: async (beforeDispatch: () => Promise<void>) => {
+      await beforeDispatch();
+      if (turnChanged) throw new MessageNotSubmittedError("the turn changed");
+      deliveries++;
+    },
+  };
+  await expect(requests.send(input)).rejects.toThrow("the turn changed");
+  turnChanged = false;
+  await requests.send(input);
+  await requests.send(input);
   expect(deliveries).toBe(1);
 });
 

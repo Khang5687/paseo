@@ -98,6 +98,11 @@ export class InMemoryFileSession implements FileSession {
     return { status: "written", ...version(written) };
   }
 
+  async create(target: FileTarget): Promise<void> {
+    if (this.files.has(target.path)) throw new Error("File already exists");
+    this.put(target.path, "");
+  }
+
   async createUrl() {
     const url = `blob:test/${++this.urlCount}`;
     this.createdUrls.push(url);

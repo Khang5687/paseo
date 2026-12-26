@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { FileUploadInput } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, AttachmentStore, SaveAttachmentInput } from "@/attachments/types";
 import { __setAttachmentStoreForTests } from "./store";
-import { FileUploadTooLargeError, RELAY_UPLOAD_MAX_BYTES } from "./upload-limit";
 import {
   encodeAttachmentsForSend,
   garbageCollectAttachments,
@@ -33,6 +33,9 @@ function createRecordingStore(): AttachmentStore & {
     storageType: "web-indexeddb",
     savedSources,
     releasedUrls,
+    async openWriter() {
+      throw new Error("openWriter is not used here");
+    },
     async save(input) {
       savedSources.push(input);
       return createAttachment({
@@ -105,6 +108,24 @@ describe("attachment service", () => {
     ]);
   });
 
+  it("refuses pictures that cannot fit one message before anything is sent", async () => {
+    const picture = "A".repeat(40 * 1024 * 1024);
+    __setAttachmentStoreForTests({
+      ...createRecordingStore(),
+      async encodeBase64() {
+        return picture;
+      },
+    });
+    const attachments = ["a", "b", "c"].map((id) =>
+      createAttachment({ id, mimeType: "image/jpeg" }),
+    );
+
+    await expect(encodeAttachmentsForSend(attachments)).rejects.toThrow(
+      "Attachments are 121 MB, limit is 99 MB; remove some.",
+    );
+    await expect(encodeAttachmentsForSend(attachments.slice(0, 2))).resolves.toHaveLength(2);
+  });
+
   it("does not collect an attachment persisted while garbage collection is starting", async () => {
     let releaseSave: () => void = () => undefined;
     let reportSaveStarted: () => void = () => undefined;
@@ -160,8 +181,7 @@ describe("attachment service", () => {
       return { promise, release };
     })();
     const client = {
-      isRelayed: false,
-      uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
+      uploadFile: async (input: FileUploadInput) => {
         events.push(`start:${input.fileName}`);
         if (input.fileName === "first.jpg") {
           await firstGate.promise;
@@ -174,7 +194,7 @@ describe("attachment service", () => {
             id: `upload_${input.fileName}`,
             fileName: input.fileName,
             mimeType: input.mimeType,
-            size: input.bytes.byteLength,
+            size: input.bytes?.byteLength ?? 0,
             path: `/home/user/.paseo/uploads/upload_${input.fileName}/${input.fileName}`,
           },
           error: null,
@@ -235,9 +255,8 @@ describe("attachment service", () => {
 
     const uploadCalls: string[] = [];
     const modernClient = {
-      isRelayed: false,
       getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
-      uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
+      uploadFile: async (input: FileUploadInput) => {
         uploadCalls.push(input.fileName);
         return {
           requestId: "req-modern",
@@ -246,7 +265,7 @@ describe("attachment service", () => {
             id: "upload_photo",
             fileName: input.fileName,
             mimeType: input.mimeType,
-            size: input.bytes.byteLength,
+            size: input.bytes?.byteLength ?? 0,
             path: "/home/user/.paseo/uploads/upload_photo/photo.jpg",
           },
           error: null,
@@ -275,7 +294,6 @@ describe("attachment service", () => {
 
     const legacyUploadCalls: string[] = [];
     const legacyClient = {
-      isRelayed: false,
       getLastServerInfoMessage: () => ({ features: {} }),
       uploadFile: async (input: { fileName: string }) => {
         legacyUploadCalls.push(input.fileName);
@@ -291,34 +309,6 @@ describe("attachment service", () => {
     expect(legacyResult).toEqual({
       images: [{ data: "img-compat:base64", mimeType: "image/jpeg" }],
     });
-  });
-
-  it("refuses an image over the relay limit on a relayed client only", async () => {
-    const store = createRecordingStore();
-    __setAttachmentStoreForTests({
-      ...store,
-      readBytes: async () => new Uint8Array(RELAY_UPLOAD_MAX_BYTES + 1),
-    });
-    const images = [createAttachment({ id: "huge", fileName: "huge.png" })];
-    const uploaded: string[] = [];
-    const client = (isRelayed: boolean) => ({
-      isRelayed,
-      getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
-      uploadFile: async (input: { fileName: string }) => {
-        uploaded.push(input.fileName);
-        return { requestId: "req", file: null, error: "stop after sending" };
-      },
-    });
-
-    await expect(prepareImageAttachmentsForSend({ client: client(true), images })).rejects.toThrow(
-      FileUploadTooLargeError,
-    );
-    expect(uploaded).toEqual([]);
-
-    await expect(prepareImageAttachmentsForSend({ client: client(false), images })).rejects.toThrow(
-      "stop after sending",
-    );
-    expect(uploaded).toEqual(["huge.png"]);
   });
 
   describe("an attachment whose file is gone from disk", () => {
@@ -341,9 +331,8 @@ describe("attachment service", () => {
 
     function createUploadClient(uploadedFileNames: string[]) {
       return {
-        isRelayed: false,
         getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
-        uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
+        uploadFile: async (input: FileUploadInput) => {
           uploadedFileNames.push(input.fileName);
           return {
             requestId: `req-${input.fileName}`,
@@ -352,7 +341,7 @@ describe("attachment service", () => {
               id: `upload_${input.fileName}`,
               fileName: input.fileName,
               mimeType: input.mimeType,
-              size: input.bytes.byteLength,
+              size: input.bytes?.byteLength ?? 0,
               path: `/uploads/${input.fileName}`,
             },
             error: null,

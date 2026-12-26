@@ -1,6 +1,9 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { TFunction } from "i18next";
 import type { AgentQueueSnapshot } from "@/agent-queue";
+import { runTitle } from "@/code-run/run-title";
 
 export interface QueueRowView {
   id: string;
@@ -69,7 +72,10 @@ function presentSender(
 ): Pick<QueueRowView, "icon" | "label" | "preview"> {
   const { sender } = item;
   if (sender.kind === "user") {
-    return { icon: null, label: null, preview: item.text };
+    const { text, runs } = splitTodoRunResults(item.text);
+    const words = unwrapSpokenInput(text) ?? text;
+    const preview = [words, ...runs.map((run) => runTitle(run, t))].filter(Boolean).join("\n");
+    return { icon: null, label: null, preview };
   }
   if (sender.kind === "change_request_update") {
     const isMergeRequest = sender.url.includes("/merge_requests/");
@@ -83,6 +89,14 @@ function presentSender(
   // Messages written for agents open with blank lines and markup. Run them together so the
   // two preview lines carry text.
   const preview = item.text.replace(/\s+/g, " ").trim();
+  if (sender.kind === "agent_message" && sender.ownerRelay) {
+    const chat = sender.ownerRelay.agentId ? agentTitle(sender.ownerRelay.agentId) : null;
+    return {
+      icon: "agent",
+      label: chat ? t("hiddenChats.relayedBy", { name: chat }) : t("hiddenChats.relayedByUnknown"),
+      preview,
+    };
+  }
   if (sender.kind === "agent_message") {
     return { icon: "agent", label: t("composer.queue.sentBy", { title }), preview };
   }

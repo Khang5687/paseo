@@ -1,0 +1,11 @@
+{
+  "pr": 395,
+  "title": "feat(app): circle code lines with the Pencil to add a review note",
+  "tests": [
+    "packages/app/src/code-note/model.test.ts",
+    "packages/app/src/code-note/sheet.browser.test.tsx",
+    "packages/app/src/git/diff-document/code-note.test.ts",
+    "packages/app/src/file-panels/source/readonly/code-note.test.ts",
+    "packages/app/src/i18n/resources.test.ts"
+  ]
+}

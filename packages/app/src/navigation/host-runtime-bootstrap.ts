@@ -7,6 +7,7 @@ import type {
 } from "@/runtime/daemon-start-service";
 import type { Href } from "expo-router";
 import {
+  buildBoardRoute,
   buildHostRootRoute,
   buildHostWorkspaceRoute,
   buildNewWorkspaceRoute,
@@ -101,6 +102,8 @@ interface ResolveStartupRouteBaseInput {
   startupBlocker: StartupBlocker;
   hostRegistryStatus: StartupRegistryStatus;
   hosts: readonly { serverId: string }[];
+  /** A startup host source can still add a host; see `startHostRuntimeBootstrap`. */
+  isWaitingForHost: boolean;
 }
 
 export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseInput {
@@ -109,10 +112,10 @@ export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseIn
   workspaceSelection: ActiveWorkspaceSelection | null;
   workspaceSelectionStatus: WorkspaceSelectionStatus;
   isWorkspaceSelectionLoaded: boolean;
-  /** A startup host source can still add a host; see `startHostRuntimeBootstrap`. */
-  isWaitingForHost: boolean;
   /** Setup may still open over the empty home; see `useIsSetupDecisionPending`. */
   isWaitingForSetup: boolean;
+  /** This device's "Start in board mode" (docs/control-board.md); null while settings load. */
+  startInBoard: boolean | null;
 }
 
 export interface ResolveHostStartupRouteInput extends ResolveStartupRouteBaseInput {
@@ -178,8 +181,14 @@ function resolveReadyIndexStartupRoute(input: ResolveIndexStartupRouteInput): St
     return { kind: "render" };
   }
 
-  if (!input.isWorkspaceSelectionLoaded) {
+  if (!input.isWorkspaceSelectionLoaded || input.startInBoard === null) {
     return { kind: "splash" };
+  }
+
+  // The board is an app-wide route like Needs you, not a host leaf, so it may open straight
+  // from the root. It needs a host to read from; without one, startup goes on as usual.
+  if (input.startInBoard && input.hosts.length > 0) {
+    return { kind: "redirect", href: buildBoardRoute() };
   }
 
   if (
@@ -218,6 +227,12 @@ function resolveReadyIndexStartupRoute(input: ResolveIndexStartupRouteInput): St
 
 function resolveReadyHostStartupRoute(input: ResolveHostStartupRouteInput): StartupRouteDecision {
   if (hostExists(input.hosts, input.route.serverId)) {
+    return { kind: "render" };
+  }
+
+  // A fresh browser has an empty saved registry: the host this link names (often the one serving
+  // the page) arrives from the startup probe after the registry is ready. Keep the route until then.
+  if (input.isWaitingForHost) {
     return { kind: "render" };
   }
 

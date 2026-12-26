@@ -28,6 +28,8 @@ import {
   type WorkspaceTabMenuLabels,
 } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+import { useMoveIntoChat } from "@/terminal-drawer/move-into-chat";
+import { useTabCloseArchivesChat } from "@/workspace-tabs/close";
 
 // The trigger draws at 32pt beside its island neighbours, so only vertical slop is free.
 const TAB_SWITCHER_TRIGGER_HIT_SLOP = { top: 8, bottom: 8 } as const;
@@ -91,6 +93,7 @@ function getFallbackTabOptionDescription(
     changes: string;
     files: string;
     pullRequest: string;
+    btw: string;
   },
 ): string {
   if (tab.target.kind === "new_tab") {
@@ -128,6 +131,9 @@ function getFallbackTabOptionDescription(
   }
   if (tab.target.kind === "plugin") {
     return tab.target.panelId;
+  }
+  if (tab.target.kind === "btw") {
+    return labels.btw;
   }
   return tab.target.path;
 }
@@ -250,10 +256,13 @@ function MobileWorkspaceTabOption({
       reloadAgent: t("workspace.tabs.menu.reloadAgent"),
       reloadAgentTooltip: t("workspace.tabs.menu.reloadAgentTooltip"),
       close: t("workspace.tabs.menu.close"),
+      archiveChat: t("consequences.archiveChat"),
     }),
     [t],
   );
+  const closeArchivesChat = useTabCloseArchivesChat(workspace.serverId, tab.target);
   const menuTestIDBase = `workspace-tab-menu-${tab.tabId}`;
+  const moveIntoChat = useMoveIntoChat(workspace, tab);
   const menuEntries = buildWorkspaceTabMenuEntries({
     surface: "mobile",
     tab,
@@ -263,12 +272,22 @@ function MobileWorkspaceTabOption({
     onCopyResumeCommand,
     onCopyAgentId,
     onCopyTerminalId,
+    moveIntoChat: moveIntoChat
+      ? {
+          ...moveIntoChat,
+          onSelect: () => {
+            onDismissSwitcher();
+            moveIntoChat.onSelect();
+          },
+        }
+      : null,
     onReloadAgent,
     onRenameTab,
     onCloseTab,
     onCloseTabsBefore: onCloseTabsAbove,
     onCloseTabsAfter: onCloseTabsBelow,
     onCloseOtherTabs,
+    closeArchivesChat,
     labels: tabMenuLabels,
   });
 
@@ -350,6 +369,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       changes: t("panels.diff.changesLabel"),
       files: t("panels.files.label"),
       pullRequest: t("panels.pullRequest.label"),
+      btw: t("btw.tabTitle"),
     }),
     [t],
   );

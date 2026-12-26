@@ -1,6 +1,7 @@
-import type { UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { UploadedImage } from "@getpaseo/protocol/agent-types";
 import type { QueuedProviderSwitch } from "@getpaseo/protocol/messages";
 import type { Logger } from "pino";
+import type { MessageStamp } from "./agent-messages/index.js";
 import type { DaemonCaller } from "../authorization/index.js";
 import {
   AgentAlreadyOnProviderError,
@@ -25,8 +26,8 @@ export interface ProviderSwitchTurn {
   providerSwitch: QueuedProviderSwitch;
   prompt: AgentPromptInput;
   uploadedImages?: readonly UploadedImage[];
-  /** The account behind the prompt, keyed by its message id. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind the prompt, keyed by its message id. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Initiating caller context for target open and turn-1 hooks. */
   caller?: DaemonCaller;
   messageId: string;

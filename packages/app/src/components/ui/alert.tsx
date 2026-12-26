@@ -30,6 +30,11 @@ export interface AlertProps {
   /** Shows a close button. The owner of the message clears it. */
   onDismiss?: () => void;
   testID?: string;
+  /**
+   * "status" makes the box a polite live region: screen readers read its changes when idle
+   * instead of interrupting. Use it for progress lines whose text changes often.
+   */
+  role?: "alert" | "status";
 }
 
 const ThemedX = withUnistyles(X);
@@ -49,6 +54,7 @@ export function Alert({
   children,
   onDismiss,
   testID,
+  role = "alert",
 }: AlertProps) {
   const { theme } = useUnistyles();
   const accentColor = resolveAccentColor(variant, theme);
@@ -68,18 +74,19 @@ export function Alert({
     return <Icon size={iconSize} color={accentColor ?? theme.colors.foreground} />;
   }, [variant, theme, accentColor, iconSize]);
 
-  let descriptionContent: ReactNode = null;
-  if (typeof description === "string" && description !== "") {
-    descriptionContent = <Text style={[styles.description, sized.text]}>{description}</Text>;
-  } else if (description != null && description !== "") {
-    descriptionContent = <View style={styles.descriptionSlot}>{description}</View>;
-  }
+  const descriptionContent = renderDescription(description, sized.text);
   const leadContent = title ? <Text style={titleStyle}>{title}</Text> : descriptionContent;
   const belowLead = title ? descriptionContent : null;
   const hasBody = belowLead !== null || Boolean(children);
 
   return (
-    <View style={containerStyle} testID={testID} accessibilityRole="alert">
+    <View
+      style={containerStyle}
+      testID={testID}
+      {...(role === "status"
+        ? { role: "status" as const, accessibilityLiveRegion: "polite" as const }
+        : { accessibilityRole: "alert" as const })}
+    >
       <View style={[styles.lead, sized.lead]}>
         {resolvedIcon ? (
           <View style={[styles.iconSlot, sized.iconSlot]}>{resolvedIcon}</View>
@@ -100,6 +107,17 @@ export function Alert({
       ) : null}
     </View>
   );
+}
+
+function renderDescription(
+  description: ReactNode,
+  textStyle: ReturnType<typeof resolveSizeStyles>["text"],
+): ReactNode {
+  if (description == null || description === "") return null;
+  if (typeof description === "string") {
+    return <Text style={[styles.description, textStyle]}>{description}</Text>;
+  }
+  return <View style={styles.descriptionSlot}>{description}</View>;
 }
 
 function AlertDismissButton({ onPress, testID }: { onPress: () => void; testID?: string }) {

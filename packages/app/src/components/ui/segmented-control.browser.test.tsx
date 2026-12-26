@@ -6,7 +6,7 @@ import { SegmentedControl } from "./segmented-control";
 afterEach(cleanup);
 
 describe("SegmentedControl", () => {
-  it("marks the selected segment via aria-selected in the default variant", () => {
+  it("marks the selected segment via aria-pressed in the default variant", () => {
     const { getByTestId } = render(
       <SegmentedControl
         testID="mode-picker"
@@ -19,8 +19,14 @@ describe("SegmentedControl", () => {
       />,
     );
 
-    expect(getByTestId("mode-form").getAttribute("aria-selected")).toBe("true");
-    expect(getByTestId("mode-uri").getAttribute("aria-selected")).toBe("false");
+    const selected = getByTestId("mode-form");
+    const unselected = getByTestId("mode-uri");
+
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    expect(unselected.getAttribute("aria-pressed")).toBe("false");
+    // aria-selected is not allowed on a button (axe aria-allowed-attr).
+    expect(selected.hasAttribute("aria-selected")).toBe(false);
+    expect(unselected.hasAttribute("aria-selected")).toBe(false);
   });
 
   it("calls onValueChange only when clicking an enabled unselected segment", () => {
@@ -49,7 +55,7 @@ describe("SegmentedControl", () => {
     expect(onValueChange).toHaveBeenCalledWith("uri");
   });
 
-  it("marks aria-selected and selects segments in the pills variant", () => {
+  it("marks aria-pressed and selects segments in the pills variant", () => {
     const onValueChange = vi.fn();
     const onOptionLayout = vi.fn();
     const { getByTestId } = render(
@@ -70,8 +76,8 @@ describe("SegmentedControl", () => {
     const selected = getByTestId("tab-all");
     const unselected = getByTestId("tab-actions");
 
-    expect(selected.getAttribute("aria-selected")).toBe("true");
-    expect(unselected.getAttribute("aria-selected")).toBe("false");
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    expect(unselected.getAttribute("aria-pressed")).toBe("false");
 
     fireEvent.click(unselected);
     expect(onValueChange).toHaveBeenCalledTimes(1);

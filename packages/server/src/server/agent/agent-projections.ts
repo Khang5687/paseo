@@ -20,7 +20,7 @@ import type {
   ImportableProviderSession,
 } from "./agent-sdk-types.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
-import type { AgentManager, AttentionState, ManagedAgent } from "./agent-manager.js";
+import type { AgentManager, ManagedAgent } from "./agent-manager.js";
 import type { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
 import { featuresFromControls } from "@getpaseo/protocol/option-controls";
 import type { JsonValue } from "../json-utils.js";
@@ -166,14 +166,16 @@ export function toStoredAgentRecord(
     ...projectSessionMetrics(agent.sessionMetrics),
     lastError: agent.lastError ?? undefined,
     ...(agent.lastSettledTurnId ? { lastSettledTurnId: agent.lastSettledTurnId } : {}),
-    requiresAttention: agent.attention.requiresAttention,
-    attentionReason: agent.attention.requiresAttention ? agent.attention.attentionReason : null,
-    attentionTimestamp: agent.attention.requiresAttention
-      ? agent.attention.attentionTimestamp.toISOString()
-      : null,
+    ...projectAttention(agent.attention),
     internal: options?.internal,
     ...(agent.background ? { background: true } : {}),
     owner: agent.owner,
+    ...projectOpenQuestions(agent.openQuestions),
+    ...projectOwnerTodos(agent.ownerTodos),
+    ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
+    ...projectRunResults(agent.runResults),
+    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...projectHiddenChat(agent),
   } satisfies StoredAgentRecord;
 }
 
@@ -240,6 +242,12 @@ export function toAgentPayload(
     labels: agent.labels,
     metadata: agent.metadata,
     archivedAt: options?.archivedAt ?? null,
+    ...projectChatPause(agent),
+    ...projectHiddenChat(agent),
+    ...projectOpenQuestions(agent.openQuestions),
+    ...projectOwnerTodos(agent.ownerTodos),
+    ...projectRunResults(agent.runResults),
+    ...(agent.todoProgress ? { todoProgress: { ...agent.todoProgress } } : {}),
     ...visibilityFlags(agent),
     ...projectSessionMetrics(agent.sessionMetrics),
   };
@@ -258,10 +266,33 @@ export function toAgentPayload(
     payload.lastError = agent.lastError;
   }
 
-  // Handle attention state
-  Object.assign(payload, serializeAttention(agent.attention));
+  return Object.assign(payload, projectAttention(agent.attention));
+}
 
-  return payload;
+type AttentionPayload = Pick<
+  AgentSnapshotPayload,
+  "requiresAttention" | "attentionReason" | "attentionTimestamp" | "awaitingAnswer"
+>;
+
+function projectAttention(attention: ManagedAgent["attention"]): AttentionPayload {
+  if (!attention.requiresAttention) {
+    return { requiresAttention: false, attentionReason: null, attentionTimestamp: null };
+  }
+  return {
+    requiresAttention: true,
+    attentionReason: attention.attentionReason,
+    attentionTimestamp: attention.attentionTimestamp.toISOString(),
+    ...(attention.awaitingAnswer ? { awaitingAnswer: true } : {}),
+  };
+}
+
+// The flag only means something on the unread finish it was recorded with.
+function projectStoredAwaitingAnswer(
+  record: StoredAgentRecord,
+): Pick<AttentionPayload, "awaitingAnswer"> {
+  return record.requiresAttention && record.attentionReason === "finished" && record.awaitingAnswer
+    ? { awaitingAnswer: true }
+    : {};
 }
 
 function buildStoredRuntimeInfo(record: StoredAgentRecord): AgentRuntimeInfo | undefined {
@@ -434,18 +465,6 @@ export function projectStoredAttention(
   };
 }
 
-function serializeAttention(attention: AttentionState): ProjectedAttention {
-  return projectStoredAttention(
-    attention.requiresAttention
-      ? {
-          requiresAttention: true,
-          attentionReason: attention.attentionReason,
-          attentionTimestamp: attention.attentionTimestamp.toISOString(),
-        }
-      : { requiresAttention: false },
-  );
-}
-
 function buildStoredAgentPayload(
   record: StoredAgentRecord,
   resolved: {
@@ -489,14 +508,58 @@ function buildStoredAgentPayload(
     ...optionControls,
     persistence,
     title: record.title ?? null,
+    ...projectStoredAwaitingAnswer(record),
     archivedAt: record.archivedAt ?? null,
     ...visibilityFlags(record),
     labels: normalizeLabels(record.labels),
+    ...projectChatPause(record),
+    ...projectHiddenChat(record),
+    ...projectOpenQuestions(record.openQuestions),
+    ...projectOwnerTodos(record.ownerTodos),
+    ...projectRunResults(record.runResults),
     metadata: record.metadata,
     ...(typeof record.lastError === "string" ? { lastError: record.lastError } : {}),
     ...projectSessionMetrics(record.sessionMetrics),
     ...(resolved.providerAvailable ? {} : { providerUnavailable: true }),
   };
+}
+
+// Fork (docs/spend.md): the chat is paused until the owner's next message or Resume.
+function projectChatPause(
+  record: Pick<StoredAgentRecord, "pausedAt">,
+): Pick<AgentSnapshotPayload, "pausedAt"> {
+  return record.pausedAt ? { pausedAt: record.pausedAt } : {};
+}
+
+// Fork (docs/hidden-chats.md): hidden from agents, and drafts waiting for the owner.
+function projectHiddenChat(
+  record: Pick<StoredAgentRecord, "hiddenFromAgents" | "ownerDrafts">,
+): Pick<AgentSnapshotPayload, "hiddenFromAgents" | "ownerDrafts"> {
+  return {
+    ...(record.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    ...(record.ownerDrafts?.length
+      ? { ownerDrafts: record.ownerDrafts.map((draft) => ({ ...draft })) }
+      : {}),
+  };
+}
+
+// An agent with nothing open carries no field, so old records and snapshots stay unchanged.
+function projectOpenQuestions(
+  questions: AgentSnapshotPayload["openQuestions"],
+): Pick<AgentSnapshotPayload, "openQuestions"> {
+  return questions?.length ? { openQuestions: questions } : {};
+}
+
+function projectOwnerTodos(
+  todos: AgentSnapshotPayload["ownerTodos"],
+): Pick<AgentSnapshotPayload, "ownerTodos"> {
+  return todos?.length ? { ownerTodos: todos } : {};
+}
+
+function projectRunResults(
+  results: AgentSnapshotPayload["runResults"],
+): Pick<AgentSnapshotPayload, "runResults"> {
+  return results?.length ? { runResults: results } : {};
 }
 
 export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListItemPayload {
@@ -512,6 +575,7 @@ export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListIt
     ...(agent.backgroundWork ? { backgroundWork: agent.backgroundWork } : {}),
     ...(agent.waitingOn === undefined ? {} : { waitingOn: agent.waitingOn }),
     cwd: agent.cwd,
+    ...(agent.workspaceId ? { workspaceId: agent.workspaceId } : {}),
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,
     lastUserMessageAt: agent.lastUserMessageAt,
@@ -585,24 +649,33 @@ export function compareAgentListItems(
   return a.id.localeCompare(b.id);
 }
 
-export function selectAgentListItems(
+export const DEFAULT_AGENT_LIST_LIMIT = 20;
+
+export interface AgentListSelection {
+  cwd?: string;
+  statuses?: AgentSnapshotPayload["status"][];
+  sinceHours?: number;
+  limit?: number;
+  /** Case-insensitive substring of the agent title. */
+  query?: string;
+}
+
+export function selectAgentListPage(
   agents: readonly AgentSnapshotPayload[],
-  options: {
-    cwd?: string;
-    statuses?: AgentSnapshotPayload["status"][];
-    sinceHours?: number;
-    limit?: number;
-  } = {},
-): AgentListItemPayload[] {
+  options: AgentListSelection = {},
+): { agents: AgentListItemPayload[]; more: number } {
   const statusFilter = options.statuses?.length ? new Set(options.statuses) : null;
   const sinceMs = Date.now() - (options.sinceHours ?? 48) * 60 * 60 * 1000;
-  return agents
+  const query = options.query?.trim().toLowerCase();
+  const limit = options.limit ?? DEFAULT_AGENT_LIST_LIMIT;
+  const matches = agents
     .map(toAgentListItemPayload)
     .filter((agent) => !options.cwd || isSameOrDescendantPath(options.cwd, agent.cwd))
     .filter((agent) => !statusFilter || statusFilter.has(agent.status))
+    .filter((agent) => !query || (agent.title ?? "").toLowerCase().includes(query))
     .filter((agent) => !agent.archivedAt || resolveAgentListActivityTime(agent) >= sinceMs)
-    .sort(compareAgentListItems)
-    .slice(0, options.limit ?? 50);
+    .sort(compareAgentListItems);
+  return { agents: matches.slice(0, limit), more: Math.max(0, matches.length - limit) };
 }
 
 export function toRecentProviderSessionDescriptorPayload(

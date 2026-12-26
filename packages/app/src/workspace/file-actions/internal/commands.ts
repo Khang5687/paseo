@@ -27,6 +27,8 @@ export type WorkspaceFileActionFailure =
 /** Everything the actions need from the surrounding app. */
 export interface WorkspaceFileCommandsHost {
   workspaceRoot: string;
+  /** The host's home directory, when it reports one; expands `~/` paths. */
+  homeDirectory?: string | null;
   /** Null when this client cannot reach the host's file manager. */
   fileManager: { name: string; reveal: (absolutePath: string) => Promise<void> } | null;
   /** Null when this client cannot open files in the host's applications. */
@@ -56,11 +58,15 @@ export function createWorkspaceFileCommands(
 ): WorkspaceFileCommands {
   const { workspaceRoot } = host;
 
-  // The desktop expands `~` itself; the client does not know the host's home directory.
-  const absolutePathOf = (path: string) =>
-    path === "~" || path.startsWith("~/")
-      ? path
-      : buildAbsoluteExplorerPath({ workspaceRoot, entryPath: path });
+  // Without the host's home directory a `~` path stays as written; the desktop expands it itself.
+  const home = host.homeDirectory?.trim().replace(/[\\/]+$/, "") || null;
+  const absolutePathOf = (path: string) => {
+    if (path !== "~" && !path.startsWith("~/")) {
+      return buildAbsoluteExplorerPath({ workspaceRoot, entryPath: path });
+    }
+    if (!home) return path;
+    return path === "~" ? home : `${home}/${path.slice(2)}`;
+  };
 
   const relativePathOf = (path: string) =>
     resolveWorkspaceFilePaths({ path, workspaceRoot })?.relativePath ?? null;

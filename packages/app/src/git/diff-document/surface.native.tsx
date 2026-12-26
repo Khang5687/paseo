@@ -1,5 +1,13 @@
 import { Canvas, Group, Picture, type SkPicture } from "@shopify/react-native-skia";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   ScrollView,
@@ -19,17 +27,23 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { InlineReviewThread } from "@/review";
+import { CodeCircleLayer } from "@/code-note/circle-layer.native";
+import type { CodeBand, CodeCircle } from "@/code-note/model";
+import { InlineReviewThread, type InlineReviewActions } from "@/review";
 import { useKeyboardShift } from "@/keyboard/shift";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
+import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 import { DocumentFileHeader } from "./document-file-header";
+import { diffStatusLabels } from "./status-labels";
 import {
   diffInteractionWindowTop,
   diffMaterializationWindow,
   resolveVisibleFileSections,
 } from "./header-layout";
+import { diffGutterWidth, pickDiffLines } from "./code-note";
 import { hitTestDiffBodyPoint } from "./native-hit-testing";
-import { maxDiffScrollTop, retainDiffViewport } from "./viewport";
+import { useRevealReviewEditor } from "./reveal-review-editor.native";
+import { maxDiffScrollTop, retainDiffViewport, type DocumentSpan } from "./viewport";
 import { HorizontalScroll } from "./horizontal-scroll.native";
 import {
   horizontalOffsetForPath,
@@ -40,8 +54,10 @@ import {
   buildDiffDocumentModel,
   captureScrollAnchor,
   resolveRelayoutScrollTop,
+  resolveScrollTarget,
   retainReusableModels,
   shouldApplyRelayoutScroll,
+  type DiffScrollTarget,
 } from "./model";
 import {
   buildNativeCanvasSlabs,
@@ -77,11 +93,14 @@ import type {
 const AnimatedScrollView = createAnimatedComponent(ScrollView);
 const SYSTEM_MONO = "monospace";
 const CODE_LEFT_PADDING = 8;
+/** Room kept between an open comment box and the keyboard or the pinned file header. */
+const EDITOR_REVEAL_GAP = 8;
 
 export function DiffSurface(props: DiffSurfaceProps) {
   const { t } = useTranslation();
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [fileWindowTop, setFileWindowTop] = useState(0);
+  const rootRef = useRef<View>(null);
   const scrollRef = useRef<ScrollView>(null);
   const previousModelRef = useRef<ReturnType<typeof buildDiffDocumentModel> | null>(null);
   const reusableModelRef = useRef<{
@@ -89,12 +108,20 @@ export function DiffSurface(props: DiffSurfaceProps) {
     models: ReturnType<typeof buildDiffDocumentModel>[];
   } | null>(null);
   const externalScrollStateRef = props.scrollStateRef;
-  const pendingScrollRestoreRef = useRef<number | null>(
+  const scrollTargetRef = useRef<DiffScrollTarget | null>(
     externalScrollStateRef && externalScrollStateRef.current.verticalOffset > 0
-      ? externalScrollStateRef.current.verticalOffset
+      ? { offset: externalScrollStateRef.current.verticalOffset }
       : null,
   );
-  const scrollTop = useSharedValue(externalScrollStateRef?.current.verticalOffset ?? 0);
+  const releaseScrollTarget = useCallback(() => {
+    scrollTargetRef.current = null;
+  }, []);
+  // The view stays at the top while a saved offset waits for the files above it.
+  const scrollTop = useSharedValue(
+    props.files.some((file) => file.isArriving)
+      ? 0
+      : (externalScrollStateRef?.current.verticalOffset ?? 0),
+  );
   const syncScrollOffset = useCallback(
     (nextTop: number) => {
       if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = nextTop;
@@ -155,6 +182,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     const reuseFrom = canReuse ? previous?.models : undefined;
     const next = buildDiffDocumentModel({
       files: viewport.width > 0 ? props.files : [],
+      hideFileHeaders: props.hideFileHeaders,
       collapsedFilePaths: props.collapsedFilePaths,
       layout: props.displayPreferences.layout,
       wrapLines: props.displayPreferences.wrapLines,
@@ -163,10 +191,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
       measureText: measurement,
       palette: props.palette,
       reviewActions,
-      labels: {
-        binary: t("workspace.git.diff.binaryFile"),
-        tooLarge: t("workspace.git.diff.tooLarge"),
-      },
+      labels: diffStatusLabels(t),
       materializationWindow: diffMaterializationWindow(fileWindowTop, viewport.height),
       materializationAnchor: previousModelRef.current
         ? captureScrollAnchor(previousModelRef.current, scrollTop.get())
@@ -186,6 +211,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     props.displayPreferences.layout,
     props.displayPreferences.wrapLines,
     props.files,
+    props.hideFileHeaders,
     props.palette,
     reviewActions,
     t,
@@ -247,9 +273,14 @@ export function DiffSurface(props: DiffSurfaceProps) {
     [fileWindowTop, model.files, viewport.height],
   );
 
-  const scrollHandler = useAnimatedScrollHandler((event) => {
-    scrollTop.value = event.contentOffset.y;
-    scheduleOnRN(syncScrollOffset, event.contentOffset.y);
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollTop.value = event.contentOffset.y;
+      scheduleOnRN(syncScrollOffset, event.contentOffset.y);
+    },
+    onBeginDrag: () => {
+      scheduleOnRN(releaseScrollTarget);
+    },
   });
 
   const layout = useCallback((event: LayoutChangeEvent) => {
@@ -259,16 +290,19 @@ export function DiffSurface(props: DiffSurfaceProps) {
   const contentInsetBottom = props.contentInsetBottom ?? 0;
   useLayoutEffect(() => {
     const previous = previousModelRef.current;
-    const pendingRestore = pendingScrollRestoreRef.current;
-    if (pendingRestore !== null && model.height > 0 && viewport.width > 0) {
-      const target = Math.min(
-        pendingRestore,
+    const target =
+      scrollTargetRef.current && model.height > 0 && viewport.width > 0
+        ? resolveScrollTarget(model, scrollTargetRef.current)
+        : null;
+    if (target) {
+      const nextScrollTop = Math.min(
+        target.scrollTop,
         maxDiffScrollTop(model.height, viewport.height, contentInsetBottom),
       );
-      scrollTop.value = target;
-      scrollRef.current?.scrollTo({ y: target, animated: false });
-      syncScrollOffset(target);
-      pendingScrollRestoreRef.current = null;
+      scrollTop.value = nextScrollTop;
+      scrollRef.current?.scrollTo({ y: nextScrollTop, animated: false });
+      syncScrollOffset(nextScrollTop);
+      if (target.isSettled) scrollTargetRef.current = null;
     } else if (previous && previous !== model) {
       const nextScrollTop = resolveRelayoutScrollTop(previous, model, scrollTop.value);
       if (shouldApplyRelayoutScroll(scrollTop.value, nextScrollTop)) {
@@ -288,15 +322,18 @@ export function DiffSurface(props: DiffSurfaceProps) {
     syncHorizontalOffsets(retained);
   }, [horizontalOffsets, props.files, syncHorizontalOffsets]);
 
+  const editing = props.mode.kind === "working" && Boolean(props.mode.reviewActions?.editor);
+  const revealEditor = useRevealReviewEditor({ rootRef, scrollRef, scrollTop, editing });
+  const isArriving = props.files.some((file) => file.isArriving);
   const scrollToFile = useCallback(
     (file: DiffFileSection) => {
-      pendingScrollRestoreRef.current = null;
+      scrollTargetRef.current = isArriving ? { path: file.path } : null;
       scrollTop.value = file.top;
       scrollRef.current?.scrollTo({ y: file.top, animated: false });
       syncScrollOffset(file.top);
       return true;
     },
-    [scrollTop, syncScrollOffset],
+    [isArriving, scrollTop, syncScrollOffset],
   );
   useDiffFocusRequest({
     mode: props.mode,
@@ -312,54 +349,99 @@ export function DiffSurface(props: DiffSurfaceProps) {
     }),
     [contentInsetBottom, model.height, viewport.height],
   );
-  return (
-    <View style={[styles.root, { backgroundColor: props.palette.surface }]} onLayout={layout}>
-      <AnimatedScrollView
-        ref={scrollRef}
-        style={[StyleSheet.absoluteFill, styles.scroll]}
-        contentContainerStyle={contentStyle}
-        onScroll={scrollHandler}
-        scrollEventThrottle={16}
-        showsVerticalScrollIndicator
-        testID="git-diff-scroll"
-      >
-        <NativeCanvasSlabLayer
-          model={model}
-          viewportHeight={viewport.height}
+  // Everything else in the scroll view is absolute, so the spacer adds scroll room only below
+  // the document's full height; without the margin it hides inside `minHeight`.
+  const keyboardSpacerPlace = useMemo(
+    () => ({ marginTop: contentStyle.minHeight }),
+    [contentStyle.minHeight],
+  );
+  const scroll = (
+    <AnimatedScrollView
+      ref={scrollRef}
+      style={[StyleSheet.absoluteFill, styles.scroll]}
+      contentContainerStyle={contentStyle}
+      onScroll={scrollHandler}
+      scrollEventThrottle={16}
+      showsVerticalScrollIndicator
+      testID="git-diff-scroll"
+    >
+      <NativeCanvasSlabLayer
+        model={model}
+        viewportHeight={viewport.height}
+        scrollTop={scrollTop}
+        textLayout={textLayout}
+        paints={paints}
+        horizontalOffsets={horizontalOffsets}
+      />
+      {interactionFiles.map((file) => (
+        <NativeCanvasFileHeader
+          key={`${file.path}:header`}
+          file={file}
+          viewportWidth={model.viewportWidth}
           scrollTop={scrollTop}
-          textLayout={textLayout}
+          textLayout={headerTextLayout}
           paints={paints}
+          headerSurface={props.palette.headerSurface}
+          headerActiveSurface={props.palette.headerActiveSurface}
+          selectedPath={props.selectedPath}
+          mode={props.mode}
+          onToggleFile={props.onToggleFile}
+          onSelectPath={props.onSelectPath}
+        />
+      ))}
+      {interactionFiles.map((file) => (
+        <NativeFileBody
+          key={`${file.path}:body`}
+          file={file}
+          model={model}
+          mode={props.mode}
           horizontalOffsets={horizontalOffsets}
         />
-        {interactionFiles.map((file) => (
-          <NativeCanvasFileHeader
-            key={`${file.path}:header`}
-            file={file}
-            viewportWidth={model.viewportWidth}
-            scrollTop={scrollTop}
-            textLayout={headerTextLayout}
-            paints={paints}
-            headerSurface={props.palette.headerSurface}
-            headerActiveSurface={props.palette.headerActiveSurface}
-            selectedPath={props.selectedPath}
-            mode={props.mode}
-            onToggleFile={props.onToggleFile}
-            onSelectPath={props.onSelectPath}
-          />
-        ))}
-        {interactionFiles.map((file) => (
-          <NativeFileBody
-            key={`${file.path}:body`}
-            file={file}
-            model={model}
-            mode={props.mode}
-            horizontalOffsets={horizontalOffsets}
-          />
-        ))}
-        <NativeReviewOverlays model={model} mode={props.mode} />
-        <Animated.View pointerEvents="none" style={keyboardSpacerStyle} />
-      </AnimatedScrollView>
+      ))}
+      <NativeReviewOverlays model={model} mode={props.mode} onEditorPlaced={revealEditor} />
+      <Animated.View pointerEvents="none" style={[keyboardSpacerPlace, keyboardSpacerStyle]} />
+    </AnimatedScrollView>
+  );
+  return (
+    <View
+      ref={rootRef}
+      style={[styles.root, { backgroundColor: props.palette.surface }]}
+      onLayout={layout}
+    >
+      {props.codeNote ? (
+        <DiffCodeCircle model={model} scrollTop={scrollTop} codeNote={props.codeNote}>
+          {scroll}
+        </DiffCodeCircle>
+      ) : (
+        scroll
+      )}
     </View>
+  );
+}
+
+function DiffCodeCircle({
+  model,
+  scrollTop,
+  codeNote,
+  children,
+}: {
+  model: DiffDocumentModel;
+  scrollTop: SharedValue<number>;
+  codeNote: CodeCircle;
+  children: ReactNode;
+}) {
+  const readScrollTop = useCallback(() => scrollTop.get(), [scrollTop]);
+  const pickLines = useCallback((band: CodeBand) => pickDiffLines(model, band), [model]);
+  return (
+    <CodeCircleLayer
+      gutterWidth={diffGutterWidth(model)}
+      scrollOffset={readScrollTop}
+      pickLines={pickLines}
+      onCircle={codeNote.onCircle}
+      holdStroke={codeNote.open}
+    >
+      {children}
+    </CodeCircleLayer>
   );
 }
 
@@ -461,6 +543,8 @@ function NativeCanvasFileHeader({
     }),
     [active, file.headerHeight, file.top, headerActiveSurface, headerSurface, viewportWidth],
   );
+  // The model gives a file no header height when the document hides its headers.
+  if (headerHeight === 0) return null;
   return (
     <Animated.View style={[style, stickyStyle]}>
       <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -550,9 +634,11 @@ function NativeFileBody({
 function NativeReviewOverlays({
   model,
   mode,
+  onEditorPlaced,
 }: {
   model: DiffDocumentModel;
   mode: DiffSurfaceProps["mode"];
+  onEditorPlaced: (span: DocumentSpan) => void;
 }) {
   if (mode.kind !== "working" || !mode.reviewActions) return null;
   const reviewActions = mode.reviewActions;
@@ -569,28 +655,76 @@ function NativeReviewOverlays({
         editor.target.lineNumber === cell.reviewTarget.lineNumber;
       if (comments.length === 0 && !hasEditor) return [];
       return [
-        <View
+        <NativeReviewThread
           key={cell.reviewTarget.key}
-          style={inlineUnistylesStyle<ViewStyle>({
-            position: "absolute",
-            top: row.top + row.height - row.reviewHeight,
-            left: index * columnWidth,
-            width: columnWidth,
-            height: row.reviewHeight,
-            zIndex: 6,
-          })}
-        >
-          <InlineReviewThread
-            reviewTarget={cell.reviewTarget}
-            reviewActions={reviewActions}
-            height={row.reviewHeight}
-            viewportWidth={columnWidth}
-            pinToViewport={!model.wrapLines}
-          />
-        </View>,
+          top={row.top + row.height - row.reviewHeight}
+          left={index * columnWidth}
+          width={columnWidth}
+          height={row.reviewHeight}
+          stickyHeaderHeight={model.files[row.fileIndex]?.headerHeight ?? 0}
+          reviewTarget={cell.reviewTarget}
+          reviewActions={reviewActions}
+          pinToViewport={!model.wrapLines}
+          onEditorPlaced={onEditorPlaced}
+        />,
       ];
     });
   });
+}
+
+function NativeReviewThread({
+  top,
+  left,
+  width,
+  height,
+  stickyHeaderHeight,
+  reviewTarget,
+  reviewActions,
+  pinToViewport,
+  onEditorPlaced,
+}: {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  stickyHeaderHeight: number;
+  reviewTarget: ReviewableDiffTarget;
+  reviewActions: InlineReviewActions;
+  pinToViewport: boolean;
+  onEditorPlaced: (span: DocumentSpan) => void;
+}) {
+  const placeEditor = useCallback(
+    (event: LayoutChangeEvent) => {
+      const editor = event.nativeEvent.layout;
+      // The file header stays pinned over the first lines, so the box needs its height above it.
+      onEditorPlaced({
+        top: top + editor.y - stickyHeaderHeight - EDITOR_REVEAL_GAP,
+        bottom: top + editor.y + editor.height + EDITOR_REVEAL_GAP,
+      });
+    },
+    [onEditorPlaced, stickyHeaderHeight, top],
+  );
+  return (
+    <View
+      style={inlineUnistylesStyle<ViewStyle>({
+        position: "absolute",
+        top,
+        left,
+        width,
+        height,
+        zIndex: 6,
+      })}
+    >
+      <InlineReviewThread
+        reviewTarget={reviewTarget}
+        reviewActions={reviewActions}
+        height={height}
+        viewportWidth={width}
+        pinToViewport={pinToViewport}
+        onEditorLayout={placeEditor}
+      />
+    </View>
+  );
 }
 
 function NativeCanvasSlabView({

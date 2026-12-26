@@ -1,6 +1,13 @@
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
-import { Modal } from "@/components/ui/modal";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { PictureSurface, usePictureStage } from "@/components/picture-stage";
+import {
+  type ComponentType,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -12,6 +19,7 @@ import {
   useAttachmentPreviewUrl,
 } from "@/attachments/use-attachment-preview-url";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { Button } from "@/components/ui/button";
 import { isWeb } from "@/constants/platform";
 import { SPACING } from "@/styles/theme";
 import { WindowChromeRootRegion } from "@/utils/desktop-window";
@@ -24,14 +32,23 @@ export type ImageLightboxSource =
   | { type: "attachment"; metadata: AttachmentMetadata }
   | { type: "uri"; uri: string; contentSize?: ViewportSize };
 
+/** A labelled button under the picture, for the one thing to do with it (Mark up). */
+export interface LightboxBottomAction {
+  label: string;
+  icon: ComponentType<{ color: string; size: number }>;
+  onPress: () => void;
+  testID?: string;
+}
+
 interface AttachmentLightboxProps {
   source: ImageLightboxSource | null;
   onClose: () => void;
+  bottomAction?: LightboxBottomAction;
 }
 
 const LIGHTBOX_FIT = { padding: SPACING[4], maxWidth: 960, maxHeight: 640 };
 
-export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps) {
+export function AttachmentLightbox({ source, onClose, bottomAction }: AttachmentLightboxProps) {
   const { t } = useTranslation();
   const metadata = source?.type === "attachment" ? source.metadata : null;
   const attachmentPreview = useAttachmentPreviewUrl(metadata);
@@ -44,6 +61,7 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
   const panelActive = useRetainedPanelActive();
   const open = source !== null && panelActive;
   const modalLayer = useGlobalOverlayLayer("modal", open);
+  const staged = usePictureStage() !== null;
 
   useEffect(() => {
     setErrored(false);
@@ -70,6 +88,8 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
     keys: ["Escape"],
     active: open,
     layer: modalLayer,
+    // On a stage the picture covers only its region: typing beside it goes on.
+    manageFocus: !staged,
     onKeyDown: handleOverlayKeyDown,
   });
 
@@ -91,49 +111,60 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
     return null;
   }
 
+  const content = (
+    <View ref={overlayHandle.ref} tabIndex={isWeb ? -1 : undefined} style={styles.root}>
+      <Pressable
+        testID="attachment-lightbox-backdrop"
+        tabIndex={isWeb ? -1 : undefined}
+        accessibilityRole="button"
+        accessibilityLabel={t("message.attachments.dismissImage")}
+        onPress={onClose}
+        style={styles.backdrop}
+      />
+      <LightboxImageArea bottomAction={!failed && url ? bottomAction : undefined}>
+        {failed ? (
+          <Text style={styles.errorText}>{t("message.attachments.imageLoadFailed")}</Text>
+        ) : null}
+        {!failed && url ? (
+          <ZoomableImage
+            accessibilityLabel={t("composer.attachments.openImage")}
+            actions={actions}
+            contentSize={contentSize}
+            fit={LIGHTBOX_FIT}
+            onError={handleImageError}
+            onPressOutsideContent={onClose}
+            style={styles.imageViewport}
+            testID="attachment-lightbox"
+            uri={url}
+          />
+        ) : null}
+      </LightboxImageArea>
+    </View>
+  );
   return (
-    <Modal transparent animationType="fade" statusBarTranslucent visible onRequestClose={onClose}>
-      <View style={styles.root}>
-        {/* The modal draws over the whole window: its insets are the window's, not the ones left
-            where the image was opened (inside a sheet tab, the bottom one is already spent). */}
-        <WindowSafeArea>
-          <WindowChromeRootRegion corners="both">
-            <View ref={overlayHandle.ref} tabIndex={isWeb ? -1 : undefined} style={styles.root}>
-              <Pressable
-                testID="attachment-lightbox-backdrop"
-                tabIndex={isWeb ? -1 : undefined}
-                accessibilityRole="button"
-                accessibilityLabel={t("message.attachments.dismissImage")}
-                onPress={onClose}
-                style={styles.backdrop}
-              />
-              <LightboxImageArea>
-                {failed ? (
-                  <Text style={styles.errorText}>{t("message.attachments.imageLoadFailed")}</Text>
-                ) : null}
-                {!failed && url ? (
-                  <ZoomableImage
-                    accessibilityLabel={t("composer.attachments.openImage")}
-                    actions={actions}
-                    contentSize={contentSize}
-                    fit={LIGHTBOX_FIT}
-                    onError={handleImageError}
-                    onPressOutsideContent={onClose}
-                    style={styles.imageViewport}
-                    testID="attachment-lightbox"
-                    uri={url}
-                  />
-                ) : null}
-              </LightboxImageArea>
-            </View>
-          </WindowChromeRootRegion>
-        </WindowSafeArea>
-      </View>
-    </Modal>
+    <PictureSurface onClose={onClose}>
+      {staged ? (
+        content
+      ) : (
+        <View style={styles.root}>
+          {/* The modal draws over the whole window: its insets are the window's, not the ones left
+              where the image was opened (inside a sheet tab, the bottom one is already spent). */}
+          <WindowSafeArea>
+            <WindowChromeRootRegion corners="both">{content}</WindowChromeRootRegion>
+          </WindowSafeArea>
+        </View>
+      )}
+    </PictureSurface>
   );
 }
 
-function LightboxImageArea({ children }: { children: ReactNode }) {
+function LightboxImageArea({
+  children,
+  bottomAction,
+}: {
+  children: ReactNode;
+  bottomAction: LightboxBottomAction | undefined;
+}) {
   const insets = useSafeAreaInsets();
   const style = useMemo(
     () => [
@@ -152,6 +183,18 @@ function LightboxImageArea({ children }: { children: ReactNode }) {
       <View pointerEvents="box-none" style={styles.imageArea}>
         {children}
       </View>
+      {bottomAction ? (
+        <View pointerEvents="box-none" style={styles.footer}>
+          <Button
+            variant="default"
+            leftIcon={bottomAction.icon}
+            onPress={bottomAction.onPress}
+            testID={bottomAction.testID}
+          >
+            {bottomAction.label}
+          </Button>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -181,6 +224,10 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+  },
+  footer: {
+    alignItems: "center",
+    paddingVertical: SPACING[3],
   },
   imageViewport: {
     flex: 1,

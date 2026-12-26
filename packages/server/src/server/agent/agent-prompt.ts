@@ -3,6 +3,7 @@ import {
   prepareAuthoredMessage,
   type AgentMessageDelivery,
   type AgentPromptSource,
+  type MessageStamp,
   type PromptCallerIdentity,
 } from "./agent-messages/index.js";
 import type { DaemonCaller } from "../authorization/index.js";
@@ -13,6 +14,7 @@ import type { UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-
 import type {
   ActiveTurnBehavior,
   AgentAttachment,
+  InlineAttachmentRef,
   AgentMessageDisposition,
 } from "@getpaseo/protocol/messages";
 import type { AgentPromptInput, AgentRunOptions } from "./agent-sdk-types.js";
@@ -21,6 +23,7 @@ import { ForegroundPromptStart } from "./agent-run-state.js";
 import type { AgentStorage } from "./agent-storage.js";
 import { ensureAgentLoaded } from "./agent-loading.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
+import { MessageNotSubmittedError } from "../message-receipts/index.js";
 
 export type AgentUnarchiveController = Pick<AgentManager, "notifyAgentState" | "unarchiveSnapshot">;
 
@@ -40,7 +43,13 @@ export type AgentRunController = Pick<
 export class AgentTurnBusyError extends Error {}
 
 /** The turn a steer targeted ended or changed before the provider took the steer. */
-export class AgentTurnChangedError extends Error {}
+export class AgentTurnChangedError extends MessageNotSubmittedError {}
+
+/**
+ * Fork (docs/spend.md): the owner paused the chat. Only the owner's own message starts a turn on
+ * it, and that path resumes the chat before sending.
+ */
+export class AgentPausedError extends Error {}
 
 /** The agent's provider has no such session mode, so no retry can succeed. */
 export class AgentModeUnavailableError extends Error {}
@@ -62,8 +71,8 @@ export interface StartAgentRunOptions {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Initiating caller context for lifecycle hooks; never forwarded to providers. */
   caller?: DaemonCaller;
   /** Ask the provider to deny permissions blocking this steer. */
@@ -291,6 +300,7 @@ export async function startAgentRun(
     options?.onDispatch?.("out_of_band");
     return { disposition: "out_of_band" };
   }
+  throwIfPaused(agentManager, agentId);
   const promptStart = new ForegroundPromptStart(agentId, admit, options?.switchReservationToken);
   try {
     return await startAgentRunWithPluginRecovery(
@@ -304,6 +314,12 @@ export async function startAgentRun(
   } catch (error) {
     promptStart.end();
     throw error;
+  }
+}
+
+function throwIfPaused(agentManager: AgentRunController, agentId: string): void {
+  if (agentManager.getAgent(agentId)?.pausedAt) {
+    throw new AgentPausedError(`Agent ${agentId} is paused; the owner's next message resumes it`);
   }
 }
 
@@ -390,7 +406,7 @@ async function startAgentRunInner(
  * an archived agent unarchives it the same way.
  */
 export async function unarchiveAgentState(
-  _agentStorage: AgentStorage,
+  _agentStorage: Pick<AgentStorage, "get">,
   agentManager: AgentUnarchiveController,
   agentId: string,
   updates?: { workspaceId?: string; labels?: Record<string, string | null> },
@@ -416,8 +432,8 @@ export interface SendPromptToAgentParams {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Initiating caller context for lifecycle hooks; never forwarded to providers. */
   caller?: DaemonCaller;
   source?: AgentPromptSource;
@@ -448,6 +464,8 @@ export interface SendDirectPromptParams extends Omit<SendPromptToAgentParams, "c
   text?: string;
   /** Raw message attachments when the caller has them, used if queueing behind a boundary. */
   attachments?: readonly AgentAttachment[];
+  /** Fork: inline labels on `attachments` if queued. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
   /** The sender's identity for retries of `messageId` when queued behind a boundary. */
   fingerprint?: string;
   /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
@@ -551,7 +569,9 @@ async function resolvePromptSource(
   manager: Pick<AgentManager, "getAgent">,
   storage: AgentStorage,
 ): Promise<AgentPromptSource | undefined> {
-  if (!source || source.kind === "change-request-update" || source.title) return source;
+  if (!source || source.kind === "change-request-update" || source.kind === "owner-relay")
+    return source;
+  if (source.title) return source;
   const title = await resolveLocalSenderTitle(source.agentId, manager, storage);
   return title ? { ...source, title } : source;
 }
@@ -580,6 +600,7 @@ export async function sendPromptToAgent(
     messageId,
     text,
     attachments,
+    attachmentRefs,
     fingerprint,
     resumesTurn,
     ...send
@@ -590,6 +611,7 @@ export async function sendPromptToAgent(
       prompt: params.prompt,
       text,
       attachments,
+      attachmentRefs,
       uploadedImages: params.uploadedImages,
       source: await resolvePromptSource(source, params.agentManager, params.agentStorage),
       identity,

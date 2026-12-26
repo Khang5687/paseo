@@ -4,14 +4,17 @@ import {
   TRAILING_TEXT_OVERHANG,
 } from "@/components/sidebar/sidebar-metrics";
 import { memo, useMemo, useCallback, useState, type ReactNode } from "react";
-import { Text, View, type PointerEvent, type ViewStyle } from "react-native";
 import { useTranslation } from "react-i18next";
+import { Text, View, type PointerEvent, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
+import CircleChevronRight from "lucide-react-native/icons/circle-chevron-right";
 import Folder from "lucide-react-native/icons/folder";
 import FolderGit2 from "lucide-react-native/icons/folder-git-2";
+import Hourglass from "lucide-react-native/icons/hourglass";
 import Monitor from "lucide-react-native/icons/monitor";
+import PencilLine from "lucide-react-native/icons/pencil-line";
 import { archivedMarkStyles, archivedRowRecedes } from "@/components/archived-mark";
 import { bySizing } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -32,14 +35,16 @@ import {
   type SidebarWorkspaceTrailing,
 } from "@/components/sidebar/workspace-trailing";
 import { useAppSettings } from "@/hooks/use-settings";
+import { useWorkspaceHasUnsentDraft } from "@/hooks/use-workspace-has-unsent-draft";
+import { useWorkspaceNoteBadge } from "@/notes/chat-badges-store";
+import { SidebarNoteBadge } from "@/components/sidebar/sidebar-note-badge";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
 import { WorkspaceHeartbeatCount } from "@/components/sidebar/workspace-heartbeat-count";
 import { WorkspaceWaitingCount } from "@/components/sidebar/workspace-waiting-count";
-
+import { WorkspaceArchiveSaveBadge } from "@/components/sidebar/workspace-archive-save-badge";
 import { densityIconBox } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
-import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
-import { getStatusDotColor } from "@/utils/status-dot-color";
+import { getStatusDotColor, type StatusDotBucket } from "@/utils/status-dot-color";
 import {
   STATUS_INDICATOR_ALERT_SIZE,
   STATUS_INDICATOR_DOT_SIZE,
@@ -51,15 +56,28 @@ import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { resolveSidebarWorkspacePrimaryLabel } from "@/components/sidebar/sidebar-workspace-title";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { SCRIM_WIDTH, TrailingActionScrim } from "@/components/ui/trailing-action-scrim";
+import { StatusBadge } from "@/components/ui/status-badge";
 import {
   ARCHIVE_BUTTON_FOOTPRINT,
+  KEBAB_TOUCH_SLOT_WIDTH,
   SidebarWorkspaceArchiveButton,
 } from "@/components/sidebar/sidebar-workspace-menu";
+import { SidebarWorkspaceCopyAgentIdButton } from "@/components/sidebar/sidebar-workspace-copy-agent-id-button";
 import { useWorkspaceLabelDefinitions } from "@/workspace-labels";
+import { useThreadRootAgentId } from "@/hooks/use-copy-agent-id";
+import { HiddenFromAgentsMark } from "@/hidden-chats/hidden-chat-ui";
+import { useIsChatHiddenFromAgents } from "@/hidden-chats/use-hidden-chat";
 
 const needsInputColorMapping = (theme: Theme) => ({
   color: theme.colors.surface0,
   fill: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
+});
+const needsCommandColorMapping = (theme: Theme) => ({
+  color: theme.colors.surface0,
+  fill: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
+});
+const waitingColorMapping = (theme: Theme) => ({
+  color: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
 });
 const checkedIconMapping = (theme: Theme) => ({
   color: theme.colors.accentForeground,
@@ -70,7 +88,15 @@ const foregroundMutedColorMapping = (theme: Theme) => ({
 
 const ThemedCheck = withUnistyles(Check);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
+const ThemedCircleChevronRight = withUnistyles(CircleChevronRight);
+const ThemedHourglass = withUnistyles(Hourglass);
+const ThemedPencilLine = withUnistyles(PencilLine);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
+
+// The copy-agent-id button leads the overlay's actions; the scrim widens by its pointer box and
+// the gap after it.
+const COPY_AGENT_ID_BUTTON_GAP = 2;
+const COPY_AGENT_ID_BUTTON_FOOTPRINT = 18 + COPY_AGENT_ID_BUTTON_GAP;
 
 export function SidebarWorkspaceRowFrame({
   workspace,
@@ -157,7 +183,15 @@ export type SidebarWorkspaceRowSubject = Pick<
   | "waitingOn"
   | "heartbeatCount"
   | "prHint"
->;
+> &
+  // What a live workspace reports about its work; an archived one has none of it.
+  Partial<
+    Pick<
+      SidebarWorkspaceEntry,
+      "isNew" | "waitingOnJob" | "nextRunAt" | "steps" | "paused" | "commandsOnly"
+    >
+  > &
+  Partial<Pick<SidebarWorkspaceEntry, "archiveSaveStatus" | "archiveSaveReason">>;
 
 // A selection checkbox while selecting, the project icon on rows that sit outside their project's
 // group, and the workspace status otherwise. A workspace with no project has no icon to show.
@@ -169,6 +203,8 @@ function WorkspaceRowLeadingVisual({
   leadingProjectIconDataUri,
   backdrop,
   isLoading,
+  isWaiting,
+  hasUnsentDraft,
   isArchived,
   reserveIdleStatusIndicatorSpace,
 }: {
@@ -179,6 +215,8 @@ function WorkspaceRowLeadingVisual({
   leadingProjectIconDataUri: string | null;
   backdrop: SidebarSurfaceBackdrop;
   isLoading: boolean;
+  isWaiting: boolean;
+  hasUnsentDraft: boolean;
   isArchived: boolean;
   reserveIdleStatusIndicatorSpace: boolean;
 }) {
@@ -194,8 +232,11 @@ function WorkspaceRowLeadingVisual({
         displayName={leadingProjectName}
         projectViewKey={workspace.projectViewKey}
         statusBucket={workspace.statusBucket}
+        commandsOnly={workspace.commandsOnly}
         backdrop={backdrop}
+        hasUnsentDraft={hasUnsentDraft}
         loading={isLoading}
+        waiting={isWaiting}
         archived={isArchived}
         testID={`sidebar-row-project-icon-${workspace.workspaceKey}`}
       />
@@ -204,13 +245,17 @@ function WorkspaceRowLeadingVisual({
   return (
     <WorkspaceStatusIndicator
       bucket={workspace.statusBucket}
+      commandsOnly={workspace.commandsOnly}
       workspaceKind={workspace.workspaceKind}
       loading={isLoading}
+      waiting={isWaiting}
+      hasUnsentDraft={hasUnsentDraft}
       reserveIdleSpace={reserveIdleStatusIndicatorSpace}
     />
   );
 }
 
+// oxlint-disable-next-line complexity
 export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowContent({
   workspace,
   hostBadge,
@@ -228,6 +273,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   shortcutNumber = null,
   showShortcutBadge = false,
   reserveIdleStatusIndicatorSpace = true,
+  lastOpen = false,
   titleEditor = null,
   children,
 }: {
@@ -252,6 +298,8 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   showShortcutBadge?: boolean;
   /** Keep the empty leading slot when the workspace has no active status. */
   reserveIdleStatusIndicatorSpace?: boolean;
+  /** Marks the chat you last had open in this project (phone, one project shown). */
+  lastOpen?: boolean;
   /** Takes the title's place, in a box exactly one title line tall, while renaming in place. */
   titleEditor?: ReactNode;
   children?: ReactNode;
@@ -260,14 +308,26 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
     settings: { workspaceTitleSource },
   } = useAppSettings();
   const workspaceLabel = resolveSidebarWorkspacePrimaryLabel({ workspace, workspaceTitleSource });
+  const hasUnsentDraft = useWorkspaceHasUnsentDraft(workspace);
+  const noteBadge = useWorkspaceNoteBadge(workspace.serverId, workspace.workspaceId);
   // The workspace carries label names; their colors live in its host's catalog, so the row is
   // where the two meet — the meta line is handed finished definitions.
   const labels = useWorkspaceLabelDefinitions(workspace.serverId, workspace.labels);
+  const isNew = workspace.isNew === true;
+  const isTouch = useRevealsWithoutHover();
+  // The working chat is blocked on a background job: an hourglass, not the moving ring.
+  const isWaiting =
+    workspace.statusBucket === "running" && (workspace.waitingOnJob ?? null) !== null;
+  // The row stands for its thread's chat; a chat hidden from agents rests dimmer, with the eye.
+  const threadAgentId = useThreadRootAgentId(workspace.serverId, workspace.workspaceId);
+  const isHiddenFromAgents = useIsChatHiddenFromAgents(workspace.serverId, threadAgentId);
   const { titleStyle, leadingStyle, metaStyle } = useRowTextStyles({
     isHovered,
     isBulkSelected,
     isCreating,
+    isNew,
     isArchived,
+    isHiddenFromAgents,
     backdrop,
     isArchiving: showArchiveIndicator,
   });
@@ -284,6 +344,8 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
             leadingProjectIconDataUri={leadingProjectIconDataUri}
             backdrop={backdrop}
             isLoading={isLoading}
+            isWaiting={isWaiting}
+            hasUnsentDraft={hasUnsentDraft}
             isArchived={isArchived}
             reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
           />
@@ -295,17 +357,32 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
             ) : (
               <Text
                 style={titleStyle}
-                numberOfLines={1}
+                numberOfLines={isTouch ? TOUCH_TITLE_LINES : 1}
                 testID={`sidebar-workspace-title-${workspace.workspaceKey}`}
               >
                 {workspaceLabel}
               </Text>
             )}
+            <LastOpenTag show={lastOpen} editing={titleEditor !== null} />
             <WorkspaceTitleTrailing
               workspaceKey={workspace.workspaceKey}
               waitingOn={workspace.waitingOn}
               heartbeatCount={workspace.heartbeatCount}
+              serverId={workspace.serverId}
+              hiddenAgentId={isHiddenFromAgents ? (threadAgentId ?? null) : null}
             >
+              <WorkspaceArchiveSaveBadge
+                status={workspace.archiveSaveStatus ?? null}
+                reason={workspace.archiveSaveReason ?? null}
+                testID={`sidebar-workspace-archive-save-${workspace.workspaceKey}`}
+              />
+              {isNew ? (
+                <NewAgentBadge testID={`sidebar-workspace-new-${workspace.workspaceKey}`} />
+              ) : null}
+              <SidebarNoteBadge
+                badge={noteBadge}
+                testID={`sidebar-workspace-note-badge-${workspace.workspaceKey}`}
+              />
               {children}
             </WorkspaceTitleTrailing>
           </View>
@@ -316,6 +393,10 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
               hostBadge={hostBadge ?? null}
               prHint={workspace.prHint}
               serviceSummary={serviceSummary}
+              nextRunAt={workspace.nextRunAt}
+              waitingOn={workspace.waitingOnJob}
+              steps={workspace.steps}
+              paused={workspace.paused}
               labels={labels}
               workspace={workspace}
             />
@@ -331,37 +412,65 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   );
 });
 
+function LastOpenTag({ show, editing }: { show: boolean; editing: boolean }) {
+  return show && !editing ? <LastOpenTagLabel /> : null;
+}
+
+function LastOpenTagLabel() {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.lastOpenTag} testID="sidebar-workspace-last-open">
+      <Text style={styles.lastOpenTagText} numberOfLines={1}>
+        {t("sidebar.projectStrip.lastOpen")}
+      </Text>
+    </View>
+  );
+}
+
 /** How the row's state weighs its title, leading visual and meta line. */
 function useRowTextStyles({
   isHovered,
   isBulkSelected,
   isCreating,
+  isNew,
   isArchived,
+  isHiddenFromAgents,
   backdrop,
   isArchiving,
 }: {
   isHovered: boolean;
   isBulkSelected: boolean;
   isCreating: boolean;
+  isNew: boolean;
   isArchived: boolean;
+  isHiddenFromAgents: boolean;
   backdrop: SidebarSurfaceBackdrop;
   isArchiving: boolean;
 }) {
   const highlighted = isHovered || isBulkSelected;
-  const receded = isArchived && archivedRowRecedes(backdrop);
+  // A hidden chat recedes at rest the way an archived row does; hover and selection bring it
+  // forward, so the open one still reads as selected.
+  const atRest = archivedRowRecedes(backdrop);
+  const receded = (isArchived || isHiddenFromAgents) && atRest;
+  const hiddenAtRest = isHiddenFromAgents && atRest;
   return useMemo(
     () => ({
       titleStyle: [
         styles.workspaceBranchText,
         highlighted && styles.workspaceBranchTextHovered,
         isCreating && styles.workspaceBranchTextCreating,
+        isNew && styles.workspaceBranchTextNew,
         receded && archivedMarkStyles.receded,
         isArchiving && styles.workspaceBranchTextArchiving,
       ],
-      leadingStyle: [styles.leadingVisualWrapper, isArchiving && styles.archivingDimmed],
+      leadingStyle: [
+        styles.leadingVisualWrapper,
+        hiddenAtRest && archivedMarkStyles.receded,
+        isArchiving && styles.archivingDimmed,
+      ],
       metaStyle: [receded && archivedMarkStyles.receded, isArchiving && styles.archivingDimmed],
     }),
-    [highlighted, isCreating, receded, isArchiving],
+    [highlighted, isCreating, isNew, receded, hiddenAtRest, isArchiving],
   );
 }
 
@@ -373,16 +482,31 @@ function WorkspaceTitleTrailing({
   workspaceKey,
   waitingOn,
   heartbeatCount,
+  serverId,
+  hiddenAgentId,
   children,
 }: {
   workspaceKey: string;
   waitingOn: number;
   heartbeatCount: number;
+  serverId: string;
+  /** The row's chat when it is hidden from agents: it gets the crossed-out eye. */
+  hiddenAgentId: string | null;
   children?: ReactNode;
 }) {
   const { waitingCount: showWaitingCount, heartbeats: showHeartbeats } = useSidebarRowItems();
   return (
     <View style={styles.workspaceTitleTrailing}>
+      {hiddenAgentId ? (
+        <View style={styles.titleLineBadge}>
+          <HiddenFromAgentsMark
+            serverId={serverId}
+            agentId={hiddenAgentId}
+            variant="icon"
+            testID={`sidebar-workspace-hidden-${workspaceKey}`}
+          />
+        </View>
+      ) : null}
       {showWaitingCount && waitingOn > 0 ? (
         <View style={styles.titleLineBadge}>
           <WorkspaceWaitingCount
@@ -422,14 +546,22 @@ function WorkspaceSelectionCheckbox({
 
 function WorkspaceStatusIndicator({
   bucket,
+  commandsOnly = false,
   workspaceKind,
   loading = false,
+  waiting = false,
   reserveIdleSpace = true,
+  hasUnsentDraft,
 }: {
   bucket: SidebarWorkspaceEntry["statusBucket"];
+  /** It waits on you only for commands: the command glyph and colour, not the question ones. */
+  commandsOnly?: boolean;
   workspaceKind: SidebarWorkspaceEntry["workspaceKind"];
   loading?: boolean;
+  /** The working chat is blocked on a background job: an hourglass, not the moving ring. */
+  waiting?: boolean;
   reserveIdleSpace?: boolean;
+  hasUnsentDraft: boolean;
 }) {
   // Busy is the only status that moves, and it is the ring rather than a dot for the same
   // reason it is a dot elsewhere: every status in the sidebar sits in this one slot, so busy
@@ -443,6 +575,13 @@ function WorkspaceStatusIndicator({
     );
   }
 
+  if (waiting && bucket === "running") {
+    return (
+      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-blocked">
+        <ThemedHourglass size={STATUS_INDICATOR_ALERT_SIZE} uniProps={waitingColorMapping} />
+      </View>
+    );
+  }
   if (shouldRenderSyncedStatusLoader({ bucket })) {
     return (
       <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-running">
@@ -455,6 +594,17 @@ function WorkspaceStatusIndicator({
     return (
       <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-waiting">
         <StatusWaitingRing />
+      </View>
+    );
+  }
+
+  if (bucket === "needs_input" && commandsOnly) {
+    return (
+      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-needs_command">
+        <ThemedCircleChevronRight
+          size={STATUS_INDICATOR_ALERT_SIZE}
+          uniProps={needsCommandColorMapping}
+        />
       </View>
     );
   }
@@ -476,6 +626,18 @@ function WorkspaceStatusIndicator({
   }
 
   if (bucket === "done") {
+    // A prompt the user started here and walked away from. It takes the idle slot only:
+    // a busy or alerting row already pulls the user back, and they find the draft then.
+    if (hasUnsentDraft) {
+      return (
+        <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-draft">
+          <ThemedPencilLine
+            size={STATUS_INDICATOR_ALERT_SIZE}
+            uniProps={foregroundMutedColorMapping}
+          />
+        </View>
+      );
+    }
     // An idle row still gets a dot rather than an empty slot. Nested rows are marked as
     // workspaces by indentation alone, and with nothing in the leading slot the rail has no
     // edge to read against — a workspace carrying its own glyph starts looking like a project
@@ -505,15 +667,44 @@ function StatusDotOverlay({ dotColorStyle }: { dotColorStyle: ViewStyle }) {
   return <View style={[styles.statusDotOverlay, dotColorStyle]} />;
 }
 
-function getStatusDotColorStyle(bucket: SidebarStateBucket) {
+// A new main agent nobody has opened yet. Always visible (no hover), so phones see it too;
+// it leaves once the agent is opened or the workspace is marked read.
+function NewAgentBadge({ testID }: { testID: string }) {
+  const { t } = useTranslation();
+  const isTouch = useRevealsWithoutHover();
+  const dot = useMemo(() => <View style={styles.newAgentDot} />, []);
+  // The word takes about 35pt from the name, which is what a finger-width row is short of.
+  if (isTouch) {
+    return (
+      <View
+        testID={testID}
+        style={styles.titleLineBadge}
+        role="img"
+        aria-label={t("sidebar.workspace.newAgent")}
+      >
+        {dot}
+      </View>
+    );
+  }
+  return (
+    <View testID={testID}>
+      <StatusBadge size="xs" label={t("sidebar.workspace.newAgent")} leading={dot} />
+    </View>
+  );
+}
+
+function getStatusDotColorStyle(bucket: StatusDotBucket) {
   switch (bucket) {
     case "needs_input":
       return styles.statusDotNeedsInput;
+    case "needs_command":
+      return styles.statusDotNeedsCommand;
     case "failed":
       return styles.statusDotFailed;
     case "running":
-    case "waiting":
       return styles.statusDotRunning;
+    case "waiting":
+      return styles.statusDotWaiting;
     case "attention":
       return styles.statusDotAttention;
     case "done":
@@ -524,6 +715,11 @@ function getStatusDotColorStyle(bucket: SidebarStateBucket) {
 export const sidebarWorkspaceRowStyles = StyleSheet.create((theme) => {
   const metrics = sidebarMetrics(theme.fontSize.base);
   return {
+    // A subagent workspace row under its parent row: `level` steps of the same indent, so each
+    // level of nesting is its own rail and a child's status dot lines up under its parent's title.
+    rowNested: (level: number) => ({
+      paddingLeft: theme.spacing[2] + level * (theme.spacing[2] + theme.spacing[2]),
+    }),
     rowRight: {
       flexDirection: "row",
       alignItems: "flex-start",
@@ -562,6 +758,9 @@ export const sidebarWorkspaceRowStyles = StyleSheet.create((theme) => {
       justifyContent: metrics.scale === 1 ? "flex-start" : "center",
     },
     trailingActionSlotReserved: { minWidth: 18 },
+    // Touch shows the kebab permanently and keeps every other action in its menu, so the title
+    // gets the rest of the line.
+    trailingActionSlotReservedForActions: { minWidth: KEBAB_TOUCH_SLOT_WIDTH },
     trailingActionOverlay: {
       position: "absolute",
       top: 0,
@@ -569,6 +768,7 @@ export const sidebarWorkspaceRowStyles = StyleSheet.create((theme) => {
       flexDirection: "row",
       height: metrics.titleLine,
       alignItems: "center",
+      gap: COPY_AGENT_ID_BUTTON_GAP,
     },
   };
 });
@@ -583,6 +783,9 @@ export function SidebarWorkspaceShortcutBadge({ number }: { number: number }) {
 
 export type SidebarWorkspaceTrailingPresentation = "visible" | "hidden" | "absent";
 
+/** What the trailing slot holds width for: nothing, its trailing content, or the touch actions. */
+export type SidebarWorkspaceTrailingSlotReservation = "none" | "content" | "actions";
+
 /**
  * What the trailing slot shows for a row. Derived in one place because three row renderers
  * share it: the two project-mode rows and the status-mode row. The rule used to be copied
@@ -593,6 +796,7 @@ export type SidebarWorkspaceTrailingPresentation = "visible" | "hidden" | "absen
  * blinking out. Touch has no hover, so its permanent kebab still hides the content outright
  * rather than scrimming an unhovered row whose background doesn't match the gradient.
  */
+// oxlint-disable-next-line complexity
 export function resolveTrailingActionVisibility({
   workspace,
   trailing,
@@ -618,7 +822,7 @@ export function resolveTrailingActionVisibility({
   showArchivingSpinner: boolean;
   showScrim: boolean;
   renderSlot: boolean;
-  reserveSlotWidth: boolean;
+  reserveSlotWidth: SidebarWorkspaceTrailingSlotReservation;
 } {
   const hasTrailing = hasSidebarWorkspaceTrailing({ workspace, trailing });
   const allowRowActions = hasArchiveAction && !isSelectionMode;
@@ -626,10 +830,13 @@ export function resolveTrailingActionVisibility({
   // archiving spinner conceal content while retaining its width, so desktop rows do not shift.
   const hasContent = hasTrailing && !(allowRowActions && isTouchPlatform);
   // The slot only holds width for something that permanently sits in it. Trailing content
-  // does; the kebab only does on touch, where there is no hover for it to appear on and so
-  // no scrim to let it overlay the title. Keeping this invariant across archiving ensures the
+  // does; the archive button and kebab only do on touch, where there is no hover for them to
+  // appear on and so no scrim to let them overlay the title. Everywhere else the width goes
+  // back to the title and the actions fade in over its tail. Kept across archiving so the
   // title column never changes width.
-  const reserveSlotWidth = hasContent || (allowRowActions && isTouchPlatform);
+  let reserveSlotWidth: SidebarWorkspaceTrailingSlotReservation = "none";
+  if (hasContent) reserveSlotWidth = "content";
+  if (allowRowActions && isTouchPlatform) reserveSlotWidth = "actions";
 
   if (showArchiveIndicator) {
     return {
@@ -668,14 +875,16 @@ export function SidebarWorkspaceTrailingActionSlot({
   reserveWidth,
   children,
 }: {
-  reserveWidth: boolean;
+  reserveWidth: SidebarWorkspaceTrailingSlotReservation;
   children: ReactNode;
 }) {
   return (
     <View
       style={[
         sidebarWorkspaceRowStyles.trailingActionSlot,
-        reserveWidth && sidebarWorkspaceRowStyles.trailingActionSlotReserved,
+        reserveWidth === "content" && sidebarWorkspaceRowStyles.trailingActionSlotReserved,
+        reserveWidth === "actions" &&
+          sidebarWorkspaceRowStyles.trailingActionSlotReservedForActions,
       ]}
     >
       {children}
@@ -707,15 +916,23 @@ export function SidebarWorkspaceTrailingActionOverlay({
   visible,
   scrimBackdrop,
   workspaceKey,
+  serverId,
+  workspaceId,
   onArchiveButtonPress,
   showArchiveIndicator = false,
   indicatorLabel,
   children,
 }: {
   visible: boolean;
-  /** Fade the row into the kebab when something (the diff stat) is still rendered behind it. */
+  /** Fade the row into the actions when something (the diff stat) is still rendered behind it. */
   scrimBackdrop?: SidebarSurfaceBackdrop;
   workspaceKey: string;
+  /**
+   * With both set, shows the copy-agent-id button first, ahead of the archive button. Not on the
+   * compact layout: there the row's ⋮ menu carries Copy agent ID, which keeps phone rows light.
+   */
+  serverId?: string;
+  workspaceId?: string;
   /**
    * Shows the archive button left of the kebab. It overlays the title like the kebab does, so
    * the scrim widens to cover it rather than the slot reserving its width.
@@ -727,6 +944,7 @@ export function SidebarWorkspaceTrailingActionOverlay({
   indicatorLabel?: string;
   children: ReactNode;
 }) {
+  const isTouch = useRevealsWithoutHover();
   const { t } = useTranslation();
   if (showArchiveIndicator) {
     return (
@@ -755,17 +973,29 @@ export function SidebarWorkspaceTrailingActionOverlay({
     );
   }
   if (!visible || !children) return null;
+  const showCopyAgentId = serverId !== undefined && workspaceId !== undefined && !isTouch;
   return (
     <>
       {scrimBackdrop ? (
         <TrailingActionScrim
           backdrop={scrimBackdrop}
-          width={onArchiveButtonPress ? SCRIM_WIDTH + ARCHIVE_BUTTON_FOOTPRINT : SCRIM_WIDTH}
+          width={
+            SCRIM_WIDTH +
+            (showCopyAgentId ? COPY_AGENT_ID_BUTTON_FOOTPRINT : 0) +
+            (onArchiveButtonPress ? ARCHIVE_BUTTON_FOOTPRINT : 0)
+          }
           overhang={TRAILING_TEXT_OVERHANG}
           testID="sidebar-workspace-trailing-scrim"
         />
       ) : null}
       <View style={sidebarWorkspaceRowStyles.trailingActionOverlay}>
+        {showCopyAgentId ? (
+          <SidebarWorkspaceCopyAgentIdButton
+            workspaceKey={workspaceKey}
+            serverId={serverId}
+            workspaceId={workspaceId}
+          />
+        ) : null}
         {onArchiveButtonPress ? (
           <SidebarWorkspaceArchiveButton
             workspaceKey={workspaceKey}
@@ -778,8 +1008,10 @@ export function SidebarWorkspaceTrailingActionOverlay({
   );
 }
 
-// The status dot centres on the title's first line, so both share its line height.
+/** A touch screen has no hover card to read a cut name in, so the row shows more of it. */
+const TOUCH_TITLE_LINES = 2;
 
+// The status dot centres on the title's first line, so both share its line height.
 const styles = StyleSheet.create((theme) => {
   const metrics = sidebarMetrics(theme.fontSize.base);
   return {
@@ -813,6 +1045,20 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "flex-start",
       justifyContent: "space-between",
       gap: theme.spacing[2],
+    },
+    lastOpenTag: {
+      flexShrink: 0,
+      marginTop: 1,
+      paddingHorizontal: theme.spacing[1],
+      borderRadius: theme.borderRadius.sm,
+      borderWidth: 1,
+      borderColor: theme.colors.accent,
+    },
+    lastOpenTagText: {
+      color: theme.colors.accent,
+      fontSize: theme.fontSize.sm,
+      fontWeight: theme.fontWeight.medium,
+      lineHeight: metrics.metaLine,
     },
     // The waiting count and the slot for the time or diff, as far apart as items on the meta line.
     workspaceTitleTrailing: {
@@ -903,11 +1149,26 @@ const styles = StyleSheet.create((theme) => {
     workspaceBranchTextHovered: {
       opacity: 1,
     },
+    workspaceBranchTextNew: {
+      fontWeight: theme.fontWeight.semibold,
+      opacity: 1,
+    },
+    newAgentDot: {
+      width: STATUS_INDICATOR_FILLED_DOT_SIZE,
+      height: STATUS_INDICATOR_FILLED_DOT_SIZE,
+      borderRadius: theme.borderRadius.full,
+      // The New main chat row of Dot colours (purple by default), not the green accent.
+      backgroundColor: theme.colors.statusDotNewChat,
+    },
     workspaceBranchTextArchiving: {
       opacity: 0.45,
     },
     statusDotNeedsInput: {
       backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
+      borderColor: theme.colors.surface0,
+    },
+    statusDotNeedsCommand: {
+      backgroundColor: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
       borderColor: theme.colors.surface0,
     },
     statusDotFailed: {
@@ -916,6 +1177,10 @@ const styles = StyleSheet.create((theme) => {
     },
     statusDotRunning: {
       backgroundColor: getStatusDotColor({ theme, bucket: "running" }) ?? undefined,
+      borderColor: theme.colors.surface0,
+    },
+    statusDotWaiting: {
+      backgroundColor: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
       borderColor: theme.colors.surface0,
     },
     statusDotAttention: {

@@ -1,12 +1,17 @@
-import { memo, useCallback, useMemo, useState, type Ref } from "react";
+import { memo, useCallback, useMemo, useState, type ReactElement, type Ref } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Text, View, type PointerEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import ArrowDownToLine from "lucide-react-native/icons/arrow-down-to-line";
+import ArrowUpDown from "lucide-react-native/icons/arrow-up-down";
+import ArrowUpToLine from "lucide-react-native/icons/arrow-up-to-line";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleX from "lucide-react-native/icons/circle-x";
 import ExternalLink from "lucide-react-native/icons/external-link";
+import ImageIcon from "lucide-react-native/icons/image";
+import LayoutDashboard from "lucide-react-native/icons/layout-dashboard";
 import Settings from "lucide-react-native/icons/settings";
 import Trash2 from "lucide-react-native/icons/trash";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
@@ -18,6 +23,14 @@ import {
 } from "@/components/sidebar/display-preferences/menu";
 import { ProjectLeadingVisual } from "@/components/sidebar/project-leading-visual";
 import {
+  type ProjectOrderMenuAction,
+  useProjectOrderMenuActions,
+} from "@/components/sidebar/project-order-menu";
+import {
+  ProjectSnoozeSubTrigger,
+  useProjectSnoozeMenuPages,
+} from "@/components/sidebar/project-snooze-menu";
+import {
   SidebarGroupChevron,
   SidebarGroupNewWorkspaceButton,
   SidebarInlineChevron,
@@ -25,6 +38,8 @@ import {
 } from "@/components/sidebar/sidebar-group-header";
 import { sectionActionSlot } from "@/components/sidebar/sidebar-metrics";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
+import { swallowTouchRelease } from "@/components/sidebar/swallow-touch-release";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
 import { WaitingRingIcon } from "@/components/status-ring/waiting";
@@ -44,13 +59,21 @@ import { getIsElectron, isWeb as platformIsWeb } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
 import { getDesktopHost } from "@/desktop/host";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import type { StatusBucket } from "@/hooks/sidebar-status-view-model";
+import {
+  useCanChangeProjectIcon,
+  useOpenChangeProjectIcon,
+} from "@/components/project-change-icon-sheet";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useRemoveProject } from "@/projects/use-remove-project";
+import { useOpenProjectPage } from "@/project-page/open";
+import { ProjectSpendMuteItem } from "@/spend/project-spend-mute-item";
 import { densityIconBox, densityIconProps } from "@/styles/density";
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import type { Theme } from "@/styles/theme";
 import { buildNewWorkspaceRoute, buildProjectSettingsRoute } from "@/utils/host-routes";
+import { formatProjectNameWithHint } from "@/utils/project-display-name";
 import { resolveProjectCreateHost } from "@/utils/sidebar-project-row-model";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { OpenInFileManagerMenuItem } from "@/workspace/open-in-file-manager/menu-item";
@@ -59,8 +82,10 @@ import { resolveNoProjectCreateServerId } from "./projection";
 import type { CreateTarget, Fold, Header, Mark, ProjectHeaderMenu } from "./types";
 
 const ThemedExternalLink = withUnistyles(ExternalLink);
+const ThemedImageIcon = withUnistyles(ImageIcon);
 const ThemedTrash2 = withUnistyles(Trash2);
 const ThemedSettings = withUnistyles(Settings);
+const ThemedLayoutDashboard = withUnistyles(LayoutDashboard);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
 const ThemedCircleCheck = withUnistyles(CircleCheck);
 const ThemedWaitingRingIcon = withUnistyles(WaitingRingIcon);
@@ -68,6 +93,9 @@ const ThemedHalfCircle = withUnistyles(function HalfCircle(props: { size: number
   return <PieCircleIcon {...props} fraction={0.5} />;
 });
 const ThemedCircleX = withUnistyles(CircleX);
+const ThemedArrowUpToLine = withUnistyles(ArrowUpToLine);
+const ThemedArrowDownToLine = withUnistyles(ArrowDownToLine);
+const ThemedArrowUpDown = withUnistyles(ArrowUpDown);
 
 const foregroundMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
@@ -93,9 +121,18 @@ const waitingGroupIconProps = densityIconProps("sm", (theme) => ({
 
 const trash2LeadingIcon = <ThemedTrash2 size={14} uniProps={foregroundMutedColorMapping} />;
 const settingsLeadingIcon = <ThemedSettings size={14} uniProps={foregroundMutedColorMapping} />;
+const projectPageLeadingIcon = (
+  <ThemedLayoutDashboard size={14} uniProps={foregroundMutedColorMapping} />
+);
+const changeIconLeadingIcon = <ThemedImageIcon size={14} uniProps={foregroundMutedColorMapping} />;
 const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
 );
+const projectOrderLeadingIcons: Record<ProjectOrderMenuAction["kind"], ReactElement> = {
+  top: <ThemedArrowUpToLine size={14} uniProps={foregroundMutedColorMapping} />,
+  bottom: <ThemedArrowDownToLine size={14} uniProps={foregroundMutedColorMapping} />,
+  reorder: <ThemedArrowUpDown size={14} uniProps={foregroundMutedColorMapping} />,
+};
 
 function DisplayMenuAction() {
   const { t } = useTranslation();
@@ -287,9 +324,30 @@ function GroupHeaderWithMenu({
     displayName: menu.projectName,
     hosts: menu.hosts,
   });
+  const menuPages = useProjectSnoozeMenuPages(menu);
+  const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+  // Fork (owner Q497): on a touch screen a hold opens the project menu, so the header does not
+  // drag there; its Move to top, Move to bottom and Reorder projects… rows move the project. A
+  // mouse keeps the drag and opens the menu with a right click.
+  const { finePointer } = usePointerCapabilities();
+  const headerDragHandleProps = finePointer ? dragHandleProps : undefined;
+  const headerDrag = finePointer ? drag : undefined;
+  // Fork: desktop rows carry a grip on hover or focus (docs/drag-reorder.md); the grip is then the
+  // drag activator, which is what lets the keyboard pick the row up. Phone rows stay as they were.
+  const { grip, rowActivatorRef } = sidebarRowGripParts({
+    dragHandleProps: headerDragHandleProps,
+    enabled: !isCompact,
+    rowHovered: isHovered,
+    dragging: isDragging,
+    accessibilityLabel: t("sidebar.workspace.reorderRow", {
+      name: formatProjectNameWithHint(header.title, header.titleHint),
+    }),
+    testID: `sidebar-project-grip-${menu.viewKey}`,
+  });
 
   const interaction = useLongPressDragInteraction({
-    drag,
+    drag: headerDrag,
     menuController: null,
   });
   const {
@@ -297,7 +355,7 @@ function GroupHeaderWithMenu({
     tabIndex: _dragTabIndex,
     "aria-roledescription": _dragRoleDescription,
     ...dragAttributes
-  } = dragHandleProps?.attributes ?? {};
+  } = headerDragHandleProps?.attributes ?? {};
 
   const handlePress = useCallback(() => {
     if (interaction.didLongPressRef.current) {
@@ -323,6 +381,14 @@ function GroupHeaderWithMenu({
     setContextMenuOpen(open);
     if (open) setIsHovered(false);
   }, []);
+  const openProjectPage = useOpenProjectPage(menu.viewKey, onBeforeCreateNavigate);
+  // The name is its own pressable and takes the touch, so a hold on it must open the menu the row
+  // would have opened. A right-click still reaches the row's contextmenu handler by itself. The
+  // finger lifts over the open sheet, so its release must not click the backdrop shut.
+  const handleNameLongPress = useCallback(() => {
+    swallowTouchRelease();
+    handleContextMenuOpenChange(true);
+  }, [handleContextMenuOpenChange]);
 
   const rowStyle = useMemo(
     () => [
@@ -344,22 +410,24 @@ function GroupHeaderWithMenu({
     <ContextMenu open={contextMenuOpen} onOpenChange={handleContextMenuOpenChange}>
       <View
         {...dragAttributes}
-        {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        {...headerDragHandleProps?.listeners}
+        ref={rowActivatorRef}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
         <ContextMenuTrigger
-          enabledOnMobile={false}
           accessibilityRole="button"
           aria-expanded={!header.collapsed}
           style={rowStyle}
           highlightStyle={sidebarGroupStyles.headerPressed}
           onHighlightChange={setIsHighlighted}
-          onPressIn={interaction.handlePressIn}
-          onTouchMove={interaction.handleTouchMove}
-          onPressOut={interaction.handlePressOut}
+          onPressIn={headerDrag ? interaction.handlePressIn : undefined}
+          onTouchMove={headerDrag ? interaction.handleTouchMove : undefined}
+          onPressOut={headerDrag ? interaction.handlePressOut : undefined}
           onPress={handlePress}
+          // A phone browser opens the menu while the finger is still down; the lift must not
+          // click the sheet's backdrop and close it again.
+          onContextMenu={swallowTouchRelease}
           testID={header.testID}
         >
           <GroupHeaderBody
@@ -368,18 +436,24 @@ function GroupHeaderWithMenu({
             backdrop={backdrop}
             isArchiving={isRemoving}
             onBeforeCreateNavigate={onBeforeCreateNavigate}
+            onOpenPage={openProjectPage}
+            onNameLongPress={handleNameLongPress}
+            pageTestID={`sidebar-project-name-${menu.viewKey}`}
           />
         </ContextMenuTrigger>
+        {grip}
       </View>
       <ContextMenuContent
         align="start"
         width={220}
+        pages={menuPages}
         testID={`sidebar-project-context-menu-${menu.viewKey}`}
       >
         <ProjectMenuItems
-          projectViewKey={menu.viewKey}
+          project={menu}
           settingsTarget={settingsTarget}
           projectPath={projectPath}
+          onOpenPage={openProjectPage}
           onRemoveProject={removeProject}
           removeProjectStatus={isRemoving ? "pending" : "idle"}
         />
@@ -495,12 +569,19 @@ function GroupHeaderBody({
   backdrop,
   isArchiving,
   onBeforeCreateNavigate,
+  onOpenPage,
+  onNameLongPress,
+  pageTestID,
 }: {
   header: Header;
   isHovered: boolean;
   backdrop: SidebarSurfaceBackdrop;
   isArchiving: boolean;
   onBeforeCreateNavigate?: () => void;
+  /** Fork (owner q543): a project's name opens its page; the rest of the row still folds. */
+  onOpenPage?: () => void;
+  onNameLongPress?: () => void;
+  pageTestID?: string;
 }) {
   const { t } = useTranslation();
   const revealsWithoutHover = useRevealsWithoutHover();
@@ -539,9 +620,21 @@ function GroupHeaderBody({
           />
         ) : null}
         <View style={styles.titleGroup}>
-          <Text style={sidebarGroupStyles.name} numberOfLines={1}>
-            {header.title}
-          </Text>
+          {onOpenPage ? (
+            <PressHighlight
+              accessibilityRole="link"
+              accessibilityLabel={t("sidebar.project.actions.openPage")}
+              onPress={onOpenPage}
+              onLongPress={onNameLongPress}
+              style={styles.titleLink}
+              highlightStyle={styles.titleLinkPressed}
+              testID={pageTestID}
+            >
+              <GroupHeaderTitle header={header} />
+            </PressHighlight>
+          ) : (
+            <GroupHeaderTitle header={header} />
+          )}
           {showInlineChevron ? (
             <SidebarInlineChevron
               collapsed={header.collapsed}
@@ -567,6 +660,15 @@ function GroupHeaderBody({
   );
 }
 
+function GroupHeaderTitle({ header }: { header: Header }) {
+  return (
+    <Text style={sidebarGroupStyles.name} numberOfLines={1}>
+      {header.title}
+      {header.titleHint ? <Text style={styles.titleHint}>{` · ${header.titleHint}`}</Text> : null}
+    </Text>
+  );
+}
+
 function GroupHeaderMark({
   mark,
   title,
@@ -585,6 +687,8 @@ function GroupHeaderMark({
           displayName={title}
           iconDataUri={mark.uri}
           statusBucket={mark.status}
+          waiting={mark.waiting}
+          commandsOnly={mark.commandsOnly}
           projectViewKey={mark.viewKey}
           backdrop={backdrop}
           isArchiving={isArchiving}
@@ -623,18 +727,21 @@ function StatusBucketIcon({ bucket }: { bucket: StatusBucket }) {
 }
 
 function ProjectMenuItems({
-  projectViewKey,
+  project,
   settingsTarget,
   projectPath,
+  onOpenPage,
   onRemoveProject,
   removeProjectStatus,
 }: {
-  projectViewKey: string;
+  project: ProjectHeaderMenu;
   settingsTarget: { serverId: string; projectId: string } | null;
   projectPath: string;
+  onOpenPage: () => void;
   onRemoveProject: () => void;
   removeProjectStatus: "idle" | "pending" | "success";
 }) {
+  const projectViewKey = project.viewKey;
   const { t } = useTranslation();
   const toast = useToast();
   const localDaemonServerId = useLocalDaemonServerId();
@@ -653,9 +760,18 @@ function ProjectMenuItems({
         toast.error(t("sidebar.project.actions.openNewWindowFailed"));
       });
   }, [projectPath, t, toast]);
+  const canChangeIcon = useCanChangeProjectIcon(project);
+  const handleChangeIcon = useOpenChangeProjectIcon(project);
 
   return (
     <>
+      <ContextMenuItem
+        testID={`sidebar-project-menu-open-page-${projectViewKey}`}
+        leading={projectPageLeadingIcon}
+        onSelect={onOpenPage}
+      >
+        {t("sidebar.project.actions.openPage")}
+      </ContextMenuItem>
       {settingsTarget ? (
         <ContextMenuItem
           testID={`sidebar-project-menu-open-settings-${projectViewKey}`}
@@ -663,6 +779,15 @@ function ProjectMenuItems({
           onSelect={handleOpenProjectSettings}
         >
           {t("sidebar.project.actions.openSettings")}
+        </ContextMenuItem>
+      ) : null}
+      {canChangeIcon ? (
+        <ContextMenuItem
+          testID={`sidebar-project-menu-change-icon-${projectViewKey}`}
+          leading={changeIconLeadingIcon}
+          onSelect={handleChangeIcon}
+        >
+          {t("sidebar.project.actions.changeIcon")}
         </ContextMenuItem>
       ) : null}
       {canOpenInNewWindow ? (
@@ -680,6 +805,9 @@ function ProjectMenuItems({
         path={projectPath}
         testID={`sidebar-project-menu-open-folder-${projectViewKey}`}
       />
+      <ProjectOrderMenuItems projectViewKey={projectViewKey} />
+      <ProjectSnoozeSubTrigger project={project} />
+      <ProjectSpendMuteItem project={project} />
       <ContextMenuItem
         testID={`sidebar-project-menu-remove-${projectViewKey}`}
         leading={trash2LeadingIcon}
@@ -689,6 +817,25 @@ function ProjectMenuItems({
       >
         {t("sidebar.project.actions.remove")}
       </ContextMenuItem>
+    </>
+  );
+}
+
+/** Fork: Move to top, Move to bottom and Reorder projects, from #181. */
+function ProjectOrderMenuItems({ projectViewKey }: { projectViewKey: string }) {
+  const actions = useProjectOrderMenuActions(projectViewKey);
+  return (
+    <>
+      {actions.map((action) => (
+        <ContextMenuItem
+          key={action.kind}
+          testID={action.testID}
+          leading={projectOrderLeadingIcons[action.kind]}
+          onSelect={action.onSelect}
+        >
+          {action.label}
+        </ContextMenuItem>
+      ))}
     </>
   );
 }
@@ -718,12 +865,24 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
   },
+  titleHint: {
+    fontWeight: theme.fontWeight.normal,
+    color: theme.colors.foregroundMuted,
+  },
   titleGroup: {
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
     flex: 1,
     minWidth: 0,
+  },
+  titleLink: {
+    flexShrink: 1,
+    minWidth: 0,
+    borderRadius: theme.borderRadius.sm,
+  },
+  titleLinkPressed: {
+    backgroundColor: theme.colors.surfaceSidebarHover,
   },
   leadingVisualSlot: {
     position: "relative",

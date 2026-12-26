@@ -31,10 +31,13 @@ describe("resolveSidebarNavItems", () => {
       { key: "new-workspace", visible: true },
       { key: "search", visible: true },
       { key: "schedules", visible: true },
+      { key: "notes", visible: true },
+      { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
       { key: kanbanKey, visible: true },
       { key: notesKey, visible: true },
     ]);
-    expect(items[3]).toEqual({ kind: "plugin", key: kanbanKey, group: kanban, visible: true });
+    expect(items[6]).toEqual({ kind: "plugin", key: kanbanKey, group: kanban, visible: true });
     expect(items[0]).toEqual({
       kind: "builtin",
       key: "new-workspace",
@@ -59,6 +62,9 @@ describe("resolveSidebarNavItems", () => {
       { key: "schedules", visible: true },
       { key: "new-workspace", visible: false },
       { key: "search", visible: true },
+      { key: "notes", visible: true },
+      { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
       { key: notesKey, visible: true },
     ]);
   });
@@ -75,7 +81,14 @@ describe("resolveSidebarNavItems", () => {
       ],
     });
 
-    expect(items.map((item) => item.key)).toEqual(["schedules", "new-workspace", "search"]);
+    expect(items.map((item) => item.key)).toEqual([
+      "schedules",
+      "new-workspace",
+      "search",
+      "notes",
+      "spend",
+      "agent-usage",
+    ]);
   });
 
   it("lets the first of duplicate keys win", () => {
@@ -92,6 +105,9 @@ describe("resolveSidebarNavItems", () => {
       { key: "schedules", visible: false },
       { key: "new-workspace", visible: true },
       { key: "search", visible: true },
+      { key: "notes", visible: true },
+      { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
     ]);
   });
 });
@@ -101,8 +117,46 @@ describe("resolveSidebarNavItems for the Usage item", () => {
     const resolve = (preferences: SidebarNavPreference[]) =>
       summarize(resolveSidebarNavItems({ section: "footer", pluginGroups: [], preferences }));
 
-    expect(resolve([])).toEqual([{ key: "usage", visible: true }]);
-    expect(resolve([{ key: "usage", visible: false }])).toEqual([{ key: "usage", visible: false }]);
+    expect(resolve([])).toEqual([
+      { key: "saved", visible: true },
+      { key: "usage", visible: true },
+    ]);
+    expect(resolve([{ key: "usage", visible: false }])).toEqual([
+      { key: "usage", visible: false },
+      { key: "saved", visible: true },
+    ]);
+  });
+});
+
+describe("resolveSidebarNavItems on the compact layout", () => {
+  const resolve = (preferences: SidebarNavPreference[], compact: boolean) =>
+    summarize(
+      resolveSidebarNavItems({ section: "header", pluginGroups: [kanban], preferences, compact }),
+    );
+
+  it("starts Notes hidden on the phone and shown on desktop", () => {
+    expect(resolve([], true)).toContainEqual({ key: "notes", visible: false });
+    expect(resolve([], true)).toContainEqual({ key: kanbanKey, visible: true });
+    expect(resolve([], false)).toContainEqual({ key: "notes", visible: true });
+  });
+
+  it("lets a stored choice win over the phone default", () => {
+    expect(resolve([{ key: "notes", visible: true }], true)).toContainEqual({
+      key: "notes",
+      visible: true,
+    });
+  });
+
+  it("keeps Notes hidden when another phone button is toggled", () => {
+    const items = resolveSidebarNavItems({
+      section: "header",
+      pluginGroups: [kanban],
+      preferences: [],
+      compact: true,
+    });
+    const next = setSidebarNavItemVisible({ items, key: "spend", visible: false, previous: [] });
+    expect(next).toContainEqual({ key: "spend", visible: false });
+    expect(next).toContainEqual({ key: "notes", visible: false });
   });
 });
 
@@ -120,6 +174,9 @@ describe("setSidebarNavItemVisible", () => {
       { key: "new-workspace", visible: true },
       { key: "search", visible: false },
       { key: "schedules", visible: true },
+      { key: "notes", visible: true },
+      { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
       { key: kanbanKey, visible: true },
     ]);
   });
@@ -142,6 +199,9 @@ describe("setSidebarNavItemVisible", () => {
       { key: "schedules", visible: false },
       { key: "new-workspace", visible: true },
       { key: "search", visible: true },
+      { key: "notes", visible: true },
+      { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
     ]);
   });
 
@@ -165,6 +225,9 @@ describe("setSidebarNavItemVisible", () => {
       { key: notesKey, visible: false },
       { key: "search", visible: false },
       { key: "schedules", visible: true },
+      { key: "notes", visible: true },
+      { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
     ]);
     expect(
       summarize(
@@ -205,6 +268,9 @@ describe("moveSidebarNavItem", () => {
       "search",
       "new-workspace",
       "schedules",
+      "notes",
+      "spend",
+      "agent-usage",
       kanbanKey,
     ]);
   });
@@ -221,8 +287,11 @@ describe("moveSidebarNavItem", () => {
     expect(next.map((preference) => preference.key)).toEqual([
       "new-workspace",
       "search",
-      kanbanKey,
+      "notes",
       "schedules",
+      "spend",
+      "agent-usage",
+      kanbanKey,
     ]);
   });
 
@@ -285,6 +354,9 @@ describe("moveSidebarNavItem", () => {
       "search",
       kanbanKey,
       "schedules",
+      "notes",
+      "spend",
+      "agent-usage",
     ]);
   });
 
@@ -307,6 +379,7 @@ describe("builtinSidebarNavShortcutAction", () => {
     expect(builtinSidebarNavShortcutAction("new-workspace")).toBe("paseo/workspace.new");
     expect(builtinSidebarNavShortcutAction("search")).toBe("paseo/command-center.toggle");
     expect(builtinSidebarNavShortcutAction("schedules")).toBeNull();
+    expect(builtinSidebarNavShortcutAction("notes")).toBeNull();
   });
 });
 
@@ -314,7 +387,7 @@ describe("footer section", () => {
   const sync = testFooterSidebarGroup("sync", "status");
   const syncKey = pluginSidebarNavKey(sync);
 
-  it("resolves the Usage item first, then plugin rows", () => {
+  it("resolves Saved and Usage first, then plugin rows", () => {
     const items = resolveSidebarNavItems({
       section: "footer",
       pluginGroups: [sync],
@@ -322,6 +395,7 @@ describe("footer section", () => {
     });
 
     expect(summarize(items)).toEqual([
+      { key: "saved", visible: true },
       { key: "usage", visible: true },
       { key: syncKey, visible: true },
     ]);
@@ -334,7 +408,10 @@ describe("footer section", () => {
       preferences: [{ key: "schedules", visible: false }],
     });
 
-    expect(summarize(items)).toEqual([{ key: "usage", visible: true }]);
+    expect(summarize(items)).toEqual([
+      { key: "saved", visible: true },
+      { key: "usage", visible: true },
+    ]);
   });
 
   it("ignores the footer icon buttons, which are fixed and not items", () => {
@@ -354,6 +431,7 @@ describe("footer section", () => {
     expect(summarize(items)).toEqual([
       { key: syncKey, visible: true },
       { key: "usage", visible: false },
+      { key: "saved", visible: true },
     ]);
   });
 
@@ -386,6 +464,7 @@ describe("footer section", () => {
 
     expect(shown).toEqual([
       notesPreference,
+      { key: "saved", visible: true },
       { key: syncKey, visible: true },
       { key: "usage", visible: true },
     ]);

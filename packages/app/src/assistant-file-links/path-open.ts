@@ -7,6 +7,7 @@ import {
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import { isAbsolutePath } from "@/utils/path";
 import { resolveMissingNestedRelativeFile, type GetDirectorySuggestions } from "./resolver";
+import type { FileHostPick } from "./host-pick";
 
 interface PathOpenInput {
   file?: string;
@@ -108,6 +109,8 @@ export function createInlinePathOpener(input: {
     getDirectorySuggestions: GetDirectorySuggestions;
   } | null;
   resolveRelativeFiles?: boolean;
+  /** Finds which host holds a file outside the workspace; without it, the chat's host opens it. */
+  pickHost?: (path: string) => Promise<FileHostPick>;
   preserveResolvedFilePath?: boolean;
   openFile: (location: WorkspaceFileLocation, disposition: OpenFileDisposition) => void;
   openDirectory: (path: string) => void;
@@ -131,7 +134,17 @@ export function createInlinePathOpener(input: {
       } else if (destination.kind === "outsideDirectory") {
         input.openOutsideDirectory(destination.path);
       } else {
-        input.openFile(destination.location, disposition);
+        const pick =
+          input.pickHost && isOutsideWorkspacePath(destination.location.path)
+            ? await input.pickHost(destination.location.path)
+            : ({ kind: "chatHost" } as const);
+        if (ownGeneration !== generation || pick.kind === "cancelled") return;
+        input.openFile(
+          pick.kind === "otherHost"
+            ? { ...destination.location, serverId: pick.serverId }
+            : destination.location,
+          disposition,
+        );
       }
     },
     cancel() {

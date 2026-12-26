@@ -1,5 +1,6 @@
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
-import { permissionRequestTitle } from "@/agent-stream/permission-title";
+import type { ChatFindProps } from "@/agent-stream/chat-find/types";
+import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
   forwardRef,
@@ -25,7 +26,6 @@ import {
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { useMutation } from "@tanstack/react-query";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import Check from "lucide-react-native/icons/check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
@@ -44,14 +44,11 @@ import {
 } from "@/components/message";
 import { PlanCard } from "@/components/plan-card";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
+import { readTurnFailure } from "@/types/turn-failure";
 import type { PendingMessageSubmission } from "@/composer/submission/model";
 import type { TurnPresentation } from "@/timeline/turn-liveness";
 import type { PendingPermission } from "@/types/shared";
-import type {
-  AgentCapabilityFlags,
-  AgentPermissionAction,
-  AgentPermissionResponse,
-} from "@getpaseo/protocol/agent-types";
+import type { AgentCapabilityFlags, AgentPermissionAction } from "@getpaseo/protocol/agent-types";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useSessionStore } from "@/stores/session-store";
 import { useRevealedText } from "@/hooks/use-revealed-text";
@@ -83,18 +80,27 @@ import {
   ToolCallRunRow,
 } from "@/tool-calls/detail-level/overview/view";
 import { IndentRail } from "@/components/indent-rail";
+import {
+  createTurnDisclosure,
+  getUnfoldedHostIds,
+  returnToEnd,
+  setTurnExpanded,
+  syncLiveTurn,
+} from "./turn-collapse/disclosure";
 import type { LiveTurnInfo } from "./turn-collapse/model";
 import { TurnSummaryLine } from "./turn-collapse/summary-line";
+import { TurnFailureRow } from "./turn-failure/row";
 import { type AgentStreamRenderModel, buildAgentStreamRenderModel } from "./model";
 import { resolveStreamRenderStrategy } from "./strategy-resolver";
 import { getInitialEndPinMode } from "./native-end-pin";
 import { type StreamSegmentRenderers, type StreamViewportHandle } from "./strategy";
 import { renderStreamRow, type RenderStreamItem } from "./stream-row";
 import { type NearBottom, useIsNearBottom, useNearBottom } from "./near-bottom";
+import { useNewMessageCount } from "./new-messages";
 import { ChatOutlineRail } from "@/agent-stream/chat-outline/rail";
 import { useChatOutline } from "@/agent-stream/chat-outline/use-chat-outline";
 import { CHAT_COLUMN_RAIL_DATASET, useChatOutlineRail } from "@/chat-rail";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import {
   CompletedTurnFooterRow,
@@ -113,7 +119,15 @@ import {
 import { createAssistantImageOccurrenceKey } from "@/assistant-image/acquisition-cache";
 import { MarkdownOccurrenceContext } from "@/components/markdown/occurrence-context";
 import { AssistantSelectionCopySurface } from "@/assistant-selection-copy/surface";
+import { ChatNoteRowProvider, ChatNotesProvider } from "@/chat-notes/context";
+import { ChatNotesSurface } from "@/chat-notes/surface";
 import { AssistantFileLinkResolverProvider, createInlinePathOpener } from "@/assistant-file-links";
+import { pickFileHostForChat } from "@/assistant-file-links/host-pick-runtime";
+import { resolveFileLinkSearchRoots } from "@/assistant-file-links/ladder";
+import { createToolCallPathIndex } from "@/assistant-file-links/tool-call-paths";
+import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
+import { useOfflineAutoSave } from "@/offline-files/use-auto-save";
+import { CodeRunScopeProvider } from "@/code-run/scope";
 import { useOpenOutsideWorkspaceFolder } from "@/workspace/open-in-file-manager/outside-folder";
 import {
   createWorkspaceFileTabTarget,
@@ -122,6 +136,8 @@ import {
   type WorkspaceFileOpenRequest,
 } from "@/workspace/file-open";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
+import { useReadingPlace } from "@/agent-stream/reading-place/use-reading-place";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useForkAgent } from "@/hooks/use-fork-agent";
 import { isWeb } from "@/constants/platform";
@@ -130,6 +146,10 @@ import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
 import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
+import { ChatQuestionsProvider, useHeldQuestionLabels } from "@/questions/held-line";
+import { MarkUpChatProvider } from "@/markup/chat-context";
+import { findQuestionMessageId } from "@/questions/question-lines";
+import { jumpToQuestionMessage } from "@/questions/jump";
 import { PluginChatFooterItems, useInsidePluginChatFooter } from "@/plugins/chat-footer-items";
 import { useInstalledPlugins } from "@/plugins/registry";
 
@@ -282,6 +302,8 @@ export interface AgentStreamViewProps {
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
   onOpenWorkspaceDirectory?: (directoryPath: string) => void;
   readOnly?: boolean;
+  /** The pending permissions have their keys outside the timeline, so it draws no cards for them. */
+  hidesPermissionCards?: boolean;
   historyPagination?: {
     hasOlder: boolean;
     isLoadingOlder: boolean;
@@ -300,6 +322,7 @@ const AGENT_CAPABILITY_FLAG_KEYS: (keyof AgentCapabilityFlags)[] = [
   "supportsRewindConversation",
   "supportsRewindFiles",
   "supportsRewindBoth",
+  "supportsNativeFork",
 ];
 
 const EMPTY_STREAM_HEAD: StreamItem[] = [];
@@ -317,70 +340,57 @@ function resolveBottomOverlayControlOffset(clearance: number | undefined): numbe
   return Math.max(16, clearance ?? 0);
 }
 
+/** Read-only transcripts (provider subagent threads) show commands without running them. */
+function resolveCodeRunWorkspaceId(input: {
+  readOnly: boolean;
+  workspaceId: string | null | undefined;
+}): string | null {
+  if (input.readOnly || !input.workspaceId) return null;
+  return input.workspaceId;
+}
+
 /**
- * Owns the reader's turn disclosure. `expandedTurnHostIds` holds the turns the reader opened.
- * `unfoldedTurnHostIds` holds turns that ended while the reader had a tool call or group open
- * inside them: they stay as they ran, since folding would move the rows being read. Scroll
- * position never keeps a finished turn open; the reading anchor absorbs the fold.
+ * Owns the reader's turn disclosure; `turn-collapse/disclosure.ts` holds the rules. A turn that
+ * ends while the reader is away from the end folds once they are back at it.
  */
 function useTurnCollapseControl(input: {
   agentId: string;
   toolCallExpansion: ReturnType<typeof useAgentToolCallExpansion>;
 }) {
-  const [expandedTurnHostIds, setExpandedTurnHostIds] = useState<ReadonlySet<string>>(new Set());
-  const [unfoldedTurnHostIds, setUnfoldedTurnHostIds] = useState<ReadonlySet<string>>(new Set());
-  const [trackedAgentId, setTrackedAgentId] = useState(input.agentId);
-  const [trackedLiveTurn, setTrackedLiveTurn] = useState<LiveTurnInfo | null>(null);
+  const { agentId, toolCallExpansion } = input;
+  const followingEnd = useNearBottom(agentId);
+  const [disclosure, setDisclosure] = useState(() => createTurnDisclosure(agentId));
 
-  const syncLiveTurn = useCallback(
-    (nextLiveTurn: LiveTurnInfo | null) => {
-      if (trackedAgentId !== input.agentId) {
-        setTrackedAgentId(input.agentId);
-        setTrackedLiveTurn(nextLiveTurn);
-        if (expandedTurnHostIds.size > 0) setExpandedTurnHostIds(new Set());
-        if (unfoldedTurnHostIds.size > 0) setUnfoldedTurnHostIds(new Set());
-        return;
-      }
-      if (trackedLiveTurn?.hostId !== nextLiveTurn?.hostId) {
-        if (
-          trackedLiveTurn &&
-          !unfoldedTurnHostIds.has(trackedLiveTurn.hostId) &&
-          input.toolCallExpansion.hasOpenDisclosure(trackedLiveTurn.callIds)
-        ) {
-          setUnfoldedTurnHostIds(new Set(unfoldedTurnHostIds).add(trackedLiveTurn.hostId));
-        }
-        setTrackedLiveTurn(nextLiveTurn);
-        return;
-      }
-      if (
-        trackedLiveTurn &&
-        nextLiveTurn &&
-        trackedLiveTurn.callIds.length !== nextLiveTurn.callIds.length
-      ) {
-        setTrackedLiveTurn(nextLiveTurn);
-      }
-    },
-    [
-      expandedTurnHostIds,
-      input.agentId,
-      input.toolCallExpansion,
-      trackedAgentId,
-      trackedLiveTurn,
-      unfoldedTurnHostIds,
-    ],
+  useEffect(
+    () =>
+      followingEnd.subscribe(() => {
+        if (!followingEnd.get()) return;
+        setDisclosure((previous) => returnToEnd(previous, toolCallExpansion.hasOpenDisclosure));
+      }),
+    [followingEnd, toolCallExpansion],
   );
 
-  const setTurnExpanded = useCallback((hostId: string, expanded: boolean) => {
-    setExpandedTurnHostIds((previous) => {
-      if (previous.has(hostId) === expanded) return previous;
-      const next = new Set(previous);
-      if (expanded) next.add(hostId);
-      else next.delete(hostId);
-      return next;
+  const syncTurn = (liveTurn: LiveTurnInfo | null) => {
+    const next = syncLiveTurn(disclosure, {
+      agentId,
+      liveTurn,
+      hasOpenDisclosure: toolCallExpansion.hasOpenDisclosure,
+      isFollowingEnd: followingEnd.get(),
     });
+    if (next !== disclosure) setDisclosure(next);
+  };
+
+  const expandTurn = useCallback((hostId: string, expanded: boolean) => {
+    setDisclosure((previous) => setTurnExpanded(previous, hostId, expanded));
   }, []);
 
-  return { expandedTurnHostIds, unfoldedTurnHostIds, syncLiveTurn, setTurnExpanded };
+  return {
+    expandedTurnHostIds: disclosure.expandedHostIds,
+    unfoldedTurnHostIds: useMemo(() => getUnfoldedHostIds(disclosure), [disclosure]),
+    followingEnd,
+    syncLiveTurn: syncTurn,
+    setTurnExpanded: expandTurn,
+  };
 }
 
 // Keep entry/exit animations off on Android due to RN dispatchDraw crashes
@@ -389,39 +399,88 @@ const shouldDisableEntryExitAnimations = Platform.OS === "android";
 const scrollIndicatorFadeIn = shouldDisableEntryExitAnimations ? undefined : FadeIn.duration(200);
 const scrollIndicatorFadeOut = shouldDisableEntryExitAnimations ? undefined : FadeOut.duration(200);
 
+/**
+ * Jump to the latest. Wide layouts centre a large arrow over the transcript's foot. On the phone
+ * that centre is the line the reader is reading, so the arrow goes small to the bottom-right
+ * corner, just above the composer, and counts the replies that arrived while they read.
+ */
 function ScrollToBottomButton({
   nearBottom,
   isTimelineDetached,
   bottomOffset,
   onPress,
+  corner,
+  tail,
+  head,
 }: {
   nearBottom: NearBottom;
   isTimelineDetached: boolean;
   bottomOffset: number;
   onPress: () => void;
+  corner: boolean;
+  tail: readonly StreamItem[];
+  head: readonly StreamItem[];
 }) {
   const { t } = useTranslation();
   const isNearBottom = useIsNearBottom(nearBottom);
+  const isShown = !isNearBottom || isTimelineDetached;
+  const newCount = useNewMessageCount({ isAtEnd: !(corner && isShown), tail, head });
   const containerStyle = useMemo(
-    () => [stylesheet.scrollToBottomContainer, { bottom: bottomOffset }],
-    [bottomOffset],
+    () => [
+      corner ? stylesheet.scrollToBottomCorner : stylesheet.scrollToBottomContainer,
+      { bottom: bottomOffset },
+    ],
+    [bottomOffset, corner],
   );
-  if (isNearBottom && !isTimelineDetached) return null;
+  if (!isShown) return null;
   return (
-    <View style={containerStyle} dataSet={CHAT_COLUMN_RAIL_DATASET} pointerEvents="box-none">
+    <View
+      style={containerStyle}
+      dataSet={corner ? undefined : CHAT_COLUMN_RAIL_DATASET}
+      pointerEvents="box-none"
+    >
       <Animated.View entering={scrollIndicatorFadeIn} exiting={scrollIndicatorFadeOut}>
         <Pressable
-          style={stylesheet.scrollToBottomButton}
+          style={corner ? stylesheet.scrollToBottomCornerButton : stylesheet.scrollToBottomButton}
           onPress={onPress}
           accessibilityRole="button"
-          accessibilityLabel={t("agentStream.scrollToBottom")}
+          accessibilityLabel={
+            newCount > 0
+              ? t("agentStream.scrollToBottomNew", { count: newCount })
+              : t("agentStream.scrollToBottom")
+          }
           testID="scroll-to-bottom-button"
         >
-          <ChevronDown size={24} color={stylesheet.scrollToBottomIcon.color} />
+          <ChevronDown size={corner ? 20 : 24} color={stylesheet.scrollToBottomIcon.color} />
+          {newCount > 0 ? (
+            <View style={stylesheet.scrollToBottomCount} testID="scroll-to-bottom-count">
+              <Text style={stylesheet.scrollToBottomCountText}>
+                {newCount > 99 ? "99+" : newCount}
+              </Text>
+            </View>
+          ) : null}
         </Pressable>
       </Animated.View>
     </View>
   );
+}
+
+function resolveStreamServerId(
+  serverId: AgentStreamViewProps["serverId"],
+  context: AgentStreamViewProps["context"],
+): string {
+  return serverId ?? context.serverId ?? "";
+}
+
+/** The caller's own paging when it has one, or the agent's history. */
+function useHistoryPagination({
+  own,
+  ...agent
+}: Parameters<typeof useLoadOlderAgentHistory>[0] & {
+  own: AgentStreamViewProps["historyPagination"];
+}) {
+  const agentHistory = useLoadOlderAgentHistory(agent);
+  return own ? { ...own, loadOlder: own.onLoadOlder } : agentHistory;
 }
 
 const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamViewProps>(
@@ -448,6 +507,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       onOpenWorkspaceFile,
       onOpenWorkspaceDirectory,
       readOnly = false,
+      hidesPermissionCards,
       historyPagination,
     },
     ref,
@@ -478,10 +538,16 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const userMessageExpansion = useAgentUserMessageExpansion(agentId);
     const expandedToolCallGroups = useExpandedToolCallGroups(toolCallExpansion);
     // Get serverId (fallback to agent's serverId if not provided)
-    const resolvedServerId = serverId ?? context.serverId ?? "";
+    const resolvedServerId = resolveStreamServerId(serverId, context);
     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
 
     const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
+    // The job the open turn is blocked on, so the footer shows an hourglass, not the loader.
+    const waitingOn = useSessionStore(
+      (state) =>
+        state.sessions[resolvedServerId]?.agents.get(agentId)?.backgroundWork?.waitingOn?.title ??
+        null,
+    );
     const sessionStreamHead = useSessionStore((state) =>
       state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId),
     );
@@ -503,24 +569,42 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     const workspaceRoot = context.cwd?.trim() || "";
-    const agentHistoryPagination = useLoadOlderAgentHistory({
-      serverId: resolvedServerId,
-      agentId,
-      toast,
+    // Folders above the agent's cwd that a chat file name is searched in when the cwd misses it.
+    const workspaceFolder = useSessionStore((state) => {
+      const workspaces = state.sessions[resolvedServerId]?.workspaces;
+      const key = resolveWorkspaceMapKeyByIdentity({
+        workspaces,
+        workspaceId: context.workspaceId,
+      });
+      return key ? workspaces?.get(key)?.workspaceDirectory : undefined;
+    });
+    const projectFolder = useSessionStore((state) => {
+      const workspaces = state.sessions[resolvedServerId]?.workspaces;
+      const key = resolveWorkspaceMapKeyByIdentity({
+        workspaces,
+        workspaceId: context.workspaceId,
+      });
+      return key ? (workspaces?.get(key)?.projectRootPath ?? undefined) : undefined;
+    });
+    const searchRoots = useMemo(
+      () => resolveFileLinkSearchRoots({ workspaceRoot, workspaceFolder, projectFolder }),
+      [workspaceRoot, workspaceFolder, projectFolder],
+    );
+    const codeRunWorkspaceId = resolveCodeRunWorkspaceId({
+      readOnly,
+      workspaceId: context.workspaceId,
     });
     const {
       isLoadingOlder: remoteIsLoadingOlder,
       hasOlder: remoteHasOlder,
       progressKey: remoteProgressKey,
       loadOlder: loadRemoteOlder,
-    } = historyPagination
-      ? {
-          isLoadingOlder: historyPagination.isLoadingOlder,
-          hasOlder: historyPagination.hasOlder,
-          progressKey: historyPagination.progressKey,
-          loadOlder: historyPagination.onLoadOlder,
-        }
-      : agentHistoryPagination;
+    } = useHistoryPagination({
+      own: historyPagination,
+      serverId: resolvedServerId,
+      agentId,
+      toast,
+    });
 
     const isActive = useRetainedPanelActive();
     const openInlineFile = useStableEvent(
@@ -543,17 +627,32 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       onOpenWorkspaceDirectory?.(targetPath);
     });
     const openInlineOutsideDirectory = useOpenOutsideWorkspaceFolder(resolvedServerId);
+    // A sleeping host can't answer the folder check, so open the file tab straight away and
+    // let the file pane fall back to a saved copy or another host's copy.
+    const isHostConnected = useHostRuntimeIsConnected(resolvedServerId);
+    const lookupClient = isHostConnected ? client : null;
+    const pickInlineFileHost = useStableEvent((path: string) =>
+      pickFileHostForChat({ path, chatServerId: resolvedServerId }),
+    );
     const inlinePathOpener = useMemo(
       () =>
         createInlinePathOpener({
           workspaceRoot,
           resolveRelativeFiles: true,
-          client,
+          client: lookupClient,
+          pickHost: pickInlineFileHost,
           openFile: openInlineFile,
           openDirectory: openInlineDirectory,
           openOutsideDirectory: openInlineOutsideDirectory,
         }),
-      [workspaceRoot, client, openInlineFile, openInlineDirectory, openInlineOutsideDirectory],
+      [
+        workspaceRoot,
+        lookupClient,
+        pickInlineFileHost,
+        openInlineFile,
+        openInlineDirectory,
+        openInlineOutsideDirectory,
+      ],
     );
     useEffect(() => {
       if (!isActive) inlinePathOpener.cancel();
@@ -562,6 +661,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const handleInlinePathPress = useStableEvent(
       (target: InlinePathTarget, disposition: OpenFileDisposition) => {
         if (isActive) void inlinePathOpener.open(target, disposition);
+      },
+    );
+    const openCodeRunTerminal = useStableEvent(
+      (input: { serverId: string; workspaceId: string; terminalId: string }) => {
+        // A run in this chat's own workspace lives in the chat's terminal drawer.
+        if (revealChatDrawerTerminal({ ...input, agentId })) return;
+        navigateToWorkspace({
+          serverId: input.serverId,
+          workspaceId: input.workspaceId,
+          target: { kind: "terminal", terminalId: input.terminalId },
+        });
       },
     );
 
@@ -600,6 +710,22 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     // the component reads the current (fresh) streamItems/streamHead from props.
     const effectiveStreamItems = useRetainedValue(streamItems, isActive);
     const effectiveStreamHead = useRetainedValue(streamHead, isActive);
+    // The files this agent's tool calls named: the first place a bare chat file name is looked up.
+    const toolCallPathIndex = useMemo(() => createToolCallPathIndex(), []);
+    const getKnownFilePaths = useStableEvent(() =>
+      toolCallPathIndex(
+        effectiveStreamItems,
+        effectiveStreamHead ?? EMPTY_STREAM_HEAD,
+        workspaceRoot,
+      ),
+    );
+    useOfflineAutoSave({
+      serverId: resolvedServerId,
+      workspaceRoot,
+      client,
+      items: effectiveStreamItems,
+      active: isActive,
+    });
     const effectiveTurnPresentation = useRetainedValue(turnPresentation, isActive);
     const isTurnActive = effectiveTurnPresentation.isActive;
     const turnCollapse = useTurnCollapseControl({
@@ -772,12 +898,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     // The summary line holds its row around this; chat find opens a turn without a hold.
-    const { setTurnExpanded } = turnCollapse;
+    const { setTurnExpanded: expandTurn } = turnCollapse;
     // Chat find reveals a match inside a collapsed turn by opening the turn first.
     const revealLoadedMessage = useStableEvent((messageId: string): boolean => {
       const hostId = presentation.turns.hostIdByFoldedMessageId.get(messageId);
       if (hostId && !expandedTurnHostIds.has(hostId)) {
-        setTurnExpanded(hostId, true);
+        expandTurn(hostId, true);
         return true;
       }
       return revealLoadedHistory(messageId);
@@ -811,26 +937,40 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           layoutItem.belowItem?.kind === "user_message" ? layoutItem.belowItem : null,
         );
         return (
-          <UserMessage
-            itemId={item.id}
-            serverId={resolvedServerId}
-            agentId={agentId}
-            messageId={item.messageId}
-            message={item.text}
-            sender={item.sender}
-            author={attribution.author}
-            images={item.images}
-            attachments={item.attachments}
-            timestamp={item.timestamp.getTime()}
-            capabilities={canRewindPrompt ? context.capabilities : undefined}
-            client={client}
-            isFirstInGroup={layoutItem.isFirstInUserGroup || attribution.startsRun}
-            isLastInGroup={layoutItem.isLastInUserGroup || attribution.endsRun}
-            isPending={
-              item.clientMessageId !== undefined &&
-              pendingClientMessageIds.has(item.clientMessageId)
-            }
-          />
+          <ChatFindExpansion messageId={getStreamItemMessageId(item)}>
+            {(_renderFullContent, findMark) => (
+              <ChatNoteRowProvider
+                rowId={item.id}
+                messageId={getStreamItemMessageId(item)}
+                role="user"
+              >
+                <UserMessage
+                  itemId={item.id}
+                  serverId={resolvedServerId}
+                  agentId={agentId}
+                  messageId={item.messageId}
+                  clientMessageId={item.clientMessageId}
+                  message={item.text}
+                  findMark={findMark}
+                  sender={item.sender}
+                  ownerRelay={item.ownerRelay}
+                  author={attribution.author}
+                  images={item.images}
+                  attachments={item.attachments}
+                  attachmentFiles={item.attachmentFiles}
+                  timestamp={item.timestamp.getTime()}
+                  capabilities={canRewindPrompt ? context.capabilities : undefined}
+                  client={client}
+                  isFirstInGroup={layoutItem.isFirstInUserGroup || attribution.startsRun}
+                  isLastInGroup={layoutItem.isLastInUserGroup || attribution.endsRun}
+                  isPending={
+                    item.clientMessageId !== undefined &&
+                    pendingClientMessageIds.has(item.clientMessageId)
+                  }
+                />
+              </ChatNoteRowProvider>
+            )}
+          </ChatFindExpansion>
         );
       },
       [
@@ -846,19 +986,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
     const renderAssistantMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
-        return (
-          <AssistantFileLinkResolverProvider
-            client={client}
-            serverId={resolvedServerId}
-            workspace={workspace}
-            workspaceRoot={workspaceRoot}
-            onOpenWorkspaceFile={handleInlinePathPress}
-            toast={toast}
-          >
-            <ChatFindExpansion messageId={getStreamItemMessageId(item)}>
-              {(renderFullContent) => (
+        const message = (
+          <ChatFindExpansion messageId={getStreamItemMessageId(item)}>
+            {(renderFullContent, findMark) => (
+              <ChatNoteRowProvider
+                rowId={item.id}
+                messageId={getStreamItemMessageId(item)}
+                role="assistant"
+              >
                 <AssistantMessage
                   renderFullContent={renderFullContent}
+                  findMark={findMark}
                   occurrenceKey={createAssistantImageOccurrenceKey({ agentId, itemId: item.id })}
                   message={item.text}
                   timestamp={item.timestamp.getTime()}
@@ -868,12 +1006,51 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   spacing={layoutItem.assistantSpacing}
                   phase={layoutItem.phase}
                 />
-              )}
-            </ChatFindExpansion>
+              </ChatNoteRowProvider>
+            )}
+          </ChatFindExpansion>
+        );
+        return (
+          <AssistantFileLinkResolverProvider
+            client={client}
+            serverId={resolvedServerId}
+            workspace={workspace}
+            workspaceRoot={workspaceRoot}
+            searchRoots={searchRoots}
+            getKnownFilePaths={getKnownFilePaths}
+            onOpenWorkspaceFile={handleInlinePathPress}
+            toast={toast}
+          >
+            {codeRunWorkspaceId && workspaceRoot ? (
+              <CodeRunScopeProvider
+                serverId={resolvedServerId}
+                agentId={agentId}
+                workspaceId={codeRunWorkspaceId}
+                cwd={workspaceRoot}
+                messageKey={item.messageId ?? item.id}
+                openTerminal={openCodeRunTerminal}
+              >
+                {message}
+              </CodeRunScopeProvider>
+            ) : (
+              message
+            )}
           </AssistantFileLinkResolverProvider>
         );
       },
-      [agentId, client, handleInlinePathPress, resolvedServerId, toast, workspace, workspaceRoot],
+      [
+        agentId,
+        client,
+        codeRunWorkspaceId,
+        handleInlinePathPress,
+        openCodeRunTerminal,
+        resolvedServerId,
+        toast,
+        searchRoots,
+        getKnownFilePaths,
+        workspace,
+        workspaceRoot,
+      ],
     );
 
     const renderSingleToolCallItem = useCallback(
@@ -1021,8 +1198,21 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           case "user_message":
             return renderUserMessageItem(layoutItem, item);
 
-          case "assistant_message":
+          case "assistant_message": {
+            const failure = readTurnFailure(item.text);
+            if (failure) {
+              return (
+                <TurnFailureRow
+                  failure={failure}
+                  itemId={item.id}
+                  serverId={resolvedServerId}
+                  agentId={agentId}
+                  readOnly={readOnly}
+                />
+              );
+            }
             return renderAssistantMessageItem(layoutItem, item);
+          }
 
           case "thought":
             return renderToolCallItem(layoutItem, item);
@@ -1031,7 +1221,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             return renderToolCallItem(layoutItem, item);
 
           case "turn_summary":
-            return <TurnSummaryLine item={item} onExpandedChange={setTurnExpanded} />;
+            return <TurnSummaryLine item={item} onExpandedChange={expandTurn} />;
 
           case "notification":
             return <Notification level={item.level} message={item.message} />;
@@ -1071,10 +1261,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       },
       [
         agentId,
+        readOnly,
         renderUserMessageItem,
         renderAssistantMessageItem,
         renderToolCallItem,
-        setTurnExpanded,
+        expandTurn,
         resolvedServerId,
       ],
     );
@@ -1106,17 +1297,19 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const pendingPermissionsNode = useMemo(
       () =>
         renderPendingPermissionsNode({
-          pendingPermissions: pendingPermissionItems,
+          pendingPermissions: hidesPermissionCards ? [] : pendingPermissionItems,
           client,
         }),
-      [client, pendingPermissionItems],
+      [client, hidesPermissionCards, pendingPermissionItems],
     );
     const turnFooterNode = useMemo(
       () =>
         isTurnActive || bottomTurnFooterHost ? (
           <TurnFooter
             isRunning={isTurnActive}
+            isAwaitingMessages={effectiveTurnPresentation.isAwaitingMessages}
             inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
+            waitingOn={waitingOn}
             host={bottomTurnFooterHost}
             strategy={streamRenderStrategy}
             supportsTimelineCursor={supportsAgentForkContextCursor}
@@ -1129,7 +1322,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         handleForkInFlightTurn,
         readOnly,
         isTurnActive,
+        effectiveTurnPresentation.isAwaitingMessages,
         baseRenderModel.turnTiming.runningStartedAt,
+        waitingOn,
         bottomTurnFooterHost,
         streamRenderStrategy,
         supportsAgentForkContextCursor,
@@ -1176,12 +1371,41 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       return itemById;
     }, [streamLayout.liveHead]);
 
+    const findItems = useMemo(
+      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
+      [effectiveStreamItems, effectiveStreamHead],
+    );
+    const readingPlace = useReadingPlace({
+      serverId: resolvedServerId,
+      workspaceId: context.workspaceId,
+      agentId,
+      active: isActive,
+      epoch: timelineEpoch,
+      items: findItems,
+      followingEnd: turnCollapse.followingEnd,
+      viewportRef,
+      shownMessageIds: mountedMessageIds,
+      revealLoadedMessage,
+    });
+    // Not a stable event: a listener that arrives late hears the state by its new identity
+    // (`useInitialHistoryVisibilityReport`).
+    const { onShown } = readingPlace;
+    const handleInitialHistoryVisibilityChange = useCallback(
+      (visible: boolean) => {
+        onInitialHistoryVisibilityChange?.(visible);
+        onShown(visible);
+      },
+      [onInitialHistoryVisibilityChange, onShown],
+    );
+
     const handleReadingPositionChange = useStableEvent((rowId: string | null) => {
       const row =
         rowId === null
           ? undefined
           : (layoutHistoryItemById.get(rowId) ?? layoutLiveHeadItemById.get(rowId));
-      chatOutline.reportReadingPosition(row?.item.timelineCursor?.seq ?? null);
+      const seq = row?.item.timelineCursor?.seq ?? null;
+      chatOutline.reportReadingPosition(seq);
+      readingPlace.report(seq);
     });
 
     const renderHistoryRow = useCallback(
@@ -1283,81 +1507,144 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
-    const findItems = useMemo(
-      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
-      [effectiveStreamItems, effectiveStreamHead],
-    );
+    const heldLabels = useHeldQuestionLabels(resolvedServerId, agentId);
+    // A withdrawn question's gray line jumps to the question that replaced it.
+    const jumpToQuestion = useStableEvent((label: string) => {
+      const messageId = findQuestionMessageId(findItems, label);
+      if (!messageId) {
+        toast?.show(t("questions.notLoaded", { label }));
+        return;
+      }
+      jumpToQuestionMessage({
+        messageId,
+        label,
+        viewportRef,
+        revealLoadedMessage,
+        isMounted: mountedMessageIds.has,
+      });
+    });
     return (
-      <ChatFind
+      <ChatNotesFindScope
         agentId={agentId}
         serverId={resolvedServerId}
+        workspaceId={context.workspaceId}
         epoch={timelineEpoch}
         rewindSeq={timelineRewindSeq}
         items={findItems}
         viewportRef={viewportRef}
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}
+        bottomInset={scrollToBottomOffset}
       >
-        <ToolCallSheetProvider>
-          <AssistantSelectionCopySurface style={stylesheet.container}>
-            <MessageOuterSpacingProvider disableOuterSpacing>
-              <ToolCallExpansionContext.Provider value={toolCallExpansion}>
-                <UserMessageExpansionContext.Provider value={userMessageExpansion}>
-                  {streamRenderStrategy.render({
-                    readingRowReplacements: presentation.readingRowReplacements,
-                    agentId,
-                    segments: renderModel.segments,
-                    historyRowRevision,
-                    liveHeadRowRevision: expandedToolCallGroups,
-                    boundary,
-                    renderers,
-                    listEmptyComponent,
-                    pluginFooters,
-                    viewportRef,
-                    routeBottomAnchorRequest,
-                    isAuthoritativeHistoryReady,
-                    isInitialHistoryLoading,
-                    revealInitialHistory,
-                    suppressInitialHide,
-                    onInitialHistoryVisibilityChange,
-                    onNearBottomChange: nearBottom.set,
-                    onReadingPositionChange: handleReadingPositionChange,
-                    onNearHistoryStart: loadOlder,
-                    isLoadingOlderHistory: isLoadingOlder,
-                    hasOlderHistory: hasOlder,
-                    olderHistoryProgressKey: progressKey,
-                    scrollEnabled: streamScrollEnabled,
-                    listStyle: stylesheet.list,
-                    baseListContentContainerStyle: isMobile
-                      ? stylesheet.listContentContainerCompact
-                      : stylesheet.listContentContainerWide,
-                    forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
-                    contentMaxWidth,
-                    outlineInset,
-                    bottomOverlayInset,
-                  })}
-                </UserMessageExpansionContext.Provider>
-              </ToolCallExpansionContext.Provider>
-            </MessageOuterSpacingProvider>
-            {outlineInset > 0 && chatOutline.prompts.length >= 2 ? (
-              <ChatOutlineRail
-                prompts={chatOutline.prompts}
-                activePrompt={chatOutline.activePrompt}
-                onJumpToPrompt={chatOutline.jumpToPrompt}
+        <ChatScopes
+          jumpToQuestion={jumpToQuestion}
+          heldLabels={heldLabels}
+          serverId={resolvedServerId}
+          agentId={agentId}
+        >
+          <ToolCallSheetProvider tail={effectiveStreamItems} head={effectiveStreamHead}>
+            <AssistantSelectionCopySurface style={stylesheet.container}>
+              <MessageOuterSpacingProvider disableOuterSpacing>
+                <ToolCallExpansionContext.Provider value={toolCallExpansion}>
+                  <UserMessageExpansionContext.Provider value={userMessageExpansion}>
+                    {streamRenderStrategy.render({
+                      readingRowReplacements: presentation.readingRowReplacements,
+                      agentId,
+                      segments: renderModel.segments,
+                      historyRowRevision,
+                      liveHeadRowRevision: expandedToolCallGroups,
+                      boundary,
+                      renderers,
+                      listEmptyComponent,
+                      pluginFooters,
+                      viewportRef,
+                      routeBottomAnchorRequest,
+                      isAuthoritativeHistoryReady,
+                      isInitialHistoryLoading,
+                      revealInitialHistory,
+                      suppressInitialHide,
+                      onInitialHistoryVisibilityChange: handleInitialHistoryVisibilityChange,
+                      onNearBottomChange: nearBottom.set,
+                      onFollowingEndChange: turnCollapse.followingEnd.set,
+                      onReadingPositionChange: handleReadingPositionChange,
+                      onNearHistoryStart: loadOlder,
+                      isLoadingOlderHistory: isLoadingOlder,
+                      hasOlderHistory: hasOlder,
+                      olderHistoryProgressKey: progressKey,
+                      scrollEnabled: streamScrollEnabled,
+                      listStyle: stylesheet.list,
+                      baseListContentContainerStyle: isMobile
+                        ? stylesheet.listContentContainerCompact
+                        : stylesheet.listContentContainerWide,
+                      forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
+                      contentMaxWidth,
+                      outlineInset,
+                      bottomOverlayInset,
+                    })}
+                  </UserMessageExpansionContext.Provider>
+                </ToolCallExpansionContext.Provider>
+              </MessageOuterSpacingProvider>
+              {outlineInset > 0 && chatOutline.prompts.length >= 2 ? (
+                <ChatOutlineRail
+                  prompts={chatOutline.prompts}
+                  activePrompt={chatOutline.activePrompt}
+                  onJumpToPrompt={chatOutline.jumpToPrompt}
+                />
+              ) : null}
+              <ScrollToBottomButton
+                nearBottom={nearBottom}
+                isTimelineDetached={isTimelineDetached}
+                bottomOffset={scrollToBottomOffset}
+                onPress={scrollToBottom}
+                corner={isMobile}
+                tail={effectiveStreamItems}
+                head={effectiveStreamHead ?? EMPTY_STREAM_HEAD}
               />
-            ) : null}
-            <ScrollToBottomButton
-              nearBottom={nearBottom}
-              isTimelineDetached={isTimelineDetached}
-              bottomOffset={scrollToBottomOffset}
-              onPress={scrollToBottom}
-            />
-          </AssistantSelectionCopySurface>
-        </ToolCallSheetProvider>
-      </ChatFind>
+            </AssistantSelectionCopySurface>
+          </ToolCallSheetProvider>
+        </ChatScopes>
+      </ChatNotesFindScope>
     );
   },
 );
+
+/** What a chat's messages read about their chat: its questions, and where Mark up sends to. */
+function ChatScopes({
+  jumpToQuestion,
+  heldLabels,
+  serverId,
+  agentId,
+  children,
+}: ComponentProps<typeof ChatQuestionsProvider> & { serverId: string; agentId: string }) {
+  return (
+    <ChatQuestionsProvider jumpToQuestion={jumpToQuestion} heldLabels={heldLabels}>
+      <MarkUpChatProvider serverId={serverId} agentId={agentId}>
+        {children}
+      </MarkUpChatProvider>
+    </ChatQuestionsProvider>
+  );
+}
+
+/** Chat notes and find share the viewport and the loaded rows, so they wrap the stream together. */
+function ChatNotesFindScope({
+  workspaceId,
+  children,
+  ...find
+}: ChatFindProps & { workspaceId: ComponentProps<typeof ChatNotesProvider>["workspaceId"] }) {
+  return (
+    <ChatNotesProvider serverId={find.serverId} agentId={find.agentId} workspaceId={workspaceId}>
+      <ChatFind {...find}>
+        <ChatNotesSurface
+          viewportRef={find.viewportRef}
+          revealLoadedMessage={find.revealLoadedMessage}
+          visibleMessageIds={find.visibleMessageIds}
+        >
+          {children}
+        </ChatNotesSurface>
+      </ChatFind>
+    </ChatNotesProvider>
+  );
+}
 
 function agentCapabilityFlagsEqual(
   left: AgentCapabilityFlags | undefined,
@@ -1467,6 +1754,7 @@ const STREAM_VIEW_SHALLOW_PROPS = [
   "onOpenWorkspaceFile",
   "onOpenWorkspaceDirectory",
   "readOnly",
+  "hidesPermissionCards",
 ] as const satisfies ReadonlyArray<keyof AgentStreamViewProps>;
 
 function agentStreamViewPropsEqual(
@@ -1635,7 +1923,8 @@ function PermissionActionButton({
   );
 }
 
-function PermissionRequestCard({
+/** A pending permission or question box, as the chat shows it. Needs you draws the same card. */
+export function PermissionRequestCard({
   permission,
   client,
 }: {
@@ -1646,121 +1935,9 @@ function PermissionRequestCard({
   const isMobile = useIsCompactFormFactor();
 
   const { request } = permission;
-  const isPlanRequest = request.kind === "plan";
-  const title = isPlanRequest
-    ? t("agentStream.permission.plan")
-    : (permissionRequestTitle(request) ?? t("agentStream.permission.required"));
-  const description = request.description ?? "";
-  const resolvedToolCallDetail = useMemo(
-    () =>
-      request.detail ?? {
-        type: "unknown" as const,
-        input: request.input ?? null,
-        output: null,
-      },
-    [request.detail, request.input],
-  );
-  const resolvedActions = useMemo((): AgentPermissionAction[] => {
-    if (request.kind === "question") {
-      return [];
-    }
-    if (Array.isArray(request.actions) && request.actions.length > 0) {
-      return request.actions;
-    }
-    return [
-      {
-        id: "reject",
-        label: t("agentStream.permission.deny"),
-        behavior: "deny",
-        variant: "danger",
-        intent: "dismiss",
-      },
-      {
-        id: "accept",
-        label: isPlanRequest
-          ? t("agentStream.permission.implement")
-          : t("agentStream.permission.accept"),
-        behavior: "allow",
-        variant: "primary",
-      },
-    ];
-  }, [isPlanRequest, request, t]);
-
-  const planMarkdown = useMemo(() => {
-    if (!request) {
-      return undefined;
-    }
-    const planFromMetadata =
-      typeof request.metadata?.planText === "string" ? request.metadata.planText : undefined;
-    if (planFromMetadata) {
-      return planFromMetadata;
-    }
-    const candidate = request.input?.["plan"];
-    if (typeof candidate === "string") {
-      return candidate;
-    }
-    return undefined;
-  }, [request]);
-
-  const permissionMutation = useMutation({
-    mutationFn: async (input: {
-      agentId: string;
-      requestId: string;
-      response: AgentPermissionResponse;
-    }) => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
-      }
-      return client.respondToPermissionAndWait(
-        input.agentId,
-        input.requestId,
-        input.response,
-        15000,
-      );
-    },
-  });
-  const {
-    reset: resetPermissionMutation,
-    mutateAsync: respondToPermission,
-    isPending: isResponding,
-  } = permissionMutation;
-
-  const [respondingActionId, setRespondingActionId] = useState<string | null>(null);
-
-  useEffect(() => {
-    resetPermissionMutation();
-    setRespondingActionId(null);
-  }, [permission.request.id, resetPermissionMutation]);
-  const handleResponse = useCallback(
-    (response: AgentPermissionResponse) => {
-      respondToPermission({
-        agentId: permission.agentId,
-        requestId: permission.request.id,
-        response,
-      }).catch((error) => {
-        console.error("[PermissionRequestCard] Failed to respond to permission:", error);
-      });
-    },
-    [permission.agentId, permission.request.id, respondToPermission],
-  );
-  const handleActionPress = useCallback(
-    (action: AgentPermissionAction) => {
-      setRespondingActionId(action.id);
-      if (action.behavior === "allow") {
-        handleResponse({
-          behavior: "allow",
-          selectedActionId: action.id,
-        });
-        return;
-      }
-      handleResponse({
-        behavior: "deny",
-        selectedActionId: action.id,
-        message: "Denied by user",
-      });
-    },
-    [handleResponse],
-  );
+  const answer = usePermissionAnswer(permission, client);
+  const { isPlanRequest, title, description, detail, actions, planMarkdown } = answer;
+  const { isResponding, respondingActionId, respond, takeAction } = answer;
 
   const optionsContainerStyle = useMemo(
     () => [
@@ -1781,18 +1958,16 @@ function PermissionRequestCard({
   );
 
   if (request.kind === "question") {
-    const responseFailed =
-      permissionMutation.isError &&
-      permissionMutation.variables?.agentId === permission.agentId &&
-      permissionMutation.variables?.requestId === permission.request.id;
-    const responseError = responseFailed ? t("message.question.responseFailed") : null;
+    const responseError = answer.failed ? t("message.question.responseFailed") : null;
     return (
       <MarkdownOccurrenceContext.Provider value={occurrenceContext}>
         <QuestionFormCard
           permission={permission}
-          onRespond={handleResponse}
+          onRespond={respond}
           isResponding={isResponding}
           responseError={responseError}
+          client={client}
+          onDraftChange={answer.saveDraft}
         />
       </MarkdownOccurrenceContext.Provider>
     );
@@ -1805,15 +1980,10 @@ function PermissionRequestCard({
       </Text>
 
       <View style={optionsContainerStyle}>
-        {resolvedActions.map((action) => {
+        {actions.map((action) => {
           const isPrimary = action.variant === "primary";
           const isRespondingAction = respondingActionId === action.id;
           const Icon = action.behavior === "allow" ? ThemedCheckIcon : ThemedXIcon;
-          let testID: string;
-          if (action.behavior === "deny") testID = "permission-request-deny";
-          else if (action.id === "accept" || action.id === "implement")
-            testID = "permission-request-accept";
-          else testID = `permission-request-action-${action.id}`;
 
           return (
             <PermissionActionButton
@@ -1823,8 +1993,8 @@ function PermissionRequestCard({
               isResponding={isResponding}
               isPrimary={isPrimary}
               Icon={Icon}
-              testID={testID}
-              onPress={handleActionPress}
+              testID={permissionActionTestId(action)}
+              onPress={takeAction}
             />
           );
         })}
@@ -1864,9 +2034,7 @@ function PermissionRequestCard({
           />
         ) : null}
 
-        {!isPlanRequest ? (
-          <ToolCallDetailsContent detail={resolvedToolCallDetail} maxHeight={200} />
-        ) : null}
+        {!isPlanRequest ? <ToolCallDetailsContent detail={detail} maxHeight={200} /> : null}
 
         {footer}
       </View>
@@ -1877,7 +2045,7 @@ function PermissionRequestCard({
 const stylesheet = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   contentWrapper: {
     width: "100%",
@@ -1950,6 +2118,39 @@ const stylesheet = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     ...theme.shadow.sm,
+  },
+  scrollToBottomCorner: {
+    position: "absolute",
+    right: theme.spacing[4],
+  },
+  scrollToBottomCornerButton: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.surface2,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.borderAccent,
+    alignItems: "center",
+    justifyContent: "center",
+    ...theme.shadow.sm,
+  },
+  scrollToBottomCount: {
+    position: "absolute",
+    top: -6,
+    right: -6,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scrollToBottomCountText: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.accentForeground,
   },
   scrollToBottomIcon: {
     color: theme.colors.foreground,

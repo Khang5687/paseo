@@ -90,6 +90,7 @@ function makePlugin(
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectRailItems: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],
@@ -101,6 +102,7 @@ function makePlugin(
     clientSlashCommands: [],
     attachmentSources: [],
     themes: [],
+    skins: [],
     chatFooterItems,
     timelineTransformers: [],
     timelineRenderers: [],
@@ -327,7 +329,13 @@ describe("PluginChatFooterItems", () => {
       },
       streamItems: [],
       pendingPermissions: new Map(),
-      turnPresentation: { isActive: false, isCancelling: false, startedAt: null, turnId: null },
+      turnPresentation: {
+        isActive: false,
+        isCancelling: false,
+        startedAt: null,
+        turnId: null,
+        isAwaitingMessages: false,
+      },
       isAuthoritativeHistoryReady: true,
     };
 

@@ -1,5 +1,5 @@
-import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { describe, expect, it, vi } from "vitest";
+import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
 import {
   garbageCollectAttachments,
@@ -38,7 +38,9 @@ describe("submitAgentInput", () => {
         throw new Error("Expected to send directly");
       },
       submitMessage: async () => {
-        throw new DaemonConnectionError("Software caused connection abort");
+        throw new DaemonConnectionError("Software caused connection abort", undefined, {
+          outcome: "unknown",
+        });
       },
       getDraftRevision: () => 0,
       clearDraft: () => {
@@ -290,6 +292,46 @@ describe("submitAgentInput", () => {
       error: "Host disconnected",
       draft: "active",
       isProcessing: false,
+    });
+  });
+
+  it("says the host is reconnecting when a lost connection kept the message from leaving", async () => {
+    const { composer, submit } = queueingComposer(async () => {
+      throw new DaemonConnectionError("Transport closed (code 1005)", "DAEMON_CONNECTION_LOST");
+    });
+
+    await expect(submit()).resolves.toBe("failed");
+
+    expect(composer).toMatchObject({
+      text: "queued message",
+      error: "Not sent: the host is reconnecting. Try again in a moment.",
+    });
+  });
+
+  it("says delivery is unconfirmed when the message may have reached the host", async () => {
+    const { composer, submit } = queueingComposer(async () => {
+      throw new DaemonConnectionError("Transport closed (code 1005)", "DAEMON_CONNECTION_LOST", {
+        outcome: "unknown",
+      });
+    });
+
+    await expect(submit()).resolves.toBe("failed");
+
+    expect(composer.error).toBe(
+      "Connection lost. Paseo could not confirm that your message was sent.",
+    );
+  });
+
+  it("says delivery is unconfirmed when the host itself cannot tell", async () => {
+    const { composer, submit } = queueingComposer(async () => {
+      throw new Error("agent_request_outcome_unknown");
+    });
+
+    await expect(submit()).resolves.toBe("failed");
+
+    expect(composer).toMatchObject({
+      text: "queued message",
+      error: "Connection lost. Paseo could not confirm that your message was sent.",
     });
   });
 

@@ -4,7 +4,9 @@ import { createRegistriesRoot } from "@/core-actions/testing";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import type { DiffState } from "@getpaseo/client";
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import { checkoutDiffSnapshot } from "@/git/diff-snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cdp, page } from "vitest/browser";
 import { DiffDocument } from "@/git/diff-document";
@@ -562,6 +564,90 @@ describe("inactive DiffDocument unmounting", () => {
     await expect.poll(() => restoredHScroller?.scrollLeft ?? 0).toBe(140);
     // Consumed focusPath must not re-expand src/second.ts on remount.
     expect(latestState.collapsedFilePaths).toEqual(["src/second.ts"]);
+  });
+
+  it("shows the first file, the whole list and the totals while the rest arrives, and follows a jump", async () => {
+    const queryClient = seedWorkingDiffQueryClient();
+    const diffKey = checkoutDiffQueryKey("srv-1", "/repo", "uncommitted", undefined, false);
+    const publish = (state: DiffState) =>
+      act(async () => {
+        queryClient.setQueryData(diffKey, checkoutDiffSnapshot("/repo", state));
+      });
+    const tallFile = (path: string): ParsedDiffFile => ({
+      ...TALL_SAMPLE_FILE,
+      path,
+      additions: 41,
+      deletions: 0,
+    });
+    const files = [tallFile("src/a.ts"), tallFile("src/b.ts"), tallFile("src/c.ts")];
+    const [first, second, third] = files;
+    const loading = (...arrived: ParsedDiffFile[]): DiffState => ({
+      phase: "loading",
+      revision: 1,
+      entries: files.map((file) => ({
+        path: file.path,
+        oldPath: null,
+        change: "modified",
+        content: "text",
+        additions: 41,
+        deletions: 0,
+      })),
+      files: arrived,
+    });
+    await publish(loading(first));
+
+    function Host({ focusPath }: { focusPath?: string }) {
+      const [changesState, setChangesState] = useState<ChangesState>(defaultChangesState);
+      return (
+        <TestProviders queryClient={queryClient}>
+          <ChangesSurface
+            workspace={TEST_WORKSPACE}
+            cwd="/repo"
+            presentation="combined"
+            focusPath={focusPath}
+            focusRequestId={focusPath ? 1 : undefined}
+            state={changesState}
+            onStateChange={setChangesState}
+          />
+        </TestProviders>
+      );
+    }
+    act(() => root?.render(<Host />));
+    for (const index of [0, 1, 2]) {
+      await expect
+        .poll(() => container?.querySelector(`[data-testid="diff-file-${index}"]`) !== null)
+        .toBe(true);
+    }
+    expect(container?.textContent).toContain("+123");
+
+    await act(async () => root?.render(<Host focusPath="src/b.ts" />));
+    const scroller = container!.querySelector<HTMLDivElement>('[data-testid="git-diff-scroll"]')!;
+    const topOf = (index: number) =>
+      Math.round(
+        container!
+          .querySelector<HTMLElement>(`[data-testid="diff-file-${index}"]`)!
+          .getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+      );
+    // The files still to come keep the room they need, so the jump lands at once and stays.
+    await expect.poll(() => topOf(1)).toBe(0);
+    await publish(loading(first, second));
+    await expect.poll(() => topOf(1)).toBe(0);
+
+    // From here the reader is on their own: what arrives later must not move them.
+    act(() => {
+      scroller.scrollTop += 200;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    const readingTop = scroller.scrollTop;
+    await publish({
+      phase: "ready",
+      revision: 1,
+      resolved: { baseSha: "", headSha: "", mergeBaseSha: "" },
+      diffTooLarge: false,
+      files: [first, second, third],
+    });
+    expect(scroller.scrollTop).toBe(readingTop);
+    expect(container?.textContent).toContain("+123");
   });
 
   it("starts a review comment on touch tap without emitting a trailing click onto overlays", async () => {

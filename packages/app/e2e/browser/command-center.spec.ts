@@ -55,7 +55,6 @@ import {
   selectWorkspaceIsolation,
   submitNewWorkspacePrompt,
 } from "../support/helpers/new-workspace";
-import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { expectAppRoute } from "../support/helpers/route-assertions";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
@@ -64,7 +63,7 @@ import {
   expectWorkspaceAbsentFromSidebar,
   openMobileAgentSidebar,
 } from "../support/helpers/sidebar";
-import { expectOpenRowShownOnce } from "../support/helpers/sidebar-sections";
+import { expectOpenRowShownOnce, toggleProjectGroup } from "../support/helpers/sidebar-sections";
 
 const CREATE_AGENT_PREFERENCES_KEY = "@paseo:create-agent-preferences";
 const DRAFT_AGENT_CONTROL_CHOICES = [
@@ -190,6 +189,8 @@ async function archiveActiveWorkspaceFromOpenPanel(panel: Locator): Promise<void
   await panel.getByTestId("command-center-input").fill("archive");
   const archive = panel.getByRole("button", { name: /^Archive(?: workspace)?(?:\s|$)/ });
   await expect(archive).toBeVisible({ timeout: 30_000 });
+  // Archiving a workspace asks first.
+  panel.page().once("dialog", (dialog) => void dialog.accept());
   await archive.click();
 }
 
@@ -904,10 +905,7 @@ test.describe("Command Center workspaces and actions", () => {
           "Directory Archive Collapsed Project",
         );
         await expect(workspaceRow(page, dirCollapsed.workspaceId)).toBeVisible({ timeout: 30_000 });
-        await page
-          .getByTestId(`sidebar-project-row-${projectEquivalenceViewKey(dirCollapsed.projectKey)}`)
-          .first()
-          .click();
+        await toggleProjectGroup(page, dirCollapsed.projectKey);
         await expectOpenRowShownOnce(page, dirCollapsed.workspaceId);
 
         const panel = await openCommandCenter(page);

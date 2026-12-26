@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { WorkspacePaneSurface } from "@/components/workspace-pane-surface";
 import { StreamTopOverlayProvider } from "@/agent-stream/top-overlay";
+import { useDownloadStripShown } from "@/components/download-bar";
 import { FloatingHeaderLayout } from "@/components/floating-header";
 import { WindowChromeRegion, type WindowChromeCorners } from "@/utils/desktop-window";
 
@@ -38,10 +39,16 @@ export function WorkspaceCenterColumn({
   shouldPaintPaneSurface,
   children,
 }: WorkspaceCenterColumnProps) {
+  // The download strip sits under the header; over the content it would cover the newest text.
+  const stripShown = useDownloadStripShown();
   return (
     <WindowChromeRegion corners={corners}>
       <WorkspacePaneSurface painted={shouldPaintPaneSurface} style={styles.centerColumn}>
-        <FloatingHeaderLayout header={header} floating={floating} headerHeight={headerHeight}>
+        <FloatingHeaderLayout
+          header={header}
+          floating={floating && !stripShown}
+          headerHeight={headerHeight}
+        >
           {(topOverlayInset) => (
             <StreamTopOverlayProvider value={topOverlayInset}>
               <View style={styles.centerContent}>

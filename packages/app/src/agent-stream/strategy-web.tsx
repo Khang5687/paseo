@@ -35,6 +35,7 @@ import {
   type HistoryStartPaginationInput,
 } from "./history-start-pagination";
 import { useHistoryStartPagination } from "./use-history-start-pagination";
+import { useInitialHistoryVisibilityReport } from "./use-initial-history-visibility-report";
 import {
   createHistoryStartSettleScheduler,
   type HistoryStartSettleScheduler,
@@ -474,6 +475,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     revealInitialHistory,
     onInitialHistoryVisibilityChange,
     onNearBottomChange,
+    onFollowingEndChange,
     onReadingPositionChange,
     onNearHistoryStart,
     isLoadingOlderHistory,
@@ -511,11 +513,12 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   const [followOutput, setFollowOutputr] = useState(true);
   const [rangeProjectionEpoch, setRangeProjectionEpoch] = useState(0);
   const followOutputRef = useRef(followOutput);
-  const setFollowOutput = (value: boolean) => {
+  const setFollowOutput = useStableEvent((value: boolean) => {
     followOutputRef.current = value;
     setFollowOutputr(value);
+    onFollowingEndChange?.(value);
     return value;
-  };
+  });
   const lastKnownScrollTopRef = useRef(0);
   const lastClampedBaselineScrollTopRef = useRef(0);
   const pendingReadingResumeRef = useRef(false);
@@ -573,6 +576,10 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
 
   isActiveRef.current = isActive;
   followOutputRef.current = followOutput;
+  // A new agent brings a new listener, which starts out following.
+  useLayoutEffect(() => {
+    onFollowingEndChange?.(followOutputRef.current);
+  }, [onFollowingEndChange]);
 
   const hasRouteBottomAnchorRequest = routeBottomAnchorRequest !== null;
   const activationKey = routeBottomAnchorRequest?.requestKey ?? props.agentId;
@@ -747,12 +754,11 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     () => historyStartPagination.state.status === "settling",
   );
   const finishInitialFill = useStableEvent(() => historyStartPagination.reveal());
-  const reportInitialHistoryVisibility = useStableEvent((visible: boolean) => {
-    onInitialHistoryVisibilityChange?.(visible);
-  });
-  useLayoutEffect(() => {
-    reportInitialHistoryVisibility(historyStartPaginationState.visible);
-  }, [props.agentId, historyStartPaginationState.visible, reportInitialHistoryVisibility]);
+  useInitialHistoryVisibilityReport(
+    historyStartPaginationState.visible,
+    onInitialHistoryVisibilityChange,
+    props.agentId,
+  );
   const rearmHistoryStartFromUserIntent = useStableEvent(() => historyStartPagination.rearm());
   const scheduleHistoryStartPrependSettle = useStableEvent(() => {
     let scheduler = historyStartSettleSchedulerRef.current;
@@ -1231,6 +1237,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     isJumpSettling,
     readingAnchor,
     rearmHistoryStartFromUserIntent,
+    setFollowOutput,
     stopFollowingOutputFromUserIntent,
     updateScrollMetrics,
   ]);
@@ -1280,6 +1287,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     hasRouteBottomAnchorRequest,
     isActivationReady,
     scheduleStickToBottom,
+    setFollowOutput,
   ]);
 
   // Following output is a layout invariant: rows, footer, and bottom offset must
@@ -1638,6 +1646,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     readingAnchor,
     scheduleStickToBottom,
     scrollToMessage,
+    setFollowOutput,
     viewportRef,
   ]);
 
@@ -1666,6 +1675,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       height: "100%",
       overflowX: "hidden",
       overflowY: scrollEnabled ? "auto" : "hidden",
+      // Nothing scrolls sideways here, so a long path or hash breaks instead of leaving the screen.
+      overflowWrap: "anywhere",
       overscrollBehaviorY: "contain",
       // The browser still anchors delayed image growth while following output.
       // Detached reading has one owner: reconcileReadingPosition.

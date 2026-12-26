@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AgentTimelineItem, ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import {
@@ -8,8 +8,10 @@ import {
   type AgentToolCallItem,
   type StreamItem,
 } from "@/types/stream";
+import { useSessionStore } from "@/stores/session-store";
 import {
   createAgentStreamReducerQueue,
+  createSessionAgentStreamReducerQueue,
   deriveAgentStreamTurnLiveness,
   processTimelineResponse,
   processAgentStreamEvent,
@@ -399,6 +401,34 @@ const baseStreamInput: ProcessAgentStreamEventInput = {
   timestamp: new Date(2000),
 };
 
+// An unchanged resume tail (window max equals the cursor) that holds the host row of a send whose
+// local copy the live row never matched. It is the last page that will ever hold that row.
+const coveredCopyTailInput: ProcessTimelineResponseInput = {
+  ...baseTimelineInput,
+  currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 40 },
+  sendingClientMessageIds: ["client-photos"],
+  payload: {
+    ...baseTimelineInput.payload,
+    direction: "tail",
+    window: { minSeq: 1, maxSeq: 40, nextSeq: 41 },
+    startCursor: { seq: 5 },
+    endCursor: { seq: 40 },
+    entries: [
+      {
+        ...makeTimelineEntry(5, "five photos", "user_message"),
+        item: {
+          type: "user_message",
+          text: "five photos",
+          messageId: "client-photos",
+          clientMessageId: "client-photos",
+        },
+        turnId: "turn-photos",
+      },
+      makeTimelineEntry(6, "reply", "assistant_message", 40),
+    ],
+  },
+};
+
 // ---------------------------------------------------------------------------
 // processTimelineResponse
 // ---------------------------------------------------------------------------
@@ -458,6 +488,51 @@ describe("processTimelineResponse", () => {
     expect(result.cursorChanged).toBe(false);
     expect(result.acknowledgedClientMessageIds).toEqual([]);
     expect(result.sideEffects).toEqual([{ type: "flush_pending_updates" }]);
+  });
+
+  it("settles a covered local copy in place on an unchanged resume tail", () => {
+    const reply = makeAssistantItem("reply", "reply");
+    const copy = makeSubmittedUserMessage("five photos", "client-photos");
+
+    const result = processTimelineResponse({
+      ...coveredCopyTailInput,
+      currentTail: [reply, copy],
+    });
+
+    expect(result.commit).toBe("apply");
+    expect(result.cursorChanged).toBe(false);
+    const ids = result.tail.map((item) => item.id);
+    expect(ids).toEqual(["reply", "client-photos"]);
+    const settled = result.tail[1];
+    expect(settled?.kind === "user_message" && settled.timelineCursor).toEqual({
+      epoch: "epoch-1",
+      seq: 5,
+      anchorSeq: 5,
+    });
+    expect(result.acknowledgedClientMessageIds).toEqual(["client-photos"]);
+  });
+
+  it("drops a covered local copy on an unchanged resume tail when the host row is already held", () => {
+    const hostRow = createUserMessage({
+      id: "host-row",
+      clientMessageId: "client-photos",
+      messageId: "client-photos",
+      text: "five photos",
+      timestamp: new Date(1005),
+      timelineCursor: { epoch: "epoch-1", seq: 5, anchorSeq: 5 },
+    });
+    const reply = makeAssistantItem("reply", "reply");
+    const copy = makeSubmittedUserMessage("five photos", "client-photos");
+
+    const result = processTimelineResponse({
+      ...coveredCopyTailInput,
+      currentTail: [hostRow, reply, copy],
+    });
+
+    expect(result.commit).toBe("apply");
+    const ids = result.tail.map((item) => item.id);
+    expect(ids).toEqual(["host-row", "reply"]);
+    expect(result.acknowledgedClientMessageIds).toEqual(["client-photos"]);
   });
 
   it("atomically replaces history when a resume tail leaves a middle gap", () => {
@@ -673,6 +748,43 @@ describe("processTimelineResponse", () => {
     });
     expect(result.error).toBe(null);
     expect(result.sideEffects.some((e) => e.type === "flush_pending_updates")).toBe(true);
+  });
+
+  it("drops the local copy of a host-accepted send when a later tail page replaces it", () => {
+    // The send landed earlier in history; this reset page holds only a later turn. Keeping the
+    // local copy would draw it under that turn's reply and leave its submission open forever.
+    const earlier = createUserMessage({
+      clientMessageId: "earlier-client",
+      messageId: "earlier-client",
+      text: "earlier",
+      timestamp: new Date(900),
+      timelineCursor: { epoch: "epoch-1", seq: 10, anchorSeq: 10 },
+    });
+    const photos = makeSubmittedUserMessage("five photos", "client-photos");
+    const queuedLocally = makeSubmittedUserMessage("still sending", "client-sending");
+
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: [earlier, photos, queuedLocally],
+      currentHead: [],
+      currentCursor: { epoch: "epoch-1", startSeq: 10, endSeq: 10 },
+      sendingClientMessageIds: ["client-photos", "client-sending"],
+      hostConfirmedClientMessageIds: ["client-photos"],
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        reset: true,
+        window: { minSeq: 1, maxSeq: 400, nextSeq: 401 },
+        startCursor: { seq: 300 },
+        endCursor: { seq: 400 },
+        hasOlder: true,
+        entries: [makeTimelineEntry(300, "later turn reply", "assistant_message", 400)],
+      },
+    });
+
+    const userRows = result.tail.filter((item) => item.kind === "user_message");
+    expect(userRows.map((item) => item.clientMessageId)).toEqual(["client-sending"]);
+    expect(result.acknowledgedClientMessageIds).toEqual(["client-photos"]);
   });
 
   it("keeps a live assistant and submitted head prompt in one lane during replacement", () => {
@@ -5299,6 +5411,87 @@ describe("createAgentStreamReducerQueue", () => {
 
     expect(commits).toEqual(["agent-1:queued"]);
     expect(scheduler.size).toBe(0);
+  });
+});
+
+describe("createSessionAgentStreamReducerQueue", () => {
+  afterEach(() => useSessionStore.getState().clearSession("server-1"));
+
+  /** Streams into a chat that is loaded up to row 1, and records what each store write holds. */
+  function setup() {
+    const store = useSessionStore.getState();
+    store.initializeSession("server-1", null);
+    store.setAgentStreamState("server-1", "agent-1", {
+      cursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
+    });
+    store.setAgentAuthoritativeHistoryApplied("server-1", "agent-1", true);
+    const gaps: unknown[] = [];
+    const queue = createSessionAgentStreamReducerQueue({
+      serverId: "server-1",
+      setAgentStreamState: store.setAgentStreamState,
+      recoverTimelineGap: (agentId, cursor) => gaps.push([agentId, cursor]),
+    });
+    const writes: unknown[] = [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      const session = state.sessions["server-1"];
+      writes.push({
+        tail: session?.agentStreamTail.get("agent-1") ?? [],
+        head: session?.agentStreamHead.get("agent-1") ?? [],
+        endSeq: session?.agentTimelineCursor.get("agent-1")?.endSeq,
+      });
+    });
+    onTestFinished(() => {
+      unsubscribe();
+      queue.dispose();
+    });
+    const receive = (...events: AgentStreamReducerEvent[]) => {
+      for (const event of events) queue.enqueue("agent-1", event);
+      queue.flushAgent("agent-1");
+    };
+    return { receive, writes, gaps };
+  }
+
+  it("writes the text and the cursor of a streamed update in one store write", () => {
+    const { receive, writes } = setup();
+
+    receive(makeStreamReducerEvent(makeTimelineEvent("one"), 2));
+    receive(makeStreamReducerEvent(makeTimelineEvent(" two"), 3));
+    receive(makeStreamReducerEvent(makeTimelineEvent(" three"), 4));
+    // The cursor already covers this one.
+    receive(makeStreamReducerEvent(makeTimelineEvent(" three"), 4));
+
+    expect(writes).toMatchObject([
+      { head: [{ text: "one" }], endSeq: 2 },
+      { head: [{ text: "one two" }], endSeq: 3 },
+      { head: [{ text: "one two three" }], endSeq: 4 },
+    ]);
+  });
+
+  it("leaves the cursor before a missed update and catches up from there", () => {
+    const { receive, writes, gaps } = setup();
+
+    receive(makeStreamReducerEvent(makeTimelineEvent("one"), 2));
+    receive(makeStreamReducerEvent(makeTimelineEvent(" four"), 5));
+
+    expect(writes).toMatchObject([{ head: [{ text: "one" }], endSeq: 2 }]);
+    expect(gaps).toEqual([["agent-1", { epoch: "epoch-1", endSeq: 2 }]]);
+  });
+
+  it("writes the last text of a turn together with its cursor when the turn ends", () => {
+    const { receive, writes } = setup();
+
+    receive(makeStreamReducerEvent(makeTimelineEvent("The last"), 2));
+    receive(makeStreamReducerEvent(makeTimelineEvent(" words."), 3), {
+      event: { type: "turn_completed", provider: "claude" },
+      seq: undefined,
+      epoch: undefined,
+      timestamp: new Date(1004),
+    });
+
+    expect(writes).toMatchObject([
+      { tail: [], head: [{ text: "The last" }], endSeq: 2 },
+      { tail: [{ text: "The last words." }], head: [], endSeq: 3 },
+    ]);
   });
 });
 

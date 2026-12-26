@@ -12,9 +12,14 @@ import {
   type AgentMessageDelivery,
   type AgentMessageQueueStore,
 } from "./agent/agent-messages/index.js";
+import type { AskAgentThreads } from "./agent/ask-agent.js";
+import type { MessageSearch } from "./agent/message-search/index.js";
+import type { SaveBeforeArchive } from "./save-before-archive/index.js";
 import { createAgentQueueBackend, type AgentQueueBackend } from "./session/agent-queue-source.js";
 import { createArchiveHeads, type ArchiveHeads } from "./archive/index.js";
 import {
+  AgentPausedError,
+  AgentTurnBusyError,
   agentTakeoverHooks,
   sendPreparedPromptToAgent,
   waitForAgentRunStartWithTimeout,
@@ -23,6 +28,8 @@ import {
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { loadAgentHistory } from "./agent/agent-loading.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
+import { guardHiddenChatDelivery } from "./hidden-chats/delivery-guard.js";
+import { isAgentFacingClient } from "./hidden-chats/session-view.js";
 import type { PaseoMcpServer } from "./mcp-server/index.js";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
@@ -35,6 +42,7 @@ import {
 } from "./connected-clients.js";
 import type { TunnelManager } from "./tunnels/index.js";
 import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import {
   createWorkspaceBaseBranchService,
   type WorkspaceBaseBranchService,
@@ -65,6 +73,7 @@ import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { CreationService } from "./creation/index.js";
 import type { DaemonDatabase } from "./database/index.js";
 import { MessageReceipts } from "./message-receipts/index.js";
+import { SidebarSyncStore } from "./sidebar-sync/index.js";
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
 import { join } from "path";
@@ -76,12 +85,14 @@ import type {
   AgentAttentionEvent,
   AgentManager,
   AgentMetricsSnapshot,
+  ManagedAgent,
 } from "./agent/agent-manager.js";
 import type { AgentStorage } from "./agent/agent-storage.js";
 import type { DownloadTokenStore } from "./file-download/token-store.js";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import type pino from "pino";
 import type { ProjectRegistry, WorkspaceRegistry } from "./workspace-registry.js";
+import { isSnoozed } from "./project-snooze.js";
 import type { ProjectUpdate } from "./workspace-reconciliation-service.js";
 import type { ScheduleService } from "./schedule/service.js";
 import type { CheckoutDiffManager, CheckoutDiffMetrics } from "./checkout-diff-manager.js";
@@ -194,19 +205,24 @@ import {
   createPushNotifications,
   type PushNotifications,
   type PushNotificationSender,
+  type PushPayload,
 } from "./push/index.js";
 import type { ScriptHealthState } from "./script-health-monitor.js";
 import type { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
 import type { SpeechReadinessSnapshot, SpeechService } from "./speech/speech-runtime.js";
+import { VoiceModeAlreadyActiveError } from "./voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
+import { parseTextQuestions } from "./agent/text-questions.js";
 import {
   computeNotificationPlan,
   isPushEligibleAttentionReason,
+  isQuietAgentError,
   type ClientPresenceState,
   type NotificationPlan,
 } from "./agent-attention-policy.js";
 import {
   buildAgentAttentionNotificationPayload,
+  type AgentAttentionNotificationPayload,
   findLatestPermissionRequest,
 } from "@getpaseo/protocol/agent-attention-notification";
 import { createGitHubService } from "../services/github-service.js";
@@ -256,20 +272,53 @@ import {
   type WireSessionScope,
 } from "./authorization/index.js";
 import type { WorkspaceLabelService } from "./workspace-labels/index.js";
+import type { AgentDraftService } from "./agent-draft/agent-draft-service.js";
+import type { NoteFiredEvent, NotesService } from "./notes/notes-service.js";
+import type { SideTopicsService } from "./side-topics/side-topics-service.js";
+import type { FileCopies } from "./file-copies/service.js";
+import { FileDeviceRegistry } from "./file-send/device-registry.js";
+import { FileSendService, type FileSendLiveTarget } from "./file-send/service.js";
+import { ForkUpdatesService } from "./fork-updates/service.js";
+import {
+  createScriptJobs,
+  type ScriptJobEndedEvent,
+  type ScriptJobs,
+} from "./agent/script-jobs/index.js";
+import { SpendTracker, type SpendWarningEvent } from "./spend/tracker.js";
+import { resolveUsageStorePath, UsageStoreReader } from "./usage-store/reader.js";
+import { UsageTapWriter } from "./usage-store/tap-writer.js";
+import {
+  formatSpendWindow,
+  formatUsd,
+  resolveSpendWarningConfig,
+} from "@getpaseo/protocol/spend/schemas";
+import { FileCopySender } from "./file-copies/sender.js";
+import type { Note } from "@getpaseo/protocol/notes/schemas";
+import { parseVoiceSendMode } from "./session/voice/send-words.js";
+import { DEFAULT_REPLY_WINDOW_SECONDS } from "./session/voice/mic-flow.js";
+import { FileVoiceTraceStore, resolveVoiceTraceDir } from "./session/voice/voice-trace.js";
+import {
+  DEFAULT_VOICE_CLEANUP_MODEL,
+  DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
+  MistralVoiceCleanup,
+  MISTRAL_API_KEY_ENV,
+} from "./session/voice/voice-cleanup.js";
+import { buildSttKeyterms } from "./speech/providers/cloud/keyterms.js";
+import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
 import {
   APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS,
   ApplicationSocketLease,
   MAX_PHYSICAL_SOCKET_BUFFERED_BYTES,
+  PROGRESS_FRAME_BYTES,
   outboundFrameByteLength,
   physicalSocketHasCapacity,
   sendBoundedPhysicalFrameAndWait,
   sendBoundedPhysicalFrame,
 } from "./websocket/physical-socket.js";
+import { isBackgroundBinaryFrame, isBackgroundMessage } from "./websocket/background-output.js";
 
 const WS_CLOSE_TRY_AGAIN_LATER = 1013;
 const WS_CLOSE_INTERNAL_ERROR = 1011;
-// Give clients intermediate messages that count as progress during large transfers.
-const DIRECT_WEBSOCKET_FRAME_BYTES = 512 * 1024;
 
 export interface ExternalSocketMetadata {
   transport: "relay" | "hub";
@@ -362,6 +411,22 @@ interface WebSocketServerConfig {
   daemonStatusRpc?: boolean;
   relayConfig?: boolean;
   startPaused?: boolean;
+  askThreads?: AskAgentThreads;
+  /** "By the way" side topics (docs/by-the-way.md). */
+  sideTopics?: SideTopicsService;
+  /** Devices that can receive sent files, loaded from disk at startup. */
+  fileDevices?: FileDeviceRegistry;
+  /**
+   * Fork-only: the update feed the fork's builds write (docs/fork-updates.md). Defaults to
+   * PASEO_FORK_UPDATES_FEED, else ~/.paseo-fork-build/updates.json; absent on hosts that build
+   * nothing.
+   */
+  forkUpdatesFeedPath?: string;
+  /**
+   * Fork-only: the usage store the Agent usage page reads (docs/usage-page.md). Defaults to
+   * PASEO_USAGE_DB, else ~/.local/state/agent-home/usage/usage.db; the page hides while it is missing.
+   */
+  usageStorePath?: string;
   monotonicNow?: () => number;
   suspendGapDetector?: SuspendGapDetector;
   workspaceFileObserver: FileObserver;
@@ -374,6 +439,18 @@ interface InflightRequestTracker {
   session: Session;
   sessionPeak: number;
   daemonPeak: number;
+}
+
+function resolveFileDevices(injected: FileDeviceRegistry | undefined): FileDeviceRegistry {
+  return injected ?? FileDeviceRegistry.inMemory();
+}
+
+function resolveForkUpdatesFeedPath(injected: string | undefined): string {
+  return (
+    injected ??
+    process.env.PASEO_FORK_UPDATES_FEED ??
+    join(homedir(), ".paseo-fork-build", "updates.json")
+  );
 }
 
 function resolveSuspendGapDetector(
@@ -762,6 +839,8 @@ interface SocketSessionOptions {
   beforeAccessPolicyChange?: SessionOptions["beforeAccessPolicyChange"];
   beforeAccessInvitationCreate?: SessionOptions["beforeAccessInvitationCreate"];
   sourceId?: string;
+  /** Fork (docs/hidden-chats.md): an agent holds this socket, so hidden chats are out of sight. */
+  isAgentFacing: () => boolean;
   clientId: string;
   appVersion: string | null;
   clientCapabilities: Record<string, unknown> | null;
@@ -800,6 +879,10 @@ const WS_CLOSE_INVALID_HELLO = 4002;
 const WS_CLOSE_INCOMPATIBLE_PROTOCOL = 4003;
 const WS_CLOSE_SERVER_SHUTDOWN = 1001;
 const WS_PROTOCOL_VERSION = 1;
+// The hosted relay replaces a daemon close with its own `1012 Server disconnected` and drops
+// frames still in flight when the daemon side closes, so a relay client learns why its hello
+// was refused only from a `hello.rejected` frame that reached it before the close.
+export const RELAY_HELLO_REJECTION_CLOSE_DELAY_MS = 1_000;
 const WS_RUNTIME_METRICS_FLUSH_MS = 30_000;
 const OWNER_SESSION_ADMISSION: SessionAdmission = {
   principalId: "owner",
@@ -807,6 +890,19 @@ const OWNER_SESSION_ADMISSION: SessionAdmission = {
   credentialId: null,
   permissions: OWNER_PERMISSIONS,
 };
+
+/** Resolves when the peer closes the socket or after `timeoutMs`, whichever comes first. */
+async function waitForPeerClose(ws: WebSocketLike, timeoutMs: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const elapsed = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
+  const closed = new Promise<void>((resolve) => {
+    ws.once("close", () => resolve());
+  });
+  await Promise.race([elapsed, closed]);
+  clearTimeout(timer);
+}
 
 export class MissingDaemonVersionError extends Error {
   constructor() {
@@ -935,12 +1031,14 @@ function initPushNotifications(
   paseoHome: string,
   pushNotifications?: PushNotifications,
   pushNotificationSender?: PushNotificationSender,
+  onTokenRevoked?: (token: string) => void,
 ): { pushNotifications: PushNotifications; pushNotificationSender: PushNotificationSender } {
   const notifications =
     pushNotifications ??
     createPushNotifications({
       logger: logger.child({ module: "push" }),
       filePath: join(paseoHome, "push-tokens.json"),
+      onTokenRevoked,
     });
   return {
     pushNotifications: notifications,
@@ -970,7 +1068,10 @@ export class VoiceAssistantWebSocketServer {
   private readonly agentManager: AgentManager;
   private readonly agentStorage: AgentStorage;
   public readonly messageReceipts: MessageReceipts;
+  private readonly sidebarSync: SidebarSyncStore;
   readonly agentMessages: AgentMessageDelivery;
+  private readonly askThreads: AskAgentThreads | undefined;
+  private readonly sideTopics: SideTopicsService | undefined;
   /** Synced agent queues. Callers evict an agent's partition when it is archived or deleted. */
   readonly agentQueue: AgentQueueBackend;
   private readonly archiveHeads: ArchiveHeads;
@@ -982,8 +1083,19 @@ export class VoiceAssistantWebSocketServer {
   private readonly workspaceRegistry: WorkspaceRegistry;
   private readonly workspaceBaseBranch: WorkspaceBaseBranchService;
   private readonly workspaceLabelService: WorkspaceLabelService | null;
+  private readonly agentDrafts: AgentDraftService | undefined;
+  private readonly notesService: NotesService | null;
+  private readonly fileCopies: FileCopies | undefined;
+  private readonly fileDevices: FileDeviceRegistry;
+  readonly fileSend: FileSendService;
+  private readonly forkUpdates: ForkUpdatesService;
+  private readonly scriptJobs: ScriptJobs;
+  private readonly detachFileCopySender: () => void;
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
+  private readonly spendTracker: SpendTracker;
+  private readonly usageStore: UsageStoreReader;
+  private readonly usageTaps: UsageTapWriter;
   private readonly github: ForgeService;
   private readonly workspaceGitService: WorkspaceGitService;
   private readonly workspaceAutoName: WorkspaceAutoName;
@@ -995,10 +1107,23 @@ export class VoiceAssistantWebSocketServer {
   toolHosts(permissions: readonly DaemonPermission[]) {
     return createToolHosts(this.connectedHosts, permissions);
   }
+  private attachFileCopySender(agentManager: AgentManager): () => void {
+    if (!this.fileCopies) return () => undefined;
+    return new FileCopySender({
+      agentManager,
+      hosts: this.toolHosts(OWNER_PERMISSIONS),
+      fileCopies: this.fileCopies,
+      logger: this.logger,
+    }).attach();
+  }
   private readonly passwordStore: DaemonPasswordStore;
   private readonly accessService: AccessService | undefined;
   private readonly worktreesRoot: string | undefined;
   private readonly daemonConfigStore: DaemonConfigStore;
+  /** One trace folder for every voice session (`voice-trace.ts`). */
+  private readonly voiceTraceStore: FileVoiceTraceStore;
+  /** "Clean up my words" for every voice session (`voice-cleanup.ts`). */
+  private readonly voiceCleanup: MistralVoiceCleanup;
   private readonly pushNotifications: PushNotifications;
   private readonly pushNotificationSender: PushNotificationSender;
   // Per agent, the unread finish (by its attention timestamp) that a notification was delivered for.
@@ -1057,6 +1182,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly directorySync = new DirectorySyncService();
   private readonly pluginRuntime: WebSocketServerPluginRuntime | undefined;
   private readonly tunnelManager: TunnelManager | null;
+  private readonly messageSearch: MessageSearch | null | undefined;
+  private readonly saveBeforeArchive: SaveBeforeArchive | null | undefined;
   private readonly orchestrationSkills: SessionOptions["orchestrationSkills"];
 
   private async validateCompletedCreation(snapshot: CreationSnapshot): Promise<void> {
@@ -1123,10 +1250,15 @@ export class VoiceAssistantWebSocketServer {
     pluginRuntime?: WebSocketServerPluginRuntime,
     orchestrationSkills?: SessionOptions["orchestrationSkills"],
     workspaceLabelService?: WorkspaceLabelService,
+    notesService?: NotesService,
+    agentDrafts?: AgentDraftService,
+    fileCopies?: FileCopies,
     workspaceArchiveOperations?: WorkspaceArchiveOperations,
     pushNotifications?: PushNotifications,
     tunnelManager?: TunnelManager | null,
     agentMessageQueueStore?: AgentMessageQueueStore,
+    messageSearch?: MessageSearch | null,
+    saveBeforeArchive?: SaveBeforeArchive | null,
     private readonly mcpServer?: PaseoMcpServer,
     private readonly createWorkspaceArchive?: WorkspaceArchiveFactory,
     projectIconStore?: ProjectIconStore,
@@ -1138,6 +1270,8 @@ export class VoiceAssistantWebSocketServer {
     this.workspaceArchiveOperations = resolveWorkspaceArchiveOperations(workspaceArchiveOperations);
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
     this.advertiseRelayConfig = wsConfig.relayConfig !== false;
+    this.askThreads = wsConfig.askThreads;
+    this.sideTopics = wsConfig.sideTopics;
     this.connectionLifecycle = wsConfig.startPaused === true ? "starting" : "accepting";
     this.monotonicNow = wsConfig.monotonicNow ?? (() => performance.now());
     this.suspendGapDetector = resolveSuspendGapDetector(wsConfig, this.monotonicNow);
@@ -1151,10 +1285,12 @@ export class VoiceAssistantWebSocketServer {
     this.hubRelationships = hubRelationships ?? null;
     this.pluginRuntime = pluginRuntime;
     this.tunnelManager = tunnelManager ?? null;
+    this.messageSearch = messageSearch;
+    this.saveBeforeArchive = saveBeforeArchive;
     this.orchestrationSkills = orchestrationSkills;
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
-    this.agentMessages = createAgentMessageDelivery({
+    const deliveryCore = createAgentMessageDelivery({
       store: resolveAgentMessageQueueStore(agentMessageQueueStore),
       paseoHome,
       recipientStatus: async (agentId) => {
@@ -1217,6 +1353,8 @@ export class VoiceAssistantWebSocketServer {
           },
           { replayState: false },
         ),
+      // Fork (docs/spend.md): a paused chat's agent messages wait for its resume.
+      isPaused: (agentId) => Boolean(agentManager.getAgent(agentId)?.pausedAt),
       ...agentTakeoverHooks(agentManager),
       onFollowUpCleared: (agentId) => agentManager.releasePendingTurnClaim(agentId),
       resolveSenderAccount: (sender) => {
@@ -1247,18 +1385,25 @@ export class VoiceAssistantWebSocketServer {
           unarchive: batch.unarchive,
           logger: this.logger,
         };
-        const dispatch = batch.providerSwitch
-          ? await runQueuedProviderSwitch({
-              ...send,
-              providerSwitch: batch.providerSwitch,
-              messageId: batch.messageIds[0]!,
-            })
-          : await sendPreparedPromptToAgent({
-              ...send,
-              replaceRunning: batch.replaceRunning,
-              sessionMode: batch.sessionMode,
-              runOptions: { clientMessageId: batch.messageIds[0] },
-            });
+        const dispatch = await (
+          batch.providerSwitch
+            ? runQueuedProviderSwitch({
+                ...send,
+                providerSwitch: batch.providerSwitch,
+                messageId: batch.messageIds[0]!,
+              })
+            : sendPreparedPromptToAgent({
+                ...send,
+                replaceRunning: batch.replaceRunning,
+                sessionMode: batch.sessionMode,
+                runOptions: { clientMessageId: batch.messageIds[0] },
+              })
+        ).catch((error: unknown) => {
+          // A paused chat that was not loaded yet: hand the batch back; once loaded, `isPaused`
+          // holds it until the resume.
+          if (error instanceof AgentPausedError) throw new AgentTurnBusyError(error.message);
+          throw error;
+        });
         if (dispatch.disposition === "turn_started")
           await waitForQueuedRunStart(agentManager, batch.recipientId, dispatch.started);
         return dispatch.disposition;
@@ -1270,6 +1415,18 @@ export class VoiceAssistantWebSocketServer {
           { err, agentId: batch.recipientId, messageIds: batch.messageIds },
           "Agent message delivery failed",
         ),
+      onSteer: ({ recipientId, ...report }) =>
+        this.logger.info(
+          { agentId: recipientId, ...report },
+          report.outcome === "deferred"
+            ? "Steer waits in the queue"
+            : "Steer from the queue delivered late",
+        ),
+    });
+    // Fork (docs/hidden-chats.md): hidden chats reach visible ones only as owner relays.
+    this.agentMessages = guardHiddenChatDelivery(deliveryCore, {
+      serverId,
+      isHidden: (agentId) => agentStorage.isHiddenFromAgents(agentId),
     });
     agentManager.setQueuedFollowUpHook({
       hasReadyFollowUp: (agentId) => this.agentMessages.hasReadyFollowUp(agentId),
@@ -1285,6 +1442,7 @@ export class VoiceAssistantWebSocketServer {
       legacyDirectory: join(paseoHome, "agent-requests"),
       logger: this.logger,
     });
+    this.sidebarSync = new SidebarSyncStore(join(paseoHome, "sidebar-sync.json"));
     this.creationService = new CreationService({
       database: wsConfig.database,
       legacyDirectory: join(paseoHome, "creations"),
@@ -1303,6 +1461,7 @@ export class VoiceAssistantWebSocketServer {
         this.logger.error({ err, resource }, "Failed to emit archive head update"),
     });
     this.workspaceLabelService = workspaceLabelService ?? null;
+    this.agentDrafts = agentDrafts;
     const requiredServices = requireWebSocketServices({
       scheduleService,
       checkoutDiffManager,
@@ -1332,9 +1491,33 @@ export class VoiceAssistantWebSocketServer {
       self: { serverId, label: this.hostLabel, version: this.daemonVersion },
       logger: logger.child({ module: "connected-hosts" }),
     });
+    this.fileCopies = fileCopies;
+    this.detachFileCopySender = this.attachFileCopySender(agentManager);
     this.passwordStore = this.resolvePasswordStore(auth, daemonConfigStore);
     this.accessService = auth?.accessService;
     this.daemonConfigStore = daemonConfigStore;
+    this.voiceTraceStore = new FileVoiceTraceStore({
+      dir: resolveVoiceTraceDir(),
+      audioEnabled: () => daemonConfigStore.get().features?.voiceMode.traceAudio !== false,
+      logger: this.logger.child({ component: "voice-trace" }),
+    });
+    this.voiceCleanup = new MistralVoiceCleanup({
+      // The speech settings read fills in the defaults; no features at all means none stored.
+      settings: () =>
+        daemonConfigStore.get().features?.voiceMode.cleanup ?? {
+          enabled: true,
+          model: DEFAULT_VOICE_CLEANUP_MODEL,
+          timeoutMs: DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
+        },
+      apiKey: () => process.env[MISTRAL_API_KEY_ENV],
+      // The words speech-to-text is told to expect are the names cleanup must spell right.
+      keyterms: () => {
+        const stt = daemonConfigStore.get().features?.voiceMode.stt;
+        const cloud = stt?.provider === "elevenlabs" || stt?.provider === "mistral";
+        return buildSttKeyterms(cloud && Array.isArray(stt.keyterms) ? stt.keyterms : undefined);
+      },
+      logger: this.logger.child({ component: "voice-cleanup" }),
+    });
     this.bindAuthAndConfigListeners(providerSnapshotManager, speech);
     this.mcpBaseUrl = mcpBaseUrl;
     this.assignOptionalServices({
@@ -1356,16 +1539,79 @@ export class VoiceAssistantWebSocketServer {
       readiness: this.speech?.getReadiness() ?? null,
     });
 
+    this.fileDevices = resolveFileDevices(wsConfig.fileDevices);
     const push = initPushNotifications(
       this.logger,
       paseoHome,
       pushNotifications,
       pushNotificationSender,
+      (token) => {
+        this.fileDevices.removeByToken(token);
+        this.forkUpdates.forgetToken(token);
+      },
     );
     this.pushNotifications = push.pushNotifications;
     this.pushNotificationSender = push.pushNotificationSender;
+    this.fileSend = new FileSendService({
+      registry: this.fileDevices,
+      serverId,
+      hostName: getHostName,
+      sendPush: (tokens, payload) => this.sendFilePush(tokens, payload),
+      liveTargets: (deviceId) => this.liveFileSendTargets(deviceId),
+      logger: this.logger.child({ module: "file-send" }),
+    });
+    this.forkUpdates = new ForkUpdatesService({
+      feedPath: resolveForkUpdatesFeedPath(wsConfig.forkUpdatesFeedPath),
+      statePath: join(paseoHome, "fork-updates.json"),
+      serverId,
+      sendPush: (tokens, payload) => this.sendFilePush(tokens, payload),
+      logger: this.logger.child({ module: "fork-updates" }),
+    });
+    this.forkUpdates.start();
+    this.scriptJobs = createScriptJobs({
+      paseoHome,
+      logger: this.logger.child({ module: "script-jobs" }),
+      backgroundWork: this.agentManager,
+      agentExists: async (agentId) =>
+        Boolean(this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId))),
+      onEnded: (event) => {
+        void this.broadcastScriptJobEnded(event).catch((err) => {
+          this.logger.warn({ err, jobId: event.jobId }, "Failed to announce a script job's end");
+        });
+      },
+    });
+    void this.scriptJobs.start().catch((err) => {
+      this.logger.warn({ err }, "Failed to restore script jobs");
+    });
+    const usageStorePath = resolveUsageStorePath(wsConfig.usageStorePath);
+    this.usageStore = new UsageStoreReader(usageStorePath);
+    this.usageTaps = new UsageTapWriter(usageStorePath);
+    // The page appears or goes on every client when the store file does, without a reconnect.
+    void this.usageStore
+      .watch(() => this.broadcastServerInfoUpdate())
+      .catch((err) => {
+        this.logger.warn({ err }, "Failed to check the usage store");
+      });
+    this.spendTracker = new SpendTracker({
+      paseoHome,
+      logger: this.logger.child({ module: "spend" }),
+      agents: this.agentManager,
+      getConfig: () => resolveSpendWarningConfig(this.daemonConfigStore.get().spendWarning),
+      projectIdForWorkspace: async (workspaceId) =>
+        (await this.workspaceRegistry.get(workspaceId))?.projectId ?? null,
+      onWarning: (event) => {
+        void this.broadcastSpendWarning(event).catch((err) => {
+          this.logger.warn({ err, agentId: event.agentId }, "Failed to send the spend warning");
+        });
+      },
+    });
+    void this.spendTracker.start().catch((err) => {
+      this.logger.warn({ err }, "Failed to start the spend tracker");
+    });
 
+    this.notesService = this.wireFiredNotes(notesService);
     this.agentManager.setAgentAttentionCallback((params) => {
+      this.notesService?.handleAgentAttention(params);
       void this.broadcastAgentAttention(params).catch((err) => {
         this.logger.warn({ err, agentId: params.agentId }, "Failed to broadcast agent attention");
       });
@@ -1376,6 +1622,15 @@ export class VoiceAssistantWebSocketServer {
     this.startApplicationSocketLeaseInterval();
 
     this.logger.info("WebSocket server initialized on /ws");
+  }
+
+  private wireFiredNotes(notesService: NotesService | undefined): NotesService | null {
+    notesService?.setFiredHandler((event) => {
+      void this.broadcastNoteFired(event).catch((err) => {
+        this.logger.warn({ err, noteId: event.note.id }, "Failed to broadcast fired note");
+      });
+    });
+    return notesService ?? null;
   }
 
   private assignOptionalServices(params: {
@@ -1452,7 +1707,7 @@ export class VoiceAssistantWebSocketServer {
       },
     });
     wss.on("connection", (ws, request) => {
-      const socket = Object.assign(ws, { maxFrameBytes: DIRECT_WEBSOCKET_FRAME_BYTES });
+      const socket = Object.assign(ws, { maxFrameBytes: PROGRESS_FRAME_BYTES });
       void this.attachAuthenticatedSocket(socket, request);
     });
     return wss;
@@ -1687,6 +1942,13 @@ export class VoiceAssistantWebSocketServer {
     }
   }
 
+  /** Fork (docs/hidden-chats.md): agent sockets drop a chat the owner just hid. */
+  public announceHiddenToAgents(agentId: string): void {
+    for (const session of this.listSessions()) {
+      session.announceHiddenToAgents(agentId);
+    }
+  }
+
   public publishScriptStatusUpdate(message: ScriptStatusUpdateMessage): void {
     for (const session of this.listSessions()) {
       session.emitServerMessage(message);
@@ -1873,6 +2135,12 @@ export class VoiceAssistantWebSocketServer {
     this.archiveHeads.close();
     this.connectedClientsNotifier.close();
     await this.agentMessages.close();
+    this.detachFileCopySender();
+    this.forkUpdates.stop();
+    await this.scriptJobs.close();
+    this.usageStore.close();
+    this.usageTaps.close();
+    await this.spendTracker.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -1974,9 +2242,15 @@ export class VoiceAssistantWebSocketServer {
     const prepared = this.prepareJsonDelivery(sockets, message, reportRejection);
     if (!prepared) return;
     for (const ws of prepared.sockets) {
-      this.sendFrameToClient(ws, prepared.payload, prepared.bytes, () => {
-        this.runtimeMetrics.recordOutboundMessage(message, ws.bufferedAmount);
-      });
+      this.sendFrameToClient(
+        ws,
+        prepared.payload,
+        prepared.bytes,
+        () => {
+          this.runtimeMetrics.recordOutboundMessage(message, ws.bufferedAmount);
+        },
+        isBackgroundMessage(message),
+      );
     }
   }
 
@@ -2031,6 +2305,8 @@ export class VoiceAssistantWebSocketServer {
     this.sendToClient(ws, this.createServerInfoMessage(connection));
     const transport = this.frameSocket(ws);
     transport.enabled = hello.capabilities?.[CLIENT_CAPS.binaryChunkingV1] === true;
+    transport.background =
+      transport.enabled && hello.capabilities?.[CLIENT_CAPS.backgroundOutput] === true;
     // COMPAT(frameCodecs): added in v0.20.0; older clients omit frame_codecs and stay uncompressed.
     const clientCodecs = hello.capabilities?.[CLIENT_CAPS.frameCodecs];
     transport.codec = Array.isArray(clientCodecs)
@@ -2068,6 +2344,7 @@ export class VoiceAssistantWebSocketServer {
               return undefined;
             });
           if (!sendBoundedPhysicalFrame(params)) throw new Error("Source is closed");
+          return undefined;
         },
         deliver: (frame) =>
           this.handleRawMessage(ws, typeof frame === "string" ? frame : Buffer.from(frame)),
@@ -2087,15 +2364,16 @@ export class VoiceAssistantWebSocketServer {
     ws: WebSocketLike,
     frame: string | Uint8Array,
     bytes: number,
-    waitForDrain = false,
+    options: { waitForDrain?: boolean; background: boolean },
   ): Promise<void> {
     const transport = this.frameSocket(ws);
-    const admittedBytes = transport.isWriting
-      ? bytes
-      : Math.min(bytes, ws.maxFrameBytes ?? 32 * 1024 * 1024);
+    let admittedBytes = Math.min(bytes, ws.maxFrameBytes ?? 32 * 1024 * 1024);
+    // Paced output enters the socket piece by piece, as the client confirms the pieces before.
+    if (options.background && transport.background) admittedBytes = 0;
+    else if (transport.isWriting) admittedBytes = bytes;
     if (!this.ensureOutboundCapacity(ws, admittedBytes))
       return Promise.reject(new Error("Source is closed"));
-    return transport.send(frame, { waitForDrain, byteLength: bytes });
+    return transport.send(frame, { ...options, byteLength: bytes });
   }
 
   private async sendMessageToClientAndWait(
@@ -2105,7 +2383,10 @@ export class VoiceAssistantWebSocketServer {
     const prepared = this.prepareJsonDelivery([ws], message, true);
     if (!prepared) throw new Error("Source message delivery unavailable");
     try {
-      await this.sendSocketFrame(ws, prepared.payload, prepared.bytes, true);
+      await this.sendSocketFrame(ws, prepared.payload, prepared.bytes, {
+        waitForDrain: true,
+        background: isBackgroundMessage(message),
+      });
       this.runtimeMetrics.recordOutboundMessage(message, ws.bufferedAmount);
     } catch (err) {
       this.logger.warn({ err }, "ws_send_failed");
@@ -2120,9 +2401,15 @@ export class VoiceAssistantWebSocketServer {
         this.logger.warn({ bytes: frame.byteLength }, "ws_application_binary_delivery_denied");
       return;
     }
-    this.sendFrameToClient(ws, frame, outboundFrameByteLength(frame), () => {
-      this.runtimeMetrics.recordOutboundBinaryFrame(ws.bufferedAmount);
-    });
+    this.sendFrameToClient(
+      ws,
+      frame,
+      outboundFrameByteLength(frame),
+      () => {
+        this.runtimeMetrics.recordOutboundBinaryFrame(ws.bufferedAmount);
+      },
+      isBackgroundBinaryFrame(frame),
+    );
   }
 
   private async sendBinaryToClientAndWait(ws: WebSocketLike, frame: Uint8Array): Promise<void> {
@@ -2132,7 +2419,10 @@ export class VoiceAssistantWebSocketServer {
       return;
     }
     try {
-      await this.sendSocketFrame(ws, frame, frame.byteLength, true);
+      await this.sendSocketFrame(ws, frame, frame.byteLength, {
+        waitForDrain: true,
+        background: isBackgroundBinaryFrame(frame),
+      });
       this.runtimeMetrics.recordOutboundBinaryFrame(ws.bufferedAmount);
     } catch (err) {
       this.logger.warn({ err }, "ws_send_failed");
@@ -2145,9 +2435,10 @@ export class VoiceAssistantWebSocketServer {
     frame: string | Uint8Array,
     frameBytes: number,
     recordSent: () => void,
+    background: boolean,
   ): void {
     try {
-      void this.sendSocketFrame(ws, frame, frameBytes).then(recordSent, (err) => {
+      void this.sendSocketFrame(ws, frame, frameBytes, { background }).then(recordSent, (err) => {
         this.logger.warn({ err }, "ws_send_failed");
       });
     } catch (err) {
@@ -2317,6 +2608,8 @@ export class VoiceAssistantWebSocketServer {
 
     const session = this.createSocketSession({
       principalId: admission.principalId,
+      // Read per message: a resumed socket can change its client type.
+      isAgentFacing: () => connection !== null && isAgentFacingClient(connection),
       pluginId: lifecycle.kind === "ephemeral-plugin" ? lifecycle.pluginId : undefined,
       accountId: admission.accountId,
       clientId,
@@ -2531,7 +2824,10 @@ export class VoiceAssistantWebSocketServer {
       agentManager: this.agentManager,
       agentStorage: this.agentStorage,
       messageReceipts: this.messageReceipts,
+      sidebarSync: this.sidebarSync,
       agentMessages: this.agentMessages,
+      askThreads: this.askThreads,
+      sideTopics: this.sideTopics,
       agentQueue: this.agentQueue,
       archiveHeads: this.archiveHeads,
       workspaceFileObserver: this.workspaceFileObserver,
@@ -2542,6 +2838,16 @@ export class VoiceAssistantWebSocketServer {
       workspaceRegistry: this.workspaceRegistry,
       workspaceBaseBranch: this.workspaceBaseBranch,
       workspaceLabelService: this.workspaceLabelService ?? undefined,
+      agentDrafts: this.agentDrafts,
+      notesService: this.notesService ?? undefined,
+      fileCopies: this.fileCopies,
+      fileSend: { service: this.fileSend, registry: this.fileDevices },
+      forkUpdates: this.forkUpdates,
+      scriptJobs: this.scriptJobs,
+      spendTracker: this.spendTracker,
+      isAgentFacing: options.isAgentFacing,
+      usageStore: this.usageStore,
+      usageTaps: this.usageTaps,
       directorySync: this.directorySync,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
@@ -2553,6 +2859,8 @@ export class VoiceAssistantWebSocketServer {
       pluginRuntime: this.pluginRuntime,
       orchestrationSkills: this.orchestrationSkills,
       mcpBaseUrl: this.mcpBaseUrl,
+      messageSearch: this.messageSearch,
+      saveBeforeArchive: this.saveBeforeArchive,
       stt: () => this.speech?.resolveStt() ?? null,
       sttLanguage: this.speech?.resolveSttLanguage() ?? "en",
       tts: () => this.speech?.resolveTts() ?? null,
@@ -2572,11 +2880,27 @@ export class VoiceAssistantWebSocketServer {
       resolveScriptHealth: this.resolveScriptHealth ?? undefined,
       voice: {
         turnDetection: () => this.speech?.resolveTurnDetection() ?? null,
+        sendMode: () =>
+          parseVoiceSendMode(this.daemonConfigStore.get().features?.voiceMode.sendMode),
+        listenMode: () =>
+          this.daemonConfigStore.get().features?.voiceMode.listenMode === "wake"
+            ? "wake"
+            : "always",
+        replyWindowMs: () =>
+          (this.daemonConfigStore.get().features?.voiceMode.replyWindowSeconds ??
+            DEFAULT_REPLY_WINDOW_SECONDS) * 1000,
+        speechSpeed: () =>
+          this.daemonConfigStore.get().features?.voiceMode.speechSpeed ?? DEFAULT_SPEECH_SPEED,
+        sendBeep: () => this.daemonConfigStore.get().features?.voiceMode.sendBeep !== false,
+        noTextWarning: () =>
+          this.daemonConfigStore.get().features?.voiceMode.noTextWarning !== false,
+        smartEnd: () => this.daemonConfigStore.get().features?.voiceMode.smartEnd === true,
+        trace: this.voiceTraceStore,
+        cleanup: this.voiceCleanup,
       },
       voiceBridge: {
         registerVoiceSpeakHandler: (agentId, handler) => {
-          if (this.voiceSpeakHandlers.has(agentId))
-            throw new Error("Voice mode is already active for this agent");
+          if (this.voiceSpeakHandlers.has(agentId)) throw new VoiceModeAlreadyActiveError();
           this.voiceSpeakHandlers.set(agentId, handler);
         },
         unregisterVoiceSpeakHandler: (agentId) => {
@@ -3488,12 +3812,17 @@ export class VoiceAssistantWebSocketServer {
     rejection: HelloRejectionSpec,
   ): Promise<void> {
     const frame = formatHelloRejectedFrame(hello, rejection);
+    let sentRejection = false;
     if (frame) {
       try {
         await ws.send(JSON.stringify(frame));
+        sentRejection = true;
       } catch {
         // The close reason remains the compatibility signal.
       }
+    }
+    if (sentRejection && this.socketIdentities.get(ws)?.transport === "relay") {
+      await waitForPeerClose(ws, RELAY_HELLO_REJECTION_CLOSE_DELAY_MS);
     }
     const effectiveReason = resolveEffectiveHelloRejectionReason(hello, rejection);
     this.emitAdmitAuditHook({
@@ -3657,12 +3986,11 @@ export class VoiceAssistantWebSocketServer {
     pluginId?: string,
   ): void {
     if (pluginId) return;
-    const producer = hello.producer;
-    const sourceId =
-      hello.routed && producer
-        ? `route:${[principalId, producer.serverId, producer.sourceId].map(encodeURIComponent).join(":")}`
-        : principalId;
-    connection.session.setHostSource(sourceId);
+    const producer = hello.routed ? hello.producer : undefined;
+    const sourceId = producer
+      ? `route:${[principalId, producer.serverId, producer.sourceId].map(encodeURIComponent).join(":")}`
+      : principalId;
+    connection.session.setHostSource(sourceId, producer ?? null);
   }
 
   private resolveCurrentAccountPayload(
@@ -3688,6 +4016,7 @@ export class VoiceAssistantWebSocketServer {
     };
   }
 
+  // oxlint-disable-next-line complexity -- one optional gate per host feature
   private buildServerInfoStatusPayload(connection: SessionConnection): ServerInfoStatusPayload {
     const machineKind = getCachedHostMachineKind();
     const session = connection.session;
@@ -3698,6 +4027,7 @@ export class VoiceAssistantWebSocketServer {
       protocolVersion: WS_PROTOCOL_VERSION,
       serverId: this.serverId,
       hostname: getHostName(),
+      homeDirectory: homedir(),
       version: this.daemonVersion,
       ...(machineKind ? { machineKind } : {}),
       sourceId: session.getHostSourceId(),
@@ -3749,9 +4079,68 @@ export class VoiceAssistantWebSocketServer {
         directorySync: true,
         // COMPAT(workspaceLabels): added in v0.5.0, remove after 2027-08-14.
         ...(this.workspaceLabelService ? { workspaceLabels: true } : {}),
+        // COMPAT(agentDraftSync): added in v0.14.0, remove gate after 2027-11-01.
+        ...(this.agentDrafts ? { agentDraftSync: true } : {}),
+        // COMPAT(questionAnswers): fork, added with the questions bar.
+        questionAnswers: true,
+        // COMPAT(questionBoxDrafts): fork, half-filled question boxes on every device.
+        questionBoxDrafts: true,
+        // COMPAT(questionWithdraw): fork, agents withdraw their own open questions with ✖️ lines.
+        questionWithdraw: true,
+        // COMPAT(questionHold): fork, agents put their own open questions on hold with ⏸️ lines.
+        questionHold: true,
+        // COMPAT(questionAnswered): fork, agents close questions the owner answered in plain words
+        // with ✅ lines.
+        questionAnswered: true,
+        // COMPAT(questionClose): fork, tools outside the chat close open questions by label.
+        questionClose: true,
+        // COMPAT(ownerTodos): fork, the owner's to-dos from agent replies, ticked off with Done.
+        ownerTodos: true,
+        // COMPAT(ownerTodoCommands): fork, command to-dos make the chat wait; Run reports its exit.
+        ownerTodoCommands: true,
+        // COMPAT(ownerTodoSkip): fork, command to-dos can be skipped, with or without a reason.
+        ownerTodoSkip: true,
+        // COMPAT(runResultChips): fork, a Run's result waits on the chat for the next message.
+        runResultChips: true,
+        // COMPAT(runResultAdd): fork, any finished run waits on the chat; results send alone.
+        runResultAdd: true,
+        // COMPAT(commandRunLogs): fork, a Run's full output saved to a `.log` file here.
+        commandRunLogs: true,
+        // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.
+        ...(this.notesService ? { notes: true } : {}),
+        // COMPAT(sideTopics): fork-only, "By the way" side topics (docs/by-the-way.md).
+        ...(this.sideTopics ? { sideTopics: true } : {}),
+        // COMPAT(fileCopies): added in v0.16.0, remove gate after 2027-05-20.
+        ...(this.fileCopies ? { fileCopies: true } : {}),
+        // COMPAT(sendToDevice): added in v0.16.2, remove gate after 2027-06-01.
+        sendToDevice: true,
+        // COMPAT(forkUpdates): fork-only, the fork update feed (docs/fork-updates.md).
+        forkUpdates: true,
+        // COMPAT(scriptJobs): fork-only, jobs scripts register on agents (docs/script-jobs.md).
+        scriptJobs: true,
+        // COMPAT(spend): fork-only, spend page, spend warning and Pause (docs/spend.md).
+        spend: true,
+        // COMPAT(hiddenChats): fork-only, chats hidden from agents (docs/hidden-chats.md).
+        hiddenChats: true,
+        // COMPAT(ownerRelay): fork-only, the owner's ask from a hidden chat of a connected host.
+        ownerRelay: true,
+        // COMPAT(usageStore): fork-only, the Agent usage page (docs/usage-page.md). True only
+        // while the store file exists, so hosts without it never show the page.
+        usageStore: this.usageStore.available,
+        // COMPAT(usageTaps): fork-only, taps on the Agent usage page (docs/usage-page.md). The app
+        // sends taps only to the host whose store the page reads; without the store they drop.
+        usageTaps: true,
+        // COMPAT(sidebarProjectOrder): added after v0.17.6, remove gate after 2027-12-01.
+        sidebarProjectOrder: true,
+        // COMPAT(sidebarWorkspaceOrder): added after v0.17.6, remove gate after 2027-12-01.
+        sidebarWorkspaceOrder: true,
         // COMPAT(discoveryQuery): added in v0.20.x, remove gate after 2027-06-06.
         discoveryQuery: true,
         terminalCollection: true,
+        // COMPAT(chatTerminals): added after v0.17.5, remove gate after 2027-11-27.
+        chatTerminals: true,
+        // COMPAT(terminalSecretInput): added after v0.20.3, remove gate after 2027-12-12.
+        terminalSecretInput: true,
         // COMPAT(workspaceSetupRun): added in v0.7.3, remove gate after 2027-09-02.
         workspaceSetupRun: true,
         workspaceSetupObservation: true,
@@ -3792,6 +4181,54 @@ export class VoiceAssistantWebSocketServer {
         connectedClients: true,
         // COMPAT(speechSettings): added in v0.12.0, remove gate after 2027-04-18.
         speechSettings: true,
+        // COMPAT(voiceSendMode): added after v0.18.1, remove gate after 2027-12-01.
+        voiceSendMode: true,
+        // COMPAT(voiceSpeechSpeed): added after v0.18.1, remove gate after 2027-12-01.
+        voiceSpeechSpeed: true,
+        // COMPAT(voiceElevenLabs): added after v0.18.1, remove gate after 2027-12-01.
+        voiceElevenLabs: true,
+        // COMPAT(voiceElevenLabsStt): added after v0.18.1, remove gate after 2027-12-01.
+        voiceElevenLabsStt: true,
+        // COMPAT(voiceMistralStt): added after v0.21.5, remove gate after 2027-12-23.
+        voiceMistralStt: true,
+        // COMPAT(voiceMistralTts): added after v0.21.5, remove gate after 2027-12-24.
+        voiceMistralTts: true,
+        // COMPAT(dictationSttFollowsVoice): added after v0.18.1, remove gate after 2027-12-01.
+        dictationSttFollowsVoice: true,
+        // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
+        voiceSendBeep: true,
+        // COMPAT(voiceTraceAudio): added after v0.18.1, remove gate after 2027-12-01.
+        voiceTraceAudio: true,
+        // COMPAT(voiceCleanup): added after v0.21.5, remove gate after 2027-12-01.
+        voiceCleanup: true,
+        // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
+        voiceThinkingSound: true,
+        // COMPAT(voiceSmartEnd): added after v0.18.1, remove gate after 2027-12-01.
+        voiceSmartEnd: true,
+        // COMPAT(voiceWakeWord): added after v0.18.1, remove gate after 2027-12-01.
+        voiceWakeWord: true,
+        // COMPAT(voiceCaptureInfo): added after v0.18.1, remove gate after 2027-12-01.
+        voiceCaptureInfo: true,
+        // COMPAT(voiceWakeWordError): added after v0.18.1, remove gate after 2027-12-01.
+        voiceWakeWordError: true,
+        // COMPAT(voiceNavigate): added after v0.18.1, remove gate after 2027-12-01.
+        voiceNavigate: true,
+        // COMPAT(voiceSideHelper): added after v0.18.1, remove gate after 2027-12-01.
+        voiceSideHelper: true,
+        // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
+        voiceMicFlow: true,
+        // COMPAT(voiceNavigateHosts): added after v0.18.1, remove gate after 2027-12-01.
+        voiceNavigateHosts: true,
+        // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+        voiceAttachMedia: true,
+        // COMPAT(voiceStopListening): added after v0.18.1, remove gate after 2027-12-01.
+        voiceStopListening: true,
+        // COMPAT(voiceLiveText): added after v0.18.1, remove gate after 2027-12-01.
+        voiceLiveText: true,
+        // COMPAT(voiceAlerts): added after v0.18.1, remove gate after 2027-12-01.
+        voiceAlerts: true,
+        // COMPAT(voiceWaitingOver): fork, remove gate after 2027-12-01.
+        voiceWaitingOver: true,
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         ...(this.advertiseRelayConfig ? { relayConfig: true } : {}),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
@@ -3833,8 +4270,14 @@ export class VoiceAssistantWebSocketServer {
         usageReportUpdates: true,
         // COMPAT(skillManagement): added in v0.4.0, remove gate after 2027-08-16.
         skillManagement: true,
+        // COMPAT(projectSnooze): fork.
+        projectSnooze: true,
         // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, remove gate after 2027-04-26.
         idleRuntimeCleanupSetting: true,
+        // COMPAT(messageSearch): added in v0.21.2, remove gate after 2027-06-11.
+        ...(this.messageSearch ? { messageSearch: true, messageSearchCopies: true } : {}),
+        // COMPAT(saveBeforeArchive): fork, archive asks "save it first?" for chats with open work.
+        ...(this.saveBeforeArchive ? { saveBeforeArchive: true } : {}),
         resumeOnStartupSetting: true,
         // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
         metadataGenerationInstructions: true,
@@ -3885,12 +4328,18 @@ export class VoiceAssistantWebSocketServer {
         archivedAgentsFilter: true,
         // COMPAT(workspaceFileEditing): added in v0.2.0, remove after 2027-01-18 once daemon floor >= v0.2.0.
         workspaceFileEditing: true,
+        // COMPAT(directorySuggestionsIncludeIgnored): added in v0.16.2, remove gate after 2027-05-25.
+        directorySuggestionsIncludeIgnored: true,
         // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
         fileByteWrites: true,
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
         providerUsageList: true,
         // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.
         agentDetach: true,
+        // COMPAT(agentUnarchive): added in v0.15.0, remove gate after 2027-05-02.
+        agentUnarchive: true,
+        // COMPAT(agentCloseSearch): added in v0.15.0, remove gate after 2027-05-08.
+        agentCloseSearch: true,
         // COMPAT(agentThinkingUpdate): added in v0.2.4, remove gate after 2027-01-28.
         agentThinkingUpdate: true,
         // COMPAT(daemonDiagnostics): added in v0.1.100, remove gate after 2026-12-25 once daemon floor >= v0.1.100.
@@ -3903,6 +4352,14 @@ export class VoiceAssistantWebSocketServer {
         agentForkContext: true,
         // COMPAT(agentForkContextCursor): added in v0.1.108, remove gate after 2027-01-14.
         agentForkContextCursor: true,
+        // COMPAT(agentFork): added in v0.15.0, remove gate after 2027-03-03.
+        agentFork: true,
+        // COMPAT(agentAsk): added in v0.14.0, remove gate after 2027-05-01.
+        agentAsk: true,
+        // COMPAT(agentAskThreads): added in v0.16.0, remove gate after 2027-05-05.
+        agentAskThreads: this.askThreads !== undefined,
+        // COMPAT(agentAskReplyPaging): added in v0.16.0, remove gate after 2027-05-06.
+        agentAskReplyPaging: this.askThreads !== undefined,
         // COMPAT(providerSubagents): added in v0.1.107, remove gate after 2027-01-12.
         providerSubagents: true,
         // COMPAT(agentBackgroundWork): added after v0.11.0-beta.5, remove gate after 2027-04-06.
@@ -3932,6 +4389,10 @@ export class VoiceAssistantWebSocketServer {
         commitBaseClassification: true,
         // COMPAT(providerRemoval): added in v0.1.105, drop the gate when floor >= v0.1.105.
         providerRemoval: true,
+        // COMPAT(providerFeatureDefaults): added in v0.11.2, remove gate after 2027-04-08.
+        providerFeatureDefaults: true,
+        // COMPAT(globalFeatureDefaults): added in v0.11.3, remove gate after 2027-04-14.
+        globalFeatureDefaults: true,
         hopliteProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("hoplite"),
         // COMPAT(fxProvider): added after v0.15.3, remove after 2027-05-09 once host floor includes the bundled adapter.
         fxProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("fx"),
@@ -3955,12 +4416,16 @@ export class VoiceAssistantWebSocketServer {
         canonicalSubmittedPrompts: true,
         agentMessageProvenance: true,
         agentMessageBatching: true,
+        // COMPAT(inlineAttachmentRefs): added in v0.14.1, remove gate after 2027-05-01.
+        inlineAttachmentRefs: true,
         // COMPAT(agentActiveTurnBehaviors): added in v0.17.2, remove gate after 2027-05-22.
         agentActiveTurnBehaviors: true,
         // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
         nonAgentMessageQueue: true,
         // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
         agentMessageQueue: true,
+        // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
+        agentQueueControls: true,
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
         stableProjectIdentity: true,
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.
@@ -3971,6 +4436,8 @@ export class VoiceAssistantWebSocketServer {
         fsEntryOps: true,
         // COMPAT(fsEntryDuplicate): added in v0.3.0, remove gate after 2027-02-09.
         fsEntryDuplicate: true,
+        // COMPAT(fsDirectorySubscriptions): added after v0.17.4, remove gate after 2027-05-25.
+        fsDirectorySubscriptions: true,
         // COMPAT(checkoutDiscardChanges): added in v0.3.0, remove gate after 2027-02-08.
         checkoutDiscardChanges: true,
         checkoutDiffAll: true,
@@ -3978,6 +4445,8 @@ export class VoiceAssistantWebSocketServer {
         agentProfiles: true,
         // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
         agentConfigApply: true,
+        // COMPAT(providerDisabledModels): added in v0.11.2, remove gate after 2027-04-08.
+        providerDisabledModels: true,
         // COMPAT(networkTunnel): added in v0.17.6, remove gate after 2027-05-26.
         networkTunnel: true,
         // COMPAT(routedNetworkTunnel): added in v0.18.3, remove gate after 2027-06-01.
@@ -5489,6 +5958,37 @@ export class VoiceAssistantWebSocketServer {
     };
   }
 
+  private async finishedAssistantMessage(params: AgentAttentionEvent): Promise<string | null> {
+    if (params.reason !== "finished" || params.finishedTurnId === undefined) return null;
+    return this.agentManager.getLastAssistantMessage(params.agentId, params.finishedTurnId);
+  }
+
+  private async agentNotification(
+    params: AgentAttentionEvent,
+    agent: ManagedAgent,
+    workspaceId: string,
+    nowMs: number,
+  ): Promise<AgentAttentionNotificationPayload> {
+    const assistantMessage = await this.finishedAssistantMessage(params);
+    // Read from the reply itself: the agent's open questions are updated after this alert.
+    const [question] = parseTextQuestions(assistantMessage, new Date(nowMs).toISOString());
+    return buildAgentAttentionNotificationPayload({
+      reason: params.reason,
+      serverId: this.serverId,
+      workspaceId,
+      agentId: params.agentId,
+      assistantMessage,
+      permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
+      question,
+      agentTitle:
+        question || params.reason === "error"
+          ? await this.storedAgentTitle(params.agentId, agent.config.title)
+          : null,
+      errorMessage: agent.lastError,
+      nowMs,
+    });
+  }
+
   private async broadcastAgentAttention(params: AgentAttentionEvent): Promise<void> {
     const agent = this.agentManager.getAgent(params.agentId);
     if (!agent?.workspaceId) {
@@ -5518,18 +6018,7 @@ export class VoiceAssistantWebSocketServer {
     );
     const allStates = notificationEntries.map((e) => e.state);
     const nowMs = Date.now();
-    const assistantMessage =
-      params.reason === "finished" && params.finishedTurnId !== undefined
-        ? await this.agentManager.getLastAssistantMessage(params.agentId, params.finishedTurnId)
-        : null;
-    const notification = buildAgentAttentionNotificationPayload({
-      reason: params.reason,
-      serverId: this.serverId,
-      workspaceId: agent.workspaceId,
-      agentId: params.agentId,
-      assistantMessage,
-      permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
-    });
+    const notification = await this.agentNotification(params, agent, agent.workspaceId, nowMs);
 
     const plan = this.planOncePerUnreadFinish(
       params,
@@ -5538,12 +6027,24 @@ export class VoiceAssistantWebSocketServer {
         focusTarget: { kind: "agent", id: params.agentId },
         pushEligible: isPushEligibleAttentionReason(params.reason),
         nowMs,
+        quiet: isQuietAgentError({
+          reason: params.reason,
+          lastUserMessageAt: agent.lastUserMessageAt,
+          nowMs,
+        }),
       }),
     );
 
-    if (plan.shouldPush) {
+    // A snoozed project's chats stay silent: no push, no in-app alert. The event still goes out
+    // so the chat's unread and status update.
+    const snoozed = await this.isWorkspaceProjectSnoozed(agent.workspaceId, nowMs);
+    if (plan.shouldPush && !snoozed) {
       void this.pushNotificationSender
-        .send(notification, { kind: "agent", reason: params.reason })
+        .send(notification, {
+          kind: "agent",
+          reason: params.reason,
+          question: notification.data.question,
+        })
         .catch((err) => {
           this.logger.warn({ err, agentId: params.agentId }, "Failed to send push notification");
         });
@@ -5551,6 +6052,7 @@ export class VoiceAssistantWebSocketServer {
 
     for (const { ws } of clientEntries) {
       const shouldNotify =
+        !snoozed &&
         plan.inAppRecipientIndex !== null &&
         notificationEntries[plan.inAppRecipientIndex]?.ws === ws;
       const timestamp = new Date().toISOString();
@@ -5592,6 +6094,210 @@ export class VoiceAssistantWebSocketServer {
     }
   }
 
+  // Fork-only (docs/script-jobs.md): one alert when a script job ends, opening its agent's chat.
+  // It rides agent_attention_required so the app's alert and push tap paths need nothing new.
+  private async broadcastScriptJobEnded(event: ScriptJobEndedEvent): Promise<void> {
+    const workspaceId =
+      this.agentManager.getAgent(event.agentId)?.workspaceId ??
+      (await this.agentStorage.get(event.agentId))?.workspaceId;
+    if (!workspaceId) return;
+    const entries: Array<{ ws: WebSocketLike; session: Session; state: ClientPresenceState }> = [];
+    for (const [ws, connection] of this.sessions) {
+      // An older app would take the event for the agent's own finish; only modern sources get it.
+      if (!connection.session.delivery.isModern(ws)) continue;
+      if (!connection.session.wantsSourceEvent(ws, "agent_attention_required")) continue;
+      if (!connection.session.wantsSourceNotification(ws, "agent_attention_required")) continue;
+      entries.push({
+        ws,
+        session: connection.session,
+        state: this.getClientActivityState(connection.session, ws),
+      });
+    }
+    const nowMs = Date.now();
+    const plan = computeNotificationPlan({
+      allStates: entries.map((entry) => entry.state),
+      focusTarget: { kind: "agent", id: event.agentId },
+      pushEligible: true,
+      nowMs,
+    });
+    const minutes = Math.max(1, Math.round(event.durationMs / 60_000));
+    const notification = {
+      title: `${event.name} finished: ${event.status}`,
+      body: [`${minutes} min`, event.summary].filter(Boolean).join(" · "),
+      data: {
+        serverId: this.serverId,
+        workspaceId,
+        agentId: event.agentId,
+        reason: "finished" as const,
+      },
+    };
+    const snoozed = await this.isWorkspaceProjectSnoozed(workspaceId, nowMs);
+    if (plan.shouldPush && !snoozed) {
+      void this.pushNotificationSender
+        .send(notification, { kind: "agent", reason: "finished" })
+        .catch((err) => {
+          this.logger.warn({ err, jobId: event.jobId }, "Failed to send push notification");
+        });
+    }
+    const timestamp = new Date(nowMs).toISOString();
+    for (const [index, entry] of entries.entries()) {
+      entry.session.publishToSource(entry.ws, {
+        type: "agent_attention_required",
+        payload: {
+          agentId: event.agentId,
+          reason: "finished",
+          timestamp,
+          shouldNotify: !snoozed && plan.inAppRecipientIndex === index,
+          notification,
+        },
+      });
+    }
+  }
+
+  // Fork-only (docs/spend.md): the spend warning. One push per chat per window, with the actions
+  // Open and Pause it. It rides agent_attention_required like a script job's end, so an open app
+  // shows it through its usual alert path. Snoozed projects still get it; Mute is its off switch.
+  private async broadcastSpendWarning(event: SpendWarningEvent): Promise<void> {
+    const workspace = event.workspaceId
+      ? await this.workspaceRegistry.get(event.workspaceId)
+      : null;
+    const project = workspace?.projectId
+      ? await this.projectRegistry.get(workspace.projectId)
+      : null;
+    const chat = event.title?.trim() || "A chat";
+    const window = formatSpendWindow(event.windowMinutes);
+    const notification = {
+      title: `${chat}: ${formatUsd(event.spentUsd)} in ${window}`,
+      body: [
+        project ? `${project.customName ?? project.displayName} › ${chat}` : chat,
+        event.perTurnUsd !== null ? `about ${formatUsd(event.perTurnUsd)} a turn` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      categoryId: "spend_warning",
+      data: {
+        serverId: this.serverId,
+        ...(event.workspaceId ? { workspaceId: event.workspaceId } : {}),
+        agentId: event.agentId,
+        reason: "finished" as const,
+      },
+    };
+    const entries: Array<{ ws: WebSocketLike; session: Session; state: ClientPresenceState }> = [];
+    for (const [ws, connection] of this.sessions) {
+      if (!connection.session.delivery.isModern(ws)) continue;
+      if (!connection.session.wantsSourceEvent(ws, "agent_attention_required")) continue;
+      if (!connection.session.wantsSourceNotification(ws, "agent_attention_required")) continue;
+      entries.push({
+        ws,
+        session: connection.session,
+        state: this.getClientActivityState(connection.session, ws),
+      });
+    }
+    const nowMs = Date.now();
+    const plan = computeNotificationPlan({
+      allStates: entries.map((entry) => entry.state),
+      focusTarget: { kind: "agent", id: event.agentId },
+      pushEligible: true,
+      nowMs,
+    });
+    if (plan.shouldPush) {
+      void this.pushNotificationSender.send(notification).catch((err) => {
+        this.logger.warn({ err, agentId: event.agentId }, "Failed to send the spend warning push");
+      });
+    }
+    const timestamp = new Date(nowMs).toISOString();
+    for (const [index, entry] of entries.entries()) {
+      entry.session.publishToSource(entry.ws, {
+        type: "agent_attention_required",
+        payload: {
+          agentId: event.agentId,
+          reason: "finished",
+          timestamp,
+          shouldNotify: plan.inAppRecipientIndex === index,
+          notification,
+        },
+      });
+    }
+  }
+
+  private async isWorkspaceProjectSnoozed(workspaceId: string, nowMs: number): Promise<boolean> {
+    const workspace = await this.workspaceRegistry.get(workspaceId);
+    if (!workspace?.projectId) return false;
+    const project = await this.projectRegistry.get(workspace.projectId);
+    return isSnoozed(project?.snoozedUntil, nowMs);
+  }
+
+  private sendFilePush(tokens: string[], payload: PushPayload): Promise<void> {
+    const sender = this.pushNotificationSender;
+    return sender.sendToTokens
+      ? sender.sendToTokens(tokens, payload)
+      : this.pushNotifications.sendToTokens(tokens, payload);
+  }
+
+  private liveFileSendTargets(deviceId: string): FileSendLiveTarget[] {
+    const targets: FileSendLiveTarget[] = [];
+    for (const [ws, connection] of this.sessions) {
+      const { session } = connection;
+      if (session.getDeviceId() !== deviceId) continue;
+      // Older apps cannot parse files.sent; only sources that subscribed to it receive it.
+      if (!session.delivery.isModern(ws) || !session.wantsSourceEvent(ws, "files.sent")) continue;
+      targets.push({
+        appVisible: session.getClientActivity(ws)?.appVisible === true,
+        publish: (message) => session.publishToSource(ws, message),
+      });
+    }
+    return targets;
+  }
+
+  private async broadcastNoteFired(event: NoteFiredEvent): Promise<void> {
+    const entries: Array<{ ws: WebSocketLike; session: Session; state: ClientPresenceState }> = [];
+    for (const [ws, connection] of this.sessions) {
+      // Older apps cannot parse notes.fired; only sources that subscribed to it receive it.
+      if (!connection.session.delivery.isModern(ws)) continue;
+      if (!connection.session.wantsSourceEvent(ws, "notes.fired")) continue;
+      if (!connection.session.wantsSourceNotification(ws, "notes.fired")) continue;
+      entries.push({
+        ws,
+        session: connection.session,
+        state: this.getClientActivityState(connection.session, ws),
+      });
+    }
+    const plan = computeNotificationPlan({
+      allStates: entries.map((entry) => entry.state),
+      focusTarget: null,
+      pushEligible: event.push,
+      nowMs: Date.now(),
+    });
+    const { note } = event;
+    if (plan.shouldPush) {
+      void this.pushNotificationSender
+        .send({
+          title: event.title,
+          body: event.body,
+          data: {
+            serverId: this.serverId,
+            noteId: note.id,
+            ...noteNotificationTarget(note),
+          },
+        })
+        .catch((err) => {
+          this.logger.warn({ err, noteId: note.id }, "Failed to send push notification");
+        });
+    }
+    for (const [index, entry] of entries.entries()) {
+      entry.session.publishToSource(entry.ws, {
+        type: "notes.fired",
+        payload: {
+          serverId: this.serverId,
+          note,
+          title: event.title,
+          body: event.body,
+          shouldNotify: plan.inAppRecipientIndex === index,
+        },
+      });
+    }
+  }
+
   public evictAgentNotificationState(agentId: string): void {
     this.notifiedUnreadFinishAt.delete(agentId);
   }
@@ -5614,6 +6320,14 @@ export class VoiceAssistantWebSocketServer {
       this.notifiedUnreadFinishAt.set(params.agentId, unreadFinishAt);
     }
     return plan;
+  }
+
+  // The chat's title as the user sees it, which lives in storage.
+  private async storedAgentTitle(
+    agentId: string,
+    configTitle: string | null | undefined,
+  ): Promise<string | null> {
+    return (await this.agentStorage.get(agentId))?.title ?? configTitle ?? null;
   }
 
   private async broadcastTerminalAttention(params: {
@@ -5805,6 +6519,22 @@ export class VoiceAssistantWebSocketServer {
       ? { status: "suppressed", reason: "focused" }
       : { status: "delivered" };
   }
+}
+
+// Where a note notification tap should open: the agent or terminal the note was made on.
+function noteNotificationTarget(note: Note): Record<string, string> {
+  const { anchor } = note;
+  if (anchor.kind === "agent") {
+    return {
+      agentId: anchor.agentId,
+      ...(anchor.workspaceId ? { workspaceId: anchor.workspaceId } : {}),
+    };
+  }
+  return {
+    terminalId: anchor.terminalId,
+    ...(anchor.workspaceId ? { workspaceId: anchor.workspaceId } : {}),
+    ...(anchor.cwd ? { cwd: anchor.cwd } : {}),
+  };
 }
 
 interface SocketRequestMetadata {
