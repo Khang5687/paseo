@@ -256,11 +256,12 @@ it("a swipe from the place of a press scrolls at once, and the next press works"
       type: "touchMove",
       touchPoints: [toPage({ x: point.x, y: point.y + step * 10 })],
     });
+    await wait(16);
   }
+  // The finger rests before it lifts: a list that rolls on takes the next tap to stop.
+  await wait(150);
   await cdp().send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   expect(list.scrollTop).toBeLessThan(before);
-  // The list has come to rest, well within the time of a double tap after the swipe.
-  await wait(100);
   await pressAt("touch", placeOf("send-b"));
   await vi.waitFor(() => expect(sent).toEqual(["a", "b"]));
 });
