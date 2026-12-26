@@ -241,9 +241,6 @@ for (const variant of variants) {
         await sleep(4000);
         await sheet(s);
         await place(s, "16-chat");
-        await ask("route", { path: "/needs-you" });
-        await sleep(3000);
-        await place(s, "17-needs-you");
       } catch (error) {
         failures.push(s("run"));
         console.log(s("FAILED"), error.stack?.slice(0, 1800));
