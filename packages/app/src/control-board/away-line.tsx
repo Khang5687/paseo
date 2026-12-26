@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { HostsAwayLine } from "@/components/hosts/hosts-away-line";
 import { useChatListState } from "@/needs-you/use-needs-you";
 import { BOARD } from "./board-colors";
-import { idleWords } from "./catch-up";
+import { idleWords, type IdleKey } from "./catch-up";
 import { boardText } from "./text-size";
 
 // What the board says when it cannot know (docs/control-board.md, "A host that is away").
@@ -30,10 +30,10 @@ export function BoardAwayLine({
   );
 }
 
-/** What the board says while it lists nothing; null while a host is away, as the line says that. */
-export function useIdleWords(): string | null {
+/** What a part of the board says while it is empty; null while a host is away: the line says that. */
+export function useIdleWords(none: IdleKey): string | null {
   const { t } = useTranslation();
-  return idleWords(useChatListState(), t);
+  return idleWords(useChatListState(), none, t);
 }
 
 const styles = StyleSheet.create((theme) => ({

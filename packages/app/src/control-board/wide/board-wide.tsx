@@ -433,7 +433,7 @@ interface HeadPlace {
 /** Nothing waits: the time, over the whole street. */
 function IdleHead({ lists, ...place }: HeadPlace & { lists: BoardLists }): ReactElement {
   const { t } = useTranslation();
-  const idle = useIdleWords();
+  const idle = useIdleWords("board.idle");
   const words = [
     t("board.workingCount", { count: lists.working.length }),
     t("board.wide.finishedUnread", { total: lists.ready.length }),

@@ -72,7 +72,7 @@ function said(): string {
 const isInWindow = (rect: DOMRect) =>
   rect.width > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight + 1;
 
-it("rule: the board says nothing needs him only while its computer is here, and names it in one line when it is away", async () => {
+it("rule: the board says a part of it is empty only while its computer is here, and names it in one line when it is away", async () => {
   await assertProperty(
     asyncProperty(
       SCREENS,
@@ -88,10 +88,20 @@ it("rule: the board says nothing needs him only while its computer is here, and 
         const before = question ? (await settledRect(question)).top : 0;
         setHostReached(BOARD_HOST, reached);
         const send = await settledRect(await shown("board-send"));
+        // An empty part of the board: no chat works, and one that waits is not "next".
+        const empty = [
+          ...(count === 0 ? ["Nothing needs you"] : []),
+          ...(all("board-next-up").length > 0 && count < 2 ? ["Nothing else waiting"] : []),
+          ...(all("board-running").length > 0 ? ["Nothing running"] : []),
+        ];
         const away = reached === "gave up" || reached === "tries again";
         const words = said();
-        expect(words.includes("Nothing needs you")).toBe(count === 0 && reached === "online");
-        expect(words.includes("Loading your chats")).toBe(count === 0 && reached === "first try");
+        for (const none of ["Nothing needs you", "Nothing else waiting", "Nothing running"]) {
+          expect(words.includes(none)).toBe(reached === "online" && empty.includes(none));
+        }
+        expect(words.includes("Loading your chats")).toBe(
+          reached === "first try" && empty.length > 0,
+        );
         const lines = all("board-away");
         expect(lines.map((line) => line.textContent)).toEqual(
           away ? [`Not connected: ${BOARD_HOST}. Chats there may be missing here.`] : [],

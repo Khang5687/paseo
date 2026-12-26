@@ -7,6 +7,7 @@ import Settings from "lucide-react-native/icons/settings";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { useSessionStore } from "@/stores/session-store";
+import type { IdleKey } from "../catch-up";
 import { BoardAwayLine, useIdleWords } from "../away-line";
 import { BOARD } from "../board-colors";
 import type { BoardGauge } from "../gauges";
@@ -114,9 +115,10 @@ function useListRows(
 }
 
 const EMPTY = {
+  need: "board.idle",
   finished: "board.readyNone",
   working: "board.nothingRunning",
-} as const;
+} as const satisfies Record<WideTab, IdleKey>;
 
 const BACK_ICON = <ChevronLeft size={24} color={BOARD.keyInk} />;
 const SETTINGS_ICON = <Settings size={20} color={BOARD.keyInk} />;
@@ -168,7 +170,7 @@ export function ListPanel({
   const tab = useBoardPlace((state) => state.tab);
   const { rows, todoRows, olderRows } = useListRows(lists, tab, answerFor, hostLabels);
   const needYou = useMemo(() => countNeedYou(lists.waiting, answerFor), [answerFor, lists.waiting]);
-  const idle = useIdleWords();
+  const idle = useIdleWords(EMPTY[tab]);
   const lit = toSend.answers > 0;
   return (
     <View style={styles.panel} testID="board-list">
@@ -229,7 +231,7 @@ export function ListPanel({
         todoRows={todoRows}
         olderRows={olderRows}
         selectedKey={selectedKey}
-        empty={tab === "need" ? idle : t(EMPTY[tab])}
+        empty={idle}
         leftReplies={leftReplies}
       />
       <View style={styles.foot}>

@@ -59,7 +59,7 @@ export function CatchUpLine({
   onOpen: (kind: CatchUpKind) => void;
 }): ReactElement {
   const { t } = useTranslation();
-  const idle = useIdleWords();
+  const idle = useIdleWords("board.idle");
   const parts = catchUpParts(counts);
   if (parts.length === 0) {
     if (short || idle === null) return <View />;

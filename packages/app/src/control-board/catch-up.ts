@@ -29,9 +29,20 @@ export function catchUpPartWords(part: CatchUpPart, t: TFunction): string {
   return t("board.catchUpFailed", { count: part.count });
 }
 
-/** "Nothing needs you" only once every host sent its chats; null when a host that is away hides it. */
-export function idleWords({ whenEmpty }: ChatListState, t: TFunction): string | null {
-  if (whenEmpty === "nothingWaits") return t("board.idle");
+/** What the board says of a part that holds nothing. */
+export type IdleKey =
+  | "board.idle"
+  | "board.readyNone"
+  | "board.nothingElse"
+  | "board.nothingRunning";
+
+/** `none` only once every host sent its chats; null while a host that is away may hold some. */
+export function idleWords(
+  { whenEmpty }: ChatListState,
+  none: IdleKey,
+  t: TFunction,
+): string | null {
+  if (whenEmpty === "nothingWaits") return t(none);
   return whenEmpty === "loading" ? t("needsYou.loading") : null;
 }
 

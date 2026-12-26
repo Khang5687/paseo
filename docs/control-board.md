@@ -279,9 +279,9 @@ failed ones. The READY count opens all of them.
 The board draws a chat from the device's own copy, so without its host it looks as live as ever. A
 gray line names each host that is away and says chats there may be missing: under the tabs on the
 wide board, under the clock on a phone's page (one line on a phone on its side). It is the line
-[Needs you](needs-you.md) has. "Nothing needs you" shows only while every host has sent its chats:
-on a host's first try the board says it is loading, and while a host is away the line stands alone
-(`away-line.tsx`, `idleWords`). Beside a phone's question the chat's own Reconnecting pill says it.
+[Needs you](needs-you.md) has. An empty list or box says so ("Nothing needs you", "Nothing running") only
+while every host has sent its chats: on a host's first try it says it is loading, and while a host is
+away it says nothing (`away-line.tsx`, `idleWords`). Beside a phone's question the chat's own Reconnecting pill says it.
 
 ## Act where the wait is
 

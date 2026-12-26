@@ -52,7 +52,7 @@ import {
   CardWithBoxes,
   useTypingInLittleRoom,
 } from "./answer-typing";
-import { BoardAwayLine } from "./away-line";
+import { BoardAwayLine, useIdleWords } from "./away-line";
 import { BOARD } from "./board-colors";
 import { useBoardSend } from "./board-send";
 import type { CatchUpCounts, CatchUpKind } from "./catch-up";
@@ -1564,18 +1564,19 @@ function RailBlock({
 }: {
   title: string;
   count: number;
-  empty: string;
+  empty: string | null;
   children: ReactElement[];
   testID: string;
 }): ReactElement {
-  const rows = children.length > 0 ? children : <Text style={styles.none}>{empty}</Text>;
+  const rows = children.length > 0 ? children : null;
   return (
     <Panel style={styles.block} testID={testID}>
       <View style={styles.blockHead}>
         <Engraved>{title}</Engraved>
         <Text style={styles.blockCount}>{count}</Text>
       </View>
-      <View style={styles.blockRows}>{rows}</View>
+      {rows ? <View style={styles.blockRows}>{rows}</View> : null}
+      {!rows && empty !== null ? <Text style={styles.none}>{empty}</Text> : null}
     </Panel>
   );
 }
@@ -1590,13 +1591,9 @@ function NextUpBlock({
   hostLabels: ReadonlyMap<string, string>;
 }): ReactElement {
   const { t } = useTranslation();
+  const idle = useIdleWords("board.nothingElse");
   return (
-    <RailBlock
-      title={t("board.nextUp")}
-      count={chats.length}
-      empty={t("board.nothingElse")}
-      testID="board-next-up"
-    >
+    <RailBlock title={t("board.nextUp")} count={chats.length} empty={idle} testID="board-next-up">
       {chats.map((chat) => (
         <NextUpRow
           key={chat.key}
@@ -1724,11 +1721,12 @@ function RunningBlock({
   hostLabels: ReadonlyMap<string, string>;
 }): ReactElement {
   const { t } = useTranslation();
+  const idle = useIdleWords("board.nothingRunning");
   return (
     <RailBlock
       title={t("board.runningNow")}
       count={chats.length}
-      empty={t("board.nothingRunning")}
+      empty={idle}
       testID="board-running"
     >
       {chats.map((chat) => (
