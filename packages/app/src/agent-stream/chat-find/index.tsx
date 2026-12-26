@@ -12,6 +12,7 @@ import { View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { EdgeFade } from "@/components/ui/edge-fade";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import { FindBarRoomProvider } from "../match-placement";
 import { ChatFindBar, useChatFindRequests } from "./bar";
 import { createHostFindOperations } from "./host-operations";
@@ -95,6 +96,20 @@ export function ChatFind({
     () => [styles.cover, { height: coverHeight + COVER_OVERLAP }],
     [coverHeight],
   );
+  // Over background art the cover would be a patch on the picture, so the chat is cut off above the
+  // bar instead. The list keeps its size.
+  const hasArtBehind = useArtBehindContent();
+  const clippedBottom = state.open && hasArtBehind ? coverHeight : 0;
+  const clip = useMemo(
+    () =>
+      clippedBottom > 0
+        ? {
+            outer: [styles.chat, { marginBottom: clippedBottom, overflow: "hidden" as const }],
+            inner: [styles.chat, { marginBottom: -clippedBottom }],
+          }
+        : { outer: styles.chat, inner: styles.chat },
+    [clippedBottom],
+  );
   const opacity = useLandedMark({ model, state, serverId, agentId, active });
   const messageId = state.selectedItemId;
   const { query, anyAccent } = state;
@@ -108,9 +123,14 @@ export function ChatFind({
   return (
     <>
       <FindBarRoomProvider value={state.open ? coverHeight : 0}>
-        <LandedMessage.Provider value={landed}>{children}</LandedMessage.Provider>
+        {/* Always a native view, so the chat is not moved into it when it starts to clip. */}
+        <View style={clip.outer} collapsable={false} testID="chat-find-chat">
+          <View style={clip.inner}>
+            <LandedMessage.Provider value={landed}>{children}</LandedMessage.Provider>
+          </View>
+        </View>
       </FindBarRoomProvider>
-      {state.open ? (
+      {state.open && !hasArtBehind ? (
         <EdgeFade
           edge="bottom"
           solidFraction={1 - BAR_GAP / (coverHeight + COVER_OVERLAP)}
@@ -154,6 +174,7 @@ export function useChatFindSearch(): ((query: string) => void) | null {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  chat: { flex: 1, minHeight: 0 },
   cover: { position: "absolute", right: 0, bottom: -COVER_OVERLAP, left: 0, zIndex: 10 },
   bar: {
     position: "absolute",

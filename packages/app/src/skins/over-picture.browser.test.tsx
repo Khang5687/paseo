@@ -1,4 +1,5 @@
 import React, { act, type ReactNode } from "react";
+import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -8,6 +9,7 @@ import { page } from "vitest/browser";
 import { ComposerTrackBar } from "@/composer/tracks";
 import { CoreActionsProvider } from "@/core-actions";
 import { i18n } from "@/i18n/i18next";
+import { FloatingHeaderLayout } from "@/components/floating-header";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
 import { TabStrip } from "@/screens/workspace/tabs/tab-strip";
 import {
@@ -55,7 +57,9 @@ function show(node: ReactNode) {
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={queryClient}>
           <CoreActionsProvider>
-            <MobilePanelsProvider>{node}</MobilePanelsProvider>
+            <MobilePanelsProvider>
+              <PortalProvider>{node}</PortalProvider>
+            </MobilePanelsProvider>
           </CoreActionsProvider>
         </QueryClientProvider>
       </I18nextProvider>,
@@ -151,3 +155,31 @@ it.each(["surface", "sidebar"] as const)(
     });
   },
 );
+
+const HEADER_HEIGHT = 60;
+const PHONE = { width: 300, height: 400 };
+const LONG_CHAT = { flex: 1, backgroundColor: "#ffffff" };
+const HEADER_ROOM = { height: HEADER_HEIGHT };
+const EMPTY_HEADER = <View style={HEADER_ROOM} />;
+
+it("cuts the chat off under a phone's header without touching the picture", async () => {
+  const insets: number[] = [];
+  show(
+    <View style={PHONE}>
+      <FloatingHeaderLayout floating header={EMPTY_HEADER} headerHeight={HEADER_HEIGHT}>
+        {(inset) => {
+          insets.push(inset);
+          return <View testID="chat" style={LONG_CHAT} />;
+        }}
+      </FloatingHeaderLayout>
+    </View>,
+  );
+  // The list behind the header keeps its place, so art that loads late moves no message.
+  expect(new Set(insets)).toEqual(new Set([HEADER_HEIGHT]));
+  expect(box("chat").toJSON()).toMatchObject({ top: 0, height: PHONE.height });
+  const pixelAt = await drawnPixels();
+  const column = Array.from({ length: PHONE.height - 1 }, (_, y) => pixelAt(100, y));
+  const under = column.slice(HEADER_HEIGHT + 2);
+  expect(Math.max(...column.slice(0, HEADER_HEIGHT - 2).map(distance))).toBeLessThan(3);
+  expect(under.every((pixel) => (seen(pixel) ?? 0) > 0.98)).toBe(true);
+});
