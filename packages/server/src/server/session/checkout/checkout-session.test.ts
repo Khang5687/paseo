@@ -1,5 +1,5 @@
 import { SessionDelivery } from "../owned-subscriptions/index.js";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   mkdirSync,
@@ -1547,6 +1547,59 @@ describe("CheckoutSession", () => {
           authState: "cli_missing",
         },
       });
+    });
+  });
+
+  describe("stash save", () => {
+    it("rule: leaves an open merge alone, and stashes when none is open", async () => {
+      const cwd = realpathSync(mkdtempSync(join(tmpdir(), "paseo-stash-merge-")));
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+      const save = (text: string) => {
+        writeFileSync(join(cwd, "file.txt"), text);
+        git("add", "file.txt");
+      };
+      try {
+        git("init", "-q", "-b", "main");
+        git("config", "user.email", "test@example.com");
+        git("config", "user.name", "Paseo Test");
+        git("config", "commit.gpgsign", "false");
+        save("base\n");
+        git("commit", "-qm", "base");
+        git("checkout", "-qb", "side");
+        save("side\n");
+        git("commit", "-qm", "side");
+        git("checkout", "-q", "main");
+        save("main\n");
+        git("commit", "-qm", "main");
+        expect(spawnSync("git", ["merge", "side"], { cwd }).status).toBe(1);
+        save("an hour of work\n");
+        const { checkout, emitted } = makeCheckoutSession();
+        const stash = (requestId: string) =>
+          checkout.handleStashSaveRequest({ type: "stash_save_request", cwd, requestId });
+
+        await stash("during");
+        expect(git("rev-parse", "MERGE_HEAD")).toBe(git("rev-parse", "side"));
+        expect(readFileSync(join(cwd, "file.txt"), "utf8")).toBe("an hour of work\n");
+        expect(git("stash", "list")).toBe("");
+
+        git("commit", "-qm", "merged");
+        save("later\n");
+        await stash("after");
+        expect(git("stash", "list")).toContain("paseo-auto-stash");
+        expect(emitted).toMatchObject([
+          {
+            payload: {
+              requestId: "during",
+              success: false,
+              error: { message: expect.stringContaining("a merge is still open") },
+            },
+          },
+          { payload: { requestId: "after", success: true, error: null } },
+        ]);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
     });
   });
 

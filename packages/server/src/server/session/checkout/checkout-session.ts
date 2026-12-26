@@ -51,6 +51,7 @@ import {
   mergeFromBase,
   mergeToBase,
   pullCurrentBranch,
+  requireNoOpenGitOperation,
   pushCurrentBranch,
   listCheckoutCommits,
 } from "../../../utils/checkout-git.js";
@@ -770,6 +771,8 @@ export class CheckoutSession {
       const message = branchLabel
         ? `${CheckoutSession.PASEO_STASH_PREFIX} ${branchLabel}`
         : `${CheckoutSession.PASEO_STASH_PREFIX} unnamed`;
+      // A stash keeps the files of an open merge, not the merge.
+      await requireNoOpenGitOperation(cwd, { runGitCommand: this.runGitWithCeiling });
       await this.runGitWithCeiling(["stash", "push", "--include-untracked", "-m", message], {
         cwd,
         timeout: 120_000,
