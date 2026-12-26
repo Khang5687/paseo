@@ -19,10 +19,12 @@ adb shell settings put global package_verifier_enable 0
 adb shell svc power stayon true
 adb shell wm dismiss-keyguard
 
+export CHATBRIDGE_APPROVE_PORT=47930 FAKE_CHAT_DIR=/tmp/fake-chat CHATBRIDGE_BIN=$PWD/packages/app/e2e/fixtures/fake-chat.mjs
+mkdir -p $FAKE_CHAT_DIR; echo -n ok > $FAKE_CHAT_DIR/mode; chmod +x $CHATBRIDGE_BIN
 env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/lab-home PASEO_LISTEN=127.0.0.1:6812 PASEO_RELAY_ENABLED=false \
   PASEO_NODE_ENV=development PASEO_DICTATION_ENABLED=false node packages/server/dist/scripts/supervisor-entrypoint.js \
   >> "$out/daemon.log" 2>&1 &
-node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" || exit 1
+node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" "$PWD/packages/app/e2e/fixtures/chatbridge-approve" || exit 1
 names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
 timeout 4800 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"

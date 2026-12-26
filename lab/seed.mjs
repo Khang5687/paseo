@@ -22,39 +22,19 @@ async function connect(left = 60) {
   }
 }
 const client = await connect();
-const fence = (code) => ["```bash", code, "```", ""];
 const REPLIES = {
-  // The owner's own card, 2026-12-24.
-  "School manager": [
-    "Both tests are still running.",
-    "",
-    "C21: deletes the spare copy of your school sign-in that the recorder left on the Omen",
-    ...fence("echo deleted"),
-    "Left to do:",
-    "- **You:** send the code-link email to Dr. Dwight from Outlook Drafts, and run C21 (earlier message) to delete the spare copy of your school sign-in.",
-    "- **Me:** the two tests.",
-  ],
-  theLink: [
-    "The site is built. The rest needs your account.",
-    "",
-    "C4: make the Cloudflare token the site needs and save it for the agents",
-    ...fence("echo token-saved"),
-    "C5: let agents publish theLink's site from this machine",
-    ...fence("sudo systemctl restart agent-broker"),
-    "Left to do:",
-    "- **You:** make the token, then run C4, C5",
-  ],
-  "Login page": [
-    "Before I go on.",
+  Manager: [
+    "Background: 3 subagents running; full report when done. Noted for the full report: tonight's last update (`559d5e1d31`) is out for the phone and iPad, and for your Mac once it's back online.",
     "",
     "❓ **Q901** - **Button color**: Which color does the button get on the login page?",
     "",
     "➡️ blue",
   ],
 };
-const BUSY = "Long build";
-REPLIES[BUSY] = [];
 const chats = {};
+let agentId;
+await client.patchDaemonConfig({ pluginsEnabled: true });
+await client.installDirectoryPlugin(process.argv[3]);
 for (const [title, lines] of Object.entries(REPLIES)) {
   const dir = `/tmp/lab-projects/${title.toLowerCase().replace(" ", "-")}`;
   mkdirSync(dir, { recursive: true });
@@ -69,21 +49,22 @@ for (const [title, lines] of Object.entries(REPLIES)) {
     title,
     agent: {
       provider: "mock",
-      model: title === BUSY ? "thirty-minute-stream" : "e2e-fast-stream",
+      model: "e2e-fast-stream",
       modeId: "load-test",
       cwd: dir,
       title,
       initialPrompt: "Start.",
-      ...(title === BUSY ? {} : { featureValues: { mockAssistantResponses: [lines.join("\n")] } }),
+      featureValues: { mockAssistantResponses: [lines.join("\n"), "Noted.", "Noted.", "Noted."] },
     },
   });
   if (made.error || !made.agent) throw new Error(JSON.stringify(made).slice(0, 500));
-  if (title !== BUSY) await client.waitForFinish(made.agent.id, 60_000);
+  await client.waitForFinish(made.agent.id, 60_000);
+  agentId = made.agent.id;
   chats[title] = made.workspace?.id ?? made.agent.workspaceId;
 }
 const serverId = client.getLastServerInfoMessage()?.serverId;
 if (!serverId) throw new Error("the daemon did not say its server id");
-writeFileSync("/tmp/world.json", JSON.stringify({ serverId, chats }));
+writeFileSync("/tmp/world.json", JSON.stringify({ serverId, chats, agentId }));
 console.log(serverId, chats);
 await client.close();
 process.exit(0);

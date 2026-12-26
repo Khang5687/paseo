@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /tmp/apk
-          key: phone-card-apk-1
+          key: send-card-apk-1
       - if: steps.apk.outputs.cache-hit != 'true'
         run: bash /tmp/lab/apk.sh
         env:
@@ -53,7 +53,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /tmp/apk
-          key: phone-card-apk-1
+          key: send-card-apk-1
       - run: bash /tmp/lab/bundle.sh
         env:
           VARIANTS: ${{ inputs.sha }}

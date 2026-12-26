@@ -7,7 +7,7 @@ import { WebSocketServer } from "ws";
 const variants = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const OUT = "/tmp/out";
-const { serverId, chats } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
+const { serverId, chats, agentId } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
 const shell = (command) => adb("shell", command);
 const picture = (name) =>
@@ -61,165 +61,139 @@ async function launch() {
   await sleep(6000);
 }
 
-/** Taps the message box and types, with the phone's own keyboard up. `_` is a space. */
-async function type(words) {
-  const [input] = await ask("boxes", { pattern: "^message-input-root$" });
-  const dp = Number(shell("wm density").match(/Override density: (\d+)/)[1]) / 160;
-  const [x, y] = input.box;
-  shell(`input tap ${Math.round((x + 60) * dp)} ${Math.round((y + 24) * dp)}`);
-  await sleep(2500);
-  // A draft from the size before.
-  shell("input keycombination 113 29");
-  shell("input keyevent 67");
-  shell(`input text ${words.replaceAll("_", "%s")}`);
-}
-/** The pick stays from one screen to the next, and then there is nothing to press. */
-const pick = () => press("open-question-Q901-pick", 6).catch(() => {});
-/** Presses the first view whose test ID matches. */
-async function pressLike(pattern) {
-  const [found] = await ask("boxes", { pattern });
-  if (!found) throw new Error(`nothing called ${pattern}`);
-  await press(found.id);
-}
-/** Texts squeezed to a few letters a line, and texts that start on the screen and end off it. */
-function faults(texts, width) {
-  return texts.filter(
-    ({ words, box: [x, , w, h] }) =>
-      (w > 0 && w < 60 && h > 60 && words.length > 4) || (x >= 0 && x < width && x + w > width + 1),
-  );
-}
-const ROWS = "^(chat|needs-you)-todo-|^board-(todo|big)-|^board-question-|^board-clock|^plugin";
-const chat = (title) => ask("go", { serverId, workspaceId: chats[title] });
-const SCREENS = {
-  card: async () => {
-    await chat("School manager");
-    await press("waiting-commands-pill");
-  },
-  steps: async () => {
-    await chat("theLink");
-    await press("waiting-commands-pill");
-  },
-  "needs-you": () => ask("route", { path: "/needs-you" }),
-  "needs-you-picked": async () => {
-    await ask("route", { path: "/needs-you" });
-    await pick();
-  },
-  "needs-you-end": async () => {
-    await ask("route", { path: "/needs-you" });
-    await sleep(3000);
-    for (let i = 0; i < 3; i += 1) shell("input swipe 60 1100 60 300 500");
-  },
-  // The board paints late on this emulator.
-  board: () => ask("route", { path: "/board" }).then(() => sleep(12_000)),
-  "board-rows": async () => {
-    await ask("route", { path: "/board" });
-    await sleep(12_000);
-    for (let i = 0; i < 2; i += 1) shell("input swipe 60 1700 60 700 600");
-  },
-  "board-picked": async () => {
-    await ask("route", { path: "/needs-you" });
-    await pick();
-    await ask("route", { path: "/board" });
-    await sleep(12_000);
-  },
-  chat: () => chat("School manager"),
-  "chat-typed": async () => {
-    await chat("School manager");
-    await sleep(3000);
-    await type("Send_it_tonight,_please._The_email_is_in_Drafts");
-  },
-  "chat-busy": async () => {
-    await chat("Long build");
-    await sleep(3000);
-    await type("And_then_the_tests");
-  },
-  "chat-menu": async () => {
-    await chat("School manager");
-    await press("workspace-header-menu-trigger");
-  },
-  questions: async () => {
-    await chat("Login page");
-    await press("open-questions-pill");
-  },
-  "questions-picked": async () => {
-    await chat("Login page");
-    await press("open-questions-pill");
-    await pick();
-  },
-  sidebar: async () => {
-    await chat("School manager");
-    await sleep(2000);
-    await press("menu-button");
-  },
-  settings: () => ask("route", { path: "/settings" }),
-  "settings-general": () => ask("route", { path: "/settings/general" }),
-  "settings-appearance": () => ask("route", { path: "/settings/appearance" }),
-  "settings-notifications": () => ask("route", { path: "/settings/notifications" }),
+const DP = 3;
+const box = async (testID, nth = 0) => {
+  for (let left = 30; left > 0; left -= 1) {
+    const found = (await ask("boxes", { pattern: `^${testID}$` })).filter((b) => b.box?.[3] > 0);
+    if (found[nth]) return found[nth].box;
+    await sleep(1000);
+  }
+  throw new Error(`nothing called ${testID}`);
 };
-// Last, because they take the command off the School manager's to-do.
-const SKIP = "^needs-you-todo-skip-t";
-const SKIP_SCREENS = {
-  skipped: async () => {
-    await ask("route", { path: "/needs-you" });
-    await sleep(3000);
-    if ((await ask("texts")).some(({ words }) => words.startsWith("Skipped C21"))) return;
-    await pressLike(SKIP);
-    await press("needs-you-todo-skip-panel-send");
-    await sleep(6000);
-  },
-  "skip-again": async () => {
-    await ask("route", { path: "/needs-you" });
-    await sleep(3000);
-    await pressLike(SKIP);
-  },
-  "board-skipped": SCREENS["board-rows"],
+/** A finger, not a call into the app. */
+async function tap(testID, nth) {
+  const [x, y, w, h] = await box(testID, nth);
+  shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+  await sleep(1500);
+}
+const post = async (route, body) => {
+  const res = await fetch(`http://127.0.0.1:47930${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ v: "messages" in body ? 3 : 2, ...body }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
 };
-// [width in dp, text size]; the picture is 1080 x 2376, as on the owner's OnePlus 12.
-const SIZES = [
-  [360, 1.3],
-  [320, 1.3],
-  [360, 1],
-  [412, 1],
+const TEXTS = [
+  "Test 1 of 2 from Paseo.",
+  "Test 2 of 2: both came with one Send.",
+  "The crates left the dock this morning and should be with you before Friday.",
+  "Two are fragile.",
+  "Please open those first.",
+  "The packing list comes tonight.",
+  "Call me when the truck is there.",
+  "See you Friday!",
+  "The last crate is the heavy one, so bring the trolley.",
+  "Thanks!",
 ];
-const boxes = {};
-const failures = [];
-for (const variant of variants) {
-  shell(`pm uninstall ${APP} || true`);
-  adb("install", "-g", `/tmp/apk/${variant}.apk`);
-  shell("wm size 1080x2376");
-  shell("cmd uimode night yes");
-  let hasHost = false;
-  // Before: big text only, that is where the faults are.
-  const sizes = variant.startsWith("before") ? SIZES.slice(0, 2) : SIZES;
-  const passes = sizes.map((size) => [size, SCREENS]);
-  if (!variant.startsWith("before")) {
-    passes.push([SIZES[0], SKIP_SCREENS], [SIZES[3], SKIP_SCREENS]);
+const askSet = (count) =>
+  post("/send", {
+    kind: "send",
+    platform: "wa",
+    ref: "15551234567@s.whatsapp.net",
+    chat_id: "15551234567@s.whatsapp.net",
+    chat_name: "self",
+    profile: "personal",
+    agent_id: agentId,
+    qid: null,
+    planned_at: null,
+    messages: TEXTS.slice(0, count).map((text) => ({ text, images: [], files: [] })),
+  });
+const sent = () => {
+  try {
+    return readFileSync("/tmp/fake-chat/sent.jsonl", "utf8").trim().split("\n").map((line) => JSON.parse(line).text);
+  } catch {
+    return [];
   }
-  for (const [[width, scale], screens] of passes) {
-    shell(`wm density ${Math.round((1080 / width) * 160)}`);
-    shell(`settings put system font_scale ${scale}`);
+};
+const keyboardUp = () => shell("dumpsys input_method | grep -m1 mInputShown || true").includes("mInputShown=true");
+
+let failed = false;
+for (const variant of variants) {
+  const say = async (name) => {
+    picture(`${variant}-${name}`);
+    const rows = await ask("boxes", { pattern: "^send-card(-body|-more|-main|-quiet|-edit|-input|-fade-.*)?$|^message-input-root$" });
+    console.log(variant, name, JSON.stringify(rows.map(({ id, box: b }) => [id.replace("send-card", "card"), ...(b ?? [])])));
+  };
+  try {
+    shell(`pm uninstall ${APP} || true`);
+    adb("install", "-g", `/tmp/apk/${variant}.apk`);
+    shell("wm size 1080x2376");
+    shell("wm density 480");
+    shell("cmd uimode night yes");
+    shell("settings put secure show_ime_with_hard_keyboard 1");
+    await launch();
+    await ask("addHost", { serverId, endpoint: "localhost:6812" });
+    await sleep(6000);
+    await ask("go", { serverId, workspaceId: chats.Manager });
+    await sleep(4000);
+    await press("plugin-execution-approval-allow").catch((error) => console.log(String(error).slice(0, 200)));
+    await sleep(3000);
+
+    const two = await askSet(2);
+    await box("send-card");
+    await sleep(2500);
+    await say("two");
+    await post("/withdraw", { profile: "personal", id: two.id });
+    await sleep(1500);
+
+    const many = await askSet(10);
+    await box("send-card");
+    await sleep(2500);
+    await say("ten");
+    // The keyboard once up and down again: the card must get its room back.
+    await tap("message-input-root");
     await sleep(2000);
-    for (const [screen, open] of Object.entries(screens)) {
-      const name = `${variant}-${width}${scale === 1 ? "" : `-text${scale}`}-${screen}`;
-      try {
-        await launch();
-        if (!hasHost) {
-          await ask("addHost", { serverId, endpoint: "localhost:6812" });
-          hasHost = true;
-          await sleep(6000);
-        }
-        await open();
-        await sleep(4000);
-        picture(name);
-        boxes[name] = await ask("boxes", { pattern: ROWS });
-        console.log(name, "FAULTS", JSON.stringify(faults(await ask("texts"), width)));
-      } catch (error) {
-        failures.push(name);
-        console.log(name, "FAILED", error.message.slice(0, 600));
-        picture(`${name}-failed`);
-      }
-      writeFileSync(`${OUT}/boxes.json`, JSON.stringify(boxes, null, 1));
-    }
+    console.log("keyboard up", keyboardUp());
+    await say("ten-keyboard");
+    if (keyboardUp()) shell("input keyevent 4");
+    await sleep(2500);
+    console.log("keyboard up", keyboardUp());
+    await say("ten-after-keyboard");
+
+    const [x, y, w, h] = await box("send-card-body");
+    const mid = Math.round((x + w / 2) * DP);
+    shell(`input swipe ${mid} ${Math.round((y + h - 30) * DP)} ${mid} ${Math.round((y + 20) * DP)} 400`);
+    await sleep(2000);
+    await say("ten-scrolled");
+    await post("/withdraw", { profile: "personal", id: many.id });
+    await sleep(1500);
+
+    await askSet(3);
+    await box("send-card");
+    await sleep(2500);
+    await say("three");
+    await tap("send-card-edit", 0);
+    await sleep(2500);
+    shell("input text %sAnd%sthe%skeyboard");
+    await sleep(1500);
+    await say("edit");
+    await tap("send-card-main");
+    await sleep(1500);
+    if (keyboardUp()) shell("input keyevent 4");
+    await sleep(2000);
+    await say("edited");
+    const before = sent().length;
+    await tap("send-card-main");
+    await sleep(4000);
+    picture(`${variant}-sent`);
+    console.log(variant, "went out", JSON.stringify(sent().slice(before)));
+    await tap("send-card-done").catch(() => {});
+  } catch (error) {
+    failed = true;
+    console.log(variant, "FAILED", error.stack?.slice(0, 700));
+    picture(`${variant}-failed`);
   }
 }
-process.exit(failures.length > 0 ? 1 : 0);
+process.exit(failed ? 1 : 0);
