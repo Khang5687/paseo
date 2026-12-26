@@ -36,8 +36,8 @@ export function useRest(row: string) {
   };
   return {
     resting,
-    /** For the view around the buttons. A key press has no finger. */
-    finger: { onTouchStart: onDown, onPointerDown: onDown, onKeyDown: () => (under.current = null) },
+    /** For the view around the buttons. A key press has no finger, and the button keeps it to itself. */
+    finger: { onTouchStart: onDown, onPointerDown: onDown, onKeyDownCapture: () => (under.current = null) },
     guard: (press: () => void) => () => {
       const from = under.current;
       under.current = null;
