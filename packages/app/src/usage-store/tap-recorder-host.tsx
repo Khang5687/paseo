@@ -5,6 +5,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { getIsElectron, isNative } from "@/constants/platform";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useAppSettings } from "@/hooks/use-settings";
+import { useReadyChat } from "@/ready-at-push";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
@@ -28,7 +29,9 @@ function useShownChatKey(): string | null {
  */
 export function TapRecorderHost(): null {
   const { settings, isLoading } = useAppSettings();
-  const enabled = !isLoading && settings.recordTaps;
+  // A chat built without a window is no page he opened.
+  const isSeen = useReadyChat() === null;
+  const enabled = isSeen && !isLoading && settings.recordTaps;
   const compactWindow = useIsCompactFormFactor();
   const { finePointer } = usePointerCapabilities();
   const pathname = usePathname();

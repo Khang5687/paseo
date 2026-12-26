@@ -341,6 +341,8 @@ const INBOUND_PERMISSION = {
   "usage_store.get_report.request": "workspace.read",
   // Fork-only. Writes the owner's taps into the usage store.
   "usage_store.record_taps.request": "workspace.write",
+  // Fork-only. Adds to the log of the chats a phone built at a push.
+  "ready_at_push.record.request": "workspace.write",
   "workspace.label.assignment.set.request": "workspace.manage",
   "workspace.label.delete.inspect.request": "workspace.read",
   "workspace.label.delete.request": "workspace.manage",
@@ -736,6 +738,7 @@ const OUTBOUND_PERMISSION = {
   "agent.owner_drafts.take.response": ["workspace.write", "hub.execute"],
   "usage_store.get_report.response": "workspace.read",
   "usage_store.record_taps.response": "workspace.write",
+  "ready_at_push.record.response": "workspace.write",
   "workspace.label.assignment.set.response": "workspace.manage",
   "workspace.label.delete.inspect.response": "workspace.read",
   "workspace.label.delete.response": "workspace.manage",

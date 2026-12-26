@@ -1644,13 +1644,21 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     heldAnswers = [];
   };
 
-  const reconcileMembership = async (): Promise<void> => {
+  /**
+   * Changes in one turn go out as one question, so it is sent a turn later. Right after a sign-in it
+   * is not: the app draws itself again, and that would come first.
+   */
+  const waitsForCache = (requested: string[], signedIn: boolean) =>
+    ports.canCheckFreshness() &&
+    (!signedIn || requested.some((agentId) => cacheLoads.has(agentId)));
+
+  const reconcileMembership = async (signedIn?: "signed-in"): Promise<void> => {
     if (disposed || !connected) return;
     const generation = membershipGeneration;
     const requested = desired;
     if (membershipIsCovered(generation, requested)) return;
     const canCheck = ports.canCheckFreshness();
-    if (canCheck) {
+    if (waitsForCache(requested, signedIn === "signed-in")) {
       // The cursor sent to the daemon must include whatever the cache restores.
       await Promise.all(requested.map((agentId) => cacheLoads.get(agentId)));
       if (isReconcileSuperseded(generation)) return;
@@ -1671,7 +1679,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       const previous = observation;
       const handle = ports.observe(requested, cursors);
       observation = { handle, generation };
-      // Sent after the attach request, but the daemon may read history before it has attached.
+      // The daemon may read history before it has attached. Right after a sign-in this even goes out
+      // before the attach request, which waits for the subscriptions the client restores.
       fetchWhileAttaching(sureToFetch);
       // A tail only beside an attach with no cursors: the daemon answers that one in the turn it
       // attaches, so no row can reach the client on a subscription it does not know yet.
@@ -1925,7 +1934,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       }
       membershipGeneration += 1;
       notifyListeners();
-      void reconcileMembership();
+      void reconcileMembership("signed-in");
     },
     recoverGap(agentId, cursor) {
       if (!isDesired(agentId) || catchUps.get(agentId)?.status === "error") return;
