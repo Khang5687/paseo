@@ -51,7 +51,11 @@ async function openNamedWorkspace(page: Page, names: typeof labels.long) {
   }
 }
 
-async function expectHeaderContentsFit(page: Page, info: TestInfo, long: boolean) {
+async function expectHeaderContentsFit(
+  page: Page,
+  info: TestInfo,
+  fits: { title: boolean; project: boolean },
+) {
   const menu = page.getByTestId("menu-button").filter({ visible: true });
   const title = page.getByTestId("workspace-header-title");
   const project = page.getByTestId("workspace-header-subtitle");
@@ -86,8 +90,8 @@ async function expectHeaderContentsFit(page: Page, info: TestInfo, long: boolean
     // Long labels truncate instead of squeezing the host icon.
     expect(bounds.icon!.width).toBe(bounds.icon!.height);
     expect(bounds.badge!.x).toBeGreaterThan(bounds.project!.x + bounds.project!.width);
-    expect(bounds.titleTruncated).toBe(long);
-    expect(bounds.projectTruncated).toBe(long);
+    expect(bounds.titleTruncated).toBe(!fits.title);
+    expect(bounds.projectTruncated).toBe(!fits.project);
   }).toPass({ timeout: 5_000 });
   await info.attach("header-bounds", {
     body: JSON.stringify(await measure(), null, 2),
@@ -101,7 +105,9 @@ for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       const workspace = await openNamedWorkspace(page, labels[kind]);
       try {
-        await expectHeaderContentsFit(page, info, kind === "long");
+        const short = kind === "short";
+        // On the narrowest phone the buttons leave the project line room for a few letters.
+        await expectHeaderContentsFit(page, info, { title: short, project: short && width > 320 });
       } finally {
         await workspace.cleanup();
       }
@@ -318,7 +324,8 @@ test("compact header menu archives the switched-to workspace and redirects to /n
     await test.step("archive workspace B from its compact header menu and verify redirect to /new while A remains unarchived", async () => {
       await entryB.getByTestId("workspace-header-menu-trigger").click();
       await expect(compactWorkspaceMenu(page)).toBeVisible({ timeout: 10_000 });
-      await menuRow(page, "Archive workspace").click();
+      page.once("dialog", (dialog) => void dialog.accept());
+      await compactWorkspaceMenu(page).getByTestId("workspace-header-archive").click();
 
       await expectWorkspaceArchivedAndPriorPresent({ page, workspaceA, workspaceB });
     });

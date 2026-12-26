@@ -1,0 +1,11 @@
+{
+  "pr": 626,
+  "title": "test(app): six app tests: four that failed by chance, two that were out of date",
+  "tests": ["packages/app/src/hosts/pages-name-away-hosts.browser.test.tsx"],
+  "e2e": [
+    "packages/app/e2e/browser/changes-pane.spec.ts",
+    "packages/app/e2e/browser/compact-workspace-header.spec.ts",
+    "packages/app/e2e/browser/phone-chat-room.spec.ts",
+    "packages/app/e2e/browser/plugin-hosts.spec.ts"
+  ]
+}
