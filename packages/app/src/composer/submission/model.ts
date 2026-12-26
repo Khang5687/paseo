@@ -7,6 +7,8 @@ export type MessageSubmissionRecord = PendingMessageSubmission & {
   rpcSettled: boolean;
   /** When the host last took a message, on its clock, as known when this send began. */
   hostPromptedAt: number | null;
+  /** It waits on this device for its host, so it started nothing there yet. */
+  waitsForHost?: boolean;
 };
 
 const EMPTY_MESSAGE_SUBMISSIONS: readonly MessageSubmissionRecord[] = [];
@@ -39,6 +41,7 @@ export function hasSubmissionAwaitingHost(
   return (submissions ?? EMPTY_MESSAGE_SUBMISSIONS).some(
     (submission) =>
       !submission.providerAcknowledged &&
+      !submission.waitsForHost &&
       (hostPromptedAt === null ||
         (submission.hostPromptedAt !== null && hostPromptedAt <= submission.hostPromptedAt)),
   );
@@ -98,6 +101,17 @@ export function acceptMessageSubmission(
   return submissions.map((item, submissionIndex) =>
     submissionIndex === index ? { ...item, rpcSettled: true } : item,
   );
+}
+
+export function setMessageSubmissionWaiting(
+  submissions: readonly MessageSubmissionRecord[],
+  clientMessageId: string,
+  waitsForHost: boolean,
+): MessageSubmissionRecord[] {
+  const changes = (item: MessageSubmissionRecord) =>
+    item.clientMessageId === clientMessageId && (item.waitsForHost ?? false) !== waitsForHost;
+  if (!submissions.some(changes)) return submissions as MessageSubmissionRecord[];
+  return submissions.map((item) => (changes(item) ? { ...item, waitsForHost } : item));
 }
 
 export function observeMessageSubmissionCanonical(

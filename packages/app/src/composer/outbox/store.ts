@@ -9,6 +9,9 @@ const OUTBOX_STORE_VERSION = 1;
 
 interface OutboxState {
   entries: Record<string, OutboxEntry>;
+  /** Ids of messages that wait for their host now. Not saved: a restart finds out again. */
+  waiting: Record<string, true>;
+  setWaiting: (id: string, waiting: boolean) => void;
   put: (entry: OutboxEntry) => void;
   remove: (id: string) => void;
 }
@@ -17,11 +20,18 @@ const PersistedSchema = z.strictObject({
   entries: z.record(z.string(), OutboxEntrySchema),
 });
 
-/** The phone's to-send list: messages with photos not yet taken by their host. */
+/** The device's to-send list: messages not yet taken by their host. */
 export const useOutboxStore = create<OutboxState>()(
   persist(
     (set) => ({
       entries: {},
+      waiting: {},
+      setWaiting: (id, waiting) =>
+        set((state) => {
+          if (id in state.waiting === waiting) return state;
+          const { [id]: _was, ...rest } = state.waiting;
+          return { waiting: waiting ? { ...rest, [id]: true } : rest };
+        }),
       put: (entry) => set((state) => ({ entries: { ...state.entries, [entry.id]: entry } })),
       remove: (id) =>
         set((state) => {
@@ -76,4 +86,29 @@ export function selectChatOutboxEntry(
     if (!newest || entry.createdAt > newest.createdAt) newest = entry;
   }
   return newest;
+}
+
+/**
+ * Where a message is while it is on the list, or null once it is off: it waits for its host,
+ * `waiting-for-answer` when it left once and may have arrived, or it is on its way.
+ */
+export function selectOutboxMessage(
+  state: Pick<OutboxState, "entries" | "waiting">,
+  id: string | undefined,
+): "waiting" | "waiting-for-answer" | "sending" | null {
+  const entry = id === undefined ? undefined : state.entries[id];
+  if (!entry || entry.failure !== null) return null;
+  if (!(entry.id in state.waiting)) return "sending";
+  return entry.sendStarted ? "waiting-for-answer" : "waiting";
+}
+
+/** The ❓ questions whose answers are on the list. */
+export function listQuestionsOnTheWay(
+  state: Pick<OutboxState, "entries">,
+): Array<{ serverId: string; agentId: string; questionId: string }> {
+  return Object.values(state.entries).flatMap(({ serverId, agentId, questionIds, failure }) =>
+    failure === null
+      ? (questionIds ?? []).map((questionId) => ({ serverId, agentId, questionId }))
+      : [],
+  );
 }
