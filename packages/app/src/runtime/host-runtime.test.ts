@@ -31,6 +31,8 @@ import { defaultHostAppearance } from "@/hosts/appearance";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { PENDING_VIEWED_TIMELINE } from "@/test/viewed-timeline";
+import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { queryClient } from "@/data/query-client";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
 import { upsertDesktopDaemonConnection } from "./daemon-start-service";
@@ -5020,6 +5022,57 @@ describe("HostRuntimeStore", () => {
     expect(store.getConnectionStatusSince(host.serverId)).toBe(reconnectStartedAt);
 
     store.syncHosts([]);
+  });
+
+  it("a tap asks for its chat while the same chat is read ahead", async () => {
+    const host = makeHost({
+      connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
+    });
+    const { serverId } = host;
+    const fakeClient = new FakeDaemonClient();
+    fakeClient.setConnectionState({ status: "connected" });
+    const client = fakeClient as unknown as DaemonClient;
+    const asked: boolean[] = [];
+    const failures: ((error: Error) => void)[] = [];
+    client.fetchAgentTimeline = (_agentId, request) => {
+      asked.push(request?.storedOnly === true);
+      return new Promise((_resolve, reject) => failures.push(reject));
+    };
+    const store = new HostRuntimeStore({
+      deps: {
+        createClient: () => client,
+        connectToDaemon: async () => ({ client, serverId, hostname: null }),
+        getClientId: async () => "cid_test_runtime",
+      },
+    });
+    const { agent } = makeFetchAgentsEntry({
+      id: "new-chat",
+      cwd: "/workspace",
+      updatedAt: new Date().toISOString(),
+    });
+    const sessions = useSessionStore.getState();
+    sessions.initializeSession(serverId, client, 1);
+    store.syncHosts([host]);
+    await waitForHostOnline(store, serverId);
+    sessions.setAgents(serverId, new Map([[agent.id, replicaAgent(agent, serverId)]]));
+    sessions.setViewedTimelineSync(serverId, {
+      ...PENDING_VIEWED_TIMELINE,
+      readAhead: async (_agentId, fetch) => void (await fetch(planTimelineTailFetch())),
+    });
+
+    const stop = store.readTimelinesAhead(serverId);
+    try {
+      await vi.waitFor(() => expect(asked).toEqual([true]), { timeout: 5_000 });
+      const tap = store.fetchAgentTimeline(serverId, agent.id, planTimelineTailFetch());
+      expect(asked).toEqual([true, false]);
+      failures[0](new Error("No stored history"));
+      failures[1](new Error("The answer to the tap"));
+      await expect(tap).rejects.toThrow("The answer to the tap");
+    } finally {
+      stop();
+      store.syncHosts([]);
+      useSessionStore.getState().clearSession(serverId);
+    }
   });
 
   it("loads an agent directory only after a consumer requests it", async () => {
