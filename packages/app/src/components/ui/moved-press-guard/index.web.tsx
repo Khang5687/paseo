@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { View, type ViewProps } from "react-native";
-import { MovedPressGuard as Guard } from "./guard";
+import { MovedPressGuard as Guard, type PressedView } from "./guard";
 
 const PRESSABLE = 'button, a, input, textarea, [role="button"], [tabindex]';
 
@@ -25,7 +25,8 @@ function guardPresses(page: HTMLElement): () => void {
     "pointerdown",
     (event) => {
       const target = event.target as Element;
-      isIgnored = guard.pressed(target.closest(PRESSABLE) ?? target, event);
+      const view = target.closest(PRESSABLE) ?? target;
+      isIgnored = guard.pressed(view as unknown as PressedView, event);
       ignore(event);
     },
     options,
