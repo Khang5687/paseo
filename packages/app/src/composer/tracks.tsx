@@ -141,7 +141,11 @@ export function ComposerTrackBar({
             onScroll={scrollBoundary.onScroll}
             scrollEventThrottle={16}
           >
-            <View style={styles.track} pointerEvents="box-none" onLayout={handlePillsLayout}>
+            <View
+              style={styles.track}
+              pointerEvents="box-none"
+              onLayout={isCompact ? handlePillsLayout : undefined}
+            >
               <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>
             </View>
           </Animated.ScrollView>
@@ -229,7 +233,10 @@ export interface ComposerTrackPillProps {
  * with no other beside it has nothing to push away, so it may fill the row.
  */
 const PILL_MAX_WIDTH = { compact: 200, wide: 320, roomyCompact: 320, roomyWide: 480 } as const;
-/** A roomy pill that the others leave less than this says nothing any more; the row scrolls then. */
+/**
+ * A roomy pill that the others leave less than this says nothing any more; the row scrolls then.
+ * One per row: two would size themselves by each other.
+ */
 const ROOMY_PILL_MIN_WIDTH = 120;
 /** On each side of the pills. On a phone narrower than the widest pill, the pill ends there too. */
 const BAR_INSET = SPACING[4];
