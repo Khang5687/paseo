@@ -1593,6 +1593,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         viewportRef={viewportRef}
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}
+        onLeaveForMatch={readingPlace.leave}
         bottomInset={scrollToBottomOffset}
       >
         <ChatScopes
