@@ -15,6 +15,7 @@ export const ru: TranslationResources = {
     noEnded: "Нет завершённых расписаний",
     loadFailed: "Не удалось загрузить расписания",
     connecting: "Подключение",
+    hostsAway: "Нет связи: {{hosts}}. Расписания оттуда могут здесь отсутствовать.",
     docs: "Открыть документацию",
     new: "Новое расписание",
     edit: "Изменить расписание",
@@ -4293,6 +4294,7 @@ export const ru: TranslationResources = {
     screen: {
       title: "Заметки",
       loadError: "{{host}}: не удалось загрузить заметки",
+      hostsAway: "Нет связи: {{hosts}}. Заметки оттуда могут здесь отсутствовать.",
       unsupportedHosts_one: "{{hosts}} требуется обновление для показа заметок",
       unsupportedHosts_other: "{{hosts}} требуется обновление для показа заметок",
       unsupportedHosts_few: "{{hosts}} требуется обновление для показа заметок",

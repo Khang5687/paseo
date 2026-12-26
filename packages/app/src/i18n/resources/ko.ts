@@ -15,6 +15,7 @@ export const ko: TranslationResources = {
     noEnded: "종료된 예약이 없습니다",
     loadFailed: "예약을 불러오지 못했습니다",
     connecting: "연결 중",
+    hostsAway: "연결되지 않음: {{hosts}}. 그곳의 예약이 빠져 있을 수 있습니다.",
     docs: "문서 보기",
     new: "새 예약",
     edit: "예약 수정",
@@ -4182,6 +4183,7 @@ export const ko: TranslationResources = {
     screen: {
       title: "노트",
       loadError: "{{host}}: 노트를 불러올 수 없습니다",
+      hostsAway: "연결되지 않음: {{hosts}}. 그곳의 노트가 빠져 있을 수 있습니다.",
       unsupportedHosts_one: "{{hosts}}에서 노트를 표시하려면 업데이트가 필요합니다",
       unsupportedHosts_other: "{{hosts}}에서 노트를 표시하려면 업데이트가 필요합니다",
       filters: {

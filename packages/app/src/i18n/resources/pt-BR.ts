@@ -15,6 +15,7 @@ export const ptBR: TranslationResources = {
     noEnded: "Nenhum agendamento encerrado",
     loadFailed: "Não foi possível carregar os agendamentos",
     connecting: "Conectando",
+    hostsAway: "Sem conexão: {{hosts}}. Podem faltar agendamentos de lá.",
     docs: "Ver documentação",
     new: "Novo agendamento",
     edit: "Editar agendamento",
@@ -4202,6 +4203,7 @@ export const ptBR: TranslationResources = {
     screen: {
       title: "Notas",
       loadError: "{{host}}: não foi possível carregar as notas",
+      hostsAway: "Sem conexão: {{hosts}}. Podem faltar notas de lá.",
       unsupportedHosts_one: "{{hosts}} precisa de uma atualização para mostrar notas",
       unsupportedHosts_other: "{{hosts}} precisam de uma atualização para mostrar notas",
       filters: {

@@ -19,6 +19,13 @@ export function makeHost(serverId: string, label: string): HostProfile {
   };
 }
 
+const UNREACHED = {
+  "gave up": { connectionStatus: "offline", hasEverSettledConnection: true },
+  /** The app tries again and again, as it does for as long as there is no signal. */
+  "tries again": { connectionStatus: "connecting", hasEverSettledConnection: true },
+  "first try": { connectionStatus: "connecting", hasEverSettledConnection: false },
+} as const;
+
 export interface SeededHost {
   serverId: string;
   label: string;
@@ -45,9 +52,7 @@ export function seedHosts(hosts: readonly SeededHost[]): void {
     runtime.markHostRegistryLoaded();
     for (const { serverId, online } of hosts) {
       if (!online) {
-        runtime.controllers
-          .get(serverId)
-          ?.updateSnapshot({ connectionStatus: "offline", hasEverSettledConnection: true });
+        runtime.controllers.get(serverId)?.updateSnapshot(UNREACHED["gave up"]);
         continue;
       }
       const client = {
@@ -78,4 +83,19 @@ export function seedHosts(hosts: readonly SeededHost[]): void {
 export function loseHostClient(serverId: string): void {
   const runtime = getHostRuntimeStore() as unknown as RuntimeInternals;
   act(() => runtime.controllers.get(serverId)?.updateSnapshot({ client: null }));
+}
+
+/** This device has read which computers it knows, as it has a moment after the app opens. */
+export function markHostListLoaded(): void {
+  (getHostRuntimeStore() as unknown as RuntimeInternals).markHostRegistryLoaded();
+}
+
+/** A computer that was reached drops off, or is back. */
+export function setHostReached(serverId: string, reached: "online" | keyof typeof UNREACHED): void {
+  const runtime = getHostRuntimeStore() as unknown as RuntimeInternals;
+  const patch =
+    reached === "online"
+      ? { connectionStatus: "online", hasEverSettledConnection: true }
+      : UNREACHED[reached];
+  act(() => runtime.controllers.get(serverId)?.updateSnapshot(patch));
 }

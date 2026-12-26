@@ -15,6 +15,7 @@ export const es: TranslationResources = {
     noEnded: "No hay programaciones finalizadas",
     loadFailed: "No se pudieron cargar las programaciones",
     connecting: "Conectando",
+    hostsAway: "Sin conexión: {{hosts}}. Pueden faltar programaciones de ahí.",
     docs: "Ver documentación",
     new: "Nueva programación",
     edit: "Editar programación",
@@ -4225,6 +4226,7 @@ export const es: TranslationResources = {
     screen: {
       title: "Notas",
       loadError: "{{host}}: No se pudieron cargar las notas",
+      hostsAway: "Sin conexión: {{hosts}}. Pueden faltar notas de ahí.",
       unsupportedHosts_one: "{{hosts}} necesita una actualización para mostrar notas",
       unsupportedHosts_other: "{{hosts}} necesitan una actualización para mostrar notas",
       filters: {

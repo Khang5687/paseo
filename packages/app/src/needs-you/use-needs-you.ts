@@ -4,16 +4,12 @@ import { useShallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { listWorkingChats, type WorkingChat } from "@/control-board/model";
+import { useHostReaches } from "@/hosts/use-host-reach";
 import { usePluginNeedsYouCount } from "@/plugins/needs-you-items";
 import { hasUnsentAnswer } from "@/questions/answer-message";
 import { answerKey, useQuestionAnswerStore } from "@/questions/answer-store";
 import { useQuestionsOnTheWay } from "@/questions/on-the-way";
-import {
-  useHostRegistryLoaded,
-  useHostRuntimeConnectionStatuses,
-  useHosts,
-  useHostsOnFirstConnection,
-} from "@/runtime/host-runtime";
+import { useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
 import {
   chatListState,
@@ -100,8 +96,7 @@ export function useChatListState() {
   const hosts = useHosts();
   const hostListLoaded = useHostRegistryLoaded();
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
-  const statuses = useHostRuntimeConnectionStatuses(serverIds);
-  const connectingFirst = useHostsOnFirstConnection(serverIds);
+  const reaches = useHostReaches(serverIds);
   const listed = useSessionStore(
     useShallow((state) =>
       serverIds.filter((serverId) => state.sessions[serverId]?.hasHydratedWorkspaces),
@@ -112,13 +107,12 @@ export function useChatListState() {
       chatListState(
         hosts.map(({ serverId, label }) => ({
           label,
-          status: statuses.get(serverId) ?? "connecting",
-          connectingFirst: connectingFirst.has(serverId),
+          reach: reaches.get(serverId) ?? "opening",
           listed: listed.includes(serverId),
         })),
         hostListLoaded,
       ),
-    [connectingFirst, hostListLoaded, hosts, listed, statuses],
+    [hostListLoaded, hosts, listed, reaches],
   );
 }
 

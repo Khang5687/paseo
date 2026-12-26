@@ -654,19 +654,18 @@ test("rule: the card he is answering never leaves or moves, whatever the agents 
 
 const host = (label: string, state: string): ListedHost => {
   if (state === "first") {
-    return { label, status: "connecting", connectingFirst: true, listed: false };
+    return { label, reach: "opening", listed: false };
   }
   if (state === "loading" || state === "here") {
-    return { label, status: "online", connectingFirst: false, listed: state === "here" };
+    return { label, reach: "here", listed: state === "here" };
   }
-  // Away: failed, dropped, or trying again, with or without chats from before.
-  const [status, listed] = state.split("+") as [ListedHost["status"], string?];
-  return { label, status, connectingFirst: false, listed: listed !== undefined };
+  // Away, with or without chats from before.
+  return { label, reach: "away", listed: state === "away+old" };
 };
 
 describe("an empty list", () => {
   test("says nothing waits only when every host is here", () => {
-    const [omen, mac] = [host("Omen", "here"), host("Mac", "offline+old")];
+    const [omen, mac] = [host("Omen", "here"), host("Mac", "away+old")];
     expect(chatListState([omen], true)).toEqual({ whenEmpty: "nothingWaits", away: [] });
     expect(chatListState([omen, mac], true)).toEqual({ whenEmpty: null, away: ["Mac"] });
     expect(chatListState([omen, host("Mac", "loading")], true).whenEmpty).toBe("loading");
@@ -675,17 +674,7 @@ describe("an empty list", () => {
 });
 
 test("rule: it says nothing waits only once every host sent its chats, and names the ones away", () => {
-  const state = constantFrom(
-    "here",
-    "here",
-    "first",
-    "loading",
-    "offline",
-    "offline+old",
-    "error",
-    "error+old",
-    "connecting+old",
-  );
+  const state = constantFrom("here", "here", "first", "loading", "away", "away+old");
   assertProperty(
     property(array(state, { maxLength: 5 }), boolean(), (states, hostListLoaded) => {
       const hosts = states.map((entry, index) => host(`Host ${index} 🖥`, entry));

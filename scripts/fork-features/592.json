@@ -1,0 +1,12 @@
+{
+  "pr": 592,
+  "title": "fix(app): pages name a host that is away instead of saying there is nothing",
+  "tests": [
+    "packages/app/src/control-board/board-away.browser.test.tsx",
+    "packages/app/src/control-board/catch-up.test.ts",
+    "packages/app/src/hosts/use-host-reach.test.tsx",
+    "packages/app/src/hosts/pages-name-away-hosts.browser.test.tsx",
+    "packages/app/src/schedules/aggregated-schedules.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/schedules-project-target.spec.ts"]
+}
