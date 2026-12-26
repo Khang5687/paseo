@@ -485,18 +485,26 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
 }
 
 #if !TARGET_OS_OSX
-- (void)setupBox
+// The config changes in place when the app goes from light to dark, also while the block grows.
+- (void)styleBox
 {
   CGFloat borderWidth = [_config codeBlockBorderWidth];
   CGFloat radius = [_config codeBlockBorderRadius];
-  self.backgroundColor = [_config codeBlockBackgroundColor] ?: [UIColor clearColor];
+  UIColor *borderColor = [_config codeBlockBorderColor];
+  UIColor *backgroundColor = [_config codeBlockBackgroundColor] ?: [UIColor clearColor];
   // The radius is that of the middle of the border.
   self.layer.cornerRadius = radius > 0 ? radius + borderWidth / 2 : 0;
-  if (borderWidth > 0 && [_config codeBlockBorderColor]) {
-    self.layer.borderWidth = borderWidth;
-    self.layer.borderColor = [_config codeBlockBorderColor].CGColor;
+  self.layer.borderWidth = borderColor ? borderWidth : 0;
+  self.layer.borderColor = borderColor.CGColor;
+  if (![backgroundColor isEqual:self.backgroundColor]) {
+    self.backgroundColor = backgroundColor;
+    [_headerView setNeedsDisplay];
   }
+}
 
+- (void)setupBox
+{
+  [self styleBox];
   _headerView = [[ENRMCodeBlockHeaderView alloc] initWithFrame:CGRectZero];
   _headerView.backgroundColor = [UIColor clearColor];
   _headerView.contentMode = UIViewContentModeRedraw;
@@ -638,6 +646,7 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
 #endif
 
 #if !TARGET_OS_OSX
+  [self styleBox];
   [self setNeedsLayout];
 #else
   self.needsLayout = YES;
