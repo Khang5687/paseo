@@ -255,7 +255,8 @@ test.describe("Schedules project target", () => {
     await page.setViewportSize(MOBILE_SHEET_VIEWPORT);
     await openAgentRoute(page, chat);
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
-    await page.getByRole("button", { name: "Schedules" }).click();
+    await page.getByTestId("sidebar-footer-overflow").click();
+    await page.getByTestId("sidebar-schedules").click();
     await expect(page.getByTestId("schedules-empty-new")).toBeVisible({ timeout: 30_000 });
     await openNewScheduleSheet(page);
     await expect(page.getByTestId("schedule-project-trigger")).toContainText("schedule-from-chat-");
