@@ -3,9 +3,7 @@ import { withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Joystick from "lucide-react-native/icons/joystick";
-import { useIsFocused } from "expo-router/react-navigation";
 import { BackToPageButton } from "@/components/headers/back-to-page-button";
-import { useAndroidBack } from "@/components/picture-stage";
 import { Button } from "@/components/ui/button";
 import { controlIconSize } from "@/components/ui/control-geometry";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -23,27 +21,6 @@ function useCameFromBoard(serverId: string, workspaceId: string): boolean {
   const boardLeftForIt = useBoardPlace((state) => state.leftFor === `${serverId}:${workspaceId}`);
   const cameFromNeedsYou = useCameFromNeedsYou({ serverId, workspaceId });
   return boardLeftForIt && !cameFromNeedsYou;
-}
-
-/**
- * Android's Back in a chat the board opened does what the header's Board key does; the workspace
- * replaced the board's screen, so Back alone would leave the app. Render it before the workspace's
- * content: a sheet or the explorer still open there then takes the press first.
- */
-export function BackToBoardPress({
-  serverId,
-  workspaceId,
-  isFocused,
-}: {
-  serverId: string;
-  workspaceId: string;
-  /** This workspace is the one shown; the others stay mounted. */
-  isFocused: boolean;
-}): null {
-  const isScreenFocused = useIsFocused();
-  const cameFromBoard = useCameFromBoard(serverId, workspaceId);
-  useAndroidBack(isFocused && isScreenFocused && cameFromBoard, useOpenBoard());
-  return null;
 }
 
 /** In a chat's header after the board opened that chat: back to the same round. */

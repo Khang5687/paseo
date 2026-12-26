@@ -3,7 +3,7 @@
   "title": "feat(app): Back from a chat that Needs you opened goes back to Needs you",
   "tests": [
     "packages/app/src/navigation/visit-history/back.browser.test.tsx",
-    "packages/app/src/needs-you/back-out.browser.test.tsx",
+    "packages/app/src/navigation/visit-history/android-back.browser.test.tsx",
     "packages/app/src/needs-you/back-to-needs-you.browser.test.tsx",
     "packages/app/src/needs-you/needs-you-screen.browser.test.tsx"
   ],

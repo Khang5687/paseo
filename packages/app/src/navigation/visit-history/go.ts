@@ -12,11 +12,13 @@ export function goTo(index: number): void {
   openPlace(place);
 }
 
-/** Reads the target at the press, so two quick presses go two places back. */
-function go(find: FindIndex): void {
+/** False when there is nowhere to go. Reads the target at the press, so two quick presses go two places back. */
+function go(find: FindIndex): boolean {
   const sessions = useSessionStore.getState();
   const index = find(useVisitStore.getState(), (place) => isPlaceOpen(sessions, place));
-  if (index !== null) goTo(index);
+  if (index === null) return false;
+  goTo(index);
+  return true;
 }
 
 export const goBack = () => go(backIndex);
