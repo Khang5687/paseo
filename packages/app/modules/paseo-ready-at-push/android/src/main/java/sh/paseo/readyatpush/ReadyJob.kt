@@ -61,9 +61,13 @@ class ReadyJob : JobService() {
     try {
       build(host, chat)
     } catch (error: Exception) {
-      Log.w(ReadyAtPush.TAG, "Could not build the chat", error)
-      end("failed")
+      failed(error)
     }
+  }
+
+  private fun failed(error: Exception) {
+    Log.w(ReadyAtPush.TAG, "Could not build the chat", error)
+    if (running === this) end("failed")
   }
 
   private fun build(host: ReadyReactHost, chat: Chat) {
@@ -76,7 +80,7 @@ class ReadyJob : JobService() {
         }
       }
     )
-    host.build(applicationContext, chat)
+    host.build(applicationContext, chat, ::failed)
   }
 
   /** React Native stops JavaScript's timers without a window, except while a task runs. */

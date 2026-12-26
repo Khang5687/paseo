@@ -36,12 +36,18 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   internal var hadWindow = false
     private set
 
-  internal fun build(context: Context, chat: Chat) = letGo {
+  /** An older screen goes first, so this can end later than the call. */
+  internal fun build(context: Context, chat: Chat, onError: (Exception) -> Unit) = letGo {
     if (!hadWindow) {
-      val surface = ReactSurfaceImpl(context, MAIN, null)
-      surface.attach(host)
-      built = Built(chat, surface)
-      surface.prerender()
+      try {
+        val surface = ReactSurfaceImpl(context, MAIN, null)
+        surface.attach(host)
+        built = Built(chat, surface)
+        surface.prerender()
+      } catch (error: Exception) {
+        built = null
+        onError(error)
+      }
     }
   }
 
