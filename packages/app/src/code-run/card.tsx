@@ -689,6 +689,7 @@ function RunOutput({
   );
   const trackPinned = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    console.log("LAB scroll", Date.now() % 100000, contentOffset.y, contentSize.height, layoutMeasurement.height, pinned.current);
     const atEnd = contentOffset.y + layoutMeasurement.height >= contentSize.height - PINNED_SLOP;
     // Only a reader goes up. An event that is short of the end by itself is the output growing.
     if (atEnd) pinned.current = true;
@@ -696,6 +697,7 @@ function RunOutput({
     offset.current = contentOffset.y;
   }, []);
   const followOutput = useCallback(() => {
+    console.log("LAB size", Date.now() % 100000, pinned.current);
     const toEnd = () => {
       if (pinned.current) scroll.current?.scrollToEnd({ animated: false });
     };
