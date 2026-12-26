@@ -1,6 +1,8 @@
 // Lab only, never shipped. Types letters into the box that has the keyboard, and times each from the moment it is
 // sent to the end of the main thread's turn that handed the picture with it to iOS.
 // /tmp/lab-type (letters, then the ms between them) starts it, /tmp/lab-typed.json is the answer.
+#import "ENRMCodeBlockContainerView.h"
+#import "MarkdownASTNode.h"
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
@@ -77,6 +79,8 @@ static double mainCpu(thread_t thread)
   [NSThread detachNewThreadWithBlock:^{
     while (true) {
       [NSThread sleepForTimeInterval:0.1];
+      if ([NSFileManager.defaultManager removeItemAtPath:@"/tmp/lab-blocks" error:nil])
+        dispatch_sync(dispatch_get_main_queue(), ^{ [self drawBlocks]; });
       NSString *order = [NSString stringWithContentsOfFile:@"/tmp/lab-type" encoding:NSUTF8StringEncoding error:nil];
       if (!order.length)
         continue;
@@ -84,6 +88,73 @@ static double mainCpu(thread_t thread)
       [self type:[order componentsSeparatedByString:@" "] main:main];
     }
   }];
+}
+
+static UIView *findBlock(UIView *view)
+{
+  if ([view isKindOfClass:ENRMCodeBlockContainerView.class])
+    return view;
+  for (UIView *child in view.subviews)
+    if (UIView *found = findBlock(child))
+      return found;
+  return nil;
+}
+
+/// Pictures of one long block: grown piece by piece and closed, still open, and given at once.
+- (void)drawBlocks
+{
+  UIWindow *window = nil;
+  ENRMCodeBlockContainerView *shown = nil;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+    if ([scene isKindOfClass:UIWindowScene.class])
+      for (UIWindow *each in ((UIWindowScene *)scene).windows)
+        if (!shown && (shown = (ENRMCodeBlockContainerView *)findBlock(each)))
+          window = each;
+  NSMutableArray<NSString *> *lines = [NSMutableArray new];
+  for (int i = 1; i <= 137; i++) {
+    NSString *line = [NSString stringWithFormat:@"  const value%d = compute(\"gjpqy %d\", { deep: [%d, null] });", i, i, i];
+    if (i % 40 == 0 || i % 40 == 1 || i % 17 == 0)
+      line = @"";
+    else if (i % 13 == 0)
+      line = [NSString stringWithFormat:@"// Tiếng Việt ỆỖ 😀 中文 %d", i];
+    else if (i % 29 == 0)
+      line = [line stringByAppendingString:line];
+    [lines addObject:line];
+  }
+  NSArray *names = @[ @"grown", @"open", @"once" ];
+  for (NSString *name in names) {
+    if (!shown)
+      break;
+    ENRMCodeBlockContainerView *block = [[ENRMCodeBlockContainerView alloc] initWithConfig:shown.config];
+    block.pending = ![name isEqual:@"once"];
+    [window insertSubview:block atIndex:0];
+    for (NSUInteger count = [name isEqual:@"once"] ? lines.count : 1; count <= lines.count; count++) {
+      MarkdownASTNode *node = [[MarkdownASTNode alloc] initWithType:MarkdownNodeTypeCodeBlock];
+      [node setAttribute:@"language" value:@"typescript"];
+      MarkdownASTNode *text = [[MarkdownASTNode alloc] initWithType:MarkdownNodeTypeText];
+      text.content = [[lines subarrayWithRange:NSMakeRange(0, count)] componentsJoinedByString:@"\n"];
+      [node addChild:text];
+      [block applyCodeBlockNode:node];
+      block.frame = CGRectMake(0, 0, 350, [block measureHeight:350]);
+      [block layoutIfNeeded];
+      [CATransaction flush];
+    }
+    if ([name isEqual:@"grown"]) {
+      block.pending = NO;
+      [block layoutIfNeeded];
+    }
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:block.bounds.size];
+    __block BOOL drew = NO;
+    NSData *png = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
+      drew = [block drawViewHierarchyInRect:block.bounds afterScreenUpdates:YES];
+    }];
+    [png writeToFile:[NSString stringWithFormat:@"/tmp/lab-block-%@.png", name] atomically:YES];
+    [block removeFromSuperview];
+  }
+  [(shown ? @"ok" : @"no block on screen") writeToFile:@"/tmp/lab-blocks-done"
+                                           atomically:YES
+                                             encoding:NSUTF8StringEncoding
+                                                error:nil];
 }
 
 - (void)turnEnded

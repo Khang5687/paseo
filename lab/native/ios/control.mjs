@@ -1,6 +1,6 @@
 // Lab only. control.mjs <out> <rounds> <variant...>: the app in the iPhone simulator, letters beside a growing reply.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -48,6 +48,8 @@ const PARTS = [
   ["reply-table-20", "one reply of 10 table rows"],
   ["reply-table-100", "one reply of 100 table rows"],
 ];
+const asked = (process.env.PARTS ?? "").split(" ").filter(Boolean);
+const parts = asked.length ? PARTS.filter(([part]) => asked.includes(part)) : PARTS;
 const at = (list, share) => [...list].sort((a, b) => a - b)[Math.floor(list.length * share)];
 const results = [];
 let pictures = 0;
@@ -102,7 +104,7 @@ async function session(variant) {
   picture(`${variant}-home`);
   const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
   for (let time = 0; time < 3; time += 1)
-    for (const [index, [part, prompt]] of PARTS.entries()) {
+    for (const [index, [part, prompt]] of parts.entries()) {
       const { agentId, workspaceId } = world.streams[index % world.streams.length];
       // One per try: the host ends a link that this script leaves alone for a minute.
       const client = new DaemonClient({
@@ -119,6 +121,16 @@ async function session(variant) {
           await sleep(4000);
         }
         await type(variant, part, workspaceId);
+        if (part === "reply-code-20" && time === 0) {
+          rmSync("/tmp/lab-blocks-done", { force: true });
+          writeFileSync("/tmp/lab-blocks", "");
+          for (let wait = 0; !existsSync("/tmp/lab-blocks-done") && wait < 150; wait += 1)
+            await sleep(200);
+          console.log(variant, "blocks:", readFileSync("/tmp/lab-blocks-done", "utf8"));
+          for (const name of ["grown", "open", "once"])
+            if (existsSync(`/tmp/lab-block-${name}.png`))
+              copyFileSync(`/tmp/lab-block-${name}.png`, `${out}/${variant}-block-${name}.png`);
+        }
       } catch (error) {
         console.log(variant, part, "failed:", error.message);
         picture(`${variant}-${part}-failed`);
