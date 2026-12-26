@@ -29,6 +29,14 @@ function isLaunchDone(): boolean {
   return launchDone;
 }
 
+/** Lab: Android's side reads this line and takes the picture off. */
+function say(text: string): void {
+  (globalThis as { nativeLoggingHook?: (text: string, level: number) => void }).nativeLoggingHook?.(
+    text,
+    1,
+  );
+}
+
 /** Android: this screen covers the app until launch is done, then fades out. */
 export const launchSurface = {
   keep(): void {
@@ -39,6 +47,7 @@ export const launchSurface = {
   leave(): void {
     if (launchDone) return;
     launchDone = true;
+    say("LAUNCH-DONE");
     for (const listener of listeners) listener();
   },
 };
@@ -49,6 +58,7 @@ function PictureEnd() {
   useEffect(() => {
     SplashScreen.hide();
   }, []);
+  say(`LAUNCH-SCREEN ${leaving}`);
   if (!leaving) return null;
   return <View testID="launch-done" collapsable={false} pointerEvents="none" style={styles.end} />;
 }
