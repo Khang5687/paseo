@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet } from "react-native-unistyles";
@@ -9,6 +9,8 @@ import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { usePageGutter } from "@/styles/page-gutter";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import {
   buildSpendView,
@@ -31,6 +33,7 @@ export function SpendScreen(): ReactElement {
 
 function SpendScreenContent(): ReactElement {
   const { t } = useTranslation();
+  const contentStyle = usePageGutter(styles.scrollContent);
   const [period, setPeriod] = useState<SpendPeriod>("today");
   const [drillKey, setDrillKey] = useState<string | null>(null);
   const hosts = useSpendReports();
@@ -67,7 +70,7 @@ function SpendScreenContent(): ReactElement {
   return (
     <View style={styles.container} testID="spend-screen">
       <MenuHeader title={title} />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView style={styles.scroll} contentContainerStyle={contentStyle}>
         <SegmentedControl
           options={options}
           value={period}
@@ -165,9 +168,7 @@ function SpendProjectLine({
       highlightStyle={styles.rowPressed}
       testID={`spend-project-${project.projectId ?? "none"}`}
     >
-      <Text style={styles.name} numberOfLines={1}>
-        {project.name ?? t("spend.noProject")}
-      </Text>
+      <RowName>{project.name ?? t("spend.noProject")}</RowName>
       <SpendBar usd={project.usd} maxUsd={maxUsd} />
       <Text style={styles.amount}>{formatUsd(project.usd)}</Text>
     </PressHighlight>
@@ -192,12 +193,20 @@ function SpendChatLine({ chat, maxUsd }: { chat: SpendChatRow; maxUsd: number })
       highlightStyle={styles.rowPressed}
       testID={`spend-chat-${chat.agentId}`}
     >
-      <Text style={styles.name} numberOfLines={1}>
-        {chat.archived ? t("spend.archivedChat", { title }) : title}
-      </Text>
+      <RowName>{chat.archived ? t("spend.archivedChat", { title }) : title}</RowName>
       <SpendBar usd={chat.usd} maxUsd={maxUsd} />
       <Text style={styles.amount}>{formatUsd(chat.usd)}</Text>
     </PressHighlight>
+  );
+}
+
+/** A row's name, as wide in every row, so that the bars start on one line. */
+function RowName({ children }: { children: ReactNode }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
+  return (
+    <Text style={[styles.name, isCompact ? styles.nameCompact : styles.nameWide]} numberOfLines={1}>
+      {children}
+    </Text>
   );
 }
 
@@ -219,7 +228,6 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: 760,
     alignSelf: "center",
     gap: theme.spacing[3],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },
@@ -244,9 +252,14 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface2,
   },
   name: {
-    width: { xs: 112, md: 180 },
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
+  },
+  nameCompact: {
+    width: 112,
+  },
+  nameWide: {
+    width: 180,
   },
   bar: {
     flex: 1,
