@@ -5,6 +5,8 @@ import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@/constants/platform", () => ({ isWeb: false, isNative: true }));
+// The launch asks it nothing, and loading it takes longer than the tests.
+vi.mock("react-native", () => ({ AppRegistry: {}, AppState: {} }));
 
 beforeEach(() => {
   // One launch per module: each test gets its own.
