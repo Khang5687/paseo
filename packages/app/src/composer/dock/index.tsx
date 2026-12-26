@@ -18,7 +18,7 @@ import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import {
   CHAT_GLIMPSE,
   resolveInlineComposerCapacity,
-  resolvePinnedCardCapacity,
+  resolvePinnedCardShare,
 } from "./internal/capacity";
 import { useFullscreenSlotFrame } from "./internal/fullscreen";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -26,7 +26,7 @@ import { HEADER_INNER_HEIGHT } from "@/constants/layout";
 
 interface ViewportValue {
   height: number | undefined;
-  /** Whether there are pinned cards. */
+  /** Whether a place for pinned cards is mounted, also when no plugin draws one. */
   onCards: (present: boolean) => void;
 }
 
@@ -152,7 +152,7 @@ export function ComposerCardCap({ children }: { children: ReactNode }) {
     return () => onCards?.(false);
   }, [onCards]);
   const cap = useMemo(
-    () => inlineUnistylesStyle({ maxHeight: resolvePinnedCardCapacity(viewportHeight, compact) }),
+    () => inlineUnistylesStyle({ maxHeight: resolvePinnedCardShare(viewportHeight, compact) }),
     [compact, viewportHeight],
   );
   return <View style={[styles.cardCap, cap]}>{children}</View>;
@@ -161,7 +161,8 @@ export function ComposerCardCap({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create((theme) => ({
   surface: { flex: 1, overflow: "hidden" },
   content: { flex: 1, justifyContent: "flex-end" },
-  // On a phone a tall pinned card shrinks to leave this much of the chat.
+  // On a phone a tall pinned card shrinks to leave this much of the chat. Where cards can be, not where
+  // one is drawn: reading its height here would make the two sizes take turns.
   contentAboveCard: { flex: 1, minHeight: CHAT_GLIMPSE, justifyContent: "flex-end" },
   composer: { width: "100%", flexShrink: 1, paddingBottom: theme.spacing[4] },
   inputCap: { width: "100%", flexShrink: 1 },

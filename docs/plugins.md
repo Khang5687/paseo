@@ -1069,10 +1069,9 @@ live keyboard, not the reserve a closed keyboard leaves in `ComposerCapacity.cap
 to grow back when the keyboard closes. The slot around the card and the message box drops that
 reserve too while a card draws something (`resolveComposerSlotCapacity`). On a phone the card gets
 what the header, its fade, two lines of the chat and the message box leave
-(`resolveCompactPinnedCardCapacity`). The slot itself must not leave that room: a card shrunk to
-nothing would then read as no card, the slot would grow, and the two would take turns. The cap and
-its wrapper shrink a thousand times faster than the message box, so when both want more room than
-the slot has, the card scrolls and the box keeps its size. No spacing comes from the host, because
+(`resolvePinnedCardCapacity`). The view that says whether a card draws something never shrinks. If
+the slot could squeeze it to nothing, that would read as no card, and the slot would stay too low
+for one. When both want more room than there is, the card scrolls and the box keeps its size. No spacing comes from the host, because
 a card that returns `null` still leaves the wrapper behind.
 
 ## Open a chat draft
