@@ -191,6 +191,8 @@ export interface AppSettings {
    * names, in the usage store the Agent usage page reads. Never any text.
    */
   recordTaps: boolean;
+  /** Android: build the chat of a notification that needs him before he taps (docs/ready-at-push.md). */
+  readyAtPush: boolean;
   /**
    * Fork builds (docs/control-board.md): this device opens on the control board and keeps its
    * screen awake while the board is open. For an iPad that stays on the desk.
@@ -304,6 +306,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   fileUploadLimitBytes: DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
   sendPhotosInBackground: true,
   recordTaps: true,
+  readyAtPush: true,
   startInBoard: false,
   controlBoard: DEFAULT_CONTROL_BOARD_SETTINGS,
   comfort: DEFAULT_COMFORT_SETTINGS,
@@ -482,6 +485,7 @@ const StoredAppSettingsSchema = z
       .catch(DEFAULT_FILE_UPLOAD_LIMIT_BYTES),
     sendPhotosInBackground: z.boolean().catch(true),
     recordTaps: z.boolean().catch(true),
+    readyAtPush: z.boolean().catch(true),
     startInBoard: z.boolean().catch(false),
     controlBoard: z
       .object({

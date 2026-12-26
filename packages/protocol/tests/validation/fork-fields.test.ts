@@ -376,6 +376,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "features.ownerRelay",
       "features.usageStore",
       "features.usageTaps",
+      "features.readyAtPushLog",
       "features.questionHold",
       "features.questionAnswered",
       "features.questionClose",
