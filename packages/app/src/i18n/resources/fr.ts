@@ -3245,6 +3245,8 @@ export const fr: TranslationResources = {
     openWith: "Ouvrir avec",
     noAppOpens: "Aucune application de ce téléphone n'ouvre ce type de fichier.",
     notWhole: "Le fichier n'est pas arrivé en entier, il n'a donc pas été enregistré. Réessayez.",
+    phoneFull: "Le téléphone est plein. Libérez de l'espace et réessayez.",
+    folderRefused: "Paseo n'a pas pu écrire dans ce dossier. Essayez-en un autre.",
     install: "Installer",
     installFailed: "Impossible d'ouvrir le programme d'installation.",
     fileGone: "Impossible de télécharger le fichier : il n’existe plus.",

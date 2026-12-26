@@ -249,7 +249,8 @@ async function download(request: OfflineSaveRequest): Promise<OfflineSaveResult>
 }
 
 function fileKey(request: OfflineSaveRequest): string {
-  return `${request.serverId}\n${request.pinned}\n${buildAbsoluteExplorerPath({
+  // `asked` decides how big the file may be, so a save that was asked for never joins an automatic one.
+  return `${request.serverId}\n${request.pinned}\n${request.asked}\n${buildAbsoluteExplorerPath({
     workspaceRoot: request.workspaceRoot,
     entryPath: request.path,
   })}`;
