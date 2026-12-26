@@ -111,73 +111,50 @@ async function pictures(variant) {
   for (const theme of ["dark", "light"]) {
     shell(`cmd uimode night ${theme === "dark" ? "yes" : "no"}`);
     await sleep(3000);
-    for (const skin of ["bright", "dark", "off"]) {
+    for (const skin of ["bright", "dark"]) {
       const name = (part) => `${part}-${theme}-${skin}-${variant}`;
-      await attempt(name("shots"), async () => {
+      await attempt(name("pills"), async () => {
         await ask("skin", { skin });
-        await chat(LONG);
-        await sleep(4000);
-        picture(name("end"));
-        // Slowly, so no fling follows.
-        swipe(300, 520, 1500);
-        await sleep(1500);
-        picture(name("header"));
-        if (skin !== "off") {
-          await ask("find", { serverId, agentId: agents[LONG] });
-          await sleep(1500);
-          keys("words");
-          await sleep(2500);
-          picture(name("find"));
-          back();
-          await sleep(1000);
-          await tap("^Close Find$", "accessibilityLabel");
-          await sleep(1000);
-          picture(name("find-no-keyboard"));
-          const [x, y] = await boxOf(INPUT);
-          shell(`input tap ${px(x + 60)} ${px(y + 24)}`);
-          await sleep(2500);
-          picture(name("keyboard"));
-          // Drawn again with the keyboard up, so the fade sits where the header is now.
-          swipe(150, 200, 600);
-          await sleep(1000);
-          back();
-          await sleep(1500);
-          picture(name("after-keyboard"));
-          shell(`input tap ${px(x + 60)} ${px(y + 24)}`);
-          await sleep(2000);
-          keys("hello");
-          await sleep(1000);
-          const typed = keyboardIsUp();
-          await tap("^Fullscreen$", "accessibilityLabel");
-          await sleep(2000);
-          const full = keyboardIsUp();
-          picture(name("fullscreen"));
-          await tap("^Exit fullscreen$", "accessibilityLabel");
-          await sleep(2000);
-          say("KEYBOARD", name("focus"), { typed, full, left: keyboardIsUp() });
-          picture(name("fullscreen-left"));
-          shell("input keyevent --longpress 67 67 67 67 67 67");
-          if (keyboardIsUp()) back();
-          await sleep(1000);
-        }
         await chat(PILLS);
         await sleep(4000);
         picture(name("pills"));
-        const row = (await found("^composer-track-scroll$", "testID", 5))[0]?.box;
-        say(name("pills"), "row", row);
-        if (row) {
-          const y = px(row[1] + row[3] / 2);
-          shell(`input swipe ${px(300)} ${y} ${px(250)} ${y} 800`);
-          await sleep(1500);
-          picture(name("pills-middle"));
-          shell(`input swipe ${px(300)} ${y} ${px(40)} ${y} 300`);
-          await sleep(1500);
-          picture(name("pills-end"));
-          shell(`input swipe ${px(40)} ${y} ${px(320)} ${y} 200`);
-        }
+        const row = await boxOf("^composer-track-scroll$");
+        const y = px(row[1] + row[3] / 2);
+        shell(`input swipe ${px(300)} ${y} ${px(250)} ${y} 800`);
+        await sleep(1500);
+        picture(name("pills-middle"));
+        shell(`input swipe ${px(300)} ${y} ${px(40)} ${y} 300`);
+        await sleep(1500);
+        picture(name("pills-end"));
+        shell(`input swipe ${px(40)} ${y} ${px(320)} ${y} 200`);
       });
     }
   }
+}
+async function fullscreen(variant) {
+  shell("cmd uimode night yes");
+  await sleep(2000);
+  const name = (part) => `${part}-${variant}`;
+  await attempt(name("focus"), async () => {
+    await ask("skin", { skin: "bright" });
+    await chat(LONG);
+    await sleep(4000);
+    const [x, y] = await boxOf(INPUT);
+    shell(`input tap ${px(x + 60)} ${px(y + 24)}`);
+    await sleep(2500);
+    for (let i = 0; i < 6; i += 1) keys("some words that fill the lines of the message box ");
+    await sleep(2000);
+    picture(name("typed"));
+    const typed = keyboardIsUp();
+    await tap("^Fullscreen$", "accessibilityLabel");
+    await sleep(2500);
+    const full = keyboardIsUp();
+    picture(name("fullscreen"));
+    await tap("^Exit fullscreen$", "accessibilityLabel");
+    await sleep(2500);
+    say("KEYBOARD", name("focus"), { typed, full, left: keyboardIsUp() });
+    picture(name("fullscreen-left"));
+  });
 }
 async function frames(variant, round) {
   shell("cmd uimode night yes");
@@ -216,14 +193,10 @@ shell("wm size 1080x2376");
 shell("wm density 480");
 dp = 3;
 await sleep(2000);
-for (const variant of ["before", "after"]) {
+for (const variant of ["before", "unfixed", "after"]) {
   await install(variant);
-  await pictures(variant);
+  if (variant !== "unfixed") await pictures(variant);
+  await fullscreen(variant);
 }
-for (const round of [1, 2, 3])
-  for (const variant of round % 2 ? ["before", "after"] : ["after", "before"]) {
-    await install(variant);
-    await frames(variant, round);
-  }
 say("failures:", failures);
 process.exit(failures.length > 0 ? 1 : 0);

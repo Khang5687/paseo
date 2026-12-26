@@ -4,7 +4,7 @@ on: { push: { branches: ["scratch/skin-fades-native*"] } }
 permissions:
   contents: read
 env:
-  VARIANTS: "after=9007ba2c6c0271fe867ae7236a0d5e594313a0fe before=72d20da25bf38cdabd2a10650adc50ef9ac82164"
+  VARIANTS: "after=9007ba2c6c0271fe867ae7236a0d5e594313a0fe before=72d20da25bf38cdabd2a10650adc50ef9ac82164 unfixed=27f6f625b6b5d57d80096d9940249b53702dfb9d"
   ONNXRUNTIME_NODE_INSTALL: skip
 jobs:
   phone:
