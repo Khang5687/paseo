@@ -1,0 +1,120 @@
+import { access, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { RunGitCommand } from "./run-git-command.js";
+
+// A merge, rebase, cherry-pick or revert that waits for someone to finish it. The conflicts solved
+// so far exist only in it, so an action that would cancel or drop one refuses to start, and an
+// action that cleans up after itself cancels only what it started.
+
+export type GitOperation = "merge" | "rebase" | "cherry-pick" | "revert" | "patch series";
+
+export class OpenGitOperationError extends Error {
+  readonly operation: GitOperation;
+
+  constructor(operation: GitOperation, cwd: string) {
+    super(
+      `Nothing was changed: a ${operation} is still open in ${cwd}. Finish it or cancel it, then try again.`,
+    );
+    this.name = "OpenGitOperationError";
+    this.operation = operation;
+  }
+}
+
+interface GitCheckout {
+  cwd: string;
+  gitDir: string;
+  runGit: RunGitCommand;
+}
+
+export async function assertNoOpenGitOperation(checkout: GitCheckout): Promise<void> {
+  const operation = await readOpenGitOperation(checkout);
+  if (operation) throw new OpenGitOperationError(operation, checkout.cwd);
+}
+
+async function readOpenGitOperation({
+  cwd,
+  gitDir,
+  runGit,
+}: GitCheckout): Promise<GitOperation | null> {
+  // A rebase stopped at a conflict can also have a MERGE_HEAD or CHERRY_PICK_HEAD of its own.
+  if (await exists(join(gitDir, "rebase-merge"))) return "rebase";
+  if (await exists(join(gitDir, "rebase-apply"))) {
+    return (await exists(join(gitDir, "rebase-apply", "applying"))) ? "patch series" : "rebase";
+  }
+  if (await exists(join(gitDir, "MERGE_HEAD"))) return "merge";
+  // Git keeps these two with its refs, which are not files in every repository.
+  const [cherryPick, revert] = await Promise.all(
+    ["CHERRY_PICK_HEAD", "REVERT_HEAD"].map((ref) =>
+      runGit(["rev-parse", "--verify", "--quiet", ref], {
+        cwd,
+        envOverlay: { GIT_OPTIONAL_LOCKS: "0" },
+        acceptExitCodes: [0, 1],
+      }),
+    ),
+  );
+  if (cherryPick.exitCode === 0) return "cherry-pick";
+  if (revert.exitCode === 0) return "revert";
+  // Between two commits of a series only the list of what is left says that it is open.
+  const [next] = await readLines(join(gitDir, "sequencer", "todo"));
+  if (!next) return null;
+  return next.startsWith("revert") ? "revert" : "cherry-pick";
+}
+
+/**
+ * Cancels the merge or rebase that stopped at a conflict, but only one that brings in what one of
+ * `revisions` names: an agent or a terminal may have opened another in the same checkout meanwhile.
+ */
+export async function cancelOwnGitOperation(
+  { cwd, gitDir, runGit }: GitCheckout,
+  revisions: readonly string[],
+): Promise<void> {
+  // An annotated tag has an id of its own. Git writes that id in some places and the id of the
+  // commit in others.
+  const toCommit = async (revision: string): Promise<string | null> => {
+    try {
+      const { stdout } = await runGit(
+        ["rev-parse", "--verify", "--quiet", `${revision}^{commit}`],
+        { cwd, envOverlay: { GIT_OPTIONAL_LOCKS: "0" } },
+      );
+      return stdout.trim();
+    } catch {
+      return null;
+    }
+  };
+  const [rebasedOnto] = [
+    ...(await readLines(join(gitDir, "rebase-merge", "onto"))),
+    ...(await readLines(join(gitDir, "rebase-apply", "onto"))),
+  ];
+  const merged = await readLines(join(gitDir, "MERGE_HEAD"));
+  const incoming = rebasedOnto ? [rebasedOnto] : merged;
+  if (incoming.length === 0) return;
+  const own = await Promise.all(revisions.map(toCommit));
+  const opened = await Promise.all(incoming.map(toCommit));
+  if (!opened.every((commit) => commit !== null && own.includes(commit))) return;
+  try {
+    await runGit([rebasedOnto ? "rebase" : "merge", "--abort"], { cwd, timeout: 120_000 });
+  } catch {
+    // The error that stopped the action says more than this one.
+  }
+}
+
+/** The commits the last fetch in this checkout got for merging. */
+export async function readFetchedCommits(gitDir: string): Promise<string[]> {
+  const lines = await readLines(join(gitDir, "FETCH_HEAD"));
+  return lines
+    .map((line) => line.split("\t"))
+    .filter(([, use]) => use !== "not-for-merge")
+    .map(([commit]) => commit);
+}
+
+function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+async function readLines(path: string): Promise<string[]> {
+  const text = await readFile(path, "utf8").catch(() => "");
+  return text.split("\n").filter(Boolean);
+}

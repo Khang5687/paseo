@@ -3,6 +3,7 @@ import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import {
   checkoutResolvedBranch,
   assertCheckoutBranchName,
+  requireNoOpenGitOperation,
   type CheckoutExistingBranchResult,
   type GitMutationRefreshReason,
 } from "../../../utils/checkout-git.js";
@@ -70,6 +71,8 @@ export function createGitMutationService(deps: {
   }
 
   async function ensureCleanWorkingTree(cwd: string): Promise<void> {
+    // Git drops an open merge on a branch switch, without a word when its conflicts are solved.
+    await requireNoOpenGitOperation(cwd, { runGitCommand: runGit });
     const dirty = await isWorkingTreeDirty(cwd);
     if (dirty) {
       throw new Error(
