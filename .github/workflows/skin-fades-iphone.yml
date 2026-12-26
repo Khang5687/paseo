@@ -4,7 +4,7 @@ on: { push: { branches: ["scratch/skin-fades-iphone*"] } }
 permissions: { contents: read, actions: read }
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
-  VARIANTS: "after=6c02edd53cf2eb7bb37de850bfd3033460f70d92 before=287c218e5079d632c88722f6a634240329cc01b6"
+  VARIANTS: "after=7179086f18a4f54e439e6bbcb4d9515b3934dac0 before=287c218e5079d632c88722f6a634240329cc01b6"
 jobs:
   ios:
     runs-on: xcode-27
@@ -27,7 +27,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: bash /tmp/lab/build.sh
-      - if: steps.native.outputs.cache-hit != 'true'
+      - if: always() && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/native-apps
