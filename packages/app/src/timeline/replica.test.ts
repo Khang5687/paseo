@@ -815,7 +815,11 @@ describe("viewed timeline persistence", () => {
         });
       const savedTexts = () =>
         saved.at(-1)?.items.flatMap((entry) => ("text" in entry ? [entry.text] : []));
-      return { owner, asked, saved, readAhead, savedTexts };
+      const open = () => {
+        owner.replaceVisibleAgentIds("workspace", [AGENT_ID]);
+        applySynced(AGENT_ID, 5);
+      };
+      return { owner, asked, saved, readAhead, savedTexts, open };
     }
 
     it("saves the last page of a new chat, then only what came after it, and shows neither", async () => {
@@ -870,10 +874,7 @@ describe("viewed timeline persistence", () => {
     it("drops the answer when the chat is opened meanwhile, and asks nothing while it is open", async () => {
       const chat = reader([page("tail", [reply(2, "Late.")])]);
 
-      await chat.readAhead(() => {
-        chat.owner.replaceVisibleAgentIds("workspace", [AGENT_ID]);
-        applySynced(AGENT_ID, 5);
-      });
+      await chat.readAhead(chat.open);
       const commits = chat.saved.length;
       await chat.readAhead();
       expect(chat.asked).toEqual(["tail"]);
