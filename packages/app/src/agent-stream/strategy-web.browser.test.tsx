@@ -1,6 +1,6 @@
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONTENT_MAX_WIDTH } from "@/styles/theme";
 import type { StreamItem } from "@/types/stream";
 import type { DisclosureTriggerEdge, StreamRenderInput, StreamViewportHandle } from "./strategy";
@@ -1007,6 +1007,34 @@ describe("web virtualizer reconcile stability", () => {
     act(() => setFooterHeight?.(null));
     await timeline.settle(8);
     expect(timeline.distanceFromEnd()).toBeLessThanOrEqual(1);
+  });
+
+  it("follows a growing reply without asking for a frame of its own", async () => {
+    let setFooterHeight: ((height: number) => void) | null = null;
+    function GrowingReply() {
+      const [height, setHeight] = React.useState(40);
+      setFooterHeight = setHeight;
+      const boxStyle = React.useMemo(() => ({ height }), [height]);
+      return <div style={boxStyle} />;
+    }
+    const timeline = mountTimeline(
+      Array.from({ length: 12 }, (_, index) => row(index, 40)),
+      { viewportHeight: 200, pluginFooters: <GrowingReply /> },
+    );
+    await timeline.settle(8);
+
+    const requestFrame = vi.spyOn(window, "requestAnimationFrame");
+    try {
+      for (const height of [60, 80, 100, 120]) {
+        act(() => setFooterHeight?.(height));
+        // Not on a frame: that would be one of the requests counted here.
+        await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+        expect(timeline.distanceFromEnd()).toBeLessThanOrEqual(1);
+      }
+      expect(requestFrame).not.toHaveBeenCalled();
+    } finally {
+      requestFrame.mockRestore();
+    }
   });
 
   it("projects cleanly to bottom when historyMounted shrinks in a >100 row virtualized timeline", async () => {
