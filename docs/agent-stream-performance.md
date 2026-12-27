@@ -34,7 +34,15 @@ So arrival sets a _target_ and the reveal rate is derived from the backlog inste
 - **First sight of a text is revealed whole.** Only growth is paced. This is what makes history hydration, timeline replay, a virtualized row remounting on scroll, and an already-finished message all render complete on first paint without a special case for each.
 - **Leaving `phase: "streaming"` snaps the reveal.** A completed turn must never be left holding characters. `layoutStream` sets the phase, so anything outside the live head with an active turn is already complete.
 - **The reducer queue commits on a frame, with a timer as the ceiling.** A frame callback never fires in a hidden tab, so a timer races it and wins when nothing is painting — the store has to keep advancing either way.
+<<<<<<< 64bd3e89aeca7e0cab9e917483d2416818f4d67a
 - **Rows of a chat that is not on screen wait up to five seconds for each other.** Every commit runs every selector in the app, whichever chat it is for, so a commit per frame for a chat nobody sees costs as much as one for the open chat. The owner in `viewed-timeline-sync.ts` commits the waiting rows in the layout effect that shows the chat and when the app comes back, so the first frame has the newest words. A chat in a hidden window counts as not on screen. Code that reads or adds to a chat's messages without showing it calls `flushStreamAgent` first.
+=======
+- **A stream write reaches only the readers of stream content.** Thousands of `useSessionStore`
+  selectors (sidebar rows, hidden workspaces, the composer) are mounted, and a running agent writes
+  about 16 times a second. So `useSessionStore` skips a write that changes only `agentStreamTail`,
+  `agentStreamHead` or `agentTimelineCursor`, and its type leaves those fields out; read them through
+  `useSessionStreamStore`, which hears every write. `getState()` is whole and current on both.
+>>>>>>> perf/app-stream-writes
 - **A turn boundary commits the queue before turn liveness changes.** The final reply arrives a few milliseconds before `turn_completed`, so it is still queued when the turn ends. `applyStreamEvent` in `viewed-timeline-sync.ts` flushes the agent's queue first; otherwise the chat paints a finished turn with no reply, drops the footer, and jumps twice.
 - **A history row re-renders only when its item or layout item identity changes.** Every
   coalesced tick hands the list a new layout. Without a memo boundary each tick re-rendered every

@@ -95,6 +95,7 @@ import {
   selectAgentSentMessages,
   selectAgentTurnPresentation,
   useSessionStore,
+  useSessionStreamStore,
 } from "@/stores/session-store";
 import { useFilePicker } from "@/hooks/use-file-picker";
 import { useFileDrop } from "@/components/file-drop/use-file-drop";
@@ -2983,7 +2984,7 @@ function ComposerContentImpl({
   const handleRetrySend = useCallback(() => messageInputRef.current?.submit(), []);
   const refusedId = sendFailure?.messageId ?? (sendFailure ? null : held?.id);
   // The chat gives the reason of a refused send itself. The full-screen box covers the chat.
-  const isFailureInChat = useSessionStore((state) => {
+  const isFailureInChat = useSessionStreamStore((state) => {
     if (!isAgentChat || isFullscreen || !refusedId) return false;
     const session = state.sessions[serverId];
     return chatShowsRefusal({
