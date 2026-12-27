@@ -2084,6 +2084,9 @@ function ComposerContentImpl({
       );
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
 
+      if (blurOnSubmit) {
+        messageInputRef.current?.blur();
+      }
       void sendMessageWithContent(
         payload.text,
         outgoingAttachments,
@@ -2095,6 +2098,7 @@ function ComposerContentImpl({
     },
     [
       attachments,
+      blurOnSubmit,
       buildOutgoingAttachments,
       runComposerClientCommand,
       sendMessageWithContent,
@@ -2103,11 +2107,8 @@ function ComposerContentImpl({
   );
 
   const handleSubmit = useCallback(
-    (payload: MessagePayload) => {
-      if (blurOnSubmit) messageInputRef.current?.blur();
-      whenNamed(payload, submitPayload);
-    },
-    [blurOnSubmit, submitPayload, whenNamed],
+    (payload: MessagePayload) => whenNamed(payload, submitPayload),
+    [submitPayload, whenNamed],
   );
 
   const handlePickImage = useCallback(async () => {
