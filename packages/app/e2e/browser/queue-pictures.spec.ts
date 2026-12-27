@@ -4,6 +4,8 @@ import path from "node:path";
 import { expect, test, type Page } from "../support/fixtures";
 import { composerLocator, expectComposerVisible, submitMessageWithButton } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace, type MockAgentWorkspace } from "../support/helpers/mock-agent";
+import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
+import { withInstalledDirectoryPlugins } from "../support/helpers/plugin-fixture";
 import { closeSheet } from "../support/helpers/sheet";
 
 const PHONE = { width: 360, height: 792 };
@@ -112,95 +114,131 @@ async function art(page: Page) {
   await expect(page.getByTestId("settings-background-undo")).toBeVisible({ timeout: 15_000 });
 }
 
-test("his exact case: two notes, a question, a side topic", async ({ page }) => {
-  const agent = await openChat(page, PHONE);
-  try {
-    await submitMessageWithButton(page, "/btw what is left?");
-    await expect(page.getByTestId("btw-panel")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId("btw-answering")).toHaveCount(0, { timeout: 60_000 });
-    await closeSheet(page, "By the way");
-    await run(agent);
-    await queue(agent, note(1));
-    await queue(agent, note(2));
-    await expect(pill(page)).toHaveText("2 notes", { timeout: 10_000 });
-    await shoot(page, "01-his-case");
-    await page.getByTestId("composer-track-scroll").evaluate((row) => (row.scrollLeft = 9999));
-    await shoot(page, "02-his-case-row-end");
-    await open(page);
-    await shoot(page, "03-his-case-notes-open");
-    await page.getByTestId(/^composer-queue-menu-/).first().click();
-    await shoot(page, "04-note-menu", ["dark"]);
-    await close(page);
-    await queue(agent, "Also tell them the battery fix is in this build.");
-    await expect(pill(page)).toHaveText("1 queued");
-    await page.getByTestId("composer-track-scroll").evaluate((row) => (row.scrollLeft = 0));
-    await shoot(page, "05-one-of-his-beside-others");
-    await art(page);
-    await openAgentRoute(page, agent);
-    await expect(pill(page)).toBeVisible({ timeout: 30_000 });
-    await page.waitForTimeout(1500);
-    await shoot(page, "06-background-picture");
-    await open(page);
-    await shoot(page, "07-background-picture-open");
-  } finally {
-    await agent.cleanup();
-  }
+const CARD_PLUGIN = `import { useEffect } from "react";
+import { Pressable, Text, View } from "react-native";
+import { ComposerPill } from "@getpaseo/plugin/client/ui";
+const CARD = { borderWidth: 1, borderColor: "#8888", borderRadius: 12, padding: 12, gap: 8, backgroundColor: "#8882" };
+const FOOT = { flexDirection: "row", gap: 16 };
+function Pill() { return <ComposerPill icon="NAMEICON" label="PILLTEXT" onPress={() => {}} />; }
+function Card({ isOpen, open, wantsOpen, fold, close }) {
+  useEffect(() => wantsOpen?.(true), [wantsOpen]);
+  if (!isOpen) return <Pressable accessibilityRole="button" onPress={open} testID="line-NAME"><Text style={{ color: "#888" }}>NAME card, folded</Text></Pressable>;
+  return (
+    <View style={CARD} testID="card-NAME">
+      <Text style={{ color: "#888" }}>NAME: the words he checks before they go out. Two lines of them, so the card has a height.</Text>
+      <View style={FOOT}>
+        <Pressable accessibilityRole="button" onPress={fold} testID="fold-NAME"><Text style={{ color: "#888" }}>Fold</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={close} testID="done-NAME"><Text style={{ color: "#888" }}>Done</Text></Pressable>
+      </View>
+    </View>
+  );
+}
+export default function contribute(client) {
+  const pill = client.addComposerPillItem({ id: "pill", title: "NAME", asksUser: ASKS, Component: Pill });
+  const card = CARDS ? client.addComposerCard({ id: "card", Component: Card }) : null;
+  return () => { pill(); card?.(); };
+}
+`;
+const plugin = (name: string, icon: string, text: string, asks: boolean, cards: boolean) => ({
+  id: `lab-${name}`,
+  source: CARD_PLUGIN.replaceAll("NAMEICON", icon)
+    .replaceAll("NAME", name)
+    .replaceAll("PILLTEXT", text)
+    .replaceAll("ASKS", String(asks))
+    .replaceAll("CARDS", String(cards)),
 });
 
-for (const [screen, size] of Object.entries(SCREENS)) test.describe(screen, () => {
+async function hisCase(page: Page, size: { width: number; height: number }) {
+  const agent = await openChat(page, size);
+  await submitMessageWithButton(page, "/btw what is left?");
+  await expect(page.getByTestId("btw-panel")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("btw-answering")).toHaveCount(0, { timeout: 60_000 });
+  if (size.width < 700) await closeSheet(page, "By the way");
+  else await page.getByTestId("btw-hide").click();
+  await run(agent);
+  await queue(agent, note(1));
+  await queue(agent, note(2));
+  await queue(agent, "Also tell them the battery fix is in this build.");
+  await expect(pill(page).first()).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(1500);
+  return agent;
+}
+async function order(page: Page, name: string) {
+  const texts = await page.getByTestId("composer-track-scroll").evaluate((row) =>
+    [...row.querySelectorAll('[role="button"]')].map((el) => el.textContent),
+  );
+  console.log("ROW", name, JSON.stringify(texts));
+}
+const rowTo = (page: Page, left: number) =>
+  page.getByTestId("composer-track-scroll").evaluate((row, to) => (row.scrollLeft = to), left);
+
+for (const [screen, size] of Object.entries(SCREENS)) test.describe(`row ${screen}`, () => {
   if (screen !== "mac") test.use({ isMobile: true, hasTouch: true });
-  test(`the queue on ${screen}`, async ({ page }) => {
-    const agent = await openChat(page, size);
+  test(`the row on ${screen}`, async ({ page }) => {
+    const agent = await hisCase(page, size);
     try {
-      await run(agent);
-      await queue(agent, "Also tell them the battery fix is in this build.");
-      await expect(pill(page)).toBeVisible({ timeout: 10_000 });
-      await shoot(page, `10-${screen}-one`);
-      await queue(agent, "Then check the links in the first post and fix the ones that point at the old build, please, all of them.");
-      await queue(agent, "Last: make a short changelog.");
-      await queue(agent, note(1));
-      await queue(agent, note(2));
-      await expect(pill(page)).toHaveText("3 queued");
-      await shoot(page, `11-${screen}-three`);
-      await open(page);
-      await expect(page.getByTestId("composer-queue-notes")).toBeVisible();
-      if (screen === "mac") await page.getByRole("listitem").nth(1).hover();
-      await shoot(page, `12-${screen}-open`);
-      await page.getByTestId(/^composer-queue-menu-/).nth(1).click();
-      await shoot(page, `13-${screen}-row-menu`);
-      await close(page);
-      await open(page);
-      await page.getByTestId("composer-queue-pause-toggle").click();
-      await expect(pill(page)).toHaveText("Paused · 3");
-      await shoot(page, `14-${screen}-paused-open`);
-      await close(page);
-      await shoot(page, `15-${screen}-paused`);
-      if (screen === "phone") {
-        await page.setViewportSize({ width: 360, height: 492 });
-        await composerLocator(page).click();
-        await shoot(page, "16-phone-keyboard-room");
-        await open(page);
-        await shoot(page, "17-phone-short-open", ["dark"]);
-        await close(page);
-        await page.setViewportSize(PHONE);
-        await textSize(page, 18, 18);
-        await page.reload();
-        await expect(pill(page)).toBeVisible({ timeout: 30_000 });
-        await page.waitForTimeout(1000);
-        await shoot(page, "18-phone-text18");
-        await open(page);
-        await shoot(page, "19-phone-text18-open");
-      } else if (screen === "mac") {
-        await art(page);
-        await openAgentRoute(page, agent);
-        await expect(pill(page)).toBeVisible({ timeout: 30_000 });
-        await page.waitForTimeout(1500);
-        await shoot(page, "20-mac-background-picture");
-        await open(page);
-        await shoot(page, "21-mac-background-picture-open");
-      }
+      await withInstalledDirectoryPlugins(
+        [plugin("sends", "Send", "Posting 3", true, false), plugin("usage", "Gauge", "42% used", false, false)],
+        async () => {
+          await page.reload();
+          await approveClientPluginsInUi(page, ["lab-sends", "lab-usage"]);
+          await expect(page.getByText("Posting 3")).toBeVisible({ timeout: 30_000 });
+          await page.waitForTimeout(1500);
+          await order(page, screen);
+          await shoot(page, `30-${screen}-row`);
+          await rowTo(page, 9999);
+          await shoot(page, `31-${screen}-row-end`);
+          if (screen === "phone") {
+            await textSize(page, 18, 18);
+            await page.reload();
+            await expect(page.getByText("Posting 3")).toBeVisible({ timeout: 30_000 });
+            await page.waitForTimeout(1500);
+            await shoot(page, "32-phone-text18-row");
+            await rowTo(page, 9999);
+            await shoot(page, "33-phone-text18-row-end");
+            await textSize(page, 15, 16);
+          }
+          if (screen === "phone" || screen === "mac") {
+            await art(page);
+            await openAgentRoute(page, agent);
+            await expect(page.getByText("Posting 3")).toBeVisible({ timeout: 30_000 });
+            await page.waitForTimeout(1500);
+            await shoot(page, `34-${screen}-row-picture`);
+          }
+        },
+      );
     } finally {
       await agent.cleanup();
     }
   });
+});
+
+test("one card is open at a time", async ({ page }) => {
+  const agent = await openChat(page, PHONE);
+  try {
+    await withInstalledDirectoryPlugins(
+      [plugin("send", "Send", "Send waits", true, true), plugin("post", "Megaphone", "Post waits", true, true)],
+      async () => {
+        await page.reload();
+        await approveClientPluginsInUi(page, ["lab-send", "lab-post"]);
+        await expect(page.getByTestId(/^card-/)).toHaveCount(1, { timeout: 30_000 });
+        await page.waitForTimeout(1000);
+        await shoot(page, "40-one-card");
+        const first = (await page.getByTestId(/^card-/).getAttribute("data-testid"))!.slice(5);
+        const other = first === "send" ? "post" : "send";
+        await page.getByTestId(`fold-${first}`).click();
+        await expect(page.getByTestId(/^card-/)).toHaveCount(0);
+        await shoot(page, "41-both-folded", ["dark"]);
+        await page.getByTestId(`line-${first}`).click();
+        await expect(page.getByTestId(`card-${first}`)).toBeVisible();
+        await page.getByTestId(`line-${other}`).click();
+        await expect(page.getByTestId(`card-${other}`)).toBeVisible();
+        await expect(page.getByTestId(/^card-/)).toHaveCount(1);
+        await page.getByTestId(`done-${other}`).click();
+        await shoot(page, "42-after-done", ["dark"]);
+      },
+    );
+  } finally {
+    await agent.cleanup();
+  }
 });
