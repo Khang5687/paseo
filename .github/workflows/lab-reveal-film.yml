@@ -1,0 +1,104 @@
+# Throwaway: films one reply with the words in 60 and in 30 steps a second.
+name: Lab Reveal Film
+on:
+  push:
+    branches: ["lab/reveal-film*"]
+permissions:
+  contents: read
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+jobs:
+  app:
+    name: app (${{ matrix.build.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        build: [{ name: before, sha: 104536abef9d9d872e23338a17798b973e92105c }, { name: after, sha: d845de204ec415d70c54b73247cf705d5c15e727 }]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ matrix.build.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - &keys
+        name: Cache keys
+        id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      # The check (fork-check.yml) saves these; the paths must stay its paths.
+      - &modules
+        name: Restore node_modules
+        id: modules
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - &packages
+        name: Restore built packages
+        if: steps.modules.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules/.fork-packages-stamp
+            packages/*/dist
+            packages/expo-two-way-audio/build
+            packages/highlight/src/generated
+            packages/protocol/codegen/generated
+            packages/protocol/src/generated
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
+      - &prepare
+        name: Install and build what the caches did not bring
+        run: NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+      - name: Restore Metro cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /tmp/metro-cache
+          key: fork-check-metro-${{ github.run_id }}
+          restore-keys: fork-check-metro-
+      - name: Export the web app
+        run: |
+          (cd packages/app && npx expo export --platform web)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-${{ matrix.build.name }}
+          path: packages/app/dist
+          retention-days: 7
+
+  film:
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - *keys
+      - *modules
+      - *packages
+      - *prepare
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: ${{ runner.temp }}/apps
+      - name: Film
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb xauth ffmpeg
+          npx playwright install --with-deps chromium
+          cd packages/app
+          for build in before after; do
+            E2E_WEB_DIST_DIR="$RUNNER_TEMP/apps/app-$build" FILM_OUT="$RUNNER_TEMP/film/$build" \
+              xvfb-run -a --server-args="-screen 0 1440x900x24" \
+              npx playwright test --project=browser --workers=1 --retries=1 reveal-film
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: film
+          path: |
+            ${{ runner.temp }}/film
+            packages/app/test-results
+          retention-days: 14
