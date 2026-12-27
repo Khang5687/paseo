@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import com.facebook.react.ReactActivity
 import com.facebook.react.ReactHost
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.interfaces.fabric.ReactSurface
@@ -40,7 +41,7 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   private var isLettingGo = false
 
   /** The activity that was made while the old engine ended. */
-  private var newActivity: Activity? = null
+  private var newActivity: ReactActivity? = null
 
   /** A tap that came while the old engine ended. Expo gave it to the JavaScript that was ending. */
   private var lostTap: Intent? = null
@@ -100,7 +101,7 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
     (context as? Activity)?.let {
       SeenTaps.takeOldTapOut(it)
       if (isLettingGo) {
-        newActivity = it
+        newActivity = it as? ReactActivity
         lostTap = it.intent?.takeIf(SeenTaps::isTap)
       }
     }
