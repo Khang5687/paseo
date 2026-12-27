@@ -1784,10 +1784,12 @@ test.describe("Settings toggle, route focus, and send shortcuts", () => {
         await expectReadyToSend(page);
         await composer.press("Control+Enter");
         await expectComposerText(composer, "");
-        await expect(page.getByText("Follow-up", { exact: true })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Send queued message" })).toHaveCount(
-          behavior === "Queue" ? 1 : 0,
-        );
+        if (behavior === "Queue") {
+          await expect(page.getByTestId("composer-queue-pill")).toHaveText("Next: Follow-up");
+        } else {
+          await expect(page.getByText("Follow-up", { exact: true })).toBeVisible();
+          await expect(page.getByTestId("composer-queue-pill")).toHaveCount(0);
+        }
       } finally {
         await agent.cleanup();
       }
