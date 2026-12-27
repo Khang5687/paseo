@@ -7,7 +7,7 @@ import { EditingTextInput } from "./text-input.native";
 import type { EditingTextInputHandle } from "./types";
 
 interface FakeInput {
-  report: (text: string) => void;
+  report: (text: string, at: number) => void;
   isHidden: boolean;
 }
 
@@ -38,6 +38,7 @@ vi.mock("@gorhom/bottom-sheet", () => ({ BottomSheetTextInput: () => null }));
 vi.mock("@mattermost/react-native-paste-input", () => ({
   default: forwardRef(function NativeInput(
     props: {
+      onChange: (event: { timeStamp: number }) => void;
       onChangeText: (text: string) => void;
       onBlur: (event: null) => void;
       autoFocus?: boolean;
@@ -49,8 +50,10 @@ vi.mock("@mattermost/react-native-paste-input", () => ({
     const latest = React.useRef(props);
     latest.current = props;
     self.isHidden = props.accessibilityElementsHidden === true;
-    self.report = (text) => {
-      if (phone.focused === self) latest.current.onChangeText(text);
+    self.report = (text, at) => {
+      if (phone.focused !== self) return;
+      latest.current.onChange({ timeStamp: at });
+      latest.current.onChangeText(text);
     };
     const reportBlur = React.useCallback(() => latest.current.onBlur(null), []);
     const lose = () => {
@@ -107,14 +110,17 @@ afterEach(() => {
   act(() => root.unmount());
   phone.closing.clear();
   Object.assign(Platform, { OS: platform });
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
-const type = (text: string) => act(() => phone.focused!.report(text));
+/** `ago` ms ago is when the phone got it: JavaScript may hear it late. */
+const type = (text: string, ago = 0) =>
+  act(() => phone.focused!.report(text, performance.now() - ago));
 /** What the composer does on Send: with or without closing the keyboard. */
 function send({ closesKeyboard }: { closesKeyboard: boolean }) {
   act(() => {
-    void editor.current!.finishWord!()!.then((text) => sent.push(text));
+    void editor.current!.finishWord!(performance.now())!.then((text) => sent.push(text));
     if (closesKeyboard) editor.current!.blur();
     editor.current!.reset();
   });
@@ -174,6 +180,21 @@ describe("the last word of a message", () => {
     expect(editor.current!.getText()).toBe("n");
   });
 
+  it("a busy app hears the next message on the old input, and it still starts in the new box", async () => {
+    type("Thre");
+    send({ closesKeyboard: false });
+    // JavaScript was stuck for 300 ms, and hears all of this at once.
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 300);
+    type("Three", 250);
+    type("Threen", 120);
+    type("Threene", 20);
+    expect(editor.current!.getText()).toBe("ne");
+    expect(changes).toEqual(["n", "ne"]);
+    await wait(80);
+    expect(sent).toEqual(["Three"]);
+    expect(editor.current!.getText()).toBe("ne");
+  });
+
   it("a keyboard that never says it closes holds a message no longer than 0.3 seconds", async () => {
     type("Eigh");
     send({ closesKeyboard: true });
@@ -184,6 +205,6 @@ describe("the last word of a message", () => {
 
   it("nothing waits when the box has no focus", () => {
     phone.focused = null;
-    expect(editor.current!.finishWord!()).toBeNull();
+    expect(editor.current!.finishWord!(performance.now())).toBeNull();
   });
 });

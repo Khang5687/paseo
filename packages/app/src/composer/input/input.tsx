@@ -16,7 +16,13 @@ import {
 } from "@/composer/editing-session";
 import { useComfortPart } from "@/appearance/comfort";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { View, Platform, Text, type LayoutChangeEvent } from "react-native";
+import {
+  View,
+  Platform,
+  Text,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+} from "react-native";
 import {
   useState,
   useRef,
@@ -964,8 +970,8 @@ function SendButtonTooltip({
   shouldShow: boolean;
   canPressLoadingButton: boolean;
   onSubmitLoadingPress: (() => void) | undefined;
-  onDefaultSendAction: () => void;
-  onLongPressSend: () => void;
+  onDefaultSendAction: (event: GestureResponderEvent) => void;
+  onLongPressSend: (event: GestureResponderEvent) => void;
   isSendButtonDisabled: boolean;
   submitAccessibilityLabel: string;
   submitAccessibilityHint: string | undefined;
@@ -1943,16 +1949,16 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     ]);
 
     // Only a finger on Send can overtake the keyboard. Enter comes in order behind the letters.
-    const isPressingSendRef = useRef(false);
-    const pressSend = useCallback((send: () => void) => {
-      isPressingSendRef.current = true;
+    const sendPressRef = useRef<GestureResponderEvent | null>(null);
+    const pressSend = useCallback((send: () => void, event: GestureResponderEvent) => {
+      sendPressRef.current = event;
       send();
-      isPressingSendRef.current = false;
+      sendPressRef.current = null;
     }, []);
-    const finishWord = useCallback(
-      () => (isPressingSendRef.current ? (textInputRef.current?.finishWord?.() ?? null) : null),
-      [],
-    );
+    const finishWord = useCallback(() => {
+      if (!sendPressRef.current) return null;
+      return textInputRef.current?.finishWord?.(sendPressRef.current.timeStamp) ?? null;
+    }, []);
 
     const handleSendMessage = useCallback(
       (activeTurnBehavior: ActiveTurnBehavior) => {
@@ -2050,21 +2056,24 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const alternateSendAction = resolveAlternateSendAction(sendActionContext);
 
-    const handleLongPressSend = useCallback(() => {
-      if (sendTapGuard?.allowsSend() === false) return;
-      if (alternateSendAction && supportsTouchHaptics) {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      }
-      sendTapGuard?.sentByLongPress();
-      pressSend(handleAlternateSendAction);
-    }, [alternateSendAction, handleAlternateSendAction, pressSend, sendTapGuard]);
+    const handleLongPressSend = useCallback(
+      (event: GestureResponderEvent) => {
+        if (sendTapGuard?.allowsSend() === false) return;
+        if (alternateSendAction && supportsTouchHaptics) {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        }
+        sendTapGuard?.sentByLongPress();
+        pressSend(handleAlternateSendAction, event);
+      },
+      [alternateSendAction, handleAlternateSendAction, pressSend, sendTapGuard],
+    );
 
     // The button only. Enter leaves no finger over the button that takes the place of Send.
     const handleSendPress = useMemo(() => {
-      const press = () => {
+      const press = (event: GestureResponderEvent) => {
         if (sendTapGuard?.allowsSend() === false) return;
         sendTapGuard?.sent();
-        pressSend(handleDefaultSendAction);
+        pressSend(handleDefaultSendAction, event);
       };
       // A phone's keyboard may put words back in the box between the two taps of a double tap.
       return isNative && sendTapGuard ? sendTapGuard.guardPress(press) : press;

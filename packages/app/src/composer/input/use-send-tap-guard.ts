@@ -11,7 +11,9 @@ export interface SendTapHandlers {
   coverLeft: () => void;
   allowsSend: () => boolean;
   /** `press`, for Send and the buttons that take its place: a press of the same tap does nothing. */
-  guardPress: (press: () => void) => () => void;
+  guardPress: <Press extends unknown[]>(
+    press: (...event: Press) => void,
+  ) => (...event: Press) => void;
 }
 
 /** One guard per composer; see `SendTapGuard`. */
@@ -40,9 +42,10 @@ export function useSendTapGuard(): SendTapHandlers {
   const allowsSend = useCallback(() => guard.allowsSend(), [guard]);
 
   const guardPress = useCallback(
-    (press: () => void) => () => {
-      if (guard.allowsPress()) press();
-    },
+    <Press extends unknown[]>(press: (...event: Press) => void) =>
+      (...event: Press) => {
+        if (guard.allowsPress()) press(...event);
+      },
     [guard],
   );
 

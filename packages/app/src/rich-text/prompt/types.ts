@@ -95,7 +95,7 @@ export interface PromptEditorHandle {
   replaceText(text: string, selection?: PromptSelection, options?: PromptReplaceOptions): void;
   setSelection(selection: PromptSelection): void;
   /** See `EditingTextInputHandle`. */
-  finishWord?(): Promise<string> | null;
+  finishWord?(pressedAt: number): Promise<string> | null;
   /** Clears text and undo history. Keeps focus intent. */
   reset(): void;
 }

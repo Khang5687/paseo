@@ -29,6 +29,8 @@ export class LastWords {
 
   constructor(
     private text: string,
+    /** When his finger was on Send, on the clock of `performance.now()`. */
+    private readonly pressedAt: number,
     private readonly input: { blur(): void; giveFocusToNext(): void; onOver(): void },
   ) {
     this.heard = new Promise((resolve) => {
@@ -39,8 +41,12 @@ export class LastWords {
     this.subscriptions.push(AppState.addEventListener("change", this.end));
   }
 
-  hear(text: string): void {
+  /** `reportedAt` is when the phone got this change. Returns the letters of his next message. */
+  hear(text: string, reportedAt: number): string {
+    const isOfNext = !this.closesKeyboard && reportedAt - this.pressedAt > NO_SIGN_MS;
+    if (isOfNext && text.startsWith(this.text)) return text.slice(this.text.length);
     this.text = text;
+    return "";
   }
 
   closeKeyboard(): void {

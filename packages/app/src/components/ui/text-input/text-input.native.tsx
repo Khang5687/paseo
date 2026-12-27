@@ -61,6 +61,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     const isInsideBottomSheet = useIsInsideBottomSheet();
     const {
       initialValue = "",
+      onChange,
       onChangeText,
       onSelectionChange,
       onPasteImages,
@@ -94,6 +95,8 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     const resetTextRef = useRef("");
     const lastWordsRef = useRef<LastWords | null>(null);
     const leftBehindTextRef = useRef("");
+    /** When the phone got the change that JavaScript hears now. */
+    const changedAtRef = useRef(0);
     // Fabric re-measures the Android input when its `text` prop changes. A native edit only
     // refreshes a cached spannable, and batched IME deletes (Gboard hold-to-delete) leave the
     // measured height at the previous content, so an emptied draft keeps several lines. Render
@@ -122,6 +125,29 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
       setReplacement((current) => ({ ...current, autoFocus }));
     }, []);
 
+    const replaceText = useCallback<EditingTextInputHandle["replaceText"]>(
+      (nextText, selection) => {
+        textRef.current = nextText;
+        bumpTextRevision();
+        // The new input starts with this text, and the old one may still hold his last letter.
+        if (isAwaitingReplacementRef.current) return;
+        if (inputRef.current?.replaceText) {
+          inputRef.current.replaceText(nextText, selection);
+          return;
+        }
+        if (nextText === "") {
+          inputRef.current?.clear?.();
+          return;
+        }
+        inputRef.current?.setNativeProps?.({
+          text: nextText,
+          ...(selection ? { selection } : {}),
+        });
+        if (selection) inputRef.current?.setSelection?.(selection.start, selection.end);
+      },
+      [],
+    );
+
     useImperativeHandle(
       ref,
       () => ({
@@ -139,11 +165,11 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           }
           input?.focus();
         },
-        finishWord: () => {
+        finishWord: (pressedAt) => {
           const input = inputRef.current;
           if (isAwaitingReplacementRef.current || !input?.isFocused?.()) return null;
           lastWordsRef.current?.end();
-          const lastWords = new LastWords(textRef.current, {
+          const lastWords = new LastWords(textRef.current, pressedAt, {
             blur: () => input.blur(),
             giveFocusToNext: () => inputRef.current?.focus(),
             onOver: () => {
@@ -169,23 +195,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         },
         isFocused: () => inputRef.current?.isFocused?.() ?? false,
         getText: () => textRef.current,
-        replaceText: (nextText, selection) => {
-          textRef.current = nextText;
-          bumpTextRevision();
-          if (inputRef.current?.replaceText) {
-            inputRef.current.replaceText(nextText, selection);
-            return;
-          }
-          if (nextText === "") {
-            inputRef.current?.clear?.();
-            return;
-          }
-          inputRef.current?.setNativeProps?.({
-            text: nextText,
-            ...(selection ? { selection } : {}),
-          });
-          if (selection) inputRef.current?.setSelection?.(selection.start, selection.end);
-        },
+        replaceText,
         setSelection: (selection) => {
           if (inputRef.current?.setSelection) {
             inputRef.current.setSelection(selection.start, selection.end);
@@ -221,14 +231,27 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         },
         getNativeRef: () => inputRef.current?.getNativeRef?.() ?? inputRef.current,
       }),
-      [setReplacementFocus],
+      [replaceText, setReplacementFocus],
     );
 
     const { revision, leftBehind } = replacement;
-    const hearLastWords = useCallback((text: string) => {
-      leftBehindTextRef.current = text;
-      lastWordsRef.current?.hear(text);
-    }, []);
+    const handleChange = useCallback(
+      (event: Parameters<NonNullable<typeof onChange>>[0]) => {
+        changedAtRef.current = event.timeStamp;
+        onChange?.(event);
+      },
+      [onChange],
+    );
+    const hearLastWords = useCallback(
+      (text: string) => {
+        leftBehindTextRef.current = text;
+        const next = lastWordsRef.current?.hear(text, changedAtRef.current);
+        if (!next) return;
+        replaceText(next, { start: next.length, end: next.length });
+        onChangeText?.(next);
+      },
+      [onChangeText, replaceText],
+    );
     const handleBlur = useCallback(
       (event: Parameters<NonNullable<typeof onBlur>>[0]) => {
         onBlur?.(event);
@@ -255,7 +278,9 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           }
         }
         textRef.current = nextText;
-        lastWordsRef.current?.hear(nextText);
+        if (!lastWordsRef.current?.isLeftBehind) {
+          lastWordsRef.current?.hear(nextText, changedAtRef.current);
+        }
         // Soft and hardware keyboards type without touching the app's root view.
         reportNativeUserActivity();
         onChangeText?.(nextText);
@@ -321,6 +346,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
               style: [props.style, LEFT_BEHIND_STYLE],
               // The same text the input holds, or React Native would write over the last word.
               defaultValue: leftBehindTextRef.current,
+              onChange: handleChange,
               onChangeText: hearLastWords,
               onBlur: handleBlur,
             },
@@ -332,6 +358,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           ...props,
           autoFocus,
           defaultValue: textRef.current,
+          onChange: handleChange,
           onChangeText: handleChangeText,
           onSelectionChange: handleSelectionChange,
           onBlur: handleBlur,

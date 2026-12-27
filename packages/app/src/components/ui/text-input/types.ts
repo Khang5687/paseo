@@ -23,7 +23,7 @@ export interface EditingTextInputHandle {
    * `blur()` or `reset()` as usual: the promise gives the text with that letter in it. Null when
    * nothing can be late. Only the native input has it.
    */
-  finishWord?(): Promise<string> | null;
+  finishWord?(pressedAt: number): Promise<string> | null;
   /** Clear the editor and reset its intrinsic layout, preserving focus intent. */
   reset(): void;
   getNativeRef(): unknown;

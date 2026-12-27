@@ -105,7 +105,7 @@ function DocumentEditor(props: PromptEditorProps): ReactElement {
       getText: () => inputRef.current?.getText() ?? "",
       getSnapshot,
       replaceText,
-      finishWord: () => inputRef.current?.finishWord?.() ?? null,
+      finishWord: (pressedAt) => inputRef.current?.finishWord?.(pressedAt) ?? null,
       setSelection: (selection) => {
         selectionRef.current = selection;
         inputRef.current?.setSelection(selection);
