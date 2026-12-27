@@ -516,6 +516,15 @@ const LEGACY_PROVIDER_IDS = new Set(["claude", "codex", "opencode"]);
 const FULL_AGENT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MIN_VERSION_ALL_PROVIDERS = "0.1.45";
 const MIN_VERSION_EXPLICIT_WORKSPACE_RECOVERY = "0.1.105";
+interface SendAgentMessageOptions {
+  /** The message was spoken: the agent gets it in the spoken-input tag. */
+  spokenInput?: SpokenInputSource;
+  steer?: boolean;
+  attachmentRefs?: InlineAttachmentRef[];
+}
+
+type SendAgentMessageResult = { ok: true } | { ok: false; error: string };
+
 /** The chats a request changes, apart from messages. Reads never wait for a picture. */
 function chatsToKeepInOrder(msg: SessionInboundMessage): string[] {
   switch (msg.type) {
@@ -7022,21 +7031,51 @@ export class Session {
   /**
    * Handle text message to agent (with optional image attachments)
    */
-  private async handleSendAgentMessage(
+  private handleSendAgentMessage(
     agentId: string,
     text: string,
     messageId?: string,
     images?: Array<{ data: string; mimeType: string }>,
     attachments?: AgentAttachment[],
     runOptions?: AgentRunOptions,
-    options?: {
-      /** The message was spoken: the agent gets it in the spoken-input tag. */
-      spokenInput?: SpokenInputSource;
-      steer?: boolean;
-      attachmentRefs?: InlineAttachmentRef[];
-    },
-  ): Promise<{ ok: true } | { ok: false; error: string }> {
-    await requestsAhead(agentId);
+    options?: SendAgentMessageOptions,
+  ): Promise<SendAgentMessageResult> {
+    return inChatOrder(
+      agentId,
+      (letOthersPass) =>
+        this.sendAgentMessageInOrder({
+          agentId,
+          text,
+          messageId,
+          images,
+          attachments,
+          runOptions,
+          options,
+          letOthersPass,
+        }),
+      { slow: carriesPictures({ images, attachments }) },
+    );
+  }
+
+  private async sendAgentMessageInOrder({
+    agentId,
+    text,
+    messageId,
+    images,
+    attachments,
+    runOptions,
+    options,
+    letOthersPass,
+  }: {
+    agentId: string;
+    text: string;
+    messageId?: string;
+    images?: Array<{ data: string; mimeType: string }>;
+    attachments?: AgentAttachment[];
+    runOptions?: AgentRunOptions;
+    options?: SendAgentMessageOptions;
+    letOthersPass: () => void;
+  }): Promise<SendAgentMessageResult> {
     this.sessionLogger.info(
       {
         agentId,
@@ -7064,6 +7103,7 @@ export class Session {
       attachmentRefs: options?.attachmentRefs,
       logger: this.sessionLogger,
     });
+    letOthersPass();
 
     try {
       await this.resumePausedForOwner(agentId);
