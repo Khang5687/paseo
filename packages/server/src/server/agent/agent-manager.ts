@@ -1066,6 +1066,8 @@ export interface AgentPromptSubmissionOptions extends AgentRunOptions {
   authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Initiating caller context for turn/permission hooks; stripped before provider `run`. */
   caller?: DaemonCaller;
+  /** The message queue keeps the prompt when no turn starts, so the chat may not show it as sent. */
+  fromQueue?: boolean;
 }
 
 export interface AgentPromptSteerOptions extends AgentSteerOptions {
@@ -1079,6 +1081,8 @@ export interface AgentPromptSteerOptions extends AgentSteerOptions {
   allowReplace?: boolean;
   /** Initiating caller context for cross-account steer policy; stripped before provider `steer`. */
   caller?: DaemonCaller;
+  /** See {@link AgentPromptSubmissionOptions.fromQueue}. */
+  fromQueue?: boolean;
 }
 
 function stripSteerOptions(
@@ -1117,6 +1121,7 @@ function toProviderRunOptions(options?: AgentPromptSubmissionOptions): AgentRunO
     uploadedImagesByMessageId: _byMsg,
     authorsByMessageId: _authors,
     caller: _caller,
+    fromQueue: _fromQueue,
     ...providerOptions
   } = options;
   return providerOptions;
@@ -1130,6 +1135,7 @@ function toProviderSteerOptions(options?: AgentPromptSteerOptions): AgentSteerOp
     authorsByMessageId: _authors,
     allowReplace: _allowReplace,
     caller: _caller,
+    fromQueue: _fromQueue,
     ...providerOptions
   } = options;
   return providerOptions;
@@ -1204,6 +1210,8 @@ type SnapshotOverrides = NonNullable<Parameters<AgentStorage["applySnapshot"]>[1
 interface HandleStreamEventOptions {
   delivery?: TimelineDelivery;
   fromHistory?: boolean;
+  /** The turn never started, and its prompt still waits in the message queue. */
+  promptStaysQueued?: boolean;
 }
 
 interface StreamEventDispatch {
@@ -7122,20 +7130,7 @@ export class AgentManager {
       this.clearPendingSubmittedPrompt(agentId, options);
       if (error instanceof AgentTurnStartCanceledError) {
         if (!pendingRun.settled) {
-          if (options?.clientMessageId) {
-            await this.recordSubmittedPrompt(
-              agent,
-              effectivePrompt,
-              options.clientMessageId,
-              "rejected",
-              {
-                messageId: options.clientMessageId,
-                uploadedImages: options.uploadedImages,
-                uploadedImagesByMessageId: options.uploadedImagesByMessageId,
-                authorsByMessageId: options.authorsByMessageId,
-              },
-            );
-          }
+          await this.recordRefusedPrompt(agent, effectivePrompt, options);
           await this.handleStreamEvent(agent, {
             type: "turn_canceled",
             provider: agent.provider,
@@ -7166,25 +7161,12 @@ export class AgentManager {
       this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
       try {
         // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
-        if (options?.clientMessageId) {
-          await this.recordSubmittedPrompt(
-            agent,
-            effectivePrompt,
-            options.clientMessageId,
-            "rejected",
-            {
-              messageId: options.clientMessageId,
-              uploadedImages: options.uploadedImages,
-              uploadedImagesByMessageId: options.uploadedImagesByMessageId,
-              authorsByMessageId: options.authorsByMessageId,
-            },
-          );
-        }
-        await this.handleStreamEvent(agent, {
-          type: "turn_failed",
-          provider: agent.provider,
-          error: errorMsg,
-        });
+        await this.recordRefusedPrompt(agent, effectivePrompt, options);
+        await this.handleStreamEvent(
+          agent,
+          { type: "turn_failed", provider: agent.provider, error: errorMsg },
+          { promptStaysQueued: options?.fromQueue },
+        );
         const wakeFollowUp = this.finalizeForegroundTurn(agent);
         if (wakeFollowUp) this.queuedFollowUpHook?.onForegroundTurnFinalized(agent.id);
       } finally {
@@ -8231,6 +8213,16 @@ export class AgentManager {
     this.touchUpdatedAt(agent);
     this.emitState(agent);
     return cause === "stop" ? { status: "settled" } : { status: "not_running" };
+  }
+
+  /** Cancels a run whose turn has not started yet, for the prompt that takes its place. */
+  async cancelStartingRun(agentId: string): Promise<void> {
+    await this.runForegroundMutation(agentId, async () => {
+      const run = this.runs.getPendingRun(agentId);
+      if (!run || run.start.status === "started") return;
+      const result = await this.cancelAgentRunNow({ agentId, cause: "replace" });
+      if (result.status === "refused") throw new AgentRunCancellationError(agentId, "replace");
+    });
   }
 
   private async cancelAgentRunNow({
@@ -10549,7 +10541,7 @@ export class AgentManager {
     eventTurnId: string | undefined;
     isForegroundEvent: boolean;
     terminalDisposition: ActiveTurnTerminalDisposition;
-    options: { fromHistory?: boolean } | undefined;
+    options: HandleStreamEventOptions | undefined;
   }): Promise<void> {
     const { agent, event, eventTurnId, isForegroundEvent, terminalDisposition, options } = params;
     this.logger.warn(
@@ -11032,6 +11024,21 @@ export class AgentManager {
     this.emitState(agent);
   }
 
+  /** Shows a prompt no turn took. A queued one still waits, and is shown where it goes out. */
+  private async recordRefusedPrompt(
+    agent: ActiveManagedAgent,
+    prompt: AgentPromptInput,
+    options: AgentPromptSubmissionOptions | undefined,
+  ): Promise<void> {
+    if (!options?.clientMessageId || options.fromQueue) return;
+    await this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
+      messageId: options.clientMessageId,
+      uploadedImages: options.uploadedImages,
+      uploadedImagesByMessageId: options.uploadedImagesByMessageId,
+      authorsByMessageId: options.authorsByMessageId,
+    });
+  }
+
   private async recordSubmittedPrompt(
     agent: ActiveManagedAgent,
     prompt: AgentPromptInput,
@@ -11154,7 +11161,7 @@ export class AgentManager {
     agent: ActiveManagedAgent,
     provider: AgentProvider,
     message: string,
-    options?: { fromHistory?: boolean },
+    options?: HandleStreamEventOptions,
   ): Promise<void> {
     if (options?.fromHistory) {
       return;
@@ -11165,13 +11172,19 @@ export class AgentManager {
       return;
     }
 
-    const text = `${SYSTEM_ERROR_PREFIX} ${normalized}`;
+    // Clients offer to send the last message again under a system error. It answered no message
+    // here, and sending a copy beside the queued one would send it twice.
+    const item: AgentTimelineItem = options?.promptStaysQueued
+      ? {
+          type: "notification",
+          level: "error",
+          message: `A queued message could not go out: ${normalized}\n\nIt stays in the queue.`,
+        }
+      : { type: "assistant_message", text: `${SYSTEM_ERROR_PREFIX} ${normalized}` };
     const lastItem = await this.timeline.lastItem({ agentId: agent.id });
-    if (lastItem?.type === "assistant_message" && lastItem.text === text) {
+    if (isDeepStrictEqual(lastItem, item)) {
       return;
     }
-
-    const item: AgentTimelineItem = { type: "assistant_message", text };
     await this.recordAndDispatchTimelineItem(agent.id, item, provider);
   }
 

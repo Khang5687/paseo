@@ -1,3 +1,4 @@
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { getIncomingAgentMessage, type StreamItem, type UserMessageItem } from "@/types/stream";
 
 /** Rows that can follow a failure without the chat having moved on. */
@@ -31,4 +32,20 @@ export function findRetryMessage(input: {
     }
   }
   return null;
+}
+
+/**
+ * Sends the refused message itself when it still waits in the host's queue. A copy beside it would
+ * reach the agent twice.
+ */
+// COMPAT(refusedQueuedPromptRow): added in v0.22.4, remove after 2027-06-27. Newer hosts show a
+// queued message in the chat only once it went out, so no failure there answers a waiting one.
+export async function sendFromQueue(
+  client: Pick<DaemonClient, "promoteAgentQueueItem">,
+  agentId: string,
+  message: Pick<UserMessageItem, "clientMessageId">,
+): Promise<boolean> {
+  if (!message.clientMessageId) return false;
+  const result = await client.promoteAgentQueueItem(agentId, message.clientMessageId, "steer");
+  return result.promoted || result.reason === "already_dispatching";
 }

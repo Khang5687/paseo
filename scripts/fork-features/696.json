@@ -1,0 +1,10 @@
+{
+  "pr": 696,
+  "title": "fix(server): a queued message is in the chat only once it went out",
+  "tests": [
+    "packages/app/src/agent-stream/turn-failure/failure.test.ts",
+    "packages/server/src/server/agent/agent-messages/durability.test.ts",
+    "packages/server/src/server/daemon-e2e/refused-queued-message.e2e.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/queue-controls.spec.ts"]
+}

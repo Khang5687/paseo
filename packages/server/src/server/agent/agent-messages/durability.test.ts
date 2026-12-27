@@ -22,7 +22,7 @@ import {
   type DaemonDatabase,
   type SchemaModule,
 } from "../../database/index.js";
-import { AgentTurnStartRejectedError } from "../agent-prompt.js";
+import { AgentTurnStartRejectedError, AgentTurnStartTimeoutError } from "../agent-prompt.js";
 import type { AgentPromptInput, AgentTimelineItem } from "../agent-sdk-types.js";
 import {
   agentMessageQueueSchema,
@@ -64,6 +64,9 @@ interface DaemonOptions {
   /** The provider takes the prompt and the daemon dies before hearing back. */
   neverAnswers?: boolean;
   refuseStart?: () => boolean;
+  /** The provider takes the first prompt, but starts its turn only after the wait for it is over. */
+  startsLate?: Promise<void>;
+  cancelStart?: () => Promise<void>;
   failClearRecipient?: () => boolean;
   history?: Record<string, AgentTimelineItem[]>;
   status?: Record<string, "active" | "archived" | "deleted">;
@@ -161,6 +164,7 @@ function openDaemon(paseoHome: string, options: DaemonOptions = {}) {
     onClearedMessageIdsPurged: (recipientId, ids) => {
       purgedClearedIds.push({ recipientId, ids });
     },
+    cancelStart: options.cancelStart,
     readHistory: async (recipientId) => options.history?.[recipientId] ?? [],
     dispatch: async (request) => {
       if (!request.admit()) throw new Error("The prompt was not admitted");
@@ -172,6 +176,8 @@ function openDaemon(paseoHome: string, options: DaemonOptions = {}) {
         authors: request.authorsByMessageId,
       });
       dispatchTracker.record(request.messageIds);
+      if (options.startsLate && sent.length === 1)
+        throw new AgentTurnStartTimeoutError("no answer yet", options.startsLate);
       if (options.neverAnswers) await new Promise<never>(() => {});
       running = true;
       return "turn_started";
@@ -694,6 +700,66 @@ test("a provider that refuses to start the turn leaves the queue held, not retri
   await daemon.delivery.promote("parent", "report", "steer");
   await expect(receipt.dispatched).resolves.toBe("turn_started");
   await daemon.delivery.close();
+});
+
+test("a turn that starts after the wait for it was over takes its message out of the queue", async () => {
+  const { promise: startsLate, resolve: start } = Promise.withResolvers<void>();
+  const daemon = openDaemon(await createHome(), { startsLate });
+  await Promise.all([
+    queue(daemon.delivery, "slow", { activeTurnBehavior: "steer" }),
+    queue(daemon.delivery, "behind"),
+  ]);
+  await daemon.settle();
+  expect(await daemon.saved("parent")).toEqual([
+    { id: "slow", state: "queued", held: true },
+    { id: "behind", state: "queued", held: true },
+  ]);
+
+  // The queue works again, so what waits behind it goes out on its own.
+  start();
+  await daemon.settle();
+  await daemon.tick();
+  expect(daemon.ids()).toEqual([["slow"], ["behind"]]);
+  expect(await daemon.saved("parent")).toEqual([]);
+  await daemon.delivery.close();
+});
+
+test("Send now on a message whose turn may still start sends it only when that turn does not", async () => {
+  for (const startsAfterAll of [true, false]) {
+    const { promise: startsLate, resolve, reject } = Promise.withResolvers<void>();
+    const daemon = openDaemon(await createHome(), { startsLate });
+    await queue(daemon.delivery, "slow", { activeTurnBehavior: "steer" });
+    await daemon.settle();
+
+    await daemon.delivery.promote("parent", "slow", "steer");
+    await daemon.settle();
+    expect(daemon.ids()).toEqual([["slow"]]);
+
+    if (startsAfterAll) resolve();
+    else reject(new Error("canceled"));
+    await daemon.settle();
+    expect(daemon.ids()).toEqual(startsAfterAll ? [["slow"]] : [["slow"], ["slow"]]);
+    expect(await daemon.saved("parent")).toEqual([]);
+    await daemon.delivery.close();
+  }
+});
+
+test("an interrupting Send now gives up a start that hangs, unless it came through first", async () => {
+  for (const startsFirst of [true, false]) {
+    const { promise: startsLate, resolve, reject } = Promise.withResolvers<void>();
+    const daemon = openDaemon(await createHome(), {
+      startsLate,
+      cancelStart: async () => (startsFirst ? resolve() : reject(new Error("canceled"))),
+    });
+    await queue(daemon.delivery, "slow", { activeTurnBehavior: "steer" });
+    await daemon.settle();
+
+    await daemon.delivery.promote("parent", "slow", "interrupt");
+    await daemon.settle();
+    expect(daemon.ids()).toEqual(startsFirst ? [["slow"]] : [["slow"], ["slow"]]);
+    expect(await daemon.saved("parent")).toEqual([]);
+    await daemon.delivery.close();
+  }
 });
 
 test("a message that cannot be read is dropped instead of blocking the ones behind it", async () => {

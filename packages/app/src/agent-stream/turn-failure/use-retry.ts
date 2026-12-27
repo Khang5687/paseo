@@ -16,7 +16,7 @@ import { hostSupportsFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import type { StreamItem, UserMessageItem } from "@/types/stream";
-import { findRetryMessage } from "./retry";
+import { findRetryMessage, sendFromQueue } from "./retry";
 
 const NO_ITEMS: readonly StreamItem[] = [];
 
@@ -32,6 +32,13 @@ async function sendAgain(
   message: UserMessageItem,
 ): Promise<void> {
   const { serverId, agentId } = target;
+  const { serverInfo } = useSessionStore.getState().sessions[serverId] ?? {};
+  if (
+    hostSupportsFeature(serverInfo, "agentMessageQueue") &&
+    (await sendFromQueue(client, agentId, message))
+  ) {
+    return;
+  }
   const images = await Promise.all(
     (message.images ?? []).map((image) => acquireUserMessageImage({ image, client, serverId })),
   );
@@ -41,10 +48,7 @@ async function sendAgain(
     text: message.text,
     attachments: composeRewoundAttachments({ ...message, images }),
     attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
-      supportsForgeAttachments: hostSupportsFeature(
-        useSessionStore.getState().sessions[serverId]?.serverInfo,
-        "forgeSearch",
-      ),
+      supportsForgeAttachments: hostSupportsFeature(serverInfo, "forgeSearch"),
     }),
     submission: createMessageSubmissionWriter(serverId),
     outbox: createComposerOutbox(serverId, agentId),
