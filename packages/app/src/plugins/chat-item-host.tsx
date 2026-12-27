@@ -20,6 +20,8 @@ interface PluginChatItemHostProps<Target extends ChatItemProps> {
   /** The chat the item belongs to, handed to the component as props. Keep the object stable. */
   target: Target;
   Component: ComponentType<ChatItemHostProps & Target>;
+  /** The component threw and is not drawn. Keep the function stable. */
+  onFailed?(): void;
 }
 
 /** Draws one plugin component for one chat, behind its own error boundary and environment. */
@@ -27,15 +29,21 @@ export function PluginChatItemHost<Target extends ChatItemProps>({
   plugin,
   target,
   Component,
+  onFailed,
 }: PluginChatItemHostProps<Target>) {
   // `withUnistyles` drops type parameters, so Target stays on this side of it.
   const renderItem = useCallback(
     (hostProps: ChatItemHostProps) => (
-      <SurfaceErrorBoundary installation={plugin} resetKey={target.agentId} Surface={Component}>
+      <SurfaceErrorBoundary
+        installation={plugin}
+        resetKey={target.agentId}
+        Surface={Component}
+        onFailed={onFailed}
+      >
         <Component {...hostProps} {...target} />
       </SurfaceErrorBoundary>
     ),
-    [Component, plugin, target],
+    [Component, onFailed, plugin, target],
   );
   return (
     <ThemedChatItemHost plugin={plugin} renderItem={renderItem} uniProps={pluginThemeMapping} />

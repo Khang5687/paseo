@@ -69,5 +69,12 @@ function ComposerCard({
     () => ({ workspaceId, agentId, isOpen, ...place }),
     [agentId, isOpen, place, workspaceId],
   );
-  return <PluginChatItemHost plugin={plugin} target={target} Component={Component} />;
+  return (
+    <PluginChatItemHost
+      plugin={plugin}
+      target={target}
+      Component={Component}
+      onFailed={place.close}
+    />
+  );
 }

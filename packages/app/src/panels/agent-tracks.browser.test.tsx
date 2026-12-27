@@ -1,4 +1,5 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { act } from "react";
 import { Text, View } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -6,10 +7,12 @@ import type * as AgentQueueModule from "@/agent-queue";
 import type { AgentQueueSnapshot } from "@/agent-queue";
 import { QueueMessageBoxProvider } from "@/composer/queue/message-box";
 import { ComposerStatusLine } from "@/composer/status-line";
+import { ComposerTrackBar } from "@/composer/tracks";
+import { SideTopicsChip } from "@/side-topics/chip";
 import type * as PluginsModule from "@/plugins";
 import { useSideTopicsStore } from "@/side-topics/store";
 import { useSessionStore, type Agent } from "@/stores/session-store";
-import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
+import { find, mountInApp, press, unmountFromApp } from "@/test/mount-in-app";
 import { workspaceRef } from "@/workspace/ref";
 import { AgentTracks } from "./agent-tracks";
 import { PaneProvider, type PaneContextValue } from "./pane-context";
@@ -117,15 +120,18 @@ const topics = (unread: boolean) =>
     ],
   });
 
-beforeEach(() => {
-  const store = useSessionStore.getState();
-  store.initializeSession(HOST, {} as DaemonClient, 1);
-  store.updateSessionServerInfo(HOST, {
+const hostHas = (features: { sideTopics: boolean }) =>
+  useSessionStore.getState().updateSessionServerInfo(HOST, {
     serverId: HOST,
     hostname: "Host",
     version: "0.23.0",
-    features: { sideTopics: true, agentMessageQueue: true, agentQueueControls: true },
+    features: { ...features, agentMessageQueue: true, agentQueueControls: true },
   });
+
+beforeEach(() => {
+  const store = useSessionStore.getState();
+  store.initializeSession(HOST, {} as DaemonClient, 1);
+  hostHas({ sideTopics: true });
   store.setAgents(HOST, new Map([[AGENT, CHAT]]));
 });
 afterEach(() => {
@@ -200,4 +206,37 @@ it("draws a plugin's pill like the others in a phone's row", async () => {
   expect(new Set(pills.map((pill) => getComputedStyle(pill).borderTopWidth))).toEqual(
     new Set(["0px"]),
   );
+});
+
+it("says it in full on a phone too while the pill is alone in the row", async () => {
+  await page.viewport(360, 792);
+  topics(false);
+  await mountInApp(
+    <ComposerStatusLine trailing={null}>
+      <ComposerTrackBar>
+        <SideTopicsChip serverId={HOST} agentId={AGENT} onPress={noop}>
+          {null}
+        </SideTopicsChip>
+      </ComposerTrackBar>
+    </ComposerStatusLine>,
+  );
+  expect(find("btw-chip")?.textContent).toBe("By the way · 1 topic");
+});
+
+it("keeps an open list open when side topics arrive, get an answer or are read", async () => {
+  hostHas({ sideTopics: false });
+  await rowOf(1280, false);
+  const pill = find("background-work");
+  await press("background-work");
+  await expect.poll(() => find("background-work-panel")).not.toBeNull();
+  for (const change of [
+    () => hostHas({ sideTopics: true }),
+    () => topics(true),
+    () => topics(false),
+  ]) {
+    await act(async () => change());
+    expect(find("btw-chip")).not.toBeNull();
+    expect(find("background-work")).toBe(pill);
+    expect(find("background-work-panel")).not.toBeNull();
+  }
 });

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import { Text } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { RenderErrorBoundary } from "@/components/render-error-boundary";
@@ -9,6 +9,7 @@ interface SurfaceErrorBoundaryProps {
   resetKey?: unknown;
   Surface: unknown;
   renderError?(error: string): ReactNode;
+  onFailed?(): void;
 }
 
 export function SurfaceErrorBoundary({
@@ -17,11 +18,19 @@ export function SurfaceErrorBoundary({
   resetKey,
   Surface,
   renderError,
+  onFailed,
 }: SurfaceErrorBoundaryProps) {
+  const handleError = useCallback(
+    (error: unknown, componentStack: string | null | undefined) => {
+      console.warn("[Plugins] Surface render failed", error, componentStack);
+      onFailed?.();
+    },
+    [onFailed],
+  );
   return (
     <RenderErrorBoundary
       resetKeys={[installation, resetKey, Surface]}
-      onError={warnSurfaceRenderFailed}
+      onError={handleError}
       renderError={renderError ?? renderPluginFailed}
     >
       {children}
@@ -31,10 +40,6 @@ export function SurfaceErrorBoundary({
 
 function renderPluginFailed(error: string) {
   return <Text style={styles.errorText}>Plugin failed: {error}</Text>;
-}
-
-function warnSurfaceRenderFailed(error: unknown, componentStack: string | null | undefined): void {
-  console.warn("[Plugins] Surface render failed", error, componentStack);
 }
 
 const styles = StyleSheet.create((theme) => ({

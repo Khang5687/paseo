@@ -79,6 +79,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function CrashingCard({ isOpen, wantsOpen }: PluginComposerCardProps) {
+  useEffect(() => wantsOpen(true), [wantsOpen]);
+  if (isOpen) throw new Error("boom");
+  return null;
+}
+
 describe("PluginComposerCards", () => {
   it("draws the cards of the chat's own host and tells each which chat it is in", () => {
     const slot = draw([
@@ -187,6 +193,15 @@ describe("the one place for an open card", () => {
     tell("post", (card) => card.open());
     expect(draw(plugins, `${chat}-other`).textContent).toBe("send");
     expect(shown()).toBe("post");
+  });
+
+  it("gives the place on when the open card crashes", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { shown, plugins } = twoCards({ send: true, post: true });
+    expect(shown([plugin("send", "host-a", CrashingCard), plugins[1]!])).toBe(
+      "Plugin failed: boompost",
+    );
   });
 
   it("gives the place on when the plugin of the open card is gone", () => {
