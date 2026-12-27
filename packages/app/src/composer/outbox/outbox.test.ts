@@ -121,8 +121,9 @@ class Host {
 /** The message box, which is free again once the list has the message. */
 const box = { onListed: () => {}, onReturned: () => {} };
 
-function send(text: string, forQueue = false) {
+function send(text: string, forQueue = false, finalText?: Promise<string>) {
   const message = {
+    finalText,
     client: null,
     agentId,
     text,
@@ -405,6 +406,31 @@ it("keeps the phone's app going when he leaves it with a message on its way into
   await vi.advanceTimersByTimeAsync(1000);
   expect(host.taken).toEqual(["words", "more words"]);
 });
+
+it.each([false, true])(
+  "rule: a message is saved at Send, and leaves with the keyboard's last letter in its place (queue: %s)",
+  async (forQueue) => {
+    const host = new Host(10);
+    let hear = (_text: string) => {};
+    const finalText = new Promise<string>((resolve) => {
+      hear = resolve;
+    });
+    const saved = () => Object.values(useOutboxStore.getState().entries).map((entry) => entry.text);
+    void send("Châ", forQueue, finalText);
+    void send("rồi", forQueue);
+    await vi.advanceTimersByTimeAsync(5);
+    // An app that is closed now sends this when it opens again.
+    expect(saved()).toEqual(["Châ", "rồi"]);
+    expect(host.taken).toEqual([]);
+
+    hear("Chậm");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(saved()).toEqual(["Chậm", "rồi"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(host.taken).toEqual(["Chậm", "rồi"]);
+    expect(saved()).toEqual([]);
+  },
+);
 
 it("offers no Cancel once the message may have arrived", async () => {
   const host = new Host(100);

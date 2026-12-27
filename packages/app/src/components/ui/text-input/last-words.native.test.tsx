@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act, createRef, forwardRef, useImperativeHandle } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Platform } from "react-native";
+import { AppState, Platform, type AppStateStatus } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditingTextInput } from "./text-input.native";
 import type { EditingTextInputHandle } from "./types";
@@ -201,6 +201,19 @@ describe("the last word of a message", () => {
     type("Eight");
     await wait(300);
     expect(sent).toEqual(["Eight"]);
+  });
+
+  it("leaving the app inside the wait sends at once what is there", async () => {
+    let leave = (_state: AppStateStatus) => {};
+    vi.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
+      leave = listener;
+      return { remove: noop };
+    });
+    type("Eigh");
+    send({ closesKeyboard: true });
+    await act(async () => leave("background"));
+    expect(sent).toEqual(["Eigh"]);
+    expect(editor.current!.getText()).toBe("");
   });
 
   it("nothing waits when the box has no focus", () => {

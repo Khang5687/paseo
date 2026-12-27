@@ -318,7 +318,8 @@ export interface ComposerOutbox {
   serverId: string;
   /** The end of the agent's history the app has now; the message can only come after it. */
   since: OutboxEntry["since"];
-  send: (entry: OutboxEntry) => Promise<OutboxSendResult>;
+  /** See `MessagePayload` for `finalText`. */
+  send: (entry: OutboxEntry, finalText?: Promise<string>) => Promise<OutboxSendResult>;
   /** A message the list cannot store waits here for the ones before it. */
   whenEarlierSendsEnd: () => Promise<boolean>;
 }
@@ -442,27 +443,29 @@ export async function dispatchComposerAgentMessage(
     userMessage,
     pendingProviderSwitch ? { providerSwitch: pendingProviderSwitch } : undefined,
   );
-  try {
-    const words = (await input.finalText) ?? input.text;
+  const finalText = input.finalText?.then((words) => {
     if (words !== input.text) {
       input.submission.changeText(input.agentId, clientMessageId, shownText(words));
     }
-    const text = agentMessageText(words, input.spoken);
+    return words;
+  });
+  try {
     await input.waitForAgentArchiveSettled?.();
     const outboxEntry = buildOutboxEntry(input, {
       id: clientMessageId,
-      text: words,
-      shownText: shownText(words),
+      text: input.text,
+      shownText: shownText(input.text),
       activeTurnBehavior: input.activeTurnBehavior ?? null,
     });
     if (outboxEntry && input.outbox) {
-      const delivery = await input.outbox.send(outboxEntry);
+      const delivery = await input.outbox.send(outboxEntry, finalText);
       // The list ends the row itself.
       if (isLeftToList(delivery)) return "waiting";
       if (delivery === "queued") input.submission.reject(input.agentId, clientMessageId);
       else input.submission.accept(input.agentId, clientMessageId);
       return "sent";
     }
+    const text = agentMessageText((await finalText) ?? input.text, input.spoken);
     const { client } = input;
     if (!client) throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
     const files = await prepareMessageFiles(
@@ -614,13 +617,11 @@ function buildOptimisticQueueItem(input: {
   };
 }
 
-/** `words` as he wrote them, as they go to the host, and as the queue shows them. */
-function toQueuedWords(
+function shownInQueue(
   input: Pick<DispatchComposerAgentMessageInput, "spoken" | "runResults">,
   words: string,
-) {
-  const text = agentMessageText(words, input.spoken);
-  return { words, text, shownText: text || appendTodoRunResults("", input.runResults ?? []) };
+): string {
+  return agentMessageText(words, input.spoken) || appendTodoRunResults("", input.runResults ?? []);
 }
 
 function showInQueue(
@@ -662,30 +663,32 @@ export async function enqueueComposerAgentMessage(
   },
 ): Promise<string | null> {
   const activeTurnBehavior: AgentActiveTurnBehavior = input.activeTurnBehavior ?? "queue";
-  let message = toQueuedWords(input, input.text.trim());
-  if (!message.shownText && input.attachments.length === 0) return null;
+  const trimmed = input.text.trim();
+  const shownText = shownInQueue(input, trimmed);
+  if (!shownText && input.attachments.length === 0) return null;
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
   const messageId = generateMessageId();
-  let optimistic = showInQueue(input, { messageId, text: message.shownText, wirePayload });
-  try {
-    const words = (await input.finalText) ?? message.words;
-    if (words !== message.words) {
-      message = toQueuedWords(input, words);
+  let optimistic = showInQueue(input, { messageId, text: shownText, wirePayload });
+  const finalText = input.finalText?.then((words) => {
+    if (words !== trimmed) {
       optimistic.rollback();
-      optimistic = showInQueue(input, { messageId, text: message.shownText, wirePayload });
+      const text = shownInQueue(input, words);
+      optimistic = showInQueue(input, { messageId, text, wirePayload });
     }
-    const { text } = message;
+    return words;
+  });
+  try {
     await input.waitForAgentArchiveSettled?.();
     const outboxEntry = buildOutboxEntry(input, {
       id: messageId,
-      text: message.words,
-      shownText: message.shownText,
+      text: trimmed,
+      shownText,
       activeTurnBehavior,
     });
     if (outboxEntry && input.outbox) {
-      const delivery = await input.outbox.send(outboxEntry);
+      const delivery = await input.outbox.send(outboxEntry, finalText);
       if (!isLeftToList(delivery)) {
         optimistic.commit();
         return messageId;
@@ -694,6 +697,7 @@ export async function enqueueComposerAgentMessage(
       optimistic.rollback();
       return null;
     }
+    const text = agentMessageText((await finalText) ?? trimmed, input.spoken);
     const { client } = input;
     if (!client) throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
     const queued = {

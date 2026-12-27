@@ -2070,10 +2070,9 @@ function ComposerContentImpl({
         deliver(payload);
         return;
       }
-      if (submitBehavior !== "preserve-and-lock") replaceUserInput("");
       void payload.finalText.then((text) => deliver({ ...payload, text, finalText: undefined }));
     },
-    [replaceUserInput, submitBehavior],
+    [],
   );
 
   const submitPayload = useCallback(
