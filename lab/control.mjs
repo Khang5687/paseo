@@ -43,10 +43,27 @@ const hand = (...args) => {
   }
 };
 async function launch() {
-  const hello = new Promise((resolve) => (onHello = resolve));
-  hand("open", APP, "--relaunch", "--no-snapshot");
-  if (!(await Promise.race([hello, sleep(240_000)]))) throw new Error("the app never said hello");
+  for (let left = 3; ; left -= 1) {
+    const hello = new Promise((resolve) => (onHello = resolve));
+    hand("open", APP, "--relaunch", "--no-snapshot");
+    if (await Promise.race([hello, sleep(90_000)])) break;
+    if (left === 1) throw new Error("the app never said hello");
+    console.log("no hello, once more");
+  }
   await sleep(6000);
+}
+/** The phone's own question about notifications comes at any time and covers the app. */
+function clearQuestion() {
+  try {
+    execFileSync(
+      "agent-device",
+      ["alert", "dismiss", "--platform", "ios", "--udid", process.env.DEVICE, "--session", "lab"],
+      { encoding: "utf8", timeout: 60_000 },
+    );
+    console.log("closed the phone's question");
+  } catch {
+    // None there.
+  }
 }
 /** Where a view with this ID is, in points: [x, y, width, height]. The last one is the front one. */
 async function at(id, left = 20) {
@@ -162,12 +179,13 @@ async function sheet(s) {
   await where(s("01-running"));
   await sleep(6000);
   picture(s("02-prompt"));
-  const first = await where(s("02-prompt"));
+  clearQuestion();
+  let first = await where(s("02-prompt"));
   check(s("a run opens at its newest line"), atEnd(first));
 
   const turned = await turn(s("03-turn-at-end"));
   check(s("the sheet stays when the finger turns around at the last line"), stays(turned.held, first));
-  await flick(s("03-end-again"), -120);
+  first = await flick(s("03-end-again"), -120);
   const back = await drag(s("03-down"), 110);
   check(s("a drag down shows older lines"), back.held.out.offset < back.held.out.range - 60);
   check(s("the sheet stays while he drags down"), stays(back.held, first));
@@ -190,6 +208,7 @@ async function sheet(s) {
   const past = await drag(s("08-up-at-end"), -110);
   check(s("the sheet stays at the last line"), stays(past.held, end));
 
+  clearQuestion();
   await tap("code-run-answer");
   await sleep(2000);
   const typing = await where(s("09-keyboard"));
@@ -202,6 +221,7 @@ async function sheet(s) {
   type("again");
   await tap("code-run-answer-send");
   await sleep(4500);
+  clearQuestion();
   const more = await where(s("10-more-output"));
   picture(s("10-more-output"));
   check(s("new output is followed"), atEnd(more) && more.out.range > typing.out.range);
@@ -210,6 +230,7 @@ async function sheet(s) {
   type("more");
   await tap("code-run-answer-send");
   await sleep(4000);
+  clearQuestion();
   const kept = await where(s("13-more-while-older"));
   check(
     s("scrolled up, it stays there"),
@@ -220,6 +241,7 @@ async function sheet(s) {
   check(s("a tap beside the sheet closes it"), !(await isOpen()));
   await tap("waiting-commands-pill");
   await sleep(2000);
+  clearQuestion();
   const again = await where(s("15-reopened"));
   picture(s("15-reopened"));
   check(s("opened again, it is at the newest line"), atEnd(again));

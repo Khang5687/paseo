@@ -4,7 +4,7 @@ on: { push: { branches: ["check/run-output-iphone*"] } }
 permissions: { contents: read, actions: read }
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
-  VARIANTS: "fix=0f760021460df8f6c917ca572728a44a8a8767c2 base=fb6ba8babf6a2630ede4cf9e69df5859606f1ea9"
+  VARIANTS: "fix=0f760021460df8f6c917ca572728a44a8a8767c2"
 jobs:
   ios:
     runs-on: xcode-27
