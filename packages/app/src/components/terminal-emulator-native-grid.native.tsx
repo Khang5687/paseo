@@ -1,5 +1,13 @@
 import Svg, { Path } from "react-native-svg";
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Keyboard,
   type LayoutChangeEvent,
@@ -89,6 +97,7 @@ function NativeTerminalEmulator({
   terminalTheme,
   scrollbackLines,
   characterWidths,
+  isPresented = true,
   fontFamily,
   fontSize,
   keyboardInset = 0,
@@ -122,6 +131,8 @@ function NativeTerminalEmulator({
   const metricsRef = useRef<TerminalGridCellMetrics | null>(null);
   const hasNotifiedMeasuredSizeRef = useRef(false);
   const outputDrainRef = useRef<NativeTerminalOutputDrain | null>(null);
+  const isPresentedRef = useRef(isPresented);
+  isPresentedRef.current = isPresented;
   const screenModelRef = useRef<TerminalScreenModel | null>(null);
   const selectionModelRef = useRef<TerminalSelectionModel>(createTerminalSelectionModel());
   const selectionControllerRef = useRef<ReturnType<
@@ -273,6 +284,7 @@ function NativeTerminalEmulator({
           await terminal.write(chunk);
           emitInputModeChange();
         },
+        flushWrites: () => terminal.flushWrites(),
         restoreSize: () => terminal.resize(terminalSizeRef.current),
         reset: (size) => {
           inputModeTrackerRef.current.reset();
@@ -375,6 +387,7 @@ function NativeTerminalEmulator({
     terminalRef.current = terminal;
     screenModelRef.current = createNativeTerminalScreenModel({ terminal });
     const outputDrain = createOutputDrain(terminal);
+    outputDrain.setPresented(isPresentedRef.current);
     outputDrainRef.current = outputDrain;
     const screen = resolveTerminalScreen(terminal);
     commitTerminalScreen(screen);
@@ -507,6 +520,11 @@ function NativeTerminalEmulator({
       schedulePaint,
     ],
   );
+
+  // The first frame that shows the terminal again must already hold its latest output.
+  useLayoutEffect(() => {
+    outputDrainRef.current?.setPresented(isPresented);
+  }, [isPresented]);
 
   useEffect(() => {
     hasNotifiedMeasuredSizeRef.current = false;

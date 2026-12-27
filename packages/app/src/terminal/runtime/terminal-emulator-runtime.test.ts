@@ -84,6 +84,7 @@ vi.mock("@xterm/xterm", () => ({
   },
 }));
 
+import { HIDDEN_TERMINAL_OUTPUT_LIMIT } from "../hidden-output";
 import {
   createTerminalResizeEvent,
   encodeTerminalOutput,
@@ -393,6 +394,66 @@ describe("terminal-emulator-runtime", () => {
 
     writeCallbacks[0]?.();
     expect(committed).toEqual(["second", "first"]);
+  });
+
+  it("holds a hidden terminal's output for one batch a second and returns with all of it", () => {
+    vi.useFakeTimers();
+    const { runtime, writeTexts } = createRuntimeWithTerminal();
+    runtime.setPresented(false);
+    runtime.write({ data: terminalOutput("one ") });
+    vi.advanceTimersByTime(600);
+    runtime.write({ data: terminalOutput("two ") });
+    expect(writeTexts).toEqual([]);
+
+    vi.advanceTimersByTime(400);
+    expect(writeTexts).toEqual(["one ", "two "]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    runtime.write({ data: terminalOutput("three ") });
+    runtime.write({ data: terminalOutput("four ") });
+    runtime.setPresented(true);
+    runtime.write({ data: terminalOutput("five") });
+    expect(writeTexts.join("")).toBe("one two three four five");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds the output a hidden terminal holds", () => {
+    vi.useFakeTimers();
+    const { runtime, writeTexts } = createRuntimeWithTerminal();
+    const chunk = "x".repeat(HIDDEN_TERMINAL_OUTPUT_LIMIT / 2);
+    runtime.setPresented(false);
+    runtime.write({ data: terminalOutput(chunk) });
+    expect(writeTexts).toEqual([]);
+    runtime.write({ data: terminalOutput(chunk) });
+    expect(writeTexts).toEqual([chunk, chunk]);
+  });
+
+  it("keeps held output ahead of a replay that arrives while hidden", () => {
+    vi.useFakeTimers();
+    const { runtime, terminal, writeCallbacks, writeTexts } = createRuntimeWithTerminal();
+    runtime.setPresented(false);
+    runtime.write({ data: terminalOutput("old") });
+    runtime.replay({ type: "begin", rows: 24, cols: 80 });
+    expect(writeTexts).toEqual(["old"]);
+    for (const commit of writeCallbacks.splice(0)) commit();
+    expect(writeTexts).toEqual(["old", "\x1bc"]);
+    expect(terminal.resetCalls).toBe(0);
+  });
+
+  it("holds output while the page is hidden and releases it when the page returns", () => {
+    vi.useFakeTimers();
+    const { runtime, writeTexts } = createRuntimeWithTerminal();
+    const page = { visibilityState: "hidden" };
+    vi.stubGlobal("document", page);
+    try {
+      runtime.write({ data: terminalOutput("while away") });
+      expect(writeTexts).toEqual([]);
+      page.visibilityState = "visible";
+      (runtime as unknown as { handleVisibilityRestore: () => void }).handleVisibilityRestore();
+      expect(writeTexts).toEqual(["while away"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps replay reset and data after preceding writes, without interleaving", () => {
