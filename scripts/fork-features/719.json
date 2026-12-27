@@ -1,0 +1,8 @@
+{
+  "pr": 719,
+  "title": "fix(server): keep a pause and the queue controls behind a big picture",
+  "tests": [
+    "packages/server/src/server/agent/preprocess-image.test.ts",
+    "packages/server/src/server/daemon-e2e/picture-order.test.ts"
+  ]
+}
