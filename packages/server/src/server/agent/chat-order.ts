@@ -25,7 +25,10 @@ export async function inChatOrder(
   const ahead = tails.get(agentId);
   if (!ahead && !slow) return action(() => {});
 
-  const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
   let timer: NodeJS.Timeout | undefined;
   const letOthersPass = () => {
     if (tails.get(agentId) === ended) tails.delete(agentId);
