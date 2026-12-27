@@ -2113,8 +2113,8 @@ async function readySession(variant) {
     await ask("go", { serverId, workspaceId: chat.workspaceId });
     await sleep(3500);
   }
-  for (const [index, chat] of targets.entries())
-    await attempt(variant, "later", () => later("later", chat, index > 3));
+  for (const chat of targets)
+    await attempt(variant, "later", () => later("later", chat, true));
   for (const [index, chat] of targets.entries())
     await attempt(variant, "during", async () => {
       await close();
@@ -2122,7 +2122,7 @@ async function readySession(variant) {
       willBeThere();
       const { process } = await push(chat, "permission", isNew ? 25_000 : 4000);
       await sleep(isNew ? 700 + index * 500 : 2000);
-      await open("during", chat, words, tap(chat), { process, wait: 700 + index * 500 }, index > 4);
+      await open("during", chat, words, tap(chat), { process, wait: 700 + index * 500 }, true);
     });
   if (!isNew) return client.close();
 
@@ -2193,6 +2193,27 @@ async function readySession(variant) {
     await sleep(22_000);
     await open("again", second, words, tap(second), { works: work().length }, true);
   });
+  // Not in the list of apps any more: the tap is the first intent. Then the same again by the icon.
+  await quietly("swiped", async () => {
+    await close();
+    const task = /Task\{\S+ #(\d+) type=standard A=\d+:sh\.paseo\.debug/.exec(shell("dumpsys activity activities"))?.[1];
+    shell(`am stack remove ${task}; sleep 2; am kill ${APP}`);
+    const words = await newMessage(first);
+    willBeThere();
+    const { process } = await push(first, "question");
+    await sleep(22_000);
+    await open("swiped", first, words, tap(first), { process, task }, true);
+  });
+  await quietly("icon-again", async () => {
+    shell("input keyevent HOME; sleep 3");
+    shell(`am kill ${APP}; sleep 2; rm -f ${saved}.bak`);
+    forward(11);
+    await newMessage(second);
+    willBeThere();
+    const { process } = await push(second, "question");
+    await sleep(22_000);
+    await open("icon-again", first, null, icon, { process }, true);
+  });
   // The old screen is let go and a new one built, and he opens the app in that moment.
   for (const wait of [0, 0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.45])
     await quietly("race", async () => {
@@ -2203,10 +2224,11 @@ async function readySession(variant) {
       forward(11);
       const words = await newMessage(second);
       willBeThere();
-      shell("logcat -b events -c; logcat -c");
+      shell("logcat -c");
       const opened = adbAnyway(
         "shell",
-        `logcat -b events -m 1 -e "notification_enqueue.*${APP}"; sleep ${wait}; am start -n ${APP}/.MainActivity ${tap(second).extras}`,
+        // Firebase's first words when a push is there.
+        `timeout 15 logcat -m 1 -e "analytics library is missing"; sleep ${wait}; am start -n ${APP}/.MainActivity ${tap(second).extras}`,
       );
       await sleep(500);
       await push(second, "permission", 100);

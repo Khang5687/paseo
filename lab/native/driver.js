@@ -536,7 +536,8 @@ function bootArrived(root, until) {
 /** For starts that end somewhere else than on the saved chat: when each thing was there, on the phone's own clock. */
 function lookForExpected() {
   const { chat, agentId, ids, found, wanted, resolve, words } = expected;
-  if (inTree((node) => node.type?.name === "LaunchScreen" && node.child !== null)) return;
+  // The logo of the launch cover. A release build has other names for components.
+  if (inTree(({ memoizedProps: props }) => props?.size === 182 && props.color === "#ffffff")) return;
   const at = Date.now();
   for (const id of ids)
     if (!found[id] && inTree((node) => String(testIdOf(node) ?? "").startsWith(id))) found[id] = at;
