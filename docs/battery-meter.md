@@ -25,7 +25,7 @@ Do nothing else on that machine meanwhile. The spec's header lists the settings.
 
 ## Memory growth
 
-A commit with the trailer `Meter-Soak: 10` measures memory instead, for one build: ten minutes with an agent writing in the open chat, then ten of going from chat to chat. The table has a row a minute, each read after a garbage collection. Three heap snapshots are in the artifacts; open the first and the last in Chrome's DevTools and compare them to see what stayed.
+A commit with the trailer `Meter-Soak: 10` measures memory instead, for one build: ten minutes with an agent writing in the open chat, then ten of going from chat to chat. The table has a row a minute, each read after a garbage collection. Three heap snapshots are in the artifacts; open the first and the last in Chrome's DevTools and compare them to see what stayed. Machine code grows by some 10 MB while the page warms up; that is no leak.
 
 ## Read the numbers
 

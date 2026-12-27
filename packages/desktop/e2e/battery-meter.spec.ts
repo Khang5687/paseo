@@ -550,19 +550,18 @@ async function soak(build: Build, url: string, scene: Scene): Promise<MemoryRead
     {
       name: "an agent writes in the open chat",
       writers: [scene.open],
-      minute: () => delay(60_000),
+      minute: (page: Page) => page.waitForTimeout(60_000),
     },
     {
       name: "going from chat to chat",
       writers: [],
-      minute: () =>
-        app.drive(async (page) => {
-          const end = Date.now() + 60_000;
-          for (let index = 0; Date.now() < end; index += 1) {
-            await openChat(page, chats[index % chats.length]);
-            await page.waitForTimeout(1_000);
-          }
-        }),
+      minute: async (page: Page) => {
+        const end = Date.now() + 60_000;
+        for (let index = 0; Date.now() < end; index += 1) {
+          await openChat(page, chats[index % chats.length]);
+          await page.waitForTimeout(1_000);
+        }
+      },
     },
   ];
   try {
@@ -578,12 +577,15 @@ async function soak(build: Build, url: string, scene: Scene): Promise<MemoryRead
         await scene.client.sendAgentMessage(agentId, "Write.");
       }
       await saveHeap(app.page, `before ${phase.name}`.replaceAll(" ", "-"));
-      readings.push({ phase: phase.name, minute: 0, ...(await readMemory(app)) });
-      for (let minute = 1; minute <= SOAK_MINUTES; minute += 1) {
-        await phase.minute();
-        readings.push({ phase: phase.name, minute, ...(await readMemory(app)) });
-        await writeFile(path.join(OUT, "report.json"), JSON.stringify(readings, null, 2));
-      }
+      // One connection for the whole phase: the page keeps what every Playwright connection made.
+      await app.drive(async (page) => {
+        readings.push({ phase: phase.name, minute: 0, ...(await readMemory(app)) });
+        for (let minute = 1; minute <= SOAK_MINUTES; minute += 1) {
+          await phase.minute(page);
+          readings.push({ phase: phase.name, minute, ...(await readMemory(app)) });
+          await writeFile(path.join(OUT, "report.json"), JSON.stringify(readings, null, 2));
+        }
+      });
       for (const { agentId } of phase.writers) await scene.client.cancelAgent(agentId);
     }
     await saveHeap(app.page, "at-the-end");
