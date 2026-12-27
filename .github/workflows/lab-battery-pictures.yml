@@ -66,7 +66,7 @@ jobs:
           (cd packages/app && npx expo export --platform web)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: app (${{ matrix.build.name }})
+          name: app-${{ matrix.build.name }}
           path: packages/app/dist
           retention-days: 7
 
@@ -85,8 +85,7 @@ jobs:
       - *prepare
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: app (${{ matrix.build.name }})
-          path: ${{ runner.temp }}/app
+          path: ${{ runner.temp }}/apps
       - name: Pictures
         run: |
           npx playwright install --with-deps chromium
