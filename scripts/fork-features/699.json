@@ -3,6 +3,7 @@
   "title": "fix(server): messages wait when the usage limit is hit, and do not fail one by one",
   "tests": [
     "packages/protocol/src/agent-error-reason.test.ts",
+    "packages/server/src/server/agent/agent-messages/delivery.test.ts",
     "packages/server/src/server/daemon-e2e/refused-queued-message.e2e.test.ts"
   ]
 }

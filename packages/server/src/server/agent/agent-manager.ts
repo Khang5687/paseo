@@ -10567,7 +10567,7 @@ export class AgentManager {
     }
     agent.lastError = event.error;
     // A refused start has no turn id, and reaches its sender as an error.
-    if (eventTurnId && !options?.fromHistory && isUsageUsedUp(event)) {
+    if (eventTurnId && !options?.fromHistory && isUsageUsedUp(event.error)) {
       for (const listener of this.stopListeners) listener(agent.id, event.error);
     }
     this.resolvePendingPermissionsForAgent(agent, event.provider, options, "Turn failed");

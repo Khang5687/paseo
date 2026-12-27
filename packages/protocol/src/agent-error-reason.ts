@@ -18,7 +18,7 @@ const SAFETY_PATTERN =
 const BALANCE_PATTERN =
   /insufficient[\s_-]?(?:balance|funds|quota|credits?)|credit balance is too low|out of credits|run out of credits|balance[\s_-]?(?:exhausted|empty)|payment[\s_-]?required/i;
 const USAGE_LIMIT_PATTERN =
-  /usage[\s_-]?limit|usage_not_included|limit[\s_-]reached|limit has been reached|quota[\s_-]?(?:exceeded|reached)|out of (?:extra )?usage|hit your (?:\w+ )?limit|resource[\s_-]?exhausted/i;
+  /usage[\s_-]?limit|usage_not_included|limit[\s_-]reached|limit has been reached|quota[\s_-]?(?:exceeded|reached)|out of (?:extra )?usage|hit your (?:\w+ ){0,2}limit|resource[\s_-]?exhausted/i;
 const RATE_LIMIT_PATTERN = /rate[\s_-]?limit|too many requests|\b429\b/i;
 const MISSING_API_KEY_PATTERN =
   /(?:no|missing)[\s_-]+api[\s_-]?key|api[\s_-]?key\b[^.\n]{0,40}\b(?:missing|not (?:set|found|configured|provided)|required)/i;
@@ -85,17 +85,17 @@ function firstLine(error: string): string {
   return `${text.slice(0, GENERIC_REASON_LIMIT - 3).trimEnd()}...`;
 }
 
-/** Codes a failed turn carries when the account's limit or balance is used up. */
-const USED_UP_CODES: ReadonlySet<string> = new Set(["rate_limit", "billing_error"]);
+/** Words that name a limit other than the account's: a busy server, a full conversation. */
+const OTHER_LIMIT_PATTERN =
+  /not your usage limit|temporarily limiting|(?:rate|context)[\s_-]?limit[\s_-]reached/i;
 
 /**
  * Whether a turn failed because the account's usage limit or balance is used up, so the next turn
- * would fail the same way. A short "too many requests" does not count.
+ * would fail the same way. A server that is busy for a moment does not count.
  */
-export function isUsageUsedUp(failure: { error: string; code?: string }): boolean {
-  if (failure.code && USED_UP_CODES.has(failure.code)) return true;
-  if (SAFETY_PATTERN.test(failure.error)) return false;
-  return BALANCE_PATTERN.test(failure.error) || USAGE_LIMIT_PATTERN.test(failure.error);
+export function isUsageUsedUp(error: string): boolean {
+  if (SAFETY_PATTERN.test(error) || OTHER_LIMIT_PATTERN.test(error)) return false;
+  return BALANCE_PATTERN.test(error) || USAGE_LIMIT_PATTERN.test(error);
 }
 
 /** A short plain reason for an agent error, or null when the error text is empty. */

@@ -746,7 +746,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const canSteer = (recipientId: string): boolean =>
     dependencies.canSteer ? dependencies.canSteer(recipientId) : true;
   const isHeld = (recipientId: string): boolean => inboxes.get(recipientId)?.phase === "held";
-  /** Recipients nobody wrote to since the start that left them stopped. */
+  /**
+   * Recipients nobody wrote to since the start that left them stopped, or since a turn of theirs
+   * used up the limit. A daemon notice does not wake them.
+   */
   const stoppedRecipients = new Set<string>();
   const isPaused = (recipientId: string): boolean => Boolean(dependencies.isPaused?.(recipientId));
   const isCompacting = (recipientId: string): boolean =>
@@ -1141,8 +1144,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   ): Promise<void> {
     if (!messages.length) return;
     const inbox = inboxes.get(recipientId);
-    // Sending works again, so a later hold is not about the old error.
-    if (inbox) inbox.heldReason = null;
+    // Sending works again, so a later hold is not about the old error. A hold of now is about the
+    // turn these messages started.
+    if (inbox && inbox.phase !== "held") inbox.heldReason = null;
     const ids = idsOf(messages);
     const completionEntries: Array<{
       key: string;
@@ -1628,7 +1632,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     onDispatched?: (ids: readonly string[]) => void,
   ): Promise<void> {
     await Promise.allSettled(admitted.map((message) => message.saved));
-    const ahead = inLineOrder(recipientId, admitted);
+    // At a used-up limit another agent's message tries alone, and what waits does not fail with it.
+    const triesLimit = stoppedRecipients.has(recipientId) && inbox.heldReason !== null;
+    const ahead = inLineOrder(recipientId, admitted).filter(
+      (message) => !(triesLimit && message.held),
+    );
     if (stopped() || inbox.restoring || isPaused(recipientId)) return;
     const urgent = ahead.filter(isUrgent);
     // They keep their urgency, so a steer still enters the turn an automatic compaction pauses.
@@ -2026,8 +2034,13 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   });
   const unsubscribeStop = dependencies.onStop?.((recipientId, error) => {
     const inbox = inboxes.get(recipientId);
-    // Nothing waits: the error is in the chat, and the next message may try.
-    if (!inbox || (error && !inbox.messages.length)) return;
+    if (!inbox) return;
+    if (error) {
+      const next = inbox.messages.find(isQueued);
+      // Nothing waits, or it goes to another provider: that one may try.
+      if (!next || next.providerSwitch) return;
+      stoppedRecipients.add(recipientId);
+    }
     hold(recipientId, inbox, error?.slice(0, MAX_HELD_REASON));
   });
 
