@@ -4,11 +4,11 @@ import { KeyboardController, KeyboardEvents } from "react-native-keyboard-contro
 /** For a keyboard that never says it closes. */
 const CLOSE_LIMIT_MS = 300;
 /**
- * Android's keyboard has its last letter in by then. On a keyboard that stays open, what reaches
- * the phone within this time belongs to the message, and later letters to the next: a finger needs
+ * Android's keyboard has its last letter in by then. While it still takes keys, what reaches the
+ * phone within this time belongs to the message, and later letters to the next: a finger needs
  * longer from Send back to a key.
  */
-const LAST_LETTER_MS = 150;
+const LAST_LETTER_MS = 200;
 /** For an input that never says its focus is gone. */
 const FOCUS_LIMIT_MS = 100;
 
@@ -20,8 +20,9 @@ const isAndroid = () => Platform.OS === "android";
  * A keyboard is another program: a tap on Send can overtake the letter before it, and an input
  * that loses its focus hears nothing more. So the input keeps its focus while the keyboard is asked
  * to close. Up to Android 15 the keyboard takes its keys and that request in the order they came,
- * so once it closes, every letter from before the tap is in. Android 16 starts to close it without
- * asking it, so that sign alone is too early there, and `LAST_LETTER_MS` counts too.
+ * so once it closes, every letter from before the tap is in, and none from after it. Android 16
+ * starts to close it without asking it: that sign alone is too early there, and the keyboard takes
+ * keys while it slides away. So `LAST_LETTER_MS` counts too.
  *
  * iOS settles its last word while the input lets go of its focus, so there it lets go at once.
  */
@@ -53,11 +54,9 @@ export class LastWords {
 
   /** `reportedAt` is when the phone got this change. Returns what he has of his next message. */
   hear(text: string, reportedAt: number): string {
+    const stillTakesKeys = isAndroid() && (!this.closesKeyboard || Number(Platform.Version) >= 36);
     const isOfNext =
-      isAndroid() &&
-      this.isLeftBehind &&
-      !this.closesKeyboard &&
-      reportedAt - this.pressedAt > LAST_LETTER_MS;
+      stillTakesKeys && this.isLeftBehind && reportedAt - this.pressedAt > LAST_LETTER_MS;
     // A tone put on the last word late is no new letter.
     if (isOfNext && text.startsWith(this.text)) return text.slice(this.text.length);
     this.text = text;

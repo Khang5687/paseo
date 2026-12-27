@@ -158,7 +158,7 @@ describe("the last word of a message", () => {
     await keyboardCloses();
     late.forEach(type);
     expect(sent).toEqual([]);
-    await wait(150);
+    await wait(200);
     expect(sent).toEqual([whole]);
     expect(changes).toEqual([]);
     expect(editor.current!.getText()).toBe("");
@@ -183,7 +183,7 @@ describe("the last word of a message", () => {
     type("Thre");
     send({ closesKeyboard: false });
     type("Three");
-    await wait(150);
+    await wait(200);
     expect(sent).toEqual(["Three"]);
     type("n");
     expect(editor.current!.getText()).toBe("n");
@@ -195,11 +195,11 @@ describe("the last word of a message", () => {
     // JavaScript was stuck for 300 ms, and hears all of this at once.
     vi.spyOn(performance, "now").mockReturnValue(performance.now() + 300);
     type("Three", 250);
-    type("Threen", 120);
+    type("Threen", 80);
     type("Threene", 20);
     expect(editor.current!.getText()).toBe("ne");
     expect(changes).toEqual(["n", "ne"]);
-    await wait(150);
+    await wait(200);
     expect(sent).toEqual(["Three"]);
     expect(editor.current!.getText()).toBe("ne");
     // This one was typed in the new box before "ne" was in it.
@@ -209,6 +209,23 @@ describe("the last word of a message", () => {
     expect(editor.current!.getText()).toBe("next");
   });
 
+  it.each([
+    { version: 35, message: "Hih", box: "" },
+    { version: 36, message: "Hi", box: "h" },
+  ])(
+    "Android $version takes a key while the keyboard closes",
+    async ({ version, message, box }) => {
+      vi.spyOn(Platform, "Version", "get").mockReturnValue(version as never);
+      type("Hi");
+      send({ closesKeyboard: true });
+      vi.spyOn(performance, "now").mockReturnValue(performance.now() + 300);
+      type("Hih", 50);
+      await wait(300);
+      expect(sent).toEqual([message]);
+      expect(editor.current!.getText()).toBe(box);
+    },
+  );
+
   it("a tone that comes very late leaves no letter in the box", async () => {
     type("OK châ");
     send({ closesKeyboard: false });
@@ -217,7 +234,7 @@ describe("the last word of a message", () => {
     expect(editor.current!.getText()).toBe("m");
     type("OK chậm");
     expect(editor.current!.getText()).toBe("");
-    await wait(150);
+    await wait(200);
     expect(sent).toEqual(["OK chậm"]);
   });
 
