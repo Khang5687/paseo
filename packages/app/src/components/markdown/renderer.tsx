@@ -25,7 +25,7 @@ import type { Theme } from "@/styles/theme";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { useSaveFileLinkOffline } from "@/offline-files/use-save-offline";
-import { useSavedLinkCopy } from "@/offline-files/use-saved-link-copy";
+import { useSavedLinkCopy, type SavedLinkCopy } from "@/offline-files/use-saved-link-copy";
 import { getFileNameFromPath } from "@/attachments/utils";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { buildSavedFileRoute } from "@/utils/host-routes";
@@ -216,6 +216,9 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
   /** Words a search result jumped to, marked until the mark fades (native). */
   findMark?: ChatFindMark | null;
 }
+
+const savedCopyRoute = ({ file, lineStart, lineEnd }: SavedLinkCopy) =>
+  buildSavedFileRoute({ serverId: file.serverId, path: file.path, lineStart, lineEnd });
 
 const WHOLE_MESSAGE: StreamingMarkdownSplit = {
   head: [],
@@ -449,8 +452,8 @@ const MarkdownPart = memo(function MarkdownPart({
       commandHints?.insert(link.command);
     } else if (link.kind === "source") {
       const copy = messageAt === undefined ? null : findSavedCopy(link.source, messageAt);
-      if (copy) {
-        router.push(buildSavedFileRoute(copy.file));
+      if (copy && !copy.hostShowsLine) {
+        router.push(savedCopyRoute(copy));
         return;
       }
       actions.open(link.source, "preferred");
@@ -490,7 +493,7 @@ const MarkdownPart = memo(function MarkdownPart({
         [
           {
             text: t("offlineFiles.openSavedCopy", { time }),
-            onPress: () => router.push(buildSavedFileRoute(copy.file)),
+            onPress: () => router.push(savedCopyRoute(copy)),
           },
           {
             text: t("offlineFiles.downloadAgain"),
