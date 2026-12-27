@@ -44,14 +44,8 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     alignItems: "center",
     justifyContent: "center",
   } as const;
-  // Room for two lines of words, and at least for a finger.
-  const lineWords = Math.round((small + 1) * 1.3);
-  const line = Math.max(46, 2 * lineWords + 4);
   return StyleSheet.create({
     stack: { gap: 8, flexShrink: 1, minHeight: 0, paddingBottom: 8 },
-    // One line of the other sends stays in view however little room there is; the rest scroll.
-    lines: { flexGrow: 0, flexShrink: 1000, minHeight: line, maxHeight: 3 * line + 2 * 8 },
-    linesContent: { gap: 8 },
     card: {
       flexShrink: 1,
       minHeight: 0,
@@ -200,17 +194,14 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     busy: { flexDirection: "row", gap: 8 },
     mainText: { color: c.accentForeground, fontSize: base, fontWeight: "600", textAlign: "center" },
     faded: { opacity: 0.5 },
-    line: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 10,
-      minHeight: 44,
-      paddingLeft: 14,
-      borderWidth: 1,
-      borderRadius: 14,
-      borderColor: c.border,
-      backgroundColor: c.surface1,
-    },
-    lineText: { flex: 1, minWidth: 0, color: c.foreground, fontSize: small + 1, lineHeight: lineWords },
+    workList: { flexGrow: 0, flexShrink: 1 },
+    workListContent: { paddingHorizontal: PAD, paddingTop: 10, paddingBottom: 14 },
+    workListTitle: { color: c.foreground, fontSize: base + 1, fontWeight: "600", paddingBottom: 6 },
+    workRow: { flexDirection: "row", alignItems: "center", minHeight: 56, borderTopWidth: 1, borderTopColor: c.border },
+    workRowPress: { flex: 1, minWidth: 0, minHeight: 56, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 12 },
+    workRowWords: { flex: 1, minWidth: 0, gap: 2 },
+    workRowText: { color: c.foreground, fontSize: base },
+    workRowButton: { minHeight: 44, minWidth: 44, justifyContent: "center", paddingLeft: 14, paddingRight: 4 },
+    workRowButtonText: { color: c.foreground, fontSize: small + 1, fontWeight: "600" },
   });
 }

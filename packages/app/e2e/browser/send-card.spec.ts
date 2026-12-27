@@ -125,6 +125,20 @@ function askBody(agentId: string | null, over: object) {
   };
 }
 
+/** This chat's sends in the line above the message box. */
+const pillOf = (page: Page) => page.getByRole("button", { name: /Shows the messages of this chat/ });
+
+/** Opens the list behind the pill, and there the row with this text as a card. */
+async function openRow(page: Page, text = "") {
+  await pillOf(page).click();
+  const row = page.getByTestId("work-row").filter({ hasText: text }).first();
+  await expect(row).toBeVisible();
+  // The second half of a double tap counts for nothing.
+  await page.waitForTimeout(700);
+  await row.getByTestId("work-row-open").click();
+  await expect(page.getByTestId("work-list")).toHaveCount(0);
+}
+
 async function shoot(page: Page, name: string, focus?: string, before?: () => Promise<unknown>) {
   const dir = path.resolve(__dirname, "../../test-results/pictures");
   await mkdir(dir, { recursive: true });
@@ -237,8 +251,8 @@ test("ask, fold, find it again, restart, edit, send, tell the agent", async ({
     await openAgentChat(page, agent);
 
     await card.getByTestId("send-card-fold").click();
-    const line = page.getByTestId("send-card-line");
-    await expect(line).toContainText("Message to Jordan Lee waits");
+    const line = pillOf(page);
+    await expect(line).toContainText("Send waits");
     await shoot(page, "flow-3-folded-phone");
     expect(await sent()).toEqual([]);
 
@@ -269,7 +283,7 @@ test("ask, fold, find it again, restart, edit, send, tell the agent", async ({
     await shoot(page, "flow-6-old-confirm-phone");
     expect(await sent()).toEqual([]);
     await card.getByTestId("send-card-main").dblclick();
-    await expect(page.getByTestId("send-card-done")).toContainText(/Sent \d\d:\d\d to Jordan Lee/, {
+    await expect(pillOf(page)).toContainText("Sent to Jordan Lee", {
       timeout: 30_000,
     });
     await shoot(page, "flow-7-sent-phone");
@@ -350,10 +364,9 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     await shootEverywhere(page, "failed", "send-card-problem");
     await mode("ok");
     await main.click();
-    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 30_000 });
-    await shootEverywhere(page, "sent", "send-card-done");
-    await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
-    await expect(page.getByTestId("send-card-done")).toHaveCount(0);
+    await expect(pillOf(page)).toContainText("Sent to", { timeout: 30_000 });
+    await shoot(page, "sent-phone");
+    await expect(pillOf(page)).toHaveCount(0, { timeout: 15_000 });
 
     await mode("timeout");
     await ask(agent.agentId, { text: "Is the gate open?" });
@@ -367,8 +380,8 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     expect((await sent()).length).toBe(before);
     await quiet.click();
     await main.click();
-    await expect(page.getByTestId("send-card-done")).toBeVisible();
-    await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
+    await expect(pillOf(page)).toContainText("Sent to", { timeout: 30_000 });
+    await expect(pillOf(page)).toHaveCount(0, { timeout: 15_000 });
 
     await mode("part");
     await ask(agent.agentId, {
@@ -387,9 +400,9 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     await main.click();
     // Folded at once, and it says so.
     await expect(card).toHaveCount(0);
-    await expect(page.getByTestId("send-card-line")).toContainText("Sending to Jordan Lee");
+    await expect(pillOf(page)).toContainText("Sending to Jordan Lee");
     await shoot(page, "sending-phone");
-    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 40_000 });
+    await expect(pillOf(page)).toContainText("Sent to", { timeout: 40_000 });
 
     await mode("ok");
     await ask(agent.agentId);
@@ -403,8 +416,8 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
       chat_name: "Mai",
       text: "Good morning Mai",
     });
-    await expect(page.getByTestId("send-card-line")).toHaveCount(1);
-    await shootEverywhere(page, "several", "send-card-line");
+    await expect(pillOf(page)).toContainText("Send waits");
+    await shootEverywhere(page, "several", "send-card");
     await card.getByTestId("send-card-edit").click();
     await shoot(page, "edit-phone", "edit-view-input");
     await page.setViewportSize(PHONE_KEYBOARD);
@@ -421,23 +434,31 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     const more: string[] = [];
     for (let n = 1; n <= 5; n += 1)
       more.push((await ask(agent.agentId, { text: `Number ${n}`, chat_name: `Friend ${n}` })).id);
-    const moreLines = page.getByTestId("send-card-more-lines");
-    await expect(page.getByTestId("send-card-done")).toBeVisible();
-    await expect(moreLines).toHaveText("6 more");
-    await shoot(page, "many-phone", "send-card-more-lines");
-    await moreLines.click();
-    await expect(page.getByTestId("send-card-line")).toHaveCount(6);
-    await shoot(page, "many-open-phone", "send-card-line");
+    await expect(pillOf(page)).toContainText("6 to send");
+    await expect(card).toHaveCount(1);
+    await shootEverywhere(page, "many", "send-card");
     await page.setViewportSize(PHONE_KEYBOARD);
-    await shoot(page, "many-keyboard-phone", "send-card-line");
+    await shoot(page, "many-keyboard-phone", "send-card");
     await expect(card.getByTestId("send-card-main")).toBeInViewport({ ratio: 1 });
     await page.setViewportSize(PHONE);
-    await page.getByTestId("send-card-line").filter({ hasText: "Friend 5" }).click();
+    await pillOf(page).click();
+    await expect(page.getByTestId("work-row").filter({ hasText: " waits" })).toHaveCount(7);
+    await shoot(page, "many-list-phone", "work-row");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("work-list")).toHaveCount(0);
+    await page.setViewportSize(SCREENS.mac);
+    await pillOf(page).click();
+    await shoot(page, "many-list-mac", "work-row");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("work-list")).toHaveCount(0);
+    await page.setViewportSize(PHONE);
+    await openRow(page, "Friend 5");
     await expect(card).toContainText("Number 5");
     await expect(card).toHaveCount(1);
     await card.getByTestId("send-card-fold").click();
     await expect(card).toHaveCount(0);
-    await shoot(page, "all-folded-phone", "send-card-line");
+    await expect(pillOf(page)).toContainText("7 to send");
+    await shoot(page, "all-folded-phone");
     for (const id of more) await post("/withdraw", { profile: "personal", id });
     await page.goto("/needs-you");
     await expect(card).toHaveCount(3, { timeout: 60_000 });
@@ -452,7 +473,7 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
   await withCard(page, "Dock crates", async (agent) => {
     const card = page.getByTestId("send-card");
     const main = card.getByTestId("send-card-main");
-    const done = page.getByTestId("send-card-done");
+    const done = pillOf(page);
     const out = async () =>
       (await sent()).filter((s) => s.allowed && s.mode === "ok").map((s) => s.text);
     const { id } = await askSet(agent.agentId, [
@@ -470,9 +491,9 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await page.waitForTimeout(800);
     await shootEverywhere(page, "set", "send-card-main");
     await card.getByTestId("send-card-fold").click();
-    await expect(page.getByTestId("send-card-line")).toContainText("3 messages to Jordan Lee wait");
-    await shoot(page, "set-folded-phone", "send-card-line");
-    await page.getByTestId("send-card-line").click();
+    await expect(pillOf(page)).toContainText("Send waits");
+    await shoot(page, "set-folded-phone");
+    await openRow(page, "3 messages to Jordan Lee wait");
 
     await card.getByTestId("send-card-edit").nth(1).click();
     await expect(card).toContainText("message 2 of 3");
@@ -508,10 +529,10 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await expect(card).toContainText("Not sent. WhatsApp said no");
     await expect(main).toHaveText("Try again");
     await main.click();
-    await expect(done).toContainText(/Sent \d\d:\d\d to Jordan Lee: 2 messages/, {
+    await expect(done).toContainText("Sent to Jordan Lee", {
       timeout: 30_000,
     });
-    await shoot(page, "set-sent-phone", "send-card-done");
+    await shoot(page, "set-sent-phone");
     expect(await out()).toEqual([
       "Two are fragile. Please check them first.",
       "The packing list is here.",
@@ -522,17 +543,15 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     expect((await post("/status", { profile: "personal", id })).sends[0]).toMatchObject({
       state: "sent",
     });
-    await done.getByRole("button", { name: "Close" }).click();
+    await expect(done).toHaveCount(0, { timeout: 15_000 });
 
     // Paseo goes down while the second one goes out.
     await mode("ok,slow,ok");
     await askSet(agent.agentId, [{ text: "one" }, { text: "two" }, { text: "three" }]);
     await main.click();
     await expect.poll(out, { timeout: 30_000 }).toContain("one");
-    const underWay = page.getByTestId("send-card-line");
-    await expect(underWay).toContainText("Sending 2 of 3 to Jordan Lee", { timeout: 30_000 });
-    await shoot(page, "set-sending-line-phone", "send-card-line");
-    await underWay.click();
+    await expect(pillOf(page)).toContainText("Sending to Jordan Lee", { timeout: 30_000 });
+    await openRow(page, "Sending 2 of 3 to Jordan Lee");
     await expect(card.getByTestId("send-card-mark").nth(1)).toContainText("Sending");
     await shoot(page, "set-sending-phone", "send-card-mark");
     await isolatedHost.restart();
@@ -541,7 +560,7 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await expect(main).toHaveText("Send the other 2");
     await shoot(page, "set-after-restart-phone", "send-card-problem");
     await main.click();
-    await expect(done).toContainText("3 messages", { timeout: 30_000 });
+    await expect(done).toContainText("Sent to Jordan Lee", { timeout: 30_000 });
     expect((await out()).slice(2)).toEqual(["one", "two", "three"]);
   });
 });
@@ -588,9 +607,9 @@ test("pictures of a set: failed, unclear, part, long, Needs you", async ({ page 
     await expect(main).toHaveText("Send the other one");
     await shoot(page, "set-settled-phone");
     await main.click();
-    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 30_000 });
+    await expect(pillOf(page)).toContainText("Sent to", { timeout: 30_000 });
     expect((await sent()).map((s) => s.text)).toEqual([...words.slice(0, 2), ...words]);
-    await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
+    await expect(pillOf(page)).toHaveCount(0, { timeout: 15_000 });
 
     await mode("part,ok");
     const two = [path.join(files, "packing-notes.md"), path.join(files, "price-list-december.pdf")];
@@ -775,12 +794,11 @@ test("Send from an app that reaches this machine through a second daemon", async
       await card.getByTestId("send-card-edit").nth(2).click();
       await card.getByTestId("edit-view-Remove").click();
       await card.getByTestId("send-card-main").click();
-      await expect(page.getByTestId("send-card-done")).toContainText(
-        /Sent \d\d:\d\d to Jordan Lee: 2 messages/,
+      await expect(pillOf(page)).toContainText("Sent to Jordan Lee",
         { timeout: 30_000 },
       );
       await expect(page.getByText(/Only you can answer/)).toHaveCount(0);
-      await shoot(page, "second-daemon-2-sent", "send-card-done");
+      await shoot(page, "second-daemon-2-sent");
       expect(await sent()).toEqual([
         { allowed: true, mode: "ok", text: "The crates left this morning.", files: [] },
         { allowed: true, mode: "ok", text: "See you Friday!", files: [] },
@@ -858,7 +876,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     const card = page.getByTestId("send-card");
     const main = card.getByTestId("send-card-main");
     const quiet = card.getByTestId("send-card-quiet");
-    const line = page.getByTestId("send-card-line");
+    const line = pillOf(page);
     const { id } = await askLater(agent.agentId);
     await expect(main).toHaveText("Send when done");
     await expect(card.getByTestId("send-card-blank")).toHaveCount(3);
@@ -880,7 +898,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await expect(line).toBeVisible();
     await shoot(page, "job-3-armed-line-phone");
     expect(await sent()).toEqual([]);
-    await line.click();
+    await openRow(page);
     await expect(card.getByTestId("send-card-plan")).toContainText("You said yes until");
     await shootEverywhere(page, "job-4-armed", "send-card-plan");
     await card.getByTestId("send-card-fold").click();
@@ -902,7 +920,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await shoot(page, "job-6-stopped-phone");
     expect(await sent()).toEqual([]);
     await main.click();
-    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 30_000 });
+    await expect(pillOf(page)).toContainText("Sent to", { timeout: 30_000 });
     expect(await sent()).toEqual([
       {
         allowed: true,
@@ -911,7 +929,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
         files: ["cash-report.pdf"],
       },
     ]);
-    await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
+    await expect(pillOf(page)).toHaveCount(0, { timeout: 15_000 });
 
     // At once: no tap after the yes.
     const second = await askLater(agent.agentId);
@@ -919,16 +937,16 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await card.getByTestId(CHIP("wait-0")).click();
     await main.click();
     await fill(second.id);
-    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 40_000 });
+    await expect(pillOf(page)).toContainText("Sent to", { timeout: 40_000 });
     expect(await sent()).toHaveLength(2);
-    await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
+    await expect(pillOf(page)).toHaveCount(0, { timeout: 15_000 });
 
     // He is typing when the job ends: it waits for him, with the numbers in his own words.
     const typing = await askLater(agent.agentId, { job: { sentence: "note", wait: 0 } });
     await expect(card).toContainText("The agent asks for no wait");
     await expect(card).toContainText("note: the agent writes up to 200 characters here");
     await main.click();
-    await line.click();
+    await openRow(page);
     await card.getByTestId("send-card-edit").first().click();
     await page.getByTestId("edit-view-input").fill("Jordan, {month} is ready: {total}.");
     await fill(typing.id);
@@ -937,9 +955,9 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await shoot(page, "job-9-typing-when-done-phone", "edit-view-input");
     await card.getByTestId("edit-view-Done").click();
     await main.click();
-    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 40_000 });
+    await expect(pillOf(page)).toContainText("Sent to", { timeout: 40_000 });
     expect((await sent()).at(-1).text).toBe("Jordan, December is ready: 12.4M.");
-    await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
+    await expect(pillOf(page)).toHaveCount(0, { timeout: 15_000 });
 
     // The project's check says no, and the gaps of a job that did not work out.
     const third = await askLater(agent.agentId);
@@ -965,7 +983,7 @@ test("the edit view: its ways out, the blanks, and a pull that folds", async ({ 
   await withCard(page, "Dock crates", async (agent) => {
     const card = page.getByTestId("send-card");
     const input = page.getByTestId("edit-view-input");
-    const line = page.getByTestId("send-card-line");
+    const line = pillOf(page);
     const words = card.getByTestId("send-card-edit");
     const pdf = path.join(files, "price-list-december.pdf");
     await ask(agent.agentId, { text: LONG, files: [pdf, path.join(files, "packing-notes.md")] });
@@ -995,7 +1013,7 @@ test("the edit view: its ways out, the blanks, and a pull that folds", async ({ 
     await input.fill("Short now.");
     await card.getByTestId("send-card-fold").click();
     await expect(card).toHaveCount(0);
-    await line.click();
+    await openRow(page);
     await expect(input).toHaveCount(0);
     await expect(card).toContainText("Short now.");
     await expect(card.getByTestId("send-card-edited")).toBeInViewport({ ratio: 1 });
@@ -1048,7 +1066,7 @@ test("the edit view: its ways out, the blanks, and a pull that folds", async ({ 
       { chat_name: "Bill", job: { sentence: null, wait: null } },
     );
     await card.getByTestId("send-card-fold").click();
-    await line.filter({ hasText: "Bill" }).click();
+    await openRow(page, "Bill");
     await words.first().click();
     await page.setViewportSize(PHONE_KEYBOARD);
     await shoot(page, "edit-7-remove-and-blanks-keyboard-phone", "edit-view-Remove");
@@ -1062,7 +1080,7 @@ test("later: a time in one tap, change it, take a file off, and it goes out", as
   await withCard(page, "Cash report", async (agent) => {
     const card = page.getByTestId("send-card");
     const main = card.getByTestId("send-card-main");
-    const line = page.getByTestId("send-card-line");
+    const line = pillOf(page);
     const plan = card.getByTestId("send-card-plan");
     await ask(agent.agentId, {
       files: [path.join(files, "packing-notes.md"), path.join(files, "price-list-december.pdf")],
@@ -1094,7 +1112,7 @@ test("later: a time in one tap, change it, take a file off, and it goes out", as
     await expect(line).toContainText("08:30");
     await shoot(page, "later-4-line-phone");
 
-    await line.click();
+    await openRow(page);
     await expect(plan).toContainText("08:30");
     await shootEverywhere(page, "later-5-scheduled", "send-card-plan");
     await card.getByTestId("send-card-edit").first().click();
@@ -1124,8 +1142,18 @@ test("later: a time in one tap, change it, take a file off, and it goes out", as
     await expect(card).toContainText("Lunch is here.");
     await shoot(page, "later-7-proposed-phone", "send-card-plan");
     await main.click();
-    await expect(page.getByTestId("send-card-done")).toContainText("Mai", { timeout: 60_000 });
-    expect((await sent()).map((s) => s.text)).toEqual(["Lunch is here."]);
+    await expect.poll(async () => (await sent()).map((s) => s.text), { timeout: 60_000 }).toEqual(["Lunch is here."]);
+
+    // Cancel in the list takes his yes back, and the card asks again.
+    await expect(card).toHaveCount(0);
+    await pillOf(page).click();
+    const planned = page.getByTestId("work-row").filter({ hasText: "08:30" });
+    await expect(planned).toContainText("only the price list today");
+    await shoot(page, "later-8-list-phone", "work-row");
+    await page.waitForTimeout(700);
+    await planned.getByTestId("work-row-action").click();
+    await expect(card).toContainText("only the price list today", { timeout: 30_000 });
+    expect(await sent()).toHaveLength(1);
   });
 });
 
@@ -1150,22 +1178,22 @@ test("the Sends page: empty, every part, text 18, a bright background", async ({
     await card.getByTestId("send-card-extra").click();
     await card.getByTestId(CHIP("tomorrow")).click();
     await main.click();
-    await expect(page.getByTestId("send-card-line")).toHaveCount(1);
+    await expect(pillOf(page)).toContainText("Goes out");
     await askSet(agent.agentId, [{ text: LONG }, { text: "See you Friday!" }], { chat_name: "Mai" });
     await expect(card).toContainText("Mai");
     await card.getByTestId("send-card-extra").click();
     await card.getByTestId(CHIP("own")).click();
     await card.getByTestId(CHIP("day-5")).click();
     await main.click();
-    await expect(page.getByTestId("send-card-line")).toHaveCount(2);
+    await expect(pillOf(page)).toContainText("2 go out later");
     await askLater(agent.agentId, { chat_name: "Bill Turner" });
     await expect(card).toContainText("Bill Turner");
     await main.click();
-    await expect(page.getByTestId("send-card-line")).toHaveCount(3);
+    await expect(pillOf(page)).toContainText("3 go out later");
     await ask(agent.agentId, { text: "Is the gate open?" });
     await expect(card).toContainText("Is the gate open?");
     await main.click();
-    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 30_000 });
+    await expect.poll(async () => (await sent()).length, { timeout: 30_000 }).toBe(1);
     const counting = await askLater(agent.agentId, { chat_name: "Thư" });
     await expect(card).toContainText("Thư");
     await main.click();
