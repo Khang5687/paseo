@@ -200,9 +200,17 @@ async function selectSendingOption(page: Page, setting: string, option: string) 
   ).toBeVisible();
 }
 
+/** The composer takes no key as Send while the message before this one is on its way to the host. */
+async function expectReadyToSend(page: Page) {
+  await expect(
+    page.getByRole("button", { name: /^(Send message|Send and (steer|interrupt)|Queue message)$/ }),
+  ).toBeEnabled();
+}
+
 async function sendDraftWithShortcut(page: Page, draft: string, shortcut: string) {
   const composer = page.getByRole("textbox", { name: "Message agent..." });
   await composer.fill(draft);
+  await expectReadyToSend(page);
   await composer.press(shortcut);
   await expectComposerText(composer, "");
   await expect(page.getByText(draft, { exact: true })).toBeVisible();
@@ -1773,6 +1781,7 @@ test.describe("Settings toggle, route focus, and send shortcuts", () => {
         await composer.fill("Follow-up");
         await composer.press("Enter");
         await expectComposerText(composer, "Follow-up\n");
+        await expectReadyToSend(page);
         await composer.press("Control+Enter");
         await expectComposerText(composer, "");
         await expect(page.getByText("Follow-up", { exact: true })).toBeVisible();
