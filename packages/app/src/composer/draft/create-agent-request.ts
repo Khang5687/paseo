@@ -31,6 +31,11 @@ const SentDraftSchema = z.object({
   uploads: z.array(z.tuple([z.string(), UploadedFileAttachmentSchema])),
 });
 
+/** The saved copy only serves a second send, so a device that refuses the write does not stop this one. */
+function warnUnsaved(error: unknown): void {
+  console.warn("[DraftSend] Failed to save what a second send needs", error);
+}
+
 /**
  * The draft tab's request. An app killed before the chat was made sends the same one again, and
  * its creation key makes the host answer with the first chat. The key covers the whole request, so
@@ -61,7 +66,10 @@ export async function requestDraftTabAgent(
   const typed = input.request.initialPrompt;
   const prompt = sent?.prompt && unwrapSpokenInput(sent.prompt) === typed ? sent.prompt : typed;
   // Saved before the request leaves: the app may be killed at any moment after that.
-  await AsyncStorage.setItem(sentKey, JSON.stringify({ prompt, uploads: [...uploads] }));
+  if (uploads.size > 0 || (prompt && unwrapSpokenInput(prompt) !== null)) {
+    const value = JSON.stringify({ prompt, uploads: [...uploads] });
+    await AsyncStorage.setItem(sentKey, value).catch(warnUnsaved);
+  }
   const mergedAttachments = [...input.attachments, ...(imagePayload.attachments ?? [])];
   const request = {
     ...input.request,
@@ -78,7 +86,7 @@ export async function requestDraftTabAgent(
     ...request,
     idempotencyKey: draftCreationKey(input.draftId, request),
   });
-  await AsyncStorage.removeItem(sentKey);
+  await AsyncStorage.removeItem(sentKey).catch(warnUnsaved);
   return agent;
 }
 

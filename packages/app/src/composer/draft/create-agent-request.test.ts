@@ -7,14 +7,17 @@ import { requestDraftTabAgent, requestWorkspaceDraftAgent } from "./create-agent
 
 /** What the device keeps; an app that is killed and opened again reads the same. */
 const device = vi.hoisted(() => new Map<string, string>());
+const storage = vi.hoisted(() => ({ isFull: false }));
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
   default: {
     getItem: async (key: string) => device.get(key) ?? null,
     setItem: async (key: string, value: string) => {
+      if (storage.isFull) throw new Error("QuotaExceededError");
       device.set(key, value);
     },
     removeItem: async (key: string) => {
+      if (storage.isFull) throw new Error("QuotaExceededError");
       device.delete(key);
     },
   },
@@ -92,6 +95,7 @@ describe("requestDraftTabAgent", () => {
   afterEach(() => {
     __setAttachmentStoreForTests(null);
     device.clear();
+    storage.isFull = false;
   });
 
   const photo = (id: string): AttachmentMetadata => ({
@@ -164,6 +168,24 @@ describe("requestDraftTabAgent", () => {
     for (const key of device.keys()) if (key.includes("draft")) device.set(key, '[["img1"');
 
     await expect(send(host.client)).resolves.toEqual({ id: "chat_2" });
+  });
+
+  it("makes the chat on a device whose storage takes nothing more", async () => {
+    __setAttachmentStoreForTests(
+      createFakeStore({ img1: new Uint8Array([1]), img2: new Uint8Array([2]) }),
+    );
+    const host = createHost();
+    storage.isFull = true;
+
+    await expect(send(host.client)).resolves.toEqual({ id: "chat_1" });
+  });
+
+  it("saves nothing for typed words without pictures", async () => {
+    const host = createHost();
+    host.link.isLost = true;
+
+    await expect(send(host.client, { images: [] })).rejects.toThrow("closed");
+    expect([...device.keys()].filter((key) => key.includes("draft"))).toEqual([]);
   });
 });
 
