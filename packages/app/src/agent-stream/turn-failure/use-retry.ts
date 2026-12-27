@@ -22,15 +22,13 @@ import { findRetryMessage, sendFromQueue } from "./retry";
 const NO_ITEMS: readonly StreamItem[] = [];
 
 /**
- * Messages whose second try is back in the box, which then is the one way to send them. The host
- * marks the ones it refused itself (`returned`); some never reach it.
+ * Messages that were sent again. The to-send list has the second try from then on: it goes out, or
+ * its words go back to the box. A second button here would send them twice.
  */
-const useRetriesInBox = create<{ ids: ReadonlySet<string>; add: (id: string) => void }>()(
-  (set) => ({
-    ids: new Set(),
-    add: (id) => set((state) => ({ ids: new Set(state.ids).add(id) })),
-  }),
-);
+const useSentAgain = create<{ ids: ReadonlySet<string>; add: (id: string) => void }>()((set) => ({
+  ids: new Set(),
+  add: (id) => set((state) => ({ ids: new Set(state.ids).add(id) })),
+}));
 
 interface RetryTarget {
   serverId: string;
@@ -64,8 +62,9 @@ async function sendAgain(
     }),
     submission: createMessageSubmissionWriter(serverId),
     outbox: createComposerOutbox(serverId, agentId, {
-      onListed: () => {},
-      onReturned: () => useRetriesInBox.getState().add(message.id),
+      onListed: () => useSentAgain.getState().add(message.id),
+      // The box shows why.
+      onReturned: () => {},
     }),
     checkDelivery: createMessageDeliveryCheck(serverId, agentId),
     resendClient: () => getResendClient(serverId),
@@ -89,7 +88,7 @@ export function useTurnRetry(target: RetryTarget): {
       failureId,
     });
   });
-  const isInBox = useRetriesInBox((state) => message !== null && state.ids.has(message.id));
+  const isSentAgain = useSentAgain((state) => message !== null && state.ids.has(message.id));
   const retry = useCallback(async () => {
     if (!message) return;
     const client = getHostRuntimeStore().getClient(serverId);
@@ -106,5 +105,5 @@ export function useTurnRetry(target: RetryTarget): {
       setIsSending(false);
     }
   }, [agentId, failureId, message, serverId, t, toast]);
-  return { retry: message && !isInBox ? retry : null, isSending };
+  return { retry: message && !isSentAgain ? retry : null, isSending };
 }
