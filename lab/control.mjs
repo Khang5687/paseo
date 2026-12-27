@@ -256,7 +256,7 @@ async function quickHello(title, key, onGlass) {
   const before = await received(title);
   if (onGlass) {
     await type("hi");
-    const keys = keysAt("hello", 30).map((k) => ({ ...k, down: k.down + 80, up: k.up + 80 }));
+    const keys = keysAt("hello", 30).map((k) => ({ ...k, down: k.down + 80, up: k.down + 100 }));
     touch([{ at: sendAt, down: 0, up: 40 }, ...keys]);
   } else shell("input keyevent --delay 30 36 37 66 36 33 40 40 43");
   await settle(title);
