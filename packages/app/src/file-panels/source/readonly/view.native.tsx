@@ -32,6 +32,7 @@ import type { EditorVisualTheme } from "../editor/extensions.web";
 import { FilePanelLoading } from "../../loading";
 import type { SourcePresentation } from "./presentation";
 import { pickSourceLines } from "./code-note";
+import { createLineLanding } from "./line-landing";
 import { createRowHeights, type RowHeights } from "./row-heights";
 import { buildSourceLines } from "./source-lines";
 
@@ -56,7 +57,7 @@ interface DrawnRows {
   /** Where each drawn line sits in the list's content, by line index. */
   boxes: Map<number, CodeRowBox>;
   heights: RowHeights;
-  onMeasured: (index: number) => void;
+  onMeasured: () => void;
 }
 
 const DrawnRowsContext = createContext<DrawnRows | null>(null);
@@ -84,30 +85,27 @@ export function FileSourceView({
     [rowHeights],
   );
   const viewHeight = useRef(0);
-  // The line to bring to the middle, until a finger scrolls.
-  const landingIndex = useRef<number | null>(null);
-  const land = useCallback(
-    (index: number) => {
-      const box = rowBoxes.get(index);
-      if (index !== landingIndex.current || !box) return;
-      const offset = Math.max(0, box.top - (viewHeight.current - box.height) / 2);
-      listRef.current?.scrollToOffset({ offset, animated: false });
-    },
-    [rowBoxes],
+  const lineCount = useRef(0);
+  const [landing] = useState(() =>
+    createLineLanding({
+      lineCount: () => lineCount.current,
+      viewHeight: () => viewHeight.current,
+      boxOf: (index) => rowBoxes.get(index),
+      scrollNear: (index) =>
+        listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 }),
+      scrollTo: (offset) => listRef.current?.scrollToOffset({ offset, animated: false }),
+    }),
   );
   const drawnRows = useMemo(
-    () => ({ boxes: rowBoxes, heights: rowHeights, onMeasured: land }),
-    [land, rowBoxes, rowHeights],
+    () => ({ boxes: rowBoxes, heights: rowHeights, onMeasured: landing.changed }),
+    [landing, rowBoxes, rowHeights],
   );
-  const stopLanding = useCallback(() => {
-    landingIndex.current = null;
-  }, []);
   const trackHeight = useCallback(
     (event: LayoutChangeEvent) => {
       viewHeight.current = event.nativeEvent.layout.height;
-      if (landingIndex.current !== null) land(landingIndex.current);
+      landing.changed();
     },
-    [land],
+    [landing],
   );
   const scrollTop = useRef(0);
   const trackScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -123,16 +121,16 @@ export function FileSourceView({
     const firstLines = (openingLine.current ?? 1) + FIRST_LINES;
     return buildSourceLines({ content, filename, presentation, firstLines }, setLines);
   }, [content, filename, presentation]);
-  const lineCount = lines?.length ?? 0;
   useEffect(() => {
-    if (!location.lineStart || lineCount === 0) return;
-    const index = Math.min(location.lineStart - 1, lineCount - 1);
-    landingIndex.current = index;
-    // Lines wrap, so this lands near the line and draws it; `land` then goes to where it is, again
-    // each time a line above it turns out taller or shorter.
-    listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 });
-    land(index);
-  }, [land, lineCount, location.lineStart, navigationRevision]);
+    lineCount.current = lines?.length ?? 0;
+  }, [lines]);
+  // Not on every change of the lines: a file that changes while open stays where the reader is.
+  const hasLines = Boolean(lines?.length);
+  useEffect(() => {
+    if (!location.lineStart || !hasLines) return;
+    landing.start(Math.min(location.lineStart, lineCount.current) - 1);
+    return landing.stop;
+  }, [hasLines, landing, location.lineStart, navigationRevision]);
   if (!lines) return <FilePanelLoading />;
   const list = (
     <FlatList
@@ -145,7 +143,7 @@ export function FileSourceView({
       renderItem={renderSourceLine}
       CellRendererComponent={MeasuredSourceCell}
       onLayout={trackHeight}
-      onScrollBeginDrag={stopLanding}
+      onScrollBeginDrag={landing.stop}
       onScroll={workspace ? trackScroll : undefined}
       scrollEventThrottle={workspace ? 16 : undefined}
     />
@@ -220,7 +218,7 @@ function MeasuredSourceCell({
       rows?.boxes.set(index, { top: y, height });
       rows?.heights.set(index, height);
       onLayout?.(event);
-      rows?.onMeasured(index);
+      rows?.onMeasured();
     },
     [index, onLayout, rows],
   );

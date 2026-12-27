@@ -1,7 +1,10 @@
 {
   "pr": 690,
   "title": "fix(app): a chat link that names a line opens there every time",
-  "tests": ["packages/app/src/file-panels/source/readonly/row-heights.test.ts"],
+  "tests": [
+    "packages/app/src/file-panels/source/readonly/line-landing.test.ts",
+    "packages/app/src/file-panels/source/readonly/row-heights.test.ts"
+  ],
   "e2e": [
     "packages/app/e2e/browser/assistant-file-links.spec.ts",
     "packages/app/e2e/browser/saved-link-copy.spec.ts"
