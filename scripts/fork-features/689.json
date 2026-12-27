@@ -1,0 +1,6 @@
+{
+  "pr": 689,
+  "title": "fix(android): a tap on a notification no longer opens the chat of an older tap",
+  "untested": "Android code; the check compiles it, npm run test:android runs its unit test",
+  "tests": []
+}
