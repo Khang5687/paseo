@@ -1213,10 +1213,10 @@ describe("showMatch", () => {
     }
     // A glide shows the chat at a new place in every frame.
     expect(passed.size).toBeLessThan(4);
-    const offset = chat.offset();
     await chat.show(21);
     await waitForCommitsToStop();
-    expect(chat.offset()).toBe(offset);
+    // Not the offset: that changes when rows above the window get their real height.
+    expect(chat.top(20)).toBe(HEADER + FADE);
   });
 
   it("gives the oldest message room above it, and takes it back when find closes", async () => {
@@ -1244,12 +1244,11 @@ describe("showMatch", () => {
     const chat = await openFind();
     await chat.show(20);
     await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
-    const away = chat.offset() + 100;
-    await chat.dragTo(away);
+    await chat.dragTo(chat.offset() + 100);
     await waitForCommitsToStop();
     await chat.draw(KEYBOARD);
     await waitForCommitsToStop();
-    expect(chat.offset()).toBe(away);
+    expect(chat.top(20)).toBe(HEADER + FADE - 100);
   });
 
   it("follows the words of a message that grows once it is found", async () => {
@@ -1324,10 +1323,10 @@ describe("showMatch", () => {
       drawn.push(isInView());
       expect(drawn).toEqual(drawn.map(() => true));
 
-      const away = chat.offset() + 200;
-      await chat.dragTo(away);
+      const before = chat.top(name)!;
+      await chat.dragTo(chat.offset() + 200);
       await waitForCommitsToStop();
-      expect(chat.offset()).toBe(away);
+      expect(chat.top(name)).toBe(before - 200);
     },
   );
 
@@ -1582,12 +1581,12 @@ describe("showMatch", () => {
         await chat.grow(22, 40 + step * 10);
         for (let frame = 0; frame < 3; frame += 1) await nextFrame();
       }
-      const away = chat.offset() + 200;
+      const before = chat.top(20)!;
       // Not a drag, which would end it by itself.
-      host.querySelector('[data-testid="agent-chat-scroll"]')!.scrollTop = away;
+      host.querySelector('[data-testid="agent-chat-scroll"]')!.scrollTop += 200;
       await chat.grow(30, 60);
       await waitForCommitsToStop();
-      expect(chat.offset()).toBe(away);
+      expect(chat.top(20)).toBe(before - 200);
     } finally {
       vi.mocked(Date.now).mockRestore();
     }
