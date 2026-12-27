@@ -195,6 +195,7 @@ jobs:
       - run: bash /tmp/lab/native/proof/run.sh
         env:
           VARIANTS: ${{ inputs.sha }}
+          ONLY: ${{ inputs.only }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:

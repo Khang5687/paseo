@@ -318,6 +318,13 @@ async function newChatWithPhoto(variant) {
     await sleep(2500);
   }
   await typeWords(words);
+  // A first chat has no model picked yet.
+  await tap("the model picker", id("combined-model-selector"));
+  await tap("the model search", id("model-search-all-input"));
+  shell("input text Ten");
+  await sleep(1500);
+  await tap("the test model", (node) => node.text === "Ten second stream");
+  await sleep(1500);
   await addPhoto(tag);
   shot(`${tag}-1-before-send`);
   const before = createsSeen;
@@ -422,7 +429,7 @@ for (const variant of variants) {
   for (const [name, scenario] of [
     ["new chat with a photo, app killed", newChatWithPhoto],
     ["sent offline, then online", offlineSend],
-  ]) {
+  ].filter(([name]) => name.includes(process.env.ONLY ?? ""))) {
     try {
       const result = await scenario(variant);
       say(`${variant} | ${name} | ${result}`);
