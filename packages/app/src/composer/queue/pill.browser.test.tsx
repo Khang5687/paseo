@@ -13,7 +13,7 @@ import { act } from "react";
 import { View } from "react-native";
 import type * as KeyboardControllerModule from "react-native-keyboard-controller";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import type * as AgentQueueModule from "@/agent-queue";
 import type { AgentQueueModel, AgentQueueSnapshot } from "@/agent-queue";
 import { ComposerStatusLine } from "@/composer/status-line";
@@ -322,6 +322,33 @@ test("clearing the notes leaves a message he queued meanwhile, and only a paused
   await expect.poll(notesPillText, { timeout: 3_000 }).toBe("1 note");
   await press("composer-queue-notes-pill");
   expect(find("composer-queue-pause-toggle")?.getAttribute("aria-label")).toBe("Resume queue");
+});
+
+test("on a keyboard the grip moves a row in the open list, and Escape drops the move, not the list", async () => {
+  await screenOf(1280, 800);
+  await showChat(messages(3));
+  await press("composer-queue-pill");
+  const move = async (...keys: string[]) => {
+    find("composer-queue-drag-message-0")!.focus();
+    for (const key of keys) {
+      // A pick-up listens for the next key a moment later, and a move is measured.
+      await act(async () => {
+        await userEvent.keyboard(key);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      });
+    }
+  };
+  await move(" ", "{ArrowDown}", "{Escape}");
+  expect(find("composer-queue-panel")).not.toBeNull();
+  expect(rowTexts()).toEqual(["Message 0", "Message 1", "Message 2"]);
+
+  await move(" ", "{ArrowDown}", " ");
+  await expect
+    .poll(() => host.getQueue().items.map(({ text }) => text))
+    .toEqual(["Message 1", "Message 0", "Message 2"]);
+
+  await act(async () => userEvent.keyboard("{Escape}"));
+  await expect.poll(() => find("composer-queue-panel")).toBeNull();
 });
 
 test("moving a message from its menu keeps the notes where they are", async () => {
