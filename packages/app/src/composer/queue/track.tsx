@@ -1,4 +1,12 @@
-import { memo, useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -38,7 +46,7 @@ import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { cancelQueuedMessage, editQueuedMessage, sendQueuedMessageNow } from "./actions";
-import { useQueueMessageBox } from "./message-box";
+import type { QueueMessageBox } from "./message-box";
 import { hostIndexFor, type QueueRowView, type QueueView } from "./view";
 
 const ThemedArrowDown = withUnistyles(ArrowDown);
@@ -64,6 +72,8 @@ const removeIcon = <ThemedX size={ICON_SIZE.sm} uniProps={destructiveIconColorMa
 const DRAG_GRIP_SIZE = 14;
 
 interface QueueTarget {
+  /** A prop, not the context: a phone's sheet is drawn at the root of the app, outside of it. */
+  box: RefObject<QueueMessageBox | null>;
   serverId: string;
   agentId: string;
   model: AgentQueueModel;
@@ -82,10 +92,9 @@ interface QueueRowActions {
 }
 
 function useQueueRowActions(
-  { serverId, agentId, model, sendBehavior, allowsPress }: QueueTarget,
+  { box, serverId, agentId, model, sendBehavior, allowsPress }: QueueTarget,
   rows: readonly QueueRowView[],
 ): QueueRowActions {
-  const box = useQueueMessageBox();
   const onEdit = useCallback(
     (messageId: string) => {
       // The words leave the host's queue, so there has to be a box that takes them.
@@ -346,7 +355,7 @@ const QueueRow = memo(function QueueRow({
   const handleEdit = useCallback(() => onEdit(row.id), [onEdit, row.id]);
   const handleCancel = useCallback(() => onCancel(row.id), [onCancel, row.id]);
   const handleSendNow = useCallback(() => onSendNow(row.id), [onSendNow, row.id]);
-  const { anchorRef, open: openMenu } = useMenuSubTrigger({
+  const { anchorRef: menuRef, open: openMenu } = useMenuSubTrigger({
     id: rowPageId(row.id),
     disabled: row.disabled,
   });
@@ -361,8 +370,6 @@ const QueueRow = memo(function QueueRow({
 
   return (
     <View
-      ref={anchorRef}
-      collapsable={false}
       style={styles.hoverTarget}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
@@ -405,16 +412,18 @@ const QueueRow = memo(function QueueRow({
         )}
         <View style={styles.actions}>
           {isCompact || canMove ? (
-            <ToolbarButton
-              label={t("composer.queue.actions")}
-              tooltipSide="top"
-              compact={isCompact}
-              disabled={row.disabled}
-              onPress={openMenu}
-              testID={`composer-queue-menu-${row.id}`}
-            >
-              <ThemedMoreVertical size={iconSize} uniProps={mutedIconColorMapping} />
-            </ToolbarButton>
+            <View ref={menuRef} collapsable={false}>
+              <ToolbarButton
+                label={t("composer.queue.actions")}
+                tooltipSide="top"
+                compact={isCompact}
+                disabled={row.disabled}
+                onPress={openMenu}
+                testID={`composer-queue-menu-${row.id}`}
+              >
+                <ThemedMoreVertical size={iconSize} uniProps={mutedIconColorMapping} />
+              </ToolbarButton>
+            </View>
           ) : null}
           {!isCompact && row.canEdit ? (
             <ToolbarButton
