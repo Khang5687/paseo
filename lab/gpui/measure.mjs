@@ -399,6 +399,8 @@ async function calibrate() {
   }
   writeFileSync(path.join(out, "places.json"), JSON.stringify(places, null, 2));
   log(JSON.stringify(places));
+  // The app that does not start makes every later step worthless.
+  if (existsSync(APPS.gpui.app) && !places.gpui) process.exit(1);
 }
 
 async function measure() {
