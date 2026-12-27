@@ -523,6 +523,12 @@ for (const variant of variants) {
         await step(`new chat ${after}`, () => newChat(variant, i, words[i % 4], after));
       continue;
     }
+    if (process.env.LAB.endsWith("n")) {
+      const words = isEnglish ? ["one", "two", "three", "four"] : ["mootj", "chaamj", "boons", "saus"];
+      for (const [i, after] of [400, 450, 500, 525, 550, 575, 600, 625, 650, 700, 750, 800, 900, 1000].entries())
+        await step(`new chat ${after}`, () => newChat(variant, i, words[i % 4], after));
+      continue;
+    }
     if (process.env.LAB.endsWith("w")) {
       const words = isEnglish
         ? ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].map((w) => [w, w])
