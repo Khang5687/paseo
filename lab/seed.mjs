@@ -1,7 +1,7 @@
 // Lab only. Chats that show each row whose text stands beside its buttons. Writes /tmp/world.json.
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 
 const { DaemonClient } = await import(process.argv[2]);
 async function connect(left = 60) {
@@ -88,13 +88,14 @@ function badPages() {
 }
 writeFileSync(`${dir}/bad-pages.pdf`, badPages());
 writeFileSync(`${dir}/long.ts`, Array.from({ length: 400 }, (_, n) => `export const line${n + 1} = ${n + 1};${n % 3 ? "" : " // a long remark that does not fit beside the code on a phone, so it goes on below it"}`).join("\n"));
+for (const name of ["agent-lifecycle.md", "keyboard-shortcuts.md"]) writeFileSync(`${dir}/${name}`, readFileSync(`docs/${name}`));
 const OPENS = ["one-page.pdf", "hundred-pages.pdf", "broken.pdf", "password.pdf", "bad-pages.pdf", "Thư gửi Ken (1).docx", "model.xyz"];
 const git = (...rest) =>
   execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t.t", ...rest]);
 git("init", "-q", "-b", "main");
 git("add", "README.md");
 git("commit", "-qm", "init");
-const reply = ["The files are ready.", "`long.ts:300`", "`long.ts:20`", ...[...OPENS, ...Object.keys(FILES)].map((name) => `[${name}](<${dir}/${name}>)`)];
+const reply = ["The files are ready.", "`long.ts:300`", "`long.ts:20`", "`agent-lifecycle.md:751`", "`agent-lifecycle.md:400`", "`keyboard-shortcuts.md:139`", ...(process.env.LAB?.startsWith("vl") ? [] : [...OPENS, ...Object.keys(FILES)]).map((name) => `[${name}](<${dir}/${name}>)`)];
 const made = await client.createWorkspace({
   source: { kind: "directory", path: dir },
   title: "Files",

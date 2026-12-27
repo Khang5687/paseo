@@ -674,11 +674,11 @@ async function varied(variant) {
     await sleep(5000);
     picture(at(name));
     console.log(at(name), "frames in 4 s at rest", await framesWhileStill());
-    const row = (await nodes()).find((node) => new RegExp(`line${link.split(":")[1]} = `).test(node.text));
-    console.log(at(name), "line sits at", JSON.stringify(row));
-    const shown = texts().filter((text) => /^export const line/.test(text)).map((text) => Number(text.match(/\d+/)[0]));
     const wanted = Number(link.split(":")[1]);
-    console.log(at(name), "wanted", wanted, "shows", shown[0], "to", shown.at(-1), shown.includes(wanted) ? "OK" : "WRONG");
+    const numbers = nodes().filter((node) => /^\d+$/.test(node.text) && node.x1 < 60 && node.y2 > node.y1);
+    const row = numbers.find((node) => node.text === String(wanted));
+    const shown = numbers.map((node) => Number(node.text));
+    console.log(at(name), "wanted", wanted, "shows", shown[0], "to", shown.at(-1), "sits at", row?.y1, row ? "OK" : "WRONG");
     if (!shown.includes(wanted)) failed = true;
   };
   for (const [name, root] of [["Cloud", "cloud"], ["Cloud plus", "plus"], ["Full cloud", "full"]]) {
@@ -720,7 +720,7 @@ async function varied(variant) {
   async function lineLinks() {
     await step("lines", async () => {
     await ask("forget");
-    for (const [link, name] of [["long.ts:300", "line-1"], ["long.ts:20", "line-2"], ["long.ts:300", "line-3"]]) {
+    for (const [link, name] of [["long.ts:300", "line-1"], ["long.ts:20", "line-2"], ["long.ts:300", "line-3"], ["agent-lifecycle.md:751", "doc-1"], ["agent-lifecycle.md:400", "doc-2"], ["keyboard-shortcuts.md:139", "doc-3"]]) {
       await launch();
       await ask("go", { serverId, workspaceId: chats.Files });
       await sleep(3000);
