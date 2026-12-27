@@ -122,6 +122,11 @@ const FOOT = { flexDirection: "row", gap: 16 };
 function Pill() { return <ComposerPill icon="NAMEICON" label="PILLTEXT" onPress={() => {}} />; }
 function Card({ isOpen, open, wantsOpen, fold, close }) {
   useEffect(() => wantsOpen?.(true), [wantsOpen]);
+  useEffect(() => {
+    const ask = () => { wantsOpen(false); wantsOpen(true); };
+    globalThis.addEventListener("lab-ask-NAME", ask);
+    return () => globalThis.removeEventListener("lab-ask-NAME", ask);
+  }, [wantsOpen]);
   if (!isOpen) return <Pressable accessibilityRole="button" onPress={open} testID="line-NAME"><Text style={{ color: "#888" }}>NAME card, folded</Text></Pressable>;
   return (
     <View style={CARD} testID="card-NAME">
@@ -234,6 +239,17 @@ test("one card is open at a time", async ({ page }) => {
         await page.getByTestId(`line-${other}`).click();
         await expect(page.getByTestId(`card-${other}`)).toBeVisible();
         await expect(page.getByTestId(/^card-/)).toHaveCount(1);
+        await page.getByTestId(`fold-${other}`).click();
+        await composerLocator(page).click();
+        await page.evaluate((name) => window.dispatchEvent(new Event(`lab-ask-${name}`)), other);
+        await page.waitForTimeout(500);
+        await expect(page.getByTestId(/^card-/)).toHaveCount(0);
+        await shoot(page, "43-typing-no-card", ["dark"]);
+        await composerLocator(page).blur();
+        await expect(page.getByTestId(`card-${other}`)).toBeVisible();
+        await composerLocator(page).click();
+        await page.waitForTimeout(500);
+        await expect(page.getByTestId(`card-${other}`)).toBeVisible();
         await page.getByTestId(`done-${other}`).click();
         await shoot(page, "42-after-done", ["dark"]);
       },
