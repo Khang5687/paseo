@@ -24,13 +24,12 @@ const entry = (id: string): OutboxEntry => ({
   failure: null,
 });
 
-it("a phone writes a message to the device without reading the list first", async () => {
+it("a phone writes a message to the device within the tap on Send", async () => {
   await readSavedList();
-  await saveEntry(entry("one"));
-  // A phone that is slow to read: the app could be closed by the time it answers.
-  const read = vi.spyOn(AsyncStorage, "getItem").mockReturnValue(new Promise(() => {}));
-  await saveEntry(entry("two"));
-  read.mockRestore();
+  const write = vi.spyOn(AsyncStorage, "setItem");
+  const saving = [saveEntry(entry("one")), saveEntry(entry("two"))];
+  expect(write).toHaveBeenCalledTimes(2);
+  await Promise.all(saving);
   const stored = JSON.parse((await AsyncStorage.getItem("paseo-send-outbox")) ?? "null");
   expect(Object.keys(stored.state.entries)).toEqual(["one", "two"]);
 });

@@ -1206,6 +1206,21 @@ describe("dispatchComposerAgentMessage", () => {
       expect(client.calls).toHaveLength(1);
     });
 
+    it("has the message on the list within the tap, while the chat still settles", async () => {
+      const list = outbox();
+      const sending = dispatchComposerAgentMessage({
+        client: createFakeSendClient(),
+        agentId: "agent",
+        text: "right after Send the app closes",
+        attachments: [],
+        submission: createFakeStream(),
+        outbox: list,
+        waitForAgentArchiveSettled: async () => {},
+      });
+      expect(list.entries).toHaveLength(1);
+      await sending;
+    });
+
     it("queues a message with photos through the list with the queue behavior", async () => {
       const client = createFakeSendClient();
       const list = outbox("queued");

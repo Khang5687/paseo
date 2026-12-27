@@ -448,7 +448,7 @@ export async function dispatchComposerAgentMessage(
     return words;
   });
   try {
-    await input.waitForAgentArchiveSettled?.();
+    const ready = whenReady(input, input.text, finalText);
     const outboxEntry = buildOutboxEntry(input, {
       id: clientMessageId,
       text: input.text,
@@ -456,14 +456,14 @@ export async function dispatchComposerAgentMessage(
       activeTurnBehavior: input.activeTurnBehavior ?? null,
     });
     if (outboxEntry && input.outbox) {
-      const delivery = await input.outbox.send(outboxEntry, finalText);
+      const delivery = await input.outbox.send(outboxEntry, ready);
       // The list ends the row itself.
       if (isLeftToList(delivery)) return "waiting";
       if (delivery === "queued") input.submission.reject(input.agentId, clientMessageId);
       else input.submission.accept(input.agentId, clientMessageId);
       return "sent";
     }
-    const text = agentMessageText((await finalText) ?? input.text, input.spoken);
+    const text = agentMessageText((await ready) ?? input.text, input.spoken);
     const { client } = input;
     if (!client) throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
     const files = await prepareMessageFiles(
@@ -615,6 +615,19 @@ function buildOptimisticQueueItem(input: {
   };
 }
 
+/**
+ * The words to send, once the chat is ready for them and the keyboard's last letter is in. The
+ * to-send list has the message before that: the box is empty from the tap on.
+ */
+function whenReady(
+  input: Pick<DispatchComposerAgentMessageInput, "waitForAgentArchiveSettled">,
+  text: string,
+  finalText: Promise<string> | undefined,
+): Promise<string> | undefined {
+  const settled = input.waitForAgentArchiveSettled?.();
+  return settled ? settled.then(() => finalText ?? text) : finalText;
+}
+
 /** A message in the chat or the queue. Run results sent with no words of his own show themselves. */
 function shownWords(
   input: Pick<DispatchComposerAgentMessageInput, "spoken" | "runResults">,
@@ -679,7 +692,7 @@ export async function enqueueComposerAgentMessage(
     return words;
   });
   try {
-    await input.waitForAgentArchiveSettled?.();
+    const ready = whenReady(input, trimmed, finalText);
     const outboxEntry = buildOutboxEntry(input, {
       id: messageId,
       text: trimmed,
@@ -687,7 +700,7 @@ export async function enqueueComposerAgentMessage(
       activeTurnBehavior,
     });
     if (outboxEntry && input.outbox) {
-      const delivery = await input.outbox.send(outboxEntry, finalText);
+      const delivery = await input.outbox.send(outboxEntry, ready);
       if (!isLeftToList(delivery)) {
         optimistic.commit();
         return messageId;
@@ -696,7 +709,7 @@ export async function enqueueComposerAgentMessage(
       optimistic.rollback();
       return null;
     }
-    const text = agentMessageText((await finalText) ?? trimmed, input.spoken);
+    const text = agentMessageText((await ready) ?? trimmed, input.spoken);
     const { client } = input;
     if (!client) throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
     const queued = {
