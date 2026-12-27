@@ -28,6 +28,7 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
   const stateRef = useRef<TextRevealState>(beginTextReveal(text));
   const [, forceRender] = useState(0);
   const lastStepRef = useRef<number | null>(null);
+  const cancelNextStepRef = useRef<(() => void) | null>(null);
 
   stateRef.current = retargetTextReveal(stateRef.current, text);
 
@@ -54,18 +55,24 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       return;
     }
 
-    let frameId: number | null = null;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
+    // Text arrives between a step and its frame too. The step goes on with the new target: starting
+    // again would drop the reveal that is due and leave a gap of two steps.
+    if (cancelNextStepRef.current) return;
+
+    const requestTick = () => {
+      const frameId = requestAnimationFrame(tick);
+      cancelNextStepRef.current = () => cancelAnimationFrame(frameId);
+    };
     const waitForNextStep = () => {
-      timerId = setTimeout(() => {
-        frameId = requestAnimationFrame(tick);
-      }, msUntilNextTextRevealStep(performance.now()));
+      const timerId = setTimeout(requestTick, msUntilNextTextRevealStep(performance.now()));
+      cancelNextStepRef.current = () => clearTimeout(timerId);
     };
     const tick = (timestamp: number) => {
+      cancelNextStepRef.current = null;
       const frame = nextTextRevealFrame(lastStepRef.current, timestamp);
       if (!frame) {
         // The frame began before the step did.
-        frameId = requestAnimationFrame(tick);
+        requestTick();
         return;
       }
       lastStepRef.current = frame.step;
@@ -81,11 +88,15 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
     };
 
     waitForNextStep();
-    return () => {
-      if (timerId !== null) clearTimeout(timerId);
-      if (frameId !== null) cancelAnimationFrame(frameId);
-    };
   }, [text, pacingSupported, phase]);
+
+  useEffect(
+    () => () => {
+      cancelNextStepRef.current?.();
+      cancelNextStepRef.current = null;
+    },
+    [pacingSupported, phase],
+  );
 
   if (pacingSupported) {
     if (phase !== "streaming") {
