@@ -2024,14 +2024,15 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       handleAlternateSendAction();
     }, [alternateSendAction, handleAlternateSendAction, sendTapGuard]);
 
-    // The button only. Enter leaves no finger over the button that takes the place of Send. The
-    // second tap of a double tap sends nothing either, whatever a keyboard put back in the box.
+    // The button only. Enter leaves no finger over the button that takes the place of Send.
     const handleSendPress = useMemo(() => {
       if (!sendTapGuard) return handleDefaultSendAction;
-      return sendTapGuard.guardPress(() => {
+      const press = () => {
         sendTapGuard.sent();
         handleDefaultSendAction();
-      });
+      };
+      // A phone's keyboard may put words back in the box between the two taps of a double tap.
+      return isNative ? sendTapGuard.guardPress(press) : press;
     }, [handleDefaultSendAction, sendTapGuard]);
 
     const handlePaste = useComposerPaste({
