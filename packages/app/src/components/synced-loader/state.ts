@@ -1,8 +1,7 @@
-import { INDICATOR_STEP_MS } from "@/components/indicator-motion/steps";
-
+// Each step is five steps of the indicators' grid, so the loader changes in a frame that the status
+// ring draws anyway; see `indicator-motion/steps.ts`.
+export const SYNCED_LOADER_DURATION_MS = 1000;
 export const SYNCED_LOADER_DOT_COUNT = 6;
-// Each of its steps is a whole number of grid steps, so it changes in a frame the ring draws anyway.
-export const SYNCED_LOADER_DURATION_MS = SYNCED_LOADER_DOT_COUNT * 5 * INDICATOR_STEP_MS;
 
 const SYNCED_LOADER_OPACITY_STATES = [
   [1, 0, 0.78, 0, 0.56, 0.34],
