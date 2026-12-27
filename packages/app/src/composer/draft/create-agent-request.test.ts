@@ -8,11 +8,14 @@ import { requestDraftTabAgent, requestWorkspaceDraftAgent } from "./create-agent
 
 /** What the device keeps; an app that is killed and opened again reads the same. */
 const device = vi.hoisted(() => new Map<string, string>());
-const storage = vi.hoisted(() => ({ isFull: false }));
+const storage = vi.hoisted(() => ({ isFull: false, isUnreadable: false }));
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
   default: {
-    getItem: async (key: string) => device.get(key) ?? null,
+    getItem: async (key: string) => {
+      if (storage.isUnreadable && key.includes("draft")) throw new Error("SQLITE_IOERR");
+      return device.get(key) ?? null;
+    },
     setItem: async (key: string, value: string) => {
       if (storage.isFull) throw new Error("QuotaExceededError");
       device.set(key, value);
@@ -97,6 +100,7 @@ describe("requestDraftTabAgent", () => {
     __setAttachmentStoreForTests(null);
     device.clear();
     storage.isFull = false;
+    storage.isUnreadable = false;
   });
 
   const photo = (id: string): AttachmentMetadata => ({
@@ -179,6 +183,16 @@ describe("requestDraftTabAgent", () => {
     // An app in use has its settings saved already.
     await getFileUploadLimitBytes();
     storage.isFull = true;
+
+    await expect(send(host.client)).resolves.toEqual({ id: "chat_1" });
+  });
+
+  it("makes the chat on a device whose storage cannot be read", async () => {
+    __setAttachmentStoreForTests(
+      createFakeStore({ img1: new Uint8Array([1]), img2: new Uint8Array([2]) }),
+    );
+    const host = createHost();
+    storage.isUnreadable = true;
 
     await expect(send(host.client)).resolves.toEqual({ id: "chat_1" });
   });
