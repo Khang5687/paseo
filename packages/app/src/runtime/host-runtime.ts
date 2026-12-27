@@ -3969,6 +3969,11 @@ export class HostRuntimeStore {
     return earliestServerId;
   }
 
+  /** Connects to one host now, or checks the link it has. */
+  callHost(serverId: string): void {
+    this.controllers.get(serverId)?.ensureConnected({ verify: true });
+  }
+
   ensureConnectedAll(options?: { verify?: boolean }): void {
     for (const controller of this.controllers.values()) {
       controller.ensureConnected(options);
@@ -4033,6 +4038,14 @@ export class HostRuntimeStore {
       this.socketHolds -= 1;
       if (this.socketHolds === 0 && !this.appVisible) this.scheduleSocketSuspend();
     };
+  }
+
+  /** Closes them without the usual delay, unless the app is on screen or someone holds them. */
+  closeSocketsNow(): void {
+    if (this.appVisible || this.socketHolds > 0) return;
+    if (this.suspendSocketsTimer) clearTimeout(this.suspendSocketsTimer);
+    this.suspendSocketsTimer = null;
+    for (const controller of this.controllers.values()) controller.suspend();
   }
 
   runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {

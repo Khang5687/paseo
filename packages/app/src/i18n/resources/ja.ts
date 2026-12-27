@@ -4560,6 +4560,11 @@ export const ja: TranslationResources = {
         description: "メッセージやコマンドを含まない汎用プッシュ通知を送信します",
         info: "モバイルのプッシュ通知は、Expo および Google または Apple のプッシュサーバーを暗号化なしで経由します。コード、プロンプト、パス、プラグインの詳細をデバイス外に出さない場合は有効にしてください。",
       },
+      readyAtPush: {
+        label: "通知が届いたらチャットを準備する",
+        description:
+          "質問、許可、エラーの通知で、アプリが閉じているとき、最大で10分に1回だけ行います。チャットがより速く開きます。",
+      },
       events: {
         title: "イベント",
         agentPermission: {

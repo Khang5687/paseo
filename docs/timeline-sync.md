@@ -183,6 +183,10 @@ A chat opened from its notification skips that question: it surely has news, so 
 the list keeps the question, also for a chat whose row says it has news: there the page arrived
 while the chat was being built, and the first words came later for it.
 
+After a sign-in the chat on screen hears about the link from the client, not from the next render, and
+asks in the same turn: the app draws itself again there, and that would come first. Its fetch then
+goes out before the subscribe request, because the client first restores the subscriptions it had.
+
 A chat with no history, in memory or in a synchronous cache read, sends its `tail` fetch right after
 the subscribe request, without waiting for the response or for the rest of cache preparation. For
 it and for a chat that skipped the question, the daemon handles the two requests concurrently, so

@@ -4585,6 +4585,11 @@ export const ko: TranslationResources = {
         description: "메시지나 명령 텍스트 없이 일반 푸시 알림을 보냅니다",
         info: "모바일 푸시 알림은 Expo와 Google 또는 Apple 푸시 서버를 암호화 없이 거칩니다. 코드, 프롬프트, 경로, 플러그인 세부 정보를 기기에만 남기려면 이 옵션을 켜세요.",
       },
+      readyAtPush: {
+        label: "알림이 오면 채팅 준비하기",
+        description:
+          "질문, 권한 요청, 실패 알림이 오고 앱이 닫혀 있을 때, 최대 10분에 한 번만 준비합니다. 채팅이 더 빨리 열립니다.",
+      },
       events: {
         title: "이벤트",
         agentPermission: {
