@@ -381,6 +381,19 @@ test("Clear takes his messages and leaves the agent its notes", async () => {
   await expect.poll(() => host.getQueue().items.map(({ id }) => id)).toEqual(["note-1", "note-3"]);
 });
 
+test("Clear leaves a note that came while the question stood", async () => {
+  await screenOf(360, 792);
+  await showChat([message(0), message(1)]);
+  const confirm = vi.spyOn(window, "confirm").mockImplementation(() => {
+    host.hold([...host.getQueue().items, finishNotice(2)]);
+    return true;
+  });
+  onTestFinished(() => confirm.mockRestore());
+  await press("composer-queue-pill");
+  await press("composer-queue-clear");
+  await expect.poll(() => host.getQueue().items.map(({ id }) => id)).toEqual(["note-2"]);
+});
+
 test("on a keyboard the grip moves a row in the open list, and Escape drops the move, not the list", async () => {
   await screenOf(1280, 800);
   await showChat(messages(3));
