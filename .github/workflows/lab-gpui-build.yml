@@ -1,0 +1,105 @@
+# Lab branch only (lab/mac-gpui): builds the fork as the native GPUI Mac app. Never merged.
+# From the gpui-macos job in nightly.yml, without Apple's certificate and without caches: the
+# repo's cache space belongs to the fork's checks.
+name: Lab GPUI build
+
+on:
+  push:
+    branches: [lab/mac-gpui]
+    paths: ["lab/gpui/build.txt"]
+
+concurrency:
+  group: lab-gpui-build
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gpui:
+    runs-on: macos-latest
+    timeout-minutes: 110
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      NPM_CONFIG_AUDIT: "false"
+      NPM_CONFIG_FUND: "false"
+      RN_GPUI_JS_ENGINE: v8
+      PASEO_RENDERER: gpui
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      NODE_OPTIONS: --max-old-space-size=6144
+      CARGO_BUILD_JOBS: "4"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.artifacts/gpui/macos/target
+      RN_GPUI_NATIVE_DEPS_CACHE: ${{ github.workspace }}/.artifacts/gpui/macos/native-deps
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: The machine
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; df -h / | tail -1
+          xcodebuild -version
+      - name: Rust and Ninja
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          command -v ninja >/dev/null || brew install ninja
+      - name: JavaScript packages
+        run: |
+          node scripts/npm-retry.mjs ci
+          npm run build:app-deps
+      - name: GPUI packages
+        run: |
+          npm run gpui:install
+          node packages/app/gpui/node_modules/@react-native-gpui/v8/scripts/fetch-binaries.mjs --verify
+          # package-desktop has no --features; the lab needs a second app with the test driver in it.
+          node - <<'JS'
+          const fs = require("node:fs");
+          const file = "packages/app/gpui/node_modules/@react-native-gpui/cli/src/commands.js";
+          const text = fs.readFileSync(file, "utf8");
+          const parts = text.split("    packaging: true,\n");
+          if (parts.length !== 2) throw new Error("package-desktop calls runDesktop another way now");
+          fs.writeFileSync(
+            file,
+            parts.join("    packaging: true,\n    features: process.env.LAB_GPUI_FEATURES,\n"),
+          );
+          JS
+      - name: Build the app
+        run: |
+          cd packages/app/gpui
+          node node_modules/react-native/cli.js package-desktop \
+            --target app --out "$GITHUB_WORKSPACE/.artifacts/gpui/macos/dist"
+      - name: Icon, Info.plist, ad-hoc signature, DMG, check
+        run: |
+          app="$PWD/.artifacts/gpui/macos/dist/Paseo GPUI.app"
+          node scripts/gpui.mjs apply-macos-icon "$app"
+          node scripts/gpui.mjs apply-macos-info-plist --adhoc-resign "$app"
+          node packages/app/gpui/verify-macos-package.mjs "$app"
+          node scripts/gpui.mjs package-macos-dmg "$app" "$RUNNER_TEMP/out"
+          du -sh "$app" "$app"/Contents/* "$RUNNER_TEMP/out"/* .artifacts/gpui/macos/target ~/.cargo
+          git rev-parse HEAD > "$RUNNER_TEMP/out/commit.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gpui-app
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+      - name: The same app with the test driver
+        env:
+          LAB_GPUI_FEATURES: test-driver,visual-capture
+        run: |
+          cd packages/app/gpui
+          node node_modules/react-native/cli.js package-desktop \
+            --target app --out "$GITHUB_WORKSPACE/.artifacts/gpui/macos/dist-driver"
+          cd "$GITHUB_WORKSPACE"
+          app="$PWD/.artifacts/gpui/macos/dist-driver/Paseo GPUI.app"
+          node scripts/gpui.mjs apply-macos-info-plist --adhoc-resign "$app"
+          mkdir -p "$RUNNER_TEMP/driver"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/driver/Paseo-GPUI-driver.zip"
+          tar -czf "$RUNNER_TEMP/driver/driver-client.tgz" -C packages/app/gpui/node_modules/@react-native-gpui driver
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gpui-driver-app
+          path: ${{ runner.temp }}/driver
+          retention-days: 14
