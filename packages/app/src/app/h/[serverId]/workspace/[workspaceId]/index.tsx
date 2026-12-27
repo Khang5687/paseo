@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
 import { RetainedPanel } from "@/components/retained-panel";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { ShellLayoutFreezeBoundary } from "@/shell-layout/provider";
 import { DeadLinkView } from "@/navigation/dead-link-view";
 import { useHasHydratedWorkspaces, useWorkspaceExists } from "@/stores/session-store-hooks";
@@ -203,6 +204,16 @@ function WorkspaceDeckEntry({
     [active, model, slotKey, workspace],
   );
 
+  // The link to the host is gone: its messages get their turns between the pieces of the drawing.
+  const [drawing, setDrawing] = useState({ workspace, isLate: false });
+  let { isLate } = drawing;
+  if (drawing.workspace !== workspace) {
+    const snapshot = getHostRuntimeStore().getSnapshot(workspace.serverId);
+    isLate = active && snapshot?.connectionStatus !== "online";
+    setDrawing({ workspace, isLate });
+  }
+  const lateScreen = useDeferredValue(workspaceScreen);
+
   if (!shouldKeepMounted) {
     return null;
   }
@@ -212,7 +223,9 @@ function WorkspaceDeckEntry({
       active={active}
       testID={`workspace-deck-entry-${workspace.serverId}:${workspace.workspaceId}`}
     >
-      <ShellLayoutFreezeBoundary frozen={!active}>{workspaceScreen}</ShellLayoutFreezeBoundary>
+      <ShellLayoutFreezeBoundary frozen={!active}>
+        {isLate ? lateScreen : workspaceScreen}
+      </ShellLayoutFreezeBoundary>
     </RetainedPanel>
   );
 }
