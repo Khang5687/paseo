@@ -174,7 +174,10 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           carriedRef.current = { text: "", at: 0 };
           const lastWords = new LastWords(textRef.current, pressedAt, {
             blur: () => input.blur(),
-            giveFocusToNext: () => inputRef.current?.focus(),
+            giveFocusToNext: () => {
+              if (isAwaitingReplacementRef.current) setReplacementFocus(true);
+              else inputRef.current?.focus();
+            },
             onOver: () => {
               lastWordsRef.current = null;
               if (lastWords.isLeftBehind) {

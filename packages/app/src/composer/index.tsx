@@ -2067,12 +2067,18 @@ function ComposerContentImpl({
    * it, and the first message of a new chat is on no list that an app closed right now would keep.
    */
   const whenWhole = useCallback(
-    (payload: MessagePayload, deliver: (payload: MessagePayload) => void) => {
+    (
+      payload: MessagePayload,
+      deliver: (payload: MessagePayload) => void,
+      closesKeyboard = false,
+    ) => {
       const staysInBox = payload.text.startsWith("/") || onSubmitMessageRef.current;
       if (!payload.finalText || !staysInBox) {
         deliver(payload);
         return;
       }
+      // iOS settles the last word only then.
+      if (closesKeyboard) messageInputRef.current?.blur();
       void payload.finalText.then((text) => deliver({ ...payload, text, finalText: undefined }));
     },
     [],
@@ -2109,8 +2115,8 @@ function ComposerContentImpl({
   );
 
   const handleSubmit = useCallback(
-    (payload: MessagePayload) => whenWhole(payload, submitPayload),
-    [submitPayload, whenWhole],
+    (payload: MessagePayload) => whenWhole(payload, submitPayload, blurOnSubmit),
+    [blurOnSubmit, submitPayload, whenWhole],
   );
 
   const handlePickImage = useCallback(async () => {

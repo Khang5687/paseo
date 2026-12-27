@@ -72,8 +72,10 @@ export class LastWords {
       return;
     }
     if (!KeyboardController.isVisible()) return;
-    const handleClosing = () =>
+    const handleClosing = () => {
+      if (this.isLettingGo) return;
       this.setTimer(this.letGo, this.startedAt + LAST_LETTER_MS - performance.now());
+    };
     this.subscriptions.push(KeyboardEvents.addListener("keyboardWillHide", handleClosing));
     this.setTimer(this.letGo, CLOSE_LIMIT_MS);
     void KeyboardController.dismiss({ keepFocus: true });

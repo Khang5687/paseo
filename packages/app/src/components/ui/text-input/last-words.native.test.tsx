@@ -16,6 +16,9 @@ const phone = vi.hoisted(() => ({
   inputs: [] as FakeInput[],
   focused: null as FakeInput | null,
   isKeyboardOpen: true,
+  /** What iOS makes of the last word as the input lets go of its focus. */
+  settled: null as string | null,
+  saysBlur: true,
   closing: new Set<() => void>(),
 }));
 
@@ -58,8 +61,9 @@ vi.mock("@mattermost/react-native-paste-input", () => ({
     const reportBlur = React.useCallback(() => latest.current.onBlur(null), []);
     const lose = () => {
       if (phone.focused !== self) return;
+      if (phone.settled !== null) self.report(phone.settled, performance.now());
       phone.focused = null;
-      reportBlur();
+      if (phone.saysBlur) reportBlur();
     };
     useImperativeHandle(ref, () => ({
       isFocused: () => phone.focused === self,
@@ -92,12 +96,15 @@ let changes: string[];
 let sent: string[];
 const platform = Platform.OS;
 const keepChange = (text: string) => void changes.push(text);
+const keepSent = (text: string) => void sent.push(text);
 const noop = () => {};
 
 beforeEach(() => {
   vi.useFakeTimers();
   Object.assign(Platform, { OS: "android" });
   phone.isKeyboardOpen = true;
+  phone.settled = null;
+  phone.saysBlur = true;
   changes = [];
   sent = [];
   root = createRoot(document.createElement("div"));
@@ -120,7 +127,7 @@ const type = (text: string, ago = 0) =>
 /** What the composer does on Send: with or without closing the keyboard. */
 function send({ closesKeyboard }: { closesKeyboard: boolean }) {
   act(() => {
-    void editor.current!.finishWord!(performance.now())!.then((text) => sent.push(text));
+    void editor.current!.finishWord!(performance.now())!.then(keepSent);
     if (closesKeyboard) editor.current!.blur();
     editor.current!.reset();
   });
@@ -212,6 +219,30 @@ describe("the last word of a message", () => {
     expect(editor.current!.getText()).toBe("");
     await wait(150);
     expect(sent).toEqual(["OK chậm"]);
+  });
+
+  it("on iOS a message that stays in the box has the word iOS settled at Send", async () => {
+    Object.assign(Platform, { OS: "ios" });
+    type("goin");
+    phone.settled = "going";
+    act(() => {
+      void editor.current!.finishWord!(performance.now())!.then(keepSent);
+      editor.current!.blur();
+    });
+    await wait(0);
+    expect(sent).toEqual(["going"]);
+    expect(editor.current!.getText()).toBe("going");
+  });
+
+  it("a closing sign after the limit does not hold the message", async () => {
+    type("Eight");
+    send({ closesKeyboard: true });
+    phone.saysBlur = false;
+    await wait(300);
+    await keyboardCloses();
+    expect(sent).toEqual([]);
+    await wait(100);
+    expect(sent).toEqual(["Eight"]);
   });
 
   it("on iOS all the old input says is of the queued message", async () => {
