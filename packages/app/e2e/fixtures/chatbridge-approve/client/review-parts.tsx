@@ -17,6 +17,7 @@ const OPENED_REST_MS = 400;
 /**
  * Buttons change under his finger: Done becomes Send, Send becomes "Yes, send", one card leaves and the next moves up.
  * So a row takes no press for a moment after `row` changed, and a press counts only for the row the finger went down on.
+ * A press in that moment starts it again, so quick taps in a row never get through.
  * `opened`: he just opened the card, so its first row looks awake and rests for less.
  */
 export function useRest(row: string, opened = false) {
@@ -25,22 +26,27 @@ export function useRest(row: string, opened = false) {
   const awake = useRef(false);
   /** The row under the finger, "" while it rested. Null for a press without a finger, as from a screen reader. */
   const under = useRef<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const restMs = useRef(REST_MS);
+  const wakeLater = () => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      awake.current = true;
+      setResting(false);
+    }, restMs.current);
+  };
   // Before the new row is on the screen, so no press can come first.
   useLayoutEffect(() => {
     awake.current = false;
     setResting(!first.current);
-    const timer = setTimeout(
-      () => {
-        awake.current = true;
-        setResting(false);
-      },
-      first.current ? OPENED_REST_MS : REST_MS,
-    );
+    restMs.current = first.current ? OPENED_REST_MS : REST_MS;
     first.current = false;
-    return () => clearTimeout(timer);
+    wakeLater();
+    return () => clearTimeout(timer.current);
   }, [row]);
   const onDown = () => {
     under.current = awake.current ? row : "";
+    if (!awake.current) wakeLater();
   };
   return {
     resting,

@@ -1140,11 +1140,20 @@ test("later: a time in one tap, change it, take a file off, and it goes out", as
     await expect.poll(() => heard(agent), { timeout: 60_000 }).toContain("packing-notes.md");
 
     // The agent's own idea of a time, and it goes out by itself.
-    const at = Date.now() / 1000 + 25;
+    const at = Date.now() / 1000 + 45;
     await ask(agent.agentId, { chat_name: "Mai", text: "Lunch is here.", at });
     await expect(card).toContainText("Lunch is here.");
     await shoot(page, "later-7-proposed-phone", "send-card-plan");
     await main.click();
+    // He looks into its words and changes nothing: the host hears that he is done, so it still goes out at its time.
+    await expect(card).toHaveCount(0);
+    await openRow(page, "Lunch is here");
+    await page.waitForTimeout(1200);
+    await card.getByTestId("send-card-edit").first().click();
+    await expect(page.getByTestId("edit-view-input")).toBeVisible();
+    await page.waitForTimeout(800);
+    await card.getByTestId("send-card-fold").click();
+    await expect(card).toHaveCount(0);
     await expect.poll(async () => (await sent()).map((s) => s.text), { timeout: 60_000 }).toEqual(["Lunch is here."]);
 
     // Cancel in the list takes his yes back, and the card asks again.
@@ -1286,5 +1295,24 @@ test("Sends in the settings, and an empty page", async ({ page }) => {
     await page.goto(`/plugins/hosts/${server}/chatbridge-approve/sends`);
     await expect(page.getByText("Time to stop it")).toBeVisible({ timeout: 60_000 });
     await shootEverywhere(page, "settings");
+  });
+});
+
+test("taps that go on and on send one message only", async ({ page }) => {
+  await withCard(page, "Fast taps", async (agent) => {
+    await ask(agent.agentId, { text: "The first one." });
+    await ask(agent.agentId, { text: "The second one.", chat_name: "Mai" });
+    const main = page.getByTestId("send-card-main");
+    await expect(main).toBeEnabled();
+    await page.waitForTimeout(1500);
+    const spot = (await main.boundingBox())!;
+    for (let n = 0; n < 16; n += 1) {
+      await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+      await page.waitForTimeout(250);
+    }
+    await expect(page.getByTestId("send-card")).toContainText("The second one.");
+    await expect(main).toBeEnabled();
+    expect((await sent()).filter(({ text }) => text === "The second one.")).toEqual([]);
+    expect((await sent()).filter(({ text }) => text === "The first one.")).toHaveLength(1);
   });
 });
