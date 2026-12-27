@@ -51,12 +51,13 @@ import { pillStyles } from "@/components/ui/pill";
 import {
   COMPOSER_PILL_CLEARANCE,
   ComposerPillRowContext,
-  useComposerPillBody,
+  useComposerPillLook,
   useSharesPillRow,
   type ComposerPillRow,
 } from "./pill-styles";
 import { usePillRowStart } from "./pill-row-start";
-import { useComposerStatusLine } from "./status-line";
+import { PillRowTaps, usePillRowTap } from "./pill-row-taps";
+import { COMPOSER_STATUS_LINE_SLOP, useComposerStatusLine } from "./status-line";
 
 const ThemedClock = withUnistyles(Clock);
 const ThemedHourglass = withUnistyles(Hourglass);
@@ -117,9 +118,10 @@ export function ComposerTrackBar({
   );
   const hasOnePill = pillCount === 1;
   const { showStart, scrollRef, touch } = usePillRowStart();
+  const [taps] = useState(() => new PillRowTaps());
   const pillRow = useMemo<ComposerPillRow>(
-    () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth, showStart }),
-    [addPill, hasOnePill, pillsWidth, rowWidth, showStart],
+    () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth, showStart, taps }),
+    [addPill, hasOnePill, pillsWidth, rowWidth, showStart, taps],
   );
   const pills = <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>;
   return (
@@ -131,7 +133,11 @@ export function ComposerTrackBar({
       pointerEvents="box-none"
     >
       <View ref={trackViewportRef} style={styles.trackViewport} pointerEvents="box-none">
-        <View style={styles.trackRoom} pointerEvents="box-none" onLayout={handleRowLayout}>
+        <View
+          style={[styles.trackRoom, statusLine && styles.trackRoomLine]}
+          pointerEvents="box-none"
+          onLayout={handleRowLayout}
+        >
           <HorizontalScrollFade hidden={scrollBoundary.hidden} style={styles.trackScroller}>
             {(fade) => (
               <GestureDetector gesture={scrollGesture}>
@@ -150,7 +156,7 @@ export function ComposerTrackBar({
                   scrollEventThrottle={16}
                 >
                   <View
-                    style={styles.track}
+                    style={[styles.track, statusLine && styles.trackLine]}
                     pointerEvents="box-none"
                     onLayout={isCompact ? handlePillsLayout : undefined}
                   >
@@ -367,7 +373,8 @@ function ComposerTrackPillTrigger({
   // React Native Web does not map `accessibilityState.expanded` to `aria-expanded`, so the web
   // attribute is set by hand — the same workaround header toggles use.
   const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
-  const pillBody = useComposerPillBody();
+  const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
+  const allowsPress = usePillRowTap(testID);
   const isCompact = useIsCompactFormFactor();
   const { width: windowWidth } = useWindowDimensions();
   const row = useContext(ComposerPillRowContext);
@@ -402,12 +409,12 @@ function ComposerTrackPillTrigger({
     [pillBody, isCompact, compactWidth, wideWidth],
   );
   const labelStyle = useMemo(
-    () => [pillStyles.label, styles.segmentLabel, open && pillStyles.labelActive],
-    [open],
+    () => [pillLabel, styles.segmentLabel, open && pillStyles.labelActive],
+    [open, pillLabel],
   );
   const suffixStyle = useMemo(
-    () => [pillStyles.label, styles.segmentSuffix, open && pillStyles.labelActive],
-    [open],
+    () => [pillLabel, styles.segmentSuffix, open && pillStyles.labelActive],
+    [open, pillLabel],
   );
 
   return (
@@ -418,8 +425,11 @@ function ComposerTrackPillTrigger({
       accessibilityState={accessibilityState}
       {...ariaExpandedProps}
       style={pillStyle}
+      allowsPress={allowsPress}
       onLayout={isCompact && roomy ? handleLayout : undefined}
+      hitSlop={touchSlop.hitSlop}
     >
+      {touchSlop.area}
       <View style={styles.segments}>
         {segments.map((segment, index) => {
           const { text, suffix } = (sharesRow && segment.shared) || segment;
@@ -738,6 +748,16 @@ const styles = StyleSheet.create((theme) => {
       flexShrink: 1,
     },
     trackRoom: { flex: 1, minWidth: 0 },
+    // A scroller cuts its pills' touch room off at its own edge, so it is as high as that room and
+    // the line stays as low as its pills.
+    trackRoomLine: {
+      marginTop: -COMPOSER_STATUS_LINE_SLOP.top,
+      marginBottom: -COMPOSER_STATUS_LINE_SLOP.bottom,
+    },
+    trackLine: {
+      paddingTop: COMPOSER_STATUS_LINE_SLOP.top,
+      paddingBottom: COMPOSER_STATUS_LINE_SLOP.bottom,
+    },
     // Only as wide as its pills, so the rest of the row passes touches to the transcript. The
     // scroller can't use box-none for that: Android's horizontal ScrollView won't scroll with it.
     trackScroller: {

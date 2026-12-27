@@ -94,6 +94,12 @@ export function ComposerStatusLine({
 /** Height of the line and of every pill drawn in it. */
 export const COMPOSER_STATUS_LINE_HEIGHT = 28;
 
+/**
+ * Takes a pill of the line to a 44 pt target. Most of it goes up: the composer starts 4 pt below
+ * the line and would take a press there first. Above, the composer's slots leave 12.
+ */
+export const COMPOSER_STATUS_LINE_SLOP = { top: 12, bottom: 4, left: 0, right: 0 } as const;
+
 const styles = StyleSheet.create((theme) => ({
   // The composer's slots sit `spacing[3]` apart; the line pulls the composer up to it, so it reads
   // as the composer's top edge rather than a row of its own.

@@ -3,12 +3,13 @@ import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { SidebarBadge } from "@/components/sidebar/sidebar-badge";
 import { StatusIcon } from "@/components/status-icon";
-import { ComposerTrackBar } from "@/composer/tracks";
+import { ComposerStatusLine } from "@/composer/status-line";
+import { ComposerTrackBar, ComposerTrackPill } from "@/composer/tracks";
 import { ToastProvider } from "@/contexts/toast-context";
 import { CoreActionsProvider } from "@/core-actions";
 import { i18n } from "@/i18n/i18next";
@@ -23,6 +24,7 @@ import {
   DEFAULT_TEST_TAB_STRIP_PROPS,
 } from "@/screens/workspace/tabs/tab-strip-test-fixture";
 import { applySkinSurfaces } from "./apply-surfaces";
+import { contrastRatio, parseColor } from "./contrast";
 
 /**
  * With a background picture, pages are see-through. Whatever dissolves content into the page or
@@ -129,6 +131,31 @@ it("fades the pills above the message box into the picture", async () => {
     expect(shares[0]).toBeGreaterThan(0.8);
     expect(shares.at(-1)).toBeLessThan(0.1);
   });
+});
+
+const SEGMENTS = [{ bucket: null, text: "3 waiting", suffix: "+2" }];
+
+// The picture is dimmed until the text colour has 4.5 to 1 on it, in every theme; muted text gets
+// only 3 to 1 (contrast.test.ts).
+it("writes a phone's pills in the text colour while they stand on a picture", () => {
+  const contrasts = () =>
+    ["3 waiting", "+2"].map((text) => {
+      const { color } = getComputedStyle(page.getByText(text, { exact: true }).element());
+      return contrastRatio(parseColor(color), { r: 255, g: 255, b: 255 });
+    });
+  show(
+    <ComposerStatusLine trailing={null}>
+      <ComposerTrackBar>
+        <ComposerTrackPill testID="pill" segments={SEGMENTS} panelTitle="">
+          <Text>panel</Text>
+        </ComposerTrackPill>
+      </ComposerTrackBar>
+    </ComposerStatusLine>,
+  );
+  const onPicture = contrasts();
+  act(() => applySkinSurfaces(null));
+  const onPage = contrasts();
+  onPicture.forEach((contrast, index) => expect(contrast).toBeGreaterThan(onPage[index]! + 3));
 });
 
 const TABS = ["a", "b", "c", "d"].map((id) => createTestTabStripItem(id, id === "b"));

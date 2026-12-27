@@ -6,11 +6,12 @@ import {
   constantFrom,
   integer,
 } from "fast-check";
-import { useRef } from "react";
+import { useCallback, useRef, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { ComposerCardsAboveContext, ComposerStatusLine } from "@/composer/status-line";
+import { PILL_TAP_MS } from "@/composer/pill-row-taps";
 import { ComposerTrackBar, ComposerTrackPill } from "@/composer/tracks";
 import { ComposerPill } from "@/plugins/composer-pill-items/kit";
 import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
@@ -275,4 +276,139 @@ it("gives the phone's line its room for a plugin's pill alone, and none for no p
   await mountInApp(<PluginPillRow hasPill={false} />);
   await expect.poll(() => find("composer-status-line")).not.toBeNull();
   expect(isInLayout()).toBe(false);
+});
+
+/** The plugins' pills he pressed, in order. */
+const pressed: string[] = [];
+beforeEach(() => pressed.splice(0));
+
+function LeavingPill({ name, onLeave }: { name: string; onLeave: (name: string) => void }) {
+  const press = useCallback(() => {
+    pressed.push(name);
+    onLeave(name);
+  }, [name, onLeave]);
+  return <ComposerPill icon="Bell" label={name} onPress={press} />;
+}
+
+const LAST = [{ bucket: null, text: "Last" }];
+
+const BELOW_CHAT = { paddingTop: 40 };
+
+it("gives a pill of the phone's line 44 of height for a finger, and keeps the line at 28", async () => {
+  await mountInApp(
+    <View style={BELOW_CHAT}>
+      <LeavingRow />
+    </View>,
+  );
+  await expect.poll(() => find("last")).not.toBeNull();
+  expect(find("composer-status-line")!.getBoundingClientRect().height).toBe(28);
+  for (const pill of [pluginPill("First"), find("last")]) {
+    const { left, top, bottom } = pill!.getBoundingClientRect();
+    expect(bottom - top).toBe(28);
+    for (const y of [top - 11, bottom + 3]) {
+      expect(pill!.contains(document.elementFromPoint(left + 16, y))).toBe(true);
+    }
+    expect(pill!.contains(document.elementFromPoint(left + 16, bottom + 5))).toBe(false);
+  }
+});
+
+/** Three pills; a press on a plugin's pill takes it out of the row. */
+function LeavingRow() {
+  const viewportRef = useRef<View | null>(null);
+  const [names, setNames] = useState(["First", "Second"]);
+  const leave = useCallback(
+    (name: string) => setNames((left) => left.filter((other) => other !== name)),
+    [],
+  );
+  return (
+    <ComposerStatusLine trailing={null}>
+      <ComposerTrackBar trackViewportRef={viewportRef}>
+        {names.map((name) => (
+          <LeavingPill key={name} name={name} onLeave={leave} />
+        ))}
+        <ComposerTrackPill testID="last" segments={LAST} panelTitle="">
+          <Text>panel</Text>
+        </ComposerTrackPill>
+      </ComposerTrackBar>
+    </ComposerStatusLine>
+  );
+}
+
+/** A finger on this spot of the screen, whatever stands there now. */
+async function tapAt(x: number, y: number) {
+  document
+    .elementFromPoint(x, y)
+    ?.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+
+function spotOf(element: Element | null | undefined) {
+  if (!element) throw new Error("The pill is not on screen");
+  const { left, top, height } = element.getBoundingClientRect();
+  return [left + 16, top + height / 2] as const;
+}
+
+const pluginPill = (name: string) =>
+  [...document.querySelectorAll('[role="button"]')].find((pill) => pill.textContent === name);
+
+it("a second tap does not press the pill that slid under the finger", async () => {
+  await mountInApp(<LeavingRow />);
+  await expect.poll(() => find("last")).not.toBeNull();
+  const spot = spotOf(pluginPill("First"));
+
+  await tapAt(...spot);
+  await tapAt(...spot);
+  await tapAt(...spot);
+  expect(pressed).toEqual(["First"]);
+
+  // Another pill, on a spot of its own, answers at once.
+  await tapAt(...spotOf(find("last")));
+  expect(find("last")?.getAttribute("aria-expanded")).toBe("true");
+  expect(pressed).toEqual(["First"]);
+});
+
+it("a tap after a rest presses the pill that took the place", async () => {
+  await mountInApp(<LeavingRow />);
+  await expect.poll(() => find("last")).not.toBeNull();
+  const spot = spotOf(pluginPill("First"));
+
+  await tapAt(...spot);
+  await new Promise((resolve) => setTimeout(resolve, PILL_TAP_MS + 50));
+  await tapAt(...spot);
+  expect(pressed).toEqual(["First", "Second"]);
+  // The built-in pill has the same guard.
+  await tapAt(...spot);
+  expect(find("last")?.getAttribute("aria-expanded")).toBe("false");
+});
+
+/** A tap on "Again" takes the pill out and brings it back, as editing the queued message does. */
+function ReturningRow(): ReactElement {
+  const viewportRef = useRef<View | null>(null);
+  const [round, setRound] = useState(0);
+  const again = useCallback(() => setRound((count) => count + 1), []);
+  return (
+    <>
+      <Text testID="again" onPress={again}>
+        Again
+      </Text>
+      <ComposerTrackBar trackViewportRef={viewportRef}>
+        <ComposerTrackPill key={round} testID="last" segments={LAST} panelTitle="">
+          <Text>panel</Text>
+        </ComposerTrackPill>
+      </ComposerTrackBar>
+    </>
+  );
+}
+
+it("a pill that left the row and came back answers the next tap at once", async () => {
+  await mountInApp(<ReturningRow />);
+  await expect.poll(() => find("last")).not.toBeNull();
+  const spot = spotOf(find("last"));
+
+  await tapAt(...spot);
+  expect(find("last")?.getAttribute("aria-expanded")).toBe("true");
+  find("again")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await expect.poll(() => find("last")?.getAttribute("aria-expanded")).toBe("false");
+  await tapAt(...spot);
+  expect(find("last")?.getAttribute("aria-expanded")).toBe("true");
 });

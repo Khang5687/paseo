@@ -13,7 +13,7 @@ import { expect, it } from "vitest";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { applyStreamEvent, type StreamItem } from "@/types/stream";
 import { readTurnFailure } from "@/types/turn-failure";
-import { findRetryMessage, sendFromQueue } from "./retry";
+import { chatShowsRefusal, findRetryMessage, sendFromQueue } from "./retry";
 
 type TimelineItem = Extract<AgentStreamEventPayload, { type: "timeline" }>["item"];
 
@@ -176,6 +176,29 @@ it("offers no retry for a message its sender got back", () => {
   chat.item({ type: "user_message", text: "mine", messageId: "mine", returned: true });
   chat.failTurn("You've hit your usage limit", null);
   expect(chat.retryText(chat.failures()[0]!.id)).toBeNull();
+});
+
+it("knows a refusal the chat already gives the reason of", () => {
+  const chat = new Chat();
+  const shows = (error: string) => chatShowsRefusal({ tail: chat.tail, head: chat.head, error });
+  const limit = "You've hit your usage limit";
+
+  // A turn that started and failed did not give the message back.
+  chat.item({ type: "user_message", text: "taken", messageId: "taken" });
+  chat.failTurn(limit, null);
+  expect(shows(limit)).toBe(false);
+
+  chat.item({ type: "user_message", text: "mine", messageId: "mine", returned: true });
+  expect(shows(limit)).toBe(false);
+  chat.failTurn(limit, "code: 429");
+  expect(shows(limit)).toBe(true);
+  expect(shows(`${limit}\n\ncode: 429`)).toBe(true);
+  expect(shows("The file is too big")).toBe(false);
+
+  // It stays in the chat when others write below it.
+  chat.item({ type: "user_message", text: "next", messageId: "next" });
+  chat.item({ type: "assistant_message", text: "Done." });
+  expect(shows(limit)).toBe(true);
 });
 
 it("tries a message that still waits in the queue again from there, never as a copy", async () => {

@@ -1464,7 +1464,7 @@ function createRecipient(
     dispatchTracker.record(ids);
   }
   const settleListeners = new Set<(recipientId: string) => void>();
-  const stopListeners = new Set<(recipientId: string) => void>();
+  const stopListeners = new Set<(recipientId: string, error?: string) => void>();
   let running = options.running ?? true;
   let compacting = false;
   const answered = Promise.resolve();
@@ -1665,6 +1665,11 @@ function createRecipient(
       running = false;
       for (const listener of settleListeners) listener("recipient");
       await settle();
+    },
+    /** The turn fails on the account's limit, which the manager announces first. */
+    async hitLimit() {
+      for (const listener of stopListeners) listener("recipient", "usage limit");
+      await this.endTurn();
     },
     async tick(ms = 2000) {
       clock.advance(ms);
@@ -2146,6 +2151,51 @@ test("only a prompt the recipient accepted takes it over", async () => {
   await recipient.delivery.enqueue({ recipientId: "recipient", text: "and another" });
 
   expect(announced).toEqual(["recipient", "recipient"]);
+  await recipient.delivery.close();
+});
+
+test("what waits at a used-up limit goes out only after a turn got through", async () => {
+  const recipient = createRecipient();
+  const { delivery } = recipient;
+  await delivery.enqueue({ recipientId: "recipient", messageId: "mine", text: "mine" });
+  await recipient.hitLimit();
+  const queue = async () => await delivery.list("recipient");
+  expect(await queue()).toMatchObject({ held: true, heldReason: "usage limit" });
+
+  // A daemon notice wakes nobody.
+  await delivery.enqueue({
+    recipientId: "recipient",
+    messageId: "notice",
+    source: { kind: "agent-notification", agentId: "child", event: "finished" },
+    text: "a notice",
+  });
+  await recipient.tick(600_000);
+  expect(recipient.ids()).toEqual([]);
+
+  // Another agent's message tries alone, whether it is in a hurry or not.
+  for (const behavior of ["steer", "queue"] as const) {
+    recipient.send(behavior, behavior);
+    await recipient.settle();
+    await recipient.tick(600_000);
+    expect(recipient.sent.at(-1)?.ids).toEqual([behavior]);
+    await recipient.hitLimit();
+    expect(await queue()).toMatchObject({ held: true, heldReason: "usage limit" });
+  }
+
+  recipient.send("steer", "later");
+  await recipient.settle();
+  await recipient.endTurn();
+  await recipient.tick();
+  expect(recipient.sent.slice(2).flatMap(({ ids }) => ids)).toEqual(["later", "mine", "notice"]);
+  await delivery.close();
+});
+
+test("a limit does not hold a message that goes to another provider", async () => {
+  const recipient = createRecipient();
+  await recipient.queueSwitch("switch");
+  await recipient.hitLimit();
+  await recipient.tick();
+  expect(recipient.sent).toMatchObject([{ ids: ["switch"], switchTo: "codex" }]);
   await recipient.delivery.close();
 });
 

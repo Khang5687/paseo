@@ -5,7 +5,8 @@
     "packages/app/src/agent-stream/turn-failure/failure.test.ts",
     "packages/app/src/composer/submission/delivery.test.ts",
     "packages/app/src/runtime/replica-cache/index.test.ts",
-    "packages/server/src/server/daemon-e2e/refused-queued-message.e2e.test.ts"
+    "packages/server/src/server/daemon-e2e/refused-queued-message.e2e.test.ts",
+    "packages/app/src/agent-stream/turn-failure/use-retry.test.tsx"
   ],
   "e2e": ["packages/app/e2e/browser/agent-message-submission.spec.ts"]
 }

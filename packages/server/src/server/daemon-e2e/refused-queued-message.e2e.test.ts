@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import type { AgentStreamEvent } from "../agent/agent-sdk-types.js";
 import { createTempDirSync } from "../../test-utils/temp-dir.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClient } from "../test-utils/fake-agent-client.js";
@@ -12,7 +13,12 @@ afterEach(async () => {
 
 /** A chat whose provider refuses to start turns until the limit is over. */
 async function setup() {
-  const provider = { isLimited: true, tries: 0 };
+  // With `limitHit` a turn starts and fails once it resolves.
+  const provider: { isLimited: boolean; tries: number; limitHit?: Promise<void> } = {
+    isLimited: true,
+    tries: 0,
+  };
+  let emit: (event: AgentStreamEvent) => void = () => {};
   const sent: string[] = [];
   const handle = await createTestPaseoDaemon({
     agentClients: {
@@ -21,6 +27,14 @@ async function setup() {
           provider.tries += 1;
           if (provider.isLimited) throw new Error("usage limit reached");
           sent.push(JSON.stringify(prompt));
+        },
+        onSession: (session) => {
+          emit = (event) => session.emit(event);
+        },
+        beforeTurnComplete: async () => {
+          if (!provider.limitHit) return;
+          await provider.limitHit;
+          emit({ type: "turn_failed", provider: "claude", error: "You've hit your usage limit" });
         },
       }),
     },
@@ -104,4 +118,41 @@ test("a direct message after a refused one takes neither message twice", async (
   await expect
     .poll(async () => (await chat()).slice(1).toSorted(), WITHIN)
     .toEqual(["him: alpha", "him: beta", "him: gamma"]);
+}, 60_000);
+
+test("a turn that runs into the usage limit holds the messages behind it", async () => {
+  const { provider, client, id, queue, chat, timesSent } = await setup();
+  let hitLimit = () => {};
+  provider.isLimited = false;
+  provider.limitHit = new Promise((resolve) => {
+    hitLimit = resolve;
+  });
+  await client.sendAgentMessage(id, "alpha");
+  await queue("beta");
+  await queue("gamma");
+  hitLimit();
+  await expect
+    .poll(async () => await client.listAgentQueue(id), WITHIN)
+    .toMatchObject({ held: true, heldReason: "You've hit your usage limit" });
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  expect(provider.tries).toBe(1);
+  expect((await chat()).filter((line) => !line.startsWith("Hello"))).toEqual([
+    "him: alpha",
+    "[System Error] You've hit your usage limit",
+  ]);
+
+  provider.limitHit = undefined;
+  await client.setAgentQueuePaused(id, false);
+  await expect.poll(() => ["beta", "gamma"].map(timesSent), WITHIN).toEqual([1, 1]);
+}, 60_000);
+
+test("a limit with nothing waiting leaves the queue open for the next message", async () => {
+  const { provider, client, id, queue, chat, timesSent } = await setup();
+  provider.isLimited = false;
+  provider.limitHit = Promise.resolve();
+  await client.sendAgentMessage(id, "alpha");
+  await expect.poll(async () => (await chat()).at(-1), WITHIN).toMatch(/usage limit/);
+  provider.limitHit = undefined;
+  await queue("beta");
+  await expect.poll(() => timesSent("beta"), WITHIN).toBe(1);
 }, 60_000);
