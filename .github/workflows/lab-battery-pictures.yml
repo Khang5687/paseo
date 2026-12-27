@@ -9,11 +9,18 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
 jobs:
   app:
-    name: app
+    name: app (${{ matrix.build.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      matrix:
+        build:
+          - { name: before, sha: 5a41f858cb5333eb9358fced50bc8211fd508b5f }
+          - { name: after, sha: d99f02779588bea70a4c7eb618494d7935b077ef }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ matrix.build.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
@@ -59,7 +66,7 @@ jobs:
           (cd packages/app && npx expo export --platform web)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: app
+          name: app (${{ matrix.build.name }})
           path: packages/app/dist
           retention-days: 7
 
@@ -78,14 +85,16 @@ jobs:
       - *prepare
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: app
+          name: app (${{ matrix.build.name }})
           path: ${{ runner.temp }}/app
       - name: Pictures
         run: |
           npx playwright install --with-deps chromium
           cd packages/app
-          E2E_WEB_DIST_DIR="$RUNNER_TEMP/app" PICTURES_OUT="$RUNNER_TEMP/pictures" \
-            npx playwright test --project=browser --workers=2 --retries=0 battery-pictures
+          for build in before after; do
+            E2E_WEB_DIST_DIR="$RUNNER_TEMP/apps/app-$build" PICTURES_OUT="$RUNNER_TEMP/pictures/$build" \
+              npx playwright test --project=browser --workers=2 --retries=0 reader-stays || true
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
