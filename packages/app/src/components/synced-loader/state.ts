@@ -1,4 +1,6 @@
-export const SYNCED_LOADER_DURATION_MS = 950;
+// Each step is five steps of the indicators' grid, so the loader changes in a frame that the status
+// ring draws anyway; see `indicator-motion/steps.ts`.
+export const SYNCED_LOADER_DURATION_MS = 1000;
 export const SYNCED_LOADER_DOT_COUNT = 6;
 export const SYNCED_LOADER_STEP_MS = SYNCED_LOADER_DURATION_MS / SYNCED_LOADER_DOT_COUNT;
 
