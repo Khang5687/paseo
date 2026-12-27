@@ -136,7 +136,7 @@ export class CreationService {
       if (observer) this.notify(observer, record.snapshot);
       return { kind: "running", completion: running };
     }
-    if (record) await this.adoptSavedAgent(identity, record, input);
+    if (record) await this.recoverStoppedAgent(identity, record, input);
     if (record?.snapshot.phase === "completed" || record?.snapshot.outcomeUnknown) {
       return { kind: "settled", snapshot: record.snapshot };
     }
@@ -263,10 +263,12 @@ export class CreationService {
   }
 
   /**
-   * An agent saved before its creation finished is the creation's outcome when no prompt was
-   * requested: nothing else was attempted, so the retry returns that agent instead of a failure.
+   * Settles a creation that stopped while it made the agent. An agent is stored before its prompt
+   * goes out, so with none stored nothing was attempted and the retry starts it. An agent saved
+   * before its creation finished is the outcome when no prompt was requested: the retry returns it
+   * instead of a failure.
    */
-  private async adoptSavedAgent(
+  private async recoverStoppedAgent(
     identity: string,
     record: CreationReceipt,
     input: CreationInput,
@@ -274,7 +276,13 @@ export class CreationService {
     const stoppedAtAgent =
       record.inFlight === "agent" ||
       (record.snapshot.outcomeUnknown === true && record.snapshot.failedStage === "agent");
-    if (input.kind !== "agent" || input.hasPrompt || !stoppedAtAgent) return;
+    if (!stoppedAtAgent) return;
+    if (!(await input.exists("agent", record.snapshot.agentId!))) {
+      record.inFlight = null;
+      record.snapshot = { ...record.snapshot, outcomeUnknown: undefined };
+      return;
+    }
+    if (input.kind !== "agent" || input.hasPrompt) return;
     const agent = await input.readAgent(record.snapshot.agentId!);
     if (!agent) return;
     record.inFlight = null;

@@ -454,6 +454,36 @@ test("a creation the daemon stopped during reports an unknown outcome and is nev
   expect(provisions).toBe(1);
 });
 
+test("a retry starts the agent when the daemon stopped before the agent was stored", async () => {
+  const f = await fixture();
+  const recoveredDirectory = await createTempDir("creation-killed-");
+  const createAgent = f.input.createAgent!;
+  let starts = 0;
+  f.input.createAgent = async (...args) => {
+    if (starts++ === 0) snapshotReceipts(f.directory, recoveredDirectory);
+    return createAgent(...args);
+  };
+  f.provider.resolve();
+  await f.service.create(f.input);
+  const recovered = createService(openDatabase(recoveredDirectory), { home: recoveredDirectory });
+  const unknown = { phase: "failed", failedStage: "agent", outcomeUnknown: true };
+  // The app asks what happened first, and the retry comes after.
+  const subscription = await recovered.subscribe("workspace", f.input.key, () => {});
+  expect(subscription.snapshot).toMatchObject(unknown);
+  // A stored agent may have been given its prompt, so that one stays unknown.
+  expect(await recovered.create({ ...f.input, exists: async () => true })).toMatchObject(unknown);
+  expect(starts).toBe(1);
+
+  expect(await recovered.create(f.input)).toMatchObject({
+    phase: "completed",
+    error: null,
+    agent,
+  });
+  expect(starts).toBe(2);
+  // The workspace made before the stop is used again, not made twice.
+  expect(f.calls).toEqual(["workspace", "agent", "prompt", "agent", "prompt"]);
+});
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 test("finished receipts and their claims are pruned after 14 days, unfinished ones never", async () => {
