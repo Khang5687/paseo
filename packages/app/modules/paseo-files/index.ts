@@ -32,7 +32,8 @@ export interface PaseoFilesModule {
    * Copies a file of this app into a folder from Android's picker (its tree URI) and answers the
    * file's `content://` address. It is called `<name>.part` until it is whole, so an app that is
    * killed halfway leaves no cut file under the real name. Rejects like `saveToDownloads`, with the
-   * code `ERR_FOLDER_NO_ANSWER` when the folder takes no new file.
+   * code `ERR_FOLDER_NO_ANSWER` when the folder takes no new file. Saves into one folder wait for
+   * each other; other folders go on.
    */
   saveToFolder(
     fileUri: string,

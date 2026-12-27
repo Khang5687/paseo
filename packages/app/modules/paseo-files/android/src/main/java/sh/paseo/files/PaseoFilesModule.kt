@@ -16,6 +16,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 class PaseoFilesModule : Module() {
@@ -37,6 +40,9 @@ class PaseoFilesModule : Module() {
 
   /** Not one at a time: a picked folder that never answers would hold up every other save. */
   private val folders = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+  /** By folder. An app behind a folder may give two new files with one name the same free name. */
+  private val folderLocks = ConcurrentHashMap<String, Mutex>()
 
   override fun definition() = ModuleDefinition {
     Name("PaseoFiles")
@@ -81,37 +87,17 @@ class PaseoFilesModule : Module() {
     }
 
     // A folder from Android's picker cannot hide a file, so what is not whole yet is called ".part".
-    AsyncFunction("saveToFolder") { fileUri: String, size: Double, folderUri: String, name: String, mimeType: String ->
-      val resolver = context.contentResolver
+    AsyncFunction("saveToFolder") Coroutine {
+      fileUri: String,
+      size: Double,
+      folderUri: String,
+      name: String,
+      mimeType: String ->
       val folder = folderIn(Uri.parse(folderUri))
-      fun newDocument(type: String, called: String): Uri =
-        DocumentsContract.createDocument(resolver, folder, type, called)
-          ?: throw IOException("Android did not make the file in the folder")
-
-      // An app may still list a folder it cannot reach. It refuses here, before any byte is written.
-      val part =
-        try {
-          newDocument("application/octet-stream", "$name.part")
-        } catch (error: Exception) {
-          throw CodedException(NO_ANSWER, "The folder takes no file: ${error.message}", error)
-        }
-      // Some places that are not on the phone cannot rename; there the file gets its name at once.
-      val target =
-        if (canRename(part)) part
-        else {
-          DocumentsContract.deleteDocument(resolver, part)
-          newDocument(mimeType, name)
-        }
-      try {
-        copyWhole(fileUri, size.toLong(), target)
-        // Numbers a taken name, as createDocument does.
-        val saved = if (target == part) DocumentsContract.renameDocument(resolver, part, name) else target
-        (saved ?: throw IOException("Android did not give the file its name")).toString()
-      } catch (error: Exception) {
-        runCatching { DocumentsContract.deleteDocument(resolver, target) }
-        throw error
+      folderLocks.getOrPut(folder.toString()) { Mutex() }.withLock {
+        folders.async { saveInto(folder, fileUri, size.toLong(), name, mimeType) }.await()
       }
-    }.runOnQueue(folders)
+    }
 
     OnDestroy {
       saves.cancel()
@@ -136,6 +122,37 @@ class PaseoFilesModule : Module() {
       Events("onPage", "onFailed")
       Prop("uri") { view: PdfView, uri: String -> view.open(uri) }
       OnViewDestroys { view: PdfView -> view.close() }
+    }
+  }
+
+  private fun saveInto(folder: Uri, fileUri: String, size: Long, name: String, mimeType: String): String {
+    val resolver = context.contentResolver
+    fun newDocument(type: String, called: String): Uri =
+      DocumentsContract.createDocument(resolver, folder, type, called)
+        ?: throw IOException("Android did not make the file in the folder")
+
+    // An app may still list a folder it cannot reach. It refuses here, before any byte is written.
+    val part =
+      try {
+        newDocument("application/octet-stream", "$name.part")
+      } catch (error: Exception) {
+        throw CodedException(NO_ANSWER, "The folder takes no file: ${error.message}", error)
+      }
+    // Some places that are not on the phone cannot rename; there the file gets its name at once.
+    val target =
+      if (canRename(part)) part
+      else {
+        DocumentsContract.deleteDocument(resolver, part)
+        newDocument(mimeType, name)
+      }
+    try {
+      copyWhole(fileUri, size, target)
+      // Numbers a taken name, as createDocument does.
+      val saved = if (target == part) DocumentsContract.renameDocument(resolver, part, name) else target
+      return (saved ?: throw IOException("Android did not give the file its name")).toString()
+    } catch (error: Exception) {
+      runCatching { DocumentsContract.deleteDocument(resolver, target) }
+      throw error
     }
   }
 
