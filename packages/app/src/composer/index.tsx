@@ -752,8 +752,13 @@ type ComposerSubmitProps =
       submitBehavior?: "clear";
       /** Joins words with what the box holds, above it unless told. */
       onReturnDraft: (draft: DraftInput, place?: "above" | "below") => void;
+      /**
+       * For a new chat, whose first message is on no to-send list: keeps the sent words on the
+       * device until the function it returns is called.
+       */
+      onKeepDraft?: () => () => void;
     }
-  | { submitBehavior: "preserve-and-lock"; onReturnDraft?: undefined };
+  | { submitBehavior: "preserve-and-lock"; onReturnDraft?: undefined; onKeepDraft?: undefined };
 
 type ComposerProps = ComposerBaseProps & ComposerSubmitProps;
 
@@ -1039,6 +1044,7 @@ function ComposerContentImpl({
   onChangeText,
   onReplaceText,
   onReturnDraft,
+  onKeepDraft,
   textReplacement,
   attachments,
   attachmentScopeKeys = EMPTY_ATTACHMENT_SCOPE_KEYS,
@@ -1978,6 +1984,7 @@ function ComposerContentImpl({
         selectCompactingAgent(useSessionStore.getState().sessions[serverId], agentIdRef.current),
       );
       const mustQueue = (stagedSwitch && isAgentRunning) || waitsForCompaction;
+      const endKeeping = onKeepDraft?.();
       const result = await submitAgentInput({
         message: outgoingMessage,
         finalMessage: finalText,
@@ -2025,6 +2032,7 @@ function ComposerContentImpl({
         },
         // Sending the words again still says they were spoken.
         returnToInput: (returned) => {
+          endKeeping?.();
           returnUnsent({
             text: returned.message,
             attachments: composerWorkspaceAttachment.userAttachmentsOnly(returned.attachments),
@@ -2041,6 +2049,7 @@ function ComposerContentImpl({
         },
         failedToSendMessage: t("composer.errors.failedToSend"),
       });
+      endKeeping?.();
       completeSubmit({
         result,
         outgoingAttachments,
@@ -2067,6 +2076,7 @@ function ComposerContentImpl({
       hasExternalContent,
       isAgentRunning,
       supportsQueue,
+      onKeepDraft,
       setSelectedAttachments,
       replaceUserInput,
       returnUnsent,

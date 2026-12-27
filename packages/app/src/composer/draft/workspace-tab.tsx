@@ -19,6 +19,7 @@ import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-
 import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-draft-agent-config";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
+import { keepDraftOnDevice } from "@/stores/draft-store";
 import type { Agent } from "@/stores/session-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submission-store";
@@ -373,6 +374,7 @@ export function WorkspaceDraftComposer({
     throw new Error("Workspace draft composer state is required");
   }
 
+  const keepDraft = useCallback(() => keepDraftOnDevice(draftStoreKey), [draftStoreKey]);
   const clearDraftInput = draftInput.clear;
   const replaceDraftText = draftInput.replaceText;
   const setDraftAttachments = draftInput.setAttachments;
@@ -625,6 +627,7 @@ export function WorkspaceDraftComposer({
         onChangeText={draftInput.editText}
         onReplaceText={draftInput.replaceText}
         onReturnDraft={draftInput.returnDraft}
+        onKeepDraft={keepDraft}
         textReplacement={draftInput.textReplacement}
         attachments={draftInput.attachments}
         attachmentScopeKeys={attachmentScopeKeys}
