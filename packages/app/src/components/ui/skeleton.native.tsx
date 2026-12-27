@@ -28,8 +28,13 @@ export function useSkeletonPulse(): SkeletonPulseHandle {
   const isMoving = useIndicatorMotion() === "moving";
 
   useEffect(() => {
-    if (!isMoving) return;
     const value = SkeletonPulseHandle.valueOf(handle);
+    if (!isMoving) {
+      // Where the loop starts, so it does not jump when the panel is shown again. Not in the cleanup:
+      // on an unmount that would make a native node again that nothing drops.
+      value.setValue(0);
+      return;
+    }
     const animation = Animated.loop(
       Animated.sequence([
         Animated.timing(value, { toValue: 1, duration: 1000, useNativeDriver: true }),
@@ -37,11 +42,7 @@ export function useSkeletonPulse(): SkeletonPulseHandle {
       ]),
     );
     animation.start();
-    return () => {
-      animation.stop();
-      // Where the loop starts, so it does not jump when the panel is shown again.
-      value.setValue(0);
-    };
+    return () => animation.stop();
   }, [handle, isMoving]);
 
   return handle;

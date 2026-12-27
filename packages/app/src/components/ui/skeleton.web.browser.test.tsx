@@ -108,7 +108,7 @@ function NativeSkeleton() {
   return <SkeletonPulse pulse={useSkeletonPulse()} style={NATIVE_SHAPE} />;
 }
 
-it("on a phone, runs no loop in a closed drawer", () => {
+it("on a phone, runs no loop in a closed drawer and touches no value on its way out", () => {
   // The native driver does not exist here, so count the loops it would be running.
   let running = 0;
   vi.spyOn(Animated, "loop").mockImplementation(() => ({
@@ -116,20 +116,29 @@ it("on a phone, runs no loop in a closed drawer", () => {
     stop: () => void (running -= 1),
     reset: () => {},
   }));
+  const setValue = vi.spyOn(Animated.Value.prototype, "setValue");
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  const show = (active: boolean) =>
+  const show = (panel: "open" | "closed" | "gone") =>
     act(() =>
       root!.render(
-        <RetainedPanelActivity active={active}>
-          <NativeSkeleton />
-        </RetainedPanelActivity>,
+        panel === "gone" ? null : (
+          <RetainedPanelActivity active={panel === "open"}>
+            <NativeSkeleton />
+          </RetainedPanelActivity>
+        ),
       ),
     );
 
-  show(false);
+  show("closed");
   expect(running).toBe(0);
-  show(true);
+  show("open");
   expect(running).toBe(1);
-  show(false);
+  show("closed");
   expect(running).toBe(0);
+
+  show("open");
+  setValue.mockClear();
+  show("gone");
+  expect(running).toBe(0);
+  expect(setValue).not.toHaveBeenCalled();
 });
