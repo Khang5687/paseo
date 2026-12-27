@@ -1068,7 +1068,9 @@ composer as `pinnedCards`, so an `<AgentChat />` embed never draws one and a car
 chat cannot nest itself.
 
 `ComposerCardCap` (`packages/app/src/composer/dock/`) bounds the height. On native it follows the
-live keyboard, not the reserve a closed keyboard leaves in `ComposerCapacity.capacity`: a card has
+live keyboard, not the reserve a closed keyboard leaves in `ComposerCapacity.capacity`. With the cursor in
+the card on a phone, the keyboard covers the message box and the card gets that room too ([Gotcha
+3](floating-panels.md#gotcha-3--keyboard-layout-and-portal-anchors)). A card has
 to grow back when the keyboard closes. The slot around the card and the message box drops that
 reserve too while a card draws something (`resolveComposerSlotCapacity`). The cap also leaves room
 for a floating header, so a card never shows its buttons while its name is covered. The view whose

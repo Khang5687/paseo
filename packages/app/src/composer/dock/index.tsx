@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { View } from "react-native";
+import { View, type ViewProps } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { resolveInlineComposerCapacity, resolvePinnedCardCapacity } from "./internal/capacity";
@@ -26,6 +26,8 @@ interface ComposerDockProps {
   centered?: boolean;
   /** See the native dock: the same mounted composer fills the visible surface. */
   fullscreen?: boolean;
+  /** For the native dock only: here no page moves for a keyboard. */
+  coversForContent?: boolean;
 }
 
 export function ComposerDock({
@@ -123,10 +125,14 @@ export function ComposerInputCap({
   );
 }
 
-/** The browser lays the card out around what stands below it, so nothing is measured here. */
-export function useMeasureBelowCard(): undefined {
-  return undefined;
+const NO_PROPS = {};
+
+/** The browser moves no page for a keyboard and lays the card out itself, so nothing is measured here. */
+export function useBelowCardProps(): Pick<ViewProps, "onLayout" | "onFocus"> {
+  return NO_PROPS;
 }
+
+export function useKeepMessageBoxInView(_speaking: boolean): void {}
 
 /** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
 export function ComposerCardCap({ children }: { children: ReactNode }) {
