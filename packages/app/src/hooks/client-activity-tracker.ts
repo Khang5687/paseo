@@ -1,6 +1,11 @@
-export const HEARTBEAT_INTERVAL_MS = 15_000;
+/** While a terminal is on screen: the host clears its attention mark when it hears of a viewer. */
+export const TERMINAL_VIEW_HEARTBEAT_INTERVAL_MS = 15_000;
 export const ACTIVITY_HEARTBEAT_THROTTLE_MS = 5_000;
-export const DESKTOP_IDLE_POLL_INTERVAL_MS = 5_000;
+/**
+ * The system reports idle time in whole seconds, so the moment worked out from two reports of the
+ * same idle spell can differ by a second. That is no new activity.
+ */
+const SYSTEM_IDLE_PRECISION_MS = 2_000;
 
 export interface HeartbeatPayload {
   deviceType: "web" | "mobile";
@@ -34,8 +39,15 @@ export interface ClientActivityTracker {
   notifyAppVisibility(visible: boolean): { changed: boolean };
   notifySystemIdleMs(idleMs: number | null): void;
   sendHeartbeat(): void;
+  sendTerminalViewHeartbeat(): void;
+  dispose(): void;
 }
 
+/**
+ * Tells the host who is at this device. The host compares the time of the last activity with its own
+ * clock, so an activity it already knows needs no repeating: a heartbeat goes out when something in
+ * it changed, and an app nobody touches sends none.
+ */
 export function createClientActivityTracker(
   input: ClientActivityTrackerInput,
 ): ClientActivityTracker {
@@ -47,9 +59,12 @@ export function createClientActivityTracker(
   let focusedAgentId = input.initialFocusedAgentId;
   let focusedTerminalId = input.initialFocusedTerminalId;
   let lastImmediateHeartbeatAtMs = 0;
+  let reportedActivityAtMs = 0;
+  let throttledHeartbeat: ReturnType<typeof setTimeout> | null = null;
 
   function sendHeartbeat(): void {
     if (!client.isConnected) return;
+    reportedActivityAtMs = lastActivityAtMs;
     client.sendHeartbeat({
       deviceType,
       focusedAgentId,
@@ -67,7 +82,14 @@ export function createClientActivityTracker(
   function maybeSendImmediateHeartbeat(): void {
     if (!client.isConnected) return;
     const t = now();
-    if (t - lastImmediateHeartbeatAtMs < ACTIVITY_HEARTBEAT_THROTTLE_MS) return;
+    const waitMs = lastImmediateHeartbeatAtMs + ACTIVITY_HEARTBEAT_THROTTLE_MS - t;
+    if (waitMs > 0) {
+      throttledHeartbeat ??= setTimeout(() => {
+        throttledHeartbeat = null;
+        if (lastActivityAtMs > reportedActivityAtMs) maybeSendImmediateHeartbeat();
+      }, waitMs);
+      return;
+    }
     lastImmediateHeartbeatAtMs = t;
     sendHeartbeat();
   }
@@ -109,7 +131,15 @@ export function createClientActivityTracker(
       if (systemLastActivityAtMs > lastActivityAtMs) {
         lastActivityAtMs = systemLastActivityAtMs;
       }
+      if (lastActivityAtMs - reportedActivityAtMs > SYSTEM_IDLE_PRECISION_MS) sendHeartbeat();
     },
     sendHeartbeat,
+    sendTerminalViewHeartbeat() {
+      if (appVisible && focusedTerminalId !== null) sendHeartbeat();
+    },
+    dispose() {
+      if (throttledHeartbeat) clearTimeout(throttledHeartbeat);
+      throttledHeartbeat = null;
+    },
   };
 }

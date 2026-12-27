@@ -79,6 +79,8 @@ Client heartbeat reports presence:
 - focused agent
 - last activity time
 
+The host compares the last activity time with its own clock, so a heartbeat goes out when one of these changes and not on a timer: an app nobody touches sends none. Only a terminal on screen repeats it, because the host clears a terminal's attention mark when it hears of a viewer.
+
 Heartbeat is used for notification routing. It must not be used as a correctness gate for `agent_stream` delivery. A stale mobile focus heartbeat may affect whether the user gets notified; it must not make timeline rows disappear from the live stream.
 
 ## Gap recovery is paged but complete

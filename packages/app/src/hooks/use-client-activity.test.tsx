@@ -55,6 +55,17 @@ describe("useClientActivity on native", () => {
     });
   });
 
+  it("is silent while nobody touches the app", () => {
+    const { client, heartbeats } = createConnectedClient();
+    renderHook(() =>
+      useClientActivity({ client, focusedAgentId: "agent-1", focusedTerminalId: null }),
+    );
+    expect(heartbeats).toHaveLength(1);
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(heartbeats).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("stops reporting activity for a session after it unmounts", () => {
     const { client, heartbeats } = createConnectedClient();
     const { unmount } = renderHook(() =>
