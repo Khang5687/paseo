@@ -1,0 +1,11 @@
+{
+  "pr": 365,
+  "title": "feat(app): record taps as event names and show them on Agent usage",
+  "tests": [
+    "packages/server/src/server/usage-store/tap-writer.test.ts",
+    "packages/server/src/server/usage-store/reader.test.ts",
+    "packages/app/src/usage-store/taps.test.ts",
+    "packages/app/src/usage-store/model.test.ts",
+    "packages/protocol/tests/validation/fork-fields.test.ts"
+  ]
+}

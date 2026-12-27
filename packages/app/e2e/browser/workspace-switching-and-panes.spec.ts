@@ -15,6 +15,8 @@ import { runWorkspaceActionFromCommandCenter } from "../support/helpers/command-
 import {
   compactWorkspaceMenu,
   openCompactWorkspaceMenu,
+  openTabFromCompactMenu,
+  openToolsPage,
 } from "../support/helpers/compact-workspace-scripts";
 import {
   expectComposerText,
@@ -146,7 +148,7 @@ async function enterFocusMode(page: Page): Promise<void> {
 
 async function exitFocusModeFromCompactHeader(page: Page): Promise<void> {
   await page.setViewportSize({ width: 400, height: 844 });
-  await page.getByTestId("workspace-header-menu-trigger").click();
+  await openToolsPage(page);
   await page.getByRole("menuitem", { name: "Exit focus mode", exact: true }).click();
   await page.setViewportSize({ width: 1280, height: 900 });
 }
@@ -270,7 +272,7 @@ test.describe("Switching between workspaces", () => {
       });
 
       await test.step("the ninth digit shortcut selects the ninth workspace", async () => {
-        await page.keyboard.press("Alt+9");
+        await page.keyboard.press("Control+Alt+9");
         await expectOpenWorkspace(page, order[8]);
       });
 
@@ -280,7 +282,7 @@ test.describe("Switching between workspaces", () => {
         await expectOpenWorkspace(page, order[8]);
         await selectWorkspace(page, order[0]);
         await expect(rows).toHaveCount(7);
-        await page.keyboard.press("Alt+9");
+        await page.keyboard.press("Control+Alt+9");
         await expectOpenWorkspace(page, order[8]);
         await expect(rows).toHaveCount(8);
         await page.keyboard.press("Alt+]");
@@ -622,6 +624,7 @@ test.describe("Switching with one rebound deck slot", () => {
       });
 
       await test.step("an open tab switcher closes when A takes over", async () => {
+        await openTabFromCompactMenu(page, "new-agent");
         const switcherAction = page.getByTestId("workspace-tab-switcher-new-agent");
         await page.getByTestId("workspace-tab-switcher-trigger").filter({ visible: true }).click();
         await expect(switcherAction).toBeVisible();

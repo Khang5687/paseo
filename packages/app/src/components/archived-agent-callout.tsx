@@ -7,7 +7,6 @@ import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { FOOTER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useUnarchiveAgent } from "@/hooks/use-unarchive-agent";
-import { KeyboardTranslateView } from "@/keyboard/shift";
 import { Button } from "@/components/ui/button";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -42,36 +41,92 @@ export function deliverUnarchiveError(input: {
   }
 }
 
+export interface ArchivedCalloutProps {
+  isUnarchiving: boolean;
+  /** Null when it cannot come back; `note` then says why. */
+  onUnarchive: (() => void) | null;
+  canUnarchive?: boolean;
+  /** Replaces "Unarchive" on the button. */
+  actionLabel?: string;
+  /** A second line. */
+  note?: string | null;
+  noteTestID?: string;
+  error: string | null;
+  actionTestID?: string;
+  errorTestID: string;
+}
+
 function ArchivedCalloutRow({
-  isShowingUnarchiving,
-  canUnarchive,
+  isUnarchiving,
   onUnarchive,
-}: {
-  isShowingUnarchiving: boolean;
-  canUnarchive: boolean;
-  onUnarchive: () => void;
-}) {
+  canUnarchive = true,
+  actionLabel,
+  note,
+  noteTestID,
+  actionTestID,
+}: ArchivedCalloutProps) {
   const { t } = useTranslation();
+  if (isUnarchiving) {
+    return (
+      <View style={styles.calloutRow}>
+        <ThemedLoadingSpinner size={14} uniProps={foregroundMutedColorMapping} />
+        <Text style={styles.calloutText} testID={actionTestID}>
+          {t("agentPanel.archived.unarchiving")}
+        </Text>
+      </View>
+    );
+  }
   return (
     <View style={styles.calloutRow}>
-      {isShowingUnarchiving ? (
-        <>
-          <ThemedLoadingSpinner size={14} uniProps={foregroundMutedColorMapping} />
-          <Text style={styles.calloutText}>{t("agentPanel.archived.unarchiving")}</Text>
-        </>
-      ) : (
-        <>
-          <Text style={styles.calloutText}>{t("agentPanel.archived.callout")}</Text>
-          <Button
-            variant="secondary"
-            leftIcon={ArchiveRestore}
-            onPress={onUnarchive}
-            disabled={!canUnarchive}
-          >
-            {t("agentPanel.archived.unarchive")}
-          </Button>
-        </>
-      )}
+      <View style={styles.calloutTexts}>
+        <Text style={styles.calloutText}>{t("agentPanel.archived.callout")}</Text>
+        {note ? (
+          <Text style={styles.calloutText} testID={noteTestID}>
+            {note}
+          </Text>
+        ) : null}
+      </View>
+      {onUnarchive ? (
+        <Button
+          variant="secondary"
+          leftIcon={ArchiveRestore}
+          onPress={onUnarchive}
+          disabled={!canUnarchive}
+          testID={actionTestID}
+        >
+          {actionLabel ?? t("agentPanel.archived.unarchive")}
+        </Button>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The line that stands where the message box would be in an archived chat. It lives in the chat's
+ * dock, which lifts it over the keyboard.
+ */
+export function ArchivedCallout(props: ArchivedCalloutProps) {
+  const { isUnarchiving, error, errorTestID } = props;
+  const isCompact = useIsCompactFormFactor();
+  return (
+    <View style={styles.container}>
+      <View style={styles.inputAreaContainer} dataSet={CHAT_COLUMN_RAIL_DATASET}>
+        <View style={styles.inputAreaContent}>
+          <View style={styles.calloutStack}>
+            <View
+              style={[styles.callout, isCompact ? styles.calloutCompact : styles.calloutWide]}
+              testID={isUnarchiving ? "agent-unarchiving-callout" : "agent-archived-callout"}
+            >
+              <ArchivedCalloutRow {...props} />
+            </View>
+            {!isUnarchiving && error ? (
+              <Text style={styles.errorText} testID={errorTestID}>
+                {error}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+      </View>
     </View>
   );
 }
@@ -82,11 +137,9 @@ export function ArchivedAgentCallout({
   isWorkspaceRestoring = false,
 }: ArchivedAgentCalloutProps) {
   const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
   const targetKey = `${serverId}:${agentId}`;
   const toast = useToast();
   const { unarchive, isUnarchiving, canUnarchive } = useUnarchiveAgent({ serverId, agentId });
-  const isShowingUnarchiving = isWorkspaceRestoring || isUnarchiving;
   const [unarchiveErrorState, setUnarchiveErrorState] = useState<{
     targetKey: string;
     message: string;
@@ -134,29 +187,13 @@ export function ArchivedAgentCallout({
   }, [canUnarchive, t, targetKey, toast, unarchive]);
 
   return (
-    <KeyboardTranslateView style={styles.container}>
-      <View style={styles.inputAreaContainer} dataSet={CHAT_COLUMN_RAIL_DATASET}>
-        <View style={styles.inputAreaContent}>
-          <View style={styles.calloutStack}>
-            <View
-              style={[styles.callout, isCompact ? styles.calloutCompact : styles.calloutWide]}
-              testID={isShowingUnarchiving ? "agent-unarchiving-callout" : "agent-archived-callout"}
-            >
-              <ArchivedCalloutRow
-                isShowingUnarchiving={isShowingUnarchiving}
-                canUnarchive={canUnarchive}
-                onUnarchive={handleUnarchive}
-              />
-            </View>
-            {!isShowingUnarchiving && unarchiveError ? (
-              <Text style={styles.errorText} testID="agent-unarchive-error">
-                {unarchiveError}
-              </Text>
-            ) : null}
-          </View>
-        </View>
-      </View>
-    </KeyboardTranslateView>
+    <ArchivedCallout
+      isUnarchiving={isWorkspaceRestoring || isUnarchiving}
+      onUnarchive={handleUnarchive}
+      canUnarchive={canUnarchive}
+      error={unarchiveError}
+      errorTestID="agent-unarchive-error"
+    />
   );
 }
 
@@ -198,6 +235,10 @@ const styles = StyleSheet.create((theme: Theme) => ({
     alignItems: "center",
     justifyContent: "center",
     gap: theme.spacing[3],
+  },
+  calloutTexts: {
+    flexShrink: 1,
+    gap: theme.spacing[1],
   },
   calloutStack: {
     gap: theme.spacing[2],

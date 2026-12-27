@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import * as shared from "./focused-text-input";
+import * as gpui from "./focused-text-input.gpui";
 import { createHasFocusedTextInput, type MeasuredTextInput } from "./focused-text-input.gpui";
 
 function fakeInput(size: { width: number; height: number } | "unmounted"): MeasuredTextInput {
@@ -11,6 +13,11 @@ function fakeInput(size: { width: number; height: number } | "unmounted"): Measu
 }
 
 describe("GPUI focused text input", () => {
+  // Typecheck reads only the shared file, so a function missing here fails first in the app.
+  it("has every function the other platforms have", () => {
+    expect(Object.keys(gpui)).toEqual(expect.arrayContaining(Object.keys(shared)));
+  });
+
   it("reports true for a registered native text input", () => {
     const hasFocused = createHasFocusedTextInput({
       hasRegisteredFocusedTextInput: () => true,

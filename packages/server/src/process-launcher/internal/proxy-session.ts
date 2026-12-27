@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { startStallTolerantTimer } from "../../utils/stall-tolerant-timer.js";
 import { killProcessTarget, type ProxiedChildProcess } from "./proxied-child-process.js";
 import {
   createErrnoError,
@@ -65,6 +66,8 @@ interface SessionEntry {
   awaitingSpawned: boolean;
   responseTimer: NodeJS.Timeout | null;
   responseImmediate: NodeJS.Immediate | null;
+  /** Bounds the wait for stdio sockets once the child is spawned. Outlives the child's exit. */
+  cancelSocketDeadline: (() => void) | null;
   stallExtensions: number;
 }
 
@@ -180,6 +183,7 @@ export class ProxySession {
       awaitingSpawned: true,
       responseTimer: null,
       responseImmediate: null,
+      cancelSocketDeadline: null,
       stallExtensions: 0,
     };
 
@@ -189,6 +193,7 @@ export class ProxySession {
         return;
       }
       this.clearEntryTimers(existing);
+      this.clearSocketDeadline(existing);
       this.entries.delete(id);
       this.updateHelperRef();
       this.maybeCloseRetired();
@@ -417,17 +422,18 @@ export class ProxySession {
   private handleIncomingSocket(socket: net.Socket): void {
     let headerSettled = false;
 
-    const headerTimer = setTimeout(() => {
+    // The header may already be waiting when the event loop comes back from a stall, and dropping
+    // the socket then loses the child's output and its "close".
+    const cancelHeaderTimer = startStallTolerantTimer(HEADER_READ_TIMEOUT_MS, () => {
       if (!headerSettled) {
         headerSettled = true;
         cleanupHeaderListeners();
         socket.destroy();
       }
-    }, HEADER_READ_TIMEOUT_MS);
-    headerTimer.unref();
+    });
 
     const cleanupHeaderListeners = (): void => {
-      clearTimeout(headerTimer);
+      cancelHeaderTimer();
       socket.off("readable", onReadable);
       socket.off("end", onPrematureClose);
       socket.off("close", onPrematureClose);
@@ -467,6 +473,9 @@ export class ProxySession {
       }
 
       entry.handle.attachSocket(decoded.fd, socket);
+      if (!entry.handle.isAwaitingSockets) {
+        this.clearSocketDeadline(entry);
+      }
     };
 
     socket.on("readable", onReadable);
@@ -545,6 +554,34 @@ export class ProxySession {
     }, this.options.responseTimeoutMs);
   }
 
+  /** A child whose sockets never arrive cannot emit "close", so its caller would wait forever. */
+  private armSocketDeadline(entry: SessionEntry): void {
+    if (!entry.handle.isAwaitingSockets) {
+      return;
+    }
+    const timeoutMs = this.options.responseTimeoutMs;
+    entry.cancelSocketDeadline = startStallTolerantTimer(timeoutMs, () => {
+      entry.cancelSocketDeadline = null;
+      if (!this.entries.has(entry.id) || !entry.handle.isAwaitingSockets) {
+        return;
+      }
+      const { command } = entry.payload;
+      this.options.logger?.warn?.(
+        { command, timeoutMs },
+        "Process launcher lost the stdio sockets of a spawned child",
+      );
+      entry.handle.failWithoutSockets(
+        createErrnoError(
+          `Process launcher received no stdio sockets within ${timeoutMs}ms for ${command}`,
+          "ETIMEDOUT",
+          -os.constants.errno.ETIMEDOUT,
+          `spawn ${command}`,
+          command,
+        ),
+      );
+    });
+  }
+
   private handleSpawnTimeout(entry: SessionEntry): void {
     this.clearEntryTimers(entry);
     this.entries.delete(entry.id);
@@ -588,6 +625,7 @@ export class ProxySession {
       this.clearEntryTimers(entry);
       entry.awaitingSpawned = false;
       entry.handle.handleSpawned(message.pid);
+      this.armSocketDeadline(entry);
       return;
     }
 
@@ -842,6 +880,11 @@ export class ProxySession {
       clearImmediate(entry.responseImmediate);
       entry.responseImmediate = null;
     }
+  }
+
+  private clearSocketDeadline(entry: SessionEntry): void {
+    entry.cancelSocketDeadline?.();
+    entry.cancelSocketDeadline = null;
   }
 
   private clearReadyTimer(): void {

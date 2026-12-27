@@ -97,6 +97,7 @@ function renderComposer(first: TextReplacement) {
               cwd="/workspace"
               client={null}
               defaultSendBehavior="interrupt"
+              alternateSendBehavior="queue"
               sendShortcut="enter"
             />
           </ComposerKeyboardScopeProvider>

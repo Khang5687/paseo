@@ -1,0 +1,8 @@
+{
+  "pr": 698,
+  "title": "fix(app): the pills on a phone are readable on a picture and easier to hit",
+  "tests": [
+    "packages/app/src/composer/pill-room.browser.test.tsx",
+    "packages/app/src/skins/over-picture.browser.test.tsx"
+  ]
+}

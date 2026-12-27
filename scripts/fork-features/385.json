@@ -1,0 +1,8 @@
+{
+  "pr": 385,
+  "title": "fix(app): drop Array.toSorted, which Hermes lacks",
+  "tests": [
+    "packages/app/src/control-board/script-log.browser.test.tsx",
+    "packages/app/src/send-to/model.test.ts"
+  ]
+}

@@ -160,7 +160,8 @@ function extractCell(
   const bg = bgMode !== 0 ? cell.getBgColor() : undefined;
 
   return {
-    char: cell.getChars() || " ",
+    // Hidden text (SGR 8) keeps its place and is not drawn, like in the web renderer.
+    char: cell.isInvisible() !== 0 ? " " : cell.getChars() || " ",
     width: cell.getWidth(),
     fg,
     bg,

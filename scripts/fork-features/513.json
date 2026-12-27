@@ -1,0 +1,8 @@
+{
+  "pr": 513,
+  "title": "fix(server): list a device once, however it connects",
+  "tests": [
+    "packages/server/src/server/daemon-e2e/send-to-device.e2e.test.ts",
+    "packages/server/src/server/file-send/service.test.ts"
+  ]
+}

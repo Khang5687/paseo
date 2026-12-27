@@ -1,0 +1,14 @@
+{
+  "pr": 237,
+  "title": "feat(server): put open questions on hold with a ⏸️ line",
+  "tests": [
+    "packages/protocol/src/question-hold.test.ts",
+    "packages/server/src/server/agent/text-questions.test.ts",
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/workspace-directory.test.ts",
+    "packages/server/src/server/session/voice/voice-side-helper.test.ts",
+    "packages/app/src/questions/question-lines.test.ts",
+    "packages/app/src/needs-you/model.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/held-questions.spec.ts"]
+}

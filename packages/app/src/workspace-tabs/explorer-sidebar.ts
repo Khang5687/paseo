@@ -3,6 +3,11 @@ import {
   selectIsExplorerSidebarVisible,
   useWorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
+import {
+  isChangedFileBesideOpen,
+  useChangedFileBeside,
+  useChangedFileReaderStore,
+} from "@/changed-file-reader/store";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import type { AppOverlays } from "@/workspace-tabs/navigation";
 
@@ -52,6 +57,8 @@ export function showExplorerSidebar(input: ExplorerSidebarCommand): string | nul
   if (input.isCompact && input.overlays !== "keep") {
     usePanelStore.getState().showMobileFileExplorer();
   }
+  // A changed file beside the chat stands where the Explorer docks, so showing one closes the other.
+  if (!input.isCompact) useChangedFileReaderStore.getState().close(input.workspaceKey);
   const store = useWorkspaceLayoutStore.getState();
   return input.isCompact
     ? store.ensureExplorerSidebar(input.workspaceKey)
@@ -79,12 +86,16 @@ export function useIsExplorerSidebarOpen(input: ExplorerSidebarQuery): boolean {
   const paneOpen = useWorkspaceLayoutStore((state) =>
     selectIsExplorerSidebarVisible(state, input.workspaceKey),
   );
-  return input.isCompact ? compactOpen : paneOpen;
+  const covered = useChangedFileBeside(input.workspaceKey) !== null;
+  return input.isCompact ? compactOpen : paneOpen && !covered;
 }
 
 export function isExplorerSidebarOpen(input: ExplorerSidebarQuery): boolean {
   if (input.isCompact) {
     return selectIsCompactFileExplorerOpen(usePanelStore.getState());
   }
-  return selectIsExplorerSidebarVisible(useWorkspaceLayoutStore.getState(), input.workspaceKey);
+  return (
+    selectIsExplorerSidebarVisible(useWorkspaceLayoutStore.getState(), input.workspaceKey) &&
+    !isChangedFileBesideOpen(input.workspaceKey)
+  );
 }

@@ -14,7 +14,9 @@ import { addReloadOptions, runReloadCommand } from "./reload.js";
 import { addImportOptions, runImportCommand } from "./import.js";
 import { runUpdateCommand } from "./update.js";
 import { runDetachCommand } from "./detach.js";
+import { runUnarchiveCommand } from "./unarchive.js";
 import { addOpenOptions, runOpenCommand } from "./open.js";
+import { runQuestionCloseCommand } from "./question.js";
 import { withOutput } from "../../output/index.js";
 import {
   addDaemonHostOption,
@@ -83,9 +85,29 @@ export function createAgentCommand(): Command {
     withOutput(runArchiveCommand),
   );
 
+  addJsonAndDaemonHostOptions(
+    agent
+      .command("unarchive")
+      .description("Restore an archived agent to the active list without starting a turn")
+      .argument("<id>", "Agent ID, prefix, or name"),
+  ).action(withOutput(runUnarchiveCommand));
+
   addJsonAndDaemonHostOptions(addReloadOptions(agent.command("reload"))).action(
     withOutput(runReloadCommand),
   );
+
+  const question = agent
+    .command("question")
+    .description("Manage the open questions an agent asked in chat");
+  addJsonAndDaemonHostOptions(
+    question
+      .command("close")
+      .description(
+        "Close an agent's open questions by label, as if the chat had answered or withdrawn them",
+      )
+      .argument("<id>", "Agent ID, prefix, or name")
+      .argument("<labels...>", "Question labels, e.g. Q12 Q13"),
+  ).action(withOutput(runQuestionCloseCommand));
 
   addJsonAndDaemonHostOptions(
     agent

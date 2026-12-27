@@ -440,15 +440,10 @@ test.describe("Worktree restore", () => {
       await waitForSidebarHydration(page);
       await openArchivedWorkspaceFromSidebar(page, project.workspaceId);
 
-      await expect(page.getByText("Workspace unavailable", { exact: true })).toBeVisible({
-        timeout: 30_000,
-      });
-      await expect(
-        page.getByText(
-          "The archived workspace directory no longer exists and cannot be recreated.",
-          { exact: true },
-        ),
-      ).toBeVisible();
+      await expect(page.getByTestId("workspace-archived-reason")).toHaveText(
+        "Its folder is gone, so you can only read it.",
+        { timeout: 30_000 },
+      );
       await expect(page.getByTestId("workspace-recovery-action")).toHaveCount(0);
     } finally {
       await rename(displacedProjectPath, tempRepo.path);

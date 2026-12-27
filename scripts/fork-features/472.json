@@ -1,0 +1,8 @@
+{
+  "pr": 472,
+  "title": "fix(server): an agent cannot answer its own permission request",
+  "tests": [
+    "packages/cli/src/commands/permit/permit-response.test.ts",
+    "packages/server/src/server/agent/agent-caller-policy.test.ts"
+  ]
+}

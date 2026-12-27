@@ -1,12 +1,14 @@
-import type { UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { UploadedImage } from "@getpaseo/protocol/agent-types";
 import type { QueuedProviderSwitch } from "@getpaseo/protocol/messages";
 import type { Logger } from "pino";
+import type { MessageStamp } from "./agent-messages/index.js";
 import type { DaemonCaller } from "../authorization/index.js";
 import {
   AgentAlreadyOnProviderError,
   AgentProviderSwitchStartError,
   type AgentManager,
   type ManagedAgent,
+  type PromptKeeper,
 } from "./agent-manager.js";
 import {
   AgentTurnBusyError,
@@ -25,8 +27,8 @@ export interface ProviderSwitchTurn {
   providerSwitch: QueuedProviderSwitch;
   prompt: AgentPromptInput;
   uploadedImages?: readonly UploadedImage[];
-  /** The account behind the prompt, keyed by its message id. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind the prompt, keyed by its message id. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Initiating caller context for target open and turn-1 hooks. */
   caller?: DaemonCaller;
   messageId: string;
@@ -36,6 +38,8 @@ export interface ProviderSwitchTurn {
   beforeDispatch?: () => Promise<void>;
   /** Claims the prompt when the target provider admits it. */
   admit?: () => boolean;
+  /** See {@link AgentPromptSubmissionOptions.keptBy}. */
+  keptBy?: PromptKeeper;
 }
 
 /**
@@ -66,6 +70,7 @@ export async function startProviderSwitchTurn(
           switchReservationToken,
           admit: turn.admit,
           caller: turn.caller,
+          keptBy: turn.keptBy,
           ...(turn.authorsByMessageId?.size ? { authorsByMessageId: turn.authorsByMessageId } : {}),
           runOptions: {
             clientMessageId: messageId,
@@ -96,6 +101,7 @@ type QueuedSwitchDispatch = Pick<
   | "activeTurnBehavior"
   | "clearPendingPermissions"
   | "unarchive"
+  | "keptBy"
   | "logger"
 > & {
   providerSwitch: QueuedProviderSwitch;
@@ -127,6 +133,7 @@ export async function runQueuedProviderSwitch(
       messageId,
       interruptRunning: !queued.idleOnly,
       admit: queued.admit,
+      keptBy: queued.keptBy,
     });
   } catch (error) {
     if (error instanceof AgentAlreadyOnProviderError) {

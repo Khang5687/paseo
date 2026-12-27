@@ -1,19 +1,30 @@
 import { useAddHost } from "@/hosts/add-host";
 import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
+import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { ReactElement, ReactNode } from "react";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Text, View } from "react-native";
+import { ScrollView } from "@/components/ui/scroll-view";
 import { StyleSheet } from "react-native-unistyles";
 import { createNameId } from "mnemonic-id";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Composer } from "@/composer";
 import { ComposerDock } from "@/composer/dock";
+import { agentMessageText } from "@/composer/spoken-text";
 import { useComposerEditingSession, useComposerFullscreen } from "@/composer/editing-session";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import {
@@ -56,7 +67,7 @@ import {
   type WorkspaceDescriptor,
 } from "@/stores/session-store";
 import { useWorkspace } from "@/stores/session-store-hooks";
-import { buildNewWorkspaceDraftKey, generateDraftId } from "@/stores/draft-keys";
+import { generateDraftId } from "@/stores/draft-keys";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { isActiveCreateFlowForDraft, useCreateFlowStore } from "@/stores/create-flow-store";
 import {
@@ -67,12 +78,16 @@ import { useActionHandler, useActionScope } from "@/actions";
 import { useFormPreferences } from "@/hooks/use-form-preferences";
 import type { CreateAgentInitialValues } from "@/hooks/use-agent-form-state";
 import { toErrorMessage } from "@/utils/error-messages";
+import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
+import { useVoiceOptional } from "@/contexts/voice-context";
+import { startVoiceInNewChat } from "@/voice/voice-started-chats";
 import {
   getHostProjectId,
+  getHostProjectSourceDirectory,
   getWorktreeSupportForHostProject,
   hostProjectFromRoute,
   hostProjectFromWorkspace,
-  resolveHostProjectCandidate,
+  resolveRouteProject,
   useHostProjects,
   type HostProjectListItem,
 } from "@/projects/host-projects";
@@ -83,7 +98,7 @@ import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { AgentAttachment, ForgeSearchItem } from "@getpaseo/protocol/messages";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { AgentProvider } from "@getpaseo/protocol/agent-types";
+import type { AgentModelDefinition, AgentProvider } from "@getpaseo/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { isEmptyWorkspaceSubmission, runCreateEmptyWorkspace } from "./new-workspace-empty";
 import {
@@ -111,11 +126,17 @@ import {
   BranchInWorktreeError,
   createNewWorkspaceSetup,
   refActionOf,
+  rememberedIsolation,
   useNewWorkspaceSetupState,
+  withRememberedIsolation,
   type NewWorkspaceSetup,
   type SetupInputs,
   type SetupPlacement,
 } from "./new-workspace/setup-model";
+import { resolveCreateNotice, resolveCreateReadiness } from "./new-workspace/create-notice";
+import { CreateNoticeLine } from "./new-workspace/create-notice-line";
+import type { PickedProject } from "./new-workspace/picked-project";
+import { useSubmitWhenReady, type HeldRequests } from "./new-workspace/use-submit-when-ready";
 import type { IsolationChoice } from "./new-workspace/form";
 import { shortenPath } from "@/utils/shorten-path";
 import {
@@ -136,6 +157,7 @@ import {
 import { useNewWorkspaceForm } from "./new-workspace/form";
 import { ImportSessionButton } from "./new-workspace/import-session-button";
 import { useImportSession } from "@/hooks/use-import-session";
+import { recordTap } from "@/usage-store/taps";
 import {
   buildTerminalsQueryKey,
   type ListTerminalsPayload,
@@ -191,6 +213,19 @@ interface NewWorkspaceScreenProps {
   draftId?: string;
   /** Start with no project, when the host supports it. */
   noProject?: boolean;
+  /** The project picked in this form before it was mounted again. */
+  pickedProject: PickedProject | null;
+  /** The draft of the project the form shows. */
+  draftKey: string;
+  /** The form is for `project` from now on. */
+  onPickProject: (project: PickedProject) => void;
+}
+
+const NO_MODELS: AgentModelDefinition[] = [];
+
+interface ChatSubmission {
+  payload: MessagePayload;
+  onAgentCreated?: CreateChatAgentInput["onAgentCreated"];
 }
 
 // A terminal launch sends argv, not a message: there is nothing to attach and
@@ -221,18 +256,20 @@ interface WorkspaceIsolationState {
 // the authoritative placement arrives, unsupported projects fall back to local.
 function useWorkspaceIsolation(input: {
   setup: NewWorkspaceSetup;
+  /** What the form creates in, whose last isolation it starts with. */
+  target: Pick<SetupInputs, "serverId" | "placement">;
   supportsMultiplicity: boolean;
   canCreateWorktree: boolean;
   existingWorktrees: readonly ExistingWorktree[];
   projectDirectory: string | null;
 }): WorkspaceIsolationState {
   const { setup, supportsMultiplicity, canCreateWorktree, existingWorktrees } = input;
-  // The last isolation choice is remembered alongside the other New Workspace
+  // The last isolation choice of each project is remembered alongside the other New Workspace
   // form preferences (provider, model, mode). A manual in-screen pick overrides
-  // the remembered default until the screen remounts.
+  // the remembered one until another project is picked or the screen remounts.
   const { preferences } = useFormPreferences();
   const { manualIsolation, existingWorktreePath: chosenPath } = useNewWorkspaceSetupState(setup);
-  const isolation = manualIsolation ?? preferences.isolation ?? "local";
+  const isolation = manualIsolation ?? rememberedIsolation(preferences, input.target);
   // A worktree that left the list (removed since it was chosen) is no choice.
   const existingWorktreePath =
     canCreateWorktree && existingWorktrees.some((worktree) => worktree.path === chosenPath)
@@ -310,6 +347,8 @@ interface SubmitDraftInput {
   supportsForgeSearch: boolean;
   resolveClient: () => DaemonClient;
   isStillOnCreateScreen: () => boolean;
+  /** The chat starts hidden from agents; the draft tab keeps it for a retry after a failed start. */
+  hiddenFromAgents: boolean;
 }
 
 type NewWorkspaceComposerState = NonNullable<
@@ -345,12 +384,16 @@ interface CreateChatAgentInput {
   draftId?: string;
   draftContextScopeKey: string | null;
   supportsForgeSearch: boolean;
+  /** Start the chat hidden from agents (docs/hidden-chats.md). */
+  hiddenFromAgents: boolean;
   resolveClient: () => DaemonClient;
   isStillOnCreateScreen: () => boolean;
   labels: {
     composerStateRequired: string;
     selectModel: string;
   };
+  /** Runs once the agent exists, with whether the screen moved to it. */
+  onAgentCreated?: (agent: AgentSnapshotPayload, outcome: SubmitOutcome) => void;
 }
 
 function buildWorkspaceDraftSetupFromComposer(input: {
@@ -410,10 +453,24 @@ function runCreateChatAgent(input: CreateChatAgentInput): Promise<SubmitOutcome>
   return runSlotSubmission(buildSubmissionSlot(input), () => createWorkspaceChatAgent(input));
 }
 
+// Only the agent's message carries the spoken-input tag; the workspace name uses `prompt`.
+// An empty draft (the Voice mode disc) starts the agent with no first message at all.
+function initialAgentStart(input: {
+  text: string;
+  spoken: Parameters<typeof agentMessageText>[1];
+  hiddenFromAgents: boolean | undefined;
+}): { initialPrompt?: string; hiddenFromAgents?: true } {
+  const initialPrompt = agentMessageText(input.text, input.spoken);
+  return {
+    ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    ...(initialPrompt ? { initialPrompt } : {}),
+  };
+}
+
 async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<SubmitOutcome> {
   const { payload, composerState, ensureWorkspace, serverId, clearDraft } = input;
   const clearConsumedDraft = captureWorkspaceDraftCleanup(input);
-  const { text, attachments, cwd } = payload;
+  const { text, attachments, cwd, spoken } = payload;
   if (!composerState) {
     throw new Error(input.labels.composerStateRequired);
   }
@@ -457,10 +514,15 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
         : {}),
     },
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
-    initialPrompt: text,
+    ...initialAgentStart({ text, spoken, hiddenFromAgents: input.hiddenFromAgents }),
     clientMessageId: `${input.draftId}:initial-message`,
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     attachments: mergedAttachments.length > 0 ? mergedAttachments : undefined,
+    attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
+      uploadedCount: imagePayload.attachments?.length ?? 0,
+      imageCount: wirePayload.images.length,
+      attachmentOffset: wirePayload.attachments.length,
+    }),
   };
   const execute = async (): Promise<AgentSnapshotPayload> => {
     const { agent } = await ensureWorkspace({
@@ -501,6 +563,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
           composerState,
           supportsForgeSearch: input.supportsForgeSearch,
           agentCreation,
+          hiddenFromAgents: input.hiddenFromAgents,
         });
       },
     });
@@ -509,14 +572,16 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
   };
   // A retry after a failed agent start belongs to the ready workspace's draft, not to this creation.
   const agentCreation = { result: Promise.resolve().then(() => execute()) };
+  let agent: AgentSnapshotPayload;
   try {
-    await agentCreation.result;
+    agent = await agentCreation.result;
   } catch (error) {
     // Once handed off to the workspace draft tab, that tab owns surfacing agent startup errors.
     if (delivery.outcome === "navigated") return delivery.outcome;
     throw error;
   }
   if (delivery.outcome === "background") clearConsumedDraft();
+  input.onAgentCreated?.(agent, delivery.outcome);
   return delivery.outcome;
 }
 
@@ -582,6 +647,26 @@ function resolveWorkspaceDraftSubmissionConfig(input: {
   };
 }
 
+// The draft tab reads "hidden from agents" from its setup, so a hidden chat gets one even when the
+// tab would otherwise take its settings from the composer.
+function withHiddenFromAgents(input: {
+  setup: WorkspaceDraftTabSetup | undefined;
+  hiddenFromAgents: boolean;
+  workspaceDirectory: string;
+  provider: AgentProvider;
+  composerState: NewWorkspaceComposerState;
+}): WorkspaceDraftTabSetup | undefined {
+  if (!input.hiddenFromAgents) return input.setup;
+  const setup =
+    input.setup ??
+    buildWorkspaceDraftSetupFromComposer({
+      cwd: input.workspaceDirectory,
+      provider: input.provider,
+      composerState: input.composerState,
+    });
+  return { ...setup, hiddenFromAgents: true };
+}
+
 function submitWorkspaceDraft(input: SubmitDraftInput): SubmitOutcome {
   const {
     serverId,
@@ -593,8 +678,14 @@ function submitWorkspaceDraft(input: SubmitDraftInput): SubmitOutcome {
     attachments,
     provider,
     composerState,
-    initialSetup,
   } = input;
+  const initialSetup = withHiddenFromAgents({
+    setup: input.initialSetup,
+    hiddenFromAgents: input.hiddenFromAgents,
+    workspaceDirectory,
+    provider,
+    composerState,
+  });
   const draftId = draftIdInput?.trim() || generateDraftId();
   const clientMessageId = `${draftId}:initial-message`;
   const timestamp = Date.now();
@@ -766,6 +857,7 @@ interface NewWorkspaceInitialContextState {
   openHostPicker: () => void;
   projects: HostProjectListItem[];
   routeProject: HostProjectListItem | null;
+  routeProjectMissing: boolean;
   routeProjectContextViewKey: string | null;
   lastActiveProject: HostProjectListItem | null;
 }
@@ -775,31 +867,25 @@ function useNewWorkspaceInitialContext({
   sourceDirectory: sourceDirectoryProp,
   projectId,
   displayName: displayNameProp,
-}: NewWorkspaceScreenProps): NewWorkspaceInitialContextState {
+}: PickedProject): NewWorkspaceInitialContextState {
   const allHosts = useHosts();
   const allServerIds = useMemo(() => allHosts.map((h) => h.serverId), [allHosts]);
   const projects = useHostProjects(allServerIds);
   const routeDisplayName = displayNameProp?.trim() ?? "";
-  const routePlacement = useMemo(
-    () =>
-      hostProjectFromRoute({
-        serverId,
-        projectId,
-        displayName: routeDisplayName,
-        sourceDirectory: sourceDirectoryProp,
-      }),
+  const route = useMemo(
+    () => ({
+      serverId,
+      projectId,
+      displayName: routeDisplayName,
+      sourceDirectory: sourceDirectoryProp,
+    }),
     [projectId, routeDisplayName, serverId, sourceDirectoryProp],
   );
-  const routeProject = useMemo(() => {
-    if (!routePlacement) return null;
-    return (
-      resolveHostProjectCandidate({
-        candidate: routePlacement,
-        projects,
-        serverId,
-      }) ?? routePlacement
-    );
-  }, [projects, routePlacement, serverId]);
+  const routePlacement = useMemo(() => hostProjectFromRoute(route), [route]);
+  const { project: routeProject, missing: routeProjectMissing } = useMemo(
+    () => resolveRouteProject({ route, projects }),
+    [projects, route],
+  );
   const lastWorkspaceSelection = useLastWorkspaceSelection();
   const lastWorkspaceServerId = useMemo(
     () =>
@@ -843,19 +929,37 @@ function useNewWorkspaceInitialContext({
     openHostPicker,
     projects,
     routeProject,
+    routeProjectMissing,
     routeProjectContextViewKey: routePlacement?.viewKey ?? null,
     lastActiveProject,
   };
 }
 
 export function NewWorkspaceScreen({
-  serverId,
-  sourceDirectory: sourceDirectoryProp,
-  projectId,
-  displayName: displayNameProp,
+  serverId: routeServerId,
+  sourceDirectory: routeSourceDirectory,
+  projectId: routeProjectId,
+  displayName: routeDisplayName,
+  noProject: routeNoProject,
   draftId,
-  noProject: routeNoProject = false,
+  pickedProject,
+  draftKey,
+  onPickProject,
 }: NewWorkspaceScreenProps) {
+  // A form that is mounted again opens for the project picked in it. While it stays mounted its
+  // own state holds later picks. The route keys the screen by everything else in its address.
+  const [openedFor] = useState<PickedProject>(
+    () =>
+      pickedProject ?? {
+        serverId: routeServerId,
+        sourceDirectory: routeSourceDirectory,
+        projectId: routeProjectId,
+        displayName: routeDisplayName,
+        noProject: routeNoProject,
+      },
+  );
+  // The message box is the same one whichever project's draft it shows.
+  const [composerId] = useState(draftKey);
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
@@ -877,17 +981,16 @@ export function NewWorkspaceScreen({
     openHostPicker,
     projects,
     routeProject,
+    routeProjectMissing,
     routeProjectContextViewKey,
     lastActiveProject,
-  } = useNewWorkspaceInitialContext({
-    serverId,
-    sourceDirectory: sourceDirectoryProp,
-    projectId,
-    displayName: displayNameProp,
-  });
+  } = useNewWorkspaceInitialContext(openedFor);
   // COMPAT(workspaceMultiplicity): added in v0.1.97, drop the gate when floor >= v0.1.97
   const supportsWorkspaceMultiplicity = useHostFeature(selectedServerId, "workspaceMultiplicity");
   const supportsForgeSearch = useHostFeature(selectedServerId, "forgeSearch");
+  // COMPAT(hiddenChats): fork; hosts without it get no "Hidden from agents" switch.
+  const supportsHiddenChats = useHostFeature(selectedServerId, "hiddenChats");
+  const [hiddenFromAgents, setHiddenFromAgents] = useState(false);
   // COMPAT(projectlessWorkspaces): added in v0.22.0, remove gate after 2027-06-10.
   const supportsNoProject = useHostFeature(selectedServerId, "projectlessWorkspaces");
   const hostProjectsLoaded = useSessionStore(
@@ -905,7 +1008,9 @@ export function NewWorkspaceScreen({
   const [creationResult, setCreationResult] = useState<
     WorkspaceCreationResult | { workspace: null }
   >({ workspace: null });
-  const [pendingAction, setPendingAction] = useState<"chat" | "empty" | "terminal" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"chat" | "empty" | "terminal" | null>(() =>
+    heldChats.has(draftKey) ? "chat" : null,
+  );
   const [pickerOpen, setPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const openAddProjectPicker = useOpenAddProject();
@@ -920,7 +1025,7 @@ export function NewWorkspaceScreen({
   const isSubmissionInFlight = useIsSlotSubmissionInFlight(
     buildSubmissionSlot({
       serverId: selectedServerId,
-      draftKey: buildNewWorkspaceDraftKey(draftId),
+      draftKey,
     }),
   );
   const isStillOnCreateScreen = useNewWorkspaceScreenPresence();
@@ -999,12 +1104,13 @@ export function NewWorkspaceScreen({
     selectedServerId,
     projects,
     routeProject,
+    routeProjectMissing,
     routeProjectContextViewKey,
     lastActiveProject,
     allowAllProjects: supportsWorkspaceMultiplicity,
     noProject: {
       supported: supportsNoProject,
-      requested: routeNoProject,
+      requested: openedFor.noProject ?? false,
       projectsLoaded: hostProjectsLoaded,
       label: t("newWorkspace.fields.noProject"),
     },
@@ -1017,7 +1123,6 @@ export function NewWorkspaceScreen({
   const projectIconDataByProjectViewKey = useProjectIcons({
     projects: projectIconTargets,
   });
-  const draftKey = buildNewWorkspaceDraftKey(draftId);
   const forkDraftSetup = usePendingWorkspaceDraftSetup(draftId);
   const draftContextScopeKey = useDraftWorkspaceAttachmentScopeKey(draftId);
   const visibleDraftContextScopeKeys = useMemo(
@@ -1034,6 +1139,13 @@ export function NewWorkspaceScreen({
     }),
   });
   const composerState = chatDraft.composerState;
+  // An upload that ends after another project was picked reaches the draft the form shows now.
+  const setShownAttachmentsRef = useRef(chatDraft.setAttachments);
+  setShownAttachmentsRef.current = chatDraft.setAttachments;
+  const setDraftAttachments = useCallback<typeof chatDraft.setAttachments>(
+    (updater) => setShownAttachmentsRef.current(updater),
+    [],
+  );
   const supportsWorktreeList = useHostFeature(selectedServerId, "checkoutWorktreeList");
   const projectWorktrees = useProjectWorktrees({
     client,
@@ -1041,7 +1153,7 @@ export function NewWorkspaceScreen({
     cwd: selectedSourceDirectory,
     enabled: supportsWorktreeList && isConnected,
   });
-  const { setup, pluginProject, canCreateWorktree, isPending } = usePluginSetup({
+  const { setup, setupTarget, pluginProject, canCreateWorktree, isPending } = usePluginSetup({
     serverId: selectedServerId,
     project: selectedProject,
     choice: projectChoice.kind,
@@ -1050,7 +1162,7 @@ export function NewWorkspaceScreen({
     pendingAction,
     isDraftHandoffActive,
     updatePreferences: updateFormPreferences,
-    setAttachments: chatDraft.setAttachments,
+    setAttachments: setDraftAttachments,
   });
   const dispatchPickerSelection = setup.dispatchPicker;
   const setupState = useNewWorkspaceSetupState(setup);
@@ -1104,6 +1216,7 @@ export function NewWorkspaceScreen({
     workingDirectory,
   } = useWorkspaceIsolation({
     setup,
+    target: setupTarget,
     supportsMultiplicity: supportsWorkspaceMultiplicity,
     canCreateWorktree,
     existingWorktrees,
@@ -1192,11 +1305,31 @@ export function NewWorkspaceScreen({
       // selectProjectOption enforces selectability (worktree-only when
       // multiplicity is off, any project when it's on); don't re-gate here on
       // canCreateWorktree or non-git projects become unselectable.
-      selectProjectOption(id);
+      const project = selectProjectOption(id);
       setProjectPickerOpen(false);
       clearPickerSelectionForTargetChange(selectedProjectOptionId, id);
+      // A forked draft is its own, whatever project it starts in.
+      if (project === undefined || draftId) return;
+      onPickProject({
+        serverId: selectedServerId,
+        ...(project
+          ? {
+              sourceDirectory:
+                getHostProjectSourceDirectory(project, selectedServerId) ?? undefined,
+              projectId: getHostProjectId(project, selectedServerId) ?? undefined,
+              displayName: project.projectName,
+            }
+          : { noProject: true }),
+      });
     },
-    [clearPickerSelectionForTargetChange, selectProjectOption, selectedProjectOptionId],
+    [
+      clearPickerSelectionForTargetChange,
+      draftId,
+      onPickProject,
+      selectProjectOption,
+      selectedProjectOptionId,
+      selectedServerId,
+    ],
   );
 
   const handleSelectWorkspaceHost = useCallback(
@@ -1209,8 +1342,8 @@ export function NewWorkspaceScreen({
 
   const handleAddProject = useCallback(() => {
     setProjectPickerOpen(false);
-    openAddProjectPicker(selectedServerId);
-  }, [openAddProjectPicker, selectedServerId]);
+    openAddProjectPicker(selectedServerId, { draftKey });
+  }, [draftKey, openAddProjectPicker, selectedServerId]);
 
   const handleAddHost = useAddHost();
 
@@ -1353,13 +1486,14 @@ export function NewWorkspaceScreen({
     ],
   );
 
-  const handleSubmitNewWorkspace = useCallback(
-    async (payload: MessagePayload) => {
+  const submitNewWorkspace = useCallback(
+    async (payload: MessagePayload, onAgentCreated?: CreateChatAgentInput["onAgentCreated"]) => {
       try {
         setErrorMessage(null);
         await composerState?.persistFormPreferences();
         await updateFormPreferences({ launchTarget });
-        if (isEmptyWorkspaceSubmission(payload)) {
+        // The Voice mode disc sends an empty draft too, but always wants a chat in the workspace.
+        if (!onAgentCreated && isEmptyWorkspaceSubmission(payload)) {
           setPendingAction("empty");
           let outcome: SubmitOutcome = "background";
           await runCreateEmptyWorkspace({
@@ -1395,12 +1529,14 @@ export function NewWorkspaceScreen({
           draftId: creationIdentity.draftId,
           draftContextScopeKey,
           supportsForgeSearch,
+          hiddenFromAgents: supportsHiddenChats && hiddenFromAgents,
           resolveClient: withConnectedClient,
           isStillOnCreateScreen,
           labels: {
             composerStateRequired: t("newWorkspace.errors.composerStateRequired"),
             selectModel: t("newWorkspace.errors.selectModel"),
           },
+          onAgentCreated,
         });
         if (outcome === "background") {
           setPendingAction(null);
@@ -1422,17 +1558,98 @@ export function NewWorkspaceScreen({
       draftKey,
       ensureWorkspace,
       forkDraftSetup,
+      hiddenFromAgents,
       isStillOnCreateScreen,
       launchTarget,
       leaveFullscreen,
       selectedServerId,
       supportsForgeSearch,
+      supportsHiddenChats,
       t,
       toast,
       updateFormPreferences,
       withConnectedClient,
     ],
   );
+
+  const handleHoldChat = useCallback(() => {
+    setErrorMessage(null);
+    setPendingAction("chat");
+  }, []);
+  const handleReleaseChat = useCallback(() => setPendingAction(null), []);
+  const hostLabel = labelOfHost(allHosts, selectedServerId);
+  const handleNeedsModel = useCallback(
+    (canPick: boolean) =>
+      setErrorMessage(
+        canPick
+          ? t("newWorkspace.errors.selectModel")
+          : t("newWorkspace.errors.selectModelLater", { host: hostLabel }),
+      ),
+    [hostLabel, t],
+  );
+  const { create: createChat, cancel: cancelChat } = useCreateChat({
+    draftKey,
+    composerState,
+    forkDraftSetup,
+    isConnected,
+    hostProjectsLoaded,
+    workingDirectory,
+    submit: submitNewWorkspace,
+    onHold: handleHoldChat,
+    onRelease: handleReleaseChat,
+    onNeedsModel: handleNeedsModel,
+  });
+  const handleSubmitNewWorkspace = useCallback(
+    (payload: MessagePayload) => {
+      recordTap("new_chat");
+      if (isEmptyWorkspaceSubmission(payload)) return submitNewWorkspace(payload);
+      return createChat({ payload });
+    },
+    [createChat, submitNewWorkspace],
+  );
+
+  const startVoice = useVoiceOptional()?.startVoice;
+  const isVoiceUnavailable = useSessionStore(
+    (state) =>
+      resolveVoiceUnavailableMessage({
+        serverInfo: state.sessions[selectedServerId]?.serverInfo,
+        mode: "voice",
+      }) !== null,
+  );
+  // The Voice mode disc: makes the chat with no first message, then starts voice in it. A chat
+  // left empty is archived by VoiceStartedChatsCleanup.
+  const handleStartVoiceChat = useCallback(() => {
+    if (!startVoice) return;
+    recordTap("voice_mode_start");
+    void createChat({
+      payload: { text: "", attachments: [], cwd: workingDirectory ?? "" },
+      onAgentCreated: (agent, outcome) =>
+        startVoiceInNewChat({
+          serverId: selectedServerId,
+          agentId: agent.id,
+          // A chosen existing worktree holds earlier work; leave its workspace alone.
+          workspaceId: existingWorktreePath ? null : (agent.workspaceId ?? null),
+          opened: outcome === "navigated",
+          startVoice,
+          onError: (error) => toast.error(toErrorMessage(error)),
+        }),
+    });
+  }, [createChat, existingWorktreePath, selectedServerId, startVoice, toast, workingDirectory]);
+
+  const {
+    line: createNoticeLine,
+    blocksCreate,
+    blocksVoiceChat,
+  } = useCreateNotice({
+    hostLabel,
+    onCancel: cancelChat,
+    composerState,
+    draft: chatDraft,
+    isPending,
+    isConnected,
+    isFork: forkDraftSetup !== null,
+    isSubmissionInFlight,
+  });
 
   const handleSubmitTerminalLaunch = useCallback(async () => {
     try {
@@ -1543,6 +1760,10 @@ export function NewWorkspaceScreen({
     pluginItems: (
       <PluginNewWorkspaceItems serverId={selectedServerId} screen={pluginScreen} setup={setup} />
     ),
+    hiddenFromAgents:
+      supportsHiddenChats && launchTarget.kind === "chat"
+        ? { value: hiddenFromAgents, onValueChange: setHiddenFromAgents }
+        : null,
     project: {
       anchorRef: projectPickerAnchorRef,
       open: openProjectPicker,
@@ -1623,7 +1844,7 @@ export function NewWorkspaceScreen({
       readOnly={!terminalTakesPrompt}
       placeholder={terminalPlaceholder}
       submitLabel={terminalSubmitLabel}
-      agentId={draftKey}
+      agentId={composerId}
       serverId={selectedServerId}
       isPaneFocused={isScreenFocused}
       onSubmitMessage={handleSubmitTerminalLaunch}
@@ -1635,6 +1856,7 @@ export function NewWorkspaceScreen({
       blurOnSubmit={true}
       textSource={terminalTextSource}
       onChangeText={setTerminalPromptText}
+      onReplaceText={setTerminalPromptText}
       textReplacement={terminalTextReplacement}
       attachments={NO_TERMINAL_ATTACHMENTS}
       onChangeAttachments={noopChangeAttachments}
@@ -1650,7 +1872,7 @@ export function NewWorkspaceScreen({
     <Composer
       key="chat"
       editingSession={composerEditing.chat}
-      agentId={draftKey}
+      agentId={composerId}
       serverId={selectedServerId}
       isPaneFocused={isScreenFocused}
       onSubmitMessage={handleSubmitNewWorkspace}
@@ -1658,17 +1880,19 @@ export function NewWorkspaceScreen({
       submitButtonAccessibilityLabel={t("newWorkspace.create")}
       submitButtonTestID="workspace-create-submit"
       submitIcon="return"
+      topAccessory={createNoticeLine}
       isSubmitLoading={isPending}
-      isSubmitBlocked={isSubmissionInFlight}
+      isSubmitBlocked={blocksCreate}
       waitForForgeAutoAttachOnSubmit
       submitBehavior="preserve-and-lock"
       blurOnSubmit={true}
       textSource={chatDraft.textSource}
       onChangeText={chatDraft.editText}
+      onReplaceText={chatDraft.replaceText}
       textReplacement={chatDraft.textReplacement}
       attachments={chatDraft.attachments}
       attachmentScopeKeys={visibleDraftContextScopeKeys}
-      onChangeAttachments={chatDraft.setAttachments}
+      onChangeAttachments={setDraftAttachments}
       onForgeChangeRequestDetected={handleForgeChangeRequestDetected}
       onForgeChangeRequestAutoAttach={handleForgeChangeRequestAutoAttach}
       cwd={workingDirectory ?? ""}
@@ -1680,6 +1904,8 @@ export function NewWorkspaceScreen({
       commandDraft={composerState?.commandDraft}
       agentControls={agentControlsWithDisabled}
       error={composerError}
+      onStartVoiceChat={startVoice ? handleStartVoiceChat : undefined}
+      isStartVoiceChatDisabled={isVoiceUnavailable || blocksVoiceChat}
     />
   );
   return (
@@ -1696,6 +1922,137 @@ export function NewWorkspaceScreen({
       {importSession.sheet}
     </FileDropZone>
   );
+}
+
+function labelOfHost(hosts: readonly HostProfile[], serverId: string): string {
+  return hosts.find((host) => host.serverId === serverId)?.label ?? "";
+}
+
+/** The chats that wait for their host, by draft. */
+const heldChats: HeldRequests<ChatSubmission> = new Map();
+
+type DraftComposerState = ReturnType<typeof useAgentInputDraft>["composerState"];
+
+/**
+ * What makes the chat. Pressed without the host, or before the app knows his project and provider,
+ * it waits for them; `cancel` takes that back and is null while nothing waits. With no model to wait
+ * for it asks for one.
+ */
+function useCreateChat({
+  draftKey,
+  composerState,
+  forkDraftSetup,
+  isConnected,
+  hostProjectsLoaded,
+  workingDirectory,
+  submit,
+  onHold,
+  onRelease,
+  onNeedsModel,
+}: {
+  draftKey: string;
+  composerState: DraftComposerState;
+  /** A fork starts with the provider of the chat it comes from. */
+  forkDraftSetup: PendingWorkspaceDraftSetup | null;
+  isConnected: boolean;
+  hostProjectsLoaded: boolean;
+  workingDirectory: string | null;
+  submit: (
+    payload: MessagePayload,
+    onAgentCreated?: CreateChatAgentInput["onAgentCreated"],
+  ) => Promise<void>;
+  onHold: () => void;
+  onRelease: () => void;
+  /** `canPick`: whether the device has models to pick from. */
+  onNeedsModel: (canPick: boolean) => void;
+}): { create: (submission: ChatSubmission) => Promise<void>; cancel: (() => void) | null } {
+  const { preferences, isLoading: isPreferencesLoading } = useFormPreferences();
+  const lastProvider = isPreferencesLoading ? undefined : (preferences.provider ?? null);
+  const readiness = resolveCreateReadiness({
+    provider: composerState?.selectedProvider ?? null,
+    rememberedProvider: forkDraftSetup?.setup.provider ?? lastProvider,
+    isModelLoading: composerState?.isModelLoading ?? false,
+    isConnected,
+  });
+  const isProjectKnown = workingDirectory !== null || hostProjectsLoaded;
+  const isReady = isProjectKnown && readiness !== "waits";
+  const canPickModel = isConnected || (composerState?.allProviderEntries?.length ?? 0) > 0;
+  const submitChat = useCallback(
+    ({ payload, onAgentCreated }: ChatSubmission) =>
+      // The folder may have been unknown too when he pressed.
+      submit({ ...payload, cwd: workingDirectory ?? payload.cwd }, onAgentCreated),
+    [submit, workingDirectory],
+  );
+  const { submit: submitWhenReady, cancel: dropHeld } = useSubmitWhenReady({
+    requests: heldChats,
+    form: draftKey,
+    isReady,
+    submit: submitChat,
+  });
+  const create = useCallback(
+    async (submission: ChatSubmission) => {
+      if (readiness === "needsModel") {
+        onNeedsModel(canPickModel);
+        return;
+      }
+      if (!isReady) onHold();
+      await submitWhenReady(submission);
+    },
+    [canPickModel, isReady, onHold, onNeedsModel, readiness, submitWhenReady],
+  );
+  const cancel = useMemo(
+    () =>
+      dropHeld &&
+      (() => {
+        dropHeld();
+        onRelease();
+      }),
+    [dropHeld, onRelease],
+  );
+  return { create, cancel };
+}
+
+type MessageDraft = Pick<ReturnType<typeof useAgentInputDraft>, "textSource" | "attachments">;
+
+function useHasMessage({ textSource, attachments }: MessageDraft): boolean {
+  const readHasWords = useCallback(() => textSource.getSnapshot().trim() !== "", [textSource]);
+  const hasWords = useSyncExternalStore(textSource.subscribe, readHasWords, readHasWords);
+  return hasWords || attachments.length > 0;
+}
+
+/** The line above the message box, and whether Create has to wait for him to change something. */
+function useCreateNotice(input: {
+  hostLabel: string;
+  onCancel: (() => void) | null;
+  composerState: DraftComposerState;
+  draft: MessageDraft;
+  isPending: boolean;
+  isConnected: boolean;
+  isFork: boolean;
+  isSubmissionInFlight: boolean;
+}): { line: ReactElement | null; blocksCreate: boolean; blocksVoiceChat: boolean } {
+  const { composerState, hostLabel, isSubmissionInFlight, onCancel } = input;
+  const startsChat = useHasMessage(input.draft);
+  const { preferences } = useFormPreferences();
+  const provider = composerState?.selectedProvider ?? null;
+  const lastModelId = preferences.providerPreferences?.[provider ?? ""]?.model ?? null;
+  const notice = resolveCreateNotice({
+    isPending: input.isPending,
+    isConnected: input.isConnected,
+    provider,
+    entries: composerState?.allProviderEntries,
+    models: composerState?.availableModels ?? NO_MODELS,
+    usedModelId: composerState?.effectiveModelId ?? "",
+    // A fork keeps the model of the chat it comes from.
+    lastModelId: input.isFork ? null : lastModelId,
+  });
+  const isProviderGone = notice?.kind === "providerGone";
+  return {
+    line: notice ? <CreateNoticeLine notice={notice} host={hostLabel} onCancel={onCancel} /> : null,
+    // With nothing in the box Create makes an empty workspace, which needs no provider.
+    blocksCreate: isSubmissionInFlight || (isProviderGone && startsChat),
+    blocksVoiceChat: isSubmissionInFlight || isProviderGone,
+  };
 }
 
 /**
@@ -1750,13 +2107,14 @@ function usePluginSetup(input: {
   // the draft is keyed per mount. A command and a pick run the same effects.
   const [setup] = useState(() =>
     createNewWorkspaceSetup(inputs, {
-      persistIsolation: (isolation) => void updatePreferences({ isolation }),
+      persistIsolation: (isolation, target) =>
+        void updatePreferences((current) => withRememberedIsolation(current, target, isolation)),
       syncBaseAttachment: (item) =>
         setAttachments((attachments) => syncPickerPrAttachment({ attachments, item })),
     }),
   );
   useLayoutEffect(() => setup.syncInputs(inputs));
-  return { setup, pluginProject, canCreateWorktree, isPending: locked };
+  return { setup, setupTarget: inputs, pluginProject, canCreateWorktree, isPending: locked };
 }
 
 function setupPlacementOf(
@@ -1810,10 +2168,17 @@ function NewWorkspaceLayout({
   // Compact has no title: the fields name themselves. The free space above pushes them down onto
   // the composer, where the thumb is.
   const setupFields = isCompact ? (
-    <>
+    // Scrolls when the fields don't fit, as with the keyboard up on a short phone: the dock's
+    // content clips at its top, so without it the first fields sat under the header for good.
+    <ScrollView
+      style={styles.compactSetupScroll}
+      contentContainerStyle={styles.compactSetupContent}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
       <View style={styles.compactSetupSpace} pointerEvents="none" />
       {formStack}
-    </>
+    </ScrollView>
   ) : (
     <>
       <View style={styles.composerTitleContainer} pointerEvents="none">
@@ -1848,12 +2213,18 @@ function NewWorkspaceLayout({
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     userSelect: "none",
   },
   content: {
     position: "relative",
     flex: 1,
+  },
+  compactSetupScroll: {
+    flex: 1,
+  },
+  compactSetupContent: {
+    flexGrow: 1,
   },
   compactSetupSpace: {
     flex: 1,

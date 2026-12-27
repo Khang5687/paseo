@@ -10,7 +10,9 @@ export type CommandCenterIcon = ComponentType<CommandCenterIconProps>;
 /**
  * A scoped drill-down list opened inside Command Center instead of closing it.
  * `items` filters in-memory contributions; `workspace-files` delegates to Command Center's
- * daemon-backed workspace file search so `Cmd+P` and the `Search files` action share one view.
+ * daemon-backed workspace file search so `Cmd+P` and the `Search files` action share one view;
+ * `messages` lists every chat whose messages match the query, on every host, under the filter
+ * chips.
  */
 export type CommandCenterSublist =
   | {
@@ -25,12 +27,20 @@ export type CommandCenterSublist =
       id: string;
       title: string;
       placeholder: string;
+    }
+  | {
+      kind: "messages";
+      id: string;
+      title: string;
+      placeholder: string;
     };
 
 export interface CommandCenterActionPresentation {
   kind: "action";
   title: string;
   subtitle?: string;
+  /** False when the subtitle explains the row in a sentence, whose words must not find it. */
+  searchSubtitle?: false;
   /** Quiet current value shown on the trailing side (never matched by top-level search). */
   value?: string;
   sectionTitle?: string;

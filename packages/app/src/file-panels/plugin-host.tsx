@@ -11,7 +11,7 @@ import { SurfaceErrorBoundary } from "@/plugins/surface-error-boundary";
 import { PluginSurfaceScope } from "@/plugins/shortcuts";
 import type { BuiltinFilePanelProps, PluginFilePanel } from "./panels";
 
-type PluginFilePanelHostProps = Omit<BuiltinFilePanelProps, "tab"> & {
+type PluginFilePanelHostProps = Omit<BuiltinFilePanelProps, "tab" | "onSaveReady"> & {
   panel: PluginFilePanel;
   suspendPendingSave?: () => () => void;
 };

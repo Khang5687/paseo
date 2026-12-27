@@ -11,12 +11,13 @@ import androidx.annotation.Nullable;
 import com.facebook.common.logging.FLog;
 import com.facebook.react.R;
 import com.facebook.react.common.ReactConstants;
+import com.facebook.react.uimanager.ReactOverflowView;
 import com.facebook.react.views.scroll.MaintainVisibleScrollPositionHelper;
 import com.facebook.react.views.scroll.ReactScrollView;
 import com.facebook.react.views.scroll.ReactScrollViewHelper;
 
 /**
- * React Native's vertical scroll view with six corrections. Java, because the content-position
+ * React Native's vertical scroll view with seven corrections. Java, because the content-position
  * config type is internal to React Native's Kotlin module.
  */
 final class PaseoScrollView extends ReactScrollView {
@@ -29,7 +30,19 @@ final class PaseoScrollView extends ReactScrollView {
         clampToContentEnd();
         return true;
       };
+  // Above its reader: Java allows no lambda in a field to read a field declared below it.
+  private int cutOffTop = 0;
+  private final ViewTreeObserver.OnPreDrawListener followCutOff =
+      () -> {
+        int top = measureCutOffTop();
+        if (top != cutOffTop) {
+          cutOffTop = top;
+          invalidate();
+        }
+        return true;
+      };
   private @Nullable MaintainVisibleScrollPositionHelper.Config visibleContentPosition = null;
+  private boolean isCutOffTracked = false;
   private boolean isClampPending = false;
   private boolean isUserDragging = false;
   private boolean isFocusRevealSkipped = false;
@@ -63,8 +76,19 @@ final class PaseoScrollView extends ReactScrollView {
   // scrolled the timeline by up to a screen under the user's finger. Text the user touched is
   // already where they are looking, so its focus does not scroll. Inputs, and focus moved by a
   // keyboard, still scroll into view.
+  //
+  // An input with autoFocus takes focus when it attaches to the window, and Fabric attaches a new
+  // view before it applies the view's layout. Its rect is still empty at the top of its parent, so
+  // the reveal scrolled the timeline toward that point, a screen or more away: a Run card's password
+  // box, which mounts focused and mounts again after every Send, threw the chat up and back down.
+  // The input reveals itself once laid out: a focused TextView brings its cursor on screen on its
+  // first draw, through requestChildRectangleOnScreen below, with a real rect.
   @Override
   public void requestChildFocus(View child, View focused) {
+    if (focused != null && !focused.isLaidOut()) {
+      requestChildFocusWithoutScroll(child, focused);
+      return;
+    }
     if (isTouchedReadOnlyText(focused)) {
       requestChildFocusWithoutScroll(child, focused);
       return;
@@ -137,6 +161,61 @@ final class PaseoScrollView extends ReactScrollView {
     return handled;
   }
 
+  // Android draws the fading edge at the scroll view's own top edge. Over background art the chat
+  // runs on behind a see-through header and an ancestor with `overflow: hidden` cuts it off at the
+  // header's bottom edge, so the fade has to start there. View.draw places it by the padding
+  // offsets, which nothing else reads here.
+  // The keyboard moves the chat under that edge by moving a parent, which does not draw this view
+  // again, so the edge is looked up before every frame.
+  @Override
+  public void setVerticalFadingEdgeEnabled(boolean enabled) {
+    super.setVerticalFadingEdgeEnabled(enabled);
+    trackCutOff(enabled && isAttachedToWindow());
+  }
+
+  @Override
+  protected void onAttachedToWindow() {
+    super.onAttachedToWindow();
+    trackCutOff(isVerticalFadingEdgeEnabled());
+  }
+
+  @Override
+  protected boolean isPaddingOffsetRequired() {
+    return isVerticalFadingEdgeEnabled();
+  }
+
+  @Override
+  protected int getTopPaddingOffset() {
+    return cutOffTop;
+  }
+
+  private void trackCutOff(boolean track) {
+    if (track == isCutOffTracked) return;
+    isCutOffTracked = track;
+    if (track) {
+      getViewTreeObserver().addOnPreDrawListener(followCutOff);
+    } else {
+      getViewTreeObserver().removeOnPreDrawListener(followCutOff);
+    }
+  }
+
+  // How much of the top of this view its ancestors cut off.
+  private int measureCutOffTop() {
+    float top = 0;
+    float cutOff = 0;
+    View view = this;
+    while (view.getParent() instanceof ViewGroup) {
+      ViewGroup parent = (ViewGroup) view.getParent();
+      top += view.getY() - parent.getScrollY();
+      if (parent instanceof ReactOverflowView
+          && "hidden".equals(((ReactOverflowView) parent).getOverflow())) {
+        cutOff = Math.max(cutOff, -top);
+      }
+      view = parent;
+    }
+    return Math.round(cutOff);
+  }
+
   @Nullable
   private Object firstContentChildNativeId() {
     View content = getChildAt(0);
@@ -198,6 +277,7 @@ final class PaseoScrollView extends ReactScrollView {
   @Override
   protected void onDetachedFromWindow() {
     cancelPendingClamp();
+    trackCutOff(false);
     isUserDragging = false;
     super.onDetachedFromWindow();
   }

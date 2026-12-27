@@ -234,6 +234,9 @@ export function runSupervisor(options: SupervisorOptions): SupervisorController 
   // The resolved terminal decision of the pending restart or stop. It survives the force-kill
   // path, so a hung kill restart still closes terminals before the respawn.
   let pendingKeepTerminals = false;
+  // Until a worker was ready, the open terminals are ones an earlier daemon left running for
+  // its successor. A daemon that never served must not close them, however it ends.
+  let servedOnce = false;
   let exiting = false;
   let lifecycleFailed = false;
   let publication = Promise.resolve();
@@ -279,6 +282,9 @@ export function runSupervisor(options: SupervisorOptions): SupervisorController 
       log(`Terminal cleanup not confirmed (${when}): ${message}`);
     }
   };
+
+  /** A stop or kill restart is under way. Anything else that ends the daemon is a failure. */
+  const closesTerminals = (): boolean => (shuttingDown || restarting) && !pendingKeepTerminals;
 
   const exitSupervisor = (code: number, exitOptions: { keepTerminals?: boolean } = {}): void => {
     if (exiting) {
@@ -346,7 +352,7 @@ export function runSupervisor(options: SupervisorOptions): SupervisorController 
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(`Failed to resolve worker entry: ${message}`);
-      exitSupervisor(1);
+      exitSupervisor(1, { keepTerminals: !closesTerminals() });
       return;
     }
 
@@ -413,6 +419,7 @@ export function runSupervisor(options: SupervisorOptions): SupervisorController 
 
       if (lifecycleMessage.type === "paseo:ready") {
         reachedReady = true;
+        servedOnce = true;
         writeLifecycleLog("Worker ready", { listen: lifecycleMessage.listen });
         publication = publication
           .then(() =>
@@ -428,7 +435,7 @@ export function runSupervisor(options: SupervisorOptions): SupervisorController 
             lifecycleFailed = true;
             const message = error instanceof Error ? error.message : String(error);
             log(`Worker ready callback failed: ${message}`);
-            requestShutdown("endpoint_publication_failed");
+            requestShutdown("endpoint_publication_failed", { keepTerminals: true });
           });
         return;
       }
@@ -464,7 +471,7 @@ export function runSupervisor(options: SupervisorOptions): SupervisorController 
     child.on("error", (error) => {
       lifecycleFailed = true;
       log(`Worker spawn failed: ${error.message}`);
-      exitSupervisor(1);
+      exitSupervisor(1, { keepTerminals: !closesTerminals() });
     });
 
     child.on("exit", (code, signal) => {
@@ -483,7 +490,7 @@ export function runSupervisor(options: SupervisorOptions): SupervisorController 
 
         if (lifecycleFailed || (!reachedReady && !shuttingDown)) {
           log(`Worker exited before successful readiness (${exitDescriptor}). Supervisor exiting.`);
-          exitSupervisor(1);
+          exitSupervisor(1, { keepTerminals: !closesTerminals() });
           return;
         }
 
@@ -589,7 +596,7 @@ export function runSupervisor(options: SupervisorOptions): SupervisorController 
     }
     shuttingDown = true;
     restarting = false;
-    pendingKeepTerminals = shutdownOptions.keepTerminals === true;
+    pendingKeepTerminals = shutdownOptions.keepTerminals === true || !servedOnce;
     writeLifecycleLog("Supervisor shutdown requested", {
       reason,
       keepTerminals: pendingKeepTerminals,

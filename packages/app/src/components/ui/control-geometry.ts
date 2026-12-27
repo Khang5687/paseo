@@ -104,10 +104,19 @@ export const TOOLBAR_CONTROL_HEIGHT = bySizing(TOOLBAR_CONTROL_SIZES);
 
 /**
  * The disc of a filled toolbar control, such as the composer's send and stop, and the frame and
- * highlight of every other toolbar control (`toolbarSlot`). Pointer-sized it fills the row.
+ * highlight of every other toolbar control (`toolbarSlot`). Pointer-sized it fills the row, and so
+ * it does touch-sized with the Comfort switch's bigger buttons.
  */
-export const TOOLBAR_DISC_SIZES = { touch: 36, pointer: 28 } satisfies SizingValue;
-export const TOOLBAR_DISC_SIZE = bySizing(TOOLBAR_DISC_SIZES);
+export function toolbarDiscSizes(biggerButtons: boolean): SizingValue {
+  return {
+    touch: biggerButtons ? TOOLBAR_CONTROL_SIZES.touch : 36,
+    pointer: TOOLBAR_CONTROL_SIZES.pointer,
+  };
+}
+
+export function toolbarDiscSize(theme: Pick<Theme, "biggerButtons">): LayoutValue {
+  return bySizing(toolbarDiscSizes(theme.biggerButtons));
+}
 
 /**
  * The space between adjacent toolbar controls. Touch-sized there is none: each control lays out at
@@ -120,13 +129,19 @@ export const TOOLBAR_CONTROL_GAP = bySizing(TOOLBAR_CONTROL_GAPS);
 export const TOOLBAR_LABEL_PADDING = 8;
 
 /** An icon-only toolbar control's frame: a disc-sized circle, which is also its highlight. */
-export function toolbarSlot(): { width: LayoutValue; height: LayoutValue } {
-  return { width: TOOLBAR_DISC_SIZE, height: TOOLBAR_DISC_SIZE };
+export function toolbarSlot(theme: Pick<Theme, "biggerButtons">): {
+  width: LayoutValue;
+  height: LayoutValue;
+} {
+  return { width: toolbarDiscSize(theme), height: toolbarDiscSize(theme) };
 }
 
 /** A toolbar control as wide as its content, such as a labelled picker: a disc-tall pill. */
-export function toolbarContentSlot(): { height: LayoutValue; paddingHorizontal: number } {
-  return { height: TOOLBAR_DISC_SIZE, paddingHorizontal: TOOLBAR_LABEL_PADDING };
+export function toolbarContentSlot(theme: Pick<Theme, "biggerButtons">): {
+  height: LayoutValue;
+  paddingHorizontal: number;
+} {
+  return { height: toolbarDiscSize(theme), paddingHorizontal: TOOLBAR_LABEL_PADDING };
 }
 
 /**

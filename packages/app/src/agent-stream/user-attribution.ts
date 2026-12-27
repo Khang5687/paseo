@@ -1,3 +1,4 @@
+import { isServiceAccount, type AccessAccountSummary } from "@getpaseo/protocol/access";
 import {
   isUnreconciledLocalUserMessage,
   type ResolvedAuthor,
@@ -5,12 +6,7 @@ import {
 } from "@/types/stream";
 
 /** An account as its host lists it now. */
-export interface AttributionAccount {
-  id: string;
-  service: boolean;
-  label: string;
-  avatarRevision: string | null;
-}
+export type AttributionAccount = AccessAccountSummary;
 
 export interface UserAttributionInput {
   /** Every prompt of the thread, so the thread can be told apart as solo or shared. */
@@ -97,7 +93,7 @@ function indexAccounts(accounts: UserAttributionInput["accounts"]): ListedAccoun
   return {
     accounts,
     byId: new Map(accounts?.map((account) => [account.id, account])),
-    people: accounts?.filter((account) => !account.service).length ?? 0,
+    people: accounts?.filter((account) => !isServiceAccount(account)).length ?? 0,
   };
 }
 

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -325,7 +326,7 @@ export function InstallPluginSheet({
     (target.kind === "plugins" ? installs.length > 0 : source.trim().length > 0);
   const footer = useMemo(
     () => (
-      <View style={styles.actions}>
+      <SheetActions>
         <Button variant="secondary" onPress={onClose}>
           {t("common.actions.cancel")}
         </Button>
@@ -338,7 +339,7 @@ export function InstallPluginSheet({
         >
           {confirmLabel}
         </Button>
-      </View>
+      </SheetActions>
     ),
     [canInstall, checking, confirm, confirmLabel, onClose, running, t],
   );
@@ -420,7 +421,6 @@ export function InstallPluginSheet({
 const styles = StyleSheet.create((theme) => ({
   body: { gap: theme.spacing[4] },
   value: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.base, maxWidth: 260 },
-  actions: { flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: theme.spacing[2] },
   host: {
     ...createCardRowGeometry(theme),
     justifyContent: "flex-start",

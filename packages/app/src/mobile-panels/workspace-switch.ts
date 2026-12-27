@@ -293,6 +293,8 @@ export interface WorkspaceSwitchCommandDeps {
   dismissKeyboard(): void;
   closeWorkspaceSidebar(): void;
   workspaceExists(destination: ActiveWorkspaceSelection): boolean;
+  /** The workspace is still mounted, so showing it builds nothing. */
+  isWorkspaceBuilt(destination: ActiveWorkspaceSelection): boolean;
   navigateToWorkspace(destination: ActiveWorkspaceSelection): void;
 }
 
@@ -317,6 +319,17 @@ export function createWorkspaceSwitchCommand(
           current.workspaceId === destination.workspaceId;
         if (isSameWorkspace || !deps.workspaceExists(destination)) {
           controller.cancel();
+          deps.closeWorkspaceSidebar();
+          return;
+        }
+        // The cover hides a chat while it is built. A chat that is still built needs none: it
+        // shows at once, and the slide uncovers it.
+        if (deps.isWorkspaceBuilt(destination)) {
+          controller.cancel();
+          deps.navigateToWorkspace({
+            serverId: destination.serverId,
+            workspaceId: destination.workspaceId,
+          });
           deps.closeWorkspaceSidebar();
           return;
         }

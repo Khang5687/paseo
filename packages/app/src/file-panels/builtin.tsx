@@ -1,13 +1,17 @@
-import { useWorkspace, useFileUrl } from "@getpaseo/plugin/client";
+import { useWorkspace, useFileUrl, type PluginFile } from "@getpaseo/plugin/client";
 import type { BuiltinFilePanelProps } from "./panels";
 import { useCallback, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useTranslation } from "react-i18next";
 import { ZoomableImage } from "@/components/zoomable-viewport/image";
 import { useSessionStore } from "@/stores/session-store";
 import { FileHtmlPreview } from "./html-preview";
 import { FilePanelLoading } from "./loading";
+import { LIVE_MARKDOWN_EDITOR_SUPPORTED, MarkdownLiveEditor } from "./markdown-editor";
 import { FileMarkdownPreview } from "./markdown-preview";
+import { MediaPlayer } from "./media-player";
+import { PdfPages } from "./pdf";
 import { TextFilePanel, type TextFilePreviewProps } from "./source/panel";
 import type { RenderingFilePanel, SourceFilePanel } from "./catalog";
 
@@ -16,9 +20,18 @@ function SourcePanel(props: BuiltinFilePanelProps) {
   return <TextFilePanel {...props} />;
 }
 
-/** Markdown: the text file panel with the rendered document as its Preview. */
+/**
+ * Markdown: the text file panel with the rendered document as its Preview, edited in place where
+ * the live editor runs. A file too large to edit keeps the read-only Preview.
+ */
 function MarkdownPanel(props: BuiltinFilePanelProps) {
-  return <TextFilePanel {...props} preview={MarkdownPreview} />;
+  return (
+    <TextFilePanel
+      {...props}
+      preview={MarkdownPreview}
+      editor={LIVE_MARKDOWN_EDITOR_SUPPORTED ? MarkdownLiveEditor : undefined}
+    />
+  );
 }
 
 /** HTML: the text file panel with the sandboxed page as its Preview. */
@@ -66,6 +79,45 @@ function ImagePanel({ file }: BuiltinFilePanelProps) {
   return <ZoomableImage uri={url.url} testID="image-file-preview" />;
 }
 
+function VideoPanel({ file }: BuiltinFilePanelProps) {
+  return <MediaPanel file={file} kind="video" />;
+}
+
+function AudioPanel({ file }: BuiltinFilePanelProps) {
+  return <MediaPanel file={file} kind="audio" />;
+}
+
+/** Loads the whole file, then plays it with the device's player. */
+function MediaPanel({ file, kind }: { file: PluginFile; kind: "video" | "audio" }) {
+  const { t } = useTranslation();
+  const url = useFileUrl(file);
+  const [unplayableUrl, setUnplayableUrl] = useState<string | null>(null);
+  if (url.status === "loading") return <FilePanelLoading />;
+  if (url.status === "error") return <FilePanelError message={url.error.message} />;
+  if (unplayableUrl === url.url) {
+    return <FilePanelError message={t("panels.file.failedToLoadPreview")} />;
+  }
+  return (
+    <MediaPlayer
+      url={url.url}
+      kind={kind}
+      testID={`${kind}-file-preview`}
+      onError={setUnplayableUrl}
+    />
+  );
+}
+
+function PdfPanel({ file }: BuiltinFilePanelProps) {
+  const url = useFileUrl(file);
+  if (url.status === "loading") return <FilePanelLoading />;
+  if (url.status === "error") return <FilePanelError message={url.error.message} />;
+  return (
+    <View style={styles.container}>
+      <PdfPages url={url.url} fileName={file.name} />
+    </View>
+  );
+}
+
 function FilePanelError({ message }: { message: string }) {
   return (
     <View style={styles.centerState}>
@@ -78,6 +130,9 @@ const components = {
   "builtin:markdown": MarkdownPanel,
   "builtin:html": HtmlPanel,
   "builtin:image": ImagePanel,
+  "builtin:video": VideoPanel,
+  "builtin:audio": AudioPanel,
+  "builtin:pdf": PdfPanel,
   "builtin:source": SourcePanel,
 };
 
@@ -98,7 +153,7 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[4],
   },
   errorText: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.base,
     textAlign: "center",
   },

@@ -27,7 +27,7 @@ export type WorkspaceRouteState =
       hostName: string;
       recovery: Extract<WorkspaceRecoveryModel, { kind: "recoverable" }>;
     }
-  | { kind: "recoveryUnavailable"; hostName: string; message: string }
+  | { kind: "recoveryUnavailable"; hostName: string; reason: string; message: string }
   | { kind: "recoveryInspectionFailed"; hostName: string; error: string };
 
 /**
@@ -100,10 +100,12 @@ export function resolveWorkspaceRouteState(input: {
   if (!input.hasHydratedWorkspaces) {
     return { kind: "loading", hostName: input.hostName, waitingFor: "workspace" };
   }
+  // Until the host has said whether it holds the workspace archived, only a workspace it can bring
+  // back is an answer: "nothing to recover" may still turn out to be a missing one.
+  if (input.isLookingUpArchive && input.recovery.kind !== "recoverable") {
+    return { kind: "loading", hostName: input.hostName, waitingFor: "workspace" };
+  }
   if (input.recovery.kind === "idle") {
-    if (input.isLookingUpArchive) {
-      return { kind: "loading", hostName: input.hostName, waitingFor: "workspace" };
-    }
     return { kind: "missing", hostName: input.hostName };
   }
 
@@ -118,12 +120,14 @@ export function resolveWorkspaceRouteState(input: {
       return {
         kind: "recoveryUnavailable",
         hostName: input.hostName,
+        reason: input.recovery.recovery.reason,
         message: input.recovery.recovery.message,
       };
     case "unsupportedAction":
       return {
         kind: "recoveryUnavailable",
         hostName: input.hostName,
+        reason: "unsupported_action",
         message: "Update Paseo to unarchive this workspace.",
       };
     case "inspectionFailed":

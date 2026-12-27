@@ -1,0 +1,10 @@
+{
+  "pr": 417,
+  "title": "fix(app): Android's Back returns to the board, and All picks folds every card",
+  "tests": [
+    "packages/app/src/navigation/visit-history/android-back.browser.test.tsx",
+    "packages/app/src/control-board/question-card.browser.test.tsx",
+    "packages/app/src/screens/settings/appearance/background/skin-card.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}

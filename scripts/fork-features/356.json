@@ -1,0 +1,12 @@
+{
+  "pr": 356,
+  "title": "feat(voice): never lose words waiting for \"over\"",
+  "tests": [
+    "packages/server/src/server/session/voice/send-gate.test.ts",
+    "packages/server/src/server/session/voice/send-words.test.ts",
+    "packages/server/src/server/session/voice/stop-listening.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/agent-draft/agent-draft-service.test.ts",
+    "packages/app/src/components/realtime-voice-overlay.browser.test.tsx"
+  ]
+}

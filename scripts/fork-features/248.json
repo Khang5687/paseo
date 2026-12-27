@@ -1,0 +1,10 @@
+{
+  "pr": 248,
+  "title": "feat(app): your to-dos on Needs you",
+  "tests": [
+    "packages/server/src/server/agent/owner-todos.test.ts",
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/app/src/needs-you/model.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/owner-todos.spec.ts"]
+}

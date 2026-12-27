@@ -11,9 +11,9 @@ import type { AgentScreenReadySyncState } from "@/hooks/use-agent-screen-state-m
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import { useRewindAgentMutation } from "./use-rewind-agent-mutation";
 import {
+  getRewindCommandItems,
   isPromptInActiveSegment,
   isRewindableMessage,
-  useRewindMenuItems,
 } from "./use-rewind-capabilities";
 
 export function RewindCommandCenterRegistration({
@@ -65,35 +65,44 @@ export function RewindCommandCenterRegistration({
     images: message?.images,
     attachments: message?.attachments,
   });
-  const items = useRewindMenuItems(capabilities);
   const actions = useMemo<CommandCenterContribution[]>(() => {
     if (!message || !isRewindableMessage(message.messageId, message.text.trim().length > 0))
       return [];
-    return items.map((item, rank) => ({
+    return getRewindCommandItems(capabilities, t).map((item, rank) => ({
       id: `rewind:${item.mode}`,
       group: "rewind",
       groupRank: 1.5,
       rank,
       visibility: "query",
-      keywords: ["rewind last turn", ...(item.mode === "files" ? [] : ["rewind chat"])],
+      // Everyday words such as "last", "chat" or "answer" look for a chat, not for this. The
+      // explaining line holds them, so it is not searched either.
+      keywords: ["rewind"],
       presentation: {
         kind: "action",
         title: item.label,
-        subtitle: t("rewind.warning"),
+        subtitle: item.description,
+        searchSubtitle: false,
         icon: getCommandCenterIcon(Undo2),
       },
       run: async () => {
-        const dismiss = toast.show(`${item.label}…`, { durationMs: null });
+        let dismiss: (() => void) | undefined;
         try {
-          await rewindAgent({ mode: item.mode, rewoundText: message.text });
+          await rewindAgent({
+            mode: item.mode,
+            rewoundText: message.text,
+            description: item.description,
+            onStart: () => {
+              dismiss = toast.show(`${item.label}…`, { durationMs: null });
+            },
+          });
         } catch {
           // The mutation reports the failure through the app toast.
         } finally {
-          dismiss();
+          dismiss?.();
         }
       },
     }));
-  }, [items, message, rewindAgent, t, toast]);
+  }, [capabilities, message, rewindAgent, t, toast]);
 
   useCommandCenterActions({
     sourceId: `rewind:${serverId}:${agentId}`,

@@ -16,6 +16,7 @@ import * as Zod from "zod";
 import { type PluginCleanup } from "@getpaseo/plugin";
 import {
   type PluginClientContext,
+  type PluginSkinContribution,
   type PluginAgentPanelContribution,
   type PluginPanelParamsSchema,
   type PluginWorkspacePanelContribution as WorkspacePanelInput,
@@ -23,6 +24,7 @@ import {
   type PluginScreenTitle,
   type PluginText,
   type PluginSurfaceProps,
+  type PluginComposerCardContribution,
   type PluginTimelineRendererContribution,
   type PluginTimelineTransformerContribution,
   type PluginNotificationOpenHandler,
@@ -42,11 +44,16 @@ import type {
   PluginSidebarItemContribution,
   PluginWorkspacePanelContribution,
   PluginWorkspaceRowBadgeItemContribution,
+  PluginNeedsYouItemContribution,
+  PluginNeedsYouLinkContribution,
+  PluginProjectRailItemContribution,
   PluginComposerPillItemContribution,
 } from "./types";
 import type { ComponentType } from "react";
 import { parsePluginIcon, parseSerializablePluginIcon } from "./icons";
 import { parsePluginThemeContribution } from "./themes/palette";
+import { parsePluginSkinContribution } from "./skins";
+import { applyPluginSkin } from "@/skins/plugin-cache";
 import { evaluatePluginSource } from "./uncaught-errors";
 import { createPluginShortcutRuntime, requireBareId } from "./shortcuts";
 import { parseChordString } from "@/keyboard/shortcut-string";
@@ -155,6 +162,8 @@ export type PluginClientRuntime = Pick<
   | "addHeaderButton"
 > & {
   hosts: ReturnType<typeof createPluginHosts>;
+  /** Host the plugin was installed from; skins applied by the plugin are attributed to it. */
+  serverId: string;
   sidebarViewStore?: SidebarViewSelectionStore;
   lifetimeSignal?: AbortSignal;
 };
@@ -200,6 +209,7 @@ export function runPluginClientBundle(
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectRailItems: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],
@@ -211,6 +221,7 @@ export function runPluginClientBundle(
     clientSlashCommands: [],
     attachmentSources: [],
     themes: [],
+    skins: [],
     chatFooterItems: [],
     timelineTransformers: [],
     timelineRenderers: [],
@@ -224,8 +235,15 @@ export function runPluginClientBundle(
     footer: new Set(),
   };
   const workspaceRowItemIds = new Set<string>();
+  const needsYouItems: PluginNeedsYouItemContribution[] = [];
+  const needsYouItemIds = new Set<string>();
+  const needsYouLinks: PluginNeedsYouLinkContribution[] = [];
+  const needsYouLinkIds = new Set<string>();
+  const composerCards: PluginComposerCardContribution[] = [];
+  const composerCardIds = new Set<string>();
   const filePanelIds = new Set<string>();
   const composerItemIds = new Set<string>();
+  const projectRailItemIds = new Set<string>();
   const composerPillItemIds = new Set<string>();
   const newWorkspaceItemIds = new Set<string>();
   const workspacePanelIds = new Set<string>();
@@ -236,6 +254,7 @@ export function runPluginClientBundle(
   const clientSlashCommandNames = new Set<string>();
   const attachmentSourceIds = new Set<string>();
   const themeIds = new Set<string>();
+  const skinIds = new Set<string>();
   const chatFooterItemIds = new Set<string>();
   const timelineTransformerIds = new Set<string>();
   const timelineRendererIds = new Set<string>();
@@ -486,7 +505,12 @@ export function runPluginClientBundle(
       composerPillItemIds.add(itemId);
       return register(
         collector.composerPillItems,
-        { id: itemId, title, Component: contribution.Component },
+        {
+          id: itemId,
+          title,
+          asksUser: contribution.asksUser === true,
+          Component: contribution.Component,
+        },
         () => composerPillItemIds.delete(itemId),
       );
     },
@@ -540,6 +564,71 @@ export function runPluginClientBundle(
         collector.workspaceRowBadgeItems,
         { id: itemId, title, icon, Component: contribution.Component },
         () => workspaceRowItemIds.delete(itemId),
+      );
+    },
+    addNeedsYouItem(contribution: PluginNeedsYouItemContribution) {
+      const itemId = requireId(contribution.id, "needs you item id");
+      if (needsYouItemIds.has(itemId)) throw new Error(`Duplicate needs you item: ${itemId}`);
+      const title = normalizePluginText(contribution.title);
+      if (!title) throw new Error(`Needs you item ${itemId} has no title`);
+      const icon = parsePluginIcon(`Needs you item ${itemId}`, contribution.icon);
+      if (typeof contribution.useCount !== "function") {
+        throw new Error(`Needs you item ${itemId} has no useCount`);
+      }
+      if (!isComponentType(contribution.Component)) {
+        throw new Error(`Needs you item ${itemId} is not a component`);
+      }
+      needsYouItemIds.add(itemId);
+      return register(
+        needsYouItems,
+        {
+          id: itemId,
+          title,
+          icon,
+          everyHost: contribution.everyHost === true,
+          useCount: contribution.useCount,
+          Component: contribution.Component,
+        },
+        () => needsYouItemIds.delete(itemId),
+      );
+    },
+    addNeedsYouLink(contribution: PluginNeedsYouLinkContribution) {
+      const linkId = requireId(contribution.id, "needs you link id");
+      if (needsYouLinkIds.has(linkId)) throw new Error(`Duplicate needs you link: ${linkId}`);
+      const title = normalizePluginText(contribution.title);
+      if (!title) throw new Error(`Needs you link ${linkId} has no title`);
+      const icon = parsePluginIcon(`Needs you link ${linkId}`, contribution.icon);
+      // The screen may be added after the link, so the page checks it exists when it draws.
+      const screenId = requireId(contribution.screenId, "needs you link screen id");
+      const { useNote } = contribution;
+      if (useNote !== undefined && typeof useNote !== "function") {
+        throw new Error(`Needs you link ${linkId} useNote is not a function`);
+      }
+      needsYouLinkIds.add(linkId);
+      return register(
+        needsYouLinks,
+        { id: linkId, title, icon, screenId, everyHost: contribution.everyHost === true, useNote },
+        () => needsYouLinkIds.delete(linkId),
+      );
+    },
+    addProjectRailItem(contribution: PluginProjectRailItemContribution) {
+      const itemId = requireId(contribution.id, "project rail item id");
+      if (projectRailItemIds.has(itemId)) {
+        throw new Error(`Duplicate project rail item: ${itemId}`);
+      }
+      const title = normalizePluginText(contribution.title);
+      if (!title) throw new Error(`Project rail item ${itemId} has no title`);
+      const icon = parsePluginIcon(`Project rail item ${itemId}`, contribution.icon);
+      // The screen may be added after the button, so the rail checks it exists when it draws.
+      const screen = requireId(contribution.screen, `project rail item ${itemId} screen`);
+      if (contribution.useBadge !== undefined && typeof contribution.useBadge !== "function") {
+        throw new Error(`Project rail item ${itemId} useBadge is not a function`);
+      }
+      projectRailItemIds.add(itemId);
+      return register(
+        collector.projectRailItems,
+        { id: itemId, title, icon, screen, useBadge: contribution.useBadge },
+        () => projectRailItemIds.delete(itemId),
       );
     },
     // COMPAT(pluginSidebarAliases): added in v0.11.0, remove after 2027-03-29
@@ -895,6 +984,23 @@ export function runPluginClientBundle(
       themeIds.add(normalizedId);
       return register(collector.themes, theme, () => themeIds.delete(normalizedId));
     },
+    addSkin(contribution: PluginSkinContribution) {
+      const normalizedId = requireId(contribution.id, "skin id");
+      if (skinIds.has(normalizedId)) throw new Error(`Duplicate skin: ${normalizedId}`);
+      const skin = parsePluginSkinContribution({ ...contribution, id: normalizedId });
+      skinIds.add(normalizedId);
+      return register(collector.skins, skin, () => skinIds.delete(normalizedId));
+    },
+    async applySkin(skinId: string) {
+      const normalizedId = typeof skinId === "string" ? skinId.trim() : "";
+      const contribution = collector.skins.find((skin) => skin.id === normalizedId);
+      if (!contribution) throw new Error(`Unknown skin: ${skinId}`);
+      await applyPluginSkin({
+        id: `${id}/skin/${normalizedId}`,
+        serverId: runtime.serverId,
+        contribution,
+      });
+    },
     addChatFooterItem(contribution) {
       const normalizedId = requireId(contribution.id, "chat footer item id");
       if (chatFooterItemIds.has(normalizedId))
@@ -906,6 +1012,17 @@ export function runPluginClientBundle(
         collector.chatFooterItems,
         { id: normalizedId, Component: contribution.Component },
         () => chatFooterItemIds.delete(normalizedId),
+      );
+    },
+    addComposerCard(contribution) {
+      const normalizedId = requireId(contribution.id, "composer card id");
+      if (composerCardIds.has(normalizedId))
+        throw new Error(`Duplicate composer card: ${normalizedId}`);
+      if (!isComponentType(contribution.Component))
+        throw new Error(`Composer card ${normalizedId} is not a component`);
+      composerCardIds.add(normalizedId);
+      return register(composerCards, { id: normalizedId, Component: contribution.Component }, () =>
+        composerCardIds.delete(normalizedId),
       );
     },
     addTimelineTransformer(contribution: PluginTimelineTransformerContribution) {
@@ -1051,6 +1168,10 @@ export function runPluginClientBundle(
     sidebarItems: collector.sidebarItems,
     legacySidebarItems: collector.legacySidebarItems,
     workspaceRowBadgeItems: collector.workspaceRowBadgeItems,
+    needsYouItems,
+    needsYouLinks,
+    composerCards,
+    projectRailItems: collector.projectRailItems,
     filePanels: collector.filePanels,
     composerItems: collector.composerItems,
     composerPillItems: collector.composerPillItems,
@@ -1062,6 +1183,7 @@ export function runPluginClientBundle(
     clientSlashCommands: collector.clientSlashCommands,
     attachmentSources: collector.attachmentSources,
     themes: collector.themes,
+    skins: collector.skins,
     chatFooterItems: collector.chatFooterItems,
     timelineTransformers: collector.timelineTransformers,
     timelineRenderers: collector.timelineRenderers,

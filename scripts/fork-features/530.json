@@ -1,0 +1,41 @@
+{
+  "pr": 530,
+  "title": "fix(app): say what each chat and schedule is really doing, in one set of words",
+  "tests": [
+    "packages/app/src/client-slash-commands/archive-chat.test.ts",
+    "packages/app/src/components/assistant-message-render-limit.test.ts",
+    "packages/app/src/components/sidebar/badge-count.test.ts",
+    "packages/app/src/git/pull-request-panel/checks-summary.test.ts",
+    "packages/app/src/hooks/sidebar-status-view-model.test.ts",
+    "packages/app/src/i18n/resources.test.ts",
+    "packages/app/src/plugins/client-state/snapshots.test.ts",
+    "packages/app/src/project-page/model.test.ts",
+    "packages/app/src/schedules/schedule-status.test.ts",
+    "packages/app/src/side-topics/model.test.ts",
+    "packages/app/src/usage-store/model.test.ts",
+    "packages/app/src/usage/copy.test.ts",
+    "packages/app/src/utils/archive-confirm.test.ts",
+    "packages/app/src/workspace-tabs/close/internal/bulk.test.ts",
+    "packages/app/src/workspace-tabs/close/internal/command.test.ts",
+    "packages/protocol/src/reply-sections.test.ts",
+    "packages/server/src/server/schedule/summary.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/assistant-message-render-limit.spec.ts",
+    "packages/app/e2e/browser/back-forward.spec.ts",
+    "packages/app/e2e/browser/chat-waiting-status.spec.ts",
+    "packages/app/e2e/browser/composer-controls-and-diff.spec.ts",
+    "packages/app/e2e/browser/control-board-wide.spec.ts",
+    "packages/app/e2e/browser/file-explorer-tree.spec.ts",
+    "packages/app/e2e/browser/pr-pane.spec.ts",
+    "packages/app/e2e/browser/project-page.spec.ts",
+    "packages/app/e2e/browser/schedules-project-target.spec.ts",
+    "packages/app/e2e/browser/schedules-relative-time.spec.ts",
+    "packages/app/e2e/browser/sidebar-jump-keys.spec.ts",
+    "packages/app/e2e/browser/sidebar-phone-icon-row.spec.ts",
+    "packages/app/e2e/browser/sidebar-project-strip.spec.ts",
+    "packages/app/e2e/browser/sidebar-workspace-archive-button.spec.ts",
+    "packages/app/e2e/browser/usage.spec.ts",
+    "packages/app/e2e/browser/workspace-setup-and-status.spec.ts"
+  ]
+}

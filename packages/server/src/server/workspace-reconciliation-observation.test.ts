@@ -3,6 +3,15 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ProjectCheckoutLitePayload } from "@getpaseo/protocol/messages";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+} from "fast-check";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { createTestLogger } from "../test-utils/test-logger.js";
@@ -228,6 +237,9 @@ class ObservedPlacements {
       clock: this.clock,
       debounceMs: DEBOUNCE_MS,
       rescanIntervalMs: RESCAN_INTERVAL_MS,
+      projectIconStore: {
+        invalidate: (projectId) => void this.lifecycleEvents.push(`icon dropped:${projectId}`),
+      },
       onProjectUpdate: (update) => {
         this.projectEvents.push(update);
         this.lifecycleEvents.push(
@@ -523,6 +535,52 @@ function threeProjects(worktreeCount: number): ProjectSpec[] {
   }));
 }
 
+test("rule: a new or changed icon file shows on every project of that folder, and nothing else does", async () => {
+  const size = integer({ min: 1, max: 1024 });
+  const icon = oneof(
+    constantFrom("favicon.ico", "favicon.svg", "icon.png", "app-icon.svg", "logo.png", "logo.svg"),
+    size.map((pixels) => `favicon-${pixels}x${pixels}.png`),
+    size.map((pixels) => `icon-${pixels}.png`),
+    size.map((pixels) => `apple-touch-icon-${pixels}x${pixels}.png`),
+  );
+  const other = constantFrom("README.md", "icon.txt", "my-logo.png", "logo.png~", "src", ".env");
+  const change = record({
+    folder: constantFrom("repo", "other"),
+    file: oneof(
+      icon.map((name) => ({ name, isIcon: true })),
+      other.map((name) => ({ name, isIcon: false })),
+    ),
+  });
+  const projectsOf = { repo: ["project-one", "project-two"], other: ["project-three"] };
+  const observed = new ObservedPlacements([
+    { id: "project-one", root: "repo" },
+    { id: "project-two", root: "repo" },
+    { id: "project-three", root: "other" },
+    { id: "project-archived", root: "repo", archived: true },
+  ]);
+  await observed.start();
+  await assertProperty(
+    asyncProperty(array(change, { maxLength: 8 }), async (changes) => {
+      const before = observed.projectUpdates.length;
+      const eventsBefore = observed.lifecycle.length;
+      for (const { folder, file } of changes) observed.change(folder, file.name);
+      await observed.advanceBy(DEBOUNCE_MS);
+      const shown = observed.projectUpdates
+        .slice(before)
+        .map((update) => (update.kind === "upsert" ? update.project.projectId : update));
+      const folders = new Set(
+        changes.filter(({ file }) => file.isIcon).map(({ folder }) => folder),
+      );
+      // The host drops the picture it kept before it tells the app, or the app reads the old one.
+      expect(observed.lifecycle.slice(eventsBefore)).toEqual(
+        shown.flatMap((id) => [`icon dropped:${id}`, `project published:upsert:${id}`]),
+      );
+      expect(shown.sort()).toEqual([...folders].flatMap((folder) => projectsOf[folder]).sort());
+    }),
+  );
+  observed.dispose();
+});
+
 describe("observed workspace placement", () => {
   test("installs and publishes a new project before add resolves without Git feedback", async () => {
     const observed = new ObservedPlacements([]);
@@ -630,6 +688,28 @@ describe("observed workspace placement", () => {
     observed.change("repo", null);
     await observed.advanceBy(DEBOUNCE_MS);
     expect(observed.gitReads).toBe(1);
+    observed.dispose();
+  });
+
+  test("republishes every project at a root when a root icon file changes", async () => {
+    const observed = new ObservedPlacements([
+      { id: "project-one", root: "repo" },
+      { id: "project-duplicate", root: "repo" },
+      { id: "project-other", root: "other" },
+    ]);
+    await observed.start();
+
+    observed.change("repo", "README.md");
+    observed.change("repo", "icon.png");
+    observed.change("repo", "icon.png");
+    observed.change("repo", "favicon-32x32.png");
+    await observed.advanceBy(DEBOUNCE_MS);
+
+    expect(observed.projectUpdates).toEqual([
+      { kind: "upsert", project: expect.objectContaining({ projectId: "project-one" }) },
+      { kind: "upsert", project: expect.objectContaining({ projectId: "project-duplicate" }) },
+    ]);
+    expect(observed.gitReads).toBe(0);
     observed.dispose();
   });
 

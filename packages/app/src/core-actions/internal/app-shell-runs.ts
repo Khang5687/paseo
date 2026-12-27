@@ -1,5 +1,7 @@
 import type { ActionDeclined, ActionHandler } from "@/actions";
 import { COMMAND_CENTER_FILES_SUBLIST_ID } from "@/command-center/sublist";
+import { isWaitingWorkspace, nextWaitingWorkspace } from "@/components/sidebar/jump-targets";
+import type { NavigateToWorkspaceInput } from "@/stores/navigation-active-workspace-store";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import {
   buildNewWorkspaceRoute,
@@ -10,6 +12,7 @@ import {
   getRelativeSidebarShortcutTarget,
   type SidebarShortcutWorkspaceTarget,
 } from "@/utils/sidebar-shortcuts";
+import type { WaitingBoxAddress } from "@/waiting-focus";
 
 const DECLINED: ActionDeclined = { handled: false };
 
@@ -24,7 +27,9 @@ export const APP_SHELL_ACTION_IDS = [
   "paseo/theme.cycle",
   "paseo/sidebar.toggle.left",
   "paseo/sidebar.toggle.both",
+  "paseo/sidebar.project.navigate.index",
   "paseo/workspace.navigate.index",
+  "paseo/workspace.waiting.next",
   "paseo/workspace.previous",
   "paseo/workspace.next",
   "paseo/workspace.switcher.next",
@@ -47,13 +52,21 @@ export interface AppShell {
   };
   /** The workspace navigation last selected, which can be ahead of the route. */
   selectedWorkspace(): SidebarShortcutWorkspaceTarget | null;
-  navigateToWorkspace(target: SidebarShortcutWorkspaceTarget): void;
+  navigateToWorkspace(target: NavigateToWorkspaceInput): void;
+  /** The boxes a waiting workspace wants answered, in the order he goes through them. */
+  findWaitingBoxes(target: SidebarShortcutWorkspaceTarget): readonly WaitingBoxAddress[];
+  /** Whether the box belongs to the chat on screen. */
+  isWaitingBoxHere(box: WaitingBoxAddress): boolean;
+  isInWaitingBox(box: WaitingBoxAddress): boolean;
+  focusWaitingBox(box: WaitingBoxAddress): void;
   /** Returns whether there was a workspace to go back to. */
   navigateToLastWorkspace(): boolean;
   /** Returns whether the switcher took the step. */
   cycleWorkspaceSwitcher(delta: 1 | -1): boolean;
   openProjectPicker(): void;
   toggleAgentList(): void;
+  /** Filters the sidebar to one project and opens the agent list. */
+  showSidebarProject(projectViewKey: string): void;
   cycleTheme(): void;
   dispatch(actionId: string): boolean;
 }
@@ -72,19 +85,36 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
     shell.navigateToWorkspace({ serverId: target.serverId, workspaceId: target.workspaceId });
   }
 
+  /** Opens the chat that asks, with the keyboard in the box he answers it in. */
+  function goToWaiting(
+    target: SidebarShortcutWorkspaceTarget,
+    box: WaitingBoxAddress | undefined,
+  ): void {
+    if (!box) {
+      jumpTo(target);
+      return;
+    }
+    shell.navigateToWorkspace({
+      serverId: target.serverId,
+      workspaceId: target.workspaceId,
+      target: { kind: "agent", agentId: box.agentId },
+      // A permission is at the end of the chat; the questions bar is there wherever he reads.
+      latest: box.kind === "permission",
+    });
+    shell.focusWaitingBox(box);
+  }
+
+  function currentWorkspace(): SidebarShortcutWorkspaceTarget | null {
+    const current =
+      shell.selectedWorkspace() ?? parseHostWorkspaceRouteFromPathname(shell.pathname());
+    return current ? { serverId: current.serverId, workspaceId: current.workspaceId } : null;
+  }
+
   function jumpRelative(delta: 1 | -1): void | ActionDeclined {
     const targets = sidebarTargets();
     if (targets.length === 0) return DECLINED;
-    const current =
-      shell.selectedWorkspace() ?? parseHostWorkspaceRouteFromPathname(shell.pathname());
     return jumpTo(
-      getRelativeSidebarShortcutTarget({
-        targets,
-        currentTarget: current
-          ? { serverId: current.serverId, workspaceId: current.workspaceId }
-          : null,
-        delta,
-      }),
+      getRelativeSidebarShortcutTarget({ targets, currentTarget: currentWorkspace(), delta }),
     );
   }
 
@@ -126,9 +156,36 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
     // A focused workspace takes both sidebars first; elsewhere only the agent list exists.
     "paseo/sidebar.toggle.left": () => shell.toggleAgentList(),
     "paseo/sidebar.toggle.both": () => shell.toggleAgentList(),
+    "paseo/sidebar.project.navigate.index": ({ index }) => {
+      if (index === undefined) return DECLINED;
+      const project =
+        useKeyboardShortcutsStore.getState().sidebarShortcutProjects[index - 1] ?? null;
+      if (!project) return DECLINED;
+      shell.showSidebarProject(project.projectViewKey);
+      // On a phone the list is the destination: you look before you open (the chip marks the chat).
+      if (project.lastChat && !shell.isMobile()) {
+        shell.navigateToWorkspace(project.lastChat);
+      }
+    },
     "paseo/workspace.navigate.index": ({ index }) => {
       if (index === undefined) return DECLINED;
       return jumpTo(sidebarTargets()[index - 1] ?? null);
+    },
+    // The chat he is in comes first: its box, then the others of its workspace, then the next
+    // workspace. With no other one waiting it goes round in this one.
+    "paseo/workspace.waiting.next": () => {
+      const waiting = useKeyboardShortcutsStore.getState().waitingWorkspaces;
+      const current = currentWorkspace();
+      const boxes =
+        current && isWaitingWorkspace(waiting, current) ? shell.findWaitingBoxes(current) : [];
+      const at = boxes.findIndex((box) => shell.isInWaitingBox(box));
+      const nextHere =
+        at === -1 ? (boxes.find((box) => shell.isWaitingBoxHere(box)) ?? boxes[0]) : boxes[at + 1];
+      if (current && nextHere) return goToWaiting(current, nextHere);
+      const next = nextWaitingWorkspace(waiting, current);
+      if (next) return goToWaiting(next, shell.findWaitingBoxes(next)[0]);
+      if (!current || boxes.length < 2) return DECLINED;
+      goToWaiting(current, boxes[0]);
     },
     "paseo/workspace.previous": () => jumpRelative(-1),
     "paseo/workspace.next": () => jumpRelative(1),

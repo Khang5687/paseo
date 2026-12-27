@@ -2,6 +2,8 @@ import { createServer, type Socket } from "node:net";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { addScheduleHostAndReload, createScheduleHost } from "../support/helpers/schedule-host";
+import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { TEST_HOST_LABEL } from "../support/helpers/daemon-registry";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
@@ -240,6 +242,33 @@ test.describe("Schedules project target", () => {
     await expectScheduleSheetClosedAndStable(page);
   });
 
+  test("a new schedule opens with the project and model of the chat he came from", async ({
+    page,
+  }) => {
+    const chat = await seedMockAgentWorkspace({
+      repoPrefix: "schedule-from-chat-",
+      title: "Schedule chat",
+      model: "ten-second-stream",
+      initialPrompt: "Look at the project.",
+    });
+    cleanupTasks.push(() => chat.cleanup());
+
+    await page.setViewportSize(MOBILE_SHEET_VIEWPORT);
+    await openAgentRoute(page, chat);
+    // A chat that opens closes the sidebar, so the menu waits for it.
+    await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Open menu", exact: true }).click();
+    await page.getByTestId("sidebar-more").click();
+    await page.getByTestId("sidebar-schedules").click();
+    await expect(page.getByTestId("schedules-empty-new")).toBeVisible({ timeout: 30_000 });
+    await openNewScheduleSheet(page);
+    await expect(page.getByTestId("schedule-project-trigger")).toContainText("schedule-from-chat-");
+    await expect(page.getByTestId("schedule-model-trigger")).toContainText("Ten second stream");
+    await page.screenshot({ path: test.info().outputPath("schedule-from-chat.png") });
+    await page.getByLabel("Prompt").fill("Summarize the project status.");
+    await expect(page.getByRole("button", { name: "Create schedule" })).toBeEnabled();
+  });
+
   test("creates a schedule from a project picker instead of a raw CWD selector", async ({
     page,
   }) => {
@@ -407,6 +436,45 @@ test.describe("Schedules project target", () => {
     await page.getByLabel("Schedule name").fill(`Cross host model ${Date.now()}`);
     await page.getByLabel("Prompt").fill("Run on the secondary host project.");
     await expect(page.getByRole("button", { name: "Create schedule" })).toBeDisabled();
+  });
+
+  test("tells two hosts with the same name apart in the host picker", async ({ page }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "schedule-same-name-host-", git: false });
+    cleanupTasks.push(() => workspace.cleanup());
+    const serverId = getServerId();
+    const secondary = await createScheduleHost();
+    cleanupTasks.push(() => secondary.cleanup());
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await page.goto(buildSchedulesRoute());
+    await page.setViewportSize(MOBILE_SHEET_VIEWPORT);
+    await addScheduleHostAndReload({
+      page,
+      serverId: secondary.serverId,
+      label: TEST_HOST_LABEL,
+      port: secondary.port,
+    });
+    await expect(page.getByTestId("schedules-empty-new")).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId("schedules-empty-new").click();
+    const formSheet = page.getByTestId("schedule-form-sheet");
+    await expect(formSheet).toBeVisible({ timeout: 10_000 });
+
+    await page.getByTestId("schedule-host-trigger").click();
+    const primaryOption = page.getByTestId(`schedule-host-option-${serverId}`);
+    const secondaryOption = page.getByTestId(`schedule-host-option-${secondary.serverId}`);
+    await expect(primaryOption).toContainText(TEST_HOST_LABEL);
+    await expect(primaryOption).toContainText(serverId);
+    await expect(secondaryOption).toContainText(TEST_HOST_LABEL);
+    await expect(secondaryOption).toContainText(secondary.serverId);
+    await page.screenshot({ path: test.info().outputPath("same-name-hosts-picker.png") });
+
+    await secondaryOption.click();
+    await expect(page.getByTestId("schedule-host-trigger")).toContainText(TEST_HOST_LABEL);
+    await expect(secondaryOption).toHaveCount(0);
+    // The chosen host keeps its hint under the field, so the closed picker still says which one.
+    await expect(page.getByText(secondary.serverId, { exact: true })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath("same-name-hosts-selected.png") });
   });
 
   test("creates and edits schedule isolation and archive cleanup knobs", async ({ page }) => {

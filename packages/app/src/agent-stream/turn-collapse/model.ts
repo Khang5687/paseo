@@ -90,12 +90,14 @@ function hasSameCounts(a: Record<string, number>, b: Record<string, number>): bo
 function summaryRow(
   host: StreamItem,
   expanded: boolean,
+  messageCount: number,
   tools: OverviewSummary,
   previous: TurnSummaryItem | undefined,
 ): TurnSummaryItem {
   if (
     previous &&
     previous.expanded === expanded &&
+    previous.messageCount === messageCount &&
     hasSameWork(previous.tools, tools) &&
     hasSamePosition(previous.timelineCursor, host.timelineCursor)
   ) {
@@ -111,6 +113,7 @@ function summaryRow(
     timestamp: host.timestamp,
     hostId: host.id,
     expanded,
+    messageCount,
     tools,
   };
 }
@@ -125,6 +128,15 @@ function canHostSummary(item: StreamItem): boolean {
     item.kind === "tool_call" ||
     (item.kind === "plugin" && isTurnTrigger(item))
   );
+}
+
+/** A transformer can split one reply into several cards; they count once. */
+function countReplies(items: readonly StreamItem[]): number {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (getAssistantReply(item)) ids.add(getStreamItemMessageId(item));
+  }
+  return ids.size;
 }
 
 function findLastReplyIndex(tail: StreamItem[], start: number, end: number): number {
@@ -192,7 +204,8 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
     }
     const folded = tail.slice(runStart, replyIndex);
     const tools = summarizeTurn(folded, input.getGroupedCalls);
-    if (!hasWork(tools) && !folded.some((item) => getAssistantReply(item))) {
+    const messageCount = countReplies(folded);
+    if (!hasWork(tools) && messageCount === 0) {
       output.push(...tail.slice(runStart, runEnd));
       return;
     }
@@ -200,6 +213,7 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
     const summary = summaryRow(
       host,
       expanded,
+      messageCount,
       tools,
       input.previousSummaryRowsByHostId.get(host.id),
     );

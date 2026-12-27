@@ -21,6 +21,8 @@ export function createKeyboardPipeline(options: KeyboardPipelineOptions) {
     },
     keyDown(input: KeyboardSourceInput): boolean {
       const event = input.event;
+      // Also for a press that stops before the bindings: its own repeats may still get there.
+      if (!event.repeat) options.keybindings.forgetHeldKey();
       if (options.overlays.dispatch(event)) return true;
       if (event.isComposing || event.key === "Process" || options.isCapturing()) return false;
       if (options.beforeResolve && !options.beforeResolve(input)) return false;

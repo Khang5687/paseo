@@ -18,6 +18,7 @@ import {
   appendSubmittedUserMessage,
   createPendingProviderSwitchItem,
   createUserMessage,
+  holdsOnlyUnsentRows,
   removeSubmittedUserMessage,
   replaceWithCanonicalStream,
   type ProviderSwitchItem,
@@ -120,6 +121,7 @@ describe("app provider switching integration", () => {
     const switchAgentProvider = vi.fn().mockResolvedValue({ agent: agentSnapshot("codex") });
     const submission = {
       begin: vi.fn(),
+      changeText: vi.fn(),
       accept: vi.fn(),
       reject: vi.fn(),
     };
@@ -153,13 +155,34 @@ describe("app provider switching integration", () => {
       client: {
         sendAgentMessage,
         switchAgentProvider,
-        isRelayed: false,
         uploadFile: vi.fn(),
         getLastServerInfoMessage: () => null,
       },
       agentId: "agent-1",
       text: "Continue with Codex",
-      attachments: [],
+      attachments: [
+        {
+          kind: "image",
+          metadata: {
+            id: "img-1",
+            mimeType: "image/png",
+            storageType: "web-indexeddb",
+            storageKey: "img-1",
+            createdAt: 1,
+          },
+        },
+      ],
+      uploadImages: async () => [
+        {
+          type: "uploaded_file",
+          id: "upload-1",
+          fileName: "img-1.png",
+          mimeType: "image/png",
+          size: 1,
+          path: "/tmp/img-1.png",
+          role: "image",
+        },
+      ],
       submission,
       currentProvider: "claude",
       currentModel: "sonnet",
@@ -173,7 +196,11 @@ describe("app provider switching integration", () => {
     expect(switchAgentProvider).toHaveBeenCalledTimes(1);
     expect(switchAgentProvider).toHaveBeenCalledWith(
       "agent-1",
-      expect.objectContaining({ modeId: "full-access", providerOptions: { plan_mode: true } }),
+      expect.objectContaining({
+        modeId: "full-access",
+        providerOptions: { plan_mode: true },
+        attachmentRefs: [{ attachmentIndex: 0, label: "Image #1" }],
+      }),
     );
     expect(submission.begin).toHaveBeenCalledWith(
       "agent-1",
@@ -199,7 +226,6 @@ describe("app provider switching integration", () => {
         client: {
           sendAgentMessage,
           switchAgentProvider,
-          isRelayed: false,
           uploadFile: vi.fn(),
           getLastServerInfoMessage: () => null,
         },
@@ -224,7 +250,6 @@ describe("app provider switching integration", () => {
         client: {
           sendAgentMessage,
           switchAgentProvider,
-          isRelayed: false,
           uploadFile: vi.fn(),
           getLastServerInfoMessage: () => null,
         },
@@ -688,6 +713,13 @@ describe("app provider switching integration", () => {
       clientMessageId: "cm-switch-1",
     });
     expect(preCommitRemoved.tail.map((item) => item.id)).toEqual(["u1"]);
+
+    // Nothing of the host's is in the chat while only the marker and the unsent message are there.
+    const liveReply: StreamItem = { ...preSwitchPrompt, id: "live", messageId: "live" };
+    expect(holdsOnlyUnsentRows([pendingMarker, submittedMsg], [])).toBe(true);
+    expect(holdsOnlyUnsentRows([pendingMarker, submittedMsg], [liveReply])).toBe(false);
+    expect(holdsOnlyUnsentRows(submitted.tail, [])).toBe(false);
+    expect(holdsOnlyUnsentRows(committedSwitch.tail.slice(1), [])).toBe(false);
 
     // 7. Post-commit rejection removes only the optimistic user message and preserves the committed marker.
     const postCommitRemoved = removeSubmittedUserMessage({

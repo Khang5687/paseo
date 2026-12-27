@@ -14,7 +14,9 @@ import {
   useSubscribeToWorkspaceSwitchActivity,
 } from "@/mobile-panels/switch-cover";
 import { MobilePanelOverlay } from "@/mobile-panels/presentation";
-import { RetainedPanelActivity } from "@/components/retained-panel";
+import { useFoldedRailShown } from "@/changed-file-reader/shell";
+import { RetainedPanel, RetainedPanelActivity } from "@/components/retained-panel";
+import { PROJECT_RAIL_WIDTH } from "@/components/sidebar/project-strip-model";
 import { resolveExplorerSidebarWidth } from "@/components/explorer-sidebar-layout";
 import { useEdgeResize } from "@/components/resize-handle";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
@@ -25,8 +27,10 @@ import {
   selectIsExplorerSidebarVisible,
   useWorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
+import { useHasHydratedWorkspaces } from "@/stores/session-store-hooks";
 import type { ExplorerFrameProps } from "./frame-props";
 import { scheduleExplorerIdleMount } from "./idle-mount";
+import { useOpensNext } from "./use-opens-next";
 
 /** Builds its children the first time they are needed, then keeps them and their state. */
 function MountOnFirstUse({ needed, children }: { needed: boolean; children: ReactNode }) {
@@ -35,7 +39,9 @@ function MountOnFirstUse({ needed, children }: { needed: boolean; children: Reac
 
 function ExplorerFrameBase({
   children,
+  reader,
   surfaceColor,
+  serverId,
   isWorkspaceActive,
   persistenceKey,
 }: ExplorerFrameProps) {
@@ -63,20 +69,25 @@ function ExplorerFrameBase({
     });
   }, [overlay, previewReady, persistenceKey, getIsSwitchActive, subscribeSwitchActivity]);
   const active = isWorkspaceActive && (overlay ? settledOpen : dockOpen);
+  // A chat drawn from the cache may be gone: nothing is kept ready before the host has listed it.
+  const isListedByHost = useHasHydratedWorkspaces(serverId);
+  const opensNext = useOpensNext(isWorkspaceActive && isListedByHost && overlay && previewReady);
   // `trailing` follows the route, so during a switch it can still say "dock" for the last
   // workspace. Only this workspace's own visibility may build its content.
   const openHere = useWorkspaceLayoutStore((state) =>
     selectIsExplorerSidebarVisible(state, persistenceKey),
   );
   // A docked Explorer needs content once it is on screen. An overlay also needs it before a swipe
-  // reveals it, which only native can defer to idle time.
+  // reveals it, which only native can defer to idle time. A changed file covers a docked one.
   const contentNeeded = overlay
     ? shouldMountExplorerContent({ defer: isNative, requested, previewReady })
-    : active && openHere;
-  const resizeEnabled = isWorkspaceActive && dockOpen;
+    : active && openHere && !reader;
+  const resizeEnabled = isWorkspaceActive && dockOpen && !reader;
   const { gesture, gestureRef } = useCloseFileExplorerGesture(isWorkspaceActive && overlay);
   const resize = useWorkspaceLayoutStore((state) => state.resizeExplorerSidebar);
-  const resolvedWidth = trailing.width;
+  // While the chat list is folded, the region also carries the project rail at the other edge.
+  const railShown = useFoldedRailShown(persistenceKey);
+  const resolvedWidth = trailing.width - (railShown ? PROJECT_RAIL_WIDTH : 0);
   const onResize = useCallback(
     (width: number) => {
       if (width === resolvedWidth) return;
@@ -118,7 +129,7 @@ function ExplorerFrameBase({
     [insets.top, overlay],
   );
   return (
-    <RetainedPanelActivity active={active}>
+    <RetainedPanelActivity active={active} opensNext={opensNext}>
       <FileExplorerCloseGestureContext value={gestureRef}>
         <MobilePanelOverlay
           panel="file-explorer"
@@ -134,9 +145,12 @@ function ExplorerFrameBase({
             divider={dockOpen}
           >
             <View style={contentStyle}>
-              <MountOnFirstUse key={persistenceKey} needed={contentNeeded}>
-                {children}
-              </MountOnFirstUse>
+              <RetainedPanel active={!reader}>
+                <MountOnFirstUse key={persistenceKey} needed={contentNeeded}>
+                  {children}
+                </MountOnFirstUse>
+              </RetainedPanel>
+              {reader}
             </View>
           </ResizableDockFrame>
         </MobilePanelOverlay>

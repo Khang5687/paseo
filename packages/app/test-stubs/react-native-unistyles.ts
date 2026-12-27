@@ -1,4 +1,4 @@
-import { createElement, useSyncExternalStore, type ElementType } from "react";
+import { createElement, useSyncExternalStore, type ElementType, type ReactNode } from "react";
 import { lightHighlightColors } from "@getpaseo/highlight/themes";
 import { lightTheme, REGISTERED_THEMES } from "../src/styles/theme";
 
@@ -152,8 +152,10 @@ function resolveStyle(style: unknown): unknown {
     return (...args: unknown[]) => resolveStyle(style(...args));
   }
   if (typeof style !== "object" || style === null || Array.isArray(style)) return style;
+  // Unistyles puts the keys of `_web` on the element as they are.
+  const { _web: webOnly, ...shared } = style as { _web?: object };
   return Object.fromEntries(
-    Object.entries(style).map(([key, value]) => [
+    Object.entries({ ...shared, ...webOnly }).map(([key, value]) => [
       key,
       isBreakpointValue(value) ? resolveBreakpointValue(value) : value,
     ]),
@@ -167,10 +169,31 @@ function resolveStyles<T>(styles: T): T {
   ) as T;
 }
 
+/** Styles that read as the theme of the moment, so a view mounted after a change has the new one. */
+function followTheme<T>(factory: StyleFactory<T>): T {
+  let theme = activeTheme;
+  let styles = resolveStyles(factory(theme));
+  const current = () => {
+    if (theme !== activeTheme) {
+      theme = activeTheme;
+      styles = resolveStyles(factory(theme));
+    }
+    return styles;
+  };
+  const followed = {};
+  for (const name of Object.keys(styles as object)) {
+    Object.defineProperty(followed, name, {
+      enumerable: true,
+      get: () => current()[name as keyof T],
+    });
+  }
+  return followed as T;
+}
+
 export const StyleSheet = {
   absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } as const,
   create: <T>(styles: T | StyleFactory<T>): T =>
-    resolveStyles(isStyleFactory(styles) ? styles(testTheme) : styles),
+    isStyleFactory(styles) ? followTheme(styles) : resolveStyles(styles),
 };
 
 type UniPropsMapping = (theme: typeof testTheme, runtime: object) => Record<string, unknown>;
@@ -191,6 +214,9 @@ export const withUnistyles = <T>(Component: T, mapping?: UniPropsMapping): T => 
   }
   return ThemedComponent as T;
 };
+
+/** The stub has one theme, so a scope changes nothing. */
+export const ScopedTheme = ({ children }: { name?: string; children?: ReactNode }) => children;
 
 export const useUnistyles = () => ({
   theme: useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot),

@@ -13,7 +13,8 @@ import {
 import { gotoAppShell } from "../support/helpers/app";
 import {
   createTempGithubRepo,
-  hasGithubAuth,
+  GITHUB_REPOS_NOT_ASKED,
+  mayCreateGithubRepos,
   type GhRepoFixture,
 } from "../support/helpers/github-fixtures";
 import { expectOpenedProject } from "../support/helpers/project-picker-ui";
@@ -26,7 +27,7 @@ test.describe("Add Project GitHub flow", () => {
   test("searches the host's repositories and clones into a clearly shown final path", async ({
     page,
   }) => {
-    test.skip(!hasGithubAuth(), "Requires GitHub authentication (gh auth login)");
+    test.skip(!mayCreateGithubRepos(), GITHUB_REPOS_NOT_ASKED);
 
     let repository: GhRepoFixture | null = null;
     const parentDirectory = await mkdtemp(path.join(tmpdir(), "paseo-e2e-github-clone-"));

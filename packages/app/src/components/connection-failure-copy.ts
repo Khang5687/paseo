@@ -1,6 +1,6 @@
 import { DaemonConnectionTestError } from "@/utils/test-daemon-connection";
 
-interface ConnectionFailureLabels {
+export interface ConnectionFailureLabels {
   failedToConnect: (endpoint: string) => string;
   noAdditionalDetails: (detail: string) => string;
   timedOut: string;

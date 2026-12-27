@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 import type { View } from "react-native";
 import { isWeb } from "@/constants/platform";
 import { useWindowExit } from "@/hooks/use-window-exit";
@@ -26,7 +26,9 @@ export function useHoverSafeZone({
 }: UseHoverSafeZoneParams): void {
   useWindowExit({ enabled: isWeb && enabled, onExit: onLeaveSafeZone });
 
-  useEffect(() => {
+  // A layout effect, so tracking starts in the commit that opens the card: a pointer that leaves
+  // before a passive effect would attach still closes it.
+  useLayoutEffect(() => {
     if (!isWeb || !enabled) return;
 
     const tracker = createHoverSafeZoneTracker({

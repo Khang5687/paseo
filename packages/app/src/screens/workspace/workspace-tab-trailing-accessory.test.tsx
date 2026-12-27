@@ -135,6 +135,7 @@ function renderAccessory(
     onCloseTabsBefore: vi.fn(),
     onCloseTabsAfter: vi.fn(),
     onCloseOtherTabs: vi.fn(),
+    closeArchivesChat: false,
   });
 
   const container = document.createElement("div");

@@ -7,11 +7,15 @@ interface ComposerGeometry {
   /** A docked composer rises this much beyond the keyboard shift; see the placement. */
   keyboardGap: number;
   centered: boolean;
+  /** The keyboard lies over this much of the dock's bottom, and leaves the room to a pinned card. */
+  covered?: number;
 }
 
 export interface ComposerCapacity {
   keyboardReserve: number;
   capacity: number;
+  /** The room right now, without the reserve a closed keyboard leaves behind. */
+  available: number;
 }
 
 export function resolveComposerCapacity(input: ComposerGeometry): number {
@@ -26,7 +30,7 @@ export function resolveComposerCapacity(input: ComposerGeometry): number {
       )
     : input.height -
       input.bottomInset -
-      input.keyboardShift -
+      Math.max(0, input.keyboardShift - (input.covered ?? 0)) -
       Math.min(input.keyboardGap, input.keyboardShift);
   return Math.max(0, available - 5);
 }
@@ -75,7 +79,8 @@ export function updateComposerCapacity(
     input.keyboardShift > 0 ? input.keyboardShift : (previous?.keyboardReserve ?? 0);
   return {
     keyboardReserve,
-    capacity: resolveComposerCapacity({ ...input, keyboardShift: keyboardReserve }),
+    capacity: resolveComposerCapacity({ ...input, keyboardShift: keyboardReserve, covered: 0 }),
+    available: resolveComposerCapacity(input),
   };
 }
 
@@ -86,5 +91,33 @@ export function resolveInlineComposerCapacity(
 ): number | undefined {
   "worklet";
   if (capacity === undefined) return undefined;
-  return compact ? capacity * 0.6 : capacity;
+  // 80% matches the most a user can drag the message box open (composer/input/state.ts).
+  return compact ? capacity * 0.8 : capacity;
+}
+
+/** A pinned card may take this much of the room, so the chat above it stays readable. */
+const PINNED_CARD_SHARE = 0.6;
+
+/** `taken` is what else needs the room: the message box with its rows, and a header over the chat. */
+export function resolvePinnedCardCapacity(
+  available: number | undefined,
+  taken = 0,
+): number | undefined {
+  "worklet";
+  if (available === undefined) return undefined;
+  // Never 0: the card's height is what tells the slot that there is one.
+  return Math.max(1, Math.min(available * PINNED_CARD_SHARE, available - taken));
+}
+
+/**
+ * The slot that holds the pinned cards and the message box. Without a card a closed keyboard keeps
+ * its reserve, so the message box does not grow. A card needs that room back: the box has its own
+ * cap, so only the card uses it.
+ */
+export function resolveComposerSlotCapacity(
+  sizing: ComposerCapacity | undefined,
+  hasPinnedCard: boolean,
+): number | undefined {
+  "worklet";
+  return hasPinnedCard ? sizing?.available : sizing?.capacity;
 }

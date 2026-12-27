@@ -29,7 +29,7 @@ const SAFE_AREA = {
 };
 const GESTURE_ROOT_STYLE = { flex: 1 } as const;
 const PRESENTATION = resolveComposerControlPresentation("compact");
-const GLYPHS = composerToolbarGeometry("touch").glyphs;
+const GLYPHS = composerToolbarGeometry("touch", false).glyphs;
 const PROVIDERS: ProviderSelectorProvider[] = [
   {
     id: "claude",

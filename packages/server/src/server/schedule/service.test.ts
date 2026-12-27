@@ -792,6 +792,183 @@ describe("ScheduleService", () => {
     expect(manager.listAgentBackgroundWork(agent.id)).toEqual([]);
   });
 
+  describe("while its chat is paused (docs/pause.md)", () => {
+    let manager: AgentManager;
+    let agentId: string;
+    let prompts: string[];
+    let ownerTurn: PromiseWithResolvers<void>;
+
+    const startService = () =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger: createTestLogger(),
+        agentManager: manager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        now: () => now,
+      });
+    const waitForPrompt = (text: string) =>
+      vi.waitFor(() => expect(prompts.join()).toContain(text));
+    const firedCount = () => prompts.filter((prompt) => prompt.includes("Check the build")).length;
+
+    beforeEach(async () => {
+      prompts = [];
+      ownerTurn = Promise.withResolvers<void>();
+      manager = new AgentManager({
+        logger: createTestLogger(),
+        clients: createTestAgentClients({
+          onStartTurn: (prompt) => prompts.push(JSON.stringify(prompt)),
+          beforeTurnComplete: async (prompt) => {
+            if (String(prompt).includes("Back to work")) await ownerTurn.promise;
+          },
+        }),
+        registry: agentStorage,
+      });
+      const agent = await manager.createAgent({ provider: "claude", cwd: tempDir }, undefined, {
+        workspaceId: undefined,
+        labels: { role: "main" },
+      });
+      agentId = agent.id;
+    });
+
+    test("skips a repeating heartbeat without a run, a failure or a used-up count", async () => {
+      const service = startService();
+      const created = await service.create({
+        prompt: "Check the build",
+        runOnCreate: false,
+        cadence: { type: "every", everyMs: 60_000 },
+        maxRuns: 2,
+        target: { type: "agent", agentId },
+      });
+      await manager.setPaused(agentId, true);
+      now = new Date("2026-01-01T00:03:30.000Z");
+      await service.tick();
+      expect(await service.inspect(created.id)).toMatchObject({
+        status: "active",
+        runs: [],
+        lastRunAt: null,
+        nextRunAt: "2026-01-01T00:04:00.000Z",
+      });
+
+      await manager.setPaused(agentId, false);
+      now = new Date("2026-01-01T00:04:00.000Z");
+      await service.tick();
+      expect((await service.inspect(created.id)).runs).toMatchObject([{ status: "succeeded" }]);
+      expect(firedCount()).toBe(1);
+    });
+
+    test.each([
+      { name: "in one daemon run", restart: false, expiresAt: null },
+      { name: "over a daemon restart", restart: true, expiresAt: null },
+      { name: "past its expiry", restart: false, expiresAt: "2026-01-01T00:02:00.000Z" },
+      {
+        name: "over a restart, past its expiry",
+        restart: true,
+        expiresAt: "2026-01-01T00:02:00.000Z",
+      },
+    ])("runs a one-time heartbeat once after Resume, $name", async ({ restart, expiresAt }) => {
+      let service = startService();
+      const created = await service.create({
+        prompt: "Check the build",
+        runOnCreate: false,
+        cadence: { type: "every", everyMs: 60_000 },
+        maxRuns: 1,
+        ...(expiresAt ? { expiresAt } : {}),
+        target: { type: "agent", agentId },
+      });
+      await manager.setPaused(agentId, true);
+      now = new Date("2026-01-01T00:01:00.000Z");
+      await service.tick();
+      now = new Date("2026-01-01T09:00:00.000Z");
+      if (restart) {
+        service = startService();
+        await service.start();
+        await service.stop();
+      }
+      await service.tick();
+      expect(await service.inspect(created.id)).toMatchObject({ status: "active", runs: [] });
+      expect(firedCount()).toBe(0);
+
+      await manager.setPaused(agentId, false);
+      await service.tick();
+      await service.tick();
+      expect(await service.inspect(created.id)).toMatchObject({
+        status: "completed",
+        runs: [{ status: "succeeded" }],
+      });
+      expect(firedCount()).toBe(1);
+    });
+
+    test("a one-time heartbeat waits for the turn that woke the chat", async () => {
+      const service = startService();
+      const created = await service.create({
+        prompt: "Check the build",
+        runOnCreate: false,
+        cadence: { type: "every", everyMs: 60_000 },
+        maxRuns: 1,
+        target: { type: "agent", agentId },
+      });
+      await manager.setPaused(agentId, true);
+      now = new Date("2026-01-01T00:01:00.000Z");
+      await service.tick();
+
+      await manager.setPaused(agentId, false);
+      const turn = manager.runAgent(agentId, "Back to work");
+      await waitForPrompt("Back to work");
+      await service.tick();
+      expect(await service.inspect(created.id)).toMatchObject({ status: "active", runs: [] });
+
+      ownerTurn.resolve();
+      await turn;
+      await service.tick();
+      expect((await service.inspect(created.id)).runs).toMatchObject([{ status: "succeeded" }]);
+      expect(firedCount()).toBe(1);
+    });
+  });
+
+  test("publishes when a heartbeat next fires, and moves it after each run", async () => {
+    const logger = createTestLogger();
+    const manager = new AgentManager({ logger, clients: createTestAgentClients() });
+    const agent = await manager.createAgent({ provider: "claude", cwd: tempDir }, undefined, {
+      workspaceId: undefined,
+    });
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger,
+      agentManager: manager,
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      now: () => now,
+      runner: async () => ({ agentId: agent.id, output: "done" }),
+    });
+    await service.create({
+      prompt: "Check",
+      runOnCreate: false,
+      cadence: { type: "every", everyMs: 60_000 },
+      target: { type: "agent", agentId: agent.id },
+    });
+
+    expect(manager.listAgentBackgroundWork(agent.id)).toEqual([
+      expect.objectContaining({ kind: "heartbeat", nextRunAt: "2026-01-01T00:01:00.000Z" }),
+    ]);
+    expect(manager.getAgentBackgroundWorkSummary(agent.id)).toEqual({
+      count: 1,
+      runningCount: 0,
+      heartbeatCount: 1,
+      nextRunAt: "2026-01-01T00:01:00.000Z",
+    });
+
+    now = new Date("2026-01-01T00:01:00.000Z");
+    await service.tick();
+
+    expect(manager.listAgentBackgroundWork(agent.id)).toEqual([
+      expect.objectContaining({ nextRunAt: "2026-01-01T00:02:00.000Z" }),
+    ]);
+    expect(manager.getAgentBackgroundWorkSummary(agent.id)?.nextRunAt).toBe(
+      "2026-01-01T00:02:00.000Z",
+    );
+  });
+
   test("removes heartbeats when they expire or finish their last run", async () => {
     const logger = createTestLogger();
     const manager = new AgentManager({ logger, clients: createTestAgentClients() });
@@ -1013,6 +1190,7 @@ describe("ScheduleService", () => {
       dispatch: async (agentId) => {
         resumed.push(agentId);
       },
+      noteStopped: async () => {},
       report: (_agentId, error) => {
         throw error;
       },

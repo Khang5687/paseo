@@ -27,13 +27,13 @@ afterEach(() => {
   container.remove();
 });
 
-function render(text: string) {
+function render(text: string, streaming = false) {
   flushSync(() => {
     root.render(
       <QueryClientProvider client={queryClient}>
         <I18nextProvider i18n={i18n}>
           <ToastApiProvider api={toast}>
-            <MarkdownRenderer text={text} />
+            <MarkdownRenderer text={text} streaming={streaming} />
           </ToastApiProvider>
         </I18nextProvider>
       </QueryClientProvider>,
@@ -97,4 +97,31 @@ it.each([
   const style = getComputedStyle(code);
   expect(style.direction).toBe("ltr");
   expect(style.unicodeBidi).toBe(embedding);
+});
+
+it.each([
+  ["text", (index: number) => (index % 9 === 0 ? "     - nested\n" : "")],
+  ["code", (index: number) => (index % 4 === 0 ? "" : "     ```\n     code\n     ```\n")],
+  ["a quote", (index: number) => (index % 4 === 0 ? "" : "     > quote\n")],
+  ["a table", (index: number) => (index % 4 === 0 ? "" : "     | a |\n     |---|\n     | b |\n")],
+])("shows a growing long list the same as the finished one: items with %s", (_name, more) => {
+  const list = Array.from(
+    { length: 150 },
+    (_, index) => `${index + 1}. Item ${index}\n${more(index)}`,
+  ).join("");
+  const itemPlaces = () => {
+    const box = container.getBoundingClientRect();
+    return [...container.querySelectorAll("li")].map((item) => {
+      const { top, left } = item.getBoundingClientRect();
+      return [item.innerText.trim(), Math.round(top - box.top), Math.round(left - box.left)];
+    });
+  };
+  render(`Intro.\n\n${list}`);
+  const finished = itemPlaces();
+  const lists = container.querySelectorAll("ol").length;
+  expect(lists).toBe(1);
+
+  render(`Intro.\n\n${list}`, true);
+  expect(container.querySelectorAll("ol").length).toBeGreaterThan(lists);
+  expect(itemPlaces()).toEqual(finished);
 });

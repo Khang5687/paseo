@@ -11,12 +11,31 @@ export interface AudioPlaybackSource {
   type: string;
 }
 
+export interface CaptureEffectInfo {
+  /** "on", "off" or "unavailable". */
+  state: string;
+  implementor?: string;
+  wasOn?: boolean;
+  control?: boolean;
+}
+
+/** What the running capture used (Android voice): mic source and its effects. */
+export interface CaptureInfo {
+  source: string;
+  route: string | null;
+  echoCanceler: CaptureEffectInfo;
+  noiseSuppressor: CaptureEffectInfo;
+  gainControl: CaptureEffectInfo;
+}
+
 export interface AudioEngine {
   initialize(): Promise<void>;
   destroy(): Promise<void>;
 
   startCapture(): Promise<void>;
   stopCapture(): Promise<void>;
+  /** What the running capture used; absent or null where the platform does not say. */
+  captureInfo?(): CaptureInfo | null;
   toggleMute(): boolean;
   isMuted(): boolean;
 

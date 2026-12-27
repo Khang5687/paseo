@@ -1,0 +1,9 @@
+{
+  "pr": 668,
+  "title": "fix(app): the pill row and the tab strip fade out over a background picture",
+  "tests": [
+    "packages/app/src/composer/tracks-panel.browser.test.tsx",
+    "packages/app/src/skins/over-picture.browser.test.tsx"
+  ],
+  "e2e": []
+}

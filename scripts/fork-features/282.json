@@ -1,0 +1,5 @@
+{
+  "pr": 282,
+  "title": "fix(fork): let Restart quit the Mac window before replacing the app",
+  "tests": ["scripts/fork-update-checkout.test.mjs"]
+}

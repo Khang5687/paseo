@@ -36,9 +36,9 @@ describe("AgentStorage", () => {
     return new AgentStorage(storagePath, logger, database && { database });
   }
 
-  function openDatabase(): DaemonDatabase {
+  function openDatabase(file = ":memory:"): DaemonDatabase {
     const database = openDaemonDatabase({
-      path: ":memory:",
+      path: file,
       modules: [agentStorageSchema],
       logger,
     });
@@ -977,6 +977,18 @@ describe("AgentStorage", () => {
     );
   });
 
+  test("a power cut right after the JSON files are put away keeps the agents", async () => {
+    await writeRecordFile("agent.json", { id: "agent" });
+    const live = path.join(tmpDir, "paseo.db");
+    await openStorage(openDatabase(live)).initialize();
+    expect(existsSync(storagePath)).toBe(false);
+    // A power cut can lose the write-ahead log, never what a checkpoint wrote to the file.
+    const after = path.join(tmpDir, "after.db");
+    await fs.copyFile(live, after);
+
+    expect(await openStorage(openDatabase(after)).countAll()).toBe(1);
+  });
+
   test("resumes an import that stopped between batches", async () => {
     await Promise.all(
       Array.from({ length: 2001 }, (_, index) =>
@@ -1196,7 +1208,11 @@ describe("AgentStorage", () => {
       scans[name] = queries.flatMap((query) => tableScans(queryPlan(database, query)));
     }
 
-    expect(scans).toEqual(Object.fromEntries(Object.keys(lookups).map((name) => [name, []])));
+    // Opening the store reads every row once for the ids hidden from agents (docs/hidden-chats.md).
+    expect(scans).toEqual({
+      ...Object.fromEntries(Object.keys(lookups).map((name) => [name, []])),
+      initialize: ["SCAN agents"],
+    });
 
     // The latest prompts come from the index alone, also while some agents are excluded.
     queries.length = 0;

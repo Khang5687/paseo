@@ -1,0 +1,5 @@
+{
+  "pr": 360,
+  "title": "test(protocol): fail when a wire reader drops a fork field",
+  "tests": ["packages/protocol/tests/validation/fork-fields.test.ts"]
+}

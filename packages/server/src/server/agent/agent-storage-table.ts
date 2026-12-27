@@ -85,6 +85,12 @@ export type AgentListRow = WorkspaceAgent<
   | "lastActivityAt"
 >;
 
+/** Fork (docs/chat-search.md): what message search shows and filters a chat by. */
+export type ChatFacts = Pick<
+  StoredAgentRecord,
+  "id" | "provider" | "workspaceId" | "title" | "lastStatus" | "archivedAt" | "labels"
+>;
+
 /** What a list of a workspace's agents shows and orders them by. */
 export type AgentHead = WorkspaceAgent<
   "id" | "provider" | "title" | "internal" | "background" | "createdAt" | "lastUserMessageAt"
@@ -209,6 +215,7 @@ export const agentStorageSchema: SchemaModule = {
 };
 
 const LEGACY_IMPORT_KEY = "legacy_json_import_v1";
+const DAEMON_RUN_KEY = "daemon_run";
 
 const LegacyImportSchema = z.object({
   importedCount: z.number(),
@@ -218,6 +225,8 @@ const LegacyImportSchema = z.object({
 });
 
 export type AgentLegacyImport = z.infer<typeof LegacyImportSchema>;
+
+const HIDDEN_FIELD_JSON = '"hiddenFromAgents":true';
 
 interface RecordRow {
   id: string;
@@ -387,6 +396,10 @@ export class AgentStorageTable {
     });
   }
 
+  readArchivedAt(archivedAt: string): StoredAgentRecord[] {
+    return this.readRecords("SELECT id, record_json FROM agents WHERE archived_at = ?", archivedAt);
+  }
+
   /** Archived records that still say a turn was under way. */
   readArchivedMidTurn(): StoredAgentRecord[] {
     return this.readRecords(
@@ -500,6 +513,35 @@ export class AgentStorageTable {
     return this.readIds("SELECT id FROM agents WHERE title = ? AND internal = 0", title);
   }
 
+  /**
+   * Fork (docs/hidden-chats.md): agents hidden from every agent, archived ones included. Matches
+   * the encoded field, since reading each record's JSON would cost more than the scan. A quote
+   * inside a string is escaped, so text cannot match.
+   */
+  readHiddenIds(): string[] {
+    return this.readIds("SELECT id FROM agents WHERE instr(record_json, ?) > 0", HIDDEN_FIELD_JSON);
+  }
+
+  /** Fork: every agent that is not internal, archived too. SQLite reads the labels out of the JSON. */
+  readChatFacts(): ChatFacts[] {
+    const rows = this.database.read((sql) =>
+      sql.all<Omit<ChatFacts, "labels"> & { labels: string | null }>(
+        "SELECT id, provider, workspace_id AS workspaceId, title, last_status AS lastStatus, " +
+          "archived_at AS archivedAt, json_extract(record_json, '$.labels') AS labels " +
+          "FROM agents WHERE internal = 0",
+      ),
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      provider: row.provider,
+      workspaceId: row.workspaceId ?? undefined,
+      title: row.title,
+      lastStatus: row.lastStatus,
+      archivedAt: row.archivedAt,
+      labels: row.labels ? JSON.parse(row.labels) : {},
+    }));
+  }
+
   count(): number {
     return this.database.read(
       (sql) => sql.get<{ count: number }>("SELECT COUNT(*) AS count FROM agents")?.count ?? 0,
@@ -528,13 +570,24 @@ export class AgentStorageTable {
   }
 
   readLegacyImport(): AgentLegacyImport | null {
+    const value = this.readMeta(LEGACY_IMPORT_KEY);
+    return value === null ? null : LegacyImportSchema.parse(JSON.parse(value));
+  }
+
+  /** How the last daemon run stands, as restart recovery wrote it. */
+  readDaemonRun(): string | null {
+    return this.readMeta(DAEMON_RUN_KEY);
+  }
+
+  writeDaemonRun(run: string): void {
+    this.database.write((sql) => writeMeta(sql, DAEMON_RUN_KEY, run));
+  }
+
+  private readMeta(key: string): string | null {
     const row = this.database.read((sql) =>
-      sql.get<{ value: string }>(
-        "SELECT value FROM agent_storage_meta WHERE key = ?",
-        LEGACY_IMPORT_KEY,
-      ),
+      sql.get<{ value: string }>("SELECT value FROM agent_storage_meta WHERE key = ?", key),
     );
-    return row ? LegacyImportSchema.parse(JSON.parse(row.value)) : null;
+    return row?.value ?? null;
   }
 
   /**
@@ -642,10 +695,14 @@ function replaceProviderSessions(sql: WriteSql, record: StoredAgentRecord): void
 }
 
 function writeLegacyImport(sql: WriteSql, marker: AgentLegacyImport): void {
+  writeMeta(sql, LEGACY_IMPORT_KEY, JSON.stringify(marker));
+}
+
+function writeMeta(sql: WriteSql, key: string, value: string): void {
   sql.run(
     "INSERT INTO agent_storage_meta (key, value) VALUES (?, ?) " +
       "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-    LEGACY_IMPORT_KEY,
-    JSON.stringify(marker),
+    key,
+    value,
   );
 }

@@ -7,6 +7,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
+import { withoutRequestDetails } from "@/utils/error-messages";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import {
   describeWorkspaceFilePath,
@@ -39,7 +40,7 @@ const EMPTY_STATE: WorkspaceFileSearchState = {
 function errorMessage(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   if (error.name !== "DaemonRpcError") return error.message;
-  return error.message.replace(/ requestType=\S+(?: code=\S+)?$/, "");
+  return withoutRequestDetails(error.message);
 }
 
 function describeFileEntries(

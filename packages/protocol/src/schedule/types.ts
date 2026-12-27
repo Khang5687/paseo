@@ -74,8 +74,22 @@ export const StoredScheduleSchema = z.object({
 });
 export type StoredSchedule = z.infer<typeof StoredScheduleSchema>;
 
+/** How the newest run that ended went, without its output: enough for a list to say it failed. */
+export const ScheduleLastRunSchema = ScheduleRunSchema.pick({
+  id: true,
+  endedAt: true,
+  status: true,
+  agentId: true,
+  workspaceId: true,
+  error: true,
+});
+export type ScheduleLastRun = z.infer<typeof ScheduleLastRunSchema>;
+
 export const ScheduleSummarySchema = StoredScheduleSchema.omit({
   runs: true,
+}).extend({
+  /** Absent from a daemon that predates it; null when no run has ended yet. */
+  lastRun: ScheduleLastRunSchema.nullable().optional(),
 });
 export type ScheduleSummary = z.infer<typeof ScheduleSummarySchema>;
 

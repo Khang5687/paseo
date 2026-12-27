@@ -1,12 +1,19 @@
 import { encodeDiffFrame, DiffOpcode, type DiffBody } from "@getpaseo/protocol/binary-frames/index";
 
+/** The first file goes out alone so a reader sees it at once; the rest fill 256 KB batches. */
 export async function* packBodies(
   files: AsyncIterable<DiffBody> | Iterable<DiffBody>,
   revision: number,
 ): AsyncGenerator<DiffBody[]> {
   let batch: DiffBody[] = [];
   let size = 0;
+  let first = true;
   for await (const file of files) {
+    if (first) {
+      first = false;
+      yield [file];
+      continue;
+    }
     const bytes = encodeDiffFrame({
       opcode: DiffOpcode.Bodies,
       slot: 0,

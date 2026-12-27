@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, type ComponentType, type RefObject } from "react";
 import Check from "lucide-react-native/icons/check";
 import { Text, View, type ScrollView as NativeScrollView } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -192,7 +193,10 @@ const styles = StyleSheet.create((theme) => ({
   row: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: theme.spacing[3] * 2 + TITLE_LINE_HEIGHT + SUBTITLE_LINE_HEIGHT,
+    minHeight:
+      theme.spacing[3] * 2 +
+      textLine(theme, TITLE_LINE_HEIGHT) +
+      textLine(theme, SUBTITLE_LINE_HEIGHT),
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[3],
     justifyContent: "flex-start",
@@ -213,12 +217,12 @@ const styles = StyleSheet.create((theme) => ({
   rowTitle: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
-    lineHeight: TITLE_LINE_HEIGHT,
+    lineHeight: textLine(theme, TITLE_LINE_HEIGHT),
   },
   rowSubtitle: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: SUBTITLE_LINE_HEIGHT,
+    lineHeight: textLine(theme, SUBTITLE_LINE_HEIGHT),
   },
   trailingSlot: {
     minWidth: theme.spacing[6],

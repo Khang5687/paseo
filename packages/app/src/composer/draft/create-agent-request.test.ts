@@ -10,6 +10,9 @@ function createFakeStore(
 ): AttachmentStore {
   return {
     storageType: "web-indexeddb",
+    async openWriter() {
+      throw new Error("not used");
+    },
     async save() {
       throw new Error("not used");
     },

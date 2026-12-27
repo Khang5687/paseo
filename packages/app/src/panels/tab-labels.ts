@@ -1,3 +1,5 @@
+import { terminalNameLabel } from "@/code-run/run-name";
+
 /** Naming rules shared by a tab's React descriptor and the title read outside React. */
 
 /** Null until the agent has a name of its own. */
@@ -19,7 +21,7 @@ export function terminalTabLabel(
   terminal: { title?: string | null; name?: string | null } | null | undefined,
   fallback: string,
 ): string {
-  return (terminal?.title ?? terminal?.name)?.trim() || fallback;
+  return (terminal?.title ?? terminalNameLabel(terminal?.name ?? "")).trim() || fallback;
 }
 
 export function browserTabLabel(input: { title: string; url: string }): string {

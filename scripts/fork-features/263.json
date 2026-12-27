@@ -1,0 +1,6 @@
+{
+  "pr": 263,
+  "title": "fix(app): short failed-download message; queue grip shows on hover on desktop",
+  "tests": ["packages/app/src/fork-updates/model.test.ts"],
+  "e2e": ["packages/app/e2e/browser/queue-controls.spec.ts"]
+}

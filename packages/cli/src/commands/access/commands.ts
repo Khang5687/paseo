@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import {
   ACCESS_PERMISSION_PRESETS,
+  isServiceAccount,
   type AccessAccountEntry,
   type AccessInvitationSummary,
   type AccessPermissionPreset,
@@ -105,7 +106,11 @@ function toPolicyView(input: {
     mode: state.policy.mode,
     relayRequiresAuth: state.policy.relayRequiresAuth,
     updatedAt: state.policy.updatedAt,
-    account: { id: state.account.id, service: state.account.service, label: state.account.label },
+    account: {
+      id: state.account.id,
+      service: isServiceAccount(state.account),
+      label: state.account.label,
+    },
     offline: control.offline,
     ...(disconnectedSessionCount !== undefined ? { disconnectedSessionCount } : {}),
   };
@@ -318,7 +323,7 @@ function toListView(snapshot: {
     accounts: snapshot.accounts.map((account) => ({
       id: account.id,
       label: account.label,
-      service: account.service,
+      service: isServiceAccount(account),
       devices: (account.credentials ?? []).map((device) => ({
         id: device.id,
         label: device.label,

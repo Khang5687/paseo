@@ -3,6 +3,7 @@ import {
   prepareAuthoredMessage,
   type AgentMessageDelivery,
   type AgentPromptSource,
+  type MessageStamp,
   type PromptCallerIdentity,
 } from "./agent-messages/index.js";
 import type { DaemonCaller } from "../authorization/index.js";
@@ -13,14 +14,21 @@ import type { UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-
 import type {
   ActiveTurnBehavior,
   AgentAttachment,
+  InlineAttachmentRef,
   AgentMessageDisposition,
 } from "@getpaseo/protocol/messages";
 import type { AgentPromptInput, AgentRunOptions } from "./agent-sdk-types.js";
-import type { AgentManager, AgentPromptSubmissionOptions, ManagedAgent } from "./agent-manager.js";
+import type {
+  AgentManager,
+  AgentPromptSubmissionOptions,
+  ManagedAgent,
+  PromptKeeper,
+} from "./agent-manager.js";
 import { ForegroundPromptStart } from "./agent-run-state.js";
 import type { AgentStorage } from "./agent-storage.js";
 import { ensureAgentLoaded } from "./agent-loading.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
+import { MessageNotSubmittedError } from "../message-receipts/index.js";
 
 export type AgentUnarchiveController = Pick<AgentManager, "notifyAgentState" | "unarchiveSnapshot">;
 
@@ -40,13 +48,31 @@ export type AgentRunController = Pick<
 export class AgentTurnBusyError extends Error {}
 
 /** The turn a steer targeted ended or changed before the provider took the steer. */
-export class AgentTurnChangedError extends Error {}
+export class AgentTurnChangedError extends MessageNotSubmittedError {}
+
+/**
+ * Fork (docs/pause.md): the owner paused the chat. Only the owner's own message starts a turn on
+ * it, and that path resumes the chat before sending.
+ */
+export class AgentPausedError extends Error {}
 
 /** The agent's provider has no such session mode, so no retry can succeed. */
 export class AgentModeUnavailableError extends Error {}
 
 /** The provider took a queued prompt and then refused to start a turn with it. */
 export class AgentTurnStartRejectedError extends Error {}
+
+/** The provider has not said whether it takes the turn. It still may. */
+export class AgentTurnStartTimeoutError extends Error {
+  constructor(
+    message: string,
+    /** Resolves when the turn starts after all. */
+    readonly started: Promise<void>,
+  ) {
+    super(message);
+    this.name = "AbortError";
+  }
+}
 
 export interface StartAgentRunOptions {
   idleOnly?: boolean;
@@ -62,12 +88,14 @@ export interface StartAgentRunOptions {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Initiating caller context for lifecycle hooks; never forwarded to providers. */
   caller?: DaemonCaller;
   /** Ask the provider to deny permissions blocking this steer. */
   clearPendingPermissions?: boolean;
+  /** See {@link AgentPromptSubmissionOptions.keptBy}. */
+  keptBy?: PromptKeeper;
   /** Exclusive switch reservation token handed off from `switchAgentProvider` into `streamAgent`. */
   switchReservationToken?: string;
 }
@@ -75,7 +103,7 @@ export interface StartAgentRunOptions {
 /** What the daemon records about a prompt's rows in the timeline; never forwarded to providers. */
 type TimelineMetadataOptions = Pick<
   StartAgentRunOptions,
-  "uploadedImages" | "uploadedImagesByMessageId" | "authorsByMessageId" | "caller"
+  "uploadedImages" | "uploadedImagesByMessageId" | "authorsByMessageId" | "caller" | "keptBy"
 >;
 
 function toSubmissionOptions(
@@ -85,6 +113,7 @@ function toSubmissionOptions(
     uploadedImagesByMessageId,
     authorsByMessageId,
     caller,
+    keptBy,
   }: TimelineMetadataOptions,
 ): AgentPromptSubmissionOptions | undefined {
   const hasImages = Boolean(uploadedImages && uploadedImages.length > 0);
@@ -92,7 +121,7 @@ function toSubmissionOptions(
     uploadedImagesByMessageId && uploadedImagesByMessageId.size > 0,
   );
   const hasAuthors = Boolean(authorsByMessageId && authorsByMessageId.size > 0);
-  if (!hasImages && !hasPerMessageImages && !hasAuthors && !caller) {
+  if (!hasImages && !hasPerMessageImages && !hasAuthors && !caller && !keptBy) {
     return runOptions;
   }
   return {
@@ -101,6 +130,7 @@ function toSubmissionOptions(
     ...(hasPerMessageImages ? { uploadedImagesByMessageId } : {}),
     ...(hasAuthors ? { authorsByMessageId } : {}),
     ...(caller ? { caller } : {}),
+    ...(keptBy ? { keptBy } : {}),
   };
 }
 
@@ -243,11 +273,12 @@ async function startAgentRunWithPluginRecovery(
   }
 }
 
-/** How message delivery learns that a turn was stopped, and tells that a prompt got through. */
+/** How message delivery learns of a Stop or of a used-up limit, tells that a prompt got through, and gives up a start. */
 export function agentTakeoverHooks(agentManager: AgentManager) {
   return {
-    onStop: (notify: (agentId: string) => void) => agentManager.onStop(notify),
+    onStop: (notify: (agentId: string, error?: string) => void) => agentManager.onStop(notify),
     onPrompt: (agentId: string) => agentManager.supersedePendingResume(agentId),
+    cancelStart: (agentId: string) => agentManager.cancelStartingRun(agentId),
   };
 }
 
@@ -291,6 +322,7 @@ export async function startAgentRun(
     options?.onDispatch?.("out_of_band");
     return { disposition: "out_of_band" };
   }
+  throwIfPaused(agentManager, agentId);
   const promptStart = new ForegroundPromptStart(agentId, admit, options?.switchReservationToken);
   try {
     return await startAgentRunWithPluginRecovery(
@@ -304,6 +336,12 @@ export async function startAgentRun(
   } catch (error) {
     promptStart.end();
     throw error;
+  }
+}
+
+function throwIfPaused(agentManager: AgentRunController, agentId: string): void {
+  if (agentManager.getAgent(agentId)?.pausedAt) {
+    throw new AgentPausedError(`Agent ${agentId} is paused; the owner's next message resumes it`);
   }
 }
 
@@ -390,7 +428,7 @@ async function startAgentRunInner(
  * an archived agent unarchives it the same way.
  */
 export async function unarchiveAgentState(
-  _agentStorage: AgentStorage,
+  _agentStorage: Pick<AgentStorage, "get">,
   agentManager: AgentUnarchiveController,
   agentId: string,
   updates?: { workspaceId?: string; labels?: Record<string, string | null> },
@@ -416,8 +454,8 @@ export interface SendPromptToAgentParams {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Initiating caller context for lifecycle hooks; never forwarded to providers. */
   caller?: DaemonCaller;
   source?: AgentPromptSource;
@@ -436,6 +474,8 @@ export interface SendPromptToAgentParams {
   unarchive?: boolean;
   /** See {@link StartAgentRunOptions.clearPendingPermissions}. */
   clearPendingPermissions?: boolean;
+  /** See {@link AgentPromptSubmissionOptions.keptBy}. */
+  keptBy?: PromptKeeper;
   logger: Logger;
 }
 
@@ -448,6 +488,8 @@ export interface SendDirectPromptParams extends Omit<SendPromptToAgentParams, "c
   text?: string;
   /** Raw message attachments when the caller has them, used if queueing behind a boundary. */
   attachments?: readonly AgentAttachment[];
+  /** Fork: inline labels on `attachments` if queued. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
   /** The sender's identity for retries of `messageId` when queued behind a boundary. */
   fingerprint?: string;
   /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
@@ -514,7 +556,7 @@ export async function waitForAgentRunStartWithTimeout(
 
 /**
  * The start wait for a queued prompt. A refused start means the prompt was not delivered; a
- * timed out one stays an abort, since the provider may still run it.
+ * timed out one stays an abort that keeps the start, since the provider may still run it.
  */
 export async function waitForQueuedRunStart(
   agentManager: Pick<AgentManager, "getAgent">,
@@ -524,7 +566,8 @@ export async function waitForQueuedRunStart(
   try {
     await waitForAgentRunStartWithTimeout(agentManager, agentId, started);
   } catch (error) {
-    if (!(error instanceof Error) || error.name === "AbortError") throw error;
+    if (!(error instanceof Error)) throw error;
+    if (error.name === "AbortError") throw new AgentTurnStartTimeoutError(error.message, started);
     throw new AgentTurnStartRejectedError(error.message, { cause: error });
   }
 }
@@ -551,7 +594,9 @@ async function resolvePromptSource(
   manager: Pick<AgentManager, "getAgent">,
   storage: AgentStorage,
 ): Promise<AgentPromptSource | undefined> {
-  if (!source || source.kind === "change-request-update" || source.title) return source;
+  if (!source || source.kind === "change-request-update" || source.kind === "owner-relay")
+    return source;
+  if (source.title) return source;
   const title = await resolveLocalSenderTitle(source.agentId, manager, storage);
   return title ? { ...source, title } : source;
 }
@@ -580,6 +625,7 @@ export async function sendPromptToAgent(
     messageId,
     text,
     attachments,
+    attachmentRefs,
     fingerprint,
     resumesTurn,
     ...send
@@ -590,6 +636,7 @@ export async function sendPromptToAgent(
       prompt: params.prompt,
       text,
       attachments,
+      attachmentRefs,
       uploadedImages: params.uploadedImages,
       source: await resolvePromptSource(source, params.agentManager, params.agentStorage),
       identity,
@@ -683,6 +730,7 @@ export async function sendPreparedPromptToAgent(
     uploadedImagesByMessageId: params.uploadedImagesByMessageId,
     authorsByMessageId: params.authorsByMessageId,
     caller: params.caller,
+    keptBy: params.keptBy,
   });
 }
 

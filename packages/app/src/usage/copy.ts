@@ -10,8 +10,7 @@ export const usageCopy = {
     const remedy = problem.refreshedBy
       ? t("providerUsage.runToRefresh", { command: problem.refreshedBy })
       : t("providerUsage.signInAgain");
-    if (problem.kind === "rejected")
-      return t("providerUsage.loginRejected", { status: problem.status, remedy });
+    if (problem.kind === "rejected") return t("providerUsage.loginRejected", { remedy });
     return t("providerUsage.loginExpired", {
       relativeTime: formatAgo(problem.expiresAt, now.getTime(), t),
       remedy,

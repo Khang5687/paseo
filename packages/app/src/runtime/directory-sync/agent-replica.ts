@@ -107,7 +107,17 @@ export class AgentDirectoryReplica {
     return this.captureTimeline(agentId);
   }
 
+  /**
+   * Shows the saved chats until the host has sent its list. After that the list decides: a saved
+   * chat that is not on it is gone, and its row is deleted, because the saved cursor is already past
+   * the removal and no later sync would name it.
+   */
   commitCached(agents: Map<string, Agent>): void {
+    if (this.hasHydratedObserved) {
+      const gone = [...agents.keys()].filter((id) => !this.observedAgents.has(id));
+      if (gone.length > 0) this.persist(gone.map((id) => ({ kind: "agent", type: "delete", id })));
+      return;
+    }
     const merged = new Map(agents);
     for (const [agentId, agent] of this.observedAgents) {
       merged.set(agentId, agent);
@@ -123,7 +133,7 @@ export class AgentDirectoryReplica {
   commitCachedAgent(token: AgentLifecycleToken, agent: Agent): boolean {
     this.pendingCacheReads.delete(token.agentId);
     if (token.version !== (this.lifecycleVersions.get(token.agentId) ?? 0)) return false;
-    if (this.members.has(agent.id)) return false;
+    if (this.hasHydratedObserved || this.members.has(agent.id)) return false;
     this.members.add(agent.id);
     const accepted = this.acceptObserved(agent);
     this.syncProjectedSingle(accepted.id);

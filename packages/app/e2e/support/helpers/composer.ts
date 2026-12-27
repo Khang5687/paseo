@@ -24,16 +24,14 @@ function composerInput(page: Page) {
 }
 
 /** The agent composer's text box, found by its role and accessible name. */
-/** The error banner above the composer in the visible pane; retained panes keep theirs hidden. */
+/** The error line above the composer in the visible pane; retained panes keep theirs hidden. */
 export function composerError(page: Page): Locator {
   return page.getByTestId("composer-error").filter({ visible: true });
 }
 
-/** The banner's close button, as opposed to a text "Dismiss" among its actions. */
+/** The close button of a send error; failed startup settings have their own. */
 export function composerErrorDismissButton(page: Page): Locator {
-  return composerError(page)
-    .getByRole("button", { name: "Dismiss", exact: true })
-    .and(page.getByTestId("composer-error-dismiss"));
+  return page.getByTestId("composer-error-dismiss").filter({ visible: true });
 }
 
 export async function dismissComposerError(page: Page): Promise<void> {
@@ -397,10 +395,8 @@ export async function holdSendButton(page: Page, label: string): Promise<void> {
   await page.mouse.up();
 }
 
-export async function expectQueuedMessageButton(page: Page): Promise<void> {
-  await expect(page.getByRole("button", { name: "Send queued message now" })).toBeVisible({
-    timeout: 10_000,
-  });
+export async function expectQueuePill(page: Page): Promise<void> {
+  await expect(page.getByTestId("composer-queue-pill")).toBeVisible({ timeout: 10_000 });
 }
 
 /** The composer's Stop button. Queued rows also have a Cancel button, so match the whole name. */
@@ -753,10 +749,20 @@ export async function expectComposerDraftSelection(
 ): Promise<void> {
   await expect.poll(() => readComposerSelection(target)).toEqual({ start, end });
 }
+/** The fullscreen editor's chrome: the title bar with its exit glyph, around the one live input. */
 export async function expectComposerFullscreenControls(page: Page): Promise<void> {
+  const frame = page.getByTestId("composer-fullscreen");
   await expect(page.getByRole("button", { name: "Exit fullscreen", exact: true })).toBeVisible();
-  await expect(page.getByTestId("composer-fullscreen").getByRole("button")).toHaveCount(2);
+  await expect(frame.getByRole("heading")).toBeVisible();
   await expect(composerInput(page)).toHaveCount(1);
+}
+/** A chat's fullscreen editor keeps the composer's whole bottom bar: attach, voice and Send. */
+export async function expectComposerFullscreenToolbar(page: Page): Promise<void> {
+  const frame = page.getByTestId("composer-fullscreen");
+  await expect(frame.getByRole("heading", { name: "Message", exact: true })).toBeVisible();
+  await expect(frame.getByRole("button", { name: "Add attachment", exact: true })).toBeVisible();
+  await expect(frame.getByRole("button", { name: /dictation/i })).toBeVisible();
+  await expect(frame.getByRole("button", { name: "Send message", exact: true })).toBeVisible();
 }
 /** The fullscreen frame and its submit button sit inside the browser's visible viewport. */
 export async function expectComposerFullscreenFitsVisibleViewport(
@@ -791,9 +797,13 @@ export async function sendComposerWithButton(page: Page): Promise<void> {
 export async function queueComposerWithButton(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Queue message", exact: true }).click();
 }
+/** Send and Mod+Enter both queue, so Mod+Enter still queues as on a host's default settings. */
 export async function configureComposerQueueSend(page: Page): Promise<void> {
   await page.addInitScript(() =>
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ sendBehavior: "queue" })),
+    localStorage.setItem(
+      "@paseo:app-settings",
+      JSON.stringify({ sendBehavior: "queue", alternateSendBehavior: "queue" }),
+    ),
   );
 }
 
@@ -816,10 +826,10 @@ export async function switchComposerTabWithKeyboard(
   );
 }
 export async function expectWorkspaceHeaderHidden(page: Page): Promise<void> {
-  await expect(page.getByTestId("workspace-tab-switcher-trigger")).toHaveCount(0);
+  await expect(page.getByTestId("workspace-header-menu-trigger")).toHaveCount(0);
 }
 export async function expectWorkspaceHeaderVisible(page: Page): Promise<void> {
-  await expect(page.getByTestId("workspace-tab-switcher-trigger")).toBeVisible();
+  await expect(page.getByTestId("workspace-header-menu-trigger")).toBeVisible();
 }
 
 export async function activateRetainedComposerTab(page: Page, title: string): Promise<void> {
@@ -836,7 +846,7 @@ export async function roundTripComposerTabBeforePaint(
   page: Page,
   activeChatTitle: string,
 ): Promise<void> {
-  const activeTab = page.getByRole("button", {
+  const activeTab = page.getByRole("tab", {
     name: activeChatTitle,
     exact: true,
   });

@@ -57,11 +57,14 @@ While streaming, `createStreamingMarkdownSplitter` in `components/markdown/strea
 
 - **Discovery is incremental.** The boundary moves only when a line completes, and each time the splitter parses only the source after the boundary. Blocks before it are closed and need no document context.
 - **Head parts are sealed at 2,000 characters.** Each completed block re-renders the head part it lands in. Only the last part grows, so that work stays bounded. A single head would re-render all closed blocks each time a block completes.
+- **A list longer than 1,000 characters is cut between its items.** Its finished items move to the head, and the part that goes on with the list sits one item space below (`continuesList`). It is cut only where that looks the same as the whole list: after an item that ends with text, with no blank line between items, and not when every number is written `1.`. On Android the column of the numbers is as wide as the widest number of its own part, so a list that passes item 100 still moves a few pixels sideways when the reply ends.
 - **The first part keeps its React key from the first frame to the completed message.** Completion re-renders it in place instead of remounting it, and the parts share one image occurrence key, so an image keeps its acquisition when its block moves into the head.
 
-Two kinds of source fall back to a growing render, because later source can change how earlier source reads. A link definition can turn an earlier `[label]` into a link, so a message with one renders as one document until it completes. HTML needs its enclosing source, so HTML and every block after it stay in the tail. A single long block also carries its full cost.
+Two kinds of source fall back to a growing render, because later source can change how earlier source reads. A link definition can turn an earlier `[label]` into a link, so a message with one renders as one document until it completes. HTML needs its enclosing source, so HTML and every block after it stay in the tail. A single long block also carries its full parsing cost. On iOS and Android a code block lays out and draws only what changed: its lines sit in views of 40, one under the other (`CodeLinesView`, `ENRMCodeBlockPartView`).
 
 Completion renders one view per Mermaid-delimited segment, so native selection crosses prose paragraphs again; while streaming it crosses only within a part. JS reveal remains the pacing source; native opacity animation stays disabled.
+
+On Android a growing table keeps the text and views of the rows that did not change, as long as its columns keep their width (`TableContainerView`). Cell sizes are kept per text style for up to 1,024 cells and shared by the measuring on the JS thread and the view, so a larger table is measured whole each time.
 
 ## Measuring
 

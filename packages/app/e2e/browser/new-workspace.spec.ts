@@ -50,7 +50,8 @@ import {
   createLocalGithubPrFixture,
   cloneGithubRepoDefaultBranchOnly,
   createTempGithubRepo,
-  hasGithubAuth,
+  GITHUB_REPOS_NOT_ASKED,
+  mayCreateGithubRepos,
   type LocalGhPrFixture,
 } from "../support/helpers/github-fixtures";
 import { getServerId } from "../support/helpers/server-id";
@@ -1019,7 +1020,7 @@ test.describe("New workspace flow", () => {
   });
 
   test("selected GitHub PR shows PR context in the trigger and composer", async ({ page }) => {
-    test.skip(!hasGithubAuth(), "Requires GitHub authentication (gh auth login)");
+    test.skip(!mayCreateGithubRepos(), GITHUB_REPOS_NOT_ASKED);
 
     const ghRepo = await createTempGithubRepo({
       category: "new-workspace-pr-ref",
@@ -1160,7 +1161,7 @@ test.describe("New workspace flow", () => {
   test("selected GitHub PR creates the worktree from the PR head even when the head branch is not fetched", async ({
     page,
   }) => {
-    test.skip(!hasGithubAuth(), "Requires GitHub authentication (gh auth login)");
+    test.skip(!mayCreateGithubRepos(), GITHUB_REPOS_NOT_ASKED);
 
     const ghRepo = await createTempGithubRepo({
       category: "new-workspace-pr-worktree",

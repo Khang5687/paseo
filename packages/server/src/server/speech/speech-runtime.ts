@@ -3,6 +3,11 @@ import type { Logger } from "pino";
 import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
 import type { LocalSpeechModelId } from "./providers/local/config.js";
 import {
+  initializeElevenLabsStt,
+  initializeElevenLabsVoiceTts,
+} from "./providers/elevenlabs/runtime.js";
+import { initializeMistralStt, initializeMistralVoiceTts } from "./providers/mistral/runtime.js";
+import {
   LocalSpeechModelLibrary,
   type LocalSpeechModelEntry,
 } from "./providers/local/model-library.js";
@@ -266,13 +271,29 @@ function describeRequestedProviders(providers: RequestedSpeechProviders): {
   };
 }
 
+/** The cloud speech-to-text the site asks for, or null when it asks for none. */
+function initializeCloudStt(params: {
+  requested: RequestedSpeechProviders["voiceStt"];
+  site: "voice" | "dictation";
+  speechConfig: PaseoSpeechConfig | null;
+  localSttProvider: SpeechToTextProvider | null;
+  logger: Logger;
+}): SpeechToTextProvider | null {
+  const { speechConfig, ...common } = params;
+  return (
+    initializeElevenLabsStt({ ...common, config: speechConfig?.elevenlabsStt?.[params.site] }) ??
+    initializeMistralStt({ ...common, config: speechConfig?.mistralStt?.[params.site] })
+  );
+}
+
 function resolveVoiceTtsLabel(
   ttsService: TextToSpeechProvider | null,
   localVoiceTtsProvider: TextToSpeechProvider | null,
-): "unavailable" | "local" | "openai" {
+  requested: RequestedSpeechProviders["voiceTts"]["provider"],
+): "unavailable" | "local" | "openai" | "elevenlabs" | "mistral" {
   if (!ttsService) return "unavailable";
   if (ttsService === localVoiceTtsProvider) return "local";
-  return "openai";
+  return requested === "elevenlabs" || requested === "mistral" ? requested : "openai";
 }
 
 function resolveEffectiveProviderIds(params: {
@@ -281,6 +302,7 @@ function resolveEffectiveProviderIds(params: {
   ttsService: TextToSpeechProvider | null;
   dictationSttService: SpeechToTextProvider | null;
   localVoiceTtsProvider: TextToSpeechProvider | null;
+  requestedVoiceTts: RequestedSpeechProviders["voiceTts"]["provider"];
 }): {
   dictationStt: string;
   voiceTurnDetection: string;
@@ -291,7 +313,11 @@ function resolveEffectiveProviderIds(params: {
     dictationStt: params.dictationSttService?.id ?? "unavailable",
     voiceTurnDetection: params.turnDetectionService?.id ?? "unavailable",
     voiceStt: params.sttService?.id ?? "unavailable",
-    voiceTts: resolveVoiceTtsLabel(params.ttsService, params.localVoiceTtsProvider),
+    voiceTts: resolveVoiceTtsLabel(
+      params.ttsService,
+      params.localVoiceTtsProvider,
+      params.requestedVoiceTts,
+    ),
   };
 }
 
@@ -358,6 +384,8 @@ export function createSpeechService(
         requestedProviders,
         availability: {
           openai: getOpenAiSpeechAvailability(openaiConfig),
+          elevenlabs: Boolean(speechConfig?.elevenlabs),
+          mistral: Boolean(speechConfig?.mistralStt ?? speechConfig?.mistralTts),
         },
       },
       "Speech provider reconciliation started",
@@ -502,9 +530,36 @@ export function createSpeechService(
 
     const previousLocalCleanup = localCleanup;
     turnDetectionService = nextOpenAiSpeech.turnDetectionService;
-    sttService = nextOpenAiSpeech.sttService;
-    ttsService = nextOpenAiSpeech.ttsService;
-    dictationSttService = nextOpenAiSpeech.dictationSttService;
+    sttService =
+      initializeCloudStt({
+        requested: providers.voiceStt,
+        site: "voice",
+        speechConfig,
+        localSttProvider: nextLocalSpeech.localVoiceSttProvider,
+        logger,
+      }) ?? nextOpenAiSpeech.sttService;
+    ttsService =
+      initializeElevenLabsVoiceTts({
+        providers,
+        config: speechConfig?.elevenlabs,
+        localVoiceTtsProvider: nextLocalSpeech.localVoiceTtsProvider,
+        logger,
+      }) ??
+      initializeMistralVoiceTts({
+        providers,
+        config: speechConfig?.mistralTts,
+        localVoiceTtsProvider: nextLocalSpeech.localVoiceTtsProvider,
+        logger,
+      }) ??
+      nextOpenAiSpeech.ttsService;
+    dictationSttService =
+      initializeCloudStt({
+        requested: providers.dictationStt,
+        site: "dictation",
+        speechConfig,
+        localSttProvider: nextLocalSpeech.localDictationSttProvider,
+        logger,
+      }) ?? nextOpenAiSpeech.dictationSttService;
     localModelConfig = nextLocalSpeech.localModelConfig;
     localVoiceTtsProvider = nextLocalSpeech.localVoiceTtsProvider;
     localCleanup = nextLocalSpeech.cleanup;
@@ -518,6 +573,7 @@ export function createSpeechService(
       ttsService,
       dictationSttService,
       localVoiceTtsProvider,
+      requestedVoiceTts: providers.voiceTts.provider,
     });
     const unavailableFeatures = [
       providers.dictationStt.enabled !== false && !dictationSttService ? "dictation.stt" : null,

@@ -1,7 +1,29 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
+import type { SidebarProjectEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
+import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
+
+function shownProject(viewKey: string, workspaceKeys: string[]): SidebarProjectEntry {
+  return {
+    viewKey,
+    projectName: viewKey,
+    projectKind: "git",
+    iconWorkingDir: `/repo/${viewKey}`,
+    hosts: [],
+    workspaces: workspaceKeys.map((workspaceKey) => ({
+      workspaceKey,
+      serverId: "s1",
+      workspaceId: workspaceKey.slice(3),
+      projectViewKey: viewKey,
+      projectName: viewKey,
+      projectKind: "git",
+      workspaceKind: "worktree",
+      name: workspaceKey,
+    })),
+  };
+}
 
 describe("sidebar workspaces actions", () => {
   beforeEach(() => {
@@ -10,6 +32,7 @@ describe("sidebar workspaces actions", () => {
       workspaceOrderByProject: {},
       pinnedWorkspaceOrder: [],
     });
+    useSidebarViewStore.setState({ workspaceSort: "manual" });
     useSidebarCollapsedSectionsStore.setState({
       collapsedPinned: false,
       collapsedWorkspaces: false,
@@ -66,6 +89,32 @@ describe("sidebar workspaces actions", () => {
       "s1:b1",
       "s1:b2",
     ]);
+  });
+
+  it("switches a non-manual sort to manual on drag, keeping every shown project's order", () => {
+    useSidebarViewStore.setState({ workspaceSort: "created" });
+    let switched = 0;
+    const saved = persistRowReorder(
+      { kind: "workspaces", viewKey: "proj:alpha" },
+      ["s1:w2", "s1:w1"],
+      {
+        shownProjects: [
+          shownProject("proj:alpha", ["s1:w1", "s1:w2"]),
+          shownProject("proj:beta", ["s1:b2", "s1:b1"]),
+        ],
+        onSwitchedToManual: () => {
+          switched += 1;
+        },
+      },
+    );
+
+    expect(saved).toBe(true);
+    expect(switched).toBe(1);
+    expect(useSidebarViewStore.getState().workspaceSort).toBe("manual");
+    expect(useSidebarOrderStore.getState().workspaceOrderByProject).toEqual({
+      "proj:alpha": ["s1:w2", "s1:w1"],
+      "proj:beta": ["s1:b2", "s1:b1"],
+    });
   });
 
   it("persists project section reorders while preserving hidden projects and skipping no-op drops", () => {

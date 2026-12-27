@@ -5,7 +5,13 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ComboboxOption } from "@/components/ui/combobox";
 import type { ToastApi } from "@/components/toast-host";
 import { invalidateCheckoutGitQueriesForClient } from "@/git/query-keys";
-import { createBranchSwitcherOperations } from "@/git/branch-switcher-operations";
+import {
+  createBranchSwitcherOperations,
+  findSavedWork,
+  restoreSavedWork,
+  switchBranchKeepingWork,
+  type BranchSwitchPrompts,
+} from "@/git/branch-switcher-operations";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
 interface UseBranchSwitcherInput {
@@ -28,7 +34,8 @@ interface UseBranchSwitcherResult {
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
   handleBranchSelect: (branchId: string) => void;
-  invalidateStashAndCheckout: () => Promise<void>;
+  hasSavedWork: boolean;
+  handleRestoreSavedWork: () => void;
 }
 
 export function useBranchSwitcher({
@@ -93,100 +100,58 @@ export function useBranchSwitcher({
     ]);
   }, [queryClient, stashListQueryKey, normalizedServerId, workspaceDirectory]);
 
-  const maybeRestoreStashForBranch = useCallback(
-    async (branchId: string) => {
-      if (!operations) return;
-      try {
-        const stashPayload = await operations.listPaseoStashes();
-        const targetStash = stashPayload.entries.find((e) => e.branch === branchId);
-        if (!targetStash) return;
-        const shouldRestore = await confirmDialog({
+  const savedWorkQuery = useQuery({
+    queryKey: stashListQueryKey,
+    queryFn: async () =>
+      operations && currentBranchName
+        ? (await findSavedWork(operations, currentBranchName)) !== null
+        : false,
+    enabled: isOpen && isGitCheckout && Boolean(operations) && isConnected,
+    retry: false,
+  });
+
+  const prompts = useMemo<BranchSwitchPrompts>(
+    () => ({
+      confirmStash: () =>
+        confirmDialog({
+          title: t("branchSwitcher.uncommittedTitle"),
+          message: t("branchSwitcher.uncommittedMessage"),
+          confirmLabel: t("branchSwitcher.stashAndSwitch"),
+          cancelLabel: t("common.actions.cancel"),
+        }),
+      confirmRestore: () =>
+        confirmDialog({
           title: t("branchSwitcher.restoreStashTitle"),
           message: t("branchSwitcher.restoreStashMessage"),
           confirmLabel: t("branchSwitcher.restore"),
           cancelLabel: t("branchSwitcher.later"),
-        });
-        if (!shouldRestore) return;
-        const popPayload = await operations.popStash(targetStash.index);
-        if (popPayload.error) {
-          toast.error(popPayload.error.message);
-        } else {
-          toast.show(t("branchSwitcher.stashRestored"));
-        }
-        await invalidateStashAndCheckout();
-      } catch {
-        // Non-critical — user can still restore on next branch switch
-      }
-    },
-    [operations, invalidateStashAndCheckout, toast, t],
-  );
-
-  const stashAndSwitch = useCallback(
-    async (branchId: string) => {
-      if (!operations) return;
-      const shouldStash = await confirmDialog({
-        title: t("branchSwitcher.uncommittedTitle"),
-        message: t("branchSwitcher.uncommittedMessage"),
-        confirmLabel: t("branchSwitcher.stashAndSwitch"),
-        cancelLabel: t("common.actions.cancel"),
-      });
-      if (!shouldStash) return;
-
-      try {
-        const stashPayload = await operations.saveStash(currentBranchName ?? undefined);
-        if (stashPayload.error) {
-          toast.error(stashPayload.error.message);
-          return;
-        }
-        await invalidateStashAndCheckout();
-        const switchPayload = await operations.switchBranch(branchId);
-        if (switchPayload.error) {
-          toast.error(switchPayload.error.message);
-          return;
-        }
-        await invalidateStashAndCheckout();
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : t("branchSwitcher.failedToStash"));
-      }
-    },
-    [operations, currentBranchName, invalidateStashAndCheckout, toast, t],
+        }),
+      showRestored: () => void toast.show(t("branchSwitcher.stashRestored")),
+      showError: (message) => toast.error(message),
+      refresh: invalidateStashAndCheckout,
+    }),
+    [invalidateStashAndCheckout, t, toast],
   );
 
   const handleBranchSelect = useCallback(
     (branchId: string) => {
-      if (branchId === currentBranchName) return;
-
-      void (async () => {
-        if (!operations) return;
-        try {
-          const payload = await operations.switchBranch(branchId);
-          if (payload.error) {
-            // If the error is about uncommitted changes, offer the stash dialog
-            if (payload.error.message.toLowerCase().includes("uncommitted")) {
-              await stashAndSwitch(branchId);
-              return;
-            }
-            toast.error(payload.error.message);
-            return;
-          }
-          // Success — refresh and check for stashes on the target branch
-          await invalidateStashAndCheckout();
-          await maybeRestoreStashForBranch(branchId);
-        } catch (err) {
-          toast.error(err instanceof Error ? err.message : t("branchSwitcher.failedToSwitch"));
-        }
-      })();
+      if (branchId === currentBranchName || !operations) return;
+      switchBranchKeepingWork(operations, { from: currentBranchName, to: branchId }, prompts).catch(
+        (error: unknown) => {
+          toast.error(error instanceof Error ? error.message : t("branchSwitcher.failedToSwitch"));
+        },
+      );
     },
-    [
-      operations,
-      currentBranchName,
-      invalidateStashAndCheckout,
-      maybeRestoreStashForBranch,
-      stashAndSwitch,
-      t,
-      toast,
-    ],
+    [currentBranchName, operations, prompts, t, toast],
   );
+
+  const handleRestoreSavedWork = useCallback(() => {
+    if (!currentBranchName || !operations) return;
+    setIsOpen(false);
+    restoreSavedWork(operations, currentBranchName, prompts).catch((error: unknown) => {
+      toast.error(error instanceof Error ? error.message : t("branchSwitcher.failedToRestore"));
+    });
+  }, [currentBranchName, operations, prompts, t, toast]);
 
   return {
     branchOptions,
@@ -196,6 +161,7 @@ export function useBranchSwitcher({
     isOpen,
     setIsOpen,
     handleBranchSelect,
-    invalidateStashAndCheckout,
+    hasSavedWork: savedWorkQuery.data === true,
+    handleRestoreSavedWork,
   };
 }

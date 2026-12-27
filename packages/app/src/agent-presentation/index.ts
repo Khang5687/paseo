@@ -45,6 +45,7 @@ export function useAgentDescriptor(
         pendingPermissionCount: agent?.pendingPermissions.length ?? 0,
         requiresAttention: agent?.requiresAttention ?? false,
         attentionReason: agent?.attentionReason ?? null,
+        onHold: Boolean(agent?.pausedBy),
         isTurnActive: selectAgentTurnPresentation(session, target.agentId).isActive,
       };
     }),
@@ -72,6 +73,7 @@ export function buildAgentDescriptor(input: {
   pendingPermissionCount: number;
   requiresAttention: boolean;
   attentionReason: Agent["attentionReason"];
+  onHold?: boolean;
   isTurnActive: boolean;
   icon: PanelDescriptor["icon"];
 }): PanelDescriptor {
@@ -85,6 +87,7 @@ export function buildAgentDescriptor(input: {
         pendingPermissionCount: input.pendingPermissionCount,
         requiresAttention: input.requiresAttention,
         attentionReason: input.attentionReason,
+        onHold: input.onHold,
       })
     : null;
 

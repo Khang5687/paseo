@@ -211,7 +211,7 @@ function PluginsScreenBody({ gallery }: { gallery: PluginGallery }) {
 const BODY_BOTTOM = 24;
 
 const styles = StyleSheet.create((theme) => ({
-  container: { flex: 1, backgroundColor: theme.colors.surface0 },
+  container: { flex: 1, backgroundColor: theme.colors.canvas },
   body: { flex: 1, minHeight: 0 },
   gutterCompact: { paddingHorizontal: theme.spacing[3] },
   gutterWide: { paddingHorizontal: theme.spacing[6] },
@@ -225,9 +225,12 @@ const styles = StyleSheet.create((theme) => ({
     // Rows scroll out of sight before they reach the controls.
     paddingBottom: theme.spacing[3],
   },
+  // With big text on a narrow phone the tabs go under the host filter.
   toolbarControls: {
     flexShrink: 1,
+    maxWidth: "100%",
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: theme.spacing[3],
   },

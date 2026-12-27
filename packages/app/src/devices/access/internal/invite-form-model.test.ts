@@ -1,3 +1,12 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constant,
+  constantFrom,
+  oneof,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   ACCESS_PERMISSION_PRESETS,
@@ -6,8 +15,10 @@ import {
   type AccessInvitationSummary,
 } from "@getpaseo/protocol/access";
 import { composeInviteLinks } from "@getpaseo/protocol/invite-links";
+import { DaemonRpcError } from "@getpaseo/client";
 import {
   INVITE_EXPIRES_IN_MS,
+  inviteAccountErrorOf,
   openInviteForm,
   type InviteEndpoints,
   type InviteFormModel,
@@ -119,6 +130,67 @@ async function submitAndShare(harness: Harness, lifetimeMs = INVITE_EXPIRES_IN_M
   harness.settle({ lifetimeMs });
   await submitting;
 }
+
+const NO_ACCOUNT = new DaemonRpcError({
+  requestId: "req_1",
+  requestType: "access.status.get.request",
+  code: "permission_denied",
+  error: "Authenticated daemon account is required",
+});
+
+it("rule: when the host will not let me invite, the form says why and never just keeps loading", async () => {
+  const answer = oneof(
+    record({ about: constant("account" as const), id: constantFrom("acct_me", null) }),
+    record({
+      about: constant("refusal" as const),
+      error: constantFrom(null, NO_ACCOUNT, new Error("Host disconnected"), new Error("Busy")),
+    }),
+    record({
+      about: constant("endpoints" as const),
+      endpoints: constantFrom(EVERYTHING, RELAY_ONLY, null),
+    }),
+    record({ about: constant("audience" as const), audience: constantFrom("self", "other") }),
+  );
+  await assertProperty(
+    asyncProperty(array(answer, { minLength: 1, maxLength: 10 }), async (answers) => {
+      const known: { account: string | null; error: Error | null; reachable: boolean } = {
+        account: null,
+        error: null,
+        reachable: true,
+      };
+      let forMe = true;
+      const harness = openForm({ currentAccountId: null });
+      for (const step of answers) {
+        if (step.about === "account") {
+          harness.model.applyCurrentAccount(step.id);
+          known.account = step.id;
+        } else if (step.about === "refusal") {
+          harness.model.applyAccountError(step.error && inviteAccountErrorOf(step.error));
+          known.error = step.error;
+        } else if (step.about === "endpoints") {
+          harness.model.applyEndpoints(step.endpoints);
+          known.reachable = step.endpoints !== null;
+        } else {
+          harness.model.setAudience(step.audience);
+          forMe = step.audience === "self";
+        }
+      }
+      // Only an invite for my own device names my account. A device with no account may invite nobody.
+      const missesAccount = forMe && known.account === null;
+      const refusal = missesAccount || known.error === NO_ACCOUNT ? known.error : null;
+      const why =
+        refusal === NO_ACCOUNT
+          ? { kind: "noAccount" }
+          : { kind: "failed", message: refusal?.message };
+      const state = harness.model.getState();
+      expect(state.accountError).toEqual(refusal ? why : null);
+      expect(state.loading).toBe(!refusal && (missesAccount || !known.reachable));
+      if (state.loading || refusal) expect(state.canSubmit).toBe(false);
+      if (refusal) await harness.model.submit();
+      expect(harness.requests).toEqual([]);
+    }),
+  );
+});
 
 describe("who the invite is for", () => {
   it("starts on My device as a collaborator, on the first ready connection", () => {
@@ -333,6 +405,51 @@ describe("loading", () => {
     harness.model.applyEndpoints(EVERYTHING);
     harness.model.applyCurrentAccount(null);
     expect(harness.model.getState()).toMatchObject({ loading: true, canSubmit: false });
+  });
+
+  it("shows why instead of spinning when this connection has no account", async () => {
+    const harness = openForm({ currentAccountId: null, endpoints: null });
+    harness.model.applyAccountError(
+      inviteAccountErrorOf(
+        new DaemonRpcError({
+          requestId: "req_1",
+          requestType: "access.status.get.request",
+          code: "permission_denied",
+          error: "Authenticated daemon account is required",
+        }),
+      ),
+    );
+    expect(harness.model.getState()).toMatchObject({
+      loading: false,
+      accountError: { kind: "noAccount" },
+      canSubmit: false,
+    });
+    // The host refuses every invite from such a connection, so someone else is blocked too.
+    harness.model.setAudience("other");
+    harness.model.setName("Sam");
+    harness.model.applyEndpoints(EVERYTHING);
+    expect(harness.model.getState()).toMatchObject({
+      accountError: { kind: "noAccount" },
+      canSubmit: false,
+    });
+    await harness.model.submit();
+    expect(harness.requests).toEqual([]);
+
+    harness.model.applyAccountError(null);
+    expect(harness.model.getState()).toMatchObject({ accountError: null, canSubmit: true });
+  });
+
+  it("keeps the host's words for any other failure and blocks only My device", () => {
+    const harness = openForm({ currentAccountId: null });
+    harness.model.applyAccountError(inviteAccountErrorOf(new Error("Host disconnected")));
+    expect(harness.model.getState()).toMatchObject({
+      loading: false,
+      accountError: { kind: "failed", message: "Host disconnected" },
+      canSubmit: false,
+    });
+    harness.model.setAudience("other");
+    harness.model.setName("Sam");
+    expect(harness.model.getState()).toMatchObject({ accountError: null, canSubmit: true });
   });
 
   it("does not need to know who is signed in to invite someone else", () => {

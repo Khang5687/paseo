@@ -1,0 +1,11 @@
+{
+  "pr": 539,
+  "title": "fix(client): keep a slow upload from cutting off its own connection",
+  "tests": [
+    "packages/client/src/daemon-client.test.ts",
+    "packages/client/src/slow-link-upload.test.ts",
+    "packages/protocol/src/frame-transport.both-ways.test.ts",
+    "packages/server/src/server/websocket-server.relay-reconnect.test.ts",
+    "packages/server/src/server/connected-hosts/hosts.e2e.test.ts"
+  ]
+}

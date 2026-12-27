@@ -1,11 +1,21 @@
 import { DatabaseSync } from "node:sqlite";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  shuffledSubarray,
+  uniqueArray,
+} from "fast-check";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import {
   createSqliteReplicaRowStore,
   type ReplicaSqliteConnection,
   type SqliteValue,
 } from "@/runtime/replica-cache/row-store-sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, test } from "vitest";
 import type {
   DaemonClient,
   WorkspaceLabelListPayload,
@@ -18,6 +28,7 @@ import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,
   useSessionStore,
+  type WorkspaceDescriptor,
 } from "@/stores/session-store";
 import { normalizeAgentSnapshot, projectAgentSnapshot } from "@/utils/agent-snapshots";
 import { deriveProjectPlacementFromCwd } from "@/utils/project-placement";
@@ -309,6 +320,65 @@ afterEach(() => {
   for (const serverId of serverIds) useSessionStore.getState().clearSession(serverId);
   serverIds.clear();
   useWorkspaceLabels.setState({ hosts: {} });
+});
+
+const READS = {
+  "every chat": (directory: DirectorySync) => directory.restoreCachedDirectory(),
+  "one chat": (directory: DirectorySync) => directory.prepareWorkspaceRoute("saved"),
+  "one agent": (directory: DirectorySync) => directory.prepareAgentRoute("saved"),
+};
+
+test("rule: a computer he takes out and adds again shows none of its old chats", async () => {
+  const chats = array(integer({ min: 0, max: 20 }), { maxLength: 6 });
+  let run = 0;
+  await assertProperty(
+    asyncProperty(chats, chats, constantFrom(...Object.values(READS)), async (old, now, read) => {
+      const serverId = `comes-back-${run++}`;
+      serverIds.add(serverId);
+      const callbacks = {
+        markAgentLoading: () => undefined,
+        markAgentReady: () => undefined,
+        markAgentError: () => undefined,
+      };
+      const workspaces = (ids: readonly number[]) =>
+        ids.map((id) => normalizeWorkspaceDescriptor(createWorkspaceEntry(`ws-${id}`)));
+      const saved = normalizeWorkspaceDescriptor(createWorkspaceEntry("saved"));
+      let finishRead = () => {};
+      const slowDisk = new Promise<void>((resolve) => {
+        finishRead = resolve;
+      });
+      const store = useSessionStore.getState();
+
+      store.initializeSession(serverId, null as never);
+      const before = new DirectorySync(serverId, callbacks, {
+        readAgent: () => slowDisk.then(() => createAgent(serverId, "saved")),
+        readWorkspace: () => slowDisk.then(() => ({ workspace: saved })),
+        readDirectory: () =>
+          slowDisk.then(() => ({
+            agents: new Map([["saved", createAgent(serverId, "saved")]]),
+            workspaces: new Map([["saved", saved]]),
+            projects: new Map(),
+          })),
+        commitDirectoryMutations: () => undefined,
+      });
+      const reading = read(before);
+      before.acceptWorkspaces(workspaces(old));
+      before.dispose();
+      store.clearSession(serverId);
+
+      store.initializeSession(serverId, null as never);
+      const after = new DirectorySync(serverId, callbacks);
+      after.acceptWorkspaces(workspaces(now));
+      finishRead();
+      await reading;
+
+      const session = useSessionStore.getState().sessions[serverId]!;
+      expect(new Set(session.workspaces.keys())).toEqual(new Set(now.map((id) => `ws-${id}`)));
+      expect([...session.agents.keys()]).toEqual([]);
+      expect(session.hasRestoredCachedDirectory).toBe(false);
+      after.dispose();
+    }),
+  );
 });
 
 describe("DirectorySync session readiness", () => {
@@ -1702,6 +1772,248 @@ function createSqliteCache() {
   };
 }
 
+/**
+ * The saved chats and the host's list arrive in either order: the host answers after `tellList`, the
+ * read ends after `endRead`. What the host dropped, it dropped after the saved cursor.
+ */
+async function startBesideSavedChats(
+  serverId: string,
+  input: { saved: readonly string[]; host: readonly string[] },
+) {
+  serverIds.add(serverId);
+  const { cache, database, reopen, holdRead } = createSqliteCache();
+  cache.setHosts([serverId]);
+  const workspace = (id: string) => ({ ...createWorkspaceEntry(id), projectId: null });
+  const savedCursor = { generation: "g", afterSeq: 1 };
+  const headSeq = 9;
+  cache.replaceDirectoryBaseline(serverId, {
+    agents: new Map(input.saved.map((id) => [id, createAgent(serverId, id)])),
+    workspaces: new Map(input.saved.map((id) => [id, normalizeWorkspaceDescriptor(workspace(id))])),
+    projects: new Map(),
+    checkpoint: { agents: savedCursor, workspaces: savedCursor },
+  });
+  await cache.flush();
+  let endRead = () => {};
+  const read = new Promise<void>((resolve) => {
+    endRead = resolve;
+  });
+  let tellList = () => {};
+  const list = new Promise<void>((resolve) => {
+    tellList = resolve;
+  });
+  holdRead(() => read);
+  const pageInfo = { hasMore: false, nextCursor: null, prevCursor: null };
+  const entry = (id: string, archivedAt?: string) => ({
+    agent: { ...projectAgentSnapshot(createAgent(serverId, id)), title: "Host", archivedAt },
+    project: null,
+  });
+  // The whole list without a cursor, and only what came after the cursor with one.
+  const answer = <T>(options: unknown, toEntry: (id: string) => T) => {
+    const afterSeq = (options as { sync?: { afterSeq?: number } }).sync?.afterSeq;
+    const gone = input.saved.filter((id) => !input.host.includes(id));
+    return {
+      entries: afterSeq === headSeq ? [] : input.host.map(toEntry),
+      pageInfo,
+      sync: {
+        generation: "g",
+        headSeq,
+        mode: afterSeq === undefined ? ("snapshot" as const) : ("changes" as const),
+        removals: afterSeq === 1 ? gone.map((id) => ({ id, seq: headSeq })) : [],
+      },
+    };
+  };
+  const client = new FakeDirectoryClient();
+  client.fetchAgents = async (options) => {
+    await list;
+    return { requestId: "agents", ...answer(options, (id) => entry(id)) };
+  };
+  client.fetchWorkspaces = async (options) => {
+    await list;
+    const rows = answer(options, (id) => ({ ...workspace(id), name: "Host" }));
+    return { requestId: "workspaces", emptyProjects: [], ...rows };
+  };
+  const startApp = (storage: ReplicaCache) => {
+    const started = new DirectorySync(
+      serverId,
+      {
+        markAgentLoading: () => undefined,
+        markAgentReady: () => undefined,
+        markAgentError: () => undefined,
+      },
+      storage,
+    );
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, client as unknown as DaemonClient, 1);
+    store.updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: null,
+      version: "test",
+      features: { workspaceMultiplicity: true, directorySync: true },
+    });
+    started.connectionChanged({
+      client: client as unknown as DaemonClient,
+      status: "online",
+      source: { clientGeneration: 1, connectionEpoch: 1 },
+    });
+    return started;
+  };
+  let directory = startApp(cache);
+  return {
+    directory,
+    endRead,
+    tellList,
+    session: () => useSessionStore.getState().sessions[serverId]!,
+    openArchived: (id: string) =>
+      directory.acceptFetchedAgent(entry(id, "2026-09-11T00:00:00.000Z")),
+    /** Closes the app where it stands, and opens it again with the sidebar in view. */
+    startAgain: async () => {
+      directory.dispose();
+      await cache.flush();
+      endRead();
+      tellList();
+      holdRead(async () => {});
+      useSessionStore.getState().clearSession(serverId);
+      const next = reopen();
+      next.setHosts([serverId]);
+      directory = startApp(next);
+      directory.setDemand({}, true);
+      await directory.waitForPendingDemandRefresh();
+      await next.flush();
+    },
+    /** What the next start of the app reads. */
+    savedNow: async () => {
+      await cache.flush();
+      const next = reopen();
+      next.setHosts([serverId]);
+      const saved = await next.readDirectory(serverId);
+      return { chats: [...saved.agents.keys()].sort(), rows: [...saved.workspaces.keys()].sort() };
+    },
+    close: async () => {
+      directory.dispose();
+      await cache.flush();
+      database.close();
+    },
+  };
+}
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("rule: once the host has sent its list, no saved chat it does not have comes back", async () => {
+  const chats = uniqueArray(constantFrom("a", "b", "c", "d"));
+  let run = 0;
+  await assertProperty(
+    asyncProperty(
+      chats,
+      chats,
+      boolean(),
+      constantFrom("chat", "sidebar"),
+      shuffledSubarray(["list", "read", "other view", "one saved chat", "archived chat"] as const, {
+        minLength: 5,
+      }),
+      constantFrom("a", "b", "c", "d"),
+      async (saved, host, savedArchived, firstView, steps, one) => {
+        const started = await startBesideSavedChats(`late-saved-${run++}`, {
+          saved: savedArchived ? [...saved, "archived"] : saved,
+          host,
+        });
+        const { directory, session } = started;
+        const view = {
+          chat: () => directory.setAgentRouteDemand([one]),
+          sidebar: () => directory.setDemand({}, true),
+        };
+        const waits: Promise<void>[] = [directory.restoreCachedDirectory()];
+        const open = (id: string) =>
+          waits.push(directory.prepareAgentRoute(id), directory.prepareWorkspaceRoute(id));
+        const act = {
+          list: started.tellList,
+          read: started.endRead,
+          "other view": () => (firstView === "chat" ? view.sidebar() : view.chat()),
+          "one saved chat": () => open(one),
+          "archived chat": () => {
+            open("archived");
+            started.openArchived("archived");
+          },
+        };
+        const onHost = [...host].sort();
+        let archivedOpen = false;
+
+        view[firstView]();
+        for (const step of steps) {
+          act[step]();
+          archivedOpen ||= step === "archived chat";
+          await nextTurn();
+          const now = session();
+          if (now.hasHydratedAgents) expect([...now.agents.keys()].sort()).toEqual(onHost);
+          if (now.hasHydratedWorkspaces) {
+            expect([...now.workspaces.keys()].sort()).toEqual(onHost);
+          }
+          if (archivedOpen) {
+            expect(now.agents.get("archived") ?? now.agentDetails.get("archived")).toBeDefined();
+          }
+        }
+        await Promise.all(waits);
+        await directory.waitForPendingDemandRefresh();
+
+        const end = session();
+        expect([...end.agents.keys()].sort()).toEqual(onHost);
+        expect([...end.agents.values()].every((agent) => agent.title === "Host")).toBe(true);
+        expect([...end.workspaces.keys()].sort()).toEqual(onHost);
+        expect(end.agentDetails.get("archived")?.archivedAt).toEqual(expect.any(Date));
+        expect(await started.savedNow()).toEqual({ chats: onHost, rows: onHost });
+        await started.close();
+      },
+    ),
+  );
+});
+
+test("rule: closing the app while it starts brings back no chat the host no longer has", async () => {
+  const chats = uniqueArray(constantFrom("a", "b", "c", "d"));
+  let run = 0;
+  await assertProperty(
+    asyncProperty(
+      chats,
+      chats,
+      shuffledSubarray(["chat", "sidebar", "list", "read"] as const),
+      async (saved, host, steps) => {
+        const started = await startBesideSavedChats(`closed-early-${run++}`, { saved, host });
+        const { directory } = started;
+        const act = {
+          chat: () => directory.setAgentRouteDemand(["a"]),
+          sidebar: () => directory.setDemand({}, true),
+          list: started.tellList,
+          read: started.endRead,
+        };
+        void directory.restoreCachedDirectory();
+        for (const step of steps) {
+          act[step]();
+          await nextTurn();
+        }
+        await started.startAgain();
+
+        const onHost = [...host].sort();
+        expect([...started.session().agents.keys()].sort()).toEqual(onHost);
+        expect([...started.session().workspaces.keys()].sort()).toEqual(onHost);
+        await started.close();
+      },
+    ),
+  );
+});
+
+it("keeps a chat the host no longer has away when only a chat is open and the read ends late", async () => {
+  const started = await startBesideSavedChats("late-saved-example", { saved: ["gone"], host: [] });
+  const reading = started.directory.restoreCachedDirectory();
+  started.directory.setAgentRouteDemand(["open"]);
+  started.tellList();
+  await started.directory.waitForPendingDemandRefresh();
+  started.endRead();
+  await reading;
+
+  expect([...started.session().agents.keys()]).toEqual([]);
+  expect([...started.session().workspaces.keys()]).toEqual([]);
+  expect(await started.savedNow()).toEqual({ chats: [], rows: [] });
+  await started.close();
+});
+
 it("fills every cached workspace beneath live updates received during the SQLite read", async () => {
   const serverId = "sqlite-directory-race";
   serverIds.add(serverId);
@@ -1759,8 +2071,21 @@ it("fills every cached workspace beneath live updates received during the SQLite
     version: "test",
     features: { workspaceMultiplicity: true },
   });
+  const wire = (workspace: WorkspaceDescriptor) => ({
+    ...workspace,
+    createdAt: undefined,
+    lastUserMessageAt: null,
+    activityAt: null,
+    statusEnteredAt: null,
+  });
+  const names = () =>
+    [...useSessionStore.getState().sessions[serverId].workspaces.values()]
+      .map(({ id, name }) => ({ id, name }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+  const answerAgents = client.holdAgentFetch();
+  const answerWorkspaces = client.holdWorkspaceFetch();
   directory.setAgentRouteDemand(["agent"]);
-  await directory.refreshDemand();
+  const refresh = directory.waitForPendingDemandRefresh();
   let updated = false;
   holdRead(async () => {
     if (updated) return;
@@ -1769,24 +2094,29 @@ it("fills every cached workspace beneath live updates received during the SQLite
       type: "workspace_update",
       payload: {
         kind: "upsert",
-        workspace: {
-          ...workspaces[0],
-          createdAt: undefined,
-          lastUserMessageAt: null,
-          name: "Live",
-          activityAt: null,
-          statusEnteredAt: null,
-        },
+        workspace: { ...wire(workspaces[0]), name: "Live" },
       },
     });
   });
   await directory.restoreCachedDirectory();
+  expect(updated).toBe(true);
+  expect(names()).toEqual(["first", "second", "third"].map((id) => ({ id, name: id })));
+
+  const pageInfo = { hasMore: false, nextCursor: null, prevCursor: null };
+  answerAgents({
+    requestId: "agents",
+    entries: [{ agent: projectAgentSnapshot(createAgent(serverId, "agent")), project: null }],
+    pageInfo,
+  });
+  answerWorkspaces({
+    requestId: "workspaces",
+    entries: workspaces.map(wire),
+    emptyProjects: [],
+    pageInfo,
+  });
+  await refresh;
   const session = useSessionStore.getState().sessions[serverId];
-  expect(
-    [...session.workspaces.values()]
-      .map(({ id, name }) => ({ id, name }))
-      .sort((a, b) => a.id.localeCompare(b.id)),
-  ).toEqual([
+  expect(names()).toEqual([
     { id: "first", name: "Live" },
     { id: "second", name: "second" },
     { id: "third", name: "third" },
@@ -2004,10 +2334,10 @@ describe("DirectorySync workspace labels", () => {
   it("drops the previous catalog when a host loses label support", async () => {
     const serverId = "workspace-labels-unsupported";
     const { directory, client } = createWorkspaceLabelDirectory(serverId);
-    await directory.connectWorkspaceLabels();
+    await directory.connectHostSidebarState();
     expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toHaveLength(1);
     client.supportsWorkspaceLabels = false;
-    await directory.connectWorkspaceLabels();
+    await directory.connectHostSidebarState();
     expect(useWorkspaceLabels.getState().hosts[serverId]).toMatchObject({
       status: "unsupported",
       labels: [],
@@ -2018,7 +2348,7 @@ describe("DirectorySync workspace labels", () => {
   it("retains labels through disconnect but forgets them on removal before the same ID returns", async () => {
     const serverId = "workspace-labels-removed";
     const { directory } = createWorkspaceLabelDirectory(serverId);
-    await directory.connectWorkspaceLabels();
+    await directory.connectHostSidebarState();
     directory.connectionChanged({
       client: null,
       status: "offline",
@@ -2028,7 +2358,7 @@ describe("DirectorySync workspace labels", () => {
     directory.dispose();
     expect(useWorkspaceLabels.getState().hosts[serverId]).toBeUndefined();
     const replacement = createWorkspaceLabelDirectory(serverId);
-    const pending = replacement.directory.connectWorkspaceLabels();
+    const pending = replacement.directory.connectHostSidebarState();
     expect(useWorkspaceLabels.getState().hosts[serverId]?.labels ?? []).toEqual([]);
     await pending;
     replacement.directory.dispose();

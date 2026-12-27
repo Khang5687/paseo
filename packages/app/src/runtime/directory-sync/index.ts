@@ -27,6 +27,8 @@ import {
   type DirectoryTransaction,
 } from "./transaction";
 import { workspaceLabels } from "@/workspace-labels";
+import { projectOrderSync } from "@/sidebar-sync/project-order";
+import { workspaceOrderSync } from "@/sidebar-sync/workspace-order";
 import type {
   CachedDirectory,
   CachedWorkspace,
@@ -210,6 +212,11 @@ export class DirectorySync {
   private readonly abortSessionWaits = new Set<() => void>();
   private cacheLoad: Promise<void> | null = null;
   private cacheAccepted = false;
+  /**
+   * A cache read that ends after `dispose` writes nothing: the host can be back by then, with a
+   * session of its own under the same id.
+   */
+  private isDisposed = false;
   private revision = 0;
   private workspaceRevision = 0;
   private readonly routeDemandIds = new Set<string>();
@@ -259,13 +266,15 @@ export class DirectorySync {
     this.stopObservingReplies?.();
     this.stopObservingReplies = null;
     workspaceLabels.disconnect(this.serverId);
+    projectOrderSync.disconnect(this.serverId);
+    workspaceOrderSync.disconnect(this.serverId);
     this.connection = connection;
     this.abortPendingSessionWaits();
     if (!connection.client || connection.status !== "online") return true;
     this.stopObservingReplies = this.applyWorkspaceUpdatesBeforeReplies(connection.client);
     if (this.scriptStatusDemand.size > 0) this.observeScriptStatusEvents();
     // Reattach labels here because route-only demand can satisfy the epoch before full demand requests them.
-    void this.connectWorkspaceLabels().catch(() => undefined);
+    void this.connectHostSidebarState().catch(() => undefined);
     if (this.hasDemand()) void this.requestDemandRefresh().catch(() => undefined);
     return true;
   }
@@ -318,6 +327,7 @@ export class DirectorySync {
   }
 
   dispose(): void {
+    this.isDisposed = true;
     this.stopObservingReplies?.();
     this.stopObservingReplies = null;
     this.cancelPendingWorkspaceDeltas();
@@ -329,6 +339,8 @@ export class DirectorySync {
     this.fullDemandSources.clear();
     this.routeDemandIds.clear();
     workspaceLabels.removeHost(this.serverId);
+    projectOrderSync.disconnect(this.serverId);
+    workspaceOrderSync.disconnect(this.serverId);
   }
 
   private releaseSubscriptions(): void {
@@ -425,7 +437,7 @@ export class DirectorySync {
         );
       }
     }
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations, this.cursors);
+    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations, this.savedCursors());
   }
 
   /**
@@ -548,7 +560,7 @@ export class DirectorySync {
     if (useSessionStore.getState().sessions[this.serverId]?.agents.has(agentId)) return;
     const token = this.agents.captureCache(agentId);
     const agent = await this.checkpoints.readAgent(this.serverId, agentId);
-    if (!agent) return;
+    if (!agent || this.isDisposed) return;
     const session = useSessionStore.getState().sessions[this.serverId];
     if (!session || session.agents.has(agentId)) return;
     this.agents.commitCachedAgent(token, agent);
@@ -569,7 +581,7 @@ export class DirectorySync {
     if (useSessionStore.getState().sessions[this.serverId]?.workspaces.has(workspaceId)) return;
     const revision = this.workspaceRevision;
     const cached = await this.checkpoints.readWorkspace(this.serverId, workspaceId);
-    if (!cached) return;
+    if (!cached || this.isDisposed) return;
     if (this.workspaceRevision !== revision) return;
     const session = useSessionStore.getState().sessions[this.serverId];
     if (!session) return;
@@ -585,7 +597,7 @@ export class DirectorySync {
     this.cacheLoad ??= (async () => {
       const revision = this.revision;
       const cached = await checkpoints.readDirectory(this.serverId);
-      if (this.cacheAccepted) return;
+      if (this.cacheAccepted || this.isDisposed) return;
       if (!useSessionStore.getState().sessions[this.serverId]) return;
       this.flushPendingWorkspaceDeltas();
       this.agents.commitCached(cached.agents);
@@ -594,11 +606,16 @@ export class DirectorySync {
         cached.projects.size > 0 ||
         (cached.checkpoint?.workspaces !== undefined && cached.checkpoint?.projects !== undefined);
       if (hasWorkspaceSnapshot) {
-        this.workspaces.commitCached(cached);
+        const gone = this.workspaces.commitCached(cached);
+        if (gone.length > 0) checkpoints.commitDirectoryMutations(this.serverId, gone);
       }
       if (this.revision === revision) this.cursors = cached.checkpoint ?? {};
       this.cacheAccepted = true;
-    })().finally(() => useSessionStore.getState().markCachedDirectoryRestored(this.serverId));
+      this.persistCheckpoint();
+    })().finally(() => {
+      if (this.isDisposed) return;
+      useSessionStore.getState().markCachedDirectoryRestored(this.serverId);
+    });
     return this.cacheLoad;
   }
 
@@ -824,12 +841,26 @@ export class DirectorySync {
       ...this.workspaces.snapshot(),
       checkpoint: this.cursors,
     });
-    if (this.getOnlineConnection()) await this.connectWorkspaceLabels();
+    if (this.getOnlineConnection()) await this.connectHostSidebarState();
   }
 
-  async connectWorkspaceLabels(): Promise<void> {
+  /**
+   * Host state the sidebar shares across devices: workspace labels, the project order, and each
+   * project's workspace order with the sort.
+   */
+  async connectHostSidebarState(): Promise<void> {
     const { client } = this.requireOnline();
     const serverInfo = client.getLastServerInfoMessage();
+    projectOrderSync.connect({
+      serverId: this.serverId,
+      client,
+      supported: serverInfo?.features?.sidebarProjectOrder === true,
+    });
+    workspaceOrderSync.connect({
+      serverId: this.serverId,
+      client,
+      supported: serverInfo?.features?.sidebarWorkspaceOrder === true,
+    });
     await workspaceLabels.connect({
       serverId: this.serverId,
       client,
@@ -1099,7 +1130,11 @@ export class DirectorySync {
   }
 
   private persistCheckpoint(): void {
-    this.checkpoints?.commitDirectoryMutations(this.serverId, [], this.cursors);
+    this.checkpoints?.commitDirectoryMutations(this.serverId, [], this.savedCursors());
+  }
+
+  private savedCursors(): DirectoryCheckpoint | undefined {
+    return this.cacheAccepted ? this.cursors : undefined;
   }
 
   private readWorkspaceState(): WorkspaceDirectorySnapshot {
@@ -1249,6 +1284,9 @@ function legacyProjectDescriptorFromWorkspace(
     projectKey: null,
     projectDisplayName: workspace.projectDisplayName ?? workspace.projectId,
     projectCustomName: workspace.projectCustomName ?? null,
+    ...(workspace.projectSnoozedUntil !== undefined
+      ? { projectSnoozedUntil: workspace.projectSnoozedUntil }
+      : {}),
     projectRootPath: workspace.projectRootPath ?? workspace.workspaceDirectory,
     projectKind: workspace.projectKind ?? "non_git",
   };

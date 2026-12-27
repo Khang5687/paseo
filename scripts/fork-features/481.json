@@ -1,0 +1,6 @@
+{
+  "pr": 481,
+  "title": "fix(app): the street's rain reaches both sides of a wide window",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}

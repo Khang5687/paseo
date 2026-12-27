@@ -5,6 +5,7 @@ import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-bo
 import { useFetchQuery } from "@/data/query";
 import { resolveAgentRoute, type AgentRouteLookup } from "@/navigation/agent-route-resolution";
 import { AgentRouteResolutionView } from "@/navigation/agent-route-resolution-view";
+import { DeadLinkView } from "@/navigation/dead-link-view";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
 import { useHasHydratedWorkspaces } from "@/stores/session-store-hooks";
 import { useDirectoryDemand } from "@/hooks/use-directory-demand";
@@ -118,7 +119,7 @@ function HostAgentReadyRouteContent() {
       navigateToAgent({ serverId, agentId, workspaceId: resolution.workspaceId, pin: true });
       return;
     }
-    router.replace(resolution.kind === "invalid" ? ("/" as Href) : buildHostRootRoute(serverId));
+    router.replace("/" as Href);
   }, [agentId, resolution, router, serverId]);
 
   const handleRetry = useCallback(() => {
@@ -142,6 +143,8 @@ function HostAgentReadyRouteContent() {
     }
     router.replace(serverId ? buildHostRootRoute(serverId) : ("/" as Href));
   }, [router, serverId]);
+
+  if (resolution.kind === "notFound") return <DeadLinkView reason="agentNotFound" />;
 
   if (isVisibleAgentRouteResolution(resolution)) {
     // Agent URLs intentionally omit workspaceId. Keep this route mounted while the target host
@@ -188,7 +191,6 @@ function resolveAgentRouteNavigationKey(
 ): string | null {
   if (resolution.kind === "invalid") return "invalid";
   if (resolution.kind === "resolved") return `workspace:${resolution.workspaceId}`;
-  if (resolution.kind === "notFound") return "not-found";
   return null;
 }
 

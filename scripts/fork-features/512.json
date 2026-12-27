@@ -1,0 +1,12 @@
+{
+  "pr": 512,
+  "title": "fix(server): never leave a sleeping chat waiting forever to wake up",
+  "tests": [
+    "packages/server/src/executable-resolution/executable-resolution.probe.test.ts",
+    "packages/server/src/executable-resolution/executable-resolution.test.ts",
+    "packages/server/src/process-launcher/process-launcher.crash.test.ts",
+    "packages/server/src/server/agent/agent-loading.test.ts",
+    "packages/server/src/server/agent/agent-messages/delivery.test.ts",
+    "packages/server/src/server/daemon-e2e/wake-deadline.e2e.test.ts"
+  ]
+}
