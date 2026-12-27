@@ -15,7 +15,7 @@ adb root
 sleep 3
 adb wait-for-device
 # Gboard takes its languages from the phone's, so this must come before its first start.
-case "${LAB:-}" in en*) locale=en-US ;; *) locale=vi-VN ;; esac
+case "${LAB:-}" in en* | he*) locale=en-US ;; *) locale=vi-VN ;; esac
 adb shell "setprop persist.sys.locale $locale; setprop sys.boot_completed 0; stop; sleep 3; start"
 booted || exit 1
 adb shell settings put global hide_error_dialogs 1
@@ -33,3 +33,10 @@ adb push /tmp/taps /data/local/tmp/taps
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
   adb shell settings get global $scale
 done
+# HeliBoard keeps the last word unfinished and underlined, whatever the field.
+case "${LAB:-}" in he*)
+  curl -sfL -o /tmp/heli.apk https://github.com/Helium314/HeliBoard/releases/download/v4.2/HeliBoard_4.2-release.apk
+  adb install /tmp/heli.apk
+  adb shell ime enable helium314.keyboard/.latin.LatinIME
+  adb shell ime set helium314.keyboard/.latin.LatinIME ;;
+esac

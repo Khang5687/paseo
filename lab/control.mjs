@@ -103,24 +103,16 @@ async function openKeyboard() {
   await sleep(1800);
   if (!keyboardUp()) throw new Error("the keyboard stays away");
 }
-/** Empties the box and opens the keyboard anew: it may still write to a box that is gone. */
+/** Empties the box. The app closes the keyboard on Send, so the box may have lost the focus. */
 async function clear() {
-  shell("input keycombination 113 29; input keyevent 67");
-  await sleep(800);
-  if (keyboardUp()) shell("input keyevent 4");
-  await sleep(1200);
   await openKeyboard();
+  shell("input keycombination 113 29; input keyevent 67");
+  await sleep(1000);
+  if (shown()) throw new Error("the box does not empty");
 }
-/** Whether letters still reach the box. `q` is taken away again. */
-async function isDead() {
-  await ask("written");
-  press("q");
-  await sleep(900);
-  const dead = !(await ask("written")).some(([, what]) => what === "change");
-  if (!dead) shell("input keyevent 67");
-  await sleep(500);
-  return dead;
-}
+/** Send with the keyboard up, and the box with the keyboard down. */
+let sendAt = null;
+let boxAt = null;
 let held = null;
 /** The word Gboard makes of the keys, as the app has it. */
 async function type(keysToPress) {
@@ -186,47 +178,68 @@ async function doubleTap(title, key, letters, gap, { slow = false, saved = false
   if (back.length) count(key, "came back into the box");
   if (pressedOther) count(key, "hit Stop or Voice");
   check(`${key} ${word} ${gap}`, times2 === 1 && !others.length && !left && !back.length && !pressedOther);
-  const dead = await isDead();
-  if (dead) {
-    count(key, "keyboard dead after");
-    console.log("  the keyboard writes to nothing");
-    picture(`${key.replaceAll(" ", "-")}-dead`);
-    writeFileSync(`${OUT}/${key.replaceAll(" ", "-")}-dead.txt`, shell("dumpsys input_method").slice(0, 60_000));
-  }
-  if (left || dead) await clear();
+  if (left) await clear();
 }
-/** Two different messages: he types the second `pause` ms after his finger left Send. */
+/** The keys and the double tap in one go: Send is hit `behind` ms after the last letter. */
+async function straightAway(title, key, letters, behind, gap, slow = false) {
+  await openKeyboard();
+  await ask("written");
+  const before = await received(title);
+  const keys = keysAt(letters, 100);
+  const first = keys.at(-1).up + behind;
+  const at = sendAt;
+  touch([...keys, { at, down: first, up: first + 30 }, { at, down: first + gap, up: first + gap + 40 }]);
+  await settle(title, slow);
+  const log = await ask("written");
+  const got = (await received(title)).slice(before.length);
+  const sent = log.filter(([, what]) => what === "send").map(([, , text]) => text.trim().normalize());
+  const emptied = log.findIndex(([, what]) => what === "reset");
+  const back = log.slice(emptied + 1).filter(([, what, v]) => /change|replace/.test(what) && v !== "");
+  const left = shown();
+  const fine = got.length === 1 && got[0] === sent[0] && !left && !back.length;
+  const last = log.findLast(([at, what]) => what === "change" && at <= log[emptied][0]);
+  console.log(`${key} ${letters} behind ${behind} gap ${gap}: arrived ${JSON.stringify(got)}; box "${left}"; last letter ${log[emptied][0] - (last?.[0] ?? 0)} ms before; ${line(log.slice(Math.max(0, emptied - 2)))}`);
+  count(key, "taps");
+  count(key, `arrived ${got.length}x`);
+  if (left) count(key, "box not empty");
+  if (back.length) count(key, "came back into the box");
+  check(`${key} ${letters} ${behind} ${gap}`, fine);
+  if (left) await clear();
+}
+/** Two different messages. Send closes the keyboard, so he taps the box `pause` ms later and types. */
 async function twoMessages(title, key, first, second, pause, slow = false) {
   const one = await type(first);
   if (slow) await sleep(late * 3 + 1500);
-  await ask("written");
   const before = await received(title);
-  const at = await button(SEND);
-  const letters = keysAt(second, 90, 50 + pause);
+  const start = Date.now();
+  touch([{ at: sendAt, down: 0, up: 50 }, { at: boxAt, down: pause, up: pause + 50 }]);
+  for (let i = 0; i < 20 && !keyboardUp(); i += 1) await sleep(50);
+  await sleep(350);
+  if (slow) picture(`${key.replaceAll(" ", "-")}-typing-second`);
+  const letters = keysAt(second, 90);
   const again = letters.at(-1).up + 120;
-  touch([{ at, down: 0, up: 50 }, ...letters, { at, down: again, up: again + 50 }]);
+  touch([...letters, { at: sendAt, down: again, up: again + 50 }]);
+  const took = Date.now() - start;
   if (slow) {
-    await sleep(300);
+    await sleep(400);
     picture(`${key.replaceAll(" ", "-")}-second-sent`);
-    await sleep(3400);
+    await sleep(3300);
     picture(`${key.replaceAll(" ", "-")}-sending`);
   }
   await settle(title, slow);
   const log = await ask("written");
   const got = (await received(title)).slice(before.length);
   const left = shown();
-  console.log(`${key} pause ${pause} "${one}" then ${second}: arrived ${JSON.stringify(got)}; box "${left}"; ${line(log)}`);
+  const sent = log.filter(([, what]) => what === "send").map(([, , text]) => text.trim().normalize());
+  console.log(`${key} pause ${pause}, second Send after about ${took} ms; "${one}" then ${second}: arrived ${JSON.stringify(got)}; box "${left}"; ${line(log)}`);
   count(key, "pairs");
-  const full = got.length === 2 && got[0] === one && got[1].normalize("NFD").replace(/[^a-z]/gi, "").length >= new Set(second).size - 1;
-  if (full) count(key, "both once, in order");
-  else count(key, got.length === 2 ? "second lost letters" : `arrived ${got.length}, box "${left}"`);
-  check(`${key} ${first} ${second} ${pause}`, full && !left);
-  const dead = await isDead();
-  if (dead) count(key, "keyboard dead after");
-  if (left || dead) await clear();
+  const fine = got.length === 2 && got[0] === one && sent[1] === got[1] && got[1] !== one && !left;
+  count(key, fine ? "both once, in order" : `arrived ${got.length}, box ${left ? "not empty" : "empty"}`);
+  check(`${key} ${first} ${second} ${pause}`, fine);
+  if (left) await clear();
 }
 
-const isEnglish = process.env.LAB.startsWith("en");
+const isEnglish = !process.env.LAB.startsWith("vi");
 const pick = (vietnamese, english) => (isEnglish ? english : vietnamese).split(" ");
 const WORDS = pick(
   "vieejt tieengs trowif ddejp nhaf muwaf nawngs soong nuis bieenr casch ddowif nguwowif hocj chuwx thaayf banf dduwowngf khoong cuxng",
@@ -277,29 +290,47 @@ for (const variant of variants) {
       picture("keyboard");
       hasGlass = true;
     }
+    // Where the box stands with the keyboard down, and Send with it up.
+    if (keyboardUp()) shell("input keyevent 4");
+    await sleep(1500);
+    boxAt = editor();
     await openKeyboard();
     const slug = (name) => `${variant}-${name}`;
     await step("typing", async () => {
       await type(WORDS[0]);
-      picture(slug("1-typing"));
+      sendAt = await button(SEND);
+      picture(slug("0-typing-idle"));
+      console.log("send", JSON.stringify(sendAt), "box", boxAt.x, boxAt.y, "ime", shell("settings get secure default_input_method").trim());
       await clear();
     });
     for (const [i, letters] of WORDS.entries())
       await step(`double ${letters}`, () => doubleTap(quiet, `${variant} normal line`, letters, GAPS[i % 10]));
     for (const [i, letters] of (isEnglish ? ["good morning", "see you", "thank you"] : ["xin chaof", "caarm own", "hen gawpj"]).entries())
       await step(`double ${letters}`, () => doubleTap(quiet, `${variant} normal line, two words`, letters, [50, 80, 120][i]));
-    const pairs = pick("mootj hai ba boons nawm saus", "one two three four five six");
-    for (const [i, pause] of [100, 300, 500, 800, 1200, 2000].entries())
-      await step(`pair ${pause}`, () => twoMessages(quiet, `${variant} two messages, normal line, pause ${pause}`, pairs[i], pairs[(i + 1) % 6], pause));
+    const quick = pick("mootj hai ba boons nawm saus bayr tams chins muwowif", "one two three four five six seven eight nine ten");
+    for (const [i, letters] of quick.entries())
+      await step(`straight ${letters}`, () => straightAway(quiet, `${variant} Send straight behind the last letter`, letters, [10, 40, 80, 120, 200][i % 5], GAPS[i]));
+    for (const [i, pause] of [300, 600, 1200, 300, 600, 1200].entries())
+      await step(`pair ${i}`, () => twoMessages(quiet, `${variant} two messages, normal line`, quick[i], quick[i + 1], pause));
     late = 2000;
     await sleep(3000);
     for (const [i, letters] of pick("chaamj mangj yeeus dowij laau", "slow long far high deep").entries())
-      await step(`slow ${letters}`, () => doubleTap(quiet, `${variant} slow line`, letters, [40, 60, 90, 120, 150][i], { slow: true, saved: true }));
+      await step(`slow ${letters}`, () => doubleTap(quiet, `${variant} slow line`, letters, [40, 60, 90, 120, 150][i], { slow: true }));
     for (const [i, letters] of pick("nhanh voij gaaps", "quick rush hurry").entries())
-      await step(`slow at once ${letters}`, () => doubleTap(quiet, `${variant} slow line, sent before the host had the draft`, letters, [40, 90, 150][i], { slow: true }));
-    const far = pick("bayr tams chins muwowif", "seven eight nine ten");
-    for (const [i, pause] of [500, 1200, 2000].entries())
-      await step(`slow pair ${pause}`, () => twoMessages(quiet, `${variant} two messages, slow line, pause ${pause}`, far[i], far[i + 1], pause, true));
+      await step(`slow straight ${letters}`, () => straightAway(quiet, `${variant} slow line, Send straight behind the last letter`, letters, [10, 60, 120][i], [40, 90, 150][i], true));
+    for (const [i, pause] of [300, 600, 1200, 300].entries())
+      await step(`slow pair ${i}`, () => twoMessages(quiet, `${variant} two messages, slow line`, quick[i + 4], quick[i + 5], pause, true));
+    await step("on its way picture", async () => {
+      await type(quick[2]);
+      picture(slug("1-typing"));
+      touch([{ at: sendAt, down: 0, up: 50 }]);
+      await sleep(1200);
+      picture(slug("2-on-its-way-empty-box"));
+      await type(quick[3]);
+      picture(slug("2-on-its-way-typing-next"));
+      await clear();
+      await settle(quiet, true);
+    });
     late = 0;
     await sleep(6000);
     await go(busy);
