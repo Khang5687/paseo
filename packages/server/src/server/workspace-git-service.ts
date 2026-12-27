@@ -128,6 +128,7 @@ import {
 } from "./forge-web.js";
 import type { SshHostnameResolver } from "../utils/ssh-hostname.js";
 import { checkoutLiteFromGitSnapshot } from "./workspace-registry-model.js";
+import { noteWork } from "./stop-recorder.js";
 import { createWatcherLivenessCanary } from "./watcher-liveness-canary.js";
 
 const WORKSPACE_GIT_WATCH_DEBOUNCE_MS = 1_000;
@@ -5870,6 +5871,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     if (this.hasAnyWorkspaceListeners(target)) {
       this.updateForgePrStatusPollForTarget(target);
     }
+    const startedAt = performance.now();
     const fingerprint = JSON.stringify(snapshot);
     const fingerprintMatches = target.latestFingerprint === fingerprint;
     if (fingerprintMatches && !options?.forceEmit) {
@@ -5892,6 +5894,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     for (const listener of Array.from(target.forgeListeners)) {
       listener(snapshot);
     }
+    noteWork("git", startedAt, "snapshot listeners");
   }
 
   private stopRepoFetchSchedule(target: RepoGitTarget): void {

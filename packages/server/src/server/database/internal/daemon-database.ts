@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import type { Logger } from "pino";
+import { noteWork } from "../../stop-recorder.js";
 import { createPrivateFileIfMissing, ensurePrivateFile } from "../../private-files.js";
 import { WalCheckpointer } from "./wal-checkpointer.js";
 
@@ -310,6 +311,7 @@ interface IterateInput {
 export class SqliteDaemonDatabase implements DaemonDatabase {
   private state: TransactionState = "none";
   private savepoints = 0;
+  private lastSql = "";
   private closed = false;
   private readonly statements = new Map<string, StatementSync>();
   private readonly iterating = new Set<StatementSync>();
@@ -377,6 +379,7 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
   }
 
   private transaction<T>(state: TransactionState, begin: string, fn: (sql: WriteSql) => T): T {
+    const startedAt = performance.now();
     this.connection.exec(begin);
     this.state = state;
     try {
@@ -389,6 +392,7 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
       throw error;
     } finally {
       this.state = "none";
+      noteWork("database", startedAt, this.lastSql);
     }
   }
 
@@ -553,6 +557,7 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
   }
 
   private prepareStatement(input: { sql: string; params: readonly SqlValue[] }): PreparedStatement {
+    this.lastSql = input.sql;
     // node:sqlite has no clearBindings(); bypass the cache when bound buffers exceed 64 KiB so
     // cached statements do not pin large payloads in native memory indefinitely.
     if (exceedsStatementCacheParamBudget(input.params)) {
