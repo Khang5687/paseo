@@ -11,7 +11,7 @@ import {
   TextInput,
 } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
-import { PICTURE } from "./picture";
+import { PICTURE } from "./client/picture";
 import {
   ActivityIndicator,
   Animated,
