@@ -58,7 +58,7 @@ export interface ComposerPillRow {
 export const ComposerPillRowContext = createContext<ComposerPillRow | null>(null);
 
 /** Counts the calling pill in the row it stands in. A row with none takes no room on the phone. */
-export function useCountedComposerPill(): void {
+function useCountedComposerPill(): void {
   const addPill = useContext(ComposerPillRowContext)?.addPill;
   useLayoutEffect(() => addPill?.(), [addPill]);
 }

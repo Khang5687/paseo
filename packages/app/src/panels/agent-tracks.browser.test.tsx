@@ -1,5 +1,5 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { Text } from "react-native";
+import { Text, View } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import type * as AgentQueueModule from "@/agent-queue";
@@ -14,6 +14,7 @@ import { workspaceRef } from "@/workspace/ref";
 import { AgentTracks } from "./agent-tracks";
 import { PaneProvider, type PaneContextValue } from "./pane-context";
 
+const noop = () => {};
 const HOST = "host-tracks";
 const AGENT = "chat-1";
 
@@ -38,12 +39,17 @@ vi.mock("@/agent-queue", async (importOriginal) => {
     useAgentQueue: () => ({ model, queue }),
   };
 });
-vi.mock("@/plugins", async (importOriginal) => ({
-  ...(await importOriginal<typeof PluginsModule>()),
-  PluginComposerPillItems: ({ holds }: { holds: string }) => (
-    <Text testID={`plugin-${holds}`}>{holds}</Text>
-  ),
-}));
+vi.mock("@/plugins", async (importOriginal) => {
+  const { ComposerPill } = await import("@/plugins/composer-pill-items/kit");
+  return {
+    ...(await importOriginal<typeof PluginsModule>()),
+    PluginComposerPillItems: ({ holds }: { holds: string }) => (
+      <View testID={`plugin-${holds}`}>
+        <ComposerPill icon="Inbox" label={holds} onPress={noop} />
+      </View>
+    ),
+  };
+});
 // The real one needs the whole workspace screen, for the pages it opens.
 vi.mock("@/subagents/track", () => ({
   SubagentsTrack: () => <Text testID="subagents">subagents</Text>,
@@ -185,4 +191,13 @@ it("says it short on a phone, where the pills share the row, and in full on a wi
   await rowOf(1280, false);
   expect(find("open-questions-pill")?.textContent).toBe("1 open question · Q1");
   expect(find("btw-chip")?.textContent).toBe("By the way · 1 topic");
+});
+
+it("draws a plugin's pill like the others in a phone's row", async () => {
+  await rowOf(360, false);
+  const pills = [...find("composer-track-scroll")!.querySelectorAll('[role="button"]')];
+  expect(pills.map((pill) => pill.textContent)).toContain("asks");
+  expect(new Set(pills.map((pill) => getComputedStyle(pill).borderTopWidth))).toEqual(
+    new Set(["0px"]),
+  );
 });
