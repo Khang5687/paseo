@@ -103,6 +103,23 @@ describe("draft-store lifecycle", () => {
     });
   });
 
+  it("keeps words typed in one window when the send from another window ends later", () => {
+    const written = editDraftRecordText(undefined, "sent from the other window", 1);
+    const emptied = editDraftRecordText(written, "", 2);
+    const typedHere = editDraftRecordText(emptied, "typed here", 3);
+    const sent = applyClearDraftRecord({ record: emptied, lifecycle: "sent", nowMs: 4 });
+    if (!sent) throw new Error("A sent draft keeps a record");
+
+    const here = { drafts: { agent: typedHere }, createModalDraft: null };
+    const other = { drafts: { agent: sent }, createModalDraft: null };
+    expect(mergeDraftStoreStates(here, other)).toBe(here);
+    expect(mergeDraftStoreStates(other, here).drafts.agent).toBe(typedHere);
+
+    // A window with nothing newer still learns that the draft was sent.
+    const idle = { drafts: { agent: emptied }, createModalDraft: null };
+    expect(mergeDraftStoreStates(idle, other).drafts.agent).toBe(sent);
+  });
+
   it("merges drafts from another window without clobbering local drafts and honors newer tombstones", () => {
     const imgA = {
       kind: "image" as const,

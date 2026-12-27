@@ -269,7 +269,9 @@ export function applyClearDraftRecord(input: {
     ...input.record,
     input: { text: "", attachments: [] },
     lifecycle: input.lifecycle,
-    updatedAt: input.nowMs,
+    // A send empties the box first and marks the draft sent once the host has it. With the later
+    // time, that mark would beat words typed in another window or on another device meanwhile.
+    updatedAt: input.record.lifecycle === "active" ? input.nowMs : input.record.updatedAt,
     version: input.record.version + 1,
   };
 }
