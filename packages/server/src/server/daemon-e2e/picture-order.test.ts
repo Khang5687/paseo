@@ -135,3 +135,43 @@ test("a picture that cannot be read fails its message and lets the next one thro
 
   expect(events).toEqual(["message say text"]);
 });
+
+test("a chat paused right after a big picture stays paused", async () => {
+  const { id } = await ctx.client.createAgent({ provider: "claude", cwd });
+
+  const sent = ctx.client.sendMessage(id, "say picture", { images: [bigPicture()] });
+  const paused = ctx.client.setAgentPaused(id, true);
+  await Promise.all([sent, paused]);
+
+  const result = await ctx.client.fetchAgent({ agentId: id });
+  expect(result?.agent.pausedAt).toEqual(expect.any(String));
+});
+
+/** A chat whose turn runs, and a picture on its way into the queue. */
+async function queuePicture(): Promise<{ id: string; queued: Promise<unknown> }> {
+  const { id } = await ctx.client.createAgent({ provider: "claude", cwd });
+  await ctx.client.sendMessage(id, "say text");
+  const queued = ctx.client.sendMessage(id, "say picture", {
+    images: [bigPicture()],
+    activeTurnBehavior: "queue",
+  });
+  return { id, queued };
+}
+
+test("clearing the queue takes the big picture sent just before", async () => {
+  const { id, queued } = await queuePicture();
+
+  const cleared = ctx.client.clearAgentQueue(id);
+  await queued;
+
+  expect(await cleared).toBe(1);
+});
+
+test("a queue paused right after a big picture keeps it", async () => {
+  const { id, queued } = await queuePicture();
+
+  const paused = ctx.client.setAgentQueuePaused(id, true);
+  await queued;
+
+  expect(await paused).toBe(true);
+});

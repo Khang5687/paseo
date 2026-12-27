@@ -531,6 +531,10 @@ function chatsToKeepInOrder(msg: SessionInboundMessage): string[] {
     case "agent.rewind.request":
     case "agent.queue.withdraw.request":
     case "agent.queue.promote.request":
+    // Fork: the owner's message lifts a pause, and a queued picture is not in the queue yet.
+    case "agent.queue.clear.request":
+    case "agent.queue.set_paused.request":
+    case "agent.pause.set.request":
       return [msg.agentId];
     case "close_items_request":
       return [...new Set(msg.agentIds)];
