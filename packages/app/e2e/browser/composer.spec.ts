@@ -1458,7 +1458,7 @@ test.describe("Composer attachments", () => {
           await pressInterruptShortcut(page);
           await expect(autocompletePopover(page)).toHaveCount(0);
           await expectComposerText(page, text === "/" ? "" : text);
-          await expect(page.getByRole("button", { name: /stop|cancel/i }).first()).toBeVisible();
+          await expect(page.getByTestId("turn-working-indicator")).toBeVisible();
         }
       });
 
