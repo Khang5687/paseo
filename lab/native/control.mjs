@@ -2783,6 +2783,11 @@ async function blankLetters() {
 const paced = process.env.LABEL.includes("boot") && process.env.LABEL.includes("pace");
 if (paced) adb("install", "-r", "/tmp/apk/blank.apk");
 
+// "calm": Android's own opening animation almost off. The emulator draws it with the processor, which the app then stands in
+// line for. Not 0: the app would take that for "reduce motion".
+if (process.env.LABEL.includes("calm"))
+  for (const name of ["window_animation_scale", "transition_animation_scale"])
+    shell(`settings put global ${name} 0.01`);
 const save = () => writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 1));
 for (let round = 0; round < Number(rounds); round += 1) {
   const inTurn = variants.filter((name) => !name.startsWith("prof"));
