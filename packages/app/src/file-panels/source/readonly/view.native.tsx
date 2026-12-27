@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -48,8 +49,13 @@ interface FileSourceViewProps {
 const FIRST_LINES = 200;
 const GUTTER_WIDTH = 56;
 
-/** Where each drawn line sits in the list's content, by line index, for circling. */
-const RowBoxesContext = createContext<Map<number, CodeRowBox> | null>(null);
+interface DrawnRows {
+  /** Where each drawn line sits in the list's content, by line index. */
+  boxes: Map<number, CodeRowBox>;
+  onMeasured: (index: number) => void;
+}
+
+const DrawnRowsContext = createContext<DrawnRows | null>(null);
 
 /**
  * A virtualized, read-only source view. Shows Loading until the lines around the opening line are
@@ -67,6 +73,29 @@ export function FileSourceView({
   const listRef = useRef<FlatList<HighlightToken[]>>(null);
   const [lines, setLines] = useState<HighlightToken[][] | null>(null);
   const [rowBoxes] = useState(() => new Map<number, CodeRowBox>());
+  const viewHeight = useRef(0);
+  // The line to bring to the middle, until a finger scrolls.
+  const landingIndex = useRef<number | null>(null);
+  const land = useCallback(
+    (index: number) => {
+      const box = rowBoxes.get(index);
+      if (index !== landingIndex.current || !box) return;
+      const offset = Math.max(0, box.top - (viewHeight.current - box.height) / 2);
+      listRef.current?.scrollToOffset({ offset, animated: false });
+    },
+    [rowBoxes],
+  );
+  const drawnRows = useMemo(() => ({ boxes: rowBoxes, onMeasured: land }), [land, rowBoxes]);
+  const stopLanding = useCallback(() => {
+    landingIndex.current = null;
+  }, []);
+  const trackHeight = useCallback(
+    (event: LayoutChangeEvent) => {
+      viewHeight.current = event.nativeEvent.layout.height;
+      if (landingIndex.current !== null) land(landingIndex.current);
+    },
+    [land],
+  );
   const scrollTop = useRef(0);
   const trackScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollTop.current = event.nativeEvent.contentOffset.y;
@@ -84,12 +113,13 @@ export function FileSourceView({
   const lineCount = lines?.length ?? 0;
   useEffect(() => {
     if (!location.lineStart || lineCount === 0) return;
-    listRef.current?.scrollToIndex({
-      index: Math.min(location.lineStart - 1, lineCount - 1),
-      animated: false,
-      viewPosition: 0.5,
-    });
-  }, [lineCount, location.lineStart, navigationRevision]);
+    const index = Math.min(location.lineStart - 1, lineCount - 1);
+    landingIndex.current = index;
+    // Lines wrap, so this lands near the line and draws it; `land` then goes to where it is, again
+    // each time lines drawn above move it.
+    listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 });
+    land(index);
+  }, [land, lineCount, location.lineStart, navigationRevision]);
   if (!lines) return <FilePanelLoading />;
   const list = (
     <FlatList
@@ -100,24 +130,29 @@ export function FileSourceView({
       windowSize={9}
       getItemLayout={sourceLineLayout}
       renderItem={renderSourceLine}
-      CellRendererComponent={workspace ? MeasuredSourceCell : undefined}
+      CellRendererComponent={MeasuredSourceCell}
+      onLayout={trackHeight}
+      onScrollBeginDrag={stopLanding}
       onScroll={workspace ? trackScroll : undefined}
       scrollEventThrottle={workspace ? 16 : undefined}
     />
   );
-  if (!workspace) return list;
   return (
-    <RowBoxesContext.Provider value={rowBoxes}>
-      <SourceCodeNote
-        workspace={workspace}
-        path={filename}
-        lines={lines}
-        rowBoxes={rowBoxes}
-        scrollOffset={readScrollTop}
-      >
-        {list}
-      </SourceCodeNote>
-    </RowBoxesContext.Provider>
+    <DrawnRowsContext.Provider value={drawnRows}>
+      {workspace ? (
+        <SourceCodeNote
+          workspace={workspace}
+          path={filename}
+          lines={lines}
+          rowBoxes={rowBoxes}
+          scrollOffset={readScrollTop}
+        >
+          {list}
+        </SourceCodeNote>
+      ) : (
+        list
+      )}
+    </DrawnRowsContext.Provider>
   );
 }
 
@@ -165,21 +200,22 @@ function MeasuredSourceCell({
   onLayout,
   children,
 }: CellRendererProps<HighlightToken[]>) {
-  const rowBoxes = useContext(RowBoxesContext);
+  const rows = useContext(DrawnRowsContext);
   const measure = useCallback(
     (event: LayoutChangeEvent) => {
       const { y, height } = event.nativeEvent.layout;
-      rowBoxes?.set(index, { top: y, height });
+      rows?.boxes.set(index, { top: y, height });
       onLayout?.(event);
+      rows?.onMeasured(index);
     },
-    [index, onLayout, rowBoxes],
+    [index, onLayout, rows],
   );
   // The list stands in 20 px per line for rows it dropped, so a dropped row's box goes stale.
   useEffect(
     () => () => {
-      rowBoxes?.delete(index);
+      rows?.boxes.delete(index);
     },
-    [index, rowBoxes],
+    [index, rows],
   );
   return (
     <View style={style} onLayout={measure}>
