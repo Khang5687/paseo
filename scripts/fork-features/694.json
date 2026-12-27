@@ -1,0 +1,17 @@
+{
+  "pr": 694,
+  "title": "fix(app): a message keeps its last letter when Send comes right behind it",
+  "tests": [
+    "packages/app/src/agent-stream/agent-stream-live-turn.browser.test.tsx",
+    "packages/app/src/components/ui/text-input/last-words.native.test.tsx",
+    "packages/app/src/components/ui/text-input/text-input.native.test.tsx",
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/outbox/hand-back.test.ts",
+    "packages/app/src/composer/outbox/outbox.test.ts",
+    "packages/app/src/composer/provider-switch/provider-switch.test.ts",
+    "packages/app/src/composer/quick-second-send.browser.test.tsx",
+    "packages/app/src/composer/submit.test.ts",
+    "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/agent-message-submission.spec.ts"]
+}
