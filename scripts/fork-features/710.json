@@ -16,6 +16,7 @@
     "packages/app/e2e/browser/needs-you.spec.ts",
     "packages/app/e2e/browser/open-questions-bar.spec.ts",
     "packages/app/e2e/browser/project-peek.spec.ts",
-    "packages/app/e2e/browser/watch-column.spec.ts"
+    "packages/app/e2e/browser/watch-column.spec.ts",
+    "packages/app/e2e/browser/withdrawn-questions.spec.ts"
   ]
 }
