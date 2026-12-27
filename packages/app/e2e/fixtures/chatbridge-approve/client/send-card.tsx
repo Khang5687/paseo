@@ -195,7 +195,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
     <Animated.View style={[styles.card, pull.style]} testID="send-card">
       <Head
         card={card}
-        mark={alone ? null : changedText(changes)}
+        mark={changedText(changes)}
         off={[...changes.values()].reduce((sum, edit) => sum + (edit?.without.length ?? 0), 0)}
         now={now}
         styles={styles}
@@ -832,9 +832,9 @@ export function FoldedLine({
   styles: CardStyles;
   onOpen: () => void;
 }) {
-  const { finger, guard } = useRest(place);
+  const { resting, finger, guard } = useRest(place);
   return (
-    <Pressable accessibilityRole="button" {...finger} onPress={guard(onOpen)} style={styles.line} testID="send-card-line">
+    <Pressable accessibilityRole="button" disabled={resting} {...finger} onPress={guard(onOpen)} style={styles.line} testID="send-card-line">
       {card.state === "sending" ? <ActivityIndicator size="small" color={styles.muted.color} /> : <AppIcon card={card} size={20} styles={styles} />}
       <Text numberOfLines={2} style={styles.lineText}>
         {lineText(card, now)}
