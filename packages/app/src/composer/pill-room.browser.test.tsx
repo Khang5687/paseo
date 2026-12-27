@@ -209,6 +209,51 @@ it("floats a late draft key over the chat's margin, but not over a card", async 
   expect(await marginTop(true)).toBe(0);
 });
 
+function WideRow({ texts }: { texts: readonly string[] }) {
+  const viewportRef = useRef<View | null>(null);
+  return (
+    <ComposerTrackBar trackViewportRef={viewportRef} trailing={DRAFT}>
+      {texts.map((text, index) => (
+        <ComposerTrackPill
+          key={text}
+          testID={`pill-${index}`}
+          segments={[{ bucket: "needs_input", text }]}
+          panelTitle="Work"
+        >
+          <Text>panel</Text>
+        </ComposerTrackPill>
+      ))}
+    </ComposerTrackBar>
+  );
+}
+
+it("rule: on a wide window the pills end before Restore draft, and scroll when they need more", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(array(constantFrom(...WORDS), { minLength: 1, maxLength: 14 }), {
+        minLength: 1,
+        maxLength: 7,
+      }),
+      integer({ min: 720, max: 1400 }),
+      async (pills, width) => {
+        await page.viewport(width, 844);
+        await mountInApp(
+          <WideRow texts={pills.map((words, index) => `${index} ${words.join(" ")}`)} />,
+        );
+        await expect.poll(() => find("pill-0")).not.toBeNull();
+        const scroller = find("composer-track-scroll")!;
+        const draft = find("restore-draft")!.getBoundingClientRect();
+        expect(scroller.getBoundingClientRect().right).toBeLessThanOrEqual(draft.left);
+        expect(draft.width).toBe(DRAFT_STYLE.width);
+        const last = find(`pill-${pills.length - 1}`)!.getBoundingClientRect();
+        const isCutOff = last.right > scroller.getBoundingClientRect().right + 1;
+        expect(isCutOff).toBe(scroller.scrollWidth > scroller.clientWidth + 1);
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
 function PluginPillRow({ hasPill }: { hasPill: boolean }) {
   const viewportRef = useRef<View | null>(null);
   return (

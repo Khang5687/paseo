@@ -36,10 +36,9 @@ export function useComposerStatusLine(): ComposerStatusLineValue | null {
  * The phone's one thin line on the composer's top edge: the pane's tracks on the left ("Your
  * turn · 2 working", tasks, changes), the draft history on the right.
  *
- * On a wide layout the tracks float over the transcript and the draft history sits above the
- * composer as its own pill. On a phone with the keyboard up those two rows, plus the transcript
- * clearance the floating row needs, left about two lines of chat. Here they share one row that is
- * part of the composer's layout, so the transcript ends above it and nothing covers a message.
+ * On a wide layout that row floats over the transcript. On a phone with the keyboard up the
+ * transcript clearance a floating row needs left about two lines of chat. Here the row is part of
+ * the composer's layout, so the transcript ends above it and nothing covers a message.
  *
  * The line takes no room when it has nothing to show. Pills come and go on their own (a plugin
  * pill, the changes pill), so the track bar counts them and reports it before the paint: measured

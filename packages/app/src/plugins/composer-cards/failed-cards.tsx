@@ -17,6 +17,8 @@ interface FailedCard {
 const useFailures = create<{ cards: readonly FailedCard[] }>(() => ({ cards: [] }));
 
 export function cardFailed(card: FailedCard): void {
+  // A card that crashes while it is updated tells it twice: once per try.
+  forgetCardFailure(card.chat, card.id);
   useFailures.setState(({ cards }) => ({ cards: [...cards, card] }));
 }
 

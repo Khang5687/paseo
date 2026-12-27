@@ -214,6 +214,22 @@ describe("the one place for an open card", () => {
     expect(shown([plugin("send", "host-a", CrashingCard), plugins[1]!])).toBe("post");
   });
 
+  it("leaves the card he opened alone when a crashed card is asked to open", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { shown, tell, plugins } = twoCards({ send: false, post: false });
+    let openCrashed = () => {};
+    const crashing = plugin("send", "host-a", ({ open }) => {
+      openCrashed = open;
+      throw new Error("boom");
+    });
+    const installed = [crashing, plugins[1]!];
+    shown(installed);
+    tell("post", (card) => card.open());
+    act(() => openCrashed());
+    expect(shown(installed)).toBe("post");
+  });
+
   /** The two cards, whose plugins have a pill that asks him, and the cursor in or out of the box. */
   function whileTyping(asks: { send: boolean; post: boolean }, hasPill = true) {
     const cards = twoCards(asks);
