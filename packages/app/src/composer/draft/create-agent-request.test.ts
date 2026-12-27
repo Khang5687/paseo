@@ -2,7 +2,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, AttachmentStore } from "@/attachments/types";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
-import { requestWorkspaceDraftAgent } from "./create-agent-request";
+import { requestDraftTabAgent, requestWorkspaceDraftAgent } from "./create-agent-request";
+
+/** What the device keeps; an app that is killed and opened again reads the same. */
+const device = vi.hoisted(() => new Map<string, string>());
+
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: {
+    getItem: async (key: string) => device.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      device.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      device.delete(key);
+    },
+  },
+}));
 
 function createFakeStore(
   bytesById: Record<string, Uint8Array>,
@@ -36,6 +51,87 @@ function createFakeStore(
     async garbageCollect() {},
   };
 }
+
+/** Takes uploads under new names, and makes one chat per creation key, as the host does. */
+function createHost() {
+  const chats = new Map<string, { id: string; request: string }>();
+  const uploads: string[] = [];
+  const link = { isLost: false };
+  const client = {
+    getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
+    uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
+      const id = `upload_${uploads.push(input.fileName)}`;
+      return {
+        requestId: id,
+        file: {
+          type: "uploaded_file" as const,
+          id,
+          fileName: input.fileName,
+          mimeType: input.mimeType,
+          size: input.bytes.byteLength,
+          path: `/uploads/${id}`,
+        },
+        error: null,
+      };
+    },
+    createAgent: async ({ idempotencyKey, ...intent }: { idempotencyKey: string }) => {
+      const request = JSON.stringify(intent);
+      const chat = chats.get(idempotencyKey) ?? { id: `chat_${chats.size + 1}`, request };
+      if (chat.request !== request) throw new Error("agent_request_key_conflict");
+      chats.set(idempotencyKey, chat);
+      // The chat is made, and the app is gone before it hears so.
+      if (link.isLost) throw new Error("closed");
+      return { id: chat.id };
+    },
+  } as unknown as DaemonClient;
+  return { client, chats, uploads, link };
+}
+
+describe("requestDraftTabAgent", () => {
+  afterEach(() => {
+    __setAttachmentStoreForTests(null);
+    device.clear();
+  });
+
+  const photo = (id: string): AttachmentMetadata => ({
+    id,
+    mimeType: "image/jpeg",
+    storageType: "web-indexeddb",
+    storageKey: id,
+    fileName: `${id}.jpg`,
+    byteSize: 1,
+    createdAt: 1,
+  });
+  const send = (client: DaemonClient) =>
+    requestDraftTabAgent(client, {
+      draftId: "draft",
+      request: {
+        config: { provider: "claude", cwd: "/repo" },
+        workspaceId: "ws-1",
+        initialPrompt: "Look at these two photos",
+        clientMessageId: "draft:initial-message",
+      },
+      images: [photo("img1"), photo("img2")],
+      attachments: [],
+    });
+
+  it("lands in the first chat when the app is closed before the host's answer and sends again", async () => {
+    __setAttachmentStoreForTests(
+      createFakeStore({ img1: new Uint8Array([1]), img2: new Uint8Array([2]) }),
+    );
+    const host = createHost();
+
+    host.link.isLost = true;
+    await expect(send(host.client)).rejects.toThrow("closed");
+    host.link.isLost = false;
+
+    await expect(send(host.client)).resolves.toEqual({ id: "chat_1" });
+    expect(host.chats.size).toBe(1);
+    expect(host.uploads).toEqual(["img1.jpg", "img2.jpg"]);
+    // Nothing is left on the device once the chat is made.
+    expect([...device.keys()].filter((key) => key.includes("upload"))).toEqual([]);
+  });
+});
 
 describe("requestWorkspaceDraftAgent", () => {
   afterEach(() => {
