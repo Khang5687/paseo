@@ -1,3 +1,5 @@
+/* oxlint-disable */
+// Style rules are off here: a throwaway plugin that only has to draw every slot.
 // Lab: one plugin with every slot the owner's own plugins use, and the building blocks they use.
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import {
@@ -9,6 +11,7 @@ import {
   TextInput,
 } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
+import { PICTURE } from "./picture";
 import {
   ActivityIndicator,
   Animated,
@@ -37,6 +40,8 @@ function Card({ title }: { title: string }) {
   );
 }
 
+let applyPicture = () => {};
+
 function Screen() {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -63,6 +68,9 @@ function Screen() {
           transform: [{ translateX: x }],
         }}
       />
+      <Pressable onPress={() => applyPicture()}>
+        <Text style={{ color: "#a08cff" }}>Use the lab picture</Text>
+      </Pressable>
       <Pressable onPress={() => setOpen(true)}>
         <Text style={{ color: "#a08cff" }}>Open the box</Text>
       </Pressable>
@@ -89,6 +97,17 @@ const Item = ({ currentScreen, openScreen }: PluginSidebarItemProps) => (
 );
 
 export default function contribute(client: PluginClientContext) {
+  const picture = async () => ({ base64: PICTURE, mimeType: "image/jpeg" as const });
+  client.addSkin({
+    id: "bright",
+    name: "Lab picture",
+    version: "1",
+    appearance: "light",
+    intensity: { home: 1, workspace: 1, utility: 1 },
+    loadImage: picture,
+    loadThumbnail: picture,
+  });
+  applyPicture = () => void client.applySkin("bright");
   client.addScreen({ id: "slots", title: "Lab slots", Component: Screen });
   client.addSidebarHeaderItem({ id: "slots", title: "Lab slots", Component: Item });
   client.addProjectRailItem({ id: "slots", title: "Lab slots", icon: "Gauge", screen: "slots" });

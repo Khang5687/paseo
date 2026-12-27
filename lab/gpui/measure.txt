@@ -1,5 +1,5 @@
 BUILD_RUN=
-ROUNDS=0
+ROUNDS=1
 PICTURES=1
 TELEX=1
-# plugin allowed at the start
+# files, project page, background picture, real keys, one round

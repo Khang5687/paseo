@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { connect } from "./daemon.mjs";
+import { extras } from "./extras.mjs";
 
 const [, , phase, seedFile, outArg, roundsArg] = process.argv;
 const out = path.resolve(outArg);
@@ -680,7 +681,26 @@ async function background() {
   await client.close();
 }
 
-const phases = { calibrate, measure, telex, background };
+const phases = {
+  calibrate,
+  measure,
+  telex,
+  background,
+  extras: () =>
+    extras({
+      APPS,
+      places: JSON.parse(readFileSync(path.join(out, "places.json"), "utf8")),
+      seed,
+      log,
+      sleep,
+      press,
+      tell,
+      quit,
+      windowOf,
+      mainPid,
+      connect,
+    }),
+};
 if (existsSync(path.join(import.meta.dirname, "pictures.mjs"))) {
   phases.pictures = async () => {
     const { pictures } = await import("./pictures.mjs");

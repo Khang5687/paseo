@@ -86,9 +86,11 @@ jobs:
           node lab/gpui/daemon.mjs "$RUNNER_TEMP/seed.json"
       - name: Where things are
         run: node lab/gpui/measure.mjs calibrate "$RUNNER_TEMP/seed.json" "$OUT"
-      - name: Vietnamese Telex
+      - name: Vietnamese Telex, and the owner's keys
         if: env.TELEX == '1'
-        run: node lab/gpui/measure.mjs telex "$RUNNER_TEMP/seed.json" "$OUT"
+        run: |
+          node lab/gpui/measure.mjs telex "$RUNNER_TEMP/seed.json" "$OUT"
+          node lab/gpui/measure.mjs extras "$RUNNER_TEMP/seed.json" "$OUT"
       - name: Measure
         if: env.ROUNDS != '' && env.ROUNDS != '0'
         run: node lab/gpui/measure.mjs measure "$RUNNER_TEMP/seed.json" "$OUT" "$ROUNDS"
