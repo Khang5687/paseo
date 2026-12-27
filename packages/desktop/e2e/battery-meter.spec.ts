@@ -5,7 +5,9 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { createGzip } from "node:zlib";
 import { chromium, expect, test, type Page } from "@playwright/test";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { hideDeveloperToasts } from "../../app/e2e/support/developer-ui.mjs";
@@ -39,6 +41,8 @@ import { measureUse, type WindowUse } from "./support/processor-time";
  *   PASEO_BATTERY_BUILDS=<json>      [{ "name", "web", "main" }]: a web export made with
  *                                    PASEO_WEB_PLATFORM=electron, and the desktop's main.js
  *   PASEO_BATTERY_OUT=<dir>          where report.json, report.md and the profiles go
+ *   PASEO_BATTERY_SOAK_MINUTES=10    instead of the cases, how the first build's memory grows: this
+ *                                    long with one agent writing, then as long switching chats
  *   PASEO_BATTERY_WINDOW_MS=30000    length of each case
  *   PASEO_BATTERY_ROUNDS=3           launches per build
  *   PASEO_BATTERY_PLUGINS=6          plugins, each with a process of its own
@@ -56,6 +60,7 @@ const WORKSPACES_PER_PROJECT = 5;
 const TURNS = Number(process.env.PASEO_BATTERY_TURNS ?? 10);
 const READ_CHATS = 5;
 const SWITCHES = 12;
+const SOAK_MINUTES = Number(process.env.PASEO_BATTERY_SOAK_MINUTES ?? 0);
 const PROFILE_MS = 10_000;
 const START_SETTLE_MS = 60_000;
 const HISTORY_MODEL = "ten-second-stream";
@@ -494,6 +499,122 @@ async function measureBuild(input: {
   }
 }
 
+interface MemoryReading {
+  phase: string;
+  minute: number;
+  heapMb: number;
+  domNodes: number;
+  listeners: number;
+  /** Memory by kind of process. */
+  processesMb: Record<string, number>;
+}
+
+/** What is left after a garbage collection; the rest is no growth. */
+async function readMemory(app: DesktopApp): Promise<Omit<MemoryReading, "phase" | "minute">> {
+  await app.page.send("HeapProfiler.collectGarbage");
+  const use = await measureUse({
+    electronPid: app.pid,
+    main: app.main,
+    page: app.page,
+    work: () => delay(1_000),
+  });
+  const { metrics } = await app.page.send<{ metrics: { name: string; value: number }[] }>(
+    "Performance.getMetrics",
+  );
+  return {
+    heapMb: use.page.heapMb,
+    domNodes: use.page.domNodes,
+    listeners: metrics.find(({ name }) => name === "JSEventListeners")?.value ?? 0,
+    processesMb: Object.fromEntries(
+      Object.entries(use.processes).map(([kind, entry]) => [kind, entry.memoryMb]),
+    ),
+  };
+}
+
+async function saveHeap(page: DevTools, name: string): Promise<void> {
+  const file = createGzip();
+  const written = pipeline(file, createWriteStream(path.join(OUT, `${name}.heapsnapshot.gz`)));
+  page.on("HeapProfiler.addHeapSnapshotChunk", (params) => {
+    file.write((params as { chunk: string }).chunk);
+  });
+  await page.send("HeapProfiler.takeHeapSnapshot", { reportProgress: false });
+  file.end();
+  await written;
+}
+
+async function soak(build: Build, url: string, scene: Scene): Promise<MemoryReading[]> {
+  const chats = [...scene.read, ...scene.writers, scene.open];
+  const app = await launch(build, url);
+  const readings: MemoryReading[] = [];
+  const phases = [
+    {
+      name: "an agent writes in the open chat",
+      writers: [scene.open],
+      minute: () => delay(60_000),
+    },
+    {
+      name: "going from chat to chat",
+      writers: [],
+      minute: () =>
+        app.drive(async (page) => {
+          const end = Date.now() + 60_000;
+          for (let index = 0; Date.now() < end; index += 1) {
+            await openChat(page, chats[index % chats.length]);
+            await page.waitForTimeout(1_000);
+          }
+        }),
+    },
+  ];
+  try {
+    await app.drive(async (page) => {
+      await hideDeveloperToasts(page);
+      await settleStartup(page, scene);
+      for (const chat of chats) await openChat(page, chat);
+    });
+    await delay(START_SETTLE_MS);
+    await app.page.send("HeapProfiler.enable");
+    for (const phase of phases) {
+      for (const { agentId } of phase.writers) {
+        await scene.client.sendAgentMessage(agentId, "Write.");
+      }
+      await saveHeap(app.page, `before ${phase.name}`.replaceAll(" ", "-"));
+      readings.push({ phase: phase.name, minute: 0, ...(await readMemory(app)) });
+      for (let minute = 1; minute <= SOAK_MINUTES; minute += 1) {
+        await phase.minute();
+        readings.push({ phase: phase.name, minute, ...(await readMemory(app)) });
+        await writeFile(path.join(OUT, "report.json"), JSON.stringify(readings, null, 2));
+      }
+      for (const { agentId } of phase.writers) await scene.client.cancelAgent(agentId);
+    }
+    await saveHeap(app.page, "at-the-end");
+    return readings;
+  } finally {
+    await app.close();
+  }
+}
+
+function summarizeSoak(readings: MemoryReading[]): string {
+  const kinds = ["renderer", "main", "GPU", "daemon"];
+  const columns = ["phase", "minute", "heap MB", "DOM nodes", "listeners"];
+  const row = (cells: Array<string | number>) => `| ${cells.join(" | ")} |`;
+  return `${[
+    "Memory after a garbage collection, minute by minute.",
+    "",
+    row([...columns, ...kinds.map((kind) => `${kind} MB`)]),
+    row([...columns, ...kinds].map(() => "---")),
+    ...readings.map((reading) =>
+      row([
+        reading.phase,
+        reading.minute,
+        reading.heapMb.toFixed(1),
+        reading.domNodes,
+        reading.listeners,
+        ...kinds.map((kind) => (reading.processesMb[kind] ?? 0).toFixed(0)),
+      ]),
+    ),
+  ].join("\n")}\n`;
+}
+
 /** WindowServer draws for every app on the Mac, so it stays out of the sum. */
 function totalSeconds(processes: WindowUse["processes"]): number {
   return Object.entries(processes)
@@ -641,6 +762,12 @@ describe("Battery meter", () => {
       const urls = servers.map((server) => `http://localhost:${server.port}`);
       worker = await startE2EWorker(0, { environment: { PASEO_CORS_ORIGINS: urls.join(",") } });
       scene = await seedScene(pluginRoot);
+      if (SOAK_MINUTES > 0) {
+        const summary = summarizeSoak(await soak(builds[0], urls[0], scene));
+        await writeFile(path.join(OUT, "report.md"), summary);
+        console.log(summary);
+        return;
+      }
       for (let round = 0; round < ROUNDS; round += 1) {
         const order = builds.map((build, index) => ({ build, url: urls[index] }));
         if (round % 2 === 1) order.reverse();

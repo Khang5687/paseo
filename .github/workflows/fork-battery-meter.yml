@@ -3,7 +3,8 @@
 #
 # Push a commit to a branch `meter/<name>`: that commit is what is measured. A `Meter-Base: <sha>`
 # line in its message adds a second build, measured on the same machine in the same run. Both
-# commits must be fork main or hold it. The tables are in the run's summary; `report-*` holds the
+# commits must be fork main or hold it. A `Meter-Soak: 10` line measures how memory grows instead,
+# ten minutes for each of its two halves. The tables are in the run's summary; `report-*` holds the
 # numbers and one CPU profile and trace per case.
 name: Fork Battery Meter
 
@@ -22,10 +23,12 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       builds: ${{ steps.plan.outputs.builds }}
+      soak: ${{ steps.plan.outputs.soak }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: plan
         run: |
+          echo "soak=$(git log -1 --format='%(trailers:key=Meter-Soak,valueonly)' | tr -dc '0-9')" >> "$GITHUB_OUTPUT"
           base="$(git log -1 --format='%(trailers:key=Meter-Base,valueonly)' | tr -d '[:space:]')"
           after='{"name":"after","sha":"'"$GITHUB_SHA"'"}'
           if [[ "$base" =~ ^[0-9a-f]{40}$ ]]; then
@@ -151,6 +154,7 @@ jobs:
           fi
         env:
           PASEO_BATTERY_METER: "1"
+          PASEO_BATTERY_SOAK_MINUTES: ${{ needs.plan.outputs.soak || '0' }}
           PASEO_BATTERY_OUT: ${{ runner.temp }}/battery
           # Only so the shared setup starts no Metro.
           E2E_WEB_DIST_DIR: ${{ runner.temp }}/apps/app-after/app/dist

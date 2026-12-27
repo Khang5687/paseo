@@ -23,6 +23,10 @@ npx playwright test --config=playwright.config.ts --project=desktop --retries=0 
 
 Do nothing else on that machine meanwhile. The spec's header lists the settings.
 
+## Memory growth
+
+A commit with the trailer `Meter-Soak: 10` measures memory instead, for one build: ten minutes with an agent writing in the open chat, then ten of going from chat to chat. The table has a row a minute, each read after a garbage collection. Three heap snapshots are in the artifacts; open the first and the last in Chrome's DevTools and compare them to see what stayed.
+
 ## Read the numbers
 
 - **Processor seconds per minute** is the number to compare: 60 is one core fully busy. It counts every process of the app, the daemon and, on a Mac, the window server's work for the window.
