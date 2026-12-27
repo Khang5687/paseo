@@ -23,9 +23,11 @@ patch(
 );
 const input = "packages/app/src/composer/input/input.tsx";
 // #685 writes the line a little differently.
-const sent = readFileSync(input, "utf8").includes("        sendTapGuard.sent();\n        handleDefault")
-  ? "        sendTapGuard.sent();\n        handleDefault"
-  : "      sendTapGuard?.sent();\n      handleDefault";
+const sent = [
+  "        sendTapGuard?.sent();\n        pressSend",
+  "        sendTapGuard.sent();\n        handleDefault",
+  "      sendTapGuard?.sent();\n      handleDefault",
+].find((line) => readFileSync(input, "utf8").includes(line));
 patch(input, [sent, `      ${log("send", 'textInputRef.current?.getText() ?? ""')}\n${sent}`]);
 const box = "packages/app/src/components/ui/text-input/text-input.native.tsx";
 const drop = "            resetTextRef.current = nextText;\n";

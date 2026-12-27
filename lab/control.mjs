@@ -224,7 +224,13 @@ async function wholeWord(title, key, want, act, { slow = false, busy = false } =
   const left = shown();
   const at = log.findIndex(([, what]) => what === "send");
   const heard = log.find(([, what]) => what === "heard");
-  if (heard) waits.push(heard[0] - log[at][0]);
+  if (heard && at >= 0) (waits[key] ??= []).push(heard[0] - log[at][0]);
+  // Send came before the app had heard of any word: nothing goes, nothing is lost.
+  if (at < 0 && !got.length && left) {
+    console.log(`${key} ${want}: no Send, the words stay in the box "${left}"`);
+    count(key, "tap before any word, words stay");
+    return clear();
+  }
   const whole = got.filter((text) => text === want).length;
   const short = got.filter((text) => text !== want);
   console.log(`${key} ${want}: arrived ${JSON.stringify(got)}; box "${left}"; ${line(log.slice(Math.max(0, at - 1)))}`);
@@ -235,8 +241,11 @@ async function wholeWord(title, key, want, act, { slow = false, busy = false } =
   check(`${key} ${want}`, whole === 1 && !short.length && !left);
   if (left) await clear();
 }
-const waits = [];
-const behindLast = (letters, behind, gap = 100) => {
+const waits = {};
+/** A first word that the app has for sure, then the last word and Send in one go. */
+const behindLast = async (letters, behind, gap = 100) => {
+  press("ok ");
+  await sleep(900);
   const keys = keysAt(letters, gap);
   const first = keys.at(-1).up + behind;
   touch([...keys, { at: sendAt, down: first, up: first + 30 }]);
@@ -436,9 +445,15 @@ for (const variant of variants) {
       const each = async (title, key, list, options) => {
         for (const [i, [letters, want]] of list.entries())
           await step(`${key} ${letters}`, () =>
-            wholeWord(title, `${variant} ${key}`, want.normalize(), () => behindLast(letters, [10, 40, 80, 120][i % 4]), options));
+            wholeWord(title, `${variant} ${key}`, `ok ${want.normalize()}`, () => behindLast(letters, [10, 40, 80, 120][i % 4]), options));
       };
       await each(quiet, "Send behind the last letter", [...words, ...words]);
+      for (const [i, [letters, want]] of words.slice(0, 8).entries())
+        await step(`usual ${letters}`, () =>
+          wholeWord(quiet, `${variant} Send a while after the last letter`, `ok ${want.normalize()}`, () => behindLast(letters, 500 + i * 60)));
+      for (const [i, [letters, want]] of words.slice(0, 4).entries())
+        await step(`space ${letters}`, () =>
+          wholeWord(quiet, `${variant} Send right behind a space`, `ok ${want.normalize()}`, () => behindLast(`${letters} `, 10 + i * 30)));
       for (let i = 0; i < 6; i += 1) await step(`hello glass ${i}`, () => quickHello(quiet, `${variant} hi, Send, hello on the glass`, true));
       await step("paste", async () => {
         await type(isEnglish ? "copied" : "cheps");
@@ -446,7 +461,9 @@ for (const variant of variants) {
         shell("input keycombination 113 29; input keycombination 113 52");
         await sleep(800);
         for (let i = 0; i < 4; i += 1)
-          await wholeWord(quiet, `${variant} Send behind a paste`, text, () => {
+          await wholeWord(quiet, `${variant} Send behind a paste`, `ok ${text}`, async () => {
+            press("ok ");
+            await sleep(900);
             shell("input keyevent 279");
             touch([{ at: sendAt, down: 0, up: 30 }]);
           });
@@ -474,8 +491,8 @@ for (const variant of variants) {
         await step(`queued ${letters}`, async () => {
           await host.sendAgentMessage(agents[busy], "work");
           await sleep(1500);
-          await wholeWord(busy, `${variant} queued behind the last letter`, want.normalize(), () => {
-            behindLast(letters, [10, 40, 80][i % 3]);
+          await wholeWord(busy, `${variant} queued behind the last letter`, `ok ${want.normalize()}`, async () => {
+            await behindLast(letters, [10, 40, 80][i % 3]);
             if (i === 0) picture(slug("queued"));
           }, { busy: true });
         });
@@ -502,7 +519,8 @@ for (const variant of variants) {
           await sleep(1500);
           await host.waitForFinish(agents[busy], 60_000);
         });
-      console.log(`${variant} waits in ms: ${waits.splice(0).sort((a, b) => a - b).join(" ")}`);
+      for (const [key, ms] of Object.entries(waits))
+        if (key.startsWith(variant)) console.log(`waits in ms, ${key}: ${ms.sort((a, b) => a - b).join(" ")}`);
       continue;
     }
     if (process.env.LAB.endsWith("p")) {
