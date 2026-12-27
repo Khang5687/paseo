@@ -6,6 +6,7 @@ import { readSavedContent } from "@/downloads/saved-content";
 import { saveFile } from "@/downloads/save-file";
 import type { OpenWithFile } from "@/downloads/open-with";
 import type { SaveOutcome, SavePreferences } from "@/downloads/types";
+import type { OfflineFile } from "@/offline-files/store";
 import type { OfflineSaveProgress, OfflineSaveResult } from "@/offline-files/saver";
 import type { HostProfile } from "@/types/host-connection";
 import { buildDaemonWebSocketUrl } from "@/utils/daemon-endpoints";
@@ -119,6 +120,15 @@ interface DownloadState {
     saveFile?: typeof saveFile;
     readSaved?: typeof readSavedContent;
     fetchFile?: typeof fetch;
+  }) => Promise<void>;
+
+  /** Puts a copy this device already has where a Download goes; the host is not asked. */
+  deliverSaved: (params: {
+    file: OfflineFile;
+    fileName: string;
+    destination: SavePreferences;
+    saveFile?: typeof saveFile;
+    readSaved?: typeof readSavedContent;
   }) => Promise<void>;
 
   updateProgress: (id: string, progress: DownloadProgress) => void;
@@ -268,6 +278,30 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
       );
     } catch (error) {
       get().failDownload(id, downloadProblem(error));
+    }
+  },
+
+  deliverSaved: async ({
+    file,
+    fileName,
+    destination,
+    saveFile: save = saveFile,
+    readSaved = readSavedContent,
+  }) => {
+    const id = addDownloadEntry({ serverId: file.serverId, scopeId: file.serverId, fileName });
+    try {
+      get().completeDownload(
+        id,
+        await save({
+          content: await readSaved(file, fileName),
+          fileName,
+          mimeType: file.mimeType,
+          byteLength: file.size,
+          preferences: destination,
+        }),
+      );
+    } catch (error) {
+      get().failDownload(id, error instanceof Error ? error.message : i18n.t("downloads.failed"));
     }
   },
 

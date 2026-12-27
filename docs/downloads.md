@@ -32,7 +32,9 @@ The note says where the file went and what it can do next: Show in folder on des
 
 ## Open with
 
-On Android a file Paseo cannot show is handed to an app that can. `FileHandOff` (`downloads/file-hand-off.tsx`) is that page's main action, on the file page and on the Saved page, with Share as the small second choice. The offline copy bar above a file Paseo does show has both too. An APK gets Install in its place where the build may install packages.
+A file Paseo cannot show has one page, `FileCard` (`file-pane/file-card.tsx`), in a workspace tab and on the Saved screen: icon, name, size, then the actions. On Android the first is Open with (Install for an APK where the build may install packages), then Download, with Share and Send to small under them. Elsewhere it is Download and Send to. Download on a Saved copy (`deliverSaved` in `download-store.ts`) works with every host asleep.
+
+A file Paseo does show has Open with in its file menu, next to Download (`workspace/file-actions`), and on the bar over an offline copy.
 
 `downloads/open-with.android.ts` calls `paseoFiles.chooseApp`, which starts Android's chooser with read access to one file. The chooser always lists the apps, where a plain `ACTION_VIEW` goes straight to the one the owner once answered "Always" for. The type comes from `openWithType`: hosts report `application/octet-stream` for most binaries, and few apps claim that, so the type Android knows for the file's extension stands in. When no app claims the type, the same file goes out once more as `*/*`, which lists every app that opens anything.
 
