@@ -28,16 +28,16 @@ describe("synced loader step ticker", () => {
     const { ticker, published } = startRecordingTicker();
 
     const stop = ticker.run();
-    vi.advanceTimersByTime(949);
+    vi.advanceTimersByTime(999);
     stop();
 
     expect(published).toEqual([
       { step: 0, atMs: 0 },
-      { step: 1, atMs: 159 },
-      { step: 2, atMs: 317 },
-      { step: 3, atMs: 475 },
-      { step: 4, atMs: 634 },
-      { step: 5, atMs: 792 },
+      { step: 1, atMs: 167 },
+      { step: 2, atMs: 334 },
+      { step: 3, atMs: 500 },
+      { step: 4, atMs: 667 },
+      { step: 5, atMs: 834 },
     ]);
   });
 
@@ -49,16 +49,16 @@ describe("synced loader step ticker", () => {
     stop();
     vi.advanceTimersByTime(10_000);
     const stopAgain = ticker.run();
-    vi.advanceTimersByTime(80);
+    vi.advanceTimersByTime(105);
     stopAgain();
 
-    // Stopped 83 ms into step 2, so step 3 comes 75 ms after the loader runs again.
+    // Stopped 67 ms into step 2, so step 3 comes 100 ms after the loader runs again.
     expect(published).toEqual([
       { step: 0, atMs: 0 },
-      { step: 1, atMs: 159 },
-      { step: 2, atMs: 317 },
+      { step: 1, atMs: 167 },
+      { step: 2, atMs: 334 },
       { step: 2, atMs: 10_400 },
-      { step: 3, atMs: 10_475 },
+      { step: 3, atMs: 10_500 },
     ]);
   });
 
@@ -66,16 +66,16 @@ describe("synced loader step ticker", () => {
     const { ticker, published } = startRecordingTicker();
 
     const stop = ticker.run();
-    // The thread is busy for 400 ms, so the wake-up due at 159 ms happens at 559 ms.
+    // The thread is busy for 400 ms, so the wake-up due at 167 ms happens at 567 ms.
     vi.setSystemTime(400);
-    vi.advanceTimersByTime(159);
-    vi.advanceTimersByTime(75);
+    vi.advanceTimersByTime(167);
+    vi.advanceTimersByTime(100);
     stop();
 
     expect(published).toEqual([
       { step: 0, atMs: 0 },
-      { step: 3, atMs: 559 },
-      { step: 4, atMs: 634 },
+      { step: 3, atMs: 567 },
+      { step: 4, atMs: 667 },
     ]);
   });
 
@@ -84,17 +84,17 @@ describe("synced loader step ticker", () => {
 
     const stopFirst = ticker.run();
     const stopSecond = ticker.run();
-    vi.advanceTimersByTime(160);
+    vi.advanceTimersByTime(167);
     expect(published.map((entry) => entry.step)).toEqual([0, 1]);
     expect(vi.getTimerCount()).toBe(1);
 
     stopFirst();
-    vi.advanceTimersByTime(158);
+    vi.advanceTimersByTime(167);
     expect(published.map((entry) => entry.step)).toEqual([0, 1, 2]);
 
     stopSecond();
     expect(vi.getTimerCount()).toBe(0);
-    vi.advanceTimersByTime(950);
+    vi.advanceTimersByTime(1000);
     expect(published.map((entry) => entry.step)).toEqual([0, 1, 2]);
   });
 });

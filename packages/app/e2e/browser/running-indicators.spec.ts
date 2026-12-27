@@ -45,17 +45,17 @@ const PAINTS_PER_SECOND_BUDGET = 4;
 // The elapsed counter's repaint reports the whole viewport as its clip once a second. Sixty
 // indicator frames a second repainted seventy viewports' worth.
 const PAINTED_VIEWPORTS_PER_SECOND_BUDGET = 4;
-const LOADER_PERIOD_MS = 950;
+const LOADER_PERIOD_MS = 1_000;
 const LOADER_STEP_MS = LOADER_PERIOD_MS / 6;
 const STATUS_RING_PERIOD_MS = 900;
 const STATUS_RING_STEPS = 27;
 // Thirty ring positions a second, plus the few frames a second the rest of the page draws. A ring
 // that turns with the display draws sixty or more.
 const RING_ONLY_FRAMES_PER_SECOND_BUDGET = 36;
-// Thirty ring and shimmer positions a second, the loader's six, and the few frames a second the
-// rest of the page draws. A shimmer that moves with the display draws sixty or more, and one whose
-// steps fall between the ring's draws up to sixty.
-const RUNNING_TURN_FRAMES_PER_SECOND_BUDGET = 42;
+// Thirty ring and shimmer positions a second, which the loader's six share, and the few frames a
+// second the rest of the page draws. A shimmer that moves with the display draws sixty or more, and
+// one whose steps fall between the ring's draws up to sixty.
+const RUNNING_TURN_FRAMES_PER_SECOND_BUDGET = 36;
 // A pass of the shimmer is a whole number of steps of 1000 / 30 ms; the mock's tool call label
 // gives a pass of about 1.4 s.
 const SHIMMER_MIN_STEPS = 30;
@@ -100,7 +100,7 @@ test.describe("Running indicators", () => {
         .toBeLessThan(MAIN_THREAD_COMMITS_PER_SECOND_BUDGET);
       expect.soft(indicatorRenders(renders)).toEqual([]);
 
-      // The cadence is part of the design: six even steps in 950 ms, in order.
+      // The cadence is part of the design: six even steps in a second, in order.
       const steps = stepChanges.slice(1);
       expect.soft(steps.length).toBeGreaterThan(12);
       for (let index = 1; index < steps.length; index += 1) {

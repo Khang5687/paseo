@@ -82,7 +82,7 @@ So an indicator moves in steps, and the step count is its frame rate:
 
 | Indicator         | Positions                                              | Frames a second |
 | ----------------- | ------------------------------------------------------ | --------------- |
-| Loader            | 6 per 950 ms                                           | 6               |
+| Loader            | 6 per second                                           | 6               |
 | Status ring       | 27 per 900 ms (`STATUS_RING_STEPS`)                    | 30              |
 | Tool-call shimmer | 30 to 69 per pass, by label length (`getShimmerCycle`) | 30              |
 
@@ -102,9 +102,8 @@ frames a second for both. A shimmer whose steps fell between the ring's would ho
   changes by at most half a step, 17 ms in 1 to 2.3 seconds.
 - Each shimmer still starts its own pass when it appears, so the highlight enters from the left.
   The pass starts at the beginning of the current step, not at mount.
-- The loader's steps are 158 ms long and are not on the grid. Measured in Chromium, a running turn
-  draws about 36 frames a second: 30 for the ring and the shimmer, the rest for the loader and the
-  elapsed counter.
+- Each of the loader's steps is five grid steps, so its changes cost no frames of their own. At
+  158 ms a step they fell between the ring's, and a running turn drew 36 frames a second.
 
 The words of a reply being written move on the same grid, for the same reason; see
 [agent-stream-performance.md](agent-stream-performance.md#invariants).

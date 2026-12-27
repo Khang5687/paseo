@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { getSyncedLoaderDotOpacity, getSyncedLoaderStep } from "./state";
 
 describe("synced loader state", () => {
-  test("advances through six wall-clock-aligned steps every 950 milliseconds", () => {
-    const sampleTimes = [0, 158, 159, 316, 317, 474, 475, 633, 634, 791, 792, 949, 950];
+  test("advances through six wall-clock-aligned steps every second", () => {
+    const sampleTimes = [0, 166, 167, 333, 334, 499, 500, 666, 667, 833, 834, 999, 1000];
 
     const steps = sampleTimes.map(getSyncedLoaderStep);
 
