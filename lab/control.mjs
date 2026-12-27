@@ -297,7 +297,7 @@ for (const variant of variants) {
     await film("q-post-fails", async () => {
       const ready = listOf(poster).find((p) => p.state === "ready");
       post3(["take", ready.id, "--out", "/tmp/taken"]);
-      await expectWords(/^Posting…$|posts? waits?$/);
+      await expectWords(/^Post waits \+2$|^Posting/);
       await say("q1-posting");
       post3(["failed", ready.id, "The forum asked for a new login."]);
       await waitFor("post-card");
@@ -385,7 +385,7 @@ for (const variant of variants) {
       await tap("message-input-root");
       await type("MyDraft");
       await say("v1-typing");
-      await askSend(oneFile);
+      await askSend([{ text: "The truck is ten minutes late today." }], { chat_name: "Mai" });
       await sleep(4000);
       await say("v2-send-waits-in-the-pill");
       if (await has("send-card")) throw new Error("a card opened while he types");
