@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/contexts/toast-api-context";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useAppSettings } from "@/hooks/use-settings";
-import { useHostFeature } from "@/runtime/host-features";
+import { useHostFeature, type HostFeatureName } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { HostOfflineConnectionBanner } from "@/screens/settings/host-page";
 import { MuteAudioWhileDictatingRow } from "./mute-audio-row";
@@ -68,27 +68,24 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Its own component so the page stays under the complexity limit; hidden on hosts without alerts.
-function NoTextWarningRow(props: {
-  serverId: string;
+interface FeatureSwitchRowProps {
+  label: string;
+  hint: string;
+  envVar: string | undefined;
   value: boolean;
-  disabled: boolean;
+  disabled?: boolean;
   onChange: (value: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const supported = useHostFeature(props.serverId, "voiceAlerts");
-  if (!supported) return null;
-  return (
-    <FeatureSwitchRow
-      label={t("settings.voice.voiceMode.noTextWarning")}
-      hint={t("settings.voice.voiceMode.noTextWarningHint")}
-      envVar={undefined}
-      value={props.value}
-      disabled={props.disabled}
-      onChange={props.onChange}
-      testID="voice-no-text-warning"
-    />
-  );
+  testID?: string;
+}
+
+/** A switch for something newer hosts can do; hidden on hosts without `feature`. */
+function HostFeatureSwitchRow({
+  serverId,
+  feature,
+  ...row
+}: { serverId: string; feature: HostFeatureName } & Omit<FeatureSwitchRowProps, "envVar">) {
+  const supported = useHostFeature(serverId, feature);
+  return supported ? <FeatureSwitchRow {...row} envVar={undefined} /> : null;
 }
 
 export function HostVoicePage({ serverId }: { serverId: string }) {
@@ -120,9 +117,6 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
       mistralTtsSupported,
     ],
   );
-  const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
-  const thinkingSoundSupported = useHostFeature(serverId, "voiceThinkingSound");
-  const smartEndSupported = useHostFeature(serverId, "voiceSmartEnd");
   const micFlowSupported = useHostFeature(serverId, "voiceMicFlow");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const { settings: appSettings, updateSettings: updateAppSettings } = useAppSettings();
@@ -327,50 +321,55 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               onChange={setSendMode}
             />
           ) : null}
-          {sendBeepSupported ? (
-            <FeatureSwitchRow
-              label={t("settings.voice.voiceMode.sendBeep")}
-              hint={t("settings.voice.voiceMode.sendBeepHint")}
-              envVar={undefined}
-              value={features.voiceMode.sendBeep !== false}
-              disabled={isOffline}
-              onChange={setSendBeep}
-              testID="voice-send-beep"
-            />
-          ) : null}
-          <NoTextWarningRow
+          <HostFeatureSwitchRow
             serverId={serverId}
+            feature="voiceSendBeep"
+            label={t("settings.voice.voiceMode.sendBeep")}
+            hint={t("settings.voice.voiceMode.sendBeepHint")}
+            value={features.voiceMode.sendBeep !== false}
+            disabled={isOffline}
+            onChange={setSendBeep}
+            testID="voice-send-beep"
+          />
+          <HostFeatureSwitchRow
+            serverId={serverId}
+            feature="voiceAlerts"
+            label={t("settings.voice.voiceMode.noTextWarning")}
+            hint={t("settings.voice.voiceMode.noTextWarningHint")}
             value={features.voiceMode.noTextWarning !== false}
             disabled={isOffline}
             onChange={setNoTextWarning}
+            testID="voice-no-text-warning"
           />
-          {thinkingSoundSupported ? (
-            <FeatureSwitchRow
-              label={t("settings.voice.voiceMode.thinkingSound")}
-              hint={t("settings.voice.voiceMode.thinkingSoundHint")}
-              envVar={undefined}
-              value={features.voiceMode.thinkingSound === true}
-              disabled={isOffline}
-              onChange={setThinkingSound}
-              testID="voice-thinking-sound"
-            />
-          ) : null}
-          {smartEndSupported ? (
-            <FeatureSwitchRow
-              label={t("settings.voice.voiceMode.smartEnd")}
-              hint={t("settings.voice.voiceMode.smartEndHint")}
-              envVar={undefined}
-              value={features.voiceMode.smartEnd === true}
-              disabled={isOffline}
-              onChange={setSmartEnd}
-              testID="voice-smart-end"
-            />
-          ) : null}
-          <TraceAudioRow
+          <HostFeatureSwitchRow
             serverId={serverId}
+            feature="voiceThinkingSound"
+            label={t("settings.voice.voiceMode.thinkingSound")}
+            hint={t("settings.voice.voiceMode.thinkingSoundHint")}
+            value={features.voiceMode.thinkingSound === true}
+            disabled={isOffline}
+            onChange={setThinkingSound}
+            testID="voice-thinking-sound"
+          />
+          <HostFeatureSwitchRow
+            serverId={serverId}
+            feature="voiceSmartEnd"
+            label={t("settings.voice.voiceMode.smartEnd")}
+            hint={t("settings.voice.voiceMode.smartEndHint")}
+            value={features.voiceMode.smartEnd === true}
+            disabled={isOffline}
+            onChange={setSmartEnd}
+            testID="voice-smart-end"
+          />
+          <HostFeatureSwitchRow
+            serverId={serverId}
+            feature="voiceTraceAudio"
+            label={t("settings.voice.voiceMode.traceAudio")}
+            hint={t("settings.voice.voiceMode.traceAudioHint")}
             value={features.voiceMode.traceAudio !== false}
             disabled={isOffline}
             onChange={setTraceAudio}
+            testID="voice-trace-audio"
           />
           {micFlowRows(micFlowSupported, isOffline, features.voiceMode, {
             setListenMode,
@@ -579,32 +578,6 @@ function CleanupRow({
 }
 
 /** Hidden until the host keeps turn audio for the voice trace. */
-function TraceAudioRow({
-  serverId,
-  value,
-  disabled,
-  onChange,
-}: {
-  serverId: string;
-  value: boolean;
-  disabled: boolean;
-  onChange: (value: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const supported = useHostFeature(serverId, "voiceTraceAudio");
-  if (!supported) return null;
-  return (
-    <FeatureSwitchRow
-      label={t("settings.voice.voiceMode.traceAudio")}
-      hint={t("settings.voice.voiceMode.traceAudioHint")}
-      envVar={undefined}
-      value={value}
-      disabled={disabled}
-      onChange={onChange}
-      testID="voice-trace-audio"
-    />
-  );
-}
 
 function SendModeRow({
   value,
@@ -825,7 +798,12 @@ function SideHelperModelRow({
       <SegmentedControl<string>
         value={value}
         onValueChange={onChange}
-        options={models.map((model) => ({ ...model, disabled }))}
+        options={models.map(({ value: model, label, testID }) => ({
+          value: model,
+          label,
+          testID,
+          disabled,
+        }))}
       />
     </SettingsRow>
   );
@@ -839,15 +817,7 @@ function FeatureSwitchRow({
   disabled = false,
   onChange,
   testID,
-}: {
-  label: string;
-  hint: string;
-  envVar: string | undefined;
-  value: boolean;
-  disabled?: boolean;
-  onChange: (value: boolean) => void;
-  testID?: string;
-}) {
+}: FeatureSwitchRowProps) {
   const { t } = useTranslation();
   return (
     <SettingsRow

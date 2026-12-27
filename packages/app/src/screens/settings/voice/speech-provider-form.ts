@@ -117,26 +117,41 @@ function hasNoFields(provider: SpeechProvider, kind: SpeechModelKind): boolean {
   return provider === "voice" || (provider === "mistral" && kind === "stt");
 }
 
-export function openSpeechProviderForm(
-  snapshot: SpeechProviderFormSnapshot,
-): SpeechProviderFormModel {
-  const { siteId, site, envOverrides } = snapshot;
-  const kind = SPEECH_SITE_KIND[siteId];
+/** What the site holds now, as the fields show it before anything is typed. */
+function readSavedValues(site: SpeechSite) {
   const savedOpenAi = site.provider === "openai" ? site : undefined;
   const initialOpenAi: OpenAiValues = {
     baseUrl: savedOpenAi?.baseUrl ?? "",
     voice: resolveOpenAiVoice(savedOpenAi?.voice),
   };
-  const initialLanguage = site.provider === "unknown" ? "" : (site.language ?? "");
   const savedElevenLabs = site.provider === "elevenlabs" ? site : undefined;
-  // The OpenRouter route picks from a list of voice names; the direct route takes a free voice id.
-  const initialElevenLabsVoice =
-    savedElevenLabs?.route === "openrouter"
-      ? resolveOpenRouterVoice(savedElevenLabs.voice)
-      : (savedElevenLabs?.voice ?? "");
-  const initialMistralVoice = resolveMistralVoice(
-    site.provider === "mistral" ? site.voice : undefined,
-  );
+  return {
+    savedOpenAi,
+    initialOpenAi,
+    initialLanguage: site.provider === "unknown" ? "" : (site.language ?? ""),
+    savedElevenLabs,
+    // The OpenRouter route picks from a list of voice names; the direct route takes a free voice id.
+    initialElevenLabsVoice:
+      savedElevenLabs?.route === "openrouter"
+        ? resolveOpenRouterVoice(savedElevenLabs.voice)
+        : (savedElevenLabs?.voice ?? ""),
+    initialMistralVoice: resolveMistralVoice(site.provider === "mistral" ? site.voice : undefined),
+  };
+}
+
+export function openSpeechProviderForm(
+  snapshot: SpeechProviderFormSnapshot,
+): SpeechProviderFormModel {
+  const { siteId, site, envOverrides } = snapshot;
+  const kind = SPEECH_SITE_KIND[siteId];
+  const {
+    savedOpenAi,
+    initialOpenAi,
+    initialLanguage,
+    savedElevenLabs,
+    initialElevenLabsVoice,
+    initialMistralVoice,
+  } = readSavedValues(site);
   // The daemon reports env vars for the provider that is in effect, so they only describe the
   // provider-specific fields while that provider is selected. Language applies to either STT provider.
   const savedFields = buildFieldSources(siteId, envOverrides);
@@ -299,6 +314,27 @@ export function openSpeechProviderForm(
     return { provider, ...(changed ? { voice: voice || null } : {}) };
   }
 
+  function buildOpenAiPatch(
+    next: SpeechProviderFormState,
+    languagePatch: Record<string, string | null>,
+  ): SpeechSitePatch {
+    const patch: Record<string, string | null> = { provider: "openai", ...languagePatch };
+    const apiKey = next.apiKey.trim();
+    if (apiKey) {
+      patch.apiKey = apiKey;
+    } else if (next.willClearApiKey) {
+      patch.apiKey = null;
+    }
+    if (selectedOpenAiModel !== null && !next.fields.model.readOnly) {
+      patch.model = selectedOpenAiModel.trim() || null;
+    }
+    for (const key of changedOpenAiFields(next)) {
+      if (next.fields[key].readOnly) continue;
+      patch[key] = next[key].trim() || null;
+    }
+    return patch as SpeechSitePatch;
+  }
+
   function buildSitePatch(next: SpeechProviderFormState): SpeechSitePatch {
     const { provider } = next;
     if (provider === "unknown") {
@@ -329,21 +365,7 @@ export function openSpeechProviderForm(
     if (provider === "mistral") {
       return buildVoiceOnlyPatch(provider, next, next.mistralVoice, initialMistralVoice);
     }
-    const patch: Record<string, string | null> = { provider: "openai", ...languagePatch };
-    const apiKey = next.apiKey.trim();
-    if (apiKey) {
-      patch.apiKey = apiKey;
-    } else if (next.willClearApiKey) {
-      patch.apiKey = null;
-    }
-    if (selectedOpenAiModel !== null && !next.fields.model.readOnly) {
-      patch.model = selectedOpenAiModel.trim() || null;
-    }
-    for (const key of changedOpenAiFields(next)) {
-      if (next.fields[key].readOnly) continue;
-      patch[key] = next[key].trim() || null;
-    }
-    return patch as SpeechSitePatch;
+    return buildOpenAiPatch(next, languagePatch);
   }
 
   function publish(next: SpeechProviderFormState): void {

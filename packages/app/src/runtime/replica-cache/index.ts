@@ -2323,6 +2323,34 @@ export class ReplicaCache {
     return allSyncRows;
   }
 
+  /**
+   * Drops the least recently saved chats, across every host, until the rows fit, and returns the
+   * bytes that are left. The sidebar rows stay, so every other cached chat still opens offline.
+   * Timelines in this write are kept: one of them is usually the chat on screen.
+   */
+  private async evictOldestTimelines(input: {
+    upserts: readonly ReplicaRow[];
+    projectedRows: Map<string, Map<string, ReplicaRowSize>>;
+    projectedBytes: Map<string, number>;
+    deletesByKey: Map<string, ReplicaRowKey>;
+    projectedTotal: number;
+  }): Promise<number> {
+    const { upserts, projectedRows, projectedBytes, deletesByKey } = input;
+    await this.orderStartupTimelines();
+    let { projectedTotal } = input;
+    const writtenKeys = new Set(upserts.map(pendingRowKey));
+    for (const [key, entry] of this.timelineSaveOrder) {
+      if (projectedTotal <= this.maxBytes) break;
+      if (writtenKeys.has(key)) continue;
+      const rows = projectedRows.get(entry.serverId);
+      if (rows && !rows.delete(rowKey(entry))) continue;
+      projectedTotal -= entry.bytes;
+      projectedBytes.set(entry.serverId, (projectedBytes.get(entry.serverId) ?? 0) - entry.bytes);
+      deletesByKey.set(key, { serverId: entry.serverId, kind: entry.kind, id: entry.id });
+    }
+    return projectedTotal;
+  }
+
   private async fitChangesToBudget(
     changes: ReplicaRowChanges,
     batch: PendingReplicaBatch,
@@ -2391,20 +2419,15 @@ export class ReplicaCache {
       }
     }
 
-    if (projectedTotal > this.maxBytes) await this.orderStartupTimelines();
-
-    // Then the least recently saved chats, across every host. The sidebar rows stay, so
-    // every other cached chat still opens offline. Timelines in this write are kept: one of them
-    // is usually the chat on screen.
-    const writtenKeys = new Set(changes.upserts.map(pendingRowKey));
-    for (const [key, entry] of this.timelineSaveOrder) {
-      if (projectedTotal <= this.maxBytes) break;
-      if (writtenKeys.has(key)) continue;
-      const rows = projectedRows.get(entry.serverId);
-      if (rows && !rows.delete(rowKey(entry))) continue;
-      projectedTotal -= entry.bytes;
-      projectedBytes.set(entry.serverId, (projectedBytes.get(entry.serverId) ?? 0) - entry.bytes);
-      deletesByKey.set(key, { serverId: entry.serverId, kind: entry.kind, id: entry.id });
+    // Then the oldest chats.
+    if (projectedTotal > this.maxBytes) {
+      projectedTotal = await this.evictOldestTimelines({
+        upserts: changes.upserts,
+        projectedRows,
+        projectedBytes,
+        deletesByKey,
+        projectedTotal,
+      });
     }
 
     // Still over: the directories alone, or the chats just written, pass the budget. Evict whole

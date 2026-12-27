@@ -180,6 +180,29 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
     "PASEO_VOICE_TURN_DETECTION_PROVIDER",
   ]);
 
+  /** Records where the OpenAI key and address come from; tells whether the address is a custom one. */
+  function readOpenAiEndpoint(
+    configured: Record<string, unknown> | undefined,
+    path: string,
+    kind: "stt" | "tts",
+  ): boolean {
+    const endpoint = resolveOpenAiEndpoint(
+      kind,
+      {
+        apiKey: typeof configured?.apiKey === "string" ? configured.apiKey : undefined,
+        baseUrl: typeof configured?.baseUrl === "string" ? configured.baseUrl : undefined,
+      },
+      env,
+    );
+    if (endpoint.apiKeyEnv) {
+      envOverrides[`${path}.apiKey`] = endpoint.apiKeyEnv;
+    }
+    if (endpoint.baseUrlEnv) {
+      envOverrides[`${path}.baseUrl`] = endpoint.baseUrlEnv;
+    }
+    return classifyOpenAiBaseUrl(endpoint.baseUrl) === "custom_compatible";
+  }
+
   function readSite(
     site: Record<string, unknown> | undefined,
     provider: string,
@@ -204,21 +227,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
     }
     let hasCustomBaseUrl: boolean | undefined;
     if (provider === "openai") {
-      const endpoint = resolveOpenAiEndpoint(
-        kind,
-        {
-          apiKey: typeof configured?.apiKey === "string" ? configured.apiKey : undefined,
-          baseUrl: typeof configured?.baseUrl === "string" ? configured.baseUrl : undefined,
-        },
-        env,
-      );
-      if (endpoint.apiKeyEnv) {
-        envOverrides[`${path}.apiKey`] = endpoint.apiKeyEnv;
-      }
-      if (endpoint.baseUrlEnv) {
-        envOverrides[`${path}.baseUrl`] = endpoint.baseUrlEnv;
-      }
-      hasCustomBaseUrl = classifyOpenAiBaseUrl(endpoint.baseUrl) === "custom_compatible";
+      hasCustomBaseUrl = readOpenAiEndpoint(configured, path, kind);
       if (kind === "stt") {
         recordOverride(`${path}.confidenceThreshold`, ["STT_CONFIDENCE_THRESHOLD"]);
       } else {

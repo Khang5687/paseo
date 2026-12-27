@@ -76,6 +76,19 @@ type AgentAutocompleteOption =
   | (AutocompleteOption & { type: "argument_choice"; value: string })
   | (AutocompleteOption & { type: "workspace_entry"; entryPath: string });
 
+function isCommandOption(
+  option: AgentAutocompleteOption,
+): option is Extract<
+  AgentAutocompleteOption,
+  { type: "client_command" | "plugin_command" | "provider_command" }
+> {
+  return (
+    option.type === "client_command" ||
+    option.type === "plugin_command" ||
+    option.type === "provider_command"
+  );
+}
+
 interface AgentAutocompleteResult {
   isVisible: boolean;
   options: AutocompleteOption[];
@@ -692,6 +705,39 @@ function useCommandCatalog(input: CommandCatalogInput) {
   return { isDraftContext, queryDraftConfig, canListCommands, canLoadCommands, commandsQuery };
 }
 
+/** The files and folders for an `@` in the prompt. Plain arguments: this runs on every key. */
+function useFileSuggestions(serverId: string, cwd: string, query: string, isFileMode: boolean) {
+  const client = useHostRuntimeClient(serverId);
+  const isConnected = useHostRuntimeIsConnected(serverId);
+  return useHostQuery({
+    serverId,
+    queryKey: ["directorySuggestions", serverId, cwd, query, true, true],
+    read: async (hostClient): Promise<DirectorySuggestionEntry[]> => {
+      const response = await hostClient.getDirectorySuggestions({
+        cwd,
+        query,
+        limit: 50,
+        includeFiles: true,
+        includeDirectories: true,
+      });
+      if (response.error) {
+        throw new Error(response.error);
+      }
+      return mapDirectorySuggestionsToEntries(response);
+    },
+    enabled: isFileMode && Boolean(serverId) && cwd.length > 0 && Boolean(client) && isConnected,
+    dataShape: "value",
+    staleTimeMs: 15_000,
+    refetchOnMount: false,
+    retry: false,
+    // The last results stand in while the next ones load, only for the same directory.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === serverId && previousQuery.queryKey[2] === cwd
+        ? previous
+        : undefined,
+  });
+}
+
 export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAutocompleteResult {
   const { t } = useTranslation();
   const {
@@ -748,8 +794,6 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     return agentCwd.trim();
   }, [agentCwd, isDraftContext, queryDraftConfig]);
 
-  const client = useHostRuntimeClient(serverId);
-  const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsAgentFork = useHostFeature(serverId, "agentFork");
 
   const { isDismissed, closeList } = useListDismissal({
@@ -797,45 +841,12 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     supportsAgentFork,
   });
 
-  const fileSuggestionsQuery = useHostQuery({
+  const fileSuggestionsQuery = useFileSuggestions(
     serverId,
-    queryKey: [
-      "directorySuggestions",
-      serverId,
-      autocompleteCwd,
-      debouncedFileFilterQuery,
-      true,
-      true,
-    ],
-    read: async (hostClient): Promise<DirectorySuggestionEntry[]> => {
-      const response = await hostClient.getDirectorySuggestions({
-        cwd: autocompleteCwd,
-        query: debouncedFileFilterQuery,
-        limit: 50,
-        includeFiles: true,
-        includeDirectories: true,
-      });
-      if (response.error) {
-        throw new Error(response.error);
-      }
-      return mapDirectorySuggestionsToEntries(response);
-    },
-    enabled:
-      mode === "file" &&
-      Boolean(serverId) &&
-      autocompleteCwd.length > 0 &&
-      Boolean(client) &&
-      isConnected,
-    dataShape: "value",
-    staleTimeMs: 15_000,
-    refetchOnMount: false,
-    retry: false,
-    // The last results stand in while the next ones load, only for the same directory.
-    placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[1] === serverId && previousQuery.queryKey[2] === autocompleteCwd
-        ? previous
-        : undefined,
-  });
+    autocompleteCwd,
+    debouncedFileFilterQuery,
+    mode === "file",
+  );
 
   const commandsEmptyText = resolveCommandsEmptyText({ draft, t });
   const retryCommandsQuery = commandsQuery.retry;
@@ -933,10 +944,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
         completion,
       });
       const slash = current.completion?.kind === "slash" ? current.completion : null;
-      const selectedIsCommand =
-        selected.type === "client_command" ||
-        selected.type === "plugin_command" ||
-        selected.type === "provider_command";
+      const selectedIsCommand = isCommandOption(selected);
       if (snapshot && selectedIsCommand && !slash) return;
       if (
         selected.type === "client_command" &&

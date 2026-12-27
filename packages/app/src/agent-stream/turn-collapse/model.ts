@@ -325,7 +325,8 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
       return;
     }
     const reply = tail[replyIndex]!;
-    const turnId = reply.turnId ?? summaryHost?.turnId ?? tail[runStart]?.turnId;
+    const firstItem = tail[runStart]!;
+    const turnId = reply.turnId ?? summaryHost?.turnId ?? firstItem.turnId;
     const turnKey = resolveTurnKey({
       turnId,
       replyId: getStreamItemMessageId(reply),
@@ -339,8 +340,8 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
         unfoldedCallIds: input.unfoldedCallIds,
         segmentKey: resolveLiveSegmentKey({
           summaryHost,
-          turnId: tail[runStart]?.turnId,
-          firstItemId: tail[runStart]?.id,
+          turnId: firstItem.turnId,
+          firstItemId: firstItem.id,
         }),
         folded,
         getGroupedCalls: input.getGroupedCalls,

@@ -72,10 +72,7 @@ export function Alert({
 }: AlertProps) {
   const { theme } = useUnistyles();
   const accentColor = resolveAccentColor(variant, theme);
-  const borderColor =
-    variant === "success" || !accentColor
-      ? theme.colors.border
-      : hexColorWithAlpha(accentColor, 0.5);
+  const borderColor = resolveBorderColor(variant, accentColor, theme);
 
   const sized = resolveSizeStyles(size);
   const containerStyle = [styles.container, sized.container, { borderColor }];
@@ -224,6 +221,16 @@ function resolveAccentColor(
   if (variant === "warning") return theme.colors.statusWarning;
   if (variant === "error") return theme.colors.statusDanger;
   return null;
+}
+
+function resolveBorderColor(
+  variant: AlertVariant,
+  accentColor: string | null,
+  theme: ReturnType<typeof useUnistyles>["theme"],
+): string {
+  return variant === "success" || !accentColor
+    ? theme.colors.border
+    : hexColorWithAlpha(accentColor, 0.5);
 }
 
 const styles = StyleSheet.create((theme) => {

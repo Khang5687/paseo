@@ -33,6 +33,25 @@ function MountOnFirstUse({ needed, children }: { needed: boolean; children: Reac
   return useLatchedBoolean(needed) ? children : null;
 }
 
+/** The Explorer, kept as it was while a changed file covers it. */
+function ExplorerUnderReader({
+  reader,
+  persistenceKey,
+  needed,
+  children,
+}: Pick<ExplorerFrameProps, "reader" | "persistenceKey" | "children"> & { needed: boolean }) {
+  return (
+    <>
+      <RetainedPanel active={!reader}>
+        <MountOnFirstUse key={persistenceKey} needed={needed}>
+          {children}
+        </MountOnFirstUse>
+      </RetainedPanel>
+      {reader}
+    </>
+  );
+}
+
 function ExplorerFrameBase({
   children,
   reader,
@@ -129,12 +148,13 @@ function ExplorerFrameBase({
           >
             <View style={contentStyle}>
               <SidebarSurfaceProvider surface={sidebarSurface}>
-                <RetainedPanel active={!reader}>
-                  <MountOnFirstUse key={persistenceKey} needed={contentNeeded}>
-                    {children}
-                  </MountOnFirstUse>
-                </RetainedPanel>
-                {reader}
+                <ExplorerUnderReader
+                  reader={reader}
+                  persistenceKey={persistenceKey}
+                  needed={contentNeeded}
+                >
+                  {children}
+                </ExplorerUnderReader>
               </SidebarSurfaceProvider>
             </View>
           </ResizableDockFrame>

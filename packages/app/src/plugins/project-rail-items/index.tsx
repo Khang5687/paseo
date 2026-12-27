@@ -137,10 +137,16 @@ function PluginProjectRailItem({
     () => <Button {...buttonProps} badge={null} />,
     [Button, buttonProps],
   );
-  if (!useBadge || !client) return <Button {...buttonProps} badge={null} />;
-  // The badge hook runs in the plugin's runtime; if it throws, the button still shows, bare.
+  if (!useBadge) return <Button {...buttonProps} badge={null} />;
+  // The badge hook runs in the plugin's runtime, also while the host is away. If it throws, the
+  // button still shows, bare, and the hook gets another try when the host has a new client.
   return (
-    <SurfaceErrorBoundary installation={plugin} Surface={useBadge} renderError={renderWithoutBadge}>
+    <SurfaceErrorBoundary
+      installation={plugin}
+      resetKey={client}
+      Surface={useBadge}
+      renderError={renderWithoutBadge}
+    >
       <PluginEnvironmentProvider environment={environment}>
         <BadgedRailButton
           key={pluginHookKey(useBadge)}

@@ -170,6 +170,23 @@ export function WideHeaderBarGroups({
   );
 }
 
+/** The top row's trailing side: labelled controls, then the icon groups that are not in the bar. */
+function CompactHeaderActions({
+  actions,
+  barGroups,
+}: {
+  actions: ReactNode;
+  barGroups: readonly VerticalBarGroupSpec<ReactNode>[];
+}) {
+  if (!actions && barGroups.length === 0) return null;
+  return (
+    <View style={styles.actionsIsland}>
+      {actions}
+      {barGroups.length > 0 ? <InlineBarGroups groups={barGroups} /> : null}
+    </View>
+  );
+}
+
 interface CompactHeaderProps {
   /** The leading navigation control: the sidebar menu, or a back button. */
   navigation: "menu" | "back";
@@ -299,14 +316,10 @@ export function CompactHeader({
             titleAction={titleAction}
           />
         </View>
-        {actions || (!actionsInBar && resolvedBarGroups.length > 0) ? (
-          <View style={styles.actionsIsland}>
-            {actions}
-            {!actionsInBar && resolvedBarGroups.length > 0 ? (
-              <InlineBarGroups groups={resolvedBarGroups} />
-            ) : null}
-          </View>
-        ) : null}
+        <CompactHeaderActions
+          actions={actions}
+          barGroups={actionsInBar ? EMPTY_BAR_GROUPS : resolvedBarGroups}
+        />
       </View>
     </View>
   );

@@ -17,6 +17,11 @@ import { buildNewWorkspaceDraftKey } from "@/stores/draft-keys";
 /** New workspace drafts share one editing-session home, keyed like a tab by draft. */
 const NEW_WORKSPACE_SESSIONS_KEY = "new-workspace";
 
+/** An address can name a value twice, which gives a list: that counts as no value. */
+function textParam(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 export default function NewWorkspaceRoute() {
   const params = useLocalSearchParams<{
     serverId?: string;
@@ -29,18 +34,18 @@ export default function NewWorkspaceRoute() {
     launch?: string;
   }>();
   const router = useRouter();
-  const serverId = typeof params.serverId === "string" ? params.serverId : "";
-  const sourceDirectory = typeof params.dir === "string" ? params.dir : undefined;
-  const displayName = typeof params.name === "string" ? params.name : undefined;
-  const projectId = typeof params.projectId === "string" ? params.projectId : undefined;
-  const draftId = typeof params.draftId === "string" ? params.draftId : undefined;
+  const serverId = textParam(params.serverId) ?? "";
+  const sourceDirectory = textParam(params.dir);
+  const displayName = textParam(params.name);
+  const projectId = textParam(params.projectId);
+  const draftId = textParam(params.draftId);
   const noProject = params.noProject === "1";
-  const launch = typeof params.launch === "string" ? params.launch : undefined;
+  const launch = textParam(params.launch);
   // Picking a project writes it into this address, which keeps the form. A project's "+" opens an
   // address without a pick, for a form of that project again. "New workspace" names no project, so
   // the form on screen stays as it is.
   const namesProject = Boolean(sourceDirectory || projectId || draftId || noProject);
-  const pickedParam = typeof params.picked === "string" ? params.picked : undefined;
+  const pickedParam = textParam(params.picked);
   const [form, setForm] = useState({ picked: pickedParam, opened: 0 });
   const picked = pickedParam ?? (namesProject ? undefined : form.picked);
   if (form.picked !== picked) {

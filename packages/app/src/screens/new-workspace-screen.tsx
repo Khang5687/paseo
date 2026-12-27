@@ -947,6 +947,22 @@ function useNewWorkspaceInitialContext({
   };
 }
 
+/** Where the form's own choices start the chat, in the words of this screen's address. */
+function dictationSelectionOf(
+  serverId: string,
+  sourceDirectory: string | null,
+  project: HostProjectListItem | null,
+  noProject: boolean,
+) {
+  return {
+    serverId,
+    sourceDirectory: sourceDirectory ?? undefined,
+    projectId: (project && getHostProjectId(project, serverId)) ?? undefined,
+    displayName: project?.projectName,
+    noProject,
+  };
+}
+
 export function NewWorkspaceScreen({
   serverId: routeServerId,
   sourceDirectory: routeSourceDirectory,
@@ -1268,14 +1284,12 @@ export function NewWorkspaceScreen({
       noProject: routeNoProject,
       launch,
     },
-    selection: {
-      serverId: selectedServerId,
-      sourceDirectory: selectedSourceDirectory ?? undefined,
-      projectId:
-        (selectedProject && getHostProjectId(selectedProject, selectedServerId)) ?? undefined,
-      displayName: selectedProject?.projectName,
-      noProject: projectChoice.kind === "no-project",
-    },
+    selection: dictationSelectionOf(
+      selectedServerId,
+      selectedSourceDirectory,
+      selectedProject,
+      projectChoice.kind === "no-project",
+    ),
     placementKey: placementKeyOf(setupState, {
       createsWorktree: showRefPicker,
       workingDirectory,

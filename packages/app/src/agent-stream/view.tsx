@@ -1696,51 +1696,50 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           >
             <ToolCallSheetProvider tail={effectiveStreamItems} head={effectiveStreamHead}>
               <AssistantSelectionCopySurface style={stylesheet.container}>
-                <MessageOuterSpacingProvider disableOuterSpacing>
-                  <ToolCallExpansionContext.Provider value={toolCallExpansion}>
-                    <UserMessageExpansionContext.Provider value={userMessageExpansion}>
-                      {isTextReady &&
-                        streamRenderStrategy.render({
-                          readingRowReplacements: presentation.readingRowReplacements,
-                          agentId,
-                          segments: renderModel.segments,
-                          historyRowRevision,
-                          revealedHistory,
-                          liveHeadRowRevision: expandedToolCallGroups,
-                          boundary,
-                          renderers,
-                          listEmptyComponent,
-                          pluginFooters,
-                          viewportRef,
-                          routeBottomAnchorRequest,
-                          isAuthoritativeHistoryReady,
-                          isInitialHistoryLoading,
-                          revealInitialHistory,
-                          suppressInitialHide,
-                          onInitialHistoryVisibilityChange: handleInitialHistoryVisibilityChange,
-                          onNearBottomChange: nearBottom.set,
-                          onFollowingEndChange: turnCollapse.followingEnd.set,
-                          onReadingPositionChange: handleReadingPositionChange,
-                          onScrollOffset: scrollMoves.report,
-                          onNearHistoryStart: loadOlder,
-                          isLoadingOlderHistory: isLoadingOlder,
-                          hasOlderHistory: hasOlder,
-                          isLocalHistoryReveal: hasLocalHistory,
-                          canAutoLoadOlderHistory,
-                          olderHistoryProgressKey: progressKey,
-                          scrollEnabled: streamScrollEnabled,
-                          listStyle: stylesheet.list,
-                          baseListContentContainerStyle: isMobile
-                            ? stylesheet.listContentContainerCompact
-                            : stylesheet.listContentContainerWide,
-                          forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
-                          contentMaxWidth,
-                          outlineInset,
-                          bottomOverlayInset,
-                        })}
-                    </UserMessageExpansionContext.Provider>
-                  </ToolCallExpansionContext.Provider>
-                </MessageOuterSpacingProvider>
+                <MessageRowScopes
+                  toolCallExpansion={toolCallExpansion}
+                  userMessageExpansion={userMessageExpansion}
+                >
+                  {isTextReady &&
+                    streamRenderStrategy.render({
+                      readingRowReplacements: presentation.readingRowReplacements,
+                      agentId,
+                      segments: renderModel.segments,
+                      historyRowRevision,
+                      revealedHistory,
+                      liveHeadRowRevision: expandedToolCallGroups,
+                      boundary,
+                      renderers,
+                      listEmptyComponent,
+                      pluginFooters,
+                      viewportRef,
+                      routeBottomAnchorRequest,
+                      isAuthoritativeHistoryReady,
+                      isInitialHistoryLoading,
+                      revealInitialHistory,
+                      suppressInitialHide,
+                      onInitialHistoryVisibilityChange: handleInitialHistoryVisibilityChange,
+                      onNearBottomChange: nearBottom.set,
+                      onFollowingEndChange: turnCollapse.followingEnd.set,
+                      onReadingPositionChange: handleReadingPositionChange,
+                      onScrollOffset: scrollMoves.report,
+                      onNearHistoryStart: loadOlder,
+                      isLoadingOlderHistory: isLoadingOlder,
+                      hasOlderHistory: hasOlder,
+                      isLocalHistoryReveal: hasLocalHistory,
+                      canAutoLoadOlderHistory,
+                      olderHistoryProgressKey: progressKey,
+                      scrollEnabled: streamScrollEnabled,
+                      listStyle: stylesheet.list,
+                      baseListContentContainerStyle: isMobile
+                        ? stylesheet.listContentContainerCompact
+                        : stylesheet.listContentContainerWide,
+                      forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
+                      contentMaxWidth,
+                      outlineInset,
+                      bottomOverlayInset,
+                    })}
+                </MessageRowScopes>
                 <ChatOutline
                   inset={outlineInset}
                   prompts={chatOutline.prompts}
@@ -1778,6 +1777,27 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
   },
 );
+
+/** What the stream's rows read: their spacing, and which tool calls and prompts are open. */
+function MessageRowScopes({
+  toolCallExpansion,
+  userMessageExpansion,
+  children,
+}: {
+  toolCallExpansion: ComponentProps<typeof ToolCallExpansionContext.Provider>["value"];
+  userMessageExpansion: ComponentProps<typeof UserMessageExpansionContext.Provider>["value"];
+  children: ReactNode;
+}) {
+  return (
+    <MessageOuterSpacingProvider disableOuterSpacing>
+      <ToolCallExpansionContext.Provider value={toolCallExpansion}>
+        <UserMessageExpansionContext.Provider value={userMessageExpansion}>
+          {children}
+        </UserMessageExpansionContext.Provider>
+      </ToolCallExpansionContext.Provider>
+    </MessageOuterSpacingProvider>
+  );
+}
 
 /** What a chat's messages read about their chat: its questions, and where Mark up sends to. */
 function ChatScopes({

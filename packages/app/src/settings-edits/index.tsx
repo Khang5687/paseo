@@ -68,8 +68,8 @@ export function useSettingsEdit<Value>(key: string, saved: Value) {
   );
 
   const settle = useCallback(
-    (saved: Value, draft?: Value) => {
-      edit.settle(saved, draft);
+    (stored: Value, draft?: Value) => {
+      edit.settle(stored, draft);
       setValue(edit.read());
     },
     [edit],

@@ -635,8 +635,8 @@ function MarkdownPartBody({
   // gets the link menu (`link-menu`). Saving a file for offline use sits in that menu.
   const saveOffline = useSaveFileLinkOffline();
   const longPressLink = useStableEvent(({ url }: LinkLongPressEvent): boolean => {
-    const source = linkSource(url);
-    const copy = messageAt === undefined ? null : findSavedCopy(source, messageAt);
+    const pressed = linkSource(url);
+    const copy = messageAt === undefined ? null : findSavedCopy(pressed, messageAt);
     if (copy) {
       const time = formatTimeAgo(new Date(copy.file.savedAt));
       Alert.alert(
@@ -651,7 +651,7 @@ function MarkdownPartBody({
             text: t("offlineFiles.downloadAgain"),
             // A web link downloads through the browser as a tap did before; a host file is
             // saved again from the host.
-            onPress: () => (copy.web ? actions.open(source, "preferred") : saveOffline(source)),
+            onPress: () => (copy.web ? actions.open(pressed, "preferred") : saveOffline(pressed)),
           },
           {
             text: t("offlineFiles.copyLink"),

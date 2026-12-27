@@ -2160,7 +2160,7 @@ export class Session {
                 items.push(row.item);
                 if (items.length >= limit) break;
               }
-              return items.reverse();
+              return items.toReversed();
             },
             model: () => this.daemonConfigStore.get().features?.voiceMode.sideHelperModel,
             scratchDir: async () => {
@@ -4762,6 +4762,22 @@ export class Session {
     }
   }
 
+  private dispatchProviderSubagentMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.provider_subagents.list.request":
+        return this.handleProviderSubagentListRequest(msg);
+      case "agent.provider_subagents.archive.request":
+        return this.handleProviderSubagentArchiveRequest(msg);
+      case "agent.provider_subagents.timeline.get.request":
+        return this.handleProviderSubagentTimelineRequest(msg, source);
+      default:
+        return undefined;
+    }
+  }
+
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -4775,10 +4791,6 @@ export class Session {
         return this.handleAgentTimelineSearchRequest(msg, source);
       case "agent.timeline.list_prompts.request":
         return this.handleAgentTimelineListPromptsRequest(msg, source);
-      case "agent.provider_subagents.list.request":
-        return this.handleProviderSubagentListRequest(msg);
-      case "agent.provider_subagents.archive.request":
-        return this.handleProviderSubagentArchiveRequest(msg);
       case "agent.background_work.list.request":
         return this.handleAgentBackgroundWorkListRequest(msg);
       case "agent.background_work.stop.request":
@@ -4795,8 +4807,6 @@ export class Session {
         return this.handleAgentQueueWithdrawRequest(msg);
       case "agent.queue.promote.request":
         return this.handleAgentQueuePromoteRequest(msg);
-      case "agent.provider_subagents.timeline.get.request":
-        return this.handleProviderSubagentTimelineRequest(msg, source);
       case "session.events.set_subscription.request":
         return this.handleSessionEventsSubscription(msg, source);
       case "agent.timeline.set_subscription.request":
@@ -4808,7 +4818,7 @@ export class Session {
       case "agent.ask.request":
         return this.handleAgentAskRequest(msg);
       default:
-        return undefined;
+        return this.dispatchProviderSubagentMessage(msg, source);
     }
   }
 

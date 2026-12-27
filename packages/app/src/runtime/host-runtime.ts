@@ -2557,6 +2557,15 @@ function admittedWithoutCheckingPassword(client: DaemonClient): boolean {
   );
 }
 
+/** Runs `flush` when the page closes. Returns what stops it, or null where there is no page. */
+function flushBeforeUnload(flush: () => void): (() => void) | null {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return null;
+  window.addEventListener("beforeunload", flush);
+  return () => {
+    window.removeEventListener("beforeunload", flush);
+  };
+}
+
 export class HostRuntimeStore {
   private controllers = new Map<string, HostRuntimeController>();
   private hostObservations = new Map<
@@ -2636,17 +2645,7 @@ export class HostRuntimeStore {
         this.getClient(serverId)?.getLastServerInfoMessage(),
       refreshDirectory: (serverId) => this.refreshDirectoryForPendingArchives(serverId),
     });
-    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-      const handleBeforeUnload = () => {
-        this.agentArchiveReconciler.flush();
-      };
-      window.addEventListener("beforeunload", handleBeforeUnload);
-      this.beforeUnloadCleanup = () => {
-        window.removeEventListener("beforeunload", handleBeforeUnload);
-      };
-    } else {
-      this.beforeUnloadCleanup = null;
-    }
+    this.beforeUnloadCleanup = flushBeforeUnload(() => this.agentArchiveReconciler.flush());
   }
 
   // --- Host registry ---
