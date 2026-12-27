@@ -113,6 +113,7 @@ function has(fiber, words) {
   return false;
 }
 let lastRoot = null;
+const roots = new Set();
 function lookFor(root) {
   if (!awaited || !has(root.current.child, awaited.words)) return;
   const { resolve } = awaited;
@@ -127,6 +128,7 @@ globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= {
   onPostCommitFiberRoot() {},
   onCommitFiberRoot(_id, root) {
     lastRoot = root;
+    roots.add(root);
     if (log) {
       log.commits += 1;
       if (RECORD) causes(root.current, false, "");
@@ -135,7 +137,30 @@ globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= {
   },
 };
 
+/** Every loading circle and looping view that is mounted, on screen or not, and who put it there. */
+function moving() {
+  const found = [];
+  const walk = (fiber, path, hidden) => {
+    for (let node = fiber; node; node = node.sibling) {
+      const name = isComponent(node) ? nameOf(node) : "";
+      const host = typeof node.type === "string" ? node.type : "";
+      const id = node.memoizedProps?.testID;
+      const label = name || (id && `#${id}`);
+      const next = label && label !== "(no name)" && label !== path.at(-1) ? [...path, label] : path;
+      const off = hidden || (node.tag === 22 && node.memoizedState !== null);
+      if (/progress|indicator|lottie|refresh/i.test(host))
+        found.push(`${host}${off ? " (hidden)" : ""}${node.memoizedProps?.animating === false ? " (still)" : ""}: ${next.slice(-22).join(" > ")}`);
+      else if (/skeleton|ring|shimmer|loader|blink|pulse/i.test(name) && node.child)
+        found.push(`<${name}>${off ? " (hidden)" : ""}: ${next.slice(-14).join(" > ")}`);
+      if (node.child) walk(node.child, next, off);
+    }
+  };
+  for (const root of roots) walk(root.current.child, [], false);
+  return found;
+}
+
 const commands = {
+  moving,
   start: () => void (log = fresh()),
   stop: () => {
     const done = log;

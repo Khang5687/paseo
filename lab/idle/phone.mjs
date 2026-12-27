@@ -1,6 +1,6 @@
 // Lab only. phone.mjs <out> <rounds> <variant...>: processor time of the Android app per minute while nobody touches it.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -94,6 +94,36 @@ async function minute(variant, part) {
   );
   save();
 }
+/** Ten seconds after a step: what the app uses now, and what moves. */
+async function sample(variant, step) {
+  await sleep(4000);
+  const before = threads();
+  await sleep(10_000);
+  const after = threads();
+  const perMinute = (kind, name) => Math.round(((after[kind][name] ?? 0) - (before[kind][name] ?? 0)) * 6);
+  const found = await ask("moving");
+  const line = {
+    step,
+    drawingMs: perMinute("cpu", "RenderThread"),
+    drawingWakes: perMinute("wakes", "RenderThread"),
+    mainMs: perMinute("cpu", "main"),
+    mainWakes: perMinute("wakes", "main"),
+    found,
+  };
+  console.log(variant, JSON.stringify(line, null, 1));
+  appendFileSync(`${out}/${variant}-steps.json`, `${JSON.stringify(line)}\n`);
+}
+/** Which views the app holds, and a trace of what its main and drawing threads do. */
+async function look(variant) {
+  writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  writeFileSync(`${out}/${variant}-views.txt`, shell("dumpsys activity top"));
+  writeFileSync(
+    `${out}/${variant}-atrace.txt`,
+    shell(`atrace -b 32768 -t 3 -a ${APP} gfx view sched input am res 2>&1`),
+  );
+  writeFileSync(`${out}/${variant}-gfx.txt`, shell(`dumpsys gfxinfo ${APP}`));
+  await sample(variant, "still, after the trace");
+}
 const open = () => shell(`am start -n ${APP}/.MainActivity > /dev/null`);
 const away = () => shell("input keyevent HOME");
 const phoneClock = () => Number(shell("date +%s%3N"));
@@ -119,11 +149,15 @@ async function session(variant, client) {
   await sleep(4000);
   await ask("addHost", { serverId, endpoint: "localhost:6812" });
   await sleep(8000);
+  const looks = variant.startsWith("look");
+  if (looks) await sample(variant, "host added");
   // A few chats he has read, then the one he stays in.
   for (const chat of [made[7], made[11], streams[1], streams[2], streams[0], home]) {
     await go(chat);
     await sleep(5000);
+    if (looks) await sample(variant, `opened chat ${chat.workspaceId}`);
   }
+  if (looks) return look(variant);
   await sleep(20_000);
   writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
   await minute(variant, "in front, idle");
