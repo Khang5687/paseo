@@ -42,7 +42,7 @@ public class CloudProvider extends DocumentsProvider {
 
   @Override
   public Cursor queryRoots(String[] projection) {
-    MatrixCursor cursor = new MatrixCursor(ROOT_COLUMNS);
+    MatrixCursor cursor = new MatrixCursor(projection == null ? ROOT_COLUMNS : projection);
     String[] titles = {"Cloud", "Cloud plus", "Full cloud"};
     for (int i = 0; i < ROOTS.length; i++) {
       cursor.newRow().add(Root.COLUMN_ROOT_ID, ROOTS[i])
@@ -80,14 +80,14 @@ public class CloudProvider extends DocumentsProvider {
   @Override
   public Cursor queryDocument(String id, String[] projection) throws FileNotFoundException {
     if (!file(id).exists()) throw new FileNotFoundException(id);
-    MatrixCursor cursor = new MatrixCursor(DOCUMENT_COLUMNS);
+    MatrixCursor cursor = new MatrixCursor(projection == null ? DOCUMENT_COLUMNS : projection);
     add(cursor, id);
     return cursor;
   }
 
   @Override
   public Cursor queryChildDocuments(String parent, String[] projection, String order) {
-    MatrixCursor cursor = new MatrixCursor(DOCUMENT_COLUMNS);
+    MatrixCursor cursor = new MatrixCursor(projection == null ? DOCUMENT_COLUMNS : projection);
     String[] names = file(parent).list();
     if (names != null) for (String name : names) add(cursor, parent + "/" + name);
     return cursor;

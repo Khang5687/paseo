@@ -723,10 +723,13 @@ async function varied(variant) {
     await launch();
     await ask("go", { serverId, workspaceId: chats.Files });
     await sleep(4000);
-    execFileSync("bash", ["-c", "pkill -9 -f packages/server/dist; true"]);
+    execFileSync("bash", ["-c", "pkill -9 -f [p]ackages/server/dist; true"]);
     await sleep(8000);
     picture(at("away"));
     await line("long.ts:300", "line-4-away");
+    shell("input swipe 540 1900 540 900 700");
+    await sleep(1500);
+    picture(at("line-5-dragged"));
   });
 }
 async function pdfs(variant, link) {

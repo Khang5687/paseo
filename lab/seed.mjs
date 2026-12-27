@@ -87,7 +87,7 @@ function badPages() {
   return bytes;
 }
 writeFileSync(`${dir}/bad-pages.pdf`, badPages());
-writeFileSync(`${dir}/long.ts`, Array.from({ length: 400 }, (_, n) => `export const line${n + 1} = ${n + 1};`).join("\n"));
+writeFileSync(`${dir}/long.ts`, Array.from({ length: 400 }, (_, n) => `export const line${n + 1} = ${n + 1};${n % 3 ? "" : " // a long remark that does not fit beside the code on a phone, so it goes on below it"}`).join("\n"));
 const OPENS = ["one-page.pdf", "hundred-pages.pdf", "broken.pdf", "password.pdf", "bad-pages.pdf", "Thư gửi Ken (1).docx", "model.xyz"];
 const git = (...rest) =>
   execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t.t", ...rest]);
