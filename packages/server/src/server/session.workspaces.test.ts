@@ -48,6 +48,7 @@ import type {
   AgentSnapshotPayload,
   SessionInboundMessage,
   SessionOutboundMessage,
+  WorkspaceDescriptorPayload,
 } from "@getpaseo/protocol/messages";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import { createTerminalManager } from "../terminal/terminal-manager.js";
@@ -14876,13 +14877,6 @@ test("a grant for an archived workspace covers its own directory", async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-interface OptimisticEmitter {
-  emitWorkspaceUpdatesForWorkspaceIds(
-    ids: string[],
-    options: { optimisticStatus: "running" },
-  ): Promise<void>;
-}
-
 /** Workspaces whose one agent works or waits for an answer, and a build of them that can fail. */
 function createRowNewsFixture(ids: readonly string[]) {
   const records = ids.map((id) =>
@@ -15065,9 +15059,7 @@ test("a guessed status that could not be sent is not tried again", async () => {
     throw new Error("read failed");
   };
   await expect(
-    asSessionInternals<OptimisticEmitter>(session).emitWorkspaceUpdatesForWorkspaceIds(["ws-new"], {
-      optimisticStatus: "running",
-    }),
+    session.workspaceUpdates.emitForWorkspaceIds(["ws-new"], { optimisticStatus: "running" }),
   ).rejects.toThrow("read failed");
   await vi.waitFor(() => expect(sentRowStatuses(emitted, "ws-new")).toEqual(["done"]));
   await session.cleanup();
@@ -15078,10 +15070,6 @@ test("an update that gets through before the retry still says the project is gon
   const { session, emitted } = await openRowNewsSession(fixture);
   const internals = asSessionInternals<{
     buildWorkspaceDescriptorMap(options: unknown): Promise<unknown>;
-    emitWorkspaceUpdatesForWorkspaceIds(
-      ids: string[],
-      options: { removedProjectId: string },
-    ): Promise<void>;
   }>(session);
   const build = internals.buildWorkspaceDescriptorMap;
   internals.buildWorkspaceDescriptorMap = async () => {
@@ -15089,7 +15077,7 @@ test("an update that gets through before the retry still says the project is gon
   };
   fixture.records.length = 0;
   await expect(
-    internals.emitWorkspaceUpdatesForWorkspaceIds(["ws-gone"], { removedProjectId: "proj" }),
+    session.workspaceUpdates.emitForWorkspaceIds(["ws-gone"], { removedProjectId: "proj" }),
   ).rejects.toThrow("read failed");
   internals.buildWorkspaceDescriptorMap = build;
   await session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-gone"]);
@@ -15106,13 +15094,7 @@ test("an update sent while another workspace's is held back has no place, and th
   const work = new Promise<void>((_resolve, reject) => {
     fail = () => reject(new Error("close failed"));
   });
-  const closing = asSessionInternals<{
-    withCoalescedWorkspaceUpdates(
-      ids: ReadonlySet<string>,
-      agentIds: string[],
-      work: () => Promise<void>,
-    ): Promise<void>;
-  }>(session).withCoalescedWorkspaceUpdates(new Set(["ws-held"]), [], () => work);
+  const closing = session.workspaceUpdates.holdWhile(new Set(["ws-held"]), () => work);
   fixture.setAsks("ws-held", true);
   fixture.setAsks("ws-other", true);
   await session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-held"]);
@@ -15202,9 +15184,9 @@ test("a new workspace whose chat already asks is not sent as running", async () 
   const slow = session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-slow"]);
 
   // Both land in the batch that waits behind the slow build.
-  const created = asSessionInternals<OptimisticEmitter>(
-    session,
-  ).emitWorkspaceUpdatesForWorkspaceIds(["ws-new"], { optimisticStatus: "running" });
+  const created = session.workspaceUpdates.emitForWorkspaceIds(["ws-new"], {
+    optimisticStatus: "running",
+  });
   fixture.setAsks("ws-new", true);
   const asked = session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-new"]);
   slowRead.resolve();

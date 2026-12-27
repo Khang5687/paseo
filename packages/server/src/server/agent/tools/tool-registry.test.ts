@@ -79,7 +79,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
     const catalog = createPaseoToolCatalog(createMinimalDeps({ callerAgentId: "agent-1" }));
     const tool = catalog.getTool("create_agent")!;
     expect(tool.description).toContain("defaults to your workspace");
-    expect(tool.description).toContain("detached=true");
+    expect(tool.description).toContain("detached: true");
     expect(tool.description).not.toContain("Top-level creation");
     expect(tool.description).not.toContain("new local workspace");
     expect(serializePaseoToolInputParameters(tool)).toMatchObject({
@@ -94,7 +94,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
     const tool = catalog.getTool("create_agent")!;
     expect(tool.description).toContain("without workspaceId creates a new local workspace");
     expect(tool.description).not.toContain("Agent-scoped creation");
-    expect(tool.description).not.toContain("detached=true");
+    expect(tool.description).not.toContain("detached: true");
     expect(serializePaseoToolInputParameters(tool)).toMatchObject({
       properties: {
         workspaceId: {

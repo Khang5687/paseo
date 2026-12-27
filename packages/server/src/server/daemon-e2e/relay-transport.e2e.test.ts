@@ -11,6 +11,7 @@ import {
   getDaemonAuthFailureReason,
   DaemonClient as HostClient,
 } from "@getpaseo/client/internal/daemon-client";
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { describe, expect, test } from "vitest";
 import { withTimeout } from "../../utils/promise-timeout.js";
@@ -634,6 +635,8 @@ async function waitForCapturedLog(
         const { serverId, daemonPublicKeyB64 } = decodeOfferFromFragmentUrl(offerUrl);
         client = new HostClient({
           clientId: "paced-relay-regression",
+          // An app without paged history gets all of it in one answer, larger than a relay frame.
+          capabilities: { [CLIENT_CAPS.boundedTimelinePages]: false },
           webSocketFactory: Object.assign((url: string) => new WebSocket(url), { supportsDrain }),
           url: buildRelayWebSocketUrl({
             endpoint: `127.0.0.1:${relayPort}`,

@@ -346,6 +346,15 @@ function setupRemoteTrackingMain(
   return { remoteDir };
 }
 
+/** Another person's clone of the remote, to push from. */
+function cloneRemote(remoteDir: string, tempDir: string): string {
+  const cloneDir = join(tempDir, "teammate-clone");
+  execFileSync("git", ["clone", "-q", remoteDir, cloneDir]);
+  runTestGit(cloneDir, "config", "user.email", "test@test.com");
+  runTestGit(cloneDir, "config", "user.name", "Test");
+  return cloneDir;
+}
+
 function commitFile(cwd: string, path: string, content: string, message: string): void {
   writeFileSync(join(cwd, path), content);
   execFileSync("git", ["add", path], { cwd });
@@ -447,8 +456,8 @@ it("rule: Pull brings the new commits in, or says in one line which file stops i
       array(constantFrom("shared.txt", "theirs.txt"), { minLength: 1, maxLength: 2 }),
       async (rebase, ourFiles, theirFiles) => {
         const { tempDir, repoDir } = initRepo();
-        const { cloneUpstream } = setupRemoteTrackingMain(repoDir, tempDir);
-        const teammate = cloneUpstream();
+        const { remoteDir } = setupRemoteTrackingMain(repoDir, tempDir);
+        const teammate = cloneRemote(remoteDir, tempDir);
         if (rebase) runTestGit(repoDir, "config", "pull.rebase", rebase);
         ourFiles.forEach((name, index) => commitFile(repoDir, name, `ours ${index}\n`, "Ours"));
         theirFiles.forEach((name, index) =>
@@ -515,8 +524,8 @@ describe("checkout git utilities", () => {
   });
 
   it("pulls a branch that has commits on both sides", async () => {
-    const { cloneUpstream } = setupRemoteTrackingMain(repoDir, tempDir);
-    const teammate = cloneUpstream();
+    const { remoteDir } = setupRemoteTrackingMain(repoDir, tempDir);
+    const teammate = cloneRemote(remoteDir, tempDir);
     commitFile(teammate, "theirs.txt", "theirs\n", "Theirs");
     runTestGit(teammate, "push", "-q");
     commitFile(repoDir, "ours.txt", "ours\n", "Ours");
@@ -528,8 +537,8 @@ describe("checkout git utilities", () => {
   });
 
   it("undoes a pull that conflicts and names the file", async () => {
-    const { cloneUpstream } = setupRemoteTrackingMain(repoDir, tempDir);
-    const teammate = cloneUpstream();
+    const { remoteDir } = setupRemoteTrackingMain(repoDir, tempDir);
+    const teammate = cloneRemote(remoteDir, tempDir);
     commitFile(teammate, "notes.txt", "theirs\n", "Theirs");
     runTestGit(teammate, "push", "-q");
     commitFile(repoDir, "notes.txt", "ours\n", "Ours");

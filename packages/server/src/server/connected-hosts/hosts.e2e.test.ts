@@ -3150,50 +3150,65 @@ test(
   },
 );
 
-test("a host channel waits for its downstream consumer without blocking sibling requests", async () => {
-  const b = await daemon();
-  const destination = await api(b);
-  const payload = Buffer.alloc(2 * 1024 * 1024, 0x78);
-  await writeFile(join(b.workDir, "flow-control.bin"), payload);
+// The receipts of bulky output pace it, so one piece may follow the file's opening frame before
+// the first receipt is back. An app without receipts gets the next frame once this one is through.
+test.each([
+  ["an app", {}, 2],
+  ["an older app", { [CLIENT_CAPS.backgroundOutput]: false }, 1],
+])(
+  "a host channel waits for %s without blocking sibling requests",
+  async (_name, capabilities, most) => {
+    const b = await daemon();
+    const destination = await api(b);
+    const payload = Buffer.alloc(2 * 1024 * 1024, 0x78);
+    await writeFile(join(b.workDir, "flow-control.bin"), payload);
 
-  const channel = createHostChannelTransport(
-    destination.client,
-    b.daemon.getServerId()!,
-    "held-consumer",
-    null,
-    true,
-  )({ url: "ws://host-link/ws" });
-  const received = Promise.withResolvers<void>();
-  const forward = Promise.withResolvers<void>();
-  let binaryFrames = 0;
-  channel.onMessage((_data, binary) => {
-    if (!binary) return;
-    binaryFrames++;
-    received.resolve();
-    return forward.promise;
-  });
-  const consumer = new DaemonClient({
-    url: "ws://host-link/ws",
-    clientId: "held-consumer",
-    reconnect: { enabled: false },
-    transportFactory: () => channel,
-  });
-  cleanup.push(async () => {
+    const channel = createHostChannelTransport(
+      destination.client,
+      b.daemon.getServerId()!,
+      "held-consumer",
+      null,
+      true,
+    )({ url: "ws://host-link/ws" });
+    const received = Promise.withResolvers<void>();
+    const forward = Promise.withResolvers<void>();
+    let binaryFrames = 0;
+    const consumer = new DaemonClient({
+      url: "ws://host-link/ws",
+      clientId: "held-consumer",
+      capabilities,
+      reconnect: { enabled: false },
+      // The forwarding host still holds what it received, so the app has neither read nor confirmed it.
+      transportFactory: () => ({
+        ...channel,
+        onMessage: (handler) =>
+          channel.onMessage(async (data, binary) => {
+            if (binary) {
+              binaryFrames++;
+              received.resolve();
+              await forward.promise;
+            }
+            await handler(data, binary);
+          }),
+      }),
+    });
+    cleanup.push(async () => {
+      forward.resolve();
+      await consumer.close();
+    });
+    await consumer.connect();
+    const fileRead = consumer.readFile(b.workDir, "flow-control.bin");
+    void fileRead.catch(() => {}); // Cleanup can close the request after an earlier assertion fails.
+    await received.promise;
+    // A round trip on the same physical link must progress while this channel is held.
+    await destination.client.ping();
+    expect(binaryFrames).toBeLessThanOrEqual(most);
     forward.resolve();
-    await consumer.close();
-  });
-  await consumer.connect();
-  const fileRead = consumer.readFile(b.workDir, "flow-control.bin");
-  void fileRead.catch(() => {}); // Cleanup can close the request after an earlier assertion fails.
-  await received.promise;
-  // A round trip on the same physical link must progress while this channel is held.
-  await destination.client.ping();
-  expect(binaryFrames).toBe(1);
-  forward.resolve();
-  const downloaded = await fileRead;
-  expect(Buffer.from(downloaded.bytes).equals(payload)).toBe(true);
-  await consumer.ping();
-});
+    const downloaded = await fileRead;
+    expect(Buffer.from(downloaded.bytes).equals(payload)).toBe(true);
+    await consumer.ping();
+  },
+);
 
 test("small host-channel responses fill the window before earlier forwarding completes", async () => {
   const b = await daemon();

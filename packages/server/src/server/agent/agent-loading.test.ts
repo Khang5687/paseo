@@ -39,6 +39,7 @@ import type {
   AgentClient,
   AgentLaunchContext,
   AgentPersistenceHandle,
+  AgentProvider,
   AgentResumeSessionOptions,
   AgentSession,
   AgentSessionConfig,
@@ -125,7 +126,7 @@ async function wakeAndCreateWith(answers: readonly CheckAnswer[]): Promise<void>
       if (start.status === "fulfilled") {
         expect(manager.getAgent(start.value.id)).not.toBeNull();
       } else {
-        expect(String(start.reason)).toMatch(/not available|did not answer/);
+        expect(String(start.reason)).toMatch(/not available|did not answer|check failed/);
       }
     }
 

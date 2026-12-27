@@ -24,6 +24,11 @@ import type {
 } from "./agent/agent-sdk-types.js";
 import { renderProviderPromptText } from "./agent/provider-switch/index.js";
 
+type NumberedMessage = { text: string } & Pick<
+  NonNullable<Parameters<DaemonClient["sendMessage"]>[2]>,
+  "messageId" | "images" | "attachments" | "attachmentRefs"
+>;
+
 const ONE_PIXEL_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
@@ -1014,10 +1019,38 @@ describe("Provider switching with the daemon message queue", () => {
     expect(timeline.entries.filter((e) => e.item.type === "provider_switch")).toHaveLength(1);
   });
 
-  it.each([
-    ["now", undefined],
-    ["from the queue", "queue" as const],
-  ])("gives pictures and files their own numbers when a switch is sent %s", async (_name, when) => {
+  it.each<[string, (client: DaemonClient, agentId: string, message: NumberedMessage) => unknown]>([
+    [
+      "now",
+      async (client, agentId, { text, ...message }) => {
+        await client.switchAgentProvider(agentId, { provider: "codex" });
+        await client.sendMessage(agentId, text, message);
+      },
+    ],
+    [
+      "from the queue",
+      (client, agentId, { text, ...message }) =>
+        client.sendMessage(agentId, text, {
+          ...message,
+          activeTurnBehavior: "queue",
+          providerSwitch: { provider: "codex" },
+        }),
+    ],
+    [
+      "now by an older app",
+      (client, agentId, message) =>
+        client.switchAgentProviderAndSendLegacy(agentId, { provider: "codex", ...message }),
+    ],
+    [
+      "from the queue by an older app",
+      (client, agentId, message) =>
+        client.switchAgentProviderAndSendLegacy(agentId, {
+          provider: "codex",
+          ...message,
+          activeTurnBehavior: "queue",
+        }),
+    ],
+  ])("gives pictures and files their own numbers when a switch is sent %s", async (_name, send) => {
     const { client, agentId, codex, promptsOn } = await startClaudeChat();
     const { file } = await client.uploadFile({
       fileName: "notes.txt",
@@ -1026,8 +1059,7 @@ describe("Provider switching with the daemon message queue", () => {
     });
 
     // Pictures and files share one count, so a picture added after a file is number 2.
-    await client.switchAgentProvider(agentId, {
-      provider: "codex",
+    await send(client, agentId, {
       text: "Compare [File #1] with [Image #2]",
       messageId: "msg-numbers",
       images: [{ data: ONE_PIXEL_PNG, mimeType: "image/png" }],
@@ -1036,7 +1068,6 @@ describe("Provider switching with the daemon message queue", () => {
         { label: "Image #2", imageIndex: 0 },
         { label: "File #1", attachmentIndex: 0 },
       ],
-      ...(when ? { activeTurnBehavior: when } : {}),
     });
 
     await vi.waitFor(() => expect(promptsOn(codex)).toHaveLength(1), { timeout: 10_000 });

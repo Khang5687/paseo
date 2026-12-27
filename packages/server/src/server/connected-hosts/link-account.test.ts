@@ -538,7 +538,9 @@ test("a link edits no account as the account it carries, and a revoked account c
   await expect.poll(() => channel.isConnected, { timeout: 10_000 }).toBe(false);
   // The link may be closed by now too, and then no longer knows which host it led to.
   await expect(channelOf(link, {}, serverId)).rejects.toThrow();
-  await expect(clientOf(tcp, alex.device)).rejects.toThrow();
+  // A removed sign-in counts as none. This host asks nobody for one, and Alex's account stays gone.
+  const again = await clientOf(tcp, alex.device);
+  expect(again.getLastServerInfoMessage()!.currentAccount!.id).toBe("owner");
 }, 90_000);
 
 test("a link limited to one folder opens no session outside it", async () => {

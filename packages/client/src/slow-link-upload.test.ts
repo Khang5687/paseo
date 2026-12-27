@@ -360,7 +360,8 @@ const anyPictures = recordOf({
 function requestWith(client: DaemonClient, request: string, images: Picture[]): Promise<unknown> {
   if (request === "message") return client.sendAgentMessage("agent", "look", { images });
   if (request === "provider switch") {
-    return client.switchAgentProvider("agent", { provider: "codex", text: "look", images });
+    const options = { provider: "codex", text: "look", images };
+    return client.switchAgentProviderAndSendLegacy("agent", options);
   }
   return client.createWorkspace({
     source: { kind: "directory", path: "/tmp" },
