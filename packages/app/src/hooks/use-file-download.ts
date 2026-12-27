@@ -80,6 +80,7 @@ export function useFileDownload({
           askWhere: downloadAskWhere,
           folderUri: downloadFolderUri,
           onFolderPicked: (folderUri) => void updateSettings({ downloadFolderUri: folderUri }),
+          onFolderGone: () => void updateSettings({ downloadFolderUri: null }),
         },
       });
     },
