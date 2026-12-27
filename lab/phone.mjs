@@ -63,14 +63,16 @@ export async function findGlass(field) {
  * them as from a finger, also while it is busy. `down` and `up` are ms from the start. Returns
  * the real ms of each press and release.
  */
-export function touch(taps) {
+/** `meanwhile` runs on the phone from the same moment on. */
+export function touch(taps, meanwhile) {
   const steps = taps.flatMap(({ at, down, up }) => {
     // The 1080x2376 picture sits in the middle of the 1080x2400 panel.
     const x = Math.round((at.x / 1080) * glass.maxX);
     const y = Math.round(((at.y + 12) / 2400) * glass.maxY);
     return [`${down},D,${x},${y},${finger++}`, `${up},U`];
   });
-  return shell(`/data/local/tmp/taps ${glass.path} ${steps.join(" ")}`).trim().split("\n").map(Number);
+  const both = meanwhile ? `(${meanwhile}) & ` : "";
+  return shell(`${both}/data/local/tmp/taps ${glass.path} ${steps.join(" ")}${both && "; wait"}`).trim().split("\n").map(Number);
 }
 
 /** One finger over these places without lifting; then a tap at `tap.at`, `tap.behind` ms later. */

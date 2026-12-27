@@ -48,5 +48,6 @@ if (existsSync(words))
     ["    const isOfNext", `    ${log("phone got it at", "Math.round(reportedAt - this.pressedAt)")}\n    const isOfNext`],
     [`"keyboardWillHide", this.letGo)`, `"keyboardWillHide", () => { ${log("will hide", "Math.round(performance.now() - this.pressedAt)")} this.letGo(); })`],
     ["this.setTimer(this.letGo, CLOSE_LIMIT_MS)", `this.setTimer(() => { ${log("no sign", "Math.round(performance.now() - this.pressedAt)")} this.letGo(); }, CLOSE_LIMIT_MS)`],
+    [`AppState.addEventListener("change", this.end)`, `AppState.addEventListener("change", (state) => { ${log("left the app", "`${state} ${Math.round(performance.now() - this.pressedAt)}`")} this.end(); })`],
     ["    this.isOver = true;\n", `    this.isOver = true;\n    ${log("heard", "this.text")}\n`],
   );

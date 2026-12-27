@@ -241,6 +241,46 @@ async function wholeWord(title, key, want, act, { slow = false, busy = false } =
   check(`${key} ${want}`, whole === 1 && !short.length && !left);
   if (left) await clear();
 }
+/** He taps Send and is gone `after` ms later. The message arrives once, or stands in the box. */
+async function gone(title, key, letters, how, after) {
+  await openKeyboard();
+  await ask("written");
+  const before = await received(title);
+  press("ok ");
+  await sleep(900);
+  const keys = keysAt(letters, 100);
+  const first = keys.at(-1).up + 40;
+  const at = (ms) => (Math.max(0, first + 30 + ms) / 1000).toFixed(3);
+  const leave = {
+    // The `input` program itself needs some time to start.
+    home: `sleep ${at(after - 150)}; input keyevent 3`,
+    "screen off": `sleep ${at(after - 150)}; input keyevent 26`,
+    killed: `sleep ${at(after)}; kill -9 $(pidof ${APP})`,
+  }[how];
+  touch([...keys, { at: sendAt, down: first, up: first + 30 }], leave);
+  await sleep(6000);
+  const whileAway = (await received(title)).slice(before.length);
+  let log = [];
+  if (how === "killed") {
+    await launch();
+    await ask("go", { serverId, workspaceId: chats[title] });
+    await sleep(8000);
+  } else {
+    if (how === "screen off") shell("input keyevent 224; wm dismiss-keyguard");
+    await sleep(500);
+    shell(`am start -n ${APP}/.MainActivity`);
+    await sleep(6000);
+    log = await ask("written");
+  }
+  if (title.endsWith("quiet")) await host.waitForFinish(agents[title], 60_000);
+  const got = (await received(title)).slice(before.length);
+  const left = shown();
+  console.log(`${key} ${letters} ${after} ms: while away ${JSON.stringify(whileAway)}, in the end ${JSON.stringify(got)}; box "${left}"; ${line(log)}`);
+  count(key, "rounds");
+  count(key, `arrived ${got.length}x, box ${left ? "has it" : "empty"}`);
+  check(`${key} ${letters} ${after}`, got.length + (left ? 1 : 0) === 1);
+  if (left) await clear();
+}
 const waits = {};
 /** A first word that the app has for sure, then the last word and Send in one go. */
 const behindLast = async (letters, behind, gap = 100) => {
@@ -438,6 +478,13 @@ for (const variant of variants) {
       console.log("send", JSON.stringify(sendAt), "box", boxAt.x, boxAt.y, "ime", shell("settings get secure default_input_method").trim());
       await clear();
     });
+    if (process.env.LAB.endsWith("l")) {
+      const words = isEnglish ? ["one", "two", "three", "four"] : ["mootj", "chaamj", "boons", "saus"];
+      for (const [how, waitsFor] of [["home", [0, 60, 120, 200, 300, 450]], ["screen off", [0, 100, 200, 350]], ["killed", [30, 80, 150, 250, 350, 500, 700, 1000]]])
+        for (const [i, after] of waitsFor.entries())
+          await step(`${how} ${after}`, () => gone(quiet, `${variant} Send, then ${how}`, words[i % 4], how, after));
+      continue;
+    }
     if (process.env.LAB.endsWith("w")) {
       const words = isEnglish
         ? ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].map((w) => [w, w])
