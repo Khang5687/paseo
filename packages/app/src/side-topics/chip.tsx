@@ -6,7 +6,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { pillStyles } from "@/components/ui/pill";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { useComposerPillBody } from "@/composer/pill-styles";
+import { useComposerPillBody, useSharesPillRow } from "@/composer/pill-styles";
 import { sideTopicsChip, type SideTopicsChip as SideTopicsChipState } from "./model";
 import { useAgentSideTopics, useHostSupportsSideTopics } from "./store";
 
@@ -16,7 +16,7 @@ interface SideTopicsChipProps {
   serverId: string;
   agentId: string;
   onPress: () => void;
-  /** The pills that ask for the owner. The chip follows them, or leads while an answer is unread. */
+  /** The pills he may have to act on or wait for. The chip follows them, or leads while an answer is unread. */
   children: ReactNode;
 }
 
@@ -24,21 +24,16 @@ interface SideTopicsChipProps {
  * "By the way · 2 topics" above the message box; a dot when an answer is waiting. One long pill
  * fills a phone's row, so behind the others a new answer would wait out of sight.
  */
-export function SideTopicsChip({ children, ...props }: SideTopicsChipProps): ReactNode {
-  const supported = useHostSupportsSideTopics(props.serverId);
-  if (!supported) return children;
-  return <SupportedChip {...props}>{children}</SupportedChip>;
-}
-
-function SupportedChip({
+export function SideTopicsChip({
   serverId,
   agentId,
   onPress,
   children,
 }: SideTopicsChipProps): ReactElement {
+  const supported = useHostSupportsSideTopics(serverId);
   const topics = useAgentSideTopics(serverId, agentId);
   const chip = useMemo(() => sideTopicsChip(topics), [topics]);
-  const pill = chip.count > 0 ? <ChipPill chip={chip} onPress={onPress} /> : null;
+  const pill = supported && chip.count > 0 ? <ChipPill chip={chip} onPress={onPress} /> : null;
   return (
     <>
       {chip.hasNew ? pill : null}
@@ -65,6 +60,8 @@ function ChipPill({
     [isHovered, pillBody],
   );
   const label = t("btw.chip", { count: chip.count });
+  const shortLabel = `${t("btw.tabTitle")} · ${chip.count}`;
+  const sharesRow = useSharesPillRow();
   return (
     <PressHighlight
       testID="btw-chip"
@@ -77,7 +74,9 @@ function ChipPill({
       highlightStyle={pillStyles.bodyActive}
     >
       <ThemedIcon size={14} uniProps={mutedIconColorMapping} />
-      <Text style={[pillStyles.label, isHovered && pillStyles.labelActive]}>{label}</Text>
+      <Text style={[pillStyles.label, isHovered && pillStyles.labelActive]}>
+        {sharesRow ? shortLabel : label}
+      </Text>
       {chip.hasNew ? <View style={styles.dot} testID="btw-chip-dot" /> : null}
     </PressHighlight>
   );

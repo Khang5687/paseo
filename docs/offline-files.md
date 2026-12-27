@@ -6,12 +6,13 @@ Code: `packages/app/src/offline-files/`.
 
 ## Where copies come from
 
-| Source                             | How                                                                   | Pinned |
-| ---------------------------------- | --------------------------------------------------------------------- | ------ |
-| Opening a file in the file pane    | `withSavedCopy` (`session.ts`) keeps the bytes the panel already read | no     |
-| Auto-save of files a chat mentions | `use-auto-save.ts`, off by default on web, Wi-Fi gate                 | no     |
-| Save offline, Download             | `addSavedFile` (`saver.ts`)                                           | yes    |
-| Tap on a file another device sent  | `addSavedFile({ sent: true })`, from `send-to/send-to-host.tsx`       | yes    |
+| Source                                                       | How                                                                   | Pinned |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- | ------ |
+| Opening a file in the file pane                              | `withSavedCopy` (`session.ts`) keeps the bytes the panel already read | no     |
+| Auto-save of files a chat mentions                           | `use-auto-save.ts`, off by default on web, Wi-Fi gate                 | no     |
+| Save offline, Download                                       | `addSavedFile` (`saver.ts`)                                           | yes    |
+| Open with, Share, Install on a file that is only on the host | `addSavedFile({ pinned: false })`, from `device-copy.ts`              | no     |
+| Tap on a file another device sent                            | `addSavedFile({ sent: true })`, from `send-to/send-to-host.tsx`       | yes    |
 
 Anything the user saves on purpose goes through `addSavedFile({ serverId, path, workspaceRoot?, sent?, onProgress? })`. It reads the file from that host's live session and fails with the "host disconnected" message when the host is not connected. Do not write to the store directly from a new feature. `sent` marks a file another device sent here, for the Saved screen's "Sent to me" chip; a copy marked once stays marked when it is saved again. Copies saved before the mark existed never show under "Sent to me".
 
@@ -27,13 +28,13 @@ Anything the user saves on purpose goes through `addSavedFile({ serverId, path, 
 
 A WebSocket cannot be paused, so there is no network backpressure: if the disk is slower than the link, frames queue in the client until the writer catches up. In the browser, an IndexedDB blob write is not an option for big files: Chromium kept about the whole file in its browser process for 10 to 20 seconds, measured with a plain script that writes 38 blobs of 8 MB. The private file system stayed flat in the same script. Measure memory when you change this path (see Checking it again). The legacy daemon without the binary channel sends the file in one JSON message and the sink gets it in one write.
 
-Do not read a saved file with `readAttachmentBytes` on a path a big file can reach. It base64-encodes the whole file. The offline copy bar's Share and `createOfflineFileSession.read()` still do this, so Share on a file over roughly 100 MB can run out of memory.
+Do not read a saved file with `readAttachmentBytes` on a path a big file can reach. It base64-encodes the whole file. Share, Open with and Install copy the file on phones instead (`downloads/saved-content.ts`). `createOfflineFileSession.read()` still reads it whole.
 
 None of these ask. Where a Download goes outside Paseo is a separate choice: [downloads.md](downloads.md). There is no Files app or Finder folder; Share on the offline copy bar hands a copy to other apps.
 
 ## Limits and pinning
 
-The limits in Settings → Files (keep for N days, total MB, largest file MB) apply to unpinned copies. Pinned copies never age out, and the total cap counts them first, so over the cap the oldest unpinned copies go. A pinned copy has its own fixed cap, `PINNED_FILE_MAX_MB` (500 MB), instead of the largest-file setting, so a file saved on purpose works up to 500 MB. A pinned file over 500 MB, or one that does not fit in the total cap, is refused with a message that names the limit. The total defaults to 2 GB. A stored 500 MB (the old default, written to storage like every default, so it cannot be told from a choice) moves to 2 GB once, through the `offline-total-2gb` entry in `hooks/use-settings/migrations.ts`; any other stored value stays, and picking 500 MB afterwards sticks. Saving an unchanged pinned copy again keeps it pinned; opening it only touches its timestamp.
+The limits in Settings → Files (keep for N days, total MB, largest file MB) apply to unpinned copies. Pinned copies never age out, and the total cap counts them first, so over the cap the oldest unpinned copies go. A copy the user asked for has its own fixed cap, `ASKED_FILE_MAX_MB` (500 MB), instead of the largest-file setting, so a file saved on purpose works up to 500 MB. A pinned file over 500 MB, or one that does not fit in the total cap, is refused with a message that names the limit. The total defaults to 2 GB. A stored 500 MB (the old default, written to storage like every default, so it cannot be told from a choice) moves to 2 GB once, through the `offline-total-2gb` entry in `hooks/use-settings/migrations.ts`; any other stored value stays, and picking 500 MB afterwards sticks. Saving an unchanged pinned copy again keeps it pinned; opening it only touches its timestamp.
 
 ## The Saved screen
 
@@ -49,6 +50,8 @@ The limits in Settings → Files (keep for N days, total MB, largest file MB) ap
 A tap on a link in an agent reply opens this device's saved copy when one exists and was saved after the reply was written; otherwise the tap works as before. `findSavedLinkCopy` (`link-copy.ts`) decides, `use-saved-link-copy.ts` maps a link to what it names, and the markdown renderer's link press calls it with the reply's time. A web link matches a saved file by file name on any host, a host path by host and absolute path, and a bare file name by host and the end of the path.
 
 The rule is "saved after the message", not "same name". A build reuses one file name for every build (`paseo-fork-main.apk`), so an older copy under that name is an earlier build and must not open for a newer link. The reply time comes from the daemon's clock and the save time from the device's, so a device clock running behind can miss a copy saved seconds after the reply; the tap then downloads as before. User messages have no reply time and keep the old tap.
+
+A link that names a line (`src/router.go:46`) opens the host's file while the host is connected, even with a saved copy: the lines may have moved since. With the host away the saved copy opens at that line. A file that is gone from a connected host says so; a long-press still offers the saved copy.
 
 On a phone, a long-press on such a link offers Open saved copy, Download again (a new download for a web link, Save offline for a host file) and Copy link. Web and desktop add no menu: the browser's own menu covers a web link, and the file menu's Save offline covers a host file.
 

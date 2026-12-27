@@ -914,8 +914,8 @@ download route takes single-use tokens and only works on a direct connection. So
 set `maxBytes` (100 MB for these panels, `MEDIA_PREVIEW_MAX_BYTES` in
 `packages/app/src/file-panels/catalog.ts`); a bigger file gets no panel from it and the tab shows
 Download with "too large". Web and desktop play with `<video>`/`<audio>`, native with `expo-video`
-for both. Android has no PDF panel because its WebView cannot show PDFs, so a PDF opens with
-Download there.
+for both. Android's WebView cannot show PDFs, so the app draws them itself there
+([downloads.md](downloads.md#pdfs-on-android)).
 
 The handle checks every write against the version it last read or wrote, so two panels or a panel
 and an agent cannot silently overwrite each other. The daemon reports the file's kind (text,
@@ -1067,8 +1067,15 @@ host lives in `packages/app/src/plugins/composer-cards/`; `PaneAgentComposer` pa
 composer as `pinnedCards`, so an `<AgentChat />` embed never draws one and a card that embeds a
 chat cannot nest itself.
 
+`place.ts` holds which card is open, by chat and outside React, so a tab he comes back to shows the
+card he left open. The place is an offer: a plugin that does not read `isOpen` draws as it always
+did. Folding leaves the place empty, so his tap to see the chat never brings up another card; a card that is done gives the place on. On a phone a card also waits while he types in the message box, so it never takes the chat from under his thumbs. Only a card whose plugin has an `asksUser` pill waits: without the pill nothing would say that it is there. Nothing but `open()`, his own tap, takes the place from an open card, because he may be typing
+in it.
+
 `ComposerCardCap` (`packages/app/src/composer/dock/`) bounds the height. On native it follows the
-live keyboard, not the reserve a closed keyboard leaves in `ComposerCapacity.capacity`: a card has
+live keyboard, not the reserve a closed keyboard leaves in `ComposerCapacity.capacity`. With the cursor in
+the card on a phone, the keyboard covers the message box and the card gets that room too ([Gotcha
+3](floating-panels.md#gotcha-3--keyboard-layout-and-portal-anchors)). A card has
 to grow back when the keyboard closes. The slot around the card and the message box drops that
 reserve too while a card draws something (`resolveComposerSlotCapacity`). The cap also leaves room
 for a floating header, so a card never shows its buttons while its name is covered. The view whose

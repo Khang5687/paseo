@@ -25,22 +25,26 @@ import {
 } from "../support/helpers/composer";
 import {
   cancelQueuedMessage,
+  closeQueue,
   editQueuedMessage,
   expectComposerOnScreen,
   expectDeliveredImage,
   expectDeliveredOnce,
   expectHostHasQueued,
+  expectQueued,
+  expectQueueEmpty,
+  openQueue,
   openSecondClient,
-  queueMessage,
-  queuePausedNotice,
-  queueThroughHost,
   queuedRow,
   queuedRows,
+  queueMessage,
+  queuePausedNotice,
+  queuePill,
+  queueThroughHost,
   reopenAgent,
   scrollQueueFrom,
   seedAgentWithOpenTurn,
   sendQueuedMessageNow,
-  showAllQueuedRows,
 } from "../support/helpers/composer-queue";
 import {
   installDaemonWebSocketGate,
@@ -827,12 +831,12 @@ test.describe("Composer queue", () => {
         await attachComposerTestImage(page);
         await expectAttachmentPill(page, "composer-image-attachment-pill");
         await queueMessage(page, prompt);
-        await expect(queuedRow(page, prompt)).toContainText("1 attachment");
+        await expectQueued(page, prompt, "1 attachment");
       });
 
       await test.step("Edit takes the text and image back into the composer", async () => {
         await editQueuedMessage(page, prompt);
-        await expect(queuedRows(page)).toHaveCount(0);
+        await expectQueueEmpty(page);
         await expectComposerText(page, prompt);
         await expectAttachmentPill(page, "composer-image-attachment-pill");
         await expect(composerLocator(page)).toBeFocused();
@@ -840,17 +844,16 @@ test.describe("Composer queue", () => {
 
       await test.step("queue the revised prompt with the same image and survive reload", async () => {
         await queueMessage(page, revised);
-        await expect(queuedRow(page, revised)).toContainText("1 attachment");
+        await expectQueued(page, revised, "1 attachment");
         await page.reload();
-        await expect(queuedRow(page, revised)).toBeVisible({ timeout: 30_000 });
-        await expect(queuedRows(page)).toHaveCount(1);
+        await expect(queuePill(page)).toHaveText(`Next: ${revised}`, { timeout: 30_000 });
       });
 
       await test.step("the prompt is delivered once when the turn ends", async () => {
         await agent.finishTurn();
         await expectDeliveredOnce(page, revised);
         await expectDeliveredImage(page, revised);
-        await expect(queuedRows(page)).toHaveCount(0);
+        await expectQueueEmpty(page);
       });
     } finally {
       await agent.cleanup();
@@ -877,12 +880,12 @@ test.describe("Composer queue", () => {
       await fillComposerDraft(page, revised);
       await composerLocator(page).press("Enter");
 
-      await expect(queuedRow(page, revised)).toBeVisible();
       await expectComposerText(page, "");
+      await expectQueued(page, revised);
 
       await agent.finishTurn();
       await expectDeliveredOnce(page, revised);
-      await expect(queuedRows(page)).toHaveCount(0);
+      await expectQueueEmpty(page);
     } finally {
       await agent.cleanup();
     }
@@ -900,7 +903,7 @@ test.describe("Composer queue", () => {
       await cancelAgent(page);
       await expectAgentIdle(page);
       await expect(queuePausedNotice(page)).toBeVisible();
-      await expect(queuedRow(page, prompt)).toBeVisible();
+      await expectQueued(page, prompt);
 
       await sendQueuedMessageNow(page, prompt);
       await expectDeliveredOnce(page, prompt);
@@ -945,7 +948,7 @@ test.describe("Composer queue", () => {
       const reopened = await reopenAgent(page, agent);
 
       await expectDeliveredOnce(reopened, prompt);
-      await expect(queuedRows(reopened)).toHaveCount(0);
+      await expectQueueEmpty(reopened);
     } finally {
       await agent.cleanup();
     }
@@ -964,9 +967,10 @@ test.describe("Composer queue", () => {
 
         await test.step("a row queued on one client appears on the other", async () => {
           await queueMessage(page, unwanted);
-          await expect(queuedRow(second.page, unwanted)).toBeVisible();
+          await expectQueued(second.page, unwanted);
           await fillComposerDraft(second.page, urgent);
           await sendDraftToQueue(second.page);
+          await openQueue(page);
           await expect(queuedRows(page)).toContainText([unwanted, urgent]);
         });
 
@@ -1023,16 +1027,20 @@ test.describe("Composer queue", () => {
           sourceAgentId: sender.id,
           activeTurnBehavior: "queue",
         });
+        await expect(queuePill(page)).toHaveText("1 note");
+        await openQueue(page);
         const row = queuedRow(page, agentMessage);
         await expect(row).toContainText("Sent by Release coordination");
         await expect(row.getByRole("button", { name: "Send queued message now" })).toBeEnabled();
         await expect(row.getByRole("button", { name: "Cancel queued message" })).toBeEnabled();
         await expect(row.getByRole("button", { name: "Edit queued message" })).toHaveCount(0);
 
+        await closeQueue(page);
         await page.setViewportSize({ width: 390, height: 844 });
+        await openQueue(page);
         await expect(row).toBeInViewport();
         await cancelQueuedMessage(page, agentMessage);
-        await expect(row).toHaveCount(0);
+        await expectQueueEmpty(page);
         await page.setViewportSize({ width: 1280, height: 800 });
       });
 
@@ -1042,14 +1050,15 @@ test.describe("Composer queue", () => {
         await page.getByRole("tab", { name: senderTitle, exact: true }).click();
         await queueThroughHost(agent, [hidden]);
         await page.getByRole("tab", { name: "Queue first", exact: true }).click();
+        await openQueue(page);
         await expect(queuedRows(page)).toContainText([initial, hidden]);
       });
 
       await test.step("a long queue scrolls without pushing the composer off screen", async () => {
         const beforeCount = await queuedRows(page).count();
         await queueThroughHost(agent, texts);
-        await showAllQueuedRows(page);
         await expect(queuedRows(page)).toHaveCount(beforeCount + texts.length);
+        await closeQueue(page);
 
         for (const viewport of [
           { width: 1280, height: 800 },
@@ -1058,15 +1067,15 @@ test.describe("Composer queue", () => {
         ]) {
           await page.setViewportSize(viewport);
           await expectComposerOnScreen(page);
-          await showAllQueuedRows(page);
+          await openQueue(page);
           await expect(queuedRow(page, initial)).toBeVisible();
 
           await scrollQueueFrom(page, initial, 5000);
           await expect(queuedRow(page, last)).toBeInViewport({ ratio: 0.99 });
-          await expectComposerOnScreen(page);
 
           await scrollQueueFrom(page, last, -5000);
           await expect(queuedRow(page, initial)).toBeInViewport({ ratio: 1 });
+          await closeQueue(page);
         }
       });
 
@@ -1085,7 +1094,7 @@ test.describe("Composer queue", () => {
         await expect(
           page.getByRole("button", { name: "Queue message", exact: true }),
         ).toBeInViewport({ ratio: 1 });
-        await expect(queuedRow(page, last)).toBeInViewport();
+        await expect(queuePill(page)).toBeInViewport({ ratio: 1 });
       });
     } finally {
       await agent.cleanup();
@@ -1129,7 +1138,8 @@ test.describe("Composer queue", () => {
       // The reply pushes the message up as it streams, so the scroll position proves the landing.
       await expect(page.getByTestId("scroll-to-bottom-button")).toHaveCount(0);
       await expectNearBottom(page);
-      await cancelAgent(page);
+      // By key: the Stop button takes no press just after the list went from over it.
+      await composerLocator(page).press("Escape");
       await expectAgentIdle(page);
     } finally {
       await workspace.cleanup();

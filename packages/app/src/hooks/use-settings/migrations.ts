@@ -39,6 +39,20 @@ const OLD_OFFLINE_TOTAL_MB = 500;
 const MAC_FORK_AUTO_DOWNLOAD_MIGRATION = "mac-fork-auto-download";
 
 /**
+ * "Ask where to save" defaulted to on everywhere and was materialized into storage, so a stored on
+ * cannot be told apart from the old default. Android now saves straight to Downloads/Paseo: this
+ * turns every stored on off once there, except for someone who picked a folder, which only
+ * happens after touching the setting. Turning it on afterwards sticks.
+ */
+const ANDROID_SYSTEM_DOWNLOADS_MIGRATION = "android-system-downloads";
+
+function savedToSystemDownloads(settings: AppSettings): AppSettings {
+  return settings.downloadAskWhere && settings.downloadFolderUri === null
+    ? { ...settings, downloadAskWhere: false }
+    : settings;
+}
+
+/**
  * Brings stored settings up to date, returning what the caller should use. Owns both writes so
  * the marker can only ever be written after the settings it describes: a failed marker write
  * leaves the migration to re-run harmlessly, while a failed settings write must leave the marker
@@ -48,7 +62,7 @@ export async function migrateAppSettings(
   settings: AppSettings,
   storage: KeyValueStorage,
   stored?: PersistedAppSettings,
-  options: { native?: boolean; macDesktop?: boolean } = {},
+  options: { native?: boolean; macDesktop?: boolean; systemDownloads?: boolean } = {},
 ): Promise<AppSettings> {
   const migrationMarker = await readValidatedJson(
     storage,
@@ -86,6 +100,12 @@ export async function migrateAppSettings(
       ? migrated
       : { ...migrated, forkUpdatesAutoDownload: true };
     applied.add(MAC_FORK_AUTO_DOWNLOAD_MIGRATION);
+    addedMigration = true;
+  }
+
+  if (options.systemDownloads && !applied.has(ANDROID_SYSTEM_DOWNLOADS_MIGRATION)) {
+    migrated = savedToSystemDownloads(migrated);
+    applied.add(ANDROID_SYSTEM_DOWNLOADS_MIGRATION);
     addedMigration = true;
   }
 

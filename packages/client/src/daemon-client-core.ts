@@ -43,7 +43,7 @@ import {
 } from "./connection/index.js";
 import { CreationClient } from "./creation/index.js";
 import type { CreationSnapshot, QueuedAgentMessagePayload } from "@getpaseo/protocol/messages";
-import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
+import { AgentQueueCollection, type AgentQueueMeta } from "@getpaseo/protocol/sync/resources";
 import {
   type CollectionState,
   SyncedStoreRegistry,
@@ -61,6 +61,7 @@ import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 import type { SpendChat } from "@getpaseo/protocol/spend/schemas";
 import type { UsageStoreReport, UsageTapCount } from "@getpaseo/protocol/usage-store/schemas";
+import type { ReadyAtPushEntry } from "@getpaseo/protocol/ready-at-push/schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import type { NotificationPreferences } from "@getpaseo/protocol/notification-preferences";
@@ -1738,11 +1739,10 @@ export type AgentBackgroundWorkListPayload =
   CorrelatedResponsePayload<"agent.background_work.list.response">;
 export type AgentBackgroundWorkItem = AgentBackgroundWorkListPayload["items"][number];
 export type AgentQueueItem = QueuedAgentMessagePayload;
-export interface AgentQueueListResult {
-  held: boolean;
+export interface AgentQueueListResult extends AgentQueueMeta {
   items: AgentQueueItem[];
 }
-export type AgentQueueStore = SyncStore<CollectionState<AgentQueueItem, { held: boolean }>>;
+export type AgentQueueStore = SyncStore<CollectionState<AgentQueueItem, AgentQueueMeta>>;
 export type AgentQueueWithdrawPayload = CorrelatedResponsePayload<"agent.queue.withdraw.response">;
 export type AgentQueueWithdrawResult =
   | { withdrawn: true; item: AgentQueueItem }
@@ -3822,6 +3822,19 @@ export class DaemonClientCore {
       });
     if (response.error) throw new Error(response.error);
     return response.accepted;
+  }
+
+  /**
+   * What it cost to have chats ready at a push, for the host's log (docs/ready-at-push.md). Needs
+   * `features.readyAtPushLog`.
+   */
+  async recordReadyAtPush(entries: ReadyAtPushEntry[], requestId?: string): Promise<void> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"ready_at_push.record.response">({
+        requestId,
+        message: { type: "ready_at_push.record.request", entries },
+      });
+    if (response.error) throw new Error(response.error);
   }
 
   /** Pauses a chat after its turn, or resumes it (docs/pause.md). Needs `features.spend`. */
@@ -6345,7 +6358,7 @@ export class DaemonClientCore {
   ): Promise<AgentQueueListResult> {
     this.assertAgentMessageQueueSupported();
     const { items, meta } = await this.readSync(AgentQueueCollection, { agentId }, options);
-    return { held: meta.held, items: [...items] };
+    return { ...meta, items: [...items] };
   }
 
   /** The agent's queue, kept current while subscribed. */

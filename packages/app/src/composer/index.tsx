@@ -182,7 +182,7 @@ import type { MessageInputKeyboardActionKind } from "./input/state";
 import { resolveActiveSendBehavior, resolveSendNowBehavior } from "./input/state";
 import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
-import { useIsTypingInChatFind } from "@/agent-stream/chat-find/typing";
+import { useIsTyping, useReportTyping } from "@/utils/typing-in-chat";
 import { ComposerRecall } from "@/composer/recall";
 import { joinDrafts } from "@/composer/draft/join-drafts";
 import { ReturnedWords } from "@/composer/draft/returned-words";
@@ -240,9 +240,9 @@ import { useWaitingRunResults, waitingRunMessages } from "@/composer/run-results
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerPermissionNote } from "@/composer/permission-note";
 import { returnToPlaceInQueue } from "@/composer/queue/actions";
-import { ComposerQueueTrack } from "@/composer/queue/track";
+import { useOfferMessageBox } from "@/composer/queue/message-box";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
-import { ComposerCardCap, ComposerInputCap, useMeasureBelowCard } from "@/composer/dock";
+import { ComposerCardCap, ComposerInputCap, useBelowCardProps } from "@/composer/dock";
 import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
@@ -1118,10 +1118,6 @@ function ComposerContentImpl({
   const stagedProviderLabel = stagedSwitch
     ? resolveProviderLabel(stagedSwitch.provider, providerSnapshotEntries)
     : null;
-  const providerLabel = useCallback(
-    (provider: string) => resolveProviderLabel(provider, providerSnapshotEntries),
-    [providerSnapshotEntries],
-  );
 
   useEffect(() => {
     if (
@@ -1873,8 +1869,7 @@ function ComposerContentImpl({
     return false;
   });
   // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
-  const queueAvailability = useHostFeatureAvailability(serverId, "agentMessageQueue");
-  const supportsQueue = queueAvailability === true;
+  const supportsQueue = useHostFeatureAvailability(serverId, "agentMessageQueue") === true;
   // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
   const canMoveQueued = useHostFeature(serverId, "agentQueueControls");
   const activeSendBehavior = resolveActiveSendBehavior(
@@ -2342,6 +2337,26 @@ function ComposerContentImpl({
     },
     [setSendError, t],
   );
+  const sendTapGuard = useSendTapGuard();
+  // The pill row stands outside this composer on a wide screen, and the queue's list in a panel.
+  useOfferMessageBox(
+    useMemo(
+      () => ({
+        onMessageSent,
+        onRestore: handleRestoreQueuedMessage,
+        onAlreadySending: handleQueuedMessageAlreadySending,
+        onError: handleQueueError,
+        onListLeft: sendTapGuard.coverLeft,
+      }),
+      [
+        handleQueueError,
+        handleQueuedMessageAlreadySending,
+        handleRestoreQueuedMessage,
+        onMessageSent,
+        sendTapGuard,
+      ],
+    ),
+  );
 
   const handleQueue = useCallback(
     (payload: MessagePayload) => {
@@ -2400,7 +2415,6 @@ function ComposerContentImpl({
     [voiceButtonDisabled],
   );
 
-  const sendTapGuard = useSendTapGuard();
   // The buttons only: Escape and the other keys stop at once.
   const handleStopPress = useMemo(
     () => sendTapGuard.guardPress(isConnected ? handleCancelAgent : sayHostAway),
@@ -2643,14 +2657,16 @@ function ComposerContentImpl({
     [cursorPublication, cursor],
   );
 
+  const reportTyping = useReportTyping({ serverId, agentId, field: "messageBox" });
   const handleFocusChange = useCallback(
     (focused: boolean) => {
       reportInputFocus(focused);
+      reportTyping(focused);
       if (focused) {
         onAttentionInputFocus?.();
       }
     },
-    [onAttentionInputFocus, reportInputFocus],
+    [onAttentionInputFocus, reportInputFocus, reportTyping],
   );
 
   const handleLightboxClose = useCallback(() => {
@@ -2727,7 +2743,7 @@ function ComposerContentImpl({
   // the inline padding, which the fullscreen presentation supplies itself.
   // Under a phone's keyboard the box and the find bar together leave the chat a few lines. It is
   // hidden, not removed, so its draft and its own state stay.
-  const stepsAside = useIsTypingInChatFind({ serverId, agentId }) && isCompactFormFactor;
+  const stepsAside = useIsTyping({ serverId, agentId, field: "find" }) && isCompactFormFactor;
   const inputAreaContainerStyle = useMemo(
     () => [
       styles.inputAreaContainer,
@@ -2736,7 +2752,7 @@ function ComposerContentImpl({
     ],
     [isFullscreen, stepsAside],
   );
-  const measureBelowCard = useMeasureBelowCard();
+  const belowCard = useBelowCardProps();
   const inputAreaContentStyle = useMemo(
     () => [styles.inputAreaContent, isFullscreen && styles.fullscreenFill],
     [isFullscreen],
@@ -3109,25 +3125,14 @@ function ComposerContentImpl({
           )}
           <View
             style={inputAreaContentStyle}
-            onLayout={isFullscreen ? undefined : measureBelowCard}
+            onFocus={belowCard.onFocus}
+            onLayout={isFullscreen ? undefined : belowCard.onLayout}
           >
             {isFullscreen ? null : (
               <ComposerCardsAboveContext.Provider value={hasCardsAbove}>
                 {topAccessory}
               </ComposerCardsAboveContext.Provider>
             )}
-            {!isFullscreen && hasAgent && queueAvailability !== false ? (
-              <ComposerQueueTrack
-                serverId={serverId}
-                agentId={agentId}
-                sendBehavior={appSettings.sendBehavior}
-                providerLabel={providerLabel}
-                onMessageSent={onMessageSent}
-                onRestore={handleRestoreQueuedMessage}
-                onAlreadySending={handleQueuedMessageAlreadySending}
-                onError={handleQueueError}
-              />
-            ) : null}
             {isFullscreen ? null : stagedSwitchBannerNode}
             {!isFullscreen && sendErrorNode}
             {!isFullscreen && activeSendBehavior !== "queue" ? (

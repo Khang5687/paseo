@@ -6,19 +6,6 @@ import type { TFunction } from "i18next";
 import type { AgentQueueSnapshot } from "@/agent-queue";
 import { runTitle } from "@/code-run/run-title";
 
-/** Past this many rows the track shows only the first `COLLAPSED_ROWS` until expanded. */
-const COLLAPSE_PAST_ROWS = 3;
-const COLLAPSED_ROWS = 2;
-
-/**
- * How many rows show until he asks for all of them. With the keyboard up on a phone, two rows and
- * the message box leave nothing of the chat he is answering, so there the queue is only its header.
- */
-export function foldedRowCount(total: number, crowded: boolean): number {
-  if (crowded) return total > 1 ? 0 : total;
-  return total > COLLAPSE_PAST_ROWS ? COLLAPSED_ROWS : total;
-}
-
 export interface QueueRowView {
   id: string;
   icon: "agent" | "change_request" | null;
@@ -30,11 +17,15 @@ export interface QueueRowView {
   switchLabel: string | null;
   canEdit: boolean;
   disabled: boolean;
+  /** Its place in the host's queue, which his messages and the notes share. */
+  hostIndex: number;
 }
 
 export interface QueueView {
-  /** In send order: the first row goes next. */
+  /** His own messages in send order: the first row goes next. */
   rows: QueueRowView[];
+  /** What scripts, other agents and the host send the agent. None of it asks anything of him. */
+  notes: QueueRowView[];
   notice: string | null;
 }
 
@@ -51,18 +42,17 @@ interface PresentQueueContext {
 
 export function presentQueue(queue: AgentQueueSnapshot, context: PresentQueueContext): QueueView {
   let anyDelivered = false;
-  const visibleItems = context.deliveredIds?.size
-    ? queue.items.filter((item) => {
-        if (item.state === "dispatching" && context.deliveredIds!.has(item.id)) {
-          anyDelivered = true;
-          return false;
-        }
-        return true;
-      })
-    : queue.items;
-  return {
-    rows: visibleItems.map((item) => ({
+  const rows: QueueRowView[] = [];
+  const notes: QueueRowView[] = [];
+  queue.items.forEach((item, hostIndex) => {
+    if (item.state === "dispatching" && context.deliveredIds?.has(item.id)) {
+      anyDelivered = true;
+      return;
+    }
+    const isNote = isNoteToAgent(item);
+    (isNote ? notes : rows).push({
       id: item.id,
+      hostIndex,
       ...presentSender(item, context),
       attachmentLabel: item.attachments?.length
         ? context.t("composer.queue.attachmentCount", { count: item.attachments.length })
@@ -72,17 +62,71 @@ export function presentQueue(queue: AgentQueueSnapshot, context: PresentQueueCon
             provider: context.providerLabel(item.providerSwitch.provider),
           })
         : null,
-      canEdit: item.sender.kind === "user",
+      canEdit: item.sender.kind === "user" && !isNote,
       disabled: item.state === "dispatching" || queue.busy.has(item.id),
-    })),
-    notice: visibleItems.length > 0 && !anyDelivered ? presentNotice(queue, context) : null,
-  };
+    });
+  });
+  const isEmpty = rows.length + notes.length === 0;
+  return { rows, notes, notice: isEmpty || anyDelivered ? null : presentNotice(queue, context) };
+}
+
+/** A message in the queue that he did not write, nor ask a hidden chat to pass on. */
+function isNoteToAgent({ sender, text }: PaseoAgentQueueItem): boolean {
+  if (sender.kind === "user") return unwrapScriptMessage(splitTodoRunResults(text).text) !== null;
+  return !(sender.kind === "agent_message" && sender.ownerRelay);
+}
+
+/**
+ * Where the host has to put a message so that it stands `toIndex`th among `rows`. The notes
+ * between them keep their places.
+ */
+export function hostIndexFor(
+  rows: readonly QueueRowView[],
+  messageId: string,
+  toIndex: number,
+): number {
+  const moved = rows.find((row) => row.id === messageId);
+  const others = rows.filter((row) => row.id !== messageId);
+  // The host takes the message out first, which moves up what stood after it.
+  const indexWithoutMoved = (row: QueueRowView) =>
+    row.hostIndex - (moved && moved.hostIndex < row.hostIndex ? 1 : 0);
+  const next = others[toIndex];
+  if (next) return indexWithoutMoved(next);
+  const last = others.at(-1);
+  return last ? indexWithoutMoved(last) + 1 : 0;
+}
+
+export interface QueuePillText {
+  text: string;
+  /** What a phone says while other pills stand in the row. */
+  shared: string;
+}
+
+/** The queue in one line: the words of the message that goes next, or how many wait. */
+export function queuePillText(
+  rows: readonly QueueRowView[],
+  { held, heldReason }: Pick<AgentQueueSnapshot, "held" | "heldReason">,
+  t: TFunction,
+): QueuePillText {
+  const count = rows.length;
+  if (held) {
+    const text = heldReason
+      ? t("composer.queue.notSentPill", { count })
+      : t("composer.queue.pausedPill", { count });
+    return { text, shared: text };
+  }
+  const waiting = t("composer.queue.waitingPill", { count });
+  const [only] = rows;
+  const words = count === 1 && only ? only.preview.replace(/\s+/g, " ").trim() : "";
+  const text = words ? t("composer.queue.nextPill", { words }) : waiting;
+  return { text, shared: waiting };
 }
 
 function presentNotice(
-  { held }: AgentQueueSnapshot,
+  { held, heldReason }: AgentQueueSnapshot,
   { t, waitsForCompaction }: PresentQueueContext,
 ): string | null {
+  if (held && heldReason) return t("composer.queue.notSent", { reason: heldReason });
   if (held) return t("composer.queue.paused");
   return waitsForCompaction ? t("composer.queue.compacting") : null;
 }

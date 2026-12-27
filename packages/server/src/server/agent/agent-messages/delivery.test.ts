@@ -259,6 +259,7 @@ test("dispatch failures hold queued batches instead of discarding them and recov
   expect(errors).toEqual([failed]);
   expect(await delivery.list("parent")).toMatchObject({
     held: true,
+    heldReason: "provider rejected",
     items: [{ id: "bad", state: "queued", held: true }],
   });
 
@@ -271,6 +272,47 @@ test("dispatch failures hold queued batches instead of discarding them and recov
     expect(next.dispatched).resolves.toBe("steered"),
   ]);
   expect(sent).toEqual([["bad", "next"]]);
+  expect(await delivery.list("parent")).toEqual({ held: false, items: [] });
+  await delivery.close();
+});
+
+test("a refused queue keeps its error when a message is taken back, until sending works again", async () => {
+  const clock = createClock();
+  let refuses = true;
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch: async () => {
+      if (refuses) throw new Error("usage limit");
+      return "steered";
+    },
+    onError: () => {},
+  });
+  const queue = (messageId: string) =>
+    delivery.enqueue({
+      recipientId: "parent",
+      source: { kind: "agent-message", agentId: "worker" },
+      text: messageId,
+      messageId,
+    });
+  await Promise.all([queue("one"), queue("two"), queue("three")]);
+  clock.advance(2000);
+  await expect
+    .poll(() => delivery.list("parent"), { timeout: 10_000 })
+    .toMatchObject({ heldReason: "usage limit" });
+
+  await delivery.withdraw("parent", "one");
+  expect(await delivery.list("parent")).toMatchObject({ held: true, heldReason: "usage limit" });
+
+  refuses = false;
+  const promoted = await delivery.promote("parent", "two", "steer");
+  if (promoted.status !== "promoted") throw new Error(promoted.status);
+  await promoted.dispatched;
+  await queue("four");
+  await delivery.withdraw("parent", "four");
+  const after = await delivery.list("parent");
+  expect(after).toMatchObject({ held: true, items: [{ id: "three" }] });
+  expect(after.heldReason).toBeUndefined();
   await delivery.close();
 });
 
