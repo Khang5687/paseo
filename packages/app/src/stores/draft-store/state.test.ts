@@ -103,6 +103,22 @@ describe("draft-store lifecycle", () => {
     });
   });
 
+  it("keeps an emptying the host has not heard of for seven days, not for ever", () => {
+    const emptied: DraftRecord = {
+      input: { text: "", attachments: [] },
+      lifecycle: "sent",
+      updatedAt: 0,
+      version: 3,
+    };
+    // The host has the first version of one of them; the other was never synced.
+    const drafts = { unheard: { ...emptied, syncedVersion: 1 }, local: emptied };
+    const keptAfter = (ms: number) =>
+      Object.keys(pruneFinalizedDraftRecords({ drafts, nowMs: ms }));
+
+    expect(keptAfter(6 * 60 * 1000)).toEqual(["unheard"]);
+    expect(keptAfter(7 * 24 * 60 * 60 * 1000)).toEqual([]);
+  });
+
   it("keeps words typed in one window when the send from another window ends later", () => {
     const written = editDraftRecordText(undefined, "sent from the other window", 1);
     const emptied = editDraftRecordText(written, "", 2);
@@ -118,19 +134,6 @@ describe("draft-store lifecycle", () => {
     // A window with nothing newer still learns that the draft was sent.
     const idle = { drafts: { agent: emptied }, createModalDraft: null };
     expect(mergeDraftStoreStates(idle, other).drafts.agent).toBe(sent);
-  });
-
-  it("tells the other window of a send that took longer than the clean-up waits", () => {
-    const ended = 60 * 60 * 1000;
-    const emptied = editDraftRecordText(undefined, "", 1);
-    const sent = applyClearDraftRecord({ record: emptied, lifecycle: "sent", nowMs: ended });
-    if (!sent) throw new Error("A sent draft keeps a record");
-    expect(pruneFinalizedDraftRecords({ drafts: { agent: sent }, nowMs: ended }).agent).toBe(sent);
-
-    const typedHere = editDraftRecordText(emptied, "typed here", ended - 1000);
-    const here = { drafts: { agent: typedHere }, createModalDraft: null };
-    const other = { drafts: { agent: sent }, createModalDraft: null };
-    expect(mergeDraftStoreStates(here, other)).toBe(here);
   });
 
   it("merges drafts from another window without clobbering local drafts and honors newer tombstones", () => {

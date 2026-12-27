@@ -25,6 +25,7 @@ import {
   editDraftRecordText,
   collectReferencedAttachmentIdsFromState,
   DRAFT_STORE_VERSION,
+  FINALIZED_DRAFT_TTL_MS,
   DraftStoreStateSchema,
   isAttachmentMetadata,
   isCanonicalDraftInput,
@@ -132,6 +133,12 @@ function cancelStagedDraftText(draftKey: string): void {
 
 const DRAFT_STORE_STORAGE_KEY = "paseo-drafts";
 
+/**
+ * When each draft was last marked sent or abandoned here. The mark is dated back to when the box was
+ * emptied, so the clean-up counts from this instead: other windows and the host hear of it first.
+ */
+const markedAt = new Map<string, number>();
+
 let gcScheduled = false;
 const draftPersistStorage = createDraftPersistStorage(
   createValidatedPersistStorage(AsyncStorage, PersistedDraftStoreSchema),
@@ -190,7 +197,7 @@ function withUnsentDrafts(drafts: Record<string, DraftRecord>): Record<string, D
 function createDraftRecord(input: {
   draft: DraftInput;
   lifecycle: DraftLifecycleState;
-  previousVersion?: number;
+  previous?: DraftRecord | null;
   updatedAt?: number;
 }): DraftRecord {
   return {
@@ -200,7 +207,8 @@ function createDraftRecord(input: {
     },
     lifecycle: input.lifecycle,
     updatedAt: input.updatedAt ?? Date.now(),
-    version: (input.previousVersion ?? 0) + 1,
+    version: (input.previous?.version ?? 0) + 1,
+    syncedVersion: input.previous?.syncedVersion,
   };
 }
 
@@ -251,7 +259,9 @@ async function runAttachmentGc(): Promise<void> {
     const prunedDrafts = pruneFinalizedDraftRecords({
       drafts: state.drafts,
       nowMs,
-      isKept: (draftKey) => unsentDrafts.has(draftKey),
+      isKept: (draftKey) =>
+        unsentDrafts.has(draftKey) ||
+        nowMs - (markedAt.get(draftKey) ?? 0) < FINALIZED_DRAFT_TTL_MS,
     });
     if (prunedDrafts === state.drafts) {
       return state;
@@ -417,7 +427,7 @@ export const useDraftStore = create<DraftStore>()(
               [draftKey]: createDraftRecord({
                 draft: migratedDraft,
                 lifecycle: existing.lifecycle,
-                previousVersion: existing.version,
+                previous: existing,
               }),
             },
           };
@@ -436,7 +446,7 @@ export const useDraftStore = create<DraftStore>()(
               [draftKey]: createDraftRecord({
                 draft,
                 lifecycle: "active",
-                previousVersion: existing?.version,
+                previous: existing,
               }),
             },
           };
@@ -472,7 +482,7 @@ export const useDraftStore = create<DraftStore>()(
           const record = createDraftRecord({
             draft,
             lifecycle: isEmpty ? "abandoned" : "active",
-            previousVersion: existing?.version,
+            previous: existing,
             // A cleared record is pruned by age, so it keeps the local clock.
             updatedAt: isEmpty ? Date.now() : updatedAt,
           });
@@ -590,6 +600,7 @@ export const useDraftStore = create<DraftStore>()(
             nowMs: Date.now(),
           });
           if (cleared) {
+            markedAt.set(draftKey, Date.now());
             return {
               drafts: {
                 ...state.drafts,
@@ -667,7 +678,7 @@ export const useDraftStore = create<DraftStore>()(
                   attachments: appendWorkspaceFileAttachment(draft.attachments, attachment),
                 },
                 lifecycle: "active",
-                previousVersion: existing?.version,
+                previous: existing,
               }),
             },
             attachmentFocusRequestByDraftKey: {
@@ -693,7 +704,7 @@ export const useDraftStore = create<DraftStore>()(
             createModalDraft: createDraftRecord({
               draft,
               lifecycle: "active",
-              previousVersion: state.createModalDraft?.version,
+              previous: state.createModalDraft,
             }),
           };
         });

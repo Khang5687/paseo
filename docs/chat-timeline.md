@@ -40,6 +40,10 @@ Providers deliver text in uneven lumps. A shorter daemon coalescing window only 
 
 ## In the fork
 
+### Chats that are not on screen
+
+Rows of a chat that is not on screen wait up to five seconds for each other. Every commit runs every selector in the app, whichever chat it is for, so a commit per frame for a chat nobody sees costs as much as one for the open chat. The owner in `viewed-timeline-sync.ts` commits the waiting rows in the layout effect that shows the chat and when the app comes back, so the first frame has the newest words. A chat in a hidden window counts as not on screen. Code that reads or adds to a chat's messages without showing it calls `flushStreamAgent` first.
+
 ### Show less
 
 **Show less** is pressed at the end of the text, so `MessagePreview` passes `{ triggerEdge: "bottom" }` for it: the text shrinks above the trigger, and the rows below stay put.

@@ -84,6 +84,10 @@ The globally installed `paseo` binary on macOS symlinks into the packaged deskto
 
 `logs --seq` takes the agent id, epoch, and seq from a Paseo debug reference and prints the projected timeline row whose `sourceSeqRanges` contain that seq, one JSON object per line, with `"target": true` on that row. One projected row can merge many seqs (a streamed assistant reply, a tool call and its completion), so any seq inside the row finds it. `--context <k>` adds the `k` rows displayed before and after it (default 0). A seq is only meaningful within its epoch: when `--epoch` differs from the agent's current epoch, the command fails and names both rather than matching a different row. `--subagent <subagentId>` searches that provider subagent's timeline, with `<id>` as the parent agent. `--seq` cannot be combined with `--follow`, `--tail`, `--filter`, or `--since`. There is no canonical-row view: the daemon keeps only projected rows (see [timeline-sync.md](timeline-sync.md)).
 
+### The compositor watchdog
+
+The watchdog asks the renderer for a frame. Each probe wakes three processes, so an idle window gets one every 30 seconds. For 30 seconds after anything that can follow a display wake, and for as long as frames are missing, there is one every 2 seconds: an unlock, a wake of the Mac, a display change, the window showing again, or the first input after half a minute without any. The last one stands in for display sleep without a lock, which macOS does not report. A stall after one of these is repaired in about 6 seconds. There is no probe while the screen is locked or the window is hidden or minimized; a covered window still gets its probe.
+
 ### Typecheck
 
 `npm run typecheck` checks the files your change can reach and nothing else, so run it after every edit. The pre-commit hook runs the same command with `--bail`, which stops soon after the first error. You do not need to build packages first: a type change in `packages/protocol` reaches the server and the app directly.

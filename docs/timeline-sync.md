@@ -58,6 +58,10 @@ Restored workspace layout is a **release** signal, never a subscription source. 
 
 ## In the fork
 
+### When a heartbeat goes out
+
+The host compares the last activity time with its own clock, so a heartbeat goes out when what it reports changes and not on a timer: an app nobody touches sends one every 6 hours, which keeps its push token from lapsing on the host. Only a terminal on screen repeats it, because the host clears a terminal's attention mark when it hears of a viewer.
+
 ### One history request per direction
 
 A chat has one history request on the wire per direction. `fetchAgentTimelineOnce` is the only way

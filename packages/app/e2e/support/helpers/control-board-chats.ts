@@ -66,7 +66,7 @@ export async function seedTwoWaitingChats(prefix: string): Promise<Seeded> {
 export async function expectOwnAnswersOnly(page: Page, { alpha, beta }: Seeded) {
   await openAgentRoute(page, alpha);
   const alphaSent = page.getByTestId("user-message").filter({ hasText: "Q400" });
-  await expect(alphaSent).toContainText('Q400 (Alpha colors) yes: the agent\'s pick "blue"', {
+  await expect(alphaSent).toContainText('Q400 (Alpha colors) go with the agent\'s pick "blue"', {
     timeout: 30_000,
   });
   await expect(alphaSent).not.toContainText("Q401");

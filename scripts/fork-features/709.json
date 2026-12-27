@@ -1,0 +1,9 @@
+{
+  "pr": 709,
+  "title": "fix(app): words typed during a long send stay, however late it ends",
+  "tests": [
+    "packages/app/src/composer/draft/use-agent-draft-sync.test.ts",
+    "packages/app/src/stores/draft-store/keep-draft-on-device.test.ts",
+    "packages/app/src/stores/draft-store/state.test.ts"
+  ]
+}

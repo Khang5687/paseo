@@ -1,5 +1,5 @@
 import { array, assert as assertProperty, asyncProperty, boolean, integer } from "fast-check";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AppStateStatus } from "react-native";
 import {
   bindHostRuntimeAppState,
@@ -1960,6 +1960,136 @@ describe("HostRuntimeController", () => {
     expect(controller.getSnapshot().client).toBe(activeClient);
     expect(activeClient.isDisposed()).toBe(false);
     await controller.stop();
+  });
+
+  describe("wakes of a connected host", () => {
+    beforeEach(useHostRuntimeClock);
+
+    async function startConnected() {
+      const latencies: Record<string, number | Error> = {
+        "direct:lan:6767": 10,
+        "relay:relay.paseo.sh:443": 60,
+      };
+      const clients: FakeDaemonClient[] = [];
+      const controller = new HostRuntimeController({
+        host: makeHost(),
+        deps: makeDeps(latencies, clients),
+      });
+      await controller.start();
+      expect(controller.getSnapshot().connectionStatus).toBe("online");
+      return { controller, clients, latencies };
+    }
+
+    it("sleeps until the next connection is due", async () => {
+      const { controller } = await startConnected();
+      const rounds = vi.spyOn(controller, "runProbeCycleNow");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(rounds).toHaveBeenCalledTimes(6);
+      await controller.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("changes nothing and hardly wakes while the app is hidden, and looks again on return", async () => {
+      const { controller } = await startConnected();
+      controller.setAppVisible(false);
+      const rounds = vi.spyOn(controller, "runProbeCycleNow");
+      const changed = vi.fn();
+      controller.subscribe(changed);
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(rounds).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+
+      controller.setAppVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(rounds).toHaveBeenCalled();
+      await controller.stop();
+    });
+
+    it("takes the other address within seconds when the link dies in a hidden app", async () => {
+      const { controller, latencies } = await startConnected();
+      controller.setAppVisible(false);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      const lost = controller.getSnapshot().client as unknown as FakeDaemonClient;
+      const lostConnectionId = controller.getSnapshot().activeConnectionId;
+      latencies[lostConnectionId!] = new Error("gone");
+      lost.setConnectionState({ status: "disconnected", reason: "transport error" });
+      await vi.advanceTimersByTimeAsync(4_000);
+
+      expect(controller.getSnapshot().connectionStatus).toBe("online");
+      expect(controller.getSnapshot().activeConnectionId).not.toBe(lostConnectionId);
+      await controller.stop();
+    });
+
+    it("tries the other address when the password changes while the first one is away", async () => {
+      const latencies: Record<string, number | Error> = {
+        "direct:lan:6767": 10,
+        "relay:relay.paseo.sh:443": 60,
+      };
+      const deps = makeDeps(latencies, []);
+      const answerProbe = deps.connectToDaemon;
+      let probesHang = false;
+      const controller = new HostRuntimeController({
+        host: makeHost(),
+        deps: {
+          ...deps,
+          createClient: () => {
+            const client = new FakeDaemonClient();
+            client.connect = () => new Promise(() => undefined);
+            return client as unknown as DaemonClient;
+          },
+          connectToDaemon: (input) =>
+            probesHang ? new Promise(() => undefined) : answerProbe(input),
+        },
+      });
+      await controller.start();
+      const lost = controller.getSnapshot().client as unknown as FakeDaemonClient;
+      latencies["direct:lan:6767"] = new Error("gone");
+      probesHang = true;
+      lost.setConnectionState({ status: "connecting", attempt: 1 });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(controller.getSnapshot().connectionStatus).toBe("connecting");
+
+      probesHang = false;
+      void controller.updateHost({ ...makeHost(), password: "new" });
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect(controller.getSnapshot().connectionStatus).toBe("online");
+      expect(controller.getSnapshot().activeConnectionId).toBe("relay:relay.paseo.sh:443");
+      await controller.stop();
+    });
+
+    it("leaves for the other address while the link in use comes and goes", async () => {
+      const { controller } = await startConnected();
+      const flapping = controller.getSnapshot().client as unknown as FakeDaemonClient;
+      const flappingId = controller.getSnapshot().activeConnectionId;
+      // The other address is overdue from the first drop on.
+      await vi.advanceTimersByTimeAsync(3_000);
+      for (let flap = 0; flap < 3; flap += 1) {
+        flapping.setConnectionState({ status: "connecting", attempt: 1 });
+        await vi.advanceTimersByTimeAsync(1_500);
+        flapping.setConnectionState({ status: "connected" });
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(controller.getSnapshot().connectionStatus).toBe("online");
+      expect(controller.getSnapshot().activeConnectionId).not.toBe(flappingId);
+      await controller.stop();
+    });
+
+    it("looks for another address in a hidden app when the client in use was closed unheard", async () => {
+      const { controller } = await startConnected();
+      controller.setAppVisible(false);
+      const closed = controller.getSnapshot().client as unknown as FakeDaemonClient;
+      vi.spyOn(closed, "getConnectionState").mockReturnValue({
+        status: "disconnected",
+        reason: "client_closed",
+      });
+      const rounds = vi.spyOn(controller, "runProbeCycleNow");
+      controller.setAppVisible(true);
+      controller.setAppVisible(false);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(rounds).toHaveBeenCalled();
+      await controller.stop();
+    });
   });
 
   it("rule: a host the app never reached is there at once when he asks for it, however long it was away", async () => {

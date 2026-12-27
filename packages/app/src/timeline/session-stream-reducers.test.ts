@@ -5490,6 +5490,7 @@ describe("createAgentStreamReducerQueue", () => {
         });
       },
       recoverGap: () => {},
+      isOnScreen: () => true,
       scheduleFlush: scheduler.schedule,
       cancelFlush: scheduler.cancel,
     });
@@ -5527,6 +5528,7 @@ describe("createAgentStreamReducerQueue", () => {
         );
       },
       recoverGap: () => {},
+      isOnScreen: () => true,
       scheduleFlush: scheduler.schedule,
       cancelFlush: scheduler.cancel,
     });
@@ -5556,6 +5558,7 @@ describe("createAgentStreamReducerQueue", () => {
         currentCursor = result.cursor ?? undefined;
       },
       recoverGap: () => {},
+      isOnScreen: () => true,
       scheduleFlush: scheduler.schedule,
       cancelFlush: scheduler.cancel,
     });
@@ -5606,6 +5609,7 @@ describe("createAgentStreamReducerQueue", () => {
         );
       },
       recoverGap: () => {},
+      isOnScreen: () => true,
       scheduleFlush: scheduler.schedule,
       cancelFlush: scheduler.cancel,
     });
@@ -5635,6 +5639,7 @@ describe("createSessionAgentStreamReducerQueue", () => {
       setAgentStreamState: store.setAgentStreamState,
       isCaughtUp: () => true,
       recoverTimelineGap: (agentId, cursor) => gaps.push([agentId, cursor]),
+      isOnScreen: () => true,
     });
     const writes: unknown[] = [];
     const unsubscribe = useSessionStore.subscribe((state) => {
