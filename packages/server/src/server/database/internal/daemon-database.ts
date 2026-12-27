@@ -389,6 +389,7 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
     this.slowestMs = 0;
     try {
       this.connection.exec(begin);
+      this.startStep("before the first statement");
       this.state = state;
       const result = this.scoped(fn);
       this.startStep("COMMIT");

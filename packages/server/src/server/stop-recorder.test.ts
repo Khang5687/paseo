@@ -140,9 +140,13 @@ describe("the stop recorder", () => {
       for (const _ of sql.iterate("SELECT 1 AS slow")) burnCpu(300);
       sql.get("SELECT 2 AS last");
     };
-    const line = await stopLine(record(), () => database.read(read));
+    const lines = record();
+    const line = await stopLine(lines, () => database.read(read));
+    const compute = () => burnCpu(300);
+    const early = await stopLine(lines, () => database.read(compute));
     database.close();
     expect(line.work.database).toMatchObject({ count: 1, slowest: "SELECT 1 AS slow" });
+    expect(early.work.database).toMatchObject({ slowest: "before the first statement" });
   });
 
   it("names a wait for a lock that ends in an error", async () => {
