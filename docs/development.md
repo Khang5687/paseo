@@ -327,11 +327,17 @@ after a few minutes, which is too long for a foreground app.
 
 `setupDarwinCompositorWatchdog`
 (`packages/desktop/src/window/compositor-watchdog/index.ts`) guards against
-this. It polls the renderer for frame production every couple of seconds and,
-after a sustained stall while the window is visible and unlocked, restarts the
-GPU process so Chromium rebuilds the display link. The probe is skipped while
-the screen is locked or the window is hidden or minimized, since a window
-legitimately stops producing frames then.
+this. It asks the renderer for a frame and, after a sustained stall while the
+window is visible and unlocked, restarts the GPU process so Chromium rebuilds
+the display link. A window legitimately stops producing frames while the screen
+is locked or the window is hidden or minimized, so there is no probe then.
+
+Each probe wakes three processes, so an idle window gets one every 30 seconds.
+For 30 seconds after anything that can follow a display wake, and for as long
+as frames are missing, there is one every 2 seconds: an unlock, a wake of the
+Mac, a display change, or the first input after half a minute without any. The
+last one stands in for display sleep without a lock, which macOS does not
+report. A stall after one of these is repaired in about 6 seconds.
 
 The watchdog deliberately leaves background throttling **enabled**. Calling
 `webContents.setBackgroundThrottling(false)` would keep the compositor producing

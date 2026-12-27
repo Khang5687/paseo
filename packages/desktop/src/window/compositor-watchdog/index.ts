@@ -1,11 +1,19 @@
-import { app, type BrowserWindow, powerMonitor } from "electron";
+import { app, type BrowserWindow, powerMonitor, screen } from "electron";
 
 // COMPAT(darwinCompositorWatchdog): added in v0.1.78, target removal after
 // 2026-11-19. Workaround for Electron/Chromium macOS display-sleep compositor
 // stalls; re-test when Electron/Chromium is upgraded.
 
-// How often the main process probes the renderer for frame production.
-const FRAME_PROBE_INTERVAL_MS = 2000;
+// Every probe wakes the renderer and the GPU process and draws one frame, so an idle window is
+// probed rarely. The stall starts at a display wake: after one, and while frames are missing, the
+// probe runs at the close pace.
+const IDLE_PROBE_INTERVAL_MS = 30_000;
+const CLOSE_PROBE_INTERVAL_MS = 2_000;
+// How long the close pace lasts after a display may have woken.
+const CLOSE_WATCH_MS = 30_000;
+// macOS does not tell when only the display sleeps, but that takes a minute without input. A probe
+// that finds nobody was active for this long makes the next input count as a display wake.
+const AWAY_AFTER_SECONDS = 30;
 // A probed frame must arrive within this window or the probe counts as stalled.
 const FRAME_PROBE_DEADLINE_MS = 300;
 // Consecutive stalled probes before the watchdog restarts the GPU process (~6 s).
@@ -60,8 +68,8 @@ function findGpuProcessPid(): number | null {
 // source that drives frame production) stuck on a stale display. The compositor
 // then stops producing frames and the window looks frozen: unresponsive to
 // clicks and keys even though the renderer and every process stay alive. This
-// watchdog polls the renderer for frame production and, on a sustained stall,
-// restarts the GPU process so Chromium rebuilds the display link.
+// watchdog asks the renderer for a frame and, on a sustained stall, restarts the
+// GPU process so Chromium rebuilds the display link.
 export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   if (process.platform !== "darwin") {
     return;
@@ -82,6 +90,10 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   let lastRecoveryAt = 0;
   let consecutiveRecoveries = 0;
   let screenLocked = false;
+  let watchCloselyUntil = 0;
+  let awaitingInput = false;
+  let lastProbeAt = 0;
+  let probeTimer: NodeJS.Timeout | null = null;
 
   const recoverCompositor = async () => {
     recovering = true;
@@ -102,19 +114,11 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
     }
     await new Promise((resolve) => setTimeout(resolve, GPU_RELAUNCH_GRACE_MS));
     recovering = false;
+    watchClosely();
   };
 
   const probeFrameProduction = async () => {
-    if (win.isDestroyed() || recovering) {
-      return;
-    }
-    // A freeze is only meaningful, and only distinguishable from a normal idle
-    // window, while the window is actually on screen. A locked screen, a
-    // minimized window, or a hidden one legitimately stops producing frames.
-    if (screenLocked || !win.isVisible() || win.isMinimized()) {
-      stalledChecks = 0;
-      return;
-    }
+    if (recovering) return;
 
     let result: { producedFrame?: unknown; visibilityState?: unknown } | null;
     try {
@@ -133,6 +137,7 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
     }
 
     stalledChecks += 1;
+    probeSoon();
     if (
       shouldRecoverFromFrameStall({
         stalledChecks,
@@ -145,7 +150,51 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
     }
   };
 
-  const probeTimer = setInterval(() => void probeFrameProduction(), FRAME_PROBE_INTERVAL_MS);
+  // A freeze is only meaningful, and only distinguishable from a normal idle
+  // window, while the window is actually on screen. A locked screen, a
+  // minimized window, or a hidden one legitimately stops producing frames, and
+  // needs no timer: unlocking, restoring or showing starts it again.
+  const canBeSeen = () =>
+    !win.isDestroyed() && !screenLocked && win.isVisible() && !win.isMinimized();
+
+  const scheduleProbe = (delayMs: number) => {
+    if (probeTimer) clearTimeout(probeTimer);
+    probeTimer = setTimeout(() => {
+      probeTimer = null;
+      if (!canBeSeen()) {
+        stalledChecks = 0;
+        return;
+      }
+      if (powerMonitor.getSystemIdleTime() >= AWAY_AFTER_SECONDS) awaitInput();
+      lastProbeAt = Date.now();
+      // Set before the answer, which a hung renderer never gives.
+      scheduleProbe(
+        lastProbeAt < watchCloselyUntil ? CLOSE_PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS,
+      );
+      void probeFrameProduction();
+    }, delayMs);
+  };
+
+  // Probes keep their distance, so that a burst of events cannot count as a sustained stall.
+  const probeSoon = () => {
+    if (canBeSeen()) scheduleProbe(Math.max(0, lastProbeAt + CLOSE_PROBE_INTERVAL_MS - Date.now()));
+  };
+  const watchClosely = () => {
+    watchCloselyUntil = Date.now() + CLOSE_WATCH_MS;
+    probeSoon();
+  };
+
+  // Listening all the time would run this process for every mouse move.
+  const handleInputAfterAway = () => {
+    awaitingInput = false;
+    watchClosely();
+  };
+  const awaitInput = () => {
+    if (awaitingInput) return;
+    awaitingInput = true;
+    win.webContents.once("input-event", handleInputAfterAway);
+  };
+
   const handleScreenLocked = () => {
     screenLocked = true;
     stalledChecks = 0;
@@ -153,13 +202,26 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   const handleScreenUnlocked = () => {
     screenLocked = false;
     stalledChecks = 0;
+    watchClosely();
   };
   powerMonitor.on("lock-screen", handleScreenLocked);
   powerMonitor.on("unlock-screen", handleScreenUnlocked);
+  powerMonitor.on("resume", watchClosely);
+  screen.on("display-added", watchClosely);
+  screen.on("display-removed", watchClosely);
+  screen.on("display-metrics-changed", watchClosely);
+  win.on("show", probeSoon);
+  win.on("restore", probeSoon);
+  win.on("focus", probeSoon);
+  watchClosely();
 
   win.once("closed", () => {
-    clearInterval(probeTimer);
+    if (probeTimer) clearTimeout(probeTimer);
     powerMonitor.off("lock-screen", handleScreenLocked);
     powerMonitor.off("unlock-screen", handleScreenUnlocked);
+    powerMonitor.off("resume", watchClosely);
+    screen.off("display-added", watchClosely);
+    screen.off("display-removed", watchClosely);
+    screen.off("display-metrics-changed", watchClosely);
   });
 }
