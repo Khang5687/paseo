@@ -24,6 +24,7 @@ import {
   editDraftRecordText,
   collectReferencedAttachmentIdsFromState,
   DRAFT_STORE_VERSION,
+  FINALIZED_DRAFT_TTL_MS,
   DraftStoreStateSchema,
   isAttachmentMetadata,
   isCanonicalDraftInput,
@@ -128,6 +129,12 @@ function cancelStagedDraftText(draftKey: string): void {
 }
 
 const DRAFT_STORE_STORAGE_KEY = "paseo-drafts";
+
+/**
+ * When each draft was last marked sent or abandoned here. The mark is dated back to when the box was
+ * emptied, so the clean-up counts from this instead: other windows and the host hear of it first.
+ */
+const markedAt = new Map<string, number>();
 
 let gcScheduled = false;
 const draftPersistStorage = createDraftPersistStorage(
@@ -248,7 +255,9 @@ async function runAttachmentGc(): Promise<void> {
     const prunedDrafts = pruneFinalizedDraftRecords({
       drafts: state.drafts,
       nowMs,
-      isKept: (draftKey) => unsentDrafts.has(draftKey),
+      isKept: (draftKey) =>
+        unsentDrafts.has(draftKey) ||
+        nowMs - (markedAt.get(draftKey) ?? 0) < FINALIZED_DRAFT_TTL_MS,
     });
     if (prunedDrafts === state.drafts) {
       return state;
@@ -579,6 +588,7 @@ export const useDraftStore = create<DraftStore>()(
             nowMs: Date.now(),
           });
           if (cleared) {
+            markedAt.set(draftKey, Date.now());
             return {
               drafts: {
                 ...state.drafts,

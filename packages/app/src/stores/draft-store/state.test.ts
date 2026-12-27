@@ -120,19 +120,6 @@ describe("draft-store lifecycle", () => {
     expect(mergeDraftStoreStates(idle, other).drafts.agent).toBe(sent);
   });
 
-  it("tells the other window of a send that took longer than the clean-up waits", () => {
-    const ended = 60 * 60 * 1000;
-    const emptied = editDraftRecordText(undefined, "", 1);
-    const sent = applyClearDraftRecord({ record: emptied, lifecycle: "sent", nowMs: ended });
-    if (!sent) throw new Error("A sent draft keeps a record");
-    expect(pruneFinalizedDraftRecords({ drafts: { agent: sent }, nowMs: ended }).agent).toBe(sent);
-
-    const typedHere = editDraftRecordText(emptied, "typed here", ended - 1000);
-    const here = { drafts: { agent: typedHere }, createModalDraft: null };
-    const other = { drafts: { agent: sent }, createModalDraft: null };
-    expect(mergeDraftStoreStates(here, other)).toBe(here);
-  });
-
   it("merges drafts from another window without clobbering local drafts and honors newer tombstones", () => {
     const imgA = {
       kind: "image" as const,

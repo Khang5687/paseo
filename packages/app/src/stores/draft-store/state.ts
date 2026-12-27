@@ -278,18 +278,14 @@ export function applyClearDraftRecord(input: {
     return null;
   }
 
-  // A send empties the box first and marks the draft sent once the host has it. With the later
-  // time, that mark would beat words typed in another window or on another device meanwhile. After a
-  // long send it still needs a time the clean-up leaves alone, for the other window to hear of it.
-  const updatedAt =
-    input.record.lifecycle === "active"
-      ? input.nowMs
-      : Math.max(input.record.updatedAt, input.nowMs - FINALIZED_DRAFT_TTL_MS / 2);
+  // A send empties the box first and marks the draft sent once the host has it. The mark keeps the
+  // time the box was emptied: with a later one it would beat words typed in another window or on
+  // another device meanwhile, however long the send took.
   return {
     ...input.record,
     input: { text: "", attachments: [] },
     lifecycle: input.lifecycle,
-    updatedAt,
+    updatedAt: input.record.lifecycle === "active" ? input.nowMs : input.record.updatedAt,
     version: input.record.version + 1,
   };
 }
