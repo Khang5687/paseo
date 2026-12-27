@@ -214,7 +214,9 @@ async function waits(variant, link) {
 }
 /** A save into a picked folder that is asked about once: the owner leaves Paseo, or Android kills it. */
 async function interrupted(variant, link) {
-  const WORK = "/data/media/0/Documents/Work";
+  // kd...: the default folder, which no one picked.
+  const straightToDownloads = LAB.startsWith("kd");
+  const WORK = straightToDownloads ? "/data/media/0/Download/Paseo" : "/data/media/0/Documents/Work";
   const list = () => shell(`ls -lA ${WORK} | tail -n +2`).trim() || "(empty)";
   await ask("settings", { updates: { downloadAskWhere: false, uiBaseFontSize: 15, contentFontSize: 15 } });
   const button = async () => {
@@ -228,7 +230,7 @@ async function interrupted(variant, link) {
   };
   const emptied = async (name) => {
     await clean();
-    shell(`rm -rf /sdcard/Documents/Work/*`);
+    shell(`rm -rf /sdcard/Documents/Work/* ${WORK}/* ${WORK}/.pending*`);
     await openFromChat(name);
   };
   await emptied("one-kb.docx");
@@ -236,7 +238,8 @@ async function interrupted(variant, link) {
   shell(await button());
   await sleep(3000);
   if (inFront().includes("documentsui")) await pickFolder(PLACES.documents, `${variant}-${link}-keep`);
-  else {
+  else if (!straightToDownloads) {
+    await clean();
     await ask("route", { path: "/settings/chat" });
     await sleep(3000);
     await tapText(/^Change$/);
@@ -277,7 +280,7 @@ async function interrupted(variant, link) {
       const killer = new Promise((resolve) =>
         execFile(
           "adb",
-          ["shell", `p=$(pidof ${APP}); i=0; until [ -e '${WORK}/${name}' ] || [ -e '${WORK}/${name}.part' ]; do i=$((i+1)); [ $i -gt 30000000 ] && break; done; ${wait ? `sleep ${wait};` : ""} kill -9 $p; echo killed`],
+          ["shell", `p=$(pidof ${APP}); i=0; until [ -e '${WORK}/${name}' ] || [ -e '${WORK}/${name}.part' ] || { set -- ${WORK}/.pending-*; [ -e "$1" ]; }; do i=$((i+1)); [ $i -gt 30000000 ] && break; done; ${wait ? `sleep ${wait};` : ""} kill -9 $p; echo killed`],
           { timeout: 90_000 },
           (error, out) => resolve(error ? `no kill: ${error.message.slice(0, 80)}` : out.trim()),
         ),
