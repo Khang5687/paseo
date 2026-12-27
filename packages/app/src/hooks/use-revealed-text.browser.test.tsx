@@ -71,4 +71,27 @@ describe("useRevealedText", () => {
     expect(reveals).toBeGreaterThan(steps / 2);
     expect(reveals).toBeLessThan(steps + 2);
   });
+
+  it("spreads text that arrives after a pause over several steps", async () => {
+    let text = "Hello ";
+    act(() => renderStreamedText(text, "streaming"));
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    text += "world ".repeat(5);
+    flushSync(() => renderStreamedText(text, "streaming"));
+    await expect.poll(() => host.textContent).toBe(text);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const lengths: number[] = [];
+    const changes = new MutationObserver(() => lengths.push(host.textContent.length));
+    changes.observe(host, { childList: true, characterData: true, subtree: true });
+    const before = text.length;
+    text += "again ".repeat(40);
+    flushSync(() => renderStreamedText(text, "streaming"));
+    await expect.poll(() => host.textContent).toBe(text);
+    changes.disconnect();
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+    expect(lengths[0] - before).toBeLessThan((text.length - before) / 2);
+    expect(lengths.length).toBeGreaterThan(5);
+  });
 });
