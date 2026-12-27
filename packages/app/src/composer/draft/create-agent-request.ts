@@ -55,7 +55,7 @@ export async function requestDraftTabAgent(
   },
 ): Promise<AgentSnapshotPayload> {
   const sentKey = `paseo-sent-draft:${input.draftId}`;
-  const sent = await readValidatedJson(AsyncStorage, sentKey, SentDraftSchema);
+  const sent = await readValidatedJson(AsyncStorage, sentKey, SentDraftSchema).catch(() => null);
   const uploads = new Map(sent?.uploads);
   const imagePayload = await prepareImageAttachmentsForSend({
     client,
