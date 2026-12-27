@@ -24,7 +24,9 @@ export default function contribute(client: PluginClientContext & NeedsYouLinks) 
   } else {
     client.addChatFooterItem({ id: "send-card", Component: ChatCards });
   }
-  client.addComposerPillItem({ id: "sends", title: "Messages to send", Component: SendPill });
+  // `asksUser` puts it at the start of the row. An older app does not know it, nor do the types of one.
+  const pill = { id: "sends", title: "Messages to send", asksUser: true, Component: SendPill };
+  client.addComposerPillItem(pill);
   client.addNeedsYouItem({
     id: "sends",
     title: "Messages to send",

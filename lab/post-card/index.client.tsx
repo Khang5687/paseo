@@ -10,7 +10,9 @@ export default function contribute(client: PluginClientContext) {
   } else {
     client.addChatFooterItem({ id: "post-card", Component: ChatCards });
   }
-  client.addComposerPillItem({ id: "posts", title: "Posts", Component: PostPill });
+  // `asksUser` puts it at the start of the row. An older app does not know it, nor do the types of one.
+  const pill = { id: "posts", title: "Posts", asksUser: true, Component: PostPill };
+  client.addComposerPillItem(pill);
   client.addNeedsYouItem({
     id: "posts",
     title: "Posts to check",

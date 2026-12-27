@@ -1,18 +1,18 @@
 import type { PluginComposerPillItemProps, PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
 import { ComposerPill } from "@getpaseo/plugin/client/ui";
 import type { PostCard } from "../shared/post";
-import { pillOf, useJustNow, WorkList, WorkRow } from "./copied/work-list";
+import { pillOf, shortWhen, useJustNow, WorkList, WorkRow } from "./copied/work-list";
 import { useAnswer, useOpenPage } from "./post-card";
 import { makePostStyles, type PostStyles } from "./post-styles";
 import { useChatPosts } from "./use-chat-posts";
-import { aboutText, clockText, isDone, lineText, needsHim } from "./wording";
+import { aboutText, isDone, lineText, needsHim } from "./wording";
 
 const isTrouble = (card: PostCard): boolean => needsHim(card) && card.state !== "waiting" && card.state !== "copied";
 const waitsForHim = (card: PostCard): boolean => card.state === "waiting" || card.state === "copied";
 
 /** This chat's posts that are not open as a card, in the line above the message box. */
 export function PostPill({ agentId, openPopover }: PluginComposerPillItemProps) {
-  const { mine, rest, now } = useChatPosts(agentId);
+  const { mine, rest, now, open } = useChatPosts(agentId);
   const lastOut = Math.max(0, ...mine.filter(isDone).map(({ stateAt }) => stateAt)) || null;
   const fresh = useJustNow(lastOut, now);
   const inState = (is: (card: PostCard) => boolean) => rest.filter(is);
@@ -24,16 +24,21 @@ export function PostPill({ agentId, openPopover }: PluginComposerPillItemProps) 
   const changing = inState(({ state }) => state === "changing");
   const [bad] = trouble;
   const pill = pillOf([
-    { count: trouble.length, one: bad?.state === "unclear" ? "Is it out?" : bad?.state === "posted" ? "Other words are out" : "Not posted", many: `${trouble.length} posts to check`, icon: "TriangleAlert" },
+    { count: trouble.length, one: bad?.state === "unclear" ? "Is it out?" : bad?.state === "posted" ? "Other words out" : "Not posted", many: `${trouble.length} posts to check`, icon: "TriangleAlert" },
     { count: waiting.length, one: "Post waits", many: `${waiting.length} posts wait`, icon: "MessageSquareQuote" },
     { count: posting.length, one: "Posting…", many: `Posting ${posting.length}`, icon: "MessageSquareQuote" },
     // Approved, but no agent took it yet: "posting" would not be true.
-    { count: ready.length, one: "Waits for the agent", many: `${ready.length} wait for the agent`, icon: "MessageSquareQuote" },
-    { count: planned.length, one: `Posts at ${clockText(planned[0]?.notBefore ?? now, now)}`, many: `${planned.length} posts go out later`, icon: "Clock" },
-    { count: changing.length, one: "New version comes", many: `${changing.length} new versions come`, icon: "MessageSquareQuote" },
+    { count: ready.length, one: "Agent posts it", many: `Agent posts ${ready.length}`, icon: "MessageSquareQuote" },
+    { count: planned.length, one: `Post ${shortWhen(planned[0]?.notBefore ?? now, now)}`, many: `${planned.length} post later`, icon: "Clock" },
+    { count: changing.length, one: "New version comes", many: `${changing.length} new versions`, icon: "MessageSquareQuote" },
     { count: fresh ? 1 : 0, one: "Posted", many: "", icon: "Check" },
   ]);
   if (!pill) return null;
+  // A list of one would be a tap for nothing.
+  const [only, ...others] = rest.filter((card) => !isDone(card));
+  if (only && others.length === 0 && needsHim(only)) {
+    return <ComposerPill icon={pill.icon} label={pill.label} title={`${pill.label}. Opens the post of this chat.`} onPress={() => open(only)} />;
+  }
   return <ComposerPill icon={pill.icon} label={pill.label} title={`${pill.label}. Shows the posts of this chat.`} onPress={() => openPopover(PostList)} />;
 }
 
@@ -41,7 +46,7 @@ function PostList({ agentId, theme, layout, close }: PluginComposerPillPopoverPr
   const { mine, now, open } = useChatPosts(agentId);
   const styles = makePostStyles(theme, layout.compact);
   return (
-    <WorkList title="Posts" styles={styles}>
+    <WorkList title={layout.compact ? null : "Posts"} styles={styles}>
       {[...mine].sort((a, b) => weight(a) - weight(b)).map((card) => (
         <PostRow
           key={card.id}

@@ -204,17 +204,23 @@ for (const variant of variants) {
     const mode = (words) => writeFileSync("/tmp/fake-chat/mode", words);
     const pillBox = async (kind, left = 30) => {
       for (; left > 0; left -= 1) {
-        const [found] = (await ask("boxes", { pattern: "^$", label: `Shows the ${kind} of this chat` })).filter((b) => b.box?.[3] > 0);
+        const [found] = (await ask("boxes", { pattern: "^$", label: `the ${kind}s? of this chat` })).filter((b) => b.box?.[3] > 0);
         if (found) return found;
         await sleep(1000);
       }
-      throw new Error(`no pill for the ${kind}`);
+      throw new Error(`no pill for the ${kind}s`);
     };
     const tapPill = async (kind) => {
       const { id, box: [x, y, w, h] } = await pillBox(kind);
       console.log(variant, "pill:", id, [x, y, w, h].join(" "));
       shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
-      await waitFor("work-row");
+      await waitFor(id.includes("Opens the") ? (kind === "post" ? "post-card" : "send-card") : "work-row");
+      return id;
+    };
+    /** Through the list, or at once when the pill stands for one. */
+    const openFromPill = async (kind) => {
+      if ((await tapPill(kind)).includes("Shows the")) await tap("work-row-open", 0);
+      await waitFor(kind === "post" ? "post-card" : "send-card");
     };
     const gone = async (testID, left = 40) => {
       for (; left > 0; left -= 1) {
@@ -262,9 +268,9 @@ for (const variant of variants) {
         await sleep(1800);
       }
       await gone("post-card");
-      await expectWords(/^3 wait for the agent$/);
+      await expectWords(/^Agent posts 3$/);
       await say("p2-three-wait-for-the-agent");
-      await tapPill("posts");
+      await tapPill("post");
       await say("p3-list");
       await tap("work-row-action", 0);
       await waitFor("post-card");
@@ -280,7 +286,7 @@ for (const variant of variants) {
       await tap("message-input-root");
       await type("MyDraft");
       await say("p7-draft-keyboard");
-      await tapPill("posts");
+      await tapPill("post");
       await say("p8-list-from-keyboard");
       await tap("work-row-open", 0);
       await waitFor("post-card");
@@ -314,16 +320,14 @@ for (const variant of variants) {
       await tap("send-card-fold");
       await say("s3-next-one-folded-too");
       if (await has("send-card")) await tap("send-card-fold");
-      await tapPill("messages");
+      await tapPill("message");
       await say("s4-list");
       shell("input keyevent 4");
       await gone("work-list");
       await sleep(16_000);
       await say("s5-first-is-out");
       mode("blocked");
-      await tapPill("messages");
-      await tap("work-row-open", 0);
-      await waitFor("send-card");
+      await openFromPill("message");
       await tap("send-card-main");
       await expectWords(/Not sent\. WhatsApp said no/);
       await say("s6-failure-opens");
@@ -349,7 +353,7 @@ for (const variant of variants) {
       await tap("send-card-main");
       await gone("post-card");
       await say("t3-two-pills");
-      await tapPill("messages");
+      await tapPill("message");
       await say("t4-list-with-cancel");
       await tap("work-row-action", 0);
       await waitFor("send-card");
@@ -367,12 +371,8 @@ for (const variant of variants) {
       await sleep(1500);
       await say("t7-folded-and-nothing-jumps-up");
       if (await has("post-card")) throw new Error("the post came up on a fold");
-      await tapPill("posts");
-      await tap("work-row-open", 0);
-      await waitFor("post-card");
-      await tapPill("messages");
-      await tap("work-row-open", 0);
-      await waitFor("send-card");
+      await openFromPill("post");
+      await openFromPill("message");
       await say("t8-his-tap-takes-the-place");
       if (await has("post-card")) throw new Error("two cards are open");
       await tap("send-card-main");
@@ -381,8 +381,28 @@ for (const variant of variants) {
       await tap("post-card-ChevronDown");
       await gone("post-card");
     });
-    await askSend(oneFile);
-    await waitFor("send-card");
+    await film("v-comes-while-he-types", async () => {
+      await tap("message-input-root");
+      await type("MyDraft");
+      await say("v1-typing");
+      await askSend(oneFile);
+      await sleep(4000);
+      await say("v2-send-waits-in-the-pill");
+      if (await has("send-card")) throw new Error("a card opened while he types");
+      await type(" goes on");
+      await back();
+      await waitFor("send-card");
+      await say("v3-keyboard-down-and-it-opens");
+      await tap("send-card-fold");
+      await gone("send-card");
+      await tap("message-input-root");
+      await say("v4-typing-again");
+      await openFromPill("message");
+      await say("v5-his-tap-opens-it-at-once");
+      console.log(variant, "the message box still holds:", JSON.stringify(await inBoxes()));
+      await back();
+    });
+    if (!(await has("send-card"))) await openFromPill("message");
 
     await ask("setting", { uiBaseFontSize: 18 });
     await launch();
@@ -393,14 +413,11 @@ for (const variant of variants) {
       await tap("send-card-fold");
       await gone("send-card");
       await say("u2-pills");
-      await tapPill("messages");
-      await say("u3-list");
-      shell("input keyevent 4");
-      await gone("work-list");
+      await say("u3-both-plugins");
       await ask("go", { serverId, workspaceId: chats[poster] });
       await sleep(4000);
       await say("u4-posts-chat");
-      await tapPill("posts");
+      await tapPill("post");
       await say("u5-posts-list");
     });
   } catch (error) {
