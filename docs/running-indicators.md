@@ -110,6 +110,9 @@ between the ring's would hold the window at 60.
   draws about 36 frames a second: 30 for the ring and the shimmer, the rest for the loader and the
   elapsed counter.
 
+The words of a reply being written move on the same grid, for the same reason; see
+[agent-stream-performance.md](agent-stream-performance.md#invariants).
+
 ## Web
 
 `useIndicatorLoop` runs a keyframe loop through the Web Animations API (`element.animate`). The
