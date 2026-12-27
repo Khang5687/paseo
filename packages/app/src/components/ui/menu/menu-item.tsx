@@ -25,7 +25,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { isWeb } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
 import { MenuDepthProvider, useMenuContext } from "./menu-context";
-import { MENU_ITEM_HEIGHT } from "./menu-geometry";
+import { MENU_ITEM_HEIGHT, menuItemLineHeight } from "./menu-geometry";
 
 const ThemedCheck = withUnistyles(Check);
 const ThemedCheckCircle = withUnistyles(CheckCircle);
@@ -34,21 +34,6 @@ const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const foregroundMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const mutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const successMapping = (theme: Theme) => ({ color: theme.colors.palette.green[500] });
-
-/**
- * Height of the filled part of a row, which is also its hit target.
- *
- * A pointer aims; a thumb lands, so the row is sized by what is driving it. The split is on
- * breakpoint rather than on `presentation`, because the compact popover — what `compactMode`
- * defaults to — is worked with a thumb just as a sheet is, and would keep the desktop height if
- * the sheet were the thing being asked about. `md` is where `useIsCompactFormFactor` divides, so
- * this and the popover/sheet choice always turn over together.
- *
- * On desktop the number is exactly the content: 18 line + 8 padding + 2 border. Leave the text's
- * `lineHeight` to the platform and the content outgrows `minHeight`, which then does nothing and
- * the rows drift taller again. On compact, `minHeight` leads instead and the label centres in it.
- */
-const MENU_ITEM_LINE_HEIGHT = 18;
 
 /**
  * Space between two rows, owned by the page rather than the rows. Zero because only one row is
@@ -302,6 +287,11 @@ export interface MenuItemProps {
   active?: boolean;
   leading?: ReactElement | null;
   trailing?: ReactElement | null;
+  /**
+   * `trailing` is a value that can shorten (a submenu's current value). The label keeps its width
+   * and the value is cut with an ellipsis, instead of the other way round.
+   */
+  trailingYields?: boolean;
   /** @deprecated Use `status` instead */
   loading?: boolean;
   status?: ActionStatus;
@@ -358,6 +348,7 @@ function MenuRow({
   active = false,
   leading,
   trailing,
+  trailingYields = false,
   loading,
   status,
   pendingLabel,
@@ -371,7 +362,7 @@ function MenuRow({
 }: PropsWithChildren<
   MenuItemProps & { accessibilityRole: "menuitem" | "checkbox" }
 >): ReactElement {
-  const { selectItem, presentation } = useMenuContext("MenuItem");
+  const { selectItem, presentation, labelLines } = useMenuContext("MenuItem");
   const isPending = status === "pending" || loading;
   const isSuccess = status === "success";
   const isDisabled = disabled || isPending || isSuccess;
@@ -385,6 +376,7 @@ function MenuRow({
   const label = resolveItemLabel({ children, isPending, isSuccess, pendingLabel, successLabel });
 
   const trailingContent = resolveTrailingContent({ trailing, showSelectedCheck, selected });
+  const slotStyles = resolveSlotStyles(trailingYields);
 
   const handleItemPress = useCallback(() => {
     if (isDisabled) return;
@@ -457,8 +449,8 @@ function MenuRow({
       {isValidElement(label) ? (
         <View style={styles.customItemContent}>{label}</View>
       ) : (
-        <View style={styles.itemContent}>
-          <Text numberOfLines={1} style={itemTextStyle}>
+        <View style={slotStyles.content}>
+          <Text numberOfLines={labelLines} style={itemTextStyle}>
             {label}
           </Text>
           {description && !isPending && !isSuccess ? (
@@ -468,7 +460,7 @@ function MenuRow({
           ) : null}
         </View>
       )}
-      {trailingContent ? <View style={styles.trailingSlot}>{trailingContent}</View> : null}
+      {trailingContent ? <View style={slotStyles.trailing}>{trailingContent}</View> : null}
     </Pressable>
   );
 
@@ -486,6 +478,17 @@ function MenuRow({
   );
 }
 
+// With a yielding trailing value the label keeps its width and the value is cut instead.
+function resolveSlotStyles(trailingYields: boolean) {
+  if (trailingYields) {
+    return {
+      content: [styles.itemContent, styles.itemContentKeepsWidth],
+      trailing: [styles.trailingSlot, styles.trailingSlotYields],
+    };
+  }
+  return { content: styles.itemContent, trailing: styles.trailingSlot };
+}
+
 const styles = StyleSheet.create((theme) => ({
   page: {
     paddingVertical: theme.spacing[1],
@@ -496,8 +499,10 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minHeight: 0,
   },
+  // `flexShrink` for a phone's sheet, see `rawSheetFrameFilled`.
   rawFillPage: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawEndMarker: {
@@ -592,7 +597,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     fontSize: theme.fontSize.sm,
-    lineHeight: MENU_ITEM_LINE_HEIGHT,
+    lineHeight: menuItemLineHeight(theme.fontSize.sm),
     paddingVertical: 0,
     paddingHorizontal: 0,
     outlineWidth: 0,
@@ -616,7 +621,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   itemText: {
     fontSize: theme.fontSize.base,
-    lineHeight: MENU_ITEM_LINE_HEIGHT,
+    lineHeight: menuItemLineHeight(theme.fontSize.base),
     color: theme.colors.foreground,
     fontWeight: theme.fontWeight.normal,
   },
@@ -624,7 +629,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
   },
   itemTextDestructive: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
   },
   itemTextSuccess: {
     color: theme.colors.palette.green[500],
@@ -650,6 +655,15 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
   },
   itemContent: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  // With a yielding trailing value: the label is never squeezed, up to most of the row.
+  itemContentKeepsWidth: {
+    flexShrink: 0,
+    maxWidth: "70%",
+  },
+  trailingSlotYields: {
     flexShrink: 1,
     minWidth: 0,
   },

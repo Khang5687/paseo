@@ -4,7 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDraftStore } from "@/stores/draft-store";
-import type { AttachmentMetadata, ComposerAttachment } from "@/attachments/types";
+import type {
+  AttachmentMetadata,
+  ComposerAttachment,
+  UserComposerAttachment,
+} from "@/attachments/types";
 import { createWorkspaceFileAttachment } from "@/attachments/workspace-file";
 
 const { asyncStorage } = vi.hoisted(() => ({
@@ -669,5 +673,55 @@ describe("useAgentInputDraft live contract", () => {
       lifecycle: "abandoned",
       input: { text: "", attachments: [] },
     });
+  });
+
+  it.each([
+    {
+      place: "above" as const,
+      text: "Read [File #1] first\n\nThen run [File #2]",
+      files: ["plan", "script"],
+    },
+    {
+      place: "below" as const,
+      text: "Then run [File #1]\n\nRead [File #2] first",
+      files: ["script", "plan"],
+    },
+  ])("numbers the files again when words come back $place the ones he has", async (expected) => {
+    const file = (id: string): UserComposerAttachment => ({
+      kind: "file",
+      attachment: {
+        type: "uploaded_file",
+        id,
+        fileName: `${id}.txt`,
+        mimeType: "text/plain",
+        size: 1,
+        path: `/tmp/${id}.txt`,
+      },
+    });
+    let latest!: ReturnType<typeof useAgentInputDraft>;
+    function Probe() {
+      latest = useAgentInputDraft({ draftKey: "draft:files" });
+      return null;
+    }
+    const root = createTestRoot(document.getElementById("root")!);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <Probe />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      latest.editText("Then run [File #1]");
+      latest.setAttachments([file("script")]);
+    });
+    await act(async () =>
+      latest.returnDraft(
+        { text: "Read [File #1] first", attachments: [file("plan")] },
+        expected.place,
+      ),
+    );
+    expect(latest.textSource.getSnapshot()).toBe(expected.text);
+    expect(latest.attachments).toEqual(expected.files.map(file));
   });
 });

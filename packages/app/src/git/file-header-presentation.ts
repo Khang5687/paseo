@@ -10,6 +10,10 @@ export const DIFF_FILE_HEADER_RIGHT = 8;
 export const DIFF_FILE_HEADER_ICON_SIZE = 14;
 export const DIFF_FILE_HEADER_TEXT_GAP = 4;
 
+/** The part of a row its folder keeps when the file name is too long for both. */
+const DIRECTORY_SHARE = 0.25;
+
+/** The name gets the room it needs, except for a part kept so the folder never leaves the row. */
 export function allocateDiffHeaderTextWidths(input: {
   available: number;
   nameWidth: number;
@@ -18,11 +22,10 @@ export function allocateDiffHeaderTextWidths(input: {
   const available = Math.max(0, input.available);
   const nameWidth = Math.max(0, input.nameWidth);
   const directoryWidth = Math.max(0, input.directoryWidth);
-  if (nameWidth >= available || directoryWidth === 0) {
-    return { name: Math.min(nameWidth, available), directory: 0 };
-  }
-  const directoryAvailable = Math.max(0, available - nameWidth - DIFF_FILE_HEADER_TEXT_GAP);
-  return { name: nameWidth, directory: Math.min(directoryWidth, directoryAvailable) };
+  if (directoryWidth === 0) return { name: Math.min(nameWidth, available), directory: 0 };
+  const shared = Math.max(0, available - DIFF_FILE_HEADER_TEXT_GAP);
+  const name = Math.min(nameWidth, shared - Math.min(directoryWidth, shared * DIRECTORY_SHARE));
+  return { name, directory: Math.min(directoryWidth, shared - name) };
 }
 
 export function formatDiffCount(value: number): string {

@@ -200,6 +200,21 @@ Sends a prompt to an existing agent and returns immediately without changing sub
 
 :::
 
+:::entry[`fork_agent` — Fork an agent into a new main agent {#fork_agent}]
+**Scope**: `both` · **Group**: `orchestration` · **Permission**: `workspace.write`
+
+Forks an agent (default: the caller) into a new top-level agent that inherits the conversation so far and starts on `prompt`. Use it to offload a second task with the same context. The fork is not the caller's subagent, so no finish notification is sent. The source keeps running untouched; a running source is forked at its last completed turn. Source and fork live on the same host and in the same workspace. Returns `{ forkedAgentId, method, sourceAgentId, workspaceId? }`.
+
+| Parameter     | Type     | Required | Description                                                                      |
+| ------------- | -------- | -------- | -------------------------------------------------------------------------------- |
+| `agentId`     | `string` | No       | Agent to fork. Defaults to the caller; required for callers that are not agents. |
+| `prompt`      | `string` | No       | First message for the fork. Omit to leave the fork idle.                         |
+| `title`       | `string` | No       | Title for the fork (up to 60 characters).                                        |
+| `workspaceId` | `string` | No       | Must be the source's workspace; a fork cannot move workspaces.                   |
+| `serverId`    | `string` | No       | Destination host ID from `list_hosts`. `agentId` must live on that host.         |
+
+:::
+
 :::entry[`subscribe_agent` — Subscribe to agent lifecycle updates {#subscribe_agent}]
 **Scope**: `agent` · **Group**: `orchestration` · **Permission**: `workspace.read`
 
@@ -252,6 +267,23 @@ Returns recent timeline entries as a curated summary (`{ agentId, updateCount, c
 | `agentId`  | `string` | Yes      | Full agent UUID or unique ID prefix.                                  |
 | `limit`    | `number` | No       | Optional maximum number of activities to include (most recent first). |
 | `serverId` | `string` | No       | Destination host ID from `list_hosts`. Omit for this host.            |
+
+:::
+
+:::entry[`ask_agent` — Ask an agent a question without interrupting it {#ask_agent}]
+**Scope**: `both` · **Group**: `orchestration` · **Permission**: `workspace.read`
+
+Forks a hidden read-only copy of the agent's session; each question is one round on the copy. The first call returns `threadId`; pass it for follow-ups. A thread closes after its round limit, when idle, or with `close: true`, and every result reports rounds left. Long answers arrive in pages; call again with the `reply.next` arguments to read the next page. Claude, Codex, OpenCode, and OMP agents.
+
+| Parameter  | Type      | Required | Description                                                       |
+| ---------- | --------- | -------- | ----------------------------------------------------------------- |
+| `agentId`  | `string`  | Yes      | Agent to ask.                                                     |
+| `question` | `string`  | No       | Required unless `cursor`, `status`, or `close` is passed.         |
+| `threadId` | `string`  | No       | Continue this thread. Omit to start one (or reuse your open one). |
+| `cursor`   | `string`  | No       | Page cursor from `reply.next`; returns that saved page.           |
+| `close`    | `boolean` | No       | End the thread and delete the copy.                               |
+| `status`   | `boolean` | No       | Report the thread's state without asking.                         |
+| `serverId` | `string`  | No       | Destination host ID from `list_hosts`. Omit for this host.        |
 
 :::
 
@@ -338,19 +370,39 @@ Switches an agent's operational mode (for example `plan`, `bypassPermissions`, `
 :::entry[`list_pending_permissions` — List pending permission requests {#list_pending_permissions}]
 **Scope**: `both` · **Group**: `orchestration` · **Permission**: `workspace.read`
 
-Returns pending tool-permission requests across visible agents (scoped to descendants for agent callers). Takes no parameters.
+Lists the question boxes and approval prompts agents are waiting on, the ones the user would otherwise tap in the app (scoped to descendants for agent callers). Each entry has `agentId`, `status`, and `request` (`request.id` is the `requestId` to answer with; `request.kind` is `question`, `tool`, or `plan`).
+
+| Parameter | Type     | Required | Description                      |
+| --------- | -------- | -------- | -------------------------------- |
+| `agentId` | `string` | No       | Only this agent's open requests. |
+
 :::
 
 :::entry[`respond_to_permission` — Approve or deny a permission request {#respond_to_permission}]
 **Scope**: `both` · **Group**: `orchestration` · **Permission**: `workspace.write`
 
-Approves or denies a pending permission request. Agent callers can respond only to descendant agents.
+Answers a question box or approval prompt exactly as the user's tap would. Pass `answers` for a question box, or `response` for an approval. Agent callers can respond only to descendant agents.
 
 | Parameter   | Type     | Required | Description                                                                                                                                               |
 | ----------- | -------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `agentId`   | `string` | Yes      | Full agent UUID or unique ID prefix.                                                                                                                      |
 | `requestId` | `string` | Yes      | Pending permission request ID.                                                                                                                            |
-| `response`  | `object` | Yes      | Either `{ behavior: "allow", selectedActionId?, updatedInput?, updatedPermissions? }` or `{ behavior: "deny", selectedActionId?, message?, interrupt? }`. |
+| `answers`   | `object` | No       | Question-box answers keyed by question header, each a list of chosen option labels or free text, e.g. `{ "Database": ["Postgres"] }`.                     |
+| `response`  | `object` | No       | Either `{ behavior: "allow", selectedActionId?, updatedInput?, updatedPermissions? }` or `{ behavior: "deny", selectedActionId?, message?, interrupt? }`. |
+
+:::
+
+## Files {#files}
+
+:::entry[`send_file_to_device` — Send a file to one of the user's devices {#send_file_to_device}]
+**Scope**: `both` · **Group**: `orchestration` · **Permission**: `workspace.read`
+
+Sends a file on the host to the user's phone, desktop app, or browser. The device gets a "ready" note; tapping it saves a copy on the device. Bytes are fetched when the device opens the note, so the file must stay on the host until then. Returns `{ success, path, deviceName, delivery }`.
+
+| Parameter | Type     | Required | Description                                                                   |
+| --------- | -------- | -------- | ----------------------------------------------------------------------------- |
+| `path`    | `string` | Yes      | File to send: absolute, or relative to the calling agent's working directory. |
+| `device`  | `string` | No       | Device name (a partial name works). Omit when only one phone is registered.   |
 
 :::
 

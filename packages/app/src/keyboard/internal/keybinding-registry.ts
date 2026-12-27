@@ -123,6 +123,8 @@ export interface KeybindingRegistry {
   getDisplayKeys(actionId: string, platform: DisplayPlatform): ShortcutKey[][] | null;
   getChordState(): RegistryChordState;
   resetChord(): void;
+  /** A new press: what was held before it no longer counts. */
+  forgetHeldKey(): void;
   /** `context` is the live focus and platform state the key event came from. */
   dispatchKeyDown(
     event: KeyboardShortcutInput,
@@ -183,6 +185,14 @@ const UNHANDLED: KeybindingDispatchResult = {
   chordPending: false,
   preventDefault: false,
   stopPropagation: false,
+  binding: null,
+};
+/** The repeat of a held key whose binding runs once per press: nothing runs and nothing is typed. */
+const HELD_AFTER_RUN: KeybindingDispatchResult = {
+  handled: false,
+  chordPending: false,
+  preventDefault: true,
+  stopPropagation: true,
   binding: null,
 };
 const CHORD_PENDING: KeybindingDispatchResult = {
@@ -466,6 +476,8 @@ export function createKeybindingRegistry(options: KeybindingRegistryOptions): Ke
   let chordState: RegistryChordState = IDLE_CHORD_STATE;
   let chordTimer: ReturnType<typeof setTimeout> | null = null;
   let nextOrder = 1;
+  /** The key of the last press, when a binding that runs once per press took it. */
+  let onceKey: string | null = null;
 
   function notify(): void {
     for (const listener of listeners) {
@@ -682,10 +694,17 @@ export function createKeybindingRegistry(options: KeybindingRegistryOptions): Ke
       if (clearChord()) notify();
     },
 
+    forgetHeldKey() {
+      onceKey = null;
+    },
+
     dispatchKeyDown(event, context) {
       if (isModifierKeyCode(event.code)) {
         return chordState.step > 0 ? CHORD_PENDING : UNHANDLED;
       }
+      // What a press opened can change the focus or the context, so its repeats go by the press.
+      if (event.repeat && event.code === onceKey) return HELD_AFTER_RUN;
+      onceKey = null;
       const activeScopes = scopes.getActiveScopes();
       const step = chordState.step;
       const pool =
@@ -717,6 +736,7 @@ export function createKeybindingRegistry(options: KeybindingRegistryOptions): Ke
         }
         if (dispatchBinding(candidate.binding, event)) {
           if (clearChord()) notify();
+          if (candidate.binding.parsedChord[step]?.repeat === false) onceKey = event.code;
           return handledBy(candidate.binding);
         }
       }

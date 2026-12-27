@@ -42,10 +42,13 @@ import {
 } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { createWorkspaceAgentVisibilitySelector } from "@/workspace-tabs/agent-visibility";
+import { isWorkspaceBuilt } from "@/screens/workspace/built-workspaces";
 import { selectVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import type { WorkspaceRef } from "@/workspace/ref";
 import { SettledPanelContext } from "./settled-panel";
+import { publishSwitchActivity, runAfterActiveSwitch } from "./switch-activity";
 import { subscribeMobilePanelSelection } from "./selection";
 import {
   createWorkspaceSwitch,
@@ -166,6 +169,8 @@ export function WorkspaceSwitchProvider({
   const { controller } = runtime;
   const settled = useContext(SettledPanelContext);
 
+  useLayoutEffect(() => publishSwitchActivity(controller), [controller]);
+
   useLayoutEffect(() => {
     const stopSelection = subscribeMobilePanelSelection(controller.select);
     const stopSettlement = settled.subscribe(controller.select);
@@ -243,6 +248,7 @@ export function useWorkspaceSwitchCommand(): WorkspaceSwitchCommand {
       },
       workspaceExists: ({ serverId, workspaceId }) =>
         selectWorkspaceExists(useSessionStore.getState(), serverId, workspaceId),
+      isWorkspaceBuilt: ({ serverId, workspaceId }) => isWorkspaceBuilt(serverId, workspaceId),
       navigateToWorkspace: ({ serverId, workspaceId }) => {
         navigateToWorkspace({ serverId, workspaceId });
       },
@@ -332,23 +338,8 @@ export function AfterWorkspaceSwitch({
  * runner returns drops work that has not run. Never subscribes the caller to switch state.
  */
 export function useRunAfterWorkspaceSwitch(): (work: () => void) => () => void {
-  const subscribe = useSubscribeToWorkspaceSwitchActivity();
-  const getIsActive = useGetIsWorkspaceSwitchActive();
-  return useCallback(
-    (work: () => void) => {
-      if (!getIsActive()) {
-        work();
-        return noopUnsubscribe;
-      }
-      const stop = subscribe(() => {
-        if (getIsActive()) return;
-        stop();
-        work();
-      });
-      return stop;
-    },
-    [subscribe, getIsActive],
-  );
+  const controller = useContext(SwitchContext)?.controller ?? null;
+  return useCallback((work: () => void) => runAfterActiveSwitch(work, controller), [controller]);
 }
 
 /** The same wait as a promise, for a read that is already asynchronous. */
@@ -475,6 +466,15 @@ function SwitchDeck({
     null,
     undefined,
   );
+  // Over a background picture the mask is see-through, so the deck hides itself. Without one it
+  // stays drawn under the solid mask: Android then has it ready in the frame the mask lifts.
+  const hasArtBehind = useArtBehindContent();
+  const deckStyle = useAnimatedStyle(
+    () => ({
+      opacity: hasArtBehind && covering.value ? 0 : 1,
+    }),
+    [covering, hasArtBehind],
+  );
   const maskStyle = useAnimatedStyle(
     () => ({
       opacity: covering.value ? 1 : 0,
@@ -515,7 +515,11 @@ function SwitchDeck({
   // Android's ProgressBarContainerView never recreates its inner ProgressBar mid-wait.
   return (
     <View style={rnStyles.deck} collapsable={false}>
-      <Animated.View style={rnStyles.deck} animatedProps={deckProps} collapsable={false}>
+      <Animated.View
+        style={[rnStyles.deck, deckStyle]}
+        animatedProps={deckProps}
+        collapsable={false}
+      >
         {children}
       </Animated.View>
       <Animated.View
@@ -549,6 +553,6 @@ const rnStyles = RNStyleSheet.create({
 const styles = StyleSheet.create((theme) => ({
   maskSurface: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
 }));

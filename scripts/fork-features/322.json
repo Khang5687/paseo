@@ -1,0 +1,6 @@
+{
+  "pr": 322,
+  "title": "ci(ios): find and fix the iPhone IPA build that never finishes",
+  "untested": "GitHub Actions workflow on a macOS runner; only a run of fork-ios-ipa.yml proves it (run linked in the PR body)",
+  "tests": []
+}

@@ -37,6 +37,7 @@ import {
   useProviderSettingsWriter,
   type ProviderEntry,
 } from "./provider-config";
+import { ProviderFeatureDefaultsSection } from "./provider-feature-defaults";
 import { ProviderModels } from "./provider-models";
 import { ProviderNotice } from "./provider-notice";
 import { ProviderRefreshButton, useCheckedLabel, type ProviderRefresh } from "./provider-refresh";
@@ -155,6 +156,7 @@ function AccountDetail({ serverId, detail, onOpenProvider }: ProviderDetailProps
         updates={installation.updates}
         action={installation.action}
       />
+      <ProviderFeatureDefaultsSection serverId={serverId} provider={provider} />
       {instances && entry.instanceSettings ? (
         <InstanceSettings
           serverId={serverId}

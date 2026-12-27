@@ -16,6 +16,7 @@ import {
   formatDirectoryLeftBehindMessage,
   presentDirectoryLeftBehindNotice,
 } from "./directory-left-behind-notices";
+import { returnToRestoredWorkspace } from "./return-to-archived";
 import { WorkspaceArchivedToast } from "./workspace-archived-toast";
 
 /** How long the archived toast, and with it the chance to undo, stays up. */
@@ -279,7 +280,10 @@ class UndoWindow {
     const undoable = this.input.entries.filter((entry) => !entry.failed);
     void (async () => {
       const results = await Promise.allSettled(
-        undoable.map((entry) => undoWorkspaceArchiveOptimistically(entry)),
+        undoable.map(async (entry) => {
+          await undoWorkspaceArchiveOptimistically(entry);
+          returnToRestoredWorkspace(entry.workspace);
+        }),
       );
       const failed = results.filter(
         (result): result is PromiseRejectedResult => result.status === "rejected",

@@ -46,6 +46,11 @@ import { TerminalActivityTracker } from "./activity/terminal-activity-tracker.js
 import { resolveDefaultTerminalShell } from "./default-terminal-shell.js";
 import type { TerminalActivity, TerminalActivityState } from "@getpaseo/protocol/terminal-activity";
 import { resolveTerminalPalette } from "./terminal-palette.js";
+import {
+  readPtySecretInput,
+  SecretInputWatcher,
+  type SecretInput,
+} from "./terminal-secret-input.js";
 
 const require = createRequire(import.meta.url);
 let nodePtySpawnHelperChecked = false;
@@ -104,6 +109,8 @@ export interface TerminalSession {
   onCommandFinished(listener: (info: TerminalCommandFinishedInfo) => void): () => void;
   onTitleChange(listener: (title?: string) => void): () => void;
   onActivityChange(listener: (transition: TerminalActivityTransition) => void): () => void;
+  /** True while the program reads a hidden line. Absent where the pty cannot report it. */
+  isSecretInput?(): boolean;
   getSize(): { rows: number; cols: number };
   getDefaultColors?(): TerminalDefaultColors | undefined;
   hasOutput(): boolean;
@@ -112,6 +119,9 @@ export interface TerminalSession {
   getActivity(): TerminalActivity | null;
   setActivity(state: TerminalActivityState): void;
   clearActivityAttention(): boolean;
+  /** The chat whose terminal drawer holds this terminal; null for a workspace tab terminal. */
+  getOwnerAgentId(): string | null;
+  setOwnerAgentId(ownerAgentId: string | null): void;
   getExitInfo(): TerminalExitInfo | null;
   kill(): void;
   killAndWait(options?: { gracefulTimeoutMs?: number; forceTimeoutMs?: number }): Promise<void>;
@@ -126,6 +136,10 @@ export interface LocalTerminalSession extends TerminalSession {
     data: Uint8Array;
   };
   captureLines(options?: CaptureTerminalLinesOptions): CaptureTerminalLinesResult;
+  isSecretInput(): boolean;
+  /** Reads the pty's settings now, for a capture that reports them with the screen. */
+  refreshSecretInput(): Promise<SecretInput>;
+  onSecretInputChange(listener: (secret: boolean) => void): () => void;
 }
 
 export interface CreateTerminalOptions {
@@ -142,6 +156,7 @@ export interface CreateTerminalOptions {
   title?: string;
   command?: string;
   args?: string[];
+  ownerAgentId?: string;
   // Environment the terminal starts from instead of this process's own. A detached terminal
   // worker outlives the daemon that launched it, so each create carries the controlling
   // daemon's environment and its resolved Paseo CLI path.
@@ -333,21 +348,26 @@ export function resolveZshShellIntegrationDir(): string {
   return fileURLToPath(new URL("./shell-integration/zsh", import.meta.url));
 }
 
-function resolveZshShellIntegrationRuntimeDir(): string {
+export function resolveBashShellIntegrationDir(): string {
+  return fileURLToPath(new URL("./shell-integration/bash", import.meta.url));
+}
+
+function prepareShellIntegrationRuntimeDir(shell: "zsh" | "bash"): string {
   let username = "unknown";
   try {
     username = userInfo().username || username;
   } catch {
     // keep fallback
   }
-  return join(tmpdir(), `${username}-paseo-zsh-${process.pid}`);
+  const runtimeDir = join(tmpdir(), `${username}-paseo-${shell}-${process.pid}`);
+  mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+  chmodSync(runtimeDir, 0o700);
+  return runtimeDir;
 }
 
 function prepareZshShellIntegrationRuntimeDir(sourceDir = resolveZshShellIntegrationDir()): string {
   const readableSourceDir = resolveExternalProcessPath(sourceDir);
-  const runtimeDir = resolveZshShellIntegrationRuntimeDir();
-  mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
-  chmodSync(runtimeDir, 0o700);
+  const runtimeDir = prepareShellIntegrationRuntimeDir("zsh");
   writePrivateFileAtomicSync(
     join(runtimeDir, ".zshenv"),
     readFileSync(join(readableSourceDir, ".zshenv")),
@@ -357,6 +377,23 @@ function prepareZshShellIntegrationRuntimeDir(sourceDir = resolveZshShellIntegra
     readFileSync(join(readableSourceDir, "paseo-integration.zsh")),
   );
   return runtimeDir;
+}
+
+/**
+ * Arguments that start the default shell with Paseo's shell integration. bash has no ZDOTDIR
+ * equivalent, so it gets `--rcfile` pointing at a wrapper that loads the user's ~/.bashrc first.
+ */
+export function resolveShellIntegrationArgs(
+  shell: string,
+  bashShellIntegrationDir = resolveBashShellIntegrationDir(),
+): string[] {
+  if (basename(shell) !== "bash") return [];
+  const rcfile = join(prepareShellIntegrationRuntimeDir("bash"), "paseo-bashrc");
+  writePrivateFileAtomicSync(
+    rcfile,
+    readFileSync(join(resolveExternalProcessPath(bashShellIntegrationDir), "paseo-bashrc")),
+  );
+  return ["--rcfile", rcfile];
 }
 
 export function buildTerminalEnvironment(
@@ -702,13 +739,15 @@ export async function createTerminal(
   let stateRevision = 0;
   const activityTracker = new TerminalActivityTracker();
   const activityChangeListeners = new Set<(transition: TerminalActivityTransition) => void>();
+  const secretInputChangeListeners = new Set<(secret: boolean) => void>();
+  let secretInput = false;
 
   ensureNodePtySpawnHelperExecutableForCurrentPlatform();
 
   // Create PTY
   const { command: spawnCommand, args: spawnArgs } = command
     ? await resolveTerminalSpawnCommand(command, args)
-    : { command: resolvedShell, args: [] as string[] };
+    : { command: resolvedShell, args: resolveShellIntegrationArgs(resolvedShell) };
   const terminalEnv = buildTerminalEnvironment({
     shell: spawnCommand,
     env: {
@@ -750,6 +789,19 @@ export async function createTerminal(
     terminal.dispose();
     throw error;
   }
+
+  const secretInputWatcher = watchPtySecretInput(ptyProcess, (value) => {
+    // Listeners only care whether the line is hidden; raw and visible look the same to them.
+    if (disposed || killed || secretInput === (value === true)) return;
+    secretInput = value === true;
+    for (const listener of Array.from(secretInputChangeListeners)) {
+      try {
+        listener(secretInput);
+      } catch {
+        // no-op
+      }
+    }
+  });
 
   function emitTitleChange(nextTitle: string | undefined): void {
     if (title === nextTitle) {
@@ -887,6 +939,7 @@ export async function createTerminal(
     }
     clearPendingTitleChange();
     activityTracker.dispose();
+    secretInputWatcher.dispose();
     // The emulator stays readable: the worker still reads the exited session's size, output and
     // replay while it publishes the exit. It is reclaimed with the session.
     listeners.clear();
@@ -894,6 +947,7 @@ export async function createTerminal(
     commandFinishedListeners.clear();
     titleChangeListeners.clear();
     activityChangeListeners.clear();
+    secretInputChangeListeners.clear();
   }
 
   function writeOutputToHeadless(data: string): void {
@@ -932,6 +986,7 @@ export async function createTerminal(
       recentOutputLength = tail.length;
     }
     writeOutputToHeadless(data);
+    secretInputWatcher.poke();
   });
 
   ptyProcess.onExit((event) => {
@@ -1008,6 +1063,7 @@ export async function createTerminal(
       return;
     }
     writeInputToPty(data);
+    secretInputWatcher.poke();
   }
 
   function scheduleInputFlush(): void {
@@ -1149,6 +1205,8 @@ export async function createTerminal(
     return title;
   }
 
+  let ownerAgentId = options.ownerAgentId ?? null;
+
   function getActivity(): TerminalActivity | null {
     return toTerminalActivity(activityTracker.getSnapshot());
   }
@@ -1277,6 +1335,14 @@ export async function createTerminal(
     onCommandFinished,
     onTitleChange,
     onActivityChange,
+    isSecretInput: () => secretInput,
+    refreshSecretInput: () => secretInputWatcher.refresh(),
+    onSecretInputChange: (listener) => {
+      secretInputChangeListeners.add(listener);
+      return () => {
+        secretInputChangeListeners.delete(listener);
+      };
+    },
     getSize,
     getDefaultColors: () => activeDefaultColors,
     serializeReplay,
@@ -1288,8 +1354,29 @@ export async function createTerminal(
     setActivity,
     clearActivityAttention,
     setTitle,
+    getOwnerAgentId: () => ownerAgentId,
+    setOwnerAgentId: (nextOwnerAgentId) => {
+      ownerAgentId = nextOwnerAgentId;
+    },
     getExitInfo,
     kill,
     killAndWait,
   };
+}
+
+type PtySecretInputWatcher = Pick<SecretInputWatcher, "poke" | "refresh" | "dispose">;
+
+function watchPtySecretInput(
+  ptyProcess: pty.IPty,
+  onChange: (value: SecretInput) => void,
+): PtySecretInputWatcher {
+  // node-pty exposes the slave device on Unix only; a Windows console has no echo flag to read.
+  const ptsName =
+    process.platform === "win32"
+      ? undefined
+      : (ptyProcess as pty.IPty & { ptsName?: unknown }).ptsName;
+  if (typeof ptsName !== "string" || ptsName.length === 0) {
+    return { poke: () => {}, refresh: async () => null, dispose: () => {} };
+  }
+  return new SecretInputWatcher({ read: () => readPtySecretInput(ptsName), onChange });
 }

@@ -49,6 +49,7 @@ function plugin(): InstalledPlugin {
     composerPillItems: [],
     newWorkspaceItems: [],
     workspaceRowBadgeItems: [],
+    projectRailItems: [],
     workspacePanels: [],
     actions: [],
     keybindings: [],
@@ -71,6 +72,7 @@ function plugin(): InstalledPlugin {
     themes: [],
     timelineTransformers: [],
     timelineRenderers: [],
+    skins: [],
     notificationOpenHandlers: [],
     chatFooterItems: [],
   };

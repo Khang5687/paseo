@@ -46,6 +46,7 @@ export class WorkspaceDirectoryReplica {
   private workspaces = new Map<string, WorkspaceDescriptor>();
   private projects = new Map<string, ProjectDescriptor>();
   private workspaceIdsByProject = new Map<string, Set<string>>();
+  private hasHostList = false;
 
   constructor(private readonly serverId: string) {}
 
@@ -141,6 +142,9 @@ export class WorkspaceDirectoryReplica {
           projectDisplayName: project.projectDisplayName,
           projectCustomName: project.projectCustomName,
           projectCustomIconRevision: project.projectCustomIconRevision,
+          ...(project.projectSnoozedUntil !== undefined
+            ? { projectSnoozedUntil: project.projectSnoozedUntil }
+            : {}),
           projectRootPath: project.projectRootPath,
           projectKind: project.projectKind,
         },
@@ -234,21 +238,37 @@ export class WorkspaceDirectoryReplica {
     });
   }
 
+  /**
+   * Shows the saved rows until the host has sent its list. After that the list decides, and the saved
+   * rows that are not on it are returned as deletes; see AgentDirectoryReplica.commitCached.
+   */
   commitCached(input: {
     workspaces: Map<string, WorkspaceDescriptor>;
     projects: Map<string, ProjectDescriptor>;
-  }): void {
-    this.replace({
-      workspaces: new Map([...input.workspaces, ...this.workspaces]),
-      projects: new Map([...input.projects, ...this.projects]),
-    });
+  }): DirectoryReplicaMutation[] {
+    const gone: DirectoryReplicaMutation[] = [];
+    if (this.hasHostList) {
+      for (const id of input.workspaces.keys()) {
+        if (!this.workspaces.has(id)) gone.push({ kind: "workspace", type: "delete", id });
+      }
+      for (const id of input.projects.keys()) {
+        if (!this.projects.has(id)) gone.push({ kind: "project", type: "delete", id });
+      }
+    } else {
+      this.replace({
+        workspaces: new Map([...input.workspaces, ...this.workspaces]),
+        projects: new Map([...input.projects, ...this.projects]),
+      });
+    }
     useSessionStore.getState().setHasWorkspaceDirectorySnapshot(this.serverId, true);
+    return gone;
   }
 
   commitCachedWorkspace(
     workspace: WorkspaceDescriptor,
     project: ProjectDescriptor | undefined,
   ): void {
+    if (this.hasHostList) return;
     if (shouldSuppressWorkspaceForLocalArchive({ serverId: this.serverId, workspace })) return;
     if (project) this.setProject(project);
     this.setWorkspace(workspace);
@@ -259,6 +279,7 @@ export class WorkspaceDirectoryReplica {
     deltas: readonly WorkspaceDirectoryDelta[],
   ): DirectoryReplicaMutation[] {
     this.replace(snapshot);
+    this.hasHostList = true;
     const mutations = this.applyDeltas(deltas);
     useSessionStore.getState().setHasHydratedWorkspaces(this.serverId, true);
     return mutations;

@@ -1,0 +1,9 @@
+{
+  "pr": 479,
+  "title": "fix(app): write a streamed update to the store once",
+  "tests": [
+    "packages/app/src/timeline/replica.test.ts",
+    "packages/app/src/timeline/session-stream-reducers.test.ts",
+    "packages/app/src/timeline/viewed-timeline-sync.test.ts"
+  ]
+}

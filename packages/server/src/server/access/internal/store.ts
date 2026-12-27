@@ -67,6 +67,7 @@ const SELECT_ACCOUNTS =
 export type AccountPatch = Omit<AccessAccountUpdateRequest, "type" | "requestId" | "accountId">;
 
 export interface ResolvedAccountRecord extends AccessAccountSummary {
+  service: boolean;
   permissions: DaemonPermission[];
   metadata: Record<string, JsonValue>;
   createdAt: string;
@@ -153,7 +154,7 @@ function toResolvedAccount(row: AccountRow): ResolvedAccountRecord {
   };
 }
 
-function toAccountSummary(row: AccountRow): AccessAccountSummary {
+function toAccountSummary(row: AccountRow): AccessAccountSummary & { service: boolean } {
   return {
     id: row.id,
     service: row.service === 1,

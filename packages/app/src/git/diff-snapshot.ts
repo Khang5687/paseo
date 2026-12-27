@@ -5,18 +5,32 @@ import type {
   SubscribeCheckoutDiffRequest,
 } from "@getpaseo/protocol/messages";
 export type DiffFileHeader = Omit<ParsedDiffFile, "hunks">;
+/** `isArriving` marks a file whose lines the host has yet to send. */
+export type ChangedFile = ParsedDiffFile & { isArriving?: true };
 export interface CheckoutDiffSnapshot {
   requestId: string;
   cwd: string;
-  files: ParsedDiffFile[];
+  files: ChangedFile[];
+  /** Set until every file is in. `files` already lists them all, some still arriving. */
   entries?: DiffEntry[];
+  /** Read ahead for a closed panel: only the files on the first screen have their lines. */
+  isFirstScreenOnly?: true;
   error: DiffError | null;
   diffTooLarge?: boolean;
 }
 export function checkoutDiffSnapshot(cwd: string, state: DiffState): CheckoutDiffSnapshot {
   const common = { cwd, requestId: `diff:${state.revision}:${state.phase}` };
-  if (state.phase === "loading")
-    return { ...common, files: [], entries: state.entries, error: null };
+  if (state.phase === "loading") {
+    const arrived = new Map(state.files.map((file) => [file.path, file]));
+    const files = diffEntryHeaders(state.entries).map((header): ChangedFile => {
+      const file = arrived.get(header.path);
+      if (file) return file;
+      const placeholder: ChangedFile = Object.assign(header, { hunks: [] });
+      if (header.status !== "binary") placeholder.isArriving = true;
+      return placeholder;
+    });
+    return { ...common, files, entries: state.entries, error: null };
+  }
   if (state.phase === "error") return { ...common, files: [], error: state.error };
   return { ...common, files: state.files, error: null, diffTooLarge: state.diffTooLarge };
 }
@@ -32,7 +46,7 @@ export function diffEntryHeaders(entries: DiffEntry[]): DiffFileHeader[] {
   }));
 }
 export interface CheckoutDiffResult {
-  files: ParsedDiffFile[];
+  files: ChangedFile[];
   entries: DiffEntry[] | null;
   payloadError: CheckoutDiffSnapshot["error"];
   diffTooLarge: boolean;

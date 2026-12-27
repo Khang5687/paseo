@@ -46,8 +46,8 @@ test("chat and file preview share the library renderer and resolve file links", 
     await expect(message.getByRole("cell").nth(2)).toHaveText("42");
     await expect(message.locator("p div")).toHaveCount(0);
     await openSharedMarkdownFile(page, "README.md");
-    const preview = page.getByTestId("markdown-preview-frame");
-    await expect(preview.locator(".enrm-text")).toContainText("Second paragraph.");
+    const preview = page.getByTestId("markdown-live-editor").filter({ visible: true });
+    await expect(preview).toContainText("Second paragraph.");
     await expect(preview.getByRole("table")).toContainText("42");
     await returnToSharedMarkdownChat(page);
     await expectFileLinkTooltip(

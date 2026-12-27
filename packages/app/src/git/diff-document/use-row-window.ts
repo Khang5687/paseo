@@ -35,11 +35,13 @@ export function useRowWindow(input: {
   bodyBorderHeight: number;
   /** Measured heights are dropped when this or the row width changes. */
   typography: object;
+  /** Some files have yet to arrive, so a saved position waits for them. */
+  isArriving: boolean;
   scrollStateRef?: { current: DiffScrollState };
 }) {
   const { filesAtWidth, wraps, headerHeight, bodyBorderHeight, typography } = input;
-  const { scrollStateRef } = input;
-  const [model] = useState(() => new RowWindowModel(scrollStateRef?.current));
+  const { isArriving, scrollStateRef } = input;
+  const [model] = useState(() => new RowWindowModel(scrollStateRef?.current, isArriving));
   const [stickyHeaderStore] = useState(() => createStore<StickyFileHeader | null>(() => null));
   const [viewportWidth, setViewportWidth] = useState(0);
   const wrapWidth = wraps ? viewportWidth : 0;
@@ -100,13 +102,18 @@ export function useRowWindow(input: {
     [viewportWidth, wraps],
   );
   useLayoutEffect(() => {
-    const result = model.commit(files, geometry, isScrollReady(contentHeightRef.current));
+    const result = model.commit(
+      files,
+      geometry,
+      isScrollReady(contentHeightRef.current),
+      isArriving,
+    );
     if (result.kind === "scroll") {
       applyScroll(result.update);
     } else {
       setStickyHeader(result.sticky);
     }
-  }, [applyScroll, files, geometry, isScrollReady, model, setStickyHeader]);
+  }, [applyScroll, files, geometry, isArriving, isScrollReady, model, setStickyHeader]);
 
   const onRowLayout = useCallback(
     (key: object, size: RowSize) => {

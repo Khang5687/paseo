@@ -15,6 +15,12 @@ import type {
 /** Below 600pt sidebars overlay the workspace; at or above 600pt they can dock. */
 export const COMPACT_VIEWPORT_MAX_WIDTH = 600;
 
+/**
+ * On touch, the leading sidebar docks from here up. An upright iPad (744 to 1032pt) gives the
+ * chat its full width instead; a sideways one (1080pt and up) docks.
+ */
+export const TOUCH_LEADING_DOCK_MIN_WIDTH = 1050;
+
 /** Minimum center column width preserved when clamping a docked leading sidebar. */
 export const MIN_DESKTOP_CENTER_WIDTH = 400;
 

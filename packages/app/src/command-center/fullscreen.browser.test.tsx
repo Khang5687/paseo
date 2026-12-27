@@ -11,6 +11,7 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { ToastProvider } from "@/contexts/toast-context";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { i18n } from "@/i18n/i18next";
 import { keepArchiveHead } from "@/test/archive-head";
@@ -231,7 +232,9 @@ function FullscreenProviders({ children }: { children: React.ReactNode }) {
     <EnvironmentProviders>
       <KeyboardShiftProvider>
         <CoreRegistriesProvider>
-          <CommandCenterProvider>{children}</CommandCenterProvider>
+          <ToastProvider>
+            <CommandCenterProvider>{children}</CommandCenterProvider>
+          </ToastProvider>
         </CoreRegistriesProvider>
       </KeyboardShiftProvider>
     </EnvironmentProviders>

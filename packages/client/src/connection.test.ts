@@ -1,6 +1,7 @@
+import { assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
 import { expect, test, vi } from "vitest";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
-import { DaemonClient, type DaemonTransport } from "./daemon-client";
+import { DaemonClient, DaemonConnectionError, type DaemonTransport } from "./daemon-client";
 
 function connection(
   options: {
@@ -1134,6 +1135,43 @@ test("findWorkspace works across legacy pre-workspaceMultiplicity daemons", asyn
   } finally {
     await h.client.close();
   }
+});
+
+const CALLS_A_HOST_MAY_NOT_KNOW: Record<string, (client: DaemonClient) => unknown> = {
+  "archive a workspace": (client) => client.inspectWorkspaceArchive(["wks_1"]),
+  "stop background work": (client) => client.stopAgentBackgroundWork("agent", {} as never),
+  "read its queue": (client) => client.listAgentQueue("agent"),
+  "switch provider": (client) =>
+    client.switchAgentProvider("agent", { provider: "codex", model: "gpt" } as never),
+  "read usage": (client) => client.listUsageReports(),
+  "browse plugins": (client) => client.listPluginRegistry(),
+};
+
+test("rule: with no connection no call blames the age of the host", async () => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom(...Object.keys(CALLS_A_HOST_MAY_NOT_KNOW)),
+      constantFrom("never connected", "lost it"),
+      async (call, how) => {
+        const h = connection({ workspaceArchiveWarnings: true });
+        const connecting = h.client.connect();
+        connecting.catch(() => {});
+        if (how === "lost it") {
+          h.open();
+          await connecting;
+          h.disconnect();
+        }
+        try {
+          const error = await Promise.resolve()
+            .then(() => CALLS_A_HOST_MAY_NOT_KNOW[call]!(h.client))
+            .catch((reason: unknown) => reason);
+          expect(error).toBeInstanceOf(DaemonConnectionError);
+        } finally {
+          await h.client.close();
+        }
+      },
+    ),
+  );
 });
 
 test("inspectWorkspaceArchive gates on features.workspaceArchiveWarnings", async () => {

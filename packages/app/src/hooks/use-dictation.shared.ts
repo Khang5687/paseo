@@ -15,6 +15,13 @@ export interface UseDictationOptions {
   /** What is being dictated to. Changing it abandons the recording or transcription in flight. */
   targetKey: string;
   client: import("@getpaseo/client/internal/daemon-client").DaemonClient | null;
+  /** The chat's agent id, so the daemon files the dictation in that chat's voice trace. None in a draft composer. */
+  agentId?: string;
+  /**
+   * Where a failed dictation is kept on the device until it is sent or discarded (`keptDictationKey`).
+   * Without it a failed dictation lives in memory only.
+   */
+  keepKey?: string;
   onTranscript: (text: string, meta: { requestId: string }) => void;
   onPartialTranscript?: (text: string, meta: { requestId: string }) => void;
   onError?: (error: Error) => void;

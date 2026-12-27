@@ -3,7 +3,7 @@ import { View } from "react-native";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
-import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
+import { knockoutRing, type SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { StatusRing } from "@/components/status-ring";
 import { StatusWaitingRing } from "@/components/status-ring/waiting";
@@ -18,7 +18,6 @@ interface StatusIconProps {
   children: ReactNode;
   statusBucket: SidebarStateBucket | null;
   size?: number;
-  statusDotBorderColor?: string;
   backdrop: SurfaceBackdrop;
 }
 const DEFAULT_STATUS_DOT_OFFSET = -2;
@@ -33,7 +32,6 @@ export function StatusIcon({
   children,
   statusBucket,
   size = 14,
-  statusDotBorderColor,
   backdrop,
 }: StatusIconProps): ReactElement {
   const bucket = statusBucket;
@@ -48,14 +46,8 @@ export function StatusIcon({
     [size],
   );
   const statusDotStyle = useMemo(
-    () => [
-      styles.statusDot,
-      {
-        backgroundColor: statusDotColor,
-        borderColor: statusDotBorderColor ?? styles[backdrop].borderColor,
-      },
-    ],
-    [statusDotColor, statusDotBorderColor, backdrop],
+    () => [styles.statusDot, styles[backdrop], { backgroundColor: statusDotColor }],
+    [statusDotColor, backdrop],
   );
 
   return (
@@ -85,6 +77,9 @@ export function StatusIcon({
   );
 }
 
+const dotRing = (surface: string) =>
+  knockoutRing(surface, { size: STATUS_INDICATOR_DOT_SIZE, width: 1 });
+
 const styles = StyleSheet.create((theme) => ({
   agentIconWrapper: {
     position: "relative",
@@ -96,24 +91,23 @@ const styles = StyleSheet.create((theme) => ({
     position: "absolute",
     right: DEFAULT_STATUS_DOT_OFFSET,
     bottom: DEFAULT_STATUS_DOT_OFFSET,
-    width: STATUS_INDICATOR_DOT_SIZE,
-    height: STATUS_INDICATOR_DOT_SIZE,
     borderRadius: theme.borderRadius.full,
-    borderWidth: 1,
   },
   statusRing: {
     position: "absolute",
     right: getStatusRingOffset(DEFAULT_STATUS_DOT_OFFSET, STATUS_INDICATOR_DOT_SIZE),
     bottom: getStatusRingOffset(DEFAULT_STATUS_DOT_OFFSET, STATUS_INDICATOR_DOT_SIZE),
   },
-  surface0: { borderColor: theme.colors.surface0 },
-  surface1: { borderColor: theme.colors.surface1 },
-  surface2: { borderColor: theme.colors.surface2 },
-  surfaceHover: { borderColor: theme.colors.surfaceHover },
-  surfaceSelected: { borderColor: theme.colors.surfaceSelected },
-  surfaceSidebar: { borderColor: theme.colors.surfaceSidebar },
-  surfaceSidebarHover: { borderColor: theme.colors.surfaceSidebarHover },
-  surfaceSidebarSelected: { borderColor: theme.colors.surfaceSidebarSelected },
+  canvas: dotRing(theme.colors.canvas),
+  canvasSidebar: dotRing(theme.colors.canvasSidebar),
+  surface0: dotRing(theme.colors.surface0),
+  surface1: dotRing(theme.colors.surface1),
+  surface2: dotRing(theme.colors.surface2),
+  surfaceHover: dotRing(theme.colors.surfaceHover),
+  surfaceSelected: dotRing(theme.colors.surfaceSelected),
+  surfaceSidebar: dotRing(theme.colors.surfaceSidebar),
+  surfaceSidebarHover: dotRing(theme.colors.surfaceSidebarHover),
+  surfaceSidebarSelected: dotRing(theme.colors.surfaceSidebarSelected),
   statusAlertOverlay: {
     position: "absolute",
     right: STATUS_ALERT_OFFSET,

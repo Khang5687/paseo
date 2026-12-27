@@ -38,41 +38,102 @@ export async function seedAgentWithOpenTurn(input: {
   };
 }
 
+/** What stands above the message box: his messages, or the notes of others when he has none. */
+export function queuePill(page: Page): Locator {
+  return page.getByTestId(/^composer-queue-(notes-)?pill$/);
+}
+
+const queuePanel = (page: Page): Locator => page.getByTestId("composer-queue-panel");
+
+/** The rows stand behind the pill, in a sheet on a phone and a popover on a wide window. */
+export async function openQueue(page: Page): Promise<void> {
+  if (await queuePanel(page).isVisible()) return;
+  await queuePill(page).click();
+  await expect(queuePanel(page)).toBeVisible();
+}
+
+export async function closeQueue(page: Page): Promise<void> {
+  if (!(await queuePanel(page).isVisible())) return;
+  await page.mouse.click(1, 1);
+  await expect(queuePanel(page)).toBeHidden();
+}
+
+/** Rows of the open queue: his messages, then the notes for the agent. */
 export function queuedRows(page: Page): Locator {
-  return page.getByRole("list", { name: "Queued messages" }).getByRole("listitem");
+  return queuePanel(page).getByRole("listitem");
 }
 
 export function queuedRow(page: Page, text: string): Locator {
   return queuedRows(page).filter({ hasText: text });
 }
 
+/** Looks a message up in the queue and leaves the queue closed. */
+export async function expectQueued(page: Page, text: string, contains = text): Promise<void> {
+  await expect(queuePill(page)).toBeVisible({ timeout: 30_000 });
+  await openQueue(page);
+  await expect(queuedRow(page, text)).toContainText(contains);
+  await closeQueue(page);
+}
+
+export async function expectQueueEmpty(page: Page): Promise<void> {
+  await expect(queuePill(page)).toHaveCount(0);
+}
+
 export async function queueMessage(page: Page, text: string): Promise<void> {
+  await closeQueue(page);
   await fillComposerDraft(page, text);
   await sendDraftToQueue(page);
-  await expect(queuedRow(page, text)).toBeVisible();
   await expectComposerText(page, "");
+  await expectQueued(page, text);
+}
+
+/**
+ * A queued row shows before the host has the message, with its buttons off. Wait for the host
+ * before another client queues, or that client's messages can land ahead of this one.
+ */
+export async function expectHostHasQueued(page: Page, text: string): Promise<void> {
+  await openQueue(page);
+  await expect(editQueuedMessageButton(page, text)).toBeEnabled();
+  await closeQueue(page);
+}
+
+/** On a phone the message itself is the edit button, and Cancel is in the row's menu. */
+const isPhone = (page: Page): boolean => page.viewportSize()!.width < 600;
+
+export function editQueuedMessageButton(page: Page, text: string): Locator {
+  const row = queuedRow(page, text);
+  return isPhone(page)
+    ? row.getByTestId(/^composer-queue-edit-/)
+    : row.getByRole("button", { name: "Edit queued message", exact: true });
 }
 
 export async function editQueuedMessage(page: Page, text: string): Promise<void> {
-  await queuedRow(page, text)
-    .getByRole("button", { name: "Edit queued message", exact: true })
-    .click();
+  await openQueue(page);
+  await editQueuedMessageButton(page, text).click();
 }
 
 export async function cancelQueuedMessage(page: Page, text: string): Promise<void> {
-  await queuedRow(page, text)
-    .getByRole("button", { name: "Cancel queued message", exact: true })
-    .click();
+  await openQueue(page);
+  const row = queuedRow(page, text);
+  const name = "Cancel queued message";
+  if (!isPhone(page)) {
+    await row.getByRole("button", { name, exact: true }).click();
+    return;
+  }
+  await row.getByTestId(/^composer-queue-menu-/).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
 export async function sendQueuedMessageNow(page: Page, text: string): Promise<void> {
+  await openQueue(page);
   await queuedRow(page, text)
     .getByRole("button", { name: "Send queued message now", exact: true })
     .click();
 }
 
+/** The pill says so itself. */
 export function queuePausedNotice(page: Page): Locator {
-  return page.getByText("Queue paused until you send a message", { exact: true });
+  return queuePill(page).filter({ hasText: /^Paused/ });
 }
 
 /** Queues through the host, for tests that need more rows than are worth typing. */
@@ -94,12 +155,19 @@ export async function scrollQueueFrom(page: Page, text: string, deltaY: number):
   await page.mouse.wheel(0, deltaY);
 }
 
+/** The message is in no row, with the queue open or gone altogether. */
+export async function expectNotQueued(page: Page, text: string): Promise<void> {
+  if (await queuePill(page).isVisible()) await openQueue(page);
+  await expect(queuedRow(page, text)).toHaveCount(0);
+  await closeQueue(page);
+}
+
 /** The queued prompt reached the transcript exactly once and left the queue. */
 export async function expectDeliveredOnce(page: Page, text: string): Promise<void> {
   await expect(page.getByTestId("user-message").filter({ hasText: text })).toHaveCount(1, {
     timeout: 30_000,
   });
-  await expect(queuedRow(page, text)).toHaveCount(0);
+  await expectNotQueued(page, text);
 }
 
 export async function expectDeliveredImage(page: Page, text: string): Promise<void> {

@@ -1,5 +1,5 @@
 import { AppearanceText as Text } from "@/appearance/text";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
@@ -13,9 +13,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/component
 import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { ThemePicker } from "@/appearance/theme-picker";
-import { FormTextInput } from "@/components/ui/form-field";
+import { SavedTextInput } from "@/components/settings/saved-text-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import {
   MAX_CODE_FONT_SIZE,
   MAX_CONTENT_FONT_SIZE,
@@ -28,11 +27,16 @@ import {
   useAppSettings,
   type AppSettings,
   type ContentWidthPreset,
+  type SidebarShortcutsStyle,
 } from "@/hooks/use-settings";
 import { DEFAULT_MONO_FONT_STACK, DEFAULT_UI_FONT_STACK } from "@/styles/theme";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
+import { BackgroundSection } from "./background/background-section";
+import { ComfortSection } from "./comfort-section";
+import { DotColorsSection } from "./dot-colors-section";
 
 // Platform default stacks can be the bare native tokens ("normal"/"monospace");
 // those read as a bug, so show a human label in the placeholder instead.
@@ -54,15 +58,11 @@ function sizeDraftToOverride(value: string): number | undefined {
 // Fonts: family text fields + numeric size fields (commit on blur/submit)
 // ---------------------------------------------------------------------------
 
-interface FontFamilyRowProps {
+interface FontRowProps {
   title: string;
   hint: string;
   accessibilityLabel: string;
-  placeholder: string;
-  value: string;
-  draft: string;
-  onChangeDraft: (value: string) => void;
-  onCommit: (value: string) => string;
+  onShow?: (value: string) => void;
 }
 
 function FontFamilyRow({
@@ -70,33 +70,17 @@ function FontFamilyRow({
   hint,
   accessibilityLabel,
   placeholder,
-  value,
-  draft,
-  onChangeDraft,
-  onCommit,
-}: FontFamilyRowProps) {
-  const inputRef = useRef<EditingTextInputHandle>(null);
-  const handleCommit = useCallback(() => {
-    const committed = onCommit(draft);
-    inputRef.current?.replaceText(committed);
-  }, [draft, onCommit]);
-
-  // Resync from the committed value when it changes elsewhere.
-  useEffect(() => {
-    onChangeDraft(value);
-    inputRef.current?.replaceText(value);
-    // Only resync on external value changes, not on local keystrokes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
-
+  saved,
+  onSave,
+  onShow,
+}: FontRowProps & { placeholder: string; saved: string; onSave: (family: string) => void }) {
   return (
     <SettingsRow label={title} hint={hint} controlLayout="fill">
-      <FormTextInput
-        ref={inputRef}
-        initialValue={draft}
-        onChangeText={onChangeDraft}
-        onBlur={handleCommit}
-        onSubmitEditing={handleCommit}
+      <SavedTextInput
+        saved={saved}
+        accept={sanitizeFontFamily}
+        onSave={onSave}
+        onShow={onShow}
         placeholder={placeholder}
         autoCapitalize="none"
         autoCorrect={false}
@@ -108,38 +92,32 @@ function FontFamilyRow({
   );
 }
 
-interface FontSizeRowProps {
-  title: string;
-  hint: string;
-  accessibilityLabel: string;
-  draft: string;
-  onChangeDraft: (value: string) => void;
-  onCommit: () => string;
-}
-
 function FontSizeRow({
   title,
   hint,
   accessibilityLabel,
-  draft,
-  onChangeDraft,
-  onCommit,
-}: FontSizeRowProps) {
-  const inputRef = useRef<EditingTextInputHandle>(null);
-  const handleCommit = useCallback(() => {
-    const committed = onCommit();
-    inputRef.current?.replaceText(committed);
-  }, [onCommit]);
-
+  saved,
+  min,
+  max,
+  onSave,
+  onShow,
+}: FontRowProps & { saved: number; min: number; max: number; onSave: (size: number) => void }) {
+  const accept = useCallback(
+    (typed: string) => {
+      const size = parseClampedFontSize(typed.replace(/[^\d]/g, ""), { min, max });
+      return size === null ? null : String(size);
+    },
+    [max, min],
+  );
+  const handleSave = useCallback((size: string) => onSave(Number(size)), [onSave]);
   return (
     <SettingsRow label={title} hint={hint}>
       <View style={styles.sizeField}>
-        <FormTextInput
-          ref={inputRef}
-          initialValue={draft}
-          onChangeText={onChangeDraft}
-          onBlur={handleCommit}
-          onSubmitEditing={handleCommit}
+        <SavedTextInput
+          saved={String(saved)}
+          accept={accept}
+          onSave={handleSave}
+          onShow={onShow}
           keyboardType="number-pad"
           inputMode="numeric"
           selectTextOnFocus
@@ -183,6 +161,38 @@ function ContentWidthRow({
       <SegmentedControl<ContentWidthPreset>
         testID="content-width-options"
         value={typeof value === "number" ? null : value}
+        onValueChange={onChange}
+        options={options}
+      />
+    </SettingsRow>
+  );
+}
+
+/** Fork (owner Q588): the wide sidebar's shortcuts as one row of icons or a row each. */
+function SidebarShortcutsRow({
+  value,
+  onChange,
+}: {
+  value: SidebarShortcutsStyle;
+  onChange: (value: SidebarShortcutsStyle) => void;
+}) {
+  const { t } = useTranslation();
+  const options = useMemo(
+    () => [
+      { value: "list" as const, label: t("settings.appearance.layout.sidebarShortcutsList") },
+      { value: "icons" as const, label: t("settings.appearance.layout.sidebarShortcutsIcons") },
+    ],
+    [t],
+  );
+
+  return (
+    <SettingsRow
+      label={t("settings.appearance.layout.sidebarShortcuts")}
+      hint={t("settings.appearance.layout.sidebarShortcutsHint")}
+    >
+      <SegmentedControl<SidebarShortcutsStyle>
+        testID="sidebar-shortcuts-options"
+        value={value}
         onValueChange={onChange}
         options={options}
       />
@@ -260,29 +270,25 @@ export function AppearanceSection() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
   const showInterfaceFontFamilyRow = !isNative;
+  const isCompact = useIsCompactFormFactor();
   const uiFontPlaceholder = resolveDefaultStackPlaceholder(t, DEFAULT_UI_FONT_STACK);
   const monoFontPlaceholder = resolveDefaultStackPlaceholder(t, DEFAULT_MONO_FONT_STACK);
 
-  const [uiFontDraft, setUiFontDraft] = useState(settings.uiFontFamily);
+  // What the preview draws while he types, before the field saves it.
   const [monoFontDraft, setMonoFontDraft] = useState(settings.monoFontFamily);
-  const [uiBaseSizeDraft, setUiBaseSizeDraft] = useState(String(settings.uiBaseFontSize));
   const [contentSizeDraft, setContentSizeDraft] = useState(String(settings.contentFontSize));
   const [codeSizeDraft, setCodeSizeDraft] = useState(String(settings.codeFontSize));
-
-  // Resync numeric drafts when the committed value changes elsewhere.
-  useEffect(() => {
-    setUiBaseSizeDraft(String(settings.uiBaseFontSize));
-  }, [settings.uiBaseFontSize]);
-  useEffect(() => {
-    setContentSizeDraft(String(settings.contentFontSize));
-  }, [settings.contentFontSize]);
-  useEffect(() => {
-    setCodeSizeDraft(String(settings.codeFontSize));
-  }, [settings.codeFontSize]);
 
   const handleContentWidthChange = useCallback(
     (contentWidth: ContentWidthPreset) => {
       void updateSettings({ contentWidth });
+    },
+    [updateSettings],
+  );
+
+  const handleSidebarShortcutsChange = useCallback(
+    (sidebarShortcutsStyle: SidebarShortcutsStyle) => {
+      void updateSettings({ sidebarShortcutsStyle });
     },
     [updateSettings],
   );
@@ -294,88 +300,26 @@ export function AppearanceSection() {
     [updateSettings],
   );
 
-  const commitUiFontFamily = useCallback(
-    (value: string) => {
-      const sanitized = sanitizeFontFamily(value);
-      if (sanitized === null) {
-        setUiFontDraft(settings.uiFontFamily);
-        return settings.uiFontFamily;
-      }
-      setUiFontDraft(sanitized);
-      if (sanitized !== settings.uiFontFamily) {
-        void updateSettings({ uiFontFamily: sanitized });
-      }
-      return sanitized;
-    },
-    [settings.uiFontFamily, updateSettings],
+  const handleUiFontSave = useCallback(
+    (uiFontFamily: string) => void updateSettings({ uiFontFamily }),
+    [updateSettings],
   );
-
-  const commitMonoFontFamily = useCallback(
-    (value: string) => {
-      const sanitized = sanitizeFontFamily(value);
-      if (sanitized === null) {
-        setMonoFontDraft(settings.monoFontFamily);
-        return settings.monoFontFamily;
-      }
-      setMonoFontDraft(sanitized);
-      if (sanitized !== settings.monoFontFamily) {
-        void updateSettings({ monoFontFamily: sanitized });
-      }
-      return sanitized;
-    },
-    [settings.monoFontFamily, updateSettings],
+  const handleMonoFontSave = useCallback(
+    (monoFontFamily: string) => void updateSettings({ monoFontFamily }),
+    [updateSettings],
   );
-
-  const handleUiBaseSizeChange = useCallback((value: string) => {
-    setUiBaseSizeDraft(value.replace(/[^\d]/g, ""));
-  }, []);
-
-  const handleCodeSizeChange = useCallback((value: string) => {
-    setCodeSizeDraft(value.replace(/[^\d]/g, ""));
-  }, []);
-
-  const handleContentSizeChange = useCallback((value: string) => {
-    setContentSizeDraft(value.replace(/[^\d]/g, ""));
-  }, []);
-
-  const commitUiBaseSize = useCallback(() => {
-    const parsed = parseClampedFontSize(uiBaseSizeDraft, {
-      min: MIN_UI_BASE_FONT_SIZE,
-      max: MAX_UI_BASE_FONT_SIZE,
-    });
-    const next = parsed ?? settings.uiBaseFontSize;
-    setUiBaseSizeDraft(String(next));
-    if (next !== settings.uiBaseFontSize) {
-      void updateSettings({ uiBaseFontSize: next });
-    }
-    return String(next);
-  }, [settings.uiBaseFontSize, uiBaseSizeDraft, updateSettings]);
-
-  const commitCodeSize = useCallback(() => {
-    const parsed = parseClampedFontSize(codeSizeDraft, {
-      min: MIN_CODE_FONT_SIZE,
-      max: MAX_CODE_FONT_SIZE,
-    });
-    const next = parsed ?? settings.codeFontSize;
-    setCodeSizeDraft(String(next));
-    if (next !== settings.codeFontSize) {
-      void updateSettings({ codeFontSize: next });
-    }
-    return String(next);
-  }, [codeSizeDraft, settings.codeFontSize, updateSettings]);
-
-  const commitContentSize = useCallback(() => {
-    const parsed = parseClampedFontSize(contentSizeDraft, {
-      min: MIN_CONTENT_FONT_SIZE,
-      max: MAX_CONTENT_FONT_SIZE,
-    });
-    const next = parsed ?? settings.contentFontSize;
-    setContentSizeDraft(String(next));
-    if (next !== settings.contentFontSize) {
-      void updateSettings({ contentFontSize: next });
-    }
-    return String(next);
-  }, [contentSizeDraft, settings.contentFontSize, updateSettings]);
+  const handleUiBaseSizeSave = useCallback(
+    (uiBaseFontSize: number) => void updateSettings({ uiBaseFontSize }),
+    [updateSettings],
+  );
+  const handleContentSizeSave = useCallback(
+    (contentFontSize: number) => void updateSettings({ contentFontSize }),
+    [updateSettings],
+  );
+  const handleCodeSizeSave = useCallback(
+    (codeFontSize: number) => void updateSettings({ codeFontSize }),
+    [updateSettings],
+  );
 
   // Live-while-typing: the in-progress drafts drive the preview without
   // committing to the global theme. Empty/invalid fields fall back to the
@@ -391,11 +335,14 @@ export function AppearanceSection() {
 
   return (
     <View>
+      <ComfortSection />
       <SettingsSection title={t("settings.appearance.theme.title")}>
         <View style={[settingsStyles.card, styles.themeCard]}>
           <ThemePicker />
         </View>
       </SettingsSection>
+      <DotColorsSection />
+      <BackgroundSection />
       <SettingsSection title={t("settings.appearance.fonts.title")}>
         <SettingsCard>
           {showInterfaceFontFamilyRow ? (
@@ -404,51 +351,60 @@ export function AppearanceSection() {
               hint={t("settings.appearance.fonts.interfaceFontHint")}
               accessibilityLabel={t("settings.appearance.fonts.interfaceFontAccessibility")}
               placeholder={uiFontPlaceholder}
-              value={settings.uiFontFamily}
-              draft={uiFontDraft}
-              onChangeDraft={setUiFontDraft}
-              onCommit={commitUiFontFamily}
+              saved={settings.uiFontFamily}
+              onSave={handleUiFontSave}
             />
           ) : null}
           <FontSizeRow
             title={t("settings.appearance.fonts.interfaceSize")}
             hint={t("settings.appearance.fonts.interfaceSizeHint")}
             accessibilityLabel={t("settings.appearance.fonts.interfaceSizeAccessibility")}
-            draft={uiBaseSizeDraft}
-            onChangeDraft={handleUiBaseSizeChange}
-            onCommit={commitUiBaseSize}
+            saved={settings.uiBaseFontSize}
+            min={MIN_UI_BASE_FONT_SIZE}
+            max={MAX_UI_BASE_FONT_SIZE}
+            onSave={handleUiBaseSizeSave}
           />
           <FontSizeRow
             title={t("settings.appearance.fonts.contentSize")}
             hint={t("settings.appearance.fonts.contentSizeHint")}
             accessibilityLabel={t("settings.appearance.fonts.contentSizeAccessibility")}
-            draft={contentSizeDraft}
-            onChangeDraft={handleContentSizeChange}
-            onCommit={commitContentSize}
+            saved={settings.contentFontSize}
+            min={MIN_CONTENT_FONT_SIZE}
+            max={MAX_CONTENT_FONT_SIZE}
+            onSave={handleContentSizeSave}
+            onShow={setContentSizeDraft}
           />
           <FontFamilyRow
             title={t("settings.appearance.fonts.codeFont")}
             hint={t("settings.appearance.fonts.codeFontHint")}
             accessibilityLabel={t("settings.appearance.fonts.codeFontAccessibility")}
             placeholder={monoFontPlaceholder}
-            value={settings.monoFontFamily}
-            draft={monoFontDraft}
-            onChangeDraft={setMonoFontDraft}
-            onCommit={commitMonoFontFamily}
+            saved={settings.monoFontFamily}
+            onSave={handleMonoFontSave}
+            onShow={setMonoFontDraft}
           />
           <FontSizeRow
             title={t("settings.appearance.fonts.codeSize")}
             hint={t("settings.appearance.fonts.codeSizeHint")}
             accessibilityLabel={t("settings.appearance.fonts.codeSizeAccessibility")}
-            draft={codeSizeDraft}
-            onChangeDraft={handleCodeSizeChange}
-            onCommit={commitCodeSize}
+            saved={settings.codeFontSize}
+            min={MIN_CODE_FONT_SIZE}
+            max={MAX_CODE_FONT_SIZE}
+            onSave={handleCodeSizeSave}
+            onShow={setCodeSizeDraft}
           />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.layout.title")}>
         <SettingsCard>
           <ContentWidthRow value={settings.contentWidth} onChange={handleContentWidthChange} />
+          {/* The phone keeps its own icon row; this row is for wide screens only. */}
+          {isCompact ? null : (
+            <SidebarShortcutsRow
+              value={settings.sidebarShortcutsStyle}
+              onChange={handleSidebarShortcutsChange}
+            />
+          )}
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>

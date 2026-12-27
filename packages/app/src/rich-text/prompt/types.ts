@@ -11,7 +11,8 @@ export interface PromptSnapshot {
   selection: PromptSelection;
 }
 
-export type PromptTokenKind = "file" | "command" | "skill";
+/** `attachment` is an `[Image #N]` / `[File #N]` reference to an image or file in the tray. */
+export type PromptTokenKind = "file" | "command" | "skill" | "attachment";
 
 export interface PromptToken {
   kind: PromptTokenKind;
@@ -93,6 +94,8 @@ export interface PromptEditorHandle {
    */
   replaceText(text: string, selection?: PromptSelection, options?: PromptReplaceOptions): void;
   setSelection(selection: PromptSelection): void;
+  /** See `EditingTextInputHandle`. */
+  finishWord?(pressedAt: number): Promise<string> | null;
   /** Clears text and undo history. Keeps focus intent. */
   reset(): void;
 }
@@ -114,6 +117,8 @@ interface PromptEditorBaseProps {
   autoFocus: boolean;
   minHeight: number;
   maxHeight: number;
+  /** Exactly this tall, whatever the text. It still shrinks, to `minHeight`, in a smaller space. */
+  height?: number;
   /** Fills its container and ignores the height bounds. */
   fullscreen: boolean;
   appearance: PromptEditorAppearance;

@@ -1,12 +1,12 @@
 import { PluginClientStateProvider } from "@getpaseo/plugin/client/host";
 import { createPluginClientStateSource } from "@/plugins/client-state/source";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
-import { usePanelTab } from "@/panels/panel-instance-attributes";
+import { usePanelTab, type SavePendingChanges } from "@/panels/panel-instance-attributes";
 import { useHosts } from "@/runtime/host-runtime";
 import { usePluginHostNavigation } from "@/plugins/host-navigation";
 import { resolvePluginPlatform } from "@/plugins/platform";
@@ -26,12 +26,17 @@ function BuiltinFilePanelHost({
   panel,
   suspendPendingSave,
   ...props
-}: Omit<BuiltinFilePanelProps, "tab"> & {
+}: Omit<BuiltinFilePanelProps, "tab" | "onSaveReady"> & {
   panel: RenderingFilePanel | SourceFilePanel;
   suspendPendingSave?: () => () => void;
 }) {
-  const tab = usePanelTab({ suspendPendingSave });
-  return <BuiltinFilePanelView {...props} tab={tab} panel={panel} />;
+  const [savePendingChanges, setSavePendingChanges] = useState<SavePendingChanges>();
+  const handleSaveReady = useCallback(
+    (save: SavePendingChanges | undefined) => setSavePendingChanges(() => save),
+    [],
+  );
+  const tab = usePanelTab({ suspendPendingSave, savePendingChanges });
+  return <BuiltinFilePanelView {...props} tab={tab} onSaveReady={handleSaveReady} panel={panel} />;
 }
 
 function FilePanelHost({
@@ -49,7 +54,7 @@ function FilePanelHost({
   const layout = useMemo(() => ({ compact, platform: resolvePluginPlatform() }), [compact]);
   const stateSource = useMemo(() => createPluginClientStateSource(serverId), [serverId]);
   const navigation = usePluginHostNavigation(serverId);
-  const props: Omit<BuiltinFilePanelProps, "tab"> = {
+  const props: Omit<BuiltinFilePanelProps, "tab" | "onSaveReady"> = {
     ...input,
     workspaceId,
     theme,

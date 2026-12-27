@@ -1,0 +1,5 @@
+{
+  "pr": 641,
+  "title": "test(fork): a pushed branch's way out is tested with its push",
+  "tests": ["scripts/fork-ready.test.mjs"]
+}

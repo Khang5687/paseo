@@ -1,0 +1,10 @@
+{
+  "pr": 557,
+  "title": "perf(server): answer find in one chat from the message index",
+  "tests": [
+    "packages/protocol/src/search/find-text.test.ts",
+    "packages/server/src/server/agent/chat-search/index.test.ts",
+    "packages/server/src/server/agent/message-search/message-search.daemon.test.ts",
+    "packages/server/src/server/agent/message-search/message-search.test.ts"
+  ]
+}

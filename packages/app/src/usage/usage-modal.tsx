@@ -7,6 +7,7 @@ import { useHostUsageWithControls } from "./controls";
 import { getHostPickerLabel } from "@/components/hosts/host-picker";
 import { hasHostChoice, useUsageHostSelection } from "./hosts";
 import type { UsageHost } from "./model";
+import { UsageCloseContext } from "./close-context";
 import { UsageBody, UsageMessage } from "./usage-section";
 
 interface UsageModalProps {
@@ -102,7 +103,9 @@ function UsageModalFrame({
       contextBridge={null}
       testID="usage-modal"
     >
-      <View testID="usage-modal-body">{children}</View>
+      <UsageCloseContext.Provider value={onClose}>
+        <View testID="usage-modal-body">{children}</View>
+      </UsageCloseContext.Provider>
     </AdaptiveModalSheet>
   );
 }

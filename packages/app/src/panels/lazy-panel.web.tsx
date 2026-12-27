@@ -7,7 +7,7 @@ import { lazy, Suspense, type ComponentType, type ReactElement } from "react";
  */
 export function createLazyPanel<P extends object>(
   load: () => Promise<ComponentType<P>>,
-  fallback: ReactElement,
+  fallback: ReactElement | ((props: P) => ReactElement),
 ): ComponentType<P> {
   let Loaded = createLoadable();
 
@@ -24,7 +24,7 @@ export function createLazyPanel<P extends object>(
 
   return function LazyPanel(props: P) {
     return (
-      <Suspense fallback={fallback}>
+      <Suspense fallback={typeof fallback === "function" ? fallback(props) : fallback}>
         <Loaded {...(props as P & object)} />
       </Suspense>
     );

@@ -1,3 +1,13 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+  string,
+} from "fast-check";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -669,7 +679,75 @@ describe("agent MCP caller authorization policy", () => {
     });
   });
 
-  it("blocks self-approval and scopes permission listing and responses to descendants", async () => {
+  it("refuses an agent's answer to its own prompt, which stays open for others", async () => {
+    const h = await createHarness();
+    const asker = await h.spawn("claude", { modeId: "default" });
+    const other = await h.spawn("claude", { modeId: "default" });
+    const session = h.clients.claude.sessions[0]!;
+    session.requestPermission("perm-own");
+    await h.agentManager.flush();
+    const own = h.catalogFor(asker.id);
+    const answer = (agentId: string, behavior: "allow" | "deny") => ({
+      agentId,
+      requestId: "perm-own",
+      response: { behavior },
+    });
+
+    for (const args of [
+      answer(asker.id, "allow"),
+      answer(asker.id, "deny"),
+      // An id prefix names the same agent.
+      answer(asker.id.slice(0, 12), "allow"),
+    ]) {
+      await expect(own.executeTool("respond_to_permission", args)).rejects.toThrow(
+        "An agent cannot answer its own request",
+      );
+    }
+    expect(session.responded).toHaveLength(0);
+
+    await h.catalogFor(other.id).executeTool("respond_to_permission", answer(asker.id, "allow"));
+    expect(session.responded).toHaveLength(1);
+  });
+
+  it("rule: an agent never answers its own prompt, however it names itself or words the answer", async () => {
+    const h = await createHarness();
+    const asker = await h.spawn("claude", { modeId: "default" });
+    const other = await h.spawn("claude", { modeId: "default" });
+    const session = h.clients.claude.sessions[0]!;
+    const answers = record({
+      nameLength: integer({ min: 8, max: asker.id.length }),
+      response: oneof(
+        constantFrom({ behavior: "allow" as const }, { behavior: "deny" as const }),
+        record({ behavior: constantFrom("deny" as const), message: string() }),
+        record({ behavior: constantFrom("allow" as const), selectedActionId: string() }),
+      ),
+    });
+    let prompts = 0;
+    await assertProperty(
+      asyncProperty(array(answers, { minLength: 1, maxLength: 3 }), async (tries) => {
+        prompts += 1;
+        const requestId = `perm-${prompts}`;
+        const before = session.responded.length;
+        session.requestPermission(requestId);
+        await h.agentManager.flush();
+        for (const { nameLength, response } of tries) {
+          const args = { agentId: asker.id.slice(0, nameLength), requestId, response };
+          const own = h.catalogFor(asker.id).executeTool("respond_to_permission", args);
+          await expect(own).rejects.toThrow("An agent cannot answer its own request");
+        }
+        expect(session.responded).toHaveLength(before);
+        await h.catalogFor(other.id).executeTool("respond_to_permission", {
+          agentId: asker.id,
+          requestId,
+          response: { behavior: "allow" },
+        });
+        expect(session.responded).toHaveLength(before + 1);
+      }),
+    );
+  });
+
+  // Fork: upstream lets an agent see and answer its descendants' prompts only.
+  it("lets any agent list and answer another agent's open prompts", async () => {
     const h = await createHarness();
     const parent = await h.spawn("claude", { modeId: "bypassPermissions" });
     const child = await h.spawn("claude", { modeId: "default", parentId: parent.id });
@@ -704,7 +782,6 @@ describe("agent MCP caller authorization policy", () => {
 
     const parentCatalog = h.catalogFor(parent.id, { serverId: "srv_local" });
     const siblingCatalog = h.catalogFor(sibling.id);
-    const childCatalog = h.catalogFor(child.id);
     const visibleTo = async (catalog: ReturnType<Harness["catalogFor"]>) =>
       (
         (await catalog.executeTool("list_pending_permissions", {})).structuredContent as {
@@ -714,9 +791,11 @@ describe("agent MCP caller authorization policy", () => {
         .map((entry) => entry.agentId)
         .sort();
 
-    expect(await visibleTo(parentCatalog)).toEqual([child.id, grandchild.id].sort());
-    expect(await visibleTo(childCatalog)).toEqual([grandchild.id]);
-    expect(await visibleTo(siblingCatalog)).toEqual([]);
+    const waiting = [parent, child, grandchild, unrelated, foreignParentChild, cycleA]
+      .map((agent) => agent.id)
+      .sort();
+    expect(await visibleTo(parentCatalog)).toEqual(waiting);
+    expect(await visibleTo(siblingCatalog)).toEqual(waiting);
 
     const respond = (agentId: string, requestId: string) => ({
       agentId,
@@ -724,28 +803,20 @@ describe("agent MCP caller authorization policy", () => {
       response: { behavior: "allow" },
     });
     for (const [catalog, args] of [
-      [parentCatalog, respond(parent.id, "perm-parent")],
-      [parentCatalog, respond(unrelated.id, "perm-unrelated")],
+      [parentCatalog, respond(child.id, "perm-child")],
       [parentCatalog, respond(foreignParentChild.id, "perm-foreign")],
-      [childCatalog, respond(parent.id, "perm-parent")],
-      [siblingCatalog, respond(child.id, "perm-child")],
-      [siblingCatalog, respond(cycleA.id, "perm-cycle")],
+      [siblingCatalog, respond(parent.id, "perm-parent")],
+      [siblingCatalog, respond(unrelated.id, "perm-unrelated")],
     ] as const) {
-      await expect(catalog.executeTool("respond_to_permission", args)).rejects.toThrow(
-        PaseoToolInputError,
-      );
+      await expect(catalog.executeTool("respond_to_permission", args)).resolves.toMatchObject({
+        structuredContent: { success: true },
+      });
     }
-
-    await expect(
-      parentCatalog.executeTool("respond_to_permission", respond(child.id, "perm-child")),
-    ).resolves.toMatchObject({ structuredContent: { success: true } });
-    await expect(
-      parentCatalog.executeTool("respond_to_permission", respond(grandchild.id, "perm-grandchild")),
-    ).resolves.toMatchObject({ structuredContent: { success: true } });
-    expect(parentSession!.responded).toHaveLength(0);
-    expect(childSession!.responded).toHaveLength(1);
-    expect(grandchildSession!.responded).toHaveLength(1);
-    expect(unrelatedSession!.responded).toHaveLength(0);
+    for (const session of [childSession, foreignSession, parentSession, unrelatedSession]) {
+      expect(session!.responded).toHaveLength(1);
+    }
+    expect(grandchildSession!.responded).toHaveLength(0);
+    expect(cycleASession!.responded).toHaveLength(0);
   });
 
   it("blocks reserved paseo.* labels on create_agent and update_agent while allowing custom labels", async () => {

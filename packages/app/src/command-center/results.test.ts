@@ -40,6 +40,7 @@ function action(input: {
   rank?: number;
   title: string;
   subtitle?: string;
+  searchSubtitle?: false;
   keywords?: readonly string[];
   visibility?: "always" | "query";
 }): CommandCenterContribution {
@@ -55,6 +56,7 @@ function action(input: {
       kind: "action",
       title: input.title,
       subtitle: input.subtitle,
+      searchSubtitle: input.searchSubtitle,
       sectionTitle: input.group,
     },
   };
@@ -231,6 +233,7 @@ describe("Command Center result projection", () => {
         band: PINNED_SECTION_BAND,
         rank: 0,
         title: "Workspaces",
+        footnotes: [{ text: "Showing 2 of 9" }],
         results: [workspace("workspace:best"), workspace("workspace:runner-up")],
       },
       {
@@ -250,6 +253,7 @@ describe("Command Center result projection", () => {
       "section:best",
       "workspace:best",
       "workspace:runner-up",
+      "footnote:best:0",
       "section:other +rule",
       "workspace:other",
     ]);
@@ -257,6 +261,7 @@ describe("Command Center result projection", () => {
     expect(describeRows("bottom-up")).toEqual([
       "workspace:best",
       "workspace:runner-up",
+      "footnote:best:0",
       "section:best +rule",
       "workspace:other",
       "section:other",
@@ -265,12 +270,14 @@ describe("Command Center result projection", () => {
     const bottomUp = projectCommandCenterRows(sections, metrics, "bottom-up");
     const twoLine = metrics.twoLineRow;
     const bestLabel = metrics.sectionDivider + metrics.sectionTitle;
+    const footnote = metrics.sectionTitle;
     expect(bottomUp.offsets).toEqual([
       0,
       twoLine,
       2 * twoLine,
-      2 * twoLine + bestLabel,
-      3 * twoLine + bestLabel,
+      2 * twoLine + footnote,
+      2 * twoLine + footnote + bestLabel,
+      3 * twoLine + footnote + bestLabel,
     ]);
     // The best match is the first selectable row and sits at the field's offset.
     expect(bottomUp.selectableResults[0].id).toBe("workspace:best");
@@ -675,6 +682,20 @@ describe("Command Center query tokenization", () => {
     );
 
     expect(sectionResultIds(sections)).toEqual(["open-changes"]);
+  });
+
+  it("does not find a row by the words of a line that only explains it", () => {
+    const rewind = action({
+      id: "rewind",
+      group: "rewind",
+      groupRank: 0,
+      title: "Rewind conversation",
+      subtitle: "Removes your last message and the answer.",
+      searchSubtitle: false,
+    });
+
+    expect(sectionResultIds(buildContributionSections([rewind], "answer"))).toEqual([]);
+    expect(sectionResultIds(buildContributionSections([rewind], "rewind"))).toEqual(["rewind"]);
   });
 
   it("ranks a visible match above one that only a hidden keyword reached", () => {

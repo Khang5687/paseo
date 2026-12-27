@@ -1,0 +1,9 @@
+{
+  "pr": 394,
+  "title": "feat(app): mark-up pad on the control board",
+  "tests": [
+    "packages/app/src/control-board/ready.test.ts",
+    "packages/app/src/markup/checklist.test.ts",
+    "packages/app/src/markup/store.test.ts"
+  ]
+}

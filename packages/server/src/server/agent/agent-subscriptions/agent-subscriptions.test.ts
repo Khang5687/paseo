@@ -1,4 +1,11 @@
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  record as recordOf,
+} from "fast-check";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { AgentPromptSource } from "../agent-messages/index.js";
@@ -269,6 +276,62 @@ function createHarness(options?: {
     makeSubscriptions,
   };
 }
+
+async function until(condition: () => boolean): Promise<void> {
+  for (let round = 0; round < 100 && !condition(); round += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  expect(condition()).toBe(true);
+}
+
+test("rule: a chat waiting on another machine hears its helper finish, however often that machine drops out", async () => {
+  const outageOf = recordOf({
+    reason: constantFrom("connecting" as const, "unreachable" as const),
+    while: constantFrom("connecting", "watching"),
+  });
+  await assertProperty(
+    asyncProperty(array(outageOf, { maxLength: 12 }), async (outages) => {
+      const left = [...outages];
+      let stream: FakeObservationStream | null = null;
+      const h = createHarness({
+        retryDelayMs: 0,
+        openHook() {
+          if (left[0]?.while === "connecting") {
+            return new HostObservationError(left.shift()!.reason);
+          }
+          const watched = new FakeObservationStream();
+          const outage = left.shift();
+          if (outage) watched.fail(new HostObservationError(outage.reason));
+          else stream = watched;
+          return watched;
+        },
+      });
+      const subs = h.makeSubscriptions();
+      const helper = {
+        subscriberAgentId: "parent",
+        targetAgentId: "remote-child",
+        targetServerId: "srv_remote",
+      };
+      await subs.start();
+      await subs.subscribe({ ...helper, initialState: { kind: "active" } });
+      await until(() => left.length === 0 && stream !== null);
+      stream!.push({
+        kind: "outcome",
+        status: "idle",
+        final: makeSnapshot("remote-child", { status: "idle", waitingOn: 0 }),
+        lastMessage: "Remote work done",
+        error: null,
+        turnId: "turn-1",
+      });
+      await until(() => h.delivered.length > 0);
+      expect(h.delivered.map(({ text }) => text)).toEqual([
+        expect.stringContaining("Remote work done"),
+      ]);
+      expect(subs.isSubscribed(helper)).toBe(true);
+      await subs.close();
+    }),
+  );
+});
 
 describe("AgentSubscriptions durable lifecycle", () => {
   const activeInstances: AgentSubscriptions[] = [];
@@ -717,6 +780,57 @@ describe("AgentSubscriptions durable lifecycle", () => {
     expect(h.delivered[0]?.text).toBe(
       "Agent gone-target was deleted before your queued message (queued-msg-42) was delivered.\n\nServer: srv_local",
     );
+  });
+
+  test("hiding a target ends the subscriptions of agents that lose sight of it, with the archive notice", async () => {
+    const h = createHarness();
+    const subs = h.makeSubscriptions();
+    activeInstances.push(subs);
+    await subs.start();
+
+    h.setRootWork("child", true);
+    for (const subscriberAgentId of ["parent", "peer", "hidden-sibling"]) {
+      await subs.subscribe({
+        subscriberAgentId,
+        targetAgentId: "child",
+        initialState: { kind: "active" },
+      });
+    }
+    await subs.onAgentHidden({
+      agentId: "child",
+      title: "Child Worker",
+      wasActive: true,
+      sees: (subscriberAgentId) => subscriberAgentId === "hidden-sibling",
+    });
+
+    expect(subs.isSubscribed({ subscriberAgentId: "parent", targetAgentId: "child" })).toBe(false);
+    expect(subs.isSubscribed({ subscriberAgentId: "peer", targetAgentId: "child" })).toBe(false);
+    expect(subs.isSubscribed({ subscriberAgentId: "hidden-sibling", targetAgentId: "child" })).toBe(
+      true,
+    );
+    expect(h.delivered.map((notice) => notice.recipientId).toSorted()).toEqual(["parent", "peer"]);
+    for (const notice of h.delivered) {
+      expect(notice.source).toMatchObject({ kind: "agent-notification", event: "closed" });
+      expect(notice.text).toBe(
+        "Agent child (Child Worker) was archived.\n\nServer: srv_local\n\nYour subscription to this agent has been removed.",
+      );
+    }
+
+    // An idle target's subscribers lose the subscription silently, as on archive.
+    h.delivered.length = 0;
+    await subs.subscribe({
+      subscriberAgentId: "a",
+      targetAgentId: "b",
+      initialState: { kind: "idle", settled: { lastSettledTurnId: "t0" } },
+    });
+    await subs.onAgentHidden({
+      agentId: "b",
+      title: "Idle B",
+      wasActive: false,
+      sees: () => false,
+    });
+    expect(subs.isSubscribed({ subscriberAgentId: "a", targetAgentId: "b" })).toBe(false);
+    expect(h.delivered).toHaveLength(0);
   });
 
   test("daemon restart preserves subscription without replaying already-notified turn, and catches up missed turn", async () => {

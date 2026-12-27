@@ -70,6 +70,8 @@ function createSidebarPlugin(input: {
     timelineRenderers: [],
     notificationOpenHandlers: [],
     chatFooterItems: [],
+    projectRailItems: [],
+    skins: [],
   };
 }
 

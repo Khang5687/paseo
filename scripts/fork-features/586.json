@@ -1,0 +1,11 @@
+{
+  "pr": 586,
+  "title": "test: rules for the newer fixes of sending",
+  "tests": [
+    "packages/app/src/composer/queue/view.test.ts",
+    "packages/app/src/stores/session-store.test.ts",
+    "packages/app/src/timeline/fetch-agent-timeline-once.test.ts",
+    "packages/server/src/server/daemon-e2e/script-message.e2e.test.ts",
+    "packages/server/src/server/file-send/service.test.ts"
+  ]
+}

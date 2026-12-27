@@ -11,10 +11,17 @@ import {
 import "@xterm/xterm/css/xterm.css";
 import type { ITheme } from "@xterm/xterm";
 import type { TerminalEmulatorHandle, TerminalEmulatorProps } from "./terminal-emulator-contract";
-import { TerminalEmulatorRuntime } from "../terminal/runtime/terminal-emulator-runtime";
+import type { DesktopTerminalContextMenuActionEvent } from "../desktop/host";
+import type { TerminalNoteHighlight } from "../terminal/notes/terminal-note-types";
+import {
+  TerminalEmulatorRuntime,
+  type TerminalSelectionState,
+} from "../terminal/runtime/terminal-emulator-runtime";
 import { encodeTerminalPaste } from "../terminal/runtime/terminal-paste";
 import { openExternalUrl } from "../utils/open-external-url";
 import { focusWithRetries } from "../utils/web-focus";
+
+let nextContextMenuRequestId = 1;
 
 const HOST_DIV_STYLE: CSSProperties = {
   flex: 1,
@@ -60,8 +67,14 @@ export default function TerminalEmulator({
   onTerminalKey,
   onPendingModifiersConsumed,
   onInputModeChange,
+  onSelectionChange,
+  onSelectionAnchorChange,
+  noteHighlights,
+  contextMenuAddNoteLabel,
+  onContextMenuAddNote,
   onResolveLocalFileLink,
   onOpenLocalFileLink,
+  onLocalFileLinkContextMenu,
   onOpenExternalUrl,
   onRendererReadyChange,
   onFilePaste,
@@ -100,6 +113,7 @@ export default function TerminalEmulator({
     onInputModeChange,
     onResolveLocalFileLink,
     onOpenLocalFileLink,
+    onLocalFileLinkContextMenu,
     onOpenExternalUrl: onOpenExternalUrl ?? openExternalUrl,
     onFilePaste,
   });
@@ -113,11 +127,23 @@ export default function TerminalEmulator({
     onInputModeChange,
     onResolveLocalFileLink,
     onOpenLocalFileLink,
+    onLocalFileLinkContextMenu,
     onOpenExternalUrl: onOpenExternalUrl ?? openExternalUrl,
     onFilePaste,
   };
   const pendingModifiersRef = useRef(pendingModifiers);
   pendingModifiersRef.current = pendingModifiers;
+  const selectionCallbacksRef = useRef({ onSelectionChange, onSelectionAnchorChange });
+  selectionCallbacksRef.current = { onSelectionChange, onSelectionAnchorChange };
+  const handleRuntimeSelection = useCallback((selection: TerminalSelectionState) => {
+    selectionCallbacksRef.current.onSelectionChange?.(selection.hasSelection);
+    selectionCallbacksRef.current.onSelectionAnchorChange?.(selection.anchor);
+  }, []);
+  const noteHighlightsRef = useRef<readonly TerminalNoteHighlight[]>(noteHighlights ?? []);
+  noteHighlightsRef.current = noteHighlights ?? [];
+  const contextMenuAddNoteRef = useRef({ contextMenuAddNoteLabel, onContextMenuAddNote });
+  contextMenuAddNoteRef.current = { contextMenuAddNoteLabel, onContextMenuAddNote };
+  const contextMenuRequestIdRef = useRef<string | null>(null);
 
   const pasteText = useCallback((text: string) => {
     if (text.length === 0) {
@@ -160,6 +186,8 @@ export default function TerminalEmulator({
       blur: () => {
         runtimeRef.current?.blur();
       },
+      getSelectionNoteContext: () => runtimeRef.current?.getSelectionNoteContext() ?? null,
+      revealNote: (input) => runtimeRef.current?.revealNote(input) ?? false,
     }),
     [pasteText],
   );
@@ -306,9 +334,11 @@ export default function TerminalEmulator({
     runtime.setCallbacks({
       callbacks: {
         ...mountCallbacksRef.current,
+        onSelectionChange: handleRuntimeSelection,
       },
     });
     runtime.setPendingModifiers({ pendingModifiers: pendingModifiersRef.current });
+    runtime.setNoteHighlights(noteHighlightsRef.current);
     runtime.setCharacterWidths({ widths: characterWidthsRef.current });
     runtime.mount({
       root,
@@ -322,12 +352,13 @@ export default function TerminalEmulator({
 
     return () => {
       runtime.unmount();
+      handleRuntimeSelection({ hasSelection: false, anchor: null });
       onRendererReadyChangeRef.current?.({ streamKey, isReady: false });
       if (runtimeRef.current === runtime) {
         runtimeRef.current = null;
       }
     };
-  }, [streamKey]);
+  }, [handleRuntimeSelection, streamKey]);
 
   useEffect(() => {
     runtimeRef.current?.setCallbacks({
@@ -341,11 +372,14 @@ export default function TerminalEmulator({
         onInputModeChange,
         onResolveLocalFileLink,
         onOpenLocalFileLink,
+        onLocalFileLinkContextMenu,
         onFilePaste,
         onOpenExternalUrl: onOpenExternalUrl ?? openExternalUrl,
+        onSelectionChange: handleRuntimeSelection,
       },
     });
   }, [
+    handleRuntimeSelection,
     onFindRequest,
     onFilePaste,
     onFindResult,
@@ -353,11 +387,47 @@ export default function TerminalEmulator({
     onInputModeChange,
     onOpenExternalUrl,
     onOpenLocalFileLink,
+    onLocalFileLinkContextMenu,
     onPendingModifiersConsumed,
     onResolveLocalFileLink,
     onResize,
     onTerminalKey,
   ]);
+
+  useEffect(() => {
+    runtimeRef.current?.setNoteHighlights(noteHighlights ?? []);
+  }, [noteHighlights]);
+
+  const hasContextMenuAddNote = Boolean(onContextMenuAddNote);
+  useEffect(() => {
+    const listen = window.paseoDesktop?.events?.on;
+    if (!hasContextMenuAddNote || typeof listen !== "function") {
+      return () => {};
+    }
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    const handleAction = (payload: unknown) => {
+      if (typeof payload !== "object" || payload === null) return;
+      const event = payload as Partial<DesktopTerminalContextMenuActionEvent>;
+      const requestId = contextMenuRequestIdRef.current;
+      if (event.action !== "add-note" || !requestId || event.requestId !== requestId) return;
+      contextMenuRequestIdRef.current = null;
+      contextMenuAddNoteRef.current.onContextMenuAddNote?.();
+    };
+    const subscribe = async () => {
+      const stop = await listen("terminal-context-menu-action", handleAction);
+      if (disposed) {
+        stop();
+        return;
+      }
+      unlisten = stop;
+    };
+    void subscribe();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [hasContextMenuAddNote]);
 
   useEffect(() => {
     runtimeRef.current?.setPendingModifiers({ pendingModifiers });
@@ -401,11 +471,18 @@ export default function TerminalEmulator({
     }
 
     const hasSelection = Boolean(window.getSelection()?.toString());
+    const { contextMenuAddNoteLabel: addNoteLabel, onContextMenuAddNote: addNote } =
+      contextMenuAddNoteRef.current;
+    const canAddNote =
+      Boolean(addNoteLabel && addNote) && runtimeRef.current?.getSelectionNoteContext() != null;
+    const requestId = canAddNote ? `${streamKey}:${nextContextMenuRequestId++}` : null;
+    contextMenuRequestIdRef.current = requestId;
     void showContextMenu({
       kind: "terminal",
       hasSelection,
+      ...(requestId ? { addNoteLabel, requestId } : {}),
     });
-  }, []);
+  }, [streamKey]);
 
   const touchFocusRef = useRef<TerminalTouchFocus | null>(null);
 

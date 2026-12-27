@@ -566,7 +566,9 @@ export function TooltipContent({
 
     // The portal is outside the scroll pane. Observe the trigger so clipping
     // hides the tooltip without clearing the keyboard focus that opened it.
-    const observer = new IntersectionObserver(([entry]) => {
+    const observer = new IntersectionObserver((entries) => {
+      // A busy page hands over every change it saw at once; only the last one counts.
+      const entry = entries.at(-1);
       if (!entry) return;
       if (entry.isIntersecting) measureTrigger();
       setWebTriggerVisible(entry.isIntersecting);

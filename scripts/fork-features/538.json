@@ -1,0 +1,16 @@
+{
+  "pr": 538,
+  "title": "fix(app): give names, choices and buttons the room they have",
+  "tests": [
+    "packages/app/src/agent-stream/permission-box.browser.test.tsx",
+    "packages/app/src/components/page-controls.browser.test.tsx",
+    "packages/app/src/components/sidebar/project-rail.browser.test.tsx",
+    "packages/app/src/components/sidebar/sidebar-metrics.test.ts",
+    "packages/app/src/composer/pill-room.browser.test.tsx",
+    "packages/app/src/questions/answers-footer.browser.test.tsx",
+    "packages/app/src/screens/new-workspace/form/form.browser.test.tsx",
+    "packages/app/src/screens/workspace/tabs/tab-strip.browser.test.tsx",
+    "packages/app/src/screens/workspace/workspace-tab-layout.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/permission-long-options.spec.ts"]
+}

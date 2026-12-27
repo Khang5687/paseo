@@ -35,7 +35,7 @@ object MarkdownRenderTestSupport {
   ): StyleConfig {
     DisplayMetricsHolder.initDisplayMetricsIfNotInitialized(context)
     val style = JavaOnlyMap()
-    listOf("paragraph", "strong", "em", "strikethrough", "code", "superscript", "subscript", "highlight")
+    listOf("paragraph", "strong", "em", "strikethrough", "underline", "code", "superscript", "subscript", "highlight")
       .forEach { style.putMap(it, textElement()) }
     style.putMap(
       "math",
@@ -77,6 +77,7 @@ object MarkdownRenderTestSupport {
     )
     style.putMap("taskList", JavaOnlyMap().apply { putAll(defaultTaskList + taskList) })
     style.putMap("list", textElement().apply { putAll(defaultList + list) })
+    style.putMap("table", textElement().apply { putAll(defaultTable) })
     return StyleConfig(style, context, false, 0f)
   }
 
@@ -90,6 +91,21 @@ object MarkdownRenderTestSupport {
       "gapWidth" to 8.0,
       "marginLeft" to 24.0,
       "itemSpacing" to 0.0,
+    )
+
+  private val defaultTable: Map<String, Any> =
+    mapOf(
+      "headerFontFamily" to "",
+      "headerBackgroundColor" to Color.LTGRAY,
+      "headerTextColor" to Color.BLACK,
+      "rowEvenBackgroundColor" to Color.WHITE,
+      "rowOddBackgroundColor" to Color.LTGRAY,
+      "borderWidth" to 1.0,
+      "borderRadius" to 0.0,
+      "cellPaddingHorizontal" to 8.0,
+      "cellPaddingVertical" to 4.0,
+      "horizontalOverflow" to 0.0,
+      "align" to "left",
     )
 
   private val defaultTaskList: Map<String, Any> =

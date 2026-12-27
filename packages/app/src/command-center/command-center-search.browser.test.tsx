@@ -1,3 +1,4 @@
+import { PortalProvider } from "@gorhom/portal";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ArchivedWorkspacePayload } from "@getpaseo/protocol/messages";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -13,6 +14,7 @@ import { page, userEvent } from "vitest/browser";
 
 import { showAllArchivedAgents } from "@/archived-agents";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { ToastProvider } from "@/contexts/toast-context";
 import { queryClient } from "@/data/query-client";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { i18n } from "@/i18n/i18next";
@@ -291,6 +293,15 @@ const routerState = {
   pathname: "/",
 };
 
+/** The message search shows toasts, and the toast viewport mounts a portal host. */
+function ToastProviders({ children }: { children: ReactNode }) {
+  return (
+    <PortalProvider>
+      <ToastProvider>{children}</ToastProvider>
+    </PortalProvider>
+  );
+}
+
 // The archive search reads the app's query cache, as the app provides it.
 function mountCommandCenter(screen?: ReactNode, options: { compactBottomSheet?: boolean } = {}) {
   const commandCenter = options.compactBottomSheet ? (
@@ -316,10 +327,12 @@ function mountCommandCenter(screen?: ReactNode, options: { compactBottomSheet?: 
         <I18nextProvider i18n={i18n}>
           <QueryClientProvider client={queryClient}>
             <CoreRegistriesProvider>
-              <CommandCenterProvider>
-                {screen}
-                {commandCenter}
-              </CommandCenterProvider>
+              <ToastProviders>
+                <CommandCenterProvider>
+                  {screen}
+                  {commandCenter}
+                </CommandCenterProvider>
+              </ToastProviders>
             </CoreRegistriesProvider>
           </QueryClientProvider>
         </I18nextProvider>

@@ -1,0 +1,8 @@
+{
+  "pr": 637,
+  "title": "fix(server): say what is left when git refuses the commit of a merge",
+  "tests": [
+    "packages/server/src/utils/git-ignored-files.test.ts",
+    "packages/server/src/utils/git-open-operation.test.ts"
+  ]
+}

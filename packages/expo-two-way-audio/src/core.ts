@@ -84,3 +84,130 @@ export function pausePlayback() {
 export function resumePlayback() {
   return ExpoTwoWayAudioModule.resumePlayback();
 }
+
+export type MicrophoneRouteKind = "phone" | "bluetooth" | "wired" | "usb" | "hearing_aid";
+
+export interface MicrophoneRoute {
+  /** Stays the same when the device reconnects; this is what the remembered pick stores. */
+  key: string;
+  kind: MicrophoneRouteKind;
+  name: string;
+}
+
+export interface MicrophoneRoutes {
+  routes: MicrophoneRoute[];
+  /** The remembered pick, or null for automatic. It may name a device that is not connected. */
+  preferredKey: string | null;
+  preferredName: string | null;
+  /** The route in use while capturing or playing, else the one the next session would use. */
+  activeKey: string | null;
+}
+
+/**
+ * The microphones voice and dictation can use, Android only. Null on iOS (the OS owns the route),
+ * on a binary without the picker, and before `initialize()`.
+ */
+export function getMicrophoneRoutes(): MicrophoneRoutes | null {
+  if (typeof ExpoTwoWayAudioModule.getMicrophoneRoutes !== "function") {
+    return null;
+  }
+  return ExpoTwoWayAudioModule.getMicrophoneRoutes();
+}
+
+/** Remember a connected route as this phone's microphone; null goes back to automatic. */
+export function setPreferredMicrophone(key: string | null): boolean {
+  if (typeof ExpoTwoWayAudioModule.setPreferredMicrophone !== "function") {
+    return false;
+  }
+  return ExpoTwoWayAudioModule.setPreferredMicrophone(key);
+}
+
+/** How voice capture is set up on this phone (Android). Read at each voice start. */
+export interface CaptureSettings {
+  /** The phone's call noise suppressor. Off by default: on some phones it drops quiet words. */
+  noiseFilter: boolean;
+  /** The call microphone source (VOICE_COMMUNICATION). Off uses the speech recognition source. */
+  callMic: boolean;
+}
+
+/** Null on iOS and on a binary without the setting. */
+export function getCaptureSettings(): CaptureSettings | null {
+  if (typeof ExpoTwoWayAudioModule.getCaptureSettings !== "function") {
+    return null;
+  }
+  return ExpoTwoWayAudioModule.getCaptureSettings();
+}
+
+/** Saves the given settings; the next voice start uses them. */
+export function setCaptureSettings(patch: Partial<CaptureSettings>): boolean {
+  if (typeof ExpoTwoWayAudioModule.setCaptureSettings !== "function") {
+    return false;
+  }
+  return ExpoTwoWayAudioModule.setCaptureSettings(patch.noiseFilter ?? null, patch.callMic ?? null);
+}
+
+export interface CaptureEffectInfo {
+  /** "on", "off" or "unavailable". */
+  state: string;
+  implementor?: string;
+  /** The platform had already attached and enabled it before the app touched it. */
+  wasOn?: boolean;
+  /** The app's handle could change it. */
+  control?: boolean;
+}
+
+/** What the running voice capture used: the mic source and its effects. */
+export interface CaptureInfo {
+  source: string;
+  route: string | null;
+  echoCanceler: CaptureEffectInfo;
+  noiseSuppressor: CaptureEffectInfo;
+  gainControl: CaptureEffectInfo;
+}
+
+/** Null on iOS, on a binary without it, and while voice capture is not running. */
+export function getCaptureInfo(): CaptureInfo | null {
+  if (typeof ExpoTwoWayAudioModule.getCaptureInfo !== "function") {
+    return null;
+  }
+  return ExpoTwoWayAudioModule.getCaptureInfo();
+}
+
+export interface WakeWordStats {
+  frames: number;
+  averageMs: number;
+  maxMs: number;
+  dropped: number;
+}
+
+/**
+ * Android: run "Hey Jarvis" on the voice capture (hits arrive as `onWakeWord`). False when this
+ * binary has no detector, the models fail to load, or before `initialize()`.
+ */
+export function setWakeWord(enabled: boolean, threshold: number): boolean {
+  if (typeof ExpoTwoWayAudioModule.setWakeWord !== "function") {
+    return false;
+  }
+  return ExpoTwoWayAudioModule.setWakeWord(enabled, threshold);
+}
+
+/** Whether this binary has the native "Hey Jarvis" detector. */
+export function hasWakeWord(): boolean {
+  return typeof ExpoTwoWayAudioModule.setWakeWord === "function";
+}
+
+/** Android: why the last wake word start or scoring run failed; null when none did. */
+export function getWakeWordError(): string | null {
+  if (typeof ExpoTwoWayAudioModule.getWakeWordError !== "function") {
+    return null;
+  }
+  return ExpoTwoWayAudioModule.getWakeWordError() ?? null;
+}
+
+/** Scoring cost so far: frames scored, milliseconds per 80 ms frame, frames dropped. */
+export function getWakeWordStats(): WakeWordStats | null {
+  if (typeof ExpoTwoWayAudioModule.getWakeWordStats !== "function") {
+    return null;
+  }
+  return ExpoTwoWayAudioModule.getWakeWordStats();
+}

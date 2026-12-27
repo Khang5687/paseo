@@ -9,6 +9,8 @@ import {
 const labels = {
   hostRequired: "host required",
   invalidPort: "invalid port",
+  hostHasSpaces: "no spaces in a host",
+  invalidConnection: "invalid connection",
 };
 
 function buildUri(host: string, port = "6767"): string {

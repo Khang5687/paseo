@@ -50,6 +50,8 @@ export interface FileSession {
     expectedModifiedAt: string;
     expectedRevision?: string;
   }): Promise<FileWriteResult>;
+  /** Makes an empty file where there is none. */
+  create(target: FileTarget): Promise<void>;
   createUrl(input: { target: FileTarget; bytes: Uint8Array; mimeType: string }): Promise<{
     url: string;
     release(): void;
@@ -358,6 +360,12 @@ export class FileHandle {
         const disk = result.version;
         if (force && attempt === 0 && disk.status === "ready") {
           expected = disk;
+          continue;
+        }
+        if (force && attempt === 0 && disk.status === "missing") {
+          await this.session.create(this.target);
+          expected = await this.session.read(this.target);
+          this.deleted = false;
           continue;
         }
         if (disk.status === "missing") throw new PluginFileDeletedError();

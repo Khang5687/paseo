@@ -1,29 +1,39 @@
+import { uploadSourceFromDesktopPath } from "@/attachments/desktop-upload-source";
 import { getMimeTypeFromPath } from "@/attachments/file-types";
-import { readDesktopFileBytes } from "@/attachments/read-desktop-file-bytes";
+import { uploadSourceFromBlob, type FileUploadSource } from "@/attachments/upload-source";
 import { getFileNameFromPath } from "@/attachments/utils";
 
 export interface SelectedFile {
   fileName: string;
   mimeType: string;
-  /** Readers that can size a file first reject one over `maxBytes` without reading it. */
-  readBytes(maxBytes: number | null): Promise<Uint8Array>;
+  /** Opens the file for ranged reads; nothing is read until the upload asks for it. */
+  openSource(): Promise<FileUploadSource>;
 }
 
 export function selectedFileFromWebFile(file: File): SelectedFile {
   return {
     fileName: file.name,
     mimeType: file.type || getMimeTypeFromPath(file.name),
-    readBytes: async () => new Uint8Array(await file.arrayBuffer()),
+    openSource: async () => uploadSourceFromBlob(file),
   };
+}
+
+export function base64ToUint8Array(base64: string): Uint8Array {
+  const binaryString = atob(base64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
 }
 
 export function selectedFileFromDesktopPath(
   path: string,
-  readBytes: typeof readDesktopFileBytes = readDesktopFileBytes,
+  openSource: typeof uploadSourceFromDesktopPath = uploadSourceFromDesktopPath,
 ): SelectedFile {
   return {
     fileName: getFileNameFromPath(path) ?? path,
     mimeType: getMimeTypeFromPath(path),
-    readBytes: (maxBytes) => readBytes(path, maxBytes),
+    openSource: () => openSource(path),
   };
 }

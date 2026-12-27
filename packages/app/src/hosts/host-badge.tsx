@@ -1,4 +1,5 @@
 import { Text, View } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet } from "react-native-unistyles";
 import { type HostBadgeModel, type HostColor } from "@/hosts/appearance";
 import { HostIconGlyph } from "@/hosts/host-icon-glyph";
@@ -88,7 +89,7 @@ const styles = StyleSheet.create((theme) => ({
   label: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     flexShrink: 1,
     minWidth: 0,
   },

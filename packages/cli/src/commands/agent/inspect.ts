@@ -29,6 +29,8 @@ interface AgentInspect {
   Status: string;
   Archived: boolean;
   ArchivedAt: string | null;
+  /** On hold (`pausedBy`, docs/pause.md). A chat that is only paused is not. */
+  OnHold: boolean;
   Mode: string;
   Cwd: string;
   CreatedAt: string;
@@ -119,6 +121,7 @@ function toInspectData(snapshot: AgentSnapshotPayload): AgentInspect {
     Status: snapshot.status,
     Archived: snapshot.archivedAt != null,
     ArchivedAt: snapshot.archivedAt ?? null,
+    OnHold: Boolean(snapshot.pausedBy),
     Mode: snapshot.currentModeId ?? "default",
     Cwd: snapshot.cwd,
     CreatedAt: snapshot.createdAt,
@@ -148,6 +151,7 @@ function toInspectRows(agent: AgentInspect): InspectRow[] {
     { key: "Status", value: agent.Status },
     { key: "Archived", value: String(agent.Archived) },
     { key: "ArchivedAt", value: agent.ArchivedAt ?? "null" },
+    { key: "OnHold", value: String(agent.OnHold) },
     { key: "Mode", value: agent.Mode },
     { key: "Cwd", value: shortenHomePath(agent.Cwd) },
     { key: "CreatedAt", value: agent.CreatedAt },

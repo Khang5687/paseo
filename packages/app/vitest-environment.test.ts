@@ -10,8 +10,8 @@ const rootDir = path.resolve(appDir, "../..");
 const require = createRequire(import.meta.url);
 const vitestEntry = path.join(path.dirname(require.resolve("vitest/package.json")), "vitest.mjs");
 const tsgoEntry = path.join(
-  path.dirname(require.resolve("@typescript/native-preview/package.json")),
-  "bin/tsgo.js",
+  path.dirname(require.resolve("@getpaseo/tsgo/package.json")),
+  "tsgo.mjs",
 );
 
 it("the test environment loads Expo Image", async () => {
@@ -40,6 +40,26 @@ it("the test configuration typechecks with Expo's generated environment declarat
 
     expect(result.error).toBeUndefined();
     expect(result.status, result.stdout + result.stderr).toBe(0);
+  } finally {
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
+}, 40_000);
+
+it("tsgo ends with an error when a type is wrong", () => {
+  const fixtureDir = mkdtempSync(path.join(appDir, ".vitest-tsgo-"));
+  try {
+    writeFileSync(path.join(fixtureDir, "wrong.ts"), "export const wrong: string = 1;\n");
+    writeFileSync(
+      path.join(fixtureDir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { types: [] }, files: ["wrong.ts"] }),
+    );
+    const result = spawnSync(process.execPath, [tsgoEntry, "--noEmit", "--project", fixtureDir], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+
+    expect(result.stdout).toContain("error TS2322");
+    expect(result.status).toBeGreaterThan(0);
   } finally {
     rmSync(fixtureDir, { recursive: true, force: true });
   }

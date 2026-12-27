@@ -1,0 +1,11 @@
+{
+  "pr": 245,
+  "title": "feat(fork): fork builds update themselves on the phone and the Mac",
+  "tests": [
+    "scripts/fork-updates-feed.test.mjs",
+    "packages/server/src/server/fork-updates/service.test.ts",
+    "packages/desktop/src/features/fork-update.test.ts",
+    "packages/app/src/fork-updates/model.test.ts",
+    "packages/app/src/notification-open/model.test.ts"
+  ]
+}

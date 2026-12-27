@@ -1,0 +1,20 @@
+{
+  "pr": 488,
+  "title": "feat(app): send a run's output to the agent as a chip",
+  "tests": [
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/queue/view.test.ts",
+    "packages/app/src/composer/voice-mode-offer.test.ts",
+    "packages/app/src/types/stream.test.ts",
+    "packages/protocol/src/owner-todo-commands.test.ts",
+    "packages/protocol/tests/validation/fork-fields.test.ts",
+    "packages/server/src/server/agent/owner-todos.test.ts",
+    "packages/server/src/server/daemon-e2e/agent-message-behaviors.test.ts",
+    "packages/server/src/server/daemon-e2e/run-result-chips.e2e.test.ts",
+    "packages/server/src/server/todo-run-message.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/code-run.spec.ts",
+    "packages/app/e2e/browser/owner-todos.spec.ts"
+  ]
+}

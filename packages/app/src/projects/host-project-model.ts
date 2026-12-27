@@ -51,6 +51,43 @@ export function hostProjectFromRoute(route: HostProjectRouteContext): HostProjec
   };
 }
 
+export interface RouteProject {
+  project: HostProjectListItem | null;
+  /**
+   * The link names a folder or project this device cannot find. The page then leaves Project empty:
+   * filling in another one would start his chat in the wrong place.
+   */
+  missing: boolean;
+}
+
+/** The project a New chat link asks for, among the projects this device knows. */
+export function resolveRouteProject(input: {
+  route: HostProjectRouteContext;
+  projects: readonly HostProjectListItem[];
+}): RouteProject {
+  const { route, projects } = input;
+  const placement = hostProjectFromRoute(route);
+  if (placement) {
+    const known = resolveHostProjectCandidate({
+      candidate: placement,
+      projects,
+      serverId: route.serverId,
+    });
+    return { project: known ?? placement, missing: false };
+  }
+  const projectId = trimOptional(route.projectId);
+  const directory = trimOptional(route.sourceDirectory);
+  if (!projectId && !directory) return { project: null, missing: false };
+  const known = projects.find((project) =>
+    project.hosts.some(
+      (host) =>
+        (!route.serverId || host.serverId === route.serverId) &&
+        (projectId ? host.projectId === projectId : host.iconWorkingDir === directory),
+    ),
+  );
+  return known ? { project: known, missing: false } : { project: null, missing: true };
+}
+
 export function hostProjectFromWorkspace(input: {
   serverId: string;
   workspace: WorkspaceDescriptor | null;
@@ -204,11 +241,13 @@ export function resolveHostProjectCandidate(input: {
 
 export function resolveInitialWorkspaceProject(input: {
   routeProject: HostProjectListItem | null;
+  routeProjectMissing: boolean;
   lastActiveProject: HostProjectListItem | null;
   projects: readonly HostProjectListItem[];
   serverId: string;
   allowAllProjects: boolean;
 }): HostProjectListItem | null {
+  if (input.routeProjectMissing) return null;
   const candidates = [input.routeProject, input.lastActiveProject];
   for (const candidate of candidates) {
     if (!candidate) {

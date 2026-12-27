@@ -90,9 +90,7 @@ test("keeps a file added from Changes when an earlier send fails", async ({ page
     await expectFollowUpAttachment(page);
 
     gate.accept();
-    await expect(
-      page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
-    ).toBeVisible();
+    await expect(page.getByTestId("turn-failure")).toContainText("Requested mock prompt rejection");
     await expectFollowUpAttachment(page);
     await expectComposerText(page, "");
   } finally {

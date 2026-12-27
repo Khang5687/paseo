@@ -34,7 +34,7 @@ test("chooses a metadata model and can return to automatic selection", async ({
     "About Metadata generation",
   );
   await expect(section.getByRole("button", { name: "Automatic", exact: true })).toHaveAttribute(
-    "aria-selected",
+    "aria-pressed",
     "true",
   );
   await page.screenshot({
@@ -55,7 +55,7 @@ test("chooses a metadata model and can return to automatic selection", async ({
   await expect(section.getByRole("button", { name: /Ten second stream/ })).toBeVisible();
   await page.reload();
   await expect(section.getByRole("button", { name: "Manual", exact: true })).toHaveAttribute(
-    "aria-selected",
+    "aria-pressed",
     "true",
   );
   await expect(section.getByRole("button", { name: /Ten second stream/ })).toBeVisible();
@@ -68,7 +68,7 @@ test("chooses a metadata model and can return to automatic selection", async ({
   await page.reload();
 
   await expect(section.getByRole("button", { name: "Automatic", exact: true })).toHaveAttribute(
-    "aria-selected",
+    "aria-pressed",
     "true",
   );
   await expect(section.getByRole("button", { name: /Ten second stream/ })).toHaveCount(0);
@@ -91,7 +91,7 @@ test("replaces only the first configured metadata model", async ({ page }) => {
 
     const section = page.getByTestId("metadata-generation-settings");
     await expect(section.getByRole("button", { name: "Manual", exact: true })).toHaveAttribute(
-      "aria-selected",
+      "aria-pressed",
       "true",
     );
     await openManualMetadataModelPicker(page);

@@ -28,7 +28,7 @@ function ShortcutHost() {
   useKeyboardShortcuts({
     enabled: true,
     isMobile: false,
-    badgeModifierKey: null,
+    badgeGroups: { project: null, workspace: null },
     claimKeyDown: () => false,
     keyUp: () => {},
     blur: () => {},

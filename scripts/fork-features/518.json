@@ -1,0 +1,9 @@
+{
+  "pr": 518,
+  "title": "fix: keep a chat's marks when it opens without a provider session",
+  "tests": [
+    "packages/server/src/server/agent/stored-record-restore.test.ts",
+    "packages/server/src/server/websocket-server.notifications.test.ts"
+  ],
+  "e2e": []
+}

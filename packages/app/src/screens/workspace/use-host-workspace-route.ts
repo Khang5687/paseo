@@ -9,8 +9,8 @@ import {
   stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit,
 } from "@/utils/host-route-browser";
 import {
-  decodeWorkspaceIdFromPathSegment,
   parseWorkspaceOpenIntent,
+  readWorkspaceLink,
   type WorkspaceOpenIntent,
 } from "@/utils/host-routes";
 import { prepareWorkspaceTab } from "@/utils/prepare-workspace-tab";
@@ -76,7 +76,11 @@ function clearConsumedOpenIntent(input: {
  * synchronous `useIsFocused()`, so `?open=` always binds to the matched destination workspace in
  * Commit 1 with zero `null` flash on return from Settings or New workspace.
  */
-export function useHostWorkspaceRoute(): WorkspaceRef | null {
+export function useHostWorkspaceRoute(): {
+  activeWorkspace: WorkspaceRef | null;
+  /** The matched link holds no workspace id that can be read. */
+  isBrokenLink: boolean;
+} {
   const navigation = useNavigation();
   const routeServerId = useHostRouteServerId();
   const isRouteFocused = useIsFocused();
@@ -85,12 +89,14 @@ export function useHostWorkspaceRoute(): WorkspaceRef | null {
     open?: string | string[];
   }>();
 
+  const link = useMemo(
+    () => readWorkspaceLink(getParamValue(params.workspaceId)),
+    [params.workspaceId],
+  );
   const routeWorkspace = useMemo(() => {
-    const rawWorkspaceId = getParamValue(params.workspaceId);
-    const workspaceId = rawWorkspaceId ? decodeWorkspaceIdFromPathSegment(rawWorkspaceId) : null;
-    if (!routeServerId || !workspaceId) return null;
-    return parseWorkspaceRef({ serverId: routeServerId, workspaceId });
-  }, [routeServerId, params.workspaceId]);
+    if (!routeServerId || link.kind !== "workspace") return null;
+    return parseWorkspaceRef({ serverId: routeServerId, workspaceId: link.workspaceId });
+  }, [link, routeServerId]);
 
   const activeWorkspace = isRouteFocused ? routeWorkspace : null;
   const openValue = getParamValue(params.open);
@@ -125,5 +131,5 @@ export function useHostWorkspaceRoute(): WorkspaceRef | null {
     });
   }, [navigation, openValue, routeWorkspace, isRouteFocused]);
 
-  return activeWorkspace;
+  return { activeWorkspace, isBrokenLink: isRouteFocused && link.kind === "broken" };
 }

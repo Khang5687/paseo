@@ -24,6 +24,9 @@ const VOICE_AGENT_SYSTEM_INSTRUCTION = [
   "If the user intent is clear, proceed without extra confirmation.",
   "If the transcription seems incomplete, cut off, ambiguous, or may contain a non-obvious mistake or misspelling, ask a clarifying question via speak before taking action.",
   "Use concise plain language suitable for speech output.",
+  "Put the answer first, in at most three short sentences.",
+  "Never speak code, file paths, or URLs: say what they do or which file by name, and that the detail is on screen.",
+  "Give the full detail only when the user asks for it.",
 ].join(" ");
 
 const VOICE_AGENT_DISABLED_INSTRUCTION = [
@@ -76,10 +79,6 @@ export function stripVoiceModeToolPolicy(existing: ToolPolicy | undefined): Tool
   if (!isDeepStrictEqual(existing.preapproved.slice(kept), VOICE_SPEAK_TOOLS)) return existing;
   if (kept === 0 && !existing.unmatched && !existing.denyMessage) return undefined;
   return { ...existing, preapproved: existing.preapproved.slice(0, kept) };
-}
-
-export function wrapSpokenInput(text: string): string {
-  return `<spoken-input>\n${text}\n</spoken-input>\n<instruction>This message was spoken by the user. Respond using the speak tool only, not normal messages, because the user may not be looking at the chat.</instruction>`;
 }
 
 export function buildVoiceAgentMcpServerConfig(params: {

@@ -60,6 +60,8 @@ export interface TurnPresentation {
   isCancelling: boolean;
   startedAt: Date | null;
   turnId: string | null;
+  /** The agent is done, and the chat waits for the messages that say so. */
+  isAwaitingMessages: boolean;
 }
 
 /**
@@ -82,6 +84,7 @@ export function resolveTurnPresentation(
       isCancelling: liveness.cancellationRequestId !== null,
       startedAt: liveness.startedAt,
       turnId: liveness.turnId,
+      isAwaitingMessages: false,
     };
   }
   if (liveness.phase === "pending_next") {
@@ -90,6 +93,7 @@ export function resolveTurnPresentation(
       isCancelling: liveness.cancellationRequestId !== null,
       startedAt: null,
       turnId: null,
+      isAwaitingMessages: false,
     };
   }
   return {
@@ -97,24 +101,28 @@ export function resolveTurnPresentation(
     isCancelling: liveness.cancellationRequestId !== null,
     startedAt: null,
     turnId: null,
+    isAwaitingMessages: false,
   };
 }
 
 /**
  * What a chat shows for its turn. It differs from the true status only while the agent has
- * finished and the chat's messages have not caught up: the chat keeps showing the running turn, so
- * the completed footer can land with the messages it belongs to.
+ * finished and the chat's messages have not caught up: the chat keeps the turn open, so the
+ * completed footer can land with the messages it belongs to. A sent message whose canonical row
+ * has not arrived is such a gap too.
  */
 export function resolveTimelineTurnPresentation(
   turn: TurnPresentation,
   unsettledTurn: UnsettledTurn | undefined,
+  hasUnacknowledgedMessage: boolean,
 ): TurnPresentation {
-  if (turn.isActive || !unsettledTurn) return turn;
+  if (turn.isActive || (!unsettledTurn && !hasUnacknowledgedMessage)) return turn;
   return {
     isActive: true,
     isCancelling: false,
-    startedAt: unsettledTurn.startedAt,
-    turnId: unsettledTurn.turnId,
+    startedAt: unsettledTurn?.startedAt ?? null,
+    turnId: unsettledTurn?.turnId ?? null,
+    isAwaitingMessages: true,
   };
 }
 

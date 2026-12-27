@@ -200,6 +200,21 @@ Paseo 全部 71 个内置工具的完整参考，分为两个作用域：
 
 :::
 
+:::entry[`fork_agent` — 把 Agent 分叉为新的主 Agent {#fork_agent}]
+**作用域**：`both` · **分组**：`orchestration` · **权限**：`workspace.write`
+
+把 Agent（默认是调用方自己）分叉成一个新的顶层 Agent，继承目前为止的对话，并用 `prompt` 开始工作。适合把第二项任务交给带有相同上下文的新 Agent。分叉出的 Agent 不是调用方的子 Agent，完成时不会通知调用方。原 Agent 不受影响；正在运行的原 Agent 会在最后一个已完成的轮次处分叉。两者位于同一主机和同一工作区。返回 `{ forkedAgentId, method, sourceAgentId, workspaceId? }`。
+
+| 参数          | 类型     | 必填 | 说明                                                          |
+| ------------- | -------- | ---- | ------------------------------------------------------------- |
+| `agentId`     | `string` | 否   | 要分叉的 Agent。默认是调用方；调用方不是 Agent 时必填。       |
+| `prompt`      | `string` | 否   | 发给分叉 Agent 的第一条消息。省略则分叉后保持空闲。           |
+| `title`       | `string` | 否   | 分叉 Agent 的标题（最多 60 个字符）。                         |
+| `workspaceId` | `string` | 否   | 必须是原 Agent 的工作区；分叉不能换工作区。                   |
+| `serverId`    | `string` | 否   | 来自 `list_hosts` 的目标主机 ID；`agentId` 必须位于该主机上。 |
+
+:::
+
 :::entry[`subscribe_agent` — 订阅 Agent 生命周期更新 {#subscribe_agent}]
 **作用域**：`agent` · **分组**：`orchestration` · **权限**：`workspace.read`
 
@@ -252,6 +267,23 @@ Paseo 全部 71 个内置工具的完整参考，分为两个作用域：
 | `agentId`  | `string` | 是   | 完整 Agent UUID 或唯一 ID 前缀。                    |
 | `limit`    | `number` | 否   | 可选最多返回的活动条数（最近优先）。                |
 | `serverId` | `string` | 否   | 来自 `list_hosts` 的目标主机 ID；省略表示当前主机。 |
+
+:::
+
+:::entry[`ask_agent` — 向 Agent 提问而不打断它 {#ask_agent}]
+**作用域**：`both` · **分组**：`orchestration` · **权限**：`workspace.read`
+
+为该 Agent 的会话分叉出一个隐藏的只读副本；每个问题在副本上消耗一轮。首次调用返回 `threadId`，追问时传入它。对话在达到轮数上限、空闲或传入 `close: true` 时关闭，每次结果都会报告剩余轮数。较长的回答会分页返回；用 `reply.next` 中的参数再次调用即可读取下一页。支持 Claude、Codex、OpenCode 和 OMP Agent。
+
+| 参数       | 类型      | 必填 | 说明                                                |
+| ---------- | --------- | ---- | --------------------------------------------------- |
+| `agentId`  | `string`  | 是   | 要提问的 Agent。                                    |
+| `question` | `string`  | 否   | 除非传入 `cursor`、`status` 或 `close`，否则必填。  |
+| `threadId` | `string`  | 否   | 继续该对话。省略则新建（或复用你已打开的对话）。    |
+| `cursor`   | `string`  | 否   | 来自 `reply.next` 的分页游标；返回已保存的那一页。  |
+| `close`    | `boolean` | 否   | 结束对话并删除副本。                                |
+| `status`   | `boolean` | 否   | 只报告对话状态，不提问。                            |
+| `serverId` | `string`  | 否   | 来自 `list_hosts` 的目标主机 ID；省略表示当前主机。 |
 
 :::
 
@@ -338,19 +370,39 @@ Paseo 全部 71 个内置工具的完整参考，分为两个作用域：
 :::entry[`list_pending_permissions` — 列出待处理权限请求 {#list_pending_permissions}]
 **作用域**：`both` · **分组**：`orchestration` · **权限**：`workspace.read`
 
-返回所有可见 Agent 的待处理工具权限请求（Agent 调用方仅限其后代 Agent）。无参数。
+列出 Agent 正在等待的提问框和批准请求，也就是用户原本要在应用里点按的那些（Agent 调用方仅限其后代 Agent）。每个条目包含 `agentId`、`status` 和 `request`（`request.id` 是回答时用的 `requestId`；`request.kind` 为 `question`、`tool` 或 `plan`）。
+
+| 参数      | 类型     | 必填 | 说明                          |
+| --------- | -------- | ---- | ----------------------------- |
+| `agentId` | `string` | 否   | 只看这个 Agent 的待处理请求。 |
+
 :::
 
 :::entry[`respond_to_permission` — 批准或拒绝权限请求 {#respond_to_permission}]
 **作用域**：`both` · **分组**：`orchestration` · **权限**：`workspace.write`
 
-批准或拒绝待处理的权限请求。Agent 调用方仅能响应后代 Agent 的请求。
+像用户点按一样回答提问框或批准请求。提问框传 `answers`，批准请求传 `response`。Agent 调用方仅能响应后代 Agent 的请求。
 
 | 参数        | 类型     | 必填 | 说明                                                                                                                                                |
 | ----------- | -------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `agentId`   | `string` | 是   | 完整 Agent UUID 或唯一 ID 前缀。                                                                                                                    |
 | `requestId` | `string` | 是   | 待处理的权限请求 ID。                                                                                                                               |
-| `response`  | `object` | 是   | `{ behavior: "allow", selectedActionId?, updatedInput?, updatedPermissions? }` 或 `{ behavior: "deny", selectedActionId?, message?, interrupt? }`。 |
+| `answers`   | `object` | 否   | 提问框的回答，按问题 header 作为键，每项是所选选项标签或自由文本的列表，例如 `{ "Database": ["Postgres"] }`。                                       |
+| `response`  | `object` | 否   | `{ behavior: "allow", selectedActionId?, updatedInput?, updatedPermissions? }` 或 `{ behavior: "deny", selectedActionId?, message?, interrupt? }`。 |
+
+:::
+
+## 文件 {#files}
+
+:::entry[`send_file_to_device` — 把文件发送到用户的设备 {#send_file_to_device}]
+**作用域**：`both` · **分组**：`orchestration` · **权限**：`workspace.read`
+
+把主机上的文件发送到用户的手机、桌面应用或浏览器。设备会收到“已就绪”通知，点按后会在设备上保存一份副本。设备打开通知时才会拉取文件内容，因此在此之前文件必须留在主机上。返回 `{ success, path, deviceName, delivery }`。
+
+| 参数     | 类型     | 必填 | 说明                                                    |
+| -------- | -------- | ---- | ------------------------------------------------------- |
+| `path`   | `string` | 是   | 要发送的文件：绝对路径，或相对于调用方 Agent 工作目录。 |
+| `device` | `string` | 否   | 设备名称（可用部分名称）。只注册了一部手机时可省略。    |
 
 :::
 

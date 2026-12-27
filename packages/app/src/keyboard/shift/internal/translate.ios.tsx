@@ -11,6 +11,8 @@ interface KeyboardTranslateViewProps extends ViewProps {
   enabled?: boolean;
   /** Space below the view's resting position that the keyboard may fill before the view moves. */
   bottomClearance?: number;
+  /** Part of this view's own bottom that the open keyboard lies over instead of lifting it. */
+  covered?: number;
   /**
    * Distance the view rises beyond the keyboard's overlap of the safe area, so content
    * resting on the safe-area boundary keeps this gap above the open keyboard.
@@ -42,11 +44,13 @@ const DrivenFrame = Animated.createAnimatedComponent(RestingFrame);
 export function KeyboardTranslateView({
   children,
   enabled = true,
-  bottomClearance = 0,
+  bottomClearance: clearanceBelow = 0,
+  covered = 0,
   keyboardGap = 0,
   style,
   ...props
 }: KeyboardTranslateViewProps) {
+  const bottomClearance = clearanceBelow + covered;
   const insets = useSafeAreaInsets();
   const { height, progress } = useKeyboardAnimation();
   // Mirrors resolveKeyboardLift on the native driver: `overlap` is the negated shift.

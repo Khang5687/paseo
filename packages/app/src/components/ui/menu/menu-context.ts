@@ -39,6 +39,8 @@ export interface MenuContextValue {
   anchorRect: Rect | null;
   setAnchorRect: (rect: Rect | null) => void;
   presentation: MenuPresentation;
+  /** A phone is narrower than some rows' words, and the end can be what matters most. */
+  labelLines: 1 | 2;
   path: MenuPath;
   openSub: (sub: { id: string; depth: number }) => void;
   closeSub: (depth: number) => void;
@@ -104,20 +106,24 @@ export function useMenuState({
   defaultOpen,
   onOpenChange,
   compactMode = "popover",
+  startsInField = false,
 }: {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   compactMode?: MenuCompactMode;
+  /** Opens with the cursor in one of its own fields, so the keyboard stays up. */
+  startsInField?: boolean;
 }): MenuContextValue {
   const triggerRef = useRef<View>(null);
   const [anchorRect, setAnchorRect] = useState<Rect | null>(null);
   const [path, setPath] = useState<MenuPath>(MENU_ROOT_PATH);
   const isCompact = useIsCompactFormFactor();
   const presentation: MenuPresentation = isCompact && compactMode === "sheet" ? "sheet" : "popover";
+  const labelLines = isCompact ? 2 : 1;
 
   const [isOpen, setIsOpenState] = useControllableOpenState({ open, defaultOpen, onOpenChange });
-  useDismissKeyboardOnOpen(isOpen);
+  useDismissKeyboardOnOpen(isOpen, !startsInField);
   useDismissibleOverlay(isOpen, () => setOpen(false));
 
   // A menu always reopens on its root page, against a freshly measured anchor. Keeping either
@@ -184,6 +190,7 @@ export function useMenuState({
       anchorRect,
       setAnchorRect,
       presentation,
+      labelLines,
       path,
       openSub,
       closeSub,
@@ -196,6 +203,7 @@ export function useMenuState({
       selectItem,
       anchorRect,
       presentation,
+      labelLines,
       path,
       openSub,
       closeSub,

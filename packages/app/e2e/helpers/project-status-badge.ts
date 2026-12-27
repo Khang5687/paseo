@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { gotoAppShell } from "../support/helpers/app";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { toggleProjectGroup } from "../support/helpers/sidebar-sections";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 export interface StatusProject {
@@ -30,13 +31,13 @@ export async function openAndCollapseStatusProject(
 ): Promise<void> {
   await gotoAppShell(page);
   await waitForSidebarHydration(page);
-  await projectRow(page, project).click();
+  await toggleProjectGroup(page, project.seed.projectKey);
   await page.mouse.move(1200, 850);
   await expect(workspaceRow(page, "Working workspace")).toHaveCount(0);
 }
 
 export async function expandStatusProject(page: Page, project: StatusProject): Promise<void> {
-  await projectRow(page, project).click();
+  await toggleProjectGroup(page, project.seed.projectKey);
   await expect(workspaceRow(page, "Working workspace")).toBeVisible();
 }
 

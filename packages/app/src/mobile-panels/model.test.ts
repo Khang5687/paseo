@@ -3,6 +3,7 @@ import {
   createWorkspaceSwitchCommand,
   type SwitchPresentation,
 } from "./workspace-switch";
+import { publishSwitchActivity, runAfterActiveSwitch } from "./switch-activity";
 import { createManualAfterPaintScheduler } from "@/test/after-paint";
 import { describe, expect, it } from "vitest";
 import type { MobilePanelView } from "@/stores/panel-store";
@@ -1157,6 +1158,7 @@ describe("mobile workspace switch", () => {
     });
 
     let rev = 1;
+    const built = new Set<string>();
     const command = createWorkspaceSwitchCommand({
       isCompactNative: () => compactNative,
       getController: () => controller,
@@ -1168,6 +1170,7 @@ describe("mobile workspace switch", () => {
         events.push(`close r=${rev}`);
       },
       workspaceExists: ({ serverId, workspaceId }) => existing.has(`${serverId}:${workspaceId}`),
+      isWorkspaceBuilt: ({ serverId, workspaceId }) => built.has(`${serverId}:${workspaceId}`),
       navigateToWorkspace: ({ serverId, workspaceId }) =>
         events.push(`direct ${serverId}:${workspaceId}`),
     });
@@ -1198,6 +1201,13 @@ describe("mobile workspace switch", () => {
       "navigate host-b:ws-1",
     ]);
     controller.cancel();
+    events.length = 0;
+
+    // Still built -> shown at the tap, with no cover and no wait for the slide.
+    built.add("host-b:ws-1");
+    command.openWorkspace({ serverId: "host-b", workspaceId: "ws-1" });
+    expect(events).toEqual(["dismiss-kb", "direct host-b:ws-1", "close r=5"]);
+    expect(controller.getSnapshot()).toBeNull();
     events.length = 0;
 
     // Non-compact / web -> direct fallback.
@@ -1262,6 +1272,24 @@ function activityScenario() {
     },
   };
 }
+
+it("holds work until the opened chat is on screen, and runs it at once outside a switch", () => {
+  const { controller, afterPaint, begin, reveal } = activityScenario();
+  const withdraw = publishSwitchActivity(controller);
+  const done: string[] = [];
+
+  runAfterActiveSwitch(() => done.push("outside"));
+  expect(done).toEqual(["outside"]);
+
+  begin("ws-a");
+  runAfterActiveSwitch(() => done.push("held"));
+  runAfterActiveSwitch(() => done.push("dropped"))();
+  reveal("ws-a");
+  expect(done).toEqual(["outside"]);
+  afterPaint.run();
+  expect(done).toEqual(["outside", "held"]);
+  withdraw();
+});
 
 it("notifies activity subscribers without flickering when replacing an active switch", () => {
   const { controller, activity, begin, failPrepare } = activityScenario();

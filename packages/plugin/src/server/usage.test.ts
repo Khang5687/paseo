@@ -7,6 +7,7 @@ import {
   usedPctOf,
   windowFromUsedPct,
   windowFromReportedDuration,
+  type UsageReport,
 } from "./usage.js";
 
 test("a session scope reaches a source with the provider instance it belongs to", () => {
@@ -118,6 +119,22 @@ test.each([
     expect(window.durationSeconds).toBe(durationSeconds ?? undefined);
   },
 );
+
+test("available reports accept legacy and extended identity/subscription metadata", () => {
+  const legacy: UsageReport = { status: "available", windows: [] };
+  const extended: UsageReport = {
+    ...legacy,
+    quotaIdentity: { accountUuid: "a", organizationUuid: "o" },
+    subscription: {
+      subscriptionType: null,
+      rateLimitTier: "max_5x",
+      observedAt: 1,
+      source: "claude-supported-login",
+    },
+  };
+  expect(legacy).not.toHaveProperty("quotaIdentity");
+  expect(extended.status === "available" && extended.subscription?.subscriptionType).toBeNull();
+});
 
 describe("isWrapperLaunch", () => {
   const isolatingFlags = ["--settings", "--bare", "-c", "-p"];

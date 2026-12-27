@@ -12,7 +12,12 @@ import {
   openModelPicker,
   seedModelProvider,
 } from "../support/helpers/agent-profiles";
+import { awaitAssistantMessage } from "../support/helpers/agent-stream";
 import { gotoAppShell } from "../support/helpers/app";
+import {
+  expectChatHistoryAttachment,
+  forkMostRecentAssistantTurnToNewWorkspace,
+} from "../support/helpers/assistant-fork";
 import {
   composerLocator,
   enterComposerFullscreen,
@@ -23,10 +28,11 @@ import {
 } from "../support/helpers/composer";
 import { captureWorkspaceAgentRequest } from "../support/helpers/creation";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { keepStorageOnNextLoad } from "../support/helpers/hosts";
 import { gotoWorkspace } from "../support/helpers/launcher";
-import { openAgentRoute } from "../support/helpers/mock-agent";
+import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import {
   chooseModel,
   expectCreatedModelAgents,
@@ -37,10 +43,12 @@ import {
 import {
   chooseProjectWithKeyboard,
   expectNewWorkspaceDraft,
+  expectWorkspaceIsolationSelected,
   fillNewWorkspaceDraft,
   openGlobalNewWorkspaceComposer,
   openNewWorkspaceComposer,
   selectNewWorkspaceProject,
+  selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
   submitNewWorkspacePrompt,
 } from "../support/helpers/new-workspace";
@@ -69,6 +77,7 @@ import { escapeRegex } from "../support/helpers/regex";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
+import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 
 // What the New workspace form launches (chat or a terminal profile), which provider, model and
 // mode it starts from, and what the workspace looks like once the daemon answers.
@@ -115,11 +124,11 @@ function newWorkspaceHeader(page: Page) {
   return page.getByTestId("new-workspace-header").filter({ visible: true });
 }
 
-/** Fullscreen hides the header and shows only exit and the mode's submit. */
+/** Fullscreen hides the header and keeps its title bar with exit, and the mode's submit. */
 async function expectNewWorkspaceFullscreen(page: Page, submitLabel: string): Promise<void> {
   const frame = page.getByTestId("composer-fullscreen");
-  await expect(page.getByRole("button", { name: "Exit fullscreen", exact: true })).toBeVisible();
-  await expect(frame.getByRole("button")).toHaveCount(2);
+  await expect(frame.getByRole("button", { name: "Exit fullscreen", exact: true })).toBeVisible();
+  await expect(frame.getByRole("heading")).toBeVisible();
   await expect(frame.getByRole("button", { name: submitLabel })).toBeVisible();
   await expect(newWorkspaceHeader(page)).toHaveCount(0);
 }
@@ -177,6 +186,40 @@ async function savePreferencesForNextLoad(
     { key: PREFERENCES_KEY, value: preferences && JSON.stringify(preferences) },
   );
   await keepStorageOnNextLoad(page);
+}
+
+/** The app reaches its host at `connect`, and knows its projects at `listProjects`. */
+async function holdHostConnection(page: Page) {
+  let connect = () => {};
+  const mayConnect = new Promise<void>((resolve) => {
+    connect = resolve;
+  });
+  let listProjects = () => {};
+  const mayListProjects = new Promise<void>((resolve) => {
+    listProjects = resolve;
+  });
+  await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+    let server: ReturnType<typeof browser.connectToServer> | null = null;
+    const waiting: Array<string | Buffer> = [];
+    const send = async (message: string | Buffer) => {
+      if (message.toString().includes('"fetch_workspaces_request"')) await mayListProjects;
+      if (server) server.send(message);
+      else waiting.push(message);
+    };
+    browser.onMessage((message) => void send(message));
+    const connectToServer = async () => {
+      await mayConnect;
+      server = browser.connectToServer();
+      server.onMessage((message) => browser.send(message));
+      for (const message of waiting) server.send(message);
+    };
+    void connectToServer();
+  });
+  return { connect, listProjects };
+}
+
+function createNotice(page: Page, kind: "waitsForHost" | "providerGone" | "modelGone") {
+  return page.getByTestId(`create-notice-${kind}`).filter({ visible: true });
 }
 
 /** Saves Codex in Default permissions with thinking on, and returns the model it picked. */
@@ -422,7 +465,7 @@ test.describe("New workspace launch targets", () => {
         await expectNewWorkspaceDraft(page, `${draft} wide`);
       });
 
-      await test.step("the terminal prompt's phone fullscreen shows only exit and Launch", async () => {
+      await test.step("the terminal prompt's phone fullscreen keeps its bar and Launch", async () => {
         const multiline = "Prompt first line\nPrompt second line\nPrompt third line";
         await resizeComposerViewport(page, "portrait");
         await selectLaunchFromSheet(page, PROMPT_PROFILE);
@@ -679,6 +722,176 @@ test.describe("New workspace provider defaults", () => {
       await client.close();
       await provider.restore();
       await workspace.cleanup();
+    }
+  });
+
+  test("rule: Create pressed before the host answers starts the chat in its project once it does", async ({
+    page,
+  }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "create-waits-" });
+    try {
+      const host = await holdHostConnection(page);
+      const { projectId } = workspace;
+      await page.goto(buildNewWorkspaceRoute({ serverId: getServerId(), projectId }));
+      await submitNewWorkspacePrompt(page, "Start when you can");
+      await expect(createNotice(page, "waitsForHost")).toBeVisible();
+      // The app draws the form anew when the theme changes; the chat still waits.
+      const box = page.getByRole("textbox", { name: "Message agent..." });
+      await box.evaluate((element) => element.setAttribute("data-drawn-before", ""));
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(page.locator("[data-drawn-before]")).toHaveCount(0);
+      // Longer than a form may be gone, so the chat waits because the form is back.
+      await page.waitForTimeout(1_500);
+      await expect(createNotice(page, "waitsForHost")).toBeVisible();
+
+      host.connect();
+      await expect(page.getByRole("button", { name: /^Select model \(.*stream/i })).toBeVisible({
+        timeout: 30_000,
+      });
+      host.listProjects();
+      await expect(page).toHaveURL(/\/workspace\//, { timeout: 60_000 });
+      await expect(page.getByTestId("user-message").last()).toContainText("Start when you can");
+      const { entries } = await workspace.client.fetchAgents();
+      expect(
+        entries
+          .filter(({ agent }) => agent.cwd === workspace.repoPath)
+          .map(({ agent }) => agent.provider),
+      ).toEqual(["mock"]);
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  test("rule: with no connection Create asks for a model where it has none, and Cancel takes a waiting chat back", async ({
+    page,
+  }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "create-cancel-" });
+    const { projectId } = workspace;
+    const form = buildNewWorkspaceRoute({ serverId: getServerId(), projectId });
+    const madeChats = async () =>
+      (await workspace.client.fetchAgents()).entries.filter(
+        ({ agent }) => agent.cwd === workspace.repoPath,
+      );
+    try {
+      await gotoAppShell(page);
+      const host = await holdHostConnection(page);
+      await savePreferencesForNextLoad(page, null);
+      await page.goto(form);
+      await submitNewWorkspacePrompt(page, "Start when you can");
+      await expect(
+        page.getByRole("alert").filter({ hasText: "No model picked yet" }),
+      ).toBeVisible();
+      await expect(createNotice(page, "waitsForHost")).toHaveCount(0);
+
+      await savePreferencesForNextLoad(page, {
+        provider: "mock",
+        providerPreferences: { mock: { model: "ten-second-stream" } },
+      });
+      await page.goto(form);
+      await submitNewWorkspacePrompt(page, "Start when you can");
+      await expect(createNotice(page, "waitsForHost")).toBeVisible();
+      await page.getByTestId("create-notice-cancel").click();
+      await expect(createNotice(page, "waitsForHost")).toHaveCount(0);
+      const box = page.getByRole("textbox", { name: "Message agent..." });
+      await expect(box).toHaveText("Start when you can");
+      await expect(box).toBeEditable();
+
+      host.connect();
+      host.listProjects();
+      const create = composerRoot(page).getByRole("button", { name: "Create" });
+      await expect(page.getByRole("button", { name: /^Select model \(.*stream/i })).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(create).toBeEnabled();
+      expect(await madeChats()).toEqual([]);
+      await create.click();
+      await expect(page).toHaveURL(/\/workspace\//, { timeout: 60_000 });
+      await expect.poll(async () => (await madeChats()).length).toBe(1);
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  test("rule: with the last provider gone Create makes no chat, but still an empty workspace", async ({
+    page,
+  }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "provider-gone-" });
+    try {
+      await gotoAppShell(page);
+      await savePreferencesForNextLoad(page, {
+        provider: "retired-provider",
+        providerPreferences: { "retired-provider": { model: "retired-model" } },
+      });
+      await gotoWorkspace(page, workspace.workspaceId);
+      await waitForSidebarHydration(page);
+      await openNewWorkspaceComposer(page, workspace);
+      await expect(createNotice(page, "providerGone")).toContainText("retired-provider");
+
+      const create = composerRoot(page).getByRole("button", { name: "Create" });
+      await fillNewWorkspaceDraft(page, "Fix the login page");
+      await expect(create).toBeDisabled();
+      await fillNewWorkspaceDraft(page, "");
+      await expect(create).toBeEnabled();
+      const formUrl = page.url();
+      await submitNewWorkspaceEmpty(page);
+      await expect(page).not.toHaveURL(formUrl, { timeout: 60_000 });
+      await expect(page).toHaveURL(/\/workspace\//);
+      const { entries } = await workspace.client.fetchAgents();
+      expect(entries.filter(({ agent }) => agent.cwd === workspace.repoPath)).toEqual([]);
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  test("rule: names the last model when it is gone, except on a fork, which keeps its own", async ({
+    page,
+  }) => {
+    const session = await seedMockAgentWorkspace({
+      repoPrefix: "model-gone-",
+      title: "Model gone",
+      initialPrompt: "emit 1 coalesced agent stream updates for a model that is gone.",
+      model: "ten-second-stream",
+    });
+    try {
+      await gotoAppShell(page);
+      await savePreferencesForNextLoad(page, {
+        provider: "mock",
+        providerPreferences: { mock: { model: "retired-model", mode: "load-test" } },
+      });
+      await openAgentRoute(page, session);
+      await awaitAssistantMessage(page);
+      await session.client.waitForFinish(session.agentId, 45_000);
+
+      await openGlobalNewWorkspaceComposer(page);
+      await expect(createNotice(page, "modelGone")).toContainText("retired-model");
+
+      await page.goBack();
+      await forkMostRecentAssistantTurnToNewWorkspace(page);
+      await expectChatHistoryAttachment(page);
+      await expectRememberedModel(page, "Ten second stream");
+      await expect(createNotice(page, "modelGone")).toHaveCount(0);
+    } finally {
+      await session.cleanup();
+    }
+  });
+
+  test("rule: each project keeps its own choice of worktree or project directory", async ({
+    page,
+  }) => {
+    const projectA = await seedWorkspace({ repoPrefix: "isolation-a-" });
+    const projectB = await seedWorkspace({ repoPrefix: "isolation-b-" });
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await openNewWorkspaceComposer(page, projectA);
+      await selectWorkspaceIsolation(page, "worktree");
+      await openNewWorkspaceComposer(page, projectB);
+      await expectWorkspaceIsolationSelected(page, "local");
+      await openNewWorkspaceComposer(page, projectA);
+      await expectWorkspaceIsolationSelected(page, "worktree");
+    } finally {
+      await projectB.cleanup();
+      await projectA.cleanup();
     }
   });
 

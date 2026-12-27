@@ -7,7 +7,11 @@ export interface WorkerTerminalState {
   cols: number;
   hasOutput: boolean;
   title?: string;
+  /** The chat whose terminal drawer holds this terminal; absent for a workspace tab terminal. */
+  ownerAgentId?: string;
   defaultColors?: TerminalDefaultColors;
+  /** See `TerminalWorkerEvent` `terminalSecretInputChange`. */
+  secretInput?: boolean;
 }
 import type { TerminalActivity, TerminalActivityState } from "@getpaseo/protocol/terminal-activity";
 import type { CaptureTerminalLinesResult } from "./terminal-capture.js";
@@ -40,6 +44,7 @@ export interface WorkerCreateTerminalOptions {
   // letting the worker reuse whatever it inherited at launch.
   baseEnv?: Record<string, string>;
   paseoCliPath?: string | null;
+  ownerAgentId?: string;
 }
 
 // Bumped when a request, response or event changes shape. The frozen envelope never changes
@@ -47,7 +52,7 @@ export interface WorkerCreateTerminalOptions {
 // `shutdown`. A daemon drives a worker of its own version, drains one a version older (no new
 // terminals; it exits after its last terminal), shuts down anything older, and leaves a newer
 // worker running untouched. See docs/terminal-worker.md.
-export const TERMINAL_WORKER_PROTOCOL_VERSION = 8;
+export const TERMINAL_WORKER_PROTOCOL_VERSION = 9;
 
 // Test-only: the protocol version a worker reports, so tests can stand up older and newer
 // workers from one build.
@@ -105,6 +110,13 @@ export type TerminalWorkerRequest =
       env: Record<string, string>;
     }
   | {
+      // v7. A v6 worker never answers it, so the daemon sends it best-effort.
+      type: "setTerminalOwner";
+      requestId: string;
+      terminalId: string;
+      ownerAgentId: string | null;
+    }
+  | {
       type: "setActivity";
       requestId: string;
       terminalId: string;
@@ -145,6 +157,8 @@ export type TerminalWorkerRequest =
       start?: number;
       end?: number;
       stripAnsi?: boolean;
+      /** v9. A draining v8 worker ignores it and answers with the screen's rows. */
+      joinWrapped?: boolean;
     }
   | {
       type: "listTerminals";
@@ -211,6 +225,13 @@ export type TerminalWorkerEvent =
       terminalId: string;
       activity: TerminalActivity | null;
       previous: TerminalActivity | null;
+    }
+  | {
+      // Added without a protocol bump: every daemon's event switch drops a type it does not
+      // know, and a worker that never sends it leaves `secretInput` unset, which reads as false.
+      type: "terminalSecretInputChange";
+      terminalId: string;
+      secretInput: boolean;
     };
 
 export type TerminalWorkerToParentMessage = TerminalWorkerResponse | TerminalWorkerEvent;

@@ -1,5 +1,5 @@
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { useCallback, useMemo } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View, Text, Pressable, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
@@ -17,7 +17,13 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { useShortcutKeys } from "@/keyboard";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import type { ShortcutKey } from "@/utils/format-shortcut";
-import { actionsWithoutPrimary, type GitAction, type GitActions } from "@/git/policy";
+import {
+  actionsWithoutPrimary,
+  isPickedGitActionOver,
+  type GitAction,
+  type GitActions,
+  type PickedGitAction,
+} from "@/git/policy";
 import { useGitActionRunner } from "@/git/use-actions";
 import { HEADER_CONTROL_HEIGHT } from "@/components/ui/control-geometry";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -78,6 +84,32 @@ function GitActionMenuItem({
   );
 }
 
+/** One menu of actions, which closes itself once the action picked in it is over. */
+function useActionsMenu(actions: readonly GitAction[], run: (action: GitAction) => void) {
+  const [open, setOpen] = useState(false);
+  const picked = useRef<PickedGitAction | null>(null);
+  const onOpenChange = useCallback((next: boolean) => {
+    picked.current = null;
+    setOpen(next);
+  }, []);
+  const onSelect = (action: GitAction) => {
+    picked.current = {
+      ran: false,
+      index: actions.indexOf(action),
+      id: action.id,
+      label: action.label,
+    };
+    run(action);
+  };
+  useLayoutEffect(() => {
+    const row = picked.current;
+    if (!row) return;
+    if (isPickedGitActionOver(row, actions)) onOpenChange(false);
+    else row.ran ||= actions[row.index]?.status === "pending";
+  }, [actions, onOpenChange]);
+  return { open, onOpenChange, onSelect };
+}
+
 export function GitActionsSplitButton({
   gitActions,
   hideLabels,
@@ -135,10 +167,16 @@ export function GitActionsSplitButton({
     [isCompact, theme.colors.surface2],
   );
 
-  const menuOnlyActions = [
-    ...(gitActions.primary ? [gitActions.primary] : []),
-    ...actionsWithoutPrimary(gitActions),
-  ];
+  const menuOnlyActions = useMemo(
+    () => [
+      ...(gitActions.primary ? [gitActions.primary] : []),
+      ...actionsWithoutPrimary(gitActions),
+    ],
+    [gitActions],
+  );
+  const allMenu = useActionsMenu(menuOnlyActions, runGitAction);
+  const secondaryMenu = useActionsMenu(gitActions.secondary, runGitAction);
+  const overflowMenu = useActionsMenu(gitActions.menu, runGitAction);
 
   if (menuOnly) {
     if (menuOnlyActions.length === 0) {
@@ -146,7 +184,7 @@ export function GitActionsSplitButton({
     }
 
     return (
-      <DropdownMenu>
+      <DropdownMenu open={allMenu.open} onOpenChange={allMenu.onOpenChange}>
         <DropdownMenuTrigger
           testID="changes-actions-menu-trigger"
           style={menuOnlyTriggerStyle}
@@ -161,7 +199,7 @@ export function GitActionsSplitButton({
             <GitActionMenuItem
               key={action.id}
               action={action}
-              onSelect={runGitAction}
+              onSelect={allMenu.onSelect}
               archiveShortcutKeys={archiveShortcutKeys}
               needsSeparator={action.startsGroup}
               showSeparator={index > 0}
@@ -217,7 +255,7 @@ export function GitActionsSplitButton({
             )}
           </Pressable>
           {gitActions.secondary.length > 0 ? (
-            <DropdownMenu>
+            <DropdownMenu open={secondaryMenu.open} onOpenChange={secondaryMenu.onOpenChange}>
               <DropdownMenuTrigger
                 testID="changes-primary-cta-caret"
                 style={caretTriggerStyle}
@@ -231,7 +269,7 @@ export function GitActionsSplitButton({
                   <GitActionMenuItem
                     key={action.id}
                     action={action}
-                    onSelect={runGitAction}
+                    onSelect={secondaryMenu.onSelect}
                     archiveShortcutKeys={archiveShortcutKeys}
                     needsSeparator={action.startsGroup}
                     showSeparator={index > 0}
@@ -249,7 +287,7 @@ export function GitActionsSplitButton({
         </View>
       ) : null}
       {gitActions.menu.length > 0 ? (
-        <DropdownMenu>
+        <DropdownMenu open={overflowMenu.open} onOpenChange={overflowMenu.onOpenChange}>
           <DropdownMenuTrigger
             testID="changes-overflow-menu"
             hitSlop={8}
@@ -264,7 +302,7 @@ export function GitActionsSplitButton({
               <GitActionMenuItem
                 key={action.id}
                 action={action}
-                onSelect={runGitAction}
+                onSelect={overflowMenu.onSelect}
                 closeOnSelect={false}
               />
             ))}

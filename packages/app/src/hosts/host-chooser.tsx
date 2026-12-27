@@ -7,6 +7,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { scrollActiveOptionIntoView } from "@/components/ui/scroll-active-option";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { create } from "zustand";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet } from "react-native-unistyles";
 import { HostStatusDot } from "@/components/host-status-dot";
 import { isWeb } from "@/constants/platform";
@@ -35,24 +36,56 @@ interface HostChoiceRequest {
   title: string;
   serverIds: string[];
   onChooseHost: HostChoiceHandler;
+  /** Runs when the chooser closes without a choice, or a newer request replaces it. */
   onDismiss?: () => void;
 }
 
 interface HostChooserState {
   request: HostChoiceRequest | null;
   open: (request: Omit<HostChoiceRequest, "id">) => void;
+  /** Closes without a choice. */
   close: () => void;
+  /** Closes after a choice. */
+  finish: () => void;
 }
 
 let nextRequestId = 1;
 
-const useHostChooserStore = create<HostChooserState>((set) => ({
+const useHostChooserStore = create<HostChooserState>((set, get) => ({
   request: null,
   open: (request) => {
+    get().request?.onDismiss?.();
     set({ request: { ...request, id: nextRequestId++ } });
   },
-  close: () => set({ request: null }),
+  close: () => {
+    const request = get().request;
+    set({ request: null });
+    request?.onDismiss?.();
+  },
+  finish: () => set({ request: null }),
 }));
+
+/**
+ * Asks which of `serverIds` to use, outside React. Resolves null when the chooser closes without
+ * a choice. Needs `HostChooserModal` mounted, as the app root does.
+ */
+export function chooseHostFrom(input: {
+  title: string;
+  serverIds: string[];
+}): Promise<string | null> {
+  // Executor form: no shipped app code relies on Promise.withResolvers under Hermes.
+  let resolve!: (serverId: string | null) => void;
+  const promise = new Promise<string | null>((settle) => {
+    resolve = settle;
+  });
+  useHostChooserStore.getState().open({
+    title: input.title,
+    serverIds: input.serverIds,
+    onChooseHost: resolve,
+    onDismiss: () => resolve(null),
+  });
+  return promise;
+}
 
 function matchesHostQuery(host: HostProfile, query: string): boolean {
   const normalized = query.trim().toLowerCase();
@@ -173,6 +206,7 @@ export function HostChooserModal() {
   const hosts = useHosts();
   const request = useHostChooserStore((state) => state.request);
   const close = useHostChooserStore((state) => state.close);
+  const finish = useHostChooserStore((state) => state.finish);
   const inputRef = useRef<EditingTextInputHandle>(null);
   const resultsScrollRef = useRef<ScrollView>(null);
   const [query, setQuery] = useState("");
@@ -210,20 +244,17 @@ export function HostChooserModal() {
     setActiveIndex(0);
   }, []);
 
-  const dismiss = useCallback(() => {
-    const currentRequest = request;
-    close();
-    currentRequest?.onDismiss?.();
-  }, [close, request]);
+  // `close` runs the request's `onDismiss`.
+  const dismiss = close;
 
   const chooseHost = useCallback(
     (serverId: string) => {
       const currentRequest = request;
-      close();
+      finish();
       if (!currentRequest) return;
       void currentRequest.onChooseHost(serverId);
     },
-    [close, request],
+    [finish, request],
   );
 
   const handleOverlayKeyDown = useCallback(
@@ -404,12 +435,12 @@ const styles = StyleSheet.create((theme) => ({
   rowTrailing: {
     flexDirection: "row",
     alignItems: "center",
-    height: 20,
+    height: textLine(theme, 20),
     flexShrink: 0,
   },
   rowIconSlot: {
     width: 16,
-    height: 20,
+    height: textLine(theme, 20),
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
@@ -433,7 +464,7 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
   },
   rowSubtitle: {
     color: theme.colors.foregroundMuted,

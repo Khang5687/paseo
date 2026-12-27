@@ -227,6 +227,9 @@ export function createGpuiTerminalEmulator(bindings: GpuiTerminalBindings) {
         claimSize: () => session.claimSize(),
         showKeyboard: focus,
         blur: () => surfaceRef.current?.blur(),
+        // Ghostty reports neither the selected rows nor the buffer text, so notes stay off here.
+        getSelectionNoteContext: () => null,
+        revealNote: () => false,
       }),
       [focus, session],
     );

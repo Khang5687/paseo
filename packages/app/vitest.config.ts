@@ -4,6 +4,7 @@ import path from "path";
 import fs from "fs";
 import { transformSync } from "@babel/core";
 import { build } from "esbuild";
+import { propertyTests } from "../../vitest.property-tests";
 
 // Set this before Vite resolves dependencies and Vitest starts its workers.
 Object.assign(process.env, { NODE_ENV: "test" });
@@ -31,6 +32,7 @@ function lucideIconStub(file) {
 export default defineConfig({
   ...(process.env.PASEO_VITEST_CACHE_DIR ? { cacheDir: process.env.PASEO_VITEST_CACHE_DIR } : {}),
   plugins: [
+    propertyTests(),
     {
       name: "lucide-icon-stubs",
       enforce: "pre",
@@ -197,6 +199,16 @@ export default defineConfig({
         extends: true,
         resolve: {
           alias: [
+            // Metro resolves this file by path; the package's export map leaves it out, and Vite's
+            // dependency scan gives up on the first import it cannot resolve. Without the scan,
+            // Vite finds the dependencies one by one and reloads the page under a running test.
+            {
+              find: /^onnxruntime-web\/dist\/ort-wasm-simd-threaded\.wasm$/,
+              replacement: path.resolve(
+                rootNodeModules,
+                "onnxruntime-web/dist/ort-wasm-simd-threaded.wasm",
+              ),
+            },
             // The app renders LegendList on native only, from the patched native build. Browser
             // tests render that build too, instead of the package's separate web build. Unit tests
             // load it outside Vite, where its react-native import would miss the web alias.
@@ -293,6 +305,65 @@ export default defineConfig({
       "react/jsx-dev-runtime",
       "react-native-gesture-handler > hoist-non-react-statics",
       "react-native-gesture-handler > invariant",
+      // Browser tests import these after the run starts. Discovering one mid-run makes Vite
+      // re-optimize and reload the page, and the test file loading at that moment fails with
+      // "Failed to fetch dynamically imported module". Listing them up front avoids the reload.
+      "react",
+      "react-dom",
+      "react-dom/client",
+      "react-native",
+      "react-freeze",
+      "@testing-library/dom",
+      "@gorhom/portal",
+      "fast-check",
+      "fast-deep-equal",
+      "zustand",
+      "zustand/middleware",
+      "zod",
+      // Imported through the composer and the answer-files button; found only mid-run otherwise.
+      "expo-document-picker",
+      "htmlparser2",
+      "markdown-it",
+      "turndown",
+      "turndown-plugin-gfm",
+      "mdast-util-from-markdown",
+      "mdast-util-gfm-table",
+      "micromark-extension-gfm-table",
+      "micromark-util-decode-string",
+      "@codemirror/language",
+      "@codemirror/autocomplete",
+      "@codemirror/commands",
+      "@codemirror/lang-markdown",
+      "@codemirror/state",
+      "@codemirror/view",
+      "@openmarkdown-dev/editor/no-diagrams",
+      "@codemirror/legacy-modes/mode/clike",
+      "@codemirror/legacy-modes/mode/swift",
+      "@lezer/common",
+      "@lezer/cpp",
+      "@lezer/css",
+      "@lezer/go",
+      "@lezer/highlight",
+      "@lezer/html",
+      "@lezer/java",
+      "@lezer/javascript",
+      "@lezer/json",
+      "@lezer/lr",
+      "@lezer/markdown",
+      "@lezer/php",
+      "@lezer/python",
+      "@lezer/rust",
+      "@lezer/xml",
+      "@lezer/yaml",
+      "lezer-elixir",
+      "@xterm/xterm",
+      "@xterm/addon-clipboard",
+      "@xterm/addon-fit",
+      "@xterm/addon-image",
+      "@xterm/addon-search",
+      "@xterm/addon-unicode11",
+      "@xterm/addon-web-links",
+      "@xterm/addon-webgl",
       // Loaded by the reanimated-web-style-helpers plugin, which the dependency scan does not see.
       "react-native-web/dist/exports/StyleSheet/compiler/createReactDOMStyle",
       "react-native-web/dist/exports/StyleSheet/preprocess",
@@ -308,6 +379,10 @@ export default defineConfig({
       "react-native-reanimated",
       "react-native-gesture-handler",
       "react-native-keyboard-controller",
+      // Reached through the Markdown renderer's code-block copy button. Bundling it pulls in
+      // expo-modules-core's native registry, which react-native-web lacks, and the failed
+      // optimize run takes down every browser test. Tests that render Markdown mock it.
+      "expo-clipboard",
     ],
   },
   // babel-preset-expo compiles JSX with the automatic runtime, so app modules don't import React.

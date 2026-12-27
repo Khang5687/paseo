@@ -10,6 +10,10 @@ export interface DirectConnectionHostInput {
 export interface DirectConnectionHostLabels {
   hostRequired: string;
   invalidPort: string;
+  /** A name with a space in it, which no address can have. */
+  hostHasSpaces: string;
+  /** Any other text no address can have. */
+  invalidConnection: string;
 }
 
 export interface NormalizedDirectConnectionHost {
@@ -310,16 +314,23 @@ export function buildDirectConnectionUri(
   if (!resolved.host) {
     throw new Error(labels.hostRequired);
   }
+  if (/\s/.test(resolved.host)) {
+    throw new Error(labels.hostHasSpaces);
+  }
   const port = parseValidPortNumber(resolved.port);
   if (port === null) {
     throw new Error(labels.invalidPort);
   }
 
-  return serializeConnectionUriForStorage({
-    host: resolved.host,
-    port,
-    isIpv6: resolved.isIpv6,
-    useTls: resolved.useTls,
-    ...(resolved.password ? { password: resolved.password } : {}),
-  });
+  try {
+    return serializeConnectionUriForStorage({
+      host: resolved.host,
+      port,
+      isIpv6: resolved.isIpv6,
+      useTls: resolved.useTls,
+      ...(resolved.password ? { password: resolved.password } : {}),
+    });
+  } catch {
+    throw new Error(labels.invalidConnection);
+  }
 }

@@ -1,0 +1,14 @@
+{
+  "pr": 468,
+  "title": "feat(app): the control board's big card says what each command is for",
+  "tests": [
+    "packages/app/src/control-board/wide/layout.test.ts",
+    "packages/app/src/control-board/todos.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/control-board-commands.spec.ts",
+    "packages/app/e2e/browser/control-board.spec.ts",
+    "packages/app/e2e/browser/owner-todos.spec.ts",
+    "packages/app/e2e/browser/control-board-wide.spec.ts"
+  ]
+}

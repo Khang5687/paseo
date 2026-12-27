@@ -1,6 +1,7 @@
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import { SessionDelivery } from "./session/owned-subscriptions/index.js";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { assert as assertProperty, asyncProperty, integer, option } from "fast-check";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import type { Server as HTTPServer } from "http";
 import type pino from "pino";
 import type { AgentManager } from "./agent/agent-manager.js";
@@ -23,6 +24,7 @@ import {
   TerminalStreamOpcode,
 } from "@getpaseo/protocol/terminal-stream-protocol";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
+import { FrameTransport } from "@getpaseo/protocol/frame-transport";
 import { APPLICATION_SOCKET_LEASE_MS } from "./websocket/physical-socket.js";
 
 type SocketListener = (...args: unknown[]) => void;
@@ -140,7 +142,10 @@ vi.mock("./push/index.js", () => ({
 }));
 
 import { z } from "zod";
-import { VoiceAssistantWebSocketServer } from "./websocket-server";
+import {
+  RELAY_HELLO_REJECTION_CLOSE_DELAY_MS,
+  VoiceAssistantWebSocketServer,
+} from "./websocket-server";
 import { DAEMON_PERMISSIONS, parseServerInfoStatusPayload } from "./messages.js";
 import type { SpeechReadinessSnapshot } from "./speech/speech-runtime.js";
 
@@ -240,6 +245,34 @@ class MockSocket {
       event,
       handlers.filter((handler) => handler !== listener),
     );
+  }
+}
+
+/**
+ * Models the hosted relay: a daemon frame reaches the client a moment after the
+ * daemon sends it, and a daemon close drops every frame still in flight.
+ */
+class InFlightDroppingRelaySocket extends MockSocket {
+  delivered: unknown[] = [];
+  private inFlight = new Set<NodeJS.Timeout>();
+
+  constructor(private readonly delayMs = 20) {
+    super();
+  }
+
+  override send(data: unknown): void {
+    super.send(data);
+    const timer = setTimeout(() => {
+      this.inFlight.delete(timer);
+      this.delivered.push(data);
+    }, this.delayMs);
+    this.inFlight.add(timer);
+  }
+
+  override close(code?: number, reason?: string): void {
+    for (const timer of this.inFlight) clearTimeout(timer);
+    this.inFlight.clear();
+    super.close(code, reason);
   }
 }
 
@@ -512,6 +545,39 @@ function holdSessionCleanup(session: (typeof sessionMock.instances)[number]): {
   return { finish };
 }
 
+test("rule: a phone the host refuses over the relay hears why before the line drops", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const server = createServer({
+    auth: { password: "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW" },
+  });
+  const helloRejection = { capabilities: { [CLIENT_CAPS.helloRejection]: true } };
+  let phones = 0;
+  await assertProperty(
+    asyncProperty(
+      // The relay takes this long to hand a frame over; the host waits one second for it.
+      integer({ min: 1, max: 900 }),
+      option(integer({ min: 0, max: 2_000 }), { nil: null }),
+      async (delayMs, hangsUpAfterMs) => {
+        const phone = new InFlightDroppingRelaySocket(delayMs);
+        await server.attachExternalSocket(phone, { transport: "relay" });
+        const hello = createHelloMessage(`phone-${(phones += 1)}`, helloRejection);
+        phone.emit("message", JSON.stringify(hello));
+        await vi.advanceTimersByTimeAsync(delayMs);
+        const heard = phone.delivered.map((data) => JSON.parse(String(data)));
+        expect(heard).toContainEqual(expect.objectContaining({ type: "hello.rejected" }));
+        if (hangsUpAfterMs !== null) {
+          await vi.advanceTimersByTimeAsync(hangsUpAfterMs);
+          if (phone.readyState === 1) phone.emit("close", 1000, "");
+        }
+        await vi.advanceTimersByTimeAsync(RELAY_HELLO_REJECTION_CLOSE_DELAY_MS);
+        expect(phone.readyState).toBe(3);
+      },
+    ),
+  );
+  await server.close();
+});
+
 describe("relay external socket reconnect behavior", () => {
   test("closes only a hello socket when post-admission setup throws", async () => {
     const server = createServer();
@@ -591,14 +657,46 @@ describe("relay external socket reconnect behavior", () => {
           auth: { kind: "password", password: "wrong" },
         }),
       );
-      await vi.waitFor(() => expect(wrongSocket.readyState).toBe(3));
-      expect(wrongSocket.sent).toContain(
-        JSON.stringify({
-          type: "hello.rejected",
-          reason: "incorrect_password",
-          accepts: ["password"],
-        }),
+      const incorrectPasswordRejection = JSON.stringify({
+        type: "hello.rejected",
+        reason: "incorrect_password",
+        accepts: ["password"],
+      });
+      await vi.waitFor(() => expect(wrongSocket.sent).toContain(incorrectPasswordRejection));
+      await vi.advanceTimersByTimeAsync(RELAY_HELLO_REJECTION_CLOSE_DELAY_MS);
+      expect(wrongSocket.readyState).toBe(3);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("delivers a relay hello rejection to the client before closing", async () => {
+    const server = createServer({
+      auth: {
+        password: "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW",
+        localCredential: () => "local-token",
+      },
+    });
+    try {
+      const socket = new InFlightDroppingRelaySocket();
+      await server.attachExternalSocket(socket, { transport: "relay" });
+      socket.emit(
+        "message",
+        JSON.stringify(
+          createHelloMessage("relay-no-password", {
+            capabilities: { [CLIENT_CAPS.helloRejection]: true },
+          }),
+        ),
       );
+      const passwordRequired = JSON.stringify({
+        type: "hello.rejected",
+        reason: "password_required",
+        accepts: ["password"],
+      });
+      await vi.waitFor(() => expect(socket.sent).toContain(passwordRequired));
+      await vi.advanceTimersByTimeAsync(RELAY_HELLO_REJECTION_CLOSE_DELAY_MS);
+      expect(socket.readyState).toBe(3);
+      expect(socket.delivered).toContain(passwordRequired);
     } finally {
       await server.close();
     }
@@ -752,6 +850,53 @@ describe("relay external socket reconnect behavior", () => {
     expect(socket.readyState).toBe(3);
     await server.close();
   });
+
+  test.each([
+    { client: "current", messageProgress: true },
+    { client: "older", messageProgress: undefined },
+  ])(
+    "keeps a socket while the pieces of a big message still arrive ($client client)",
+    async ({ messageProgress }) => {
+      const server = createServer();
+      const socket = new MockSocket();
+      await server.attachExternalSocket(socket, { transport: "relay" });
+      const capabilities = {
+        [CLIENT_CAPS.binaryChunkingV1]: true,
+        [CLIENT_CAPS.messageProgress]: messageProgress,
+      };
+      socket.emit(
+        "message",
+        JSON.stringify(createHelloMessage("cid-slow-uplink", { capabilities })),
+      );
+      await vi.waitFor(() => expect(sentServerInfoEnvelopes(socket)).toHaveLength(1));
+      socket.emit("message", JSON.stringify({ type: "ping" }));
+      const pieces: Uint8Array[] = [];
+      const sender = new FrameTransport({
+        frameBytes: 1024,
+        send: (piece) => void pieces.push(asUint8Array(piece)!),
+        deliver: () => {},
+      });
+      sender.enabled = true;
+      await sender.send(
+        JSON.stringify({ type: "session", message: { text: "x".repeat(8 * 1024) } }),
+      );
+
+      // The last piece stays on its way, so no whole message ever arrives.
+      for (const piece of pieces.slice(0, -1)) {
+        await vi.advanceTimersByTimeAsync(APPLICATION_SOCKET_LEASE_MS / 2);
+        socket.emit("message", piece);
+      }
+      expect(pieces.length).toBeGreaterThan(5);
+      expect(socket.readyState).toBe(1);
+      // An older client would close the connection over a note it does not know.
+      const notes = socket.sent.filter((frame) => asUint8Array(frame)?.[2] === 3);
+      expect(notes).toHaveLength(messageProgress ? pieces.length - 1 : 0);
+
+      await vi.advanceTimersByTimeAsync(APPLICATION_SOCKET_LEASE_MS * 2);
+      expect(socket.readyState).toBe(3);
+      await server.close();
+    },
+  );
 
   test("rejects ordinary sockets that claim the reserved plugin client id", async () => {
     const server = createServer();

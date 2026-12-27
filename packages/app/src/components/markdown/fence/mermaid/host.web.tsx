@@ -78,14 +78,8 @@ function MermaidFenceHostImpl({
     ],
     [openFullscreen, showSourcePress, t],
   );
-  const diagramStyle = useMemo(
-    () => [
-      getDiagramBoxStyle(textStyle),
-      containerStyle,
-      { height: Math.min(runtimeHeight, MAX_PREVIEW_HEIGHT), minHeight: MIN_DIAGRAM_BOX_HEIGHT },
-    ],
-    [runtimeHeight, textStyle],
-  );
+  const diagramStyle = useMemo(() => [getDiagramBoxStyle(textStyle), containerStyle], [textStyle]);
+  const diagramHeight = Math.max(Math.min(runtimeHeight, MAX_PREVIEW_HEIGHT), MIN_DIAGRAM_HEIGHT);
   const diagramSize = useMemo(
     () =>
       hasRuntimeContent && visible
@@ -138,6 +132,7 @@ function MermaidFenceHostImpl({
         <ZoomableViewport
           accessibilityLabel={t("message.diagram.diagram")}
           actions={actions}
+          canvasHeight={diagramHeight}
           contentSize={diagramSize}
           style={viewportStyle}
           testID="mermaid-viewport"
@@ -163,25 +158,22 @@ function MermaidFenceHostImpl({
 
 // Gantt charts use the iframe width during rendering. Measure at the message column width.
 const MEASURING_HEIGHT = 240;
-/**
- * The toolbar overlays the top of the box (8px offset + 32px compact buttons) and the box clips
- * with `overflow: hidden`, so a shorter box leaves the buttons half-clipped and unclickable.
- */
-const MIN_DIAGRAM_BOX_HEIGHT = 56;
+const MIN_DIAGRAM_HEIGHT = 56;
 const MAX_PREVIEW_HEIGHT = 480;
 const hostStyle: ViewStyle = { position: "relative" };
 const boundaryStyle: React.CSSProperties = { display: "contents" };
 const sourceContainerStyle: ViewStyle = { position: "relative" };
 /**
- * The viewport's own root is `flex: 1`, so as a flex item it has `flex-basis: 0%` and that basis
- * replaces the height below. In the markdown column there is no free space to grow into, so the
- * box collapses and the diagram is scaled down to fit a couple of pixels. Size it from the height.
+ * The viewport's own root is `flex: 1`, so as a flex item it has `flex-basis: 0%`. In the markdown
+ * column there is no free space to grow into, so the box collapses. Size it from its rows, the
+ * buttons and the diagram, which lies edge to edge: no padding.
  */
 const containerStyle: ViewStyle = {
   flexBasis: "auto",
   flexGrow: 0,
   flexShrink: 0,
   overflow: "hidden",
+  padding: 0,
   position: "relative",
 };
 const measuringStyle: ViewStyle = {

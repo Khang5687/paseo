@@ -75,7 +75,8 @@ export function paintWebViewport(input: PaintWebViewportInput): void {
     const y = row.top - input.scrollTop;
     if (row.kind === "status") {
       context.fillStyle = input.palette.foregroundMuted;
-      context.fillText(row.label, 12, y + input.model.lineHeight + 6);
+      const label = truncateCanvasText(context, row.label, input.viewportWidth - 24);
+      context.fillText(label, 12, y + input.model.lineHeight + 6);
       continue;
     }
     paintLine({

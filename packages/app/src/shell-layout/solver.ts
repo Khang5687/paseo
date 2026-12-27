@@ -37,6 +37,7 @@ import type {
 import {
   isCompactViewportWidth,
   MIN_DESKTOP_CENTER_WIDTH,
+  TOUCH_LEADING_DOCK_MIN_WIDTH,
   ZERO_SAFE_AREA_INSETS,
 } from "./viewport-model";
 
@@ -316,8 +317,21 @@ function resolveTrailingVisible(
   return false;
 }
 
-function resolveLeadingDockState(input: {
+function resolveCanDockLeading(input: {
   canDockSidebars: boolean;
+  division: DesktopDivisionLayout | null;
+  viewportWidth: number;
+  touchPrimaryPointer: boolean | undefined;
+}): boolean {
+  if (!input.canDockSidebars) return false;
+  if (input.division !== null) return true;
+  const isTouch =
+    resolveSizing({ compact: false, touchPrimaryPointer: input.touchPrimaryPointer }) === "touch";
+  return !isTouch || input.viewportWidth >= TOUCH_LEADING_DOCK_MIN_WIDTH;
+}
+
+function resolveLeadingDockState(input: {
+  canDockLeading: boolean;
   usableWidth: number;
   division: DesktopDivisionLayout | null;
   trailingDocked: boolean;
@@ -341,7 +355,7 @@ function resolveLeadingDockState(input: {
 
   const leadingMounted = input.intent.leadingMounted ?? true;
   const leadingDocked =
-    input.canDockSidebars &&
+    input.canDockLeading &&
     input.intent.chromeEnabled &&
     !input.intent.focusMode &&
     leadingMounted &&
@@ -427,11 +441,17 @@ export function solveShellLayout(viewport: ViewportSnapshot, intent: ShellIntent
     : null;
 
   // 2. Trailing and leading dock eligibility
+  const canDockLeading = resolveCanDockLeading({
+    canDockSidebars,
+    division,
+    viewportWidth: viewport.width,
+    touchPrimaryPointer: intent.touchPrimaryPointer,
+  });
   const trailingDocked =
     canDockSidebars && intent.chromeEnabled && !intent.focusMode && intent.trailingWantedOpen;
   const effectiveTrailingMinWidth = resolveEffectiveTrailingMinWidth(intent.trailingMinWidth);
   const { candidateLeadingWidth, leadingDocked } = resolveLeadingDockState({
-    canDockSidebars,
+    canDockLeading,
     usableWidth,
     division,
     trailingDocked,
@@ -534,6 +554,7 @@ export function solveShellLayout(viewport: ViewportSnapshot, intent: ShellIntent
   return {
     viewport,
     canDockSidebars,
+    canDockLeading,
     division,
     effectiveOverlay,
     leading: {

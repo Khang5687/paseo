@@ -31,8 +31,10 @@ import { Field, FormTextInput } from "@/components/ui/form-field";
 import { SettingsGroup } from "@/components/settings/headings/settings-group";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import type { PageTitleParent } from "@/components/page-layout";
+import { PageFooter } from "@/components/page-layout/footer";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { SettingsCard, SettingsDetailHeader, SettingsRow } from "@/components/settings";
+import { dropSettingsEdit, peekSettingsEdit, useSettingsEdit } from "@/settings-edits";
 import { settingsStyles } from "@/styles/settings";
 import { useProjects } from "@/hooks/use-projects";
 import type { ProjectEditFormSnapshot } from "@/projects/edit-form";
@@ -159,11 +161,16 @@ export default function ProjectSettingsScreen({
     [shownTarget],
   );
   const activeDisplayName = shownTarget?.selectedHost.projectName ?? "";
+  const activeEditKey = shownTarget ? projectConfigEditKey(shownTarget.selectedHost) : null;
+  const handleRemoved = useCallback(() => {
+    if (activeEditKey) dropSettingsEdit(activeEditKey);
+    onBackToProjects();
+  }, [activeEditKey, onBackToProjects]);
   const { isRemoving, removeProject } = useRemoveProject({
     displayName: activeDisplayName,
     hosts: activeHosts,
     targetKey,
-    onRemoved: onBackToProjects,
+    onRemoved: handleRemoved,
   });
   const handlePressRemove = useCallback(() => {
     const captured = liveTarget;
@@ -314,6 +321,10 @@ function ProjectSettingsBody({
       selectedHost.projectName,
     ],
   );
+  const editTargets = useMemo(
+    () => [{ projectId: selectedHost.projectId, client }],
+    [client, selectedHost.projectId],
+  );
   const loadedConfig: PaseoConfigRaw | null = data?.ok ? (data.config ?? {}) : null;
   const loadedRevision: PaseoConfigRevision | null = data?.ok ? data.revision : null;
   const hasUncommittedWorktreeSetupChanges =
@@ -364,10 +375,8 @@ function ProjectSettingsBody({
         key={`${selectedHost.serverId}:${selectedHost.projectId}:${editSessionId}`}
         visible={isEditSheetOpen}
         onClose={closeEditSheet}
-        serverId={selectedHost.serverId}
-        projectId={selectedHost.projectId}
+        targets={editTargets}
         projectViewKey={project.viewKey}
-        client={client}
         supportsCustomIcon={supportsCustomIcon}
         snapshot={editSnapshot}
       />
@@ -478,12 +487,17 @@ function renderContent({
     );
   }
 
-  const formKey = `${selectedHost.serverId}::${selectedHost.repoRoot}::${revisionToKey(loadedRevision)}`;
+  const editKey = projectConfigEditKey(selectedHost);
+  // Unsaved changes stay on the version they were made from: a newer file on disk then shows as a
+  // conflict when he saves, and never replaces what he typed.
+  const kept = peekSettingsEdit<ProjectConfigEdit>(editKey);
+  const revision = kept ? kept.revision : loadedRevision;
   return (
     <ProjectConfigForm
-      key={formKey}
-      baseConfig={loadedConfig}
-      revision={loadedRevision}
+      key={`${editKey}::${revisionToKey(revision)}`}
+      editKey={editKey}
+      baseConfig={kept ? kept.config : loadedConfig}
+      revision={revision}
       hasUncommittedWorktreeSetupChanges={hasUncommittedWorktreeSetupChanges}
       repoRoot={selectedHost.repoRoot}
       queryKey={queryKey}
@@ -491,6 +505,17 @@ function renderContent({
       onReload={onReload}
     />
   );
+}
+
+/** What he edits on this page, with the version of paseo.json the changes were made from. */
+interface ProjectConfigEdit {
+  config: PaseoConfigRaw;
+  revision: PaseoConfigRevision | null;
+  draft: ProjectConfigDraft;
+}
+
+function projectConfigEditKey(host: ProjectHostEntry): string {
+  return `project-config::${host.serverId}::${host.repoRoot}`;
 }
 
 function revisionToKey(revision: PaseoConfigRevision | null): string {
@@ -563,6 +588,7 @@ function errorToDetail(error: unknown): string | null {
 }
 
 interface ProjectConfigFormProps {
+  editKey: string;
   baseConfig: PaseoConfigRaw;
   revision: PaseoConfigRevision | null;
   hasUncommittedWorktreeSetupChanges: boolean;
@@ -573,6 +599,7 @@ interface ProjectConfigFormProps {
 }
 
 function ProjectConfigForm({
+  editKey,
   baseConfig,
   revision,
   hasUncommittedWorktreeSetupChanges,
@@ -585,7 +612,21 @@ function ProjectConfigForm({
   const queryClient = useQueryClient();
   const toast = useToast();
 
-  const [draft, setDraft] = useState<ProjectConfigDraft>(() => configToDraft(baseConfig));
+  const [loaded] = useState<ProjectConfigEdit>(() => ({
+    config: baseConfig,
+    revision,
+    draft: configToDraft(baseConfig),
+  }));
+  const {
+    value: { draft },
+    hasChanges,
+    read: readEdit,
+    change: changeEdit,
+    saveStarted,
+    saveFailed,
+    settle: settleEdit,
+    confirmDiscard,
+  } = useSettingsEdit(editKey, loaded);
   const [writeError, setWriteError] = useState<ProjectConfigRpcError | null>(null);
   const [editingScriptId, setEditingScriptId] = useState<string | null>(null);
 
@@ -593,6 +634,7 @@ function ProjectConfigForm({
     mutationFn: async (input: {
       config: PaseoConfigRaw;
       expectedRevision: PaseoConfigRevision | null;
+      draft: ProjectConfigDraft;
     }) => {
       return client.writeProjectConfig({
         repoRoot,
@@ -600,8 +642,10 @@ function ProjectConfigForm({
         expectedRevision: input.expectedRevision,
       });
     },
-    onSuccess: (result) => {
+    onSuccess: (result, submitted) => {
       if (result.ok) {
+        const base = { config: result.config ?? {}, revision: result.revision };
+        settleEdit({ ...base, draft: submitted.draft }, { ...base, draft: readEdit().draft });
         queryClient.setQueryData<ReadProjectConfigData>(queryKey, {
           ok: true,
           config: result.config,
@@ -618,25 +662,42 @@ function ProjectConfigForm({
         queryClient.invalidateQueries({ queryKey: ["projects"] });
         toast.show(t("settings.project.actions.saved"), { variant: "success" });
       } else {
+        saveFailed(t("settings.project.writeFailures.failedTitle"));
         setWriteError(result.error);
       }
     },
+    onError: () => saveFailed(t("settings.project.writeFailures.failedTitle")),
   });
 
   const handleSave = useCallback(() => {
     if (writeError?.code === "stale_project_config") return;
     const config = applyDraftToConfig({ draft, base: baseConfig });
-    saveMutation.mutate({ config, expectedRevision: revision });
-  }, [draft, baseConfig, revision, writeError, saveMutation]);
+    saveStarted();
+    saveMutation.mutate({ config, expectedRevision: revision, draft });
+  }, [draft, baseConfig, revision, writeError, saveMutation, saveStarted]);
 
+  const { reset: resetSave } = saveMutation;
   const handleReload = useCallback(() => {
     setWriteError(null);
+    resetSave();
     onReload();
-  }, [onReload]);
+  }, [onReload, resetSave]);
 
-  const updateDraft = useCallback((updater: (draft: ProjectConfigDraft) => ProjectConfigDraft) => {
-    setDraft((prev) => updater(prev));
-  }, []);
+  // The newer file on disk replaces the whole form, so it needs his yes when he changed something.
+  const handleReloadStale = useCallback(() => {
+    const reload = async () => {
+      if (await confirmDiscard()) handleReload();
+    };
+    void reload();
+  }, [confirmDiscard, handleReload]);
+
+  const updateDraft = useCallback(
+    (updater: (draft: ProjectConfigDraft) => ProjectConfigDraft) => {
+      const current = readEdit();
+      changeEdit({ ...current, draft: updater(current.draft) });
+    },
+    [changeEdit, readEdit],
+  );
 
   const handleSetupChange = useCallback(
     (text: string) => updateDraft((d) => ({ ...d, setupText: text })),
@@ -775,7 +836,7 @@ function ProjectConfigForm({
   );
 
   const isStale = writeError?.code === "stale_project_config";
-  const isWriteFailed = writeError?.code === "write_failed";
+  const isWriteFailed = writeError?.code === "write_failed" || saveMutation.isError;
   const saveDisabled = saveMutation.isPending || isStale || hasInvalidScripts;
 
   return (
@@ -871,55 +932,62 @@ function ProjectConfigForm({
         ))}
       </SettingsGroup>
 
-      {isStale ? (
-        <View style={styles.calloutWrap}>
-          <Alert
-            size="sm"
-            testID="stale-callout"
-            variant="error"
-            title={t("settings.project.writeFailures.staleTitle")}
-            description={t("settings.project.writeFailures.staleDescription")}
-          >
-            <Button testID="stale-callout-action-0" onPress={handleReload} variant="outline">
-              {t("settings.project.actions.reload")}
-            </Button>
-          </Alert>
-        </View>
-      ) : null}
+      <PageFooter>
+        <View style={styles.footer}>
+          {isStale ? (
+            <Alert
+              size="sm"
+              testID="stale-callout"
+              variant="error"
+              title={t("settings.project.writeFailures.staleTitle")}
+              description={t("settings.project.writeFailures.staleDescription")}
+            >
+              <Button testID="stale-callout-action-0" onPress={handleReloadStale} variant="outline">
+                {t("settings.project.actions.reload")}
+              </Button>
+            </Alert>
+          ) : null}
 
-      {isWriteFailed ? (
-        <View style={styles.calloutWrap}>
-          <Alert
-            size="sm"
-            testID="write-failed-callout"
-            variant="error"
-            title={t("settings.project.writeFailures.failedTitle")}
-            description={t("settings.project.writeFailures.failedDescription")}
-          >
-            <Button testID="write-failed-callout-action-0" onPress={handleSave} variant="outline">
-              {t("settings.project.actions.tryAgain")}
-            </Button>
-            <Button testID="write-failed-callout-action-1" onPress={handleReload} variant="outline">
-              {t("settings.project.actions.reload")}
-            </Button>
-          </Alert>
-        </View>
-      ) : null}
+          {isWriteFailed ? (
+            <Alert
+              size="sm"
+              testID="write-failed-callout"
+              variant="error"
+              title={t("settings.project.writeFailures.failedTitle")}
+              description={t("settings.project.writeFailures.failedDescription")}
+            >
+              <Button testID="write-failed-callout-action-0" onPress={handleSave} variant="outline">
+                {t("settings.project.actions.tryAgain")}
+              </Button>
+              <Button
+                testID="write-failed-callout-action-1"
+                onPress={handleReload}
+                variant="outline"
+              >
+                {t("settings.project.actions.reload")}
+              </Button>
+            </Alert>
+          ) : null}
 
-      <View style={styles.footer}>
-        <Button
-          testID="save-button"
-          accessibilityLabel={t("settings.project.actions.save")}
-          variant="default"
-          disabled={saveDisabled}
-          loading={saveMutation.isPending}
-          onPress={handleSave}
-        >
-          {saveMutation.isPending
-            ? t("settings.project.actions.saving")
-            : t("settings.project.actions.save")}
-        </Button>
-      </View>
+          <View style={styles.saveRow}>
+            <Text style={styles.saveStatus} numberOfLines={2} testID="project-settings-unsaved">
+              {hasChanges ? t("settingsHelp.unsaved.status") : ""}
+            </Text>
+            <Button
+              testID="save-button"
+              accessibilityLabel={t("settings.project.actions.save")}
+              variant="default"
+              disabled={saveDisabled}
+              loading={saveMutation.isPending}
+              onPress={handleSave}
+            >
+              {saveMutation.isPending
+                ? t("settings.project.actions.saving")
+                : t("settings.project.actions.save")}
+            </Button>
+          </View>
+        </View>
+      </PageFooter>
 
       {editingScript ? (
         <ScriptEditModal
@@ -1250,14 +1318,19 @@ const styles = StyleSheet.create((theme) => ({
   scriptKebab: {
     padding: theme.spacing[1],
   },
-  calloutWrap: {
-    marginTop: theme.spacing[3],
-  },
   footer: {
-    marginTop: theme.spacing[4],
-    marginBottom: theme.spacing[8],
+    gap: theme.spacing[3],
+  },
+  saveRow: {
     flexDirection: "row",
-    justifyContent: "flex-end",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing[3],
+  },
+  saveStatus: {
+    flex: 1,
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
   modalSection: {
     gap: theme.spacing[2],

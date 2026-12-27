@@ -1,0 +1,5 @@
+{
+  "pr": 532,
+  "title": "feat(scripts): install a new lockfile in the spare worktrees when a base brings it",
+  "tests": ["scripts/fork-worktree.test.mjs"]
+}

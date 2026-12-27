@@ -20,9 +20,10 @@ A toggle that calls `setState` directly skips the hold: on Android the expanded 
 over the next row for a frame before the list learns the new size.
 
 `triggerEdge` names the edge of the row the trigger sits on, and the strategy keeps that edge in
-place. Header triggers sit on the top edge, the default. A long user message's show more sits under
-the text it opens, so `MessagePreview` passes `{ triggerEdge: "bottom" }`: the text grows and shrinks
-above the trigger, and the rows below stay put.
+place. Header triggers sit on the top edge, the default. A long user message's **Show more** keeps the
+top edge too: you read on from the lines above it, and holding the bottom would show the end of the
+message instead. **Show less** is pressed at the end of the text, so `MessagePreview` passes
+`{ triggerEdge: "bottom" }` for it: the text shrinks above the trigger, and the rows below stay put.
 
 Following output:
 
@@ -51,6 +52,16 @@ in a layout effect, which commits before paint on web and Fabric. `onLayout` lan
 frame: a long message measured there paints capped with no fade or show more, then grows by the
 control's height a frame later. `onLayout` still tracks later size changes. A zero height comes from
 a hidden panel and is ignored.
+
+## Finished turns
+
+With "Collapse turns" on, a turn that ends folds under its summary line only while the list follows
+the end. A turn that ends while you are scrolled up stays open, since folding it would take the text
+under your eyes away, and folds when you return to the end (`turn-collapse/disclosure.ts`). The test
+is the follow state, not the distance to the end: a list 40 px short of the end is still being read.
+
+The summary line counts the replies it folded beside the commands, so a turn of only text says how
+much is under it.
 
 ## Web
 
@@ -234,6 +245,14 @@ A change in the timeline's height, such as the composer below it growing, also r
 view, and is skipped the same way. Inputs, focus moved by a keyboard, and a selection the user drags
 still scroll into view. The inverted timeline guarded this with a rule tied to the inversion, which
 went with it; keep this one while chat text is selectable.
+
+**Inputs that mount focused (Android).** An input with `autoFocus` takes focus when it attaches to
+the window, and Fabric attaches a new view before it applies the view's layout. React Native then
+reveals an empty rect at the top of the input's parent, which threw the timeline up to a screen
+away and dropped the end pin: a Run card's password box mounts focused, and mounts again after every
+Send. `PaseoScrollView` skips the focus scroll for a view that is not laid out yet. The input still
+reveals itself once laid out, when the focused text view brings its cursor on screen with its real
+rect.
 
 Remove the content clamp and removed-anchor overrides once the installed React Native includes
 their fixes.

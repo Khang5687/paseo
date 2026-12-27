@@ -9,6 +9,7 @@ import {
   openFileFromExplorer,
 } from "../support/helpers/file-explorer";
 import { gotoWorkspace } from "../support/helpers/launcher";
+import { markdownEditor } from "../support/helpers/markdown-editor";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { withInstalledDirectoryPlugins } from "../support/helpers/plugin-fixture";
 import { seedWorkspace } from "../support/helpers/seed-client";
@@ -122,7 +123,7 @@ function viewControl(page: Page) {
 async function selectFileView(page: Page, view: "Preview" | "Source") {
   const option = viewControl(page).getByRole("button", { name: view, exact: true });
   await option.click();
-  await expect(option).toHaveAttribute("aria-selected", "true");
+  await expect(option).toHaveAttribute("aria-pressed", "true");
 }
 
 function filePanelPicker(page: Page) {
@@ -130,7 +131,7 @@ function filePanelPicker(page: Page) {
 }
 
 async function expectBuiltinMarkdown(page: Page, heading: string): Promise<void> {
-  await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+  await expect(markdownEditor(page)).toContainText(heading);
 }
 
 async function expectPluginMarkdown(page: Page, name: string): Promise<void> {

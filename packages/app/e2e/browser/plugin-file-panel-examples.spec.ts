@@ -10,6 +10,7 @@ import {
   openFileFromExplorer,
 } from "../support/helpers/file-explorer";
 import { gotoWorkspace } from "../support/helpers/launcher";
+import { markdownEditor } from "../support/helpers/markdown-editor";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { copyPluginExample, withInstalledPreparedPlugins } from "../support/helpers/plugin-fixture";
 import { seedWorkspace } from "../support/helpers/seed-client";
@@ -90,7 +91,7 @@ async function selectFileView(page: Page, view: "Preview" | "Source") {
     .filter({ visible: true })
     .getByRole("button", { name: view, exact: true });
   await option.click();
-  await expect(option).toHaveAttribute("aria-selected", "true");
+  await expect(option).toHaveAttribute("aria-pressed", "true");
 }
 
 /** The browser's PDF viewer in the mounted frame; a remounted pane leaves old frames detached. */
@@ -227,7 +228,7 @@ async function runDirectoryExamplesJourney(page: Page) {
       // "Open with…" switches to Paseo's Markdown panel; its Source view is the editor, with the
       // cursor and vim mode in the panel's toolbar.
       await openWithFromTabMenu(page, "notes.md", "Markdown — Paseo");
-      await expect(page.getByRole("heading", { name: "Edited by Rich Markdown" })).toBeVisible();
+      await expect(markdownEditor(page)).toContainText("Edited by Rich Markdown");
       await selectFileView(page, "Source");
       const source = page.getByTestId("file-source-editor").filter({ visible: true });
       await expect(source.locator(".cm-content")).toContainText("Edited by Rich Markdown");

@@ -1556,7 +1556,7 @@ test.skipIf(process.platform !== "linux" || !existsSync("/usr/sbin/sshd"))(
     );
     await writeFile(
       join(root, "ssh"),
-      `#!/bin/sh\nprintf 'attempt\\n' >> '${root}/attempts'\nexec /usr/bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile='${root}/known_hosts' -i '${root}/client' "$@"\n`,
+      `#!/bin/sh\nprintf 'attempt\\n' >> '${root}/attempts'\nexec /usr/bin/ssh -o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile='${root}/known_hosts' -i '${root}/client' "$@"\n`,
     );
     await chmod(join(root, "ssh"), 0o700);
     const originalPath = process.env.PATH;
@@ -1932,6 +1932,139 @@ test(
 );
 
 test(
+  "archive, cancel, kill, set mode, update and search agents act on the named host only",
+  { timeout: 30000 },
+  async () => {
+    const a = await daemon();
+    const b = await daemon();
+    const { paseo, client: aClient } = await api(a);
+    await paseo.hosts.add({ connection: `127.0.0.1:${b.port}`, label: "Fleet B" });
+    const directory = await online(paseo);
+    const workspace = await paseo.workspaces.create({
+      source: { kind: "directory", path: a.workDir },
+    });
+    const caller = await workspace.agents.create({
+      config: { provider: "claude/claude-test" },
+      title: "Tool caller",
+    });
+    const mcp = new Client({ name: "fleet-agent-tools", version: "1" });
+    cleanup.push(() => mcp.close());
+    await mcp.connect(mcpTransport(a, caller.id));
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await mcp.callTool({ name, arguments: args });
+      expect(response.isError, JSON.stringify(response)).not.toBe(true);
+      return z.record(z.string(), z.unknown()).parse(response.structuredContent);
+    };
+    const serverId = directory.hosts[0]!.serverId!;
+    const selfId = directory.self.serverId;
+    const destination = await call("create_workspace", {
+      serverId,
+      isolation: "local",
+      path: b.workDir,
+      title: "Destination workspace",
+    });
+    const createRemote = async (title: string) =>
+      String(
+        (
+          await call("create_agent", {
+            serverId,
+            workspaceId: destination.workspaceId,
+            title,
+            provider: "claude/claude-test",
+            initialPrompt: "Nothing to do",
+            notifyOnFinish: false,
+          })
+        ).agentId,
+      );
+    const remoteId = await createRemote("Remote victim");
+    const killId = await createRemote("Remote kill target");
+    const bApi = await api(b);
+    await bApi.client.waitForFinish(remoteId, 10000);
+    await bApi.client.waitForFinish(killId, 10000);
+    // Same ID on A: a call that ignored serverId would hit this agent instead.
+    await aClient.createAgent({
+      agentId: remoteId,
+      provider: "claude",
+      model: "claude-test",
+      cwd: a.workDir,
+      workspaceId: workspace.id,
+      title: "Local twin",
+    });
+    const remote = async () => (await bApi.client.fetchAgent(remoteId))!.agent;
+    const twin = async () => (await aClient.fetchAgent(remoteId))!.agent;
+
+    expect(await call("search_agents", { serverId, query: "victim" })).toMatchObject({
+      serverId,
+      results: [expect.objectContaining({ agentId: remoteId, title: "Remote victim" })],
+    });
+    expect((await call("search_agents", { query: "victim" })).results).toEqual([]);
+    expect(await call("search_agents", { serverId: selfId, query: "twin" })).toMatchObject({
+      serverId: selfId,
+      results: [expect.objectContaining({ agentId: remoteId, title: "Local twin" })],
+    });
+
+    const twinMode = (await twin()).currentModeId;
+    expect(
+      await call("set_agent_mode", { serverId, agentId: remoteId, modeId: "full-access" }),
+    ).toMatchObject({ success: true, newMode: "full-access", serverId });
+    expect((await remote()).currentModeId).toBe("full-access");
+    expect((await twin()).currentModeId).toBe(twinMode);
+
+    expect(
+      await call("update_agent", { serverId, agentId: remoteId, name: "Renamed remotely" }),
+    ).toMatchObject({ success: true, serverId });
+    expect((await remote()).title).toBe("Renamed remotely");
+    expect((await twin()).title).toBe("Local twin");
+    expect(
+      await call("update_agent", {
+        serverId,
+        agentId: remoteId,
+        settings: { modeId: "default" },
+      }),
+    ).toMatchObject({ success: true, serverId });
+    expect((await remote()).currentModeId).toBe("default");
+    expect((await remote()).title).toBe("Renamed remotely");
+    expect((await twin()).currentModeId).toBe(twinMode);
+
+    expect(await call("cancel_agent", { serverId, agentId: remoteId })).toMatchObject({
+      success: true,
+      serverId,
+    });
+
+    expect(await call("kill_agent", { serverId, agentId: killId })).toMatchObject({
+      success: true,
+      serverId,
+    });
+    expect((await bApi.client.fetchAgent(killId))!.agent.status).toBe("closed");
+    expect((await remote()).status).not.toBe("closed");
+
+    expect(await call("archive_agent", { serverId, agentId: remoteId })).toMatchObject({
+      success: true,
+      serverId,
+    });
+    expect((await remote()).archivedAt).toEqual(expect.any(String));
+    expect((await twin()).archivedAt).toBeNull();
+
+    for (const selector of [{}, { serverId: selfId }]) {
+      const id = String(
+        (
+          await call("create_agent", {
+            workspaceId: workspace.id,
+            title: "Local archive target",
+            provider: "claude/claude-test",
+            initialPrompt: "Nothing to do",
+            notifyOnFinish: false,
+          })
+        ).agentId,
+      );
+      await aClient.waitForFinish(id, 10000);
+      await call("archive_agent", { ...selector, agentId: id });
+      expect((await aClient.fetchAgent(id))!.agent.archivedAt).toEqual(expect.any(String));
+    }
+  },
+);
+
+test(
   "a background caller's MCP and SDK children and workspaces on B are background unless it overrides",
   { timeout: 30000 },
   async () => {
@@ -2178,6 +2311,100 @@ test(
         (row) => row.item.type === "user_message" && row.item.text === "HUMAN_PROMPT",
       ),
     ).toBe(true);
+  },
+);
+
+test(
+  "a hidden chat's message to another host arrives as the owner's ask and never names the chat there",
+  { timeout: 30000 },
+  async () => {
+    const prompts: string[] = [];
+    const promptsOnA: string[] = [];
+    const a = await daemon({
+      agentClients: createTestAgentClients({
+        onStartTurn: (prompt) => promptsOnA.push(JSON.stringify(prompt)),
+      }),
+    });
+    const b = await daemon({
+      agentClients: createTestAgentClients({
+        onStartTurn: (prompt) => prompts.push(JSON.stringify(prompt)),
+      }),
+    });
+    const origin = await api(a);
+    const destination = await api(b);
+    await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
+    const bId = (await online(origin.paseo)).hosts[0]!.serverId!;
+    const start = async (host: Awaited<ReturnType<typeof api>>, cwd: string, title: string) => {
+      const workspace = await host.paseo.workspaces.create({
+        source: { kind: "directory", path: cwd },
+      });
+      return await workspace.agents.create({
+        config: { provider: "claude/claude-test", modeId: "full-access" },
+        title,
+      });
+    };
+    const sender = await start(origin, a.workDir, "Coach Marvin");
+    const recipient = await start(destination, b.workDir, "Builder");
+    await a.daemon.agentManager.setHiddenFromAgents(sender.id, true);
+
+    const mcp = new Client({ name: "hidden-chat", version: "1" });
+    cleanup.push(() => mcp.close());
+    await mcp.connect(mcpTransport(a, sender.id));
+    const sent = await mcp.callTool({
+      name: "send_agent_prompt",
+      arguments: { serverId: bId, agentId: recipient.id, prompt: "Ship the build" },
+    });
+    expect(sent.isError, JSON.stringify(sent)).not.toBe(true);
+
+    await expect.poll(() => prompts, { timeout: 10000 }).toHaveLength(1);
+    expect(prompts[0]).toContain('kind=\\"owner-relay\\"');
+    const received = async () =>
+      (await destination.client.fetchAgentTimeline(recipient.id)).entries.flatMap(({ item }) =>
+        item.type === "tool_call" && item.agentMessage ? [item.agentMessage] : [],
+      );
+    await expect.poll(received, { timeout: 10000 }).toEqual([
+      {
+        event: "message",
+        sender: { id: "owner", title: "The owner, passed on by a helper" },
+        text: "Ship the build",
+        ownerRelay: {},
+      },
+    ]);
+    // An agent it starts there carries no link to it, and still reports back to it.
+    const created = await mcp.callTool({
+      name: "create_agent",
+      arguments: {
+        serverId: bId,
+        workspaceId: (await destination.client.fetchAgent(recipient.id))!.agent.workspaceId,
+        provider: "claude/claude-test",
+        title: "Helper",
+        initialPrompt: "Look around",
+        settings: { modeId: "full-access" },
+      },
+    });
+    expect(created.isError, JSON.stringify(created)).not.toBe(true);
+    const childId = (created.structuredContent as { agentId: string }).agentId;
+    await expect
+      .poll(() => promptsOnA.join(), { timeout: 10000 })
+      .toContain(`Agent ${childId} (Helper) finished.`);
+    const child = (await destination.client.fetchAgent(childId))!.agent;
+    expect(child.title).toBe("Helper");
+
+    const onB = [...prompts, JSON.stringify([await received(), child])].join("\n");
+    expect(onB).not.toContain(sender.id);
+    expect(onB).not.toContain("Coach Marvin");
+
+    const answer = await mcp.callTool({
+      name: "respond_to_permission",
+      arguments: {
+        serverId: bId,
+        agentId: recipient.id,
+        requestId: "any",
+        response: { behavior: "allow" },
+      },
+    });
+    expect(answer.isError).toBe(true);
+    expect(JSON.stringify(answer)).toContain("Only the owner can answer this");
   },
 );
 
@@ -2632,7 +2859,7 @@ async function subscribedRemoteChild(
 }
 
 test.each(["removed", "disabled"] as const)(
-  "%s remote destination handles durable subscription appropriately (removed cleans up, disabled retries until back online)",
+  "%s remote destination: removal reports unknown child status, an unreachable host keeps the durable subscription until it answers",
   { timeout: 30000 },
   async (availability) => {
     const finish = Promise.withResolvers<void>();
@@ -2659,18 +2886,21 @@ test.each(["removed", "disabled"] as const)(
       expect(parentPrompts).toHaveLength(1);
       expect(await readSavedSubscriptions(a.paseoHome)).toEqual([]);
     } else {
-      // Transiently disabled host: durable subscription retries with backoff instead of dying!
+      // An unreachable host is not an outcome. The child finishes while the origin cannot see it.
       await origin.paseo.hosts.update(saved.registrationId, { enabled: false });
       await new Promise((r) => setTimeout(r, 1500));
       expect(parentPrompts).toEqual([]);
       expect(await readSavedSubscriptions(a.paseoHome)).toHaveLength(1);
-      await origin.paseo.hosts.update(saved.registrationId, { enabled: true });
-      await online(origin.paseo);
       finish.resolve();
       const completed = await destination.client.waitForFinish(childId, 5000);
       expect(completed.final?.status).toBe("idle");
-      await expect.poll(() => parentPrompts, { timeout: 15000 }).toHaveLength(1);
+      expect(parentPrompts).toEqual([]);
+      await origin.paseo.hosts.update(saved.registrationId, { enabled: true });
+      await online(origin.paseo);
+      await expect.poll(() => parentPrompts, { timeout: 20000 }).toHaveLength(1);
       expect(parentPrompts[0]).toContain('event="finished"');
+      expect(parentPrompts[0]).toContain(`Server: ${serverId}`);
+      expect(parentPrompts[0]).not.toContain("is unknown.");
       expect(await readSavedSubscriptions(a.paseoHome)).toHaveLength(1);
     }
   },

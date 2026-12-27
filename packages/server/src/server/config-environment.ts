@@ -1,11 +1,15 @@
 import { stripLinuxDesktopRuntimeEnv } from "./paseo-env.js";
 
 // Daemon configuration inputs. General provider credentials and executable/runtime
-// controls remain available to managed launches and their agent processes.
+// controls remain available to managed launches and their agent processes. So does
+// PASEO_PRIVATE_ENV: without it the credentials it names would reach those agents.
 export const DAEMON_SETTING_ENV_KEYS = [
+  "ELEVENLABS_BASE_URL",
+  "ELEVENLABS_VOICE_ID",
   "MCP_DEBUG",
   "OPENAI_STT_BASE_URL",
   "OPENAI_TTS_BASE_URL",
+  "OPENROUTER_BASE_URL",
   "PASEO_ALLOWED_HOSTS",
   "PASEO_APP_BASE_URL",
   "PASEO_CORS_ORIGINS",
@@ -69,6 +73,9 @@ const CONFIG_CONTEXT_ENV_KEYS = [
   "OPENAI_BASE_URL",
   "OPENAI_STT_API_KEY",
   "OPENAI_TTS_API_KEY",
+  "ELEVENLABS_API_KEY",
+  "OPENROUTER_API_KEY",
+  "MISTRAL_VIBE_API_KEY",
 ] as const;
 
 export function configurationEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

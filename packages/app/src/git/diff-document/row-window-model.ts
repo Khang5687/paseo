@@ -68,13 +68,17 @@ export class RowWindowModel {
   private pending: Pick<DiffScrollState, "verticalOffset" | "verticalPosition"> | null;
   private onScreen: OnScreen | null = null;
   private scrollReady = false;
+  /** Some files stand in for lines the host has yet to send, so nothing below them is in place. */
+  private isArriving: boolean;
   // Wrapped heights hold for one font size at one row width. The width comes with each row's own
   // report, so it does not matter whether the viewport's new width arrives before or after.
   private readonly measured = new WeakMap<object, Measurements>();
   private readonly estimates = new WeakMap<readonly WindowedFile[], Map<object, number>>();
 
-  constructor(saved?: DiffScrollState) {
-    this.offset = saved?.verticalOffset ?? 0;
+  constructor(saved?: DiffScrollState, isArriving = false) {
+    // The view stays at the top while a saved position waits for its lines.
+    this.offset = isArriving ? 0 : (saved?.verticalOffset ?? 0);
+    this.isArriving = isArriving;
     this.pending =
       saved && saved.verticalOffset > 0
         ? { verticalOffset: saved.verticalOffset, verticalPosition: saved.verticalPosition }
@@ -122,10 +126,12 @@ export class RowWindowModel {
     files: readonly WindowedFile[],
     geometry: RowWindowGeometry,
     scrollReady: boolean,
+    isArriving = false,
   ): CommitResult {
     const previous = this.onScreen;
     this.onScreen = { files, geometry };
     this.scrollReady = scrollReady;
+    this.isArriving = isArriving;
     const restored = this.consumePending();
     if (restored) return { kind: "scroll", update: restored };
     // Collapsing or replacing files is the reader's own change, which scrolling does not undo.
@@ -161,7 +167,7 @@ export class RowWindowModel {
       this.pending = { verticalOffset: offset, verticalPosition: position };
       return { kind: "queued" };
     }
-    this.pending = null;
+    this.pending = this.isArriving ? { verticalOffset: offset, verticalPosition: position } : null;
     return { kind: "scroll", update: { offset, position, sticky: this.stickyHeader() } };
   }
 
@@ -172,15 +178,22 @@ export class RowWindowModel {
 
   /** Records a user scroll and derives both its saved position and sticky header in one pass. */
   scrolled(offset: number): ScrollStateUpdate {
+    // The scroll view also reports the jumps made here, which must not drop what they wait for.
+    const isReaderScrolling = Math.abs(offset - this.offset) > 1;
+    if (isReaderScrolling || !this.isArriving) this.pending = null;
     this.offset = offset;
-    this.pending = null;
     return this.describeOffset(offset);
   }
 
   private consumePending(): ScrollStateUpdate | null {
     if (!this.scrollReady || !this.pending || !this.onScreen) return null;
     const saved = this.pending;
-    this.pending = null;
+    if (this.isArriving) {
+      // A header is there from the start and is followed as files arrive above it. A line is not.
+      if (saved.verticalPosition?.rowIndex !== -1) return null;
+    } else {
+      this.pending = null;
+    }
     this.offset = this.offsetOf(saved.verticalPosition) ?? saved.verticalOffset;
     return this.describeOffset(this.offset);
   }

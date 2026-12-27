@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { terminateWithTreeKill } from "../../../../utils/tree-kill.js";
 
+import { noteWork } from "../../../stop-recorder.js";
 import { ProviderLineReader, ProviderStreamLimitError } from "../jsonl-frame-decoder.js";
 
 // A measured long-thread resume was 19.75 MB; preserve the existing 32 MiB fixture
@@ -253,7 +254,11 @@ export class CodexAppServerClient {
       },
       (error) => this.handleStreamLimit(error),
     );
-    const onData = (chunk: Buffer | string) => reader.write(chunk);
+    const onData = (chunk: Buffer | string) => {
+      const startedAt = performance.now();
+      reader.write(chunk);
+      noteWork("providerOutput", startedAt, "codex");
+    };
     child.stdout.on("data", onData);
     this.stdoutLineReader = {
       close: () => {

@@ -10,6 +10,8 @@ An action id such as `paseo/workspace.tab.next` is the only key for dispatch, ba
 
 A mounted surface supplies behavior with `useActionHandler(actionId, handler, { enabled, scope })`. Dispatch tries handlers in active action scopes innermost first, then unscoped handlers while no overlay covers the app, with the earliest registration first among equals. When every handler declines, the action's own `run` handles it. The app shell supplies `run` for the core actions no screen owns (`APP_SHELL_ACTION_IDS` in [`app-shell-runs.ts`](../packages/app/src/core-actions/internal/app-shell-runs.ts)). Every other core action has no `run`, so it can run only while a surface handles it. Do not give such an action a declining `run`: an action with a `run` counts as available, and its chords then reserve a first step that another shortcut needs.
 
+The app shell also mounts handlers for actions a screen owns, in no scope, so the screen's own handler comes first and an open overlay keeps the key. "Focus message input" is one: on a tab without a message box it opens the workspace's chat ([`message-box.ts`](../packages/app/src/core-actions/internal/message-box.ts)). Code that only hands focus back must not dispatch that action, or it moves the user to another tab; it calls `returnFocusToMessageBox`.
+
 A handler declines only by returning `{ handled: false }` synchronously. Any other return, including a promise, counts as handled. Express which handler wins with `enabled` and scopes, not with mount order.
 
 Finite variants are separate actions: `workspace.tab.next` and `workspace.tab.previous`, one action per `message-input.*` operation. Only a binding declared with `Digit` supplies data, as `index`. It keeps supplying the pressed digit when an override narrows it to one digit, because Settings saved captured digits literally before it captured number groups.
@@ -40,6 +42,8 @@ An action scope is different from the focus scope in a binding's `when` clause. 
 A binding has an id, an action id, a combo and a `when` clause. User overrides are keyed by binding id, so never rename a shipped id, even when its combo changes (`agent-new-cmd-shift-o-mac` is bound to Cmd+O).
 
 Among bindings that match the same key in the same context, a user-set binding wins over a default, then the earliest registered wins. If its action declines, the registry tries the next matching binding. A chord's first step is reserved only while the chord's action can run. On every step, a key continues a chord only when the chord ranks ahead of every runnable binding that the key completes. A plugin's default `Mod+K J` therefore leaves Ctrl+K to the Command Center until the user sets that chord, and a saved `Ctrl+G J K` continues past a default `Ctrl+G J`.
+
+A binding with `repeat: false` runs once per press. While the key stays down after it ran, the registry swallows the repeats, also when the press moved the focus into a text. Without that, holding Option+J in a browser on a Mac types "∆".
 
 Settings → Shortcuts asks the registry about every captured combo with `checkCapture` (`canFire`, `conflicts`). A combo that can never fire for that binding is refused with a reason and cannot be saved: an unmodified or Shift-only printable key on a binding whose `when` only holds while typing, such as mode cycle on `Shift+M`. A combo that shares a key press with another binding is saved and shown on both rows as "Also used by …", and the user-set binding runs. The shipped defaults share no key press, so a fresh install shows no warning.
 
@@ -74,6 +78,49 @@ panel visibility leaves number shortcuts with no targets after a compact startup
 Composer send-key customization remains a separate capability. Native retains its
 existing Return submission path; advertising its web-only customization would expose
 settings the native composer does not implement.
+
+## Digit groups
+
+Three bindings share the digit keys, one per modifier set:
+
+| Jump                                                                                             | Mac desktop | Windows/Linux desktop | Web           |
+| ------------------------------------------------------------------------------------------------ | ----------- | --------------------- | ------------- |
+| Nth project in the [project strip](sidebar-project-strip.md), reopening its last chat on desktop | Cmd+1-9     | Ctrl+1-9              | Alt+1-9       |
+| Nth sidebar row                                                                                  | Cmd+Alt+1-9 | Ctrl+Alt+1-9          | Ctrl+Alt+1-9  |
+| Nth tab                                                                                          | Ctrl+1-9    | Alt+1-9               | Alt+Shift+1-9 |
+
+Projects take the plainest chord because there are few of them and their order is stable; rows shift as agents start and finish. Web cannot use Cmd/Ctrl+digit, since the browser owns its tab keys.
+
+Holding a group's modifiers shows that group's number badges, and only that group's. `resolveShortcutBadgeTarget` matches the held set exactly, so Cmd shows project numbers and Cmd+Alt shows row numbers. The badges read the effective bindings, so a rebind moves them too; a binding with a fixed digit, a second chord step, or no modifier shows none.
+
+Windows reports AltGr as Ctrl+Alt, so AltGr+7 on a German layout arrives as Ctrl+Alt+7 with `key` `{`. A digit binding on non-Mac does not match Ctrl+Alt when `key` is a character other than a digit, which leaves AltGr text to the input and keeps the row jump on layouts where Ctrl+Alt+7 still reports `7`.
+
+## Jump keys
+
+| Jump                                                           | Mac desktop              | Windows/Linux desktop    | Web                  |
+| -------------------------------------------------------------- | ------------------------ | ------------------------ | -------------------- |
+| Switch recent workspace (Shift goes back), upstream's switcher | Ctrl+Tab, Ctrl+Shift+Tab | Ctrl+Tab, Ctrl+Shift+Tab | Alt+\`, Alt+Shift+\` |
+| Go to what waits for me, in any project                        | Cmd+J                    | Ctrl+J                   | Alt+J                |
+
+The switcher (`packages/app/src/workspace-switcher`) works from terminal focus too; web uses Alt+\` because the browser owns Ctrl+Tab. A quick tap opens the previous workspace, holding shows the list, and releasing the modifier opens the pick. Web uses Alt+J because the browser owns Cmd/Ctrl+J for downloads. Ctrl+J is off in the terminal, where it types a newline.
+
+Cmd+J also puts the keyboard where you answer: on the permission or plan box, or in the first open question's field (`packages/app/src/waiting-focus`). In a chat that waits itself, the first press goes to its own box, the next presses to the other boxes of its workspace, then to the next workspace. The box takes the focus, never its Allow button, so an Enter you still hold answers nothing; Tab goes on to the buttons. A key you type or a click before the box shows cancels the move. The Command Center lists the same action while a chat waits. iOS and Android have no focus to give a box: there the chat opens and its questions panel with it.
+
+Find in the open chat (`paseo/agent.find`) is Cmd+F on Apple devices and Ctrl+F elsewhere, on a
+hardware keyboard too. It runs in the chat of the focused pane. A focused terminal, a browser pane
+and a file tab have their own Find on that key, so its binding leaves out the `terminal` and
+`browser` focus scopes and its handler is off while another tab of the main panes has the focus.
+Ctrl+F on a Mac or an iPad moves the text caret, so nothing binds it there.
+
+The tab docked in the Explorer sidebar counts as focused together with the main pane's. With a chat
+in both, the one that mounted first opens Find, wherever you clicked last. With a chat in one and a
+file in the other, the chat takes the key.
+
+The control board runs no shortcuts. In a browser and in the desktop app its chat listens for the
+default key itself (`useChatFindShortcutOutsideShell`), so a changed key does not apply there.
+
+Screenshot with plain background (Cmd+Shift+2) exists only in the Mac desktop app; see
+[Screenshots with a plain background](skins.md#screenshots-with-a-plain-background).
 
 ## Native sources
 
@@ -150,6 +197,13 @@ does not need a DOM ref. Web adds focus trapping and restoration through its ada
 Declaring Tab takes it from the web focus trap and hands it to `onKeyDown`; the command
 center rotates its tabs with it. Native sources drop Tab from the declarations.
 
+On the web the keyboard goes back to where it was when the overlay opened. That place is often gone:
+the menu row that opened a dialog closed with its menu. Then the open chat's message box takes it, on a
+fine pointer only (`packages/app/src/keyboard/focus-return.ts`). `confirmDialog` does the same after a
+No; after a Yes the thing he agreed to decides. An overlay with a `restoreFocusRef`, such as a menu and
+its trigger, returns there or nowhere. The message box is a stand-in until he types or clicks: a
+terminal that opens meanwhile takes the keyboard from it.
+
 Capture a global overlay’s layer in state for its opening lifetime. Memo caches can
 be discarded or removed by React Compiler; recomputing against the registry lets an
 open modal rise above its own children and creates competing focus traps.
@@ -179,8 +233,14 @@ surface must not clear a newer owner's declaration during a tab switch. Web keep
 its DOM-derived scope.
 
 Escape interrupts an agent only in the message input or an unclaimed surface.
+While the composer's `/` or `@` list is open, the composer's handler closes the list instead.
 A focused terminal excludes that binding. The source leaves terminal Escape alone;
-terminal Escape/Ctrl forwarding is a separate feature.
+terminal Escape/Ctrl forwarding is a separate feature. `` Ctrl+` ``, the terminal drawer
+toggle on every platform, is the exception: it fires from a focused terminal so the
+same key hides the drawer and returns focus to the composer
+([terminal-drawer.md](terminal-drawer.md)). It is VS Code's Toggle Terminal key. It
+used to be a second key for the Explorer sidebar, which keeps Cmd+E and Ctrl+E.
+Ctrl+J was not an option: it is "next waiting" and a terminal newline.
 
 Terminal arrows never pass through the shortcut pipeline. The Android hardware
 module claims them while the terminal's native input (`nativeID`) owns the focus,

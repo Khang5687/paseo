@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { buildCreateAgentPreferences, buildSeededHost } from "./daemon-registry";
 import { blockDeveloperDaemon } from "./developer-daemon";
 import { getE2EDaemonPort } from "./daemon-port";
@@ -48,18 +48,14 @@ export interface IdleAgentSeedClient {
   ): Promise<{ status: string }>;
 }
 
-async function seedIdleAgent(
+export async function createMockIdleAgent(
   client: IdleAgentSeedClient,
   input: { cwd: string; workspaceId: string; title: string },
-  provider: {
-    provider: string;
-    model: string;
-    modeId: string;
-    featureValues?: Record<string, unknown>;
-  },
 ): Promise<ArchiveTabAgent> {
   const created = await client.createAgent({
-    ...provider,
+    provider: "mock",
+    model: "e2e-fast-stream",
+    modeId: "load-test",
     cwd: input.cwd,
     workspaceId: input.workspaceId,
     title: input.title,
@@ -80,31 +76,8 @@ async function seedIdleAgent(
   };
 }
 
-export async function createIdleAgent(
-  client: IdleAgentSeedClient,
-  input: { cwd: string; workspaceId: string; title: string },
-): Promise<ArchiveTabAgent> {
-  return seedIdleAgent(client, input, {
-    provider: "opencode",
-    model: "opencode/gpt-5-nano",
-    // OpenCode has no "bypassPermissions" mode (that's Claude's). Use build with
-    // auto_accept for unattended full access — mode validation now rejects modes
-    // the provider doesn't define.
-    modeId: "build",
-    featureValues: { auto_accept: true },
-  });
-}
-
-export async function createMockIdleAgent(
-  client: IdleAgentSeedClient,
-  input: { cwd: string; workspaceId: string; title: string },
-): Promise<ArchiveTabAgent> {
-  return seedIdleAgent(client, input, {
-    provider: "mock",
-    model: "e2e-fast-stream",
-    modeId: "load-test",
-  });
-}
+/** Upstream seeds these with OpenCode; the fork's browser jobs have no OpenCode, so they use the mock. */
+export const createIdleAgent = createMockIdleAgent;
 
 export async function archiveAgentFromDaemon(
   client: { archiveAgent(agentId: string): Promise<{ archivedAt: string }> },
@@ -128,7 +101,12 @@ export async function fetchAgentArchivedAt(
   return result.agent.archivedAt ?? null;
 }
 
-export async function primeAdditionalPage(page: Page): Promise<void> {
+/**
+ * Seeds a second page's storage and blocks the real daemon port, without loading the app. The
+ * seed runs on every navigation, so the page's first `goto` can go straight to the route it needs:
+ * each app boot costs 10 s or more on a loaded e2e host.
+ */
+export async function seedAdditionalPage(page: Page): Promise<void> {
   const seedNonce = randomUUID();
   const { daemon, preferences } = buildSeededStoragePayload();
 
@@ -152,6 +130,10 @@ export async function primeAdditionalPage(page: Page): Promise<void> {
     },
     { daemon, preferences, seedNonce },
   );
+}
+
+export async function primeAdditionalPage(page: Page): Promise<void> {
+  await seedAdditionalPage(page);
   await page.goto("/");
 }
 
@@ -194,17 +176,11 @@ export async function openWorkspaceWithAgents(
 }
 
 export async function expectWorkspaceTabVisible(page: Page, agentId: string): Promise<void> {
-  await expect(
-    page.getByTestId(`workspace-tab-agent_${agentId}`).filter({ visible: true }).first(),
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(visibleWorkspaceAgentTab(page, agentId).first()).toBeVisible({ timeout: 30_000 });
 }
 
 export async function expectWorkspaceTabHidden(page: Page, agentId: string): Promise<void> {
-  await expect(
-    page.getByTestId(`workspace-tab-agent_${agentId}`).filter({ visible: true }),
-  ).toHaveCount(0, {
-    timeout: 30_000,
-  });
+  await expect(visibleWorkspaceAgentTab(page, agentId)).toHaveCount(0, { timeout: 30_000 });
 }
 
 export async function expectWorkspaceArchiveOutcome(
@@ -215,13 +191,22 @@ export async function expectWorkspaceArchiveOutcome(
   await expectWorkspaceTabVisible(page, input.survivingAgentId);
 }
 
+function visibleWorkspaceAgentTab(page: Page, agentId: string): Locator {
+  return page.getByTestId(`workspace-tab-agent_${agentId}`).filter({ visible: true });
+}
+
+export async function expectWorkspaceAgentTabSelected(page: Page, agentId: string): Promise<void> {
+  await expect(visibleWorkspaceAgentTab(page, agentId)).toHaveAttribute("aria-selected", "true");
+}
+
 export async function selectWorkspaceAgentTab(page: Page, agentId: string): Promise<void> {
-  const tab = page.getByTestId(`workspace-tab-agent_${agentId}`).filter({ visible: true });
-  await tab.click();
-  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await visibleWorkspaceAgentTab(page, agentId).click();
+  await expectWorkspaceAgentTabSelected(page, agentId);
 }
 
 export async function closeActiveAgentWithShortcut(page: Page, agentId: string): Promise<void> {
+  // Closing a root agent tab archives it, which asks first.
+  page.once("dialog", (dialog) => void dialog.accept());
   await page.keyboard.press("Alt+Shift+w");
   await expectWorkspaceTabHidden(page, agentId);
 }
@@ -231,6 +216,8 @@ export async function closeWorkspaceAgentTab(page: Page, agentId: string): Promi
     visible: true,
   });
   await expect(closeButton.first()).toBeVisible({ timeout: 30_000 });
+  // Closing a root agent tab archives it, which asks first.
+  page.once("dialog", (dialog) => void dialog.accept());
   await closeButton.first().click();
   await expectWorkspaceTabHidden(page, agentId);
 }

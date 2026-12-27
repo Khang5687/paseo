@@ -9,7 +9,7 @@ import {
 
 describe("sidebar sort", () => {
   it("offers each grouping its own sorts", () => {
-    expect(offeredSidebarSorts("project")).toEqual(["manual", "created", "lastPrompt"]);
+    expect(offeredSidebarSorts("project")).toEqual(["manual", "created", "lastPrompt", "urgent"]);
     expect(offeredSidebarSorts("status")).toEqual([]);
     expect(offeredSidebarSorts("none")).toEqual([
       "created",

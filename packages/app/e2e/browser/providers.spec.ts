@@ -482,7 +482,7 @@ test("duplicates a provider, configures it, renames it and deletes it", async ({
 
     await test.step("copies the terminal sign-in command", async () => {
       const mode = (name: string) => page.getByRole("button", { name, exact: true });
-      await expect(mode("Default")).toHaveAttribute("aria-selected", "true");
+      await expect(mode("Default")).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("provider-sign-in-command")).toHaveCount(0);
       await mode("Custom").click();
       await saveProviderText(page, { field: "Config folder", value: "/tmp/paseo-custom-login" });

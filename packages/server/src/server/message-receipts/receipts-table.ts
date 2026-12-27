@@ -73,6 +73,12 @@ export class MessageReceiptsTable {
     });
   }
 
+  delete(key: string): void {
+    this.database.write((sql) => {
+      sql.run("DELETE FROM message_receipts WHERE receipt_key = ?", key);
+    });
+  }
+
   getMeta(key: string): string | null {
     const row = this.database.read((sql) =>
       sql.get<{ value: string }>("SELECT value FROM message_receipts_meta WHERE key = ?", key),

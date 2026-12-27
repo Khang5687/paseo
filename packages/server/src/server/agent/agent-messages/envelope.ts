@@ -1,4 +1,6 @@
-import { renderPromptAttachmentAsText } from "../prompt-attachments.js";
+import { OWNER_RELAY_SENDER } from "@getpaseo/protocol/agent-message";
+import type { UserMessageAttachmentFile } from "@getpaseo/protocol/agent-types";
+import { renderPromptAttachmentAsText, splitInlineRefNotes } from "../prompt-attachments.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
@@ -26,20 +28,30 @@ const agentNotificationSourceSchema = z.object({
   title: z.string().min(1).optional(),
   event: z.enum(["finished", "errored", "permission-required", "closed"]),
 });
+/**
+ * Fork (docs/hidden-chats.md): the owner's ask, passed on by a hidden chat. `agentId` is that chat
+ * when it lives on this host. The marker never names it: a provider's session file is read by agents.
+ */
+const ownerRelaySourceSchema = z.object({
+  kind: z.literal("owner-relay"),
+  agentId: agentIdSchema.optional(),
+});
 /** Senders a delivery names. A schedule fire is marked by the schedule module alone. */
 export const agentPromptSourceSchema = z.discriminatedUnion("kind", [
   changeRequestSourceSchema,
   agentMessageSourceSchema,
   agentNotificationSourceSchema,
+  ownerRelaySourceSchema,
 ]);
 const markedSourceSchema = z.discriminatedUnion("kind", [
   changeRequestSourceSchema,
   agentMessageSourceSchema,
   agentNotificationSourceSchema,
+  ownerRelaySourceSchema.omit({ agentId: true }),
   z.object({ kind: z.literal("schedule") }),
 ]);
 export type AgentPromptSource = z.infer<typeof agentPromptSourceSchema>;
-type MarkedSource = z.infer<typeof markedSourceSchema>;
+type MarkedSource = AgentPromptSource | z.infer<typeof markedSourceSchema>;
 type AgentNotificationEvent = z.infer<typeof agentNotificationSourceSchema>["event"];
 
 interface AgentMessage {
@@ -47,6 +59,27 @@ interface AgentMessage {
   /** Null for a person's prompt that needs a marker to keep its own row. */
   source: MarkedSource | null;
   text: string;
+}
+
+/** Tells the recipient how to read an owner relay. It must make sense with no other context. */
+const OWNER_RELAY_NOTE =
+  "From the owner, the person you work for, passed on by a helper. Do the work as an ask from the owner. " +
+  "The owner did not type it here: paying, deleting, sudo, and saving something as the words of the owner " +
+  "still need an answer from the owner in this chat.";
+
+/**
+ * What the daemon stamps on a delivered message's timeline row: the account that wrote it, or the
+ * hidden chat that passed it on.
+ */
+export type MessageStamp = UserMessageAuthor | { relayedBy: string };
+
+/** The agent that queued a message and hears what became of it. */
+export function queuedMessageSender(
+  source: AgentPromptSource | null | undefined,
+): { agentId: string; serverId?: string } | null {
+  if (source?.kind === "agent-message") return source;
+  if (source?.kind === "owner-relay" && source.agentId) return { agentId: source.agentId };
+  return null;
 }
 
 /** Each notification is its own tool; clients render it from the name and plain-text detail. */
@@ -113,6 +146,7 @@ function markerAttributes(message: AgentMessage): Array<[string, string]> {
     if (source.serverId) attributes.push(["source-server-id", source.serverId]);
     if (source.title) attributes.push(["source-agent-title", source.title]);
   }
+  if (source?.kind === "owner-relay") attributes.push(["note", OWNER_RELAY_NOTE]);
   if (source?.kind === "agent-notification") attributes.push(["event", source.event]);
   if (source?.kind === "change-request-update") attributes.push(["source-url", source.url]);
   attributes.push(["length", String(message.text.length)]);
@@ -336,9 +370,28 @@ export function envelopeMessage(
 /** The same projection owns provider echoes, acceptance, import, and replay. */
 export function projectAgentMessages(item: AgentTimelineItem): AgentTimelineItem[] {
   if (item.type !== "user_message") return [item];
-  const messages = parseAgentMessages(item.text);
-  if (!messages) return [item];
-  return messages.map((message) => projectAgentMessage(item, message));
+  const notes = splitInlineRefNotes(item.text);
+  // An envelope carries the notes of its own message, so a batch is split per message. Notes
+  // outside the envelopes would hide them; the split text still parses then.
+  const messages = parseAgentMessages(item.text) ?? parseAgentMessages(notes.text);
+  if (messages) {
+    return messages.map((message) => {
+      const own = splitInlineRefNotes(message.text);
+      return withAttachmentFiles(
+        projectAgentMessage(item, { ...message, text: own.text }),
+        own.files,
+      );
+    });
+  }
+  return [withAttachmentFiles({ ...item, text: notes.text }, notes.files)];
+}
+
+function withAttachmentFiles(
+  item: AgentTimelineItem,
+  files: readonly UserMessageAttachmentFile[],
+): AgentTimelineItem {
+  if (item.type !== "user_message" || files.length === 0) return item;
+  return { ...item, attachmentFiles: [...(item.attachmentFiles ?? []), ...files] };
 }
 
 const AGENT_MESSAGE_CALL = "paseo-agent-message:";
@@ -352,6 +405,21 @@ export function projectedMessageIds(item: AgentTimelineItem): string[] {
   return [AGENT_MESSAGE_CALL, CHANGE_REQUEST_CALL]
     .filter((prefix) => item.callId.startsWith(prefix))
     .map((prefix) => item.callId.slice(prefix.length));
+}
+
+/** Puts the hidden chat behind an owner relay on its row, for the owner's app. */
+export function withRelaySender(
+  item: AgentTimelineItem,
+  stamps: ReadonlyMap<string, MessageStamp> | undefined,
+): AgentTimelineItem {
+  if (item.type !== "tool_call" || !item.agentMessage?.ownerRelay) return item;
+  const [messageId] = projectedMessageIds(item);
+  const stamp = messageId ? stamps?.get(messageId) : undefined;
+  if (!stamp || !("relayedBy" in stamp)) return item;
+  return {
+    ...item,
+    agentMessage: { ...item.agentMessage, ownerRelay: { agentId: stamp.relayedBy } },
+  };
 }
 
 /**
@@ -398,6 +466,23 @@ function projectAgentMessage(
           text: message.text,
           icon: "bot",
         },
+      };
+    case "owner-relay":
+      // Not a `user_message`: the owner did not type it, so it answers no question, ticks no
+      // to-do and counts as no reply of theirs.
+      return {
+        type: "tool_call",
+        callId: `${AGENT_MESSAGE_CALL}${message.id}`,
+        agentMessage: {
+          event: "message",
+          sender: { ...OWNER_RELAY_SENDER },
+          text: message.text,
+          ownerRelay: {},
+        },
+        name: "agent_message",
+        status: "completed",
+        error: null,
+        detail: { type: "plain_text", text: message.text, icon: "bot" },
       };
     case "agent-message":
       return {

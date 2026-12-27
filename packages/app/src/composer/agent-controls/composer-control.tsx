@@ -30,7 +30,7 @@ interface ComposerControlBase {
   title: string;
   icon: AgentControlIcon;
   /** Tints the icon; muted when absent. */
-  highlight?: "blue" | "green" | "purple" | "yellow";
+  highlight?: "blue" | "green" | "signature" | "yellow";
   /** Defaults to the title, or to "title: choice" on an icon-only select. */
   tooltip?: string;
   /** Defaults to the tooltip. */
@@ -425,7 +425,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   fieldIcon: { color: theme.colors.foregroundMuted },
   blue: { color: theme.colors.palette.blue[400] },
-  purple: { color: theme.colors.palette.purple[500] },
+  signature: { color: theme.colors.signature },
   green: { color: theme.colors.palette.green[400] },
   yellow: { color: theme.colors.palette.yellow[400] },
   tooltipText: {

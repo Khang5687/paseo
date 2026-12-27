@@ -1,0 +1,9 @@
+{
+  "pr": 453,
+  "title": "fix(app): a Run card shows and copies long lines whole, with links",
+  "tests": [
+    "packages/app/src/code-run/output-links.test.ts",
+    "packages/server/src/terminal/headless-terminal.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/code-run.spec.ts"]
+}

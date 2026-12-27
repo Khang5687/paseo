@@ -1,0 +1,10 @@
+{
+  "pr": 317,
+  "title": "feat(server): keep a searchable copy of a sleeping host's chats",
+  "tests": [
+    "packages/server/src/server/agent/message-search/message-search.test.ts",
+    "packages/server/src/server/agent/message-search/message-search-copies.e2e.test.ts",
+    "packages/app/src/message-search/internal/merge.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/message-search-sleeping-host.spec.ts"]
+}

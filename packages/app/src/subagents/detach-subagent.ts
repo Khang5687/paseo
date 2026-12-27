@@ -37,7 +37,8 @@ export interface DetachSubagentDeps {
   getSubagent: (subagentId: string) => ResolveDetachSubagentDialogInput | undefined;
   confirm: (input: ConfirmDialogInput) => Promise<boolean>;
   detachAgent: (input: { serverId: string; agentId: string }) => Promise<void>;
-  openDetachedAgent: (input: { serverId: string; agentId: string }) => void;
+  /** Says it is done and offers the new chat. The user stays where he is, with the parent. */
+  offerDetachedAgent: (input: { serverId: string; agentId: string }) => void;
   reportError: (error: unknown) => void;
 }
 
@@ -61,7 +62,7 @@ export async function requestDetachSubagent(
   }
   try {
     await deps.detachAgent({ serverId: input.serverId, agentId: input.subagentId });
-    deps.openDetachedAgent({ serverId: input.serverId, agentId: input.subagentId });
+    deps.offerDetachedAgent({ serverId: input.serverId, agentId: input.subagentId });
   } catch (error) {
     deps.reportError(error);
   }

@@ -2,7 +2,8 @@ import { useState, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode
 import { Text, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import EyeOff from "lucide-react-native/icons/eye-off";
+import type { AgentMessage, OwnerRelay } from "@getpaseo/protocol/agent-message";
 import { HostAccountAvatar } from "@/accounts";
 import { Button } from "@/components/ui/button";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
@@ -17,8 +18,9 @@ import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { useUserMessageExpanded } from "./expansion-context";
 import { USER_MESSAGE_COLLAPSED_HEIGHT, USER_MESSAGE_PREVIEW_HEIGHT } from "./preview-height";
 
-// Show more and show less sit under the text they open and close.
-const TRIGGER_BELOW_CONTENT = { triggerEdge: "bottom" } as const;
+// Show less is pressed at the end of the text: the rows below it stay put. Show more is pressed
+// while reading the start, so opening keeps the default, the top of the message.
+const CLOSE_AT_BOTTOM = { triggerEdge: "bottom" } as const;
 // Native View still clips with "scroll", but Yoga measures its children without
 // the height cap. "hidden" caps the measured body too, hiding the expand control.
 const previewStyle: ViewStyle = {
@@ -57,8 +59,8 @@ export function MessagePreview({ itemId, children }: { itemId: string; children:
   );
   const hold = useDisclosureHold();
   const toggle = useCallback(
-    () => hold(toggleExpanded, TRIGGER_BELOW_CONTENT),
-    [hold, toggleExpanded],
+    () => hold(toggleExpanded, expanded ? CLOSE_AT_BOTTOM : undefined),
+    [expanded, hold, toggleExpanded],
   );
   const accessibilityState = useMemo(() => ({ expanded }), [expanded]);
   return (
@@ -107,6 +109,9 @@ export function MessageSender({
   const openSender = useCallback(() => {
     if (host) navigateToAgent({ serverId: host, agentId: sender.id });
   }, [host, sender.id]);
+  // A sender this host does not know (another host's agent, a deleted one) has no name to show;
+  // its raw id means nothing to the reader.
+  const senderName = agent?.title || sender.title;
   return (
     <Button
       variant="ghost"
@@ -118,7 +123,46 @@ export function MessageSender({
       disabled={!host}
       onPress={openSender}
     >
-      {t("turnSummary.sentBy", { name: agent?.title ?? sender.title ?? sender.id })}
+      {senderName
+        ? t("turnSummary.sentBy", { name: senderName })
+        : t("turnSummary.sentByAnotherAgent")}
+    </Button>
+  );
+}
+
+const renderRelayIcon = (color: string) => <EyeOff size={14} color={color} />;
+
+/**
+ * The line under a message a hidden chat passed on for the owner (docs/hidden-chats.md). Only the
+ * owner's app gets the chat behind it; one that is gone, or on another host, has no name here.
+ */
+export function MessageRelay({ relay, serverId }: { relay: OwnerRelay; serverId?: string }) {
+  const { t } = useTranslation();
+  const { agentId } = relay;
+  const title = useSessionStore((state) => {
+    const session = serverId ? state.sessions[serverId] : undefined;
+    if (!session || !agentId) return null;
+    const chat = session.agents.get(agentId) ?? session.agentDetails.get(agentId);
+    return chat ? (chat.title ?? "") : null;
+  });
+  const openChat = useCallback(() => {
+    if (serverId && agentId) navigateToAgent({ serverId, agentId });
+  }, [agentId, serverId]);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      leftIcon={renderRelayIcon}
+      style={title === null ? styles.relayWithoutChat : styles.sender}
+      textStyle={styles.senderText}
+      numberOfLines={1}
+      disabled={title === null}
+      onPress={openChat}
+      testID="user-message-relay"
+    >
+      {title === null
+        ? t("hiddenChats.relayedByUnknown")
+        : t("hiddenChats.relayedBy", { name: title }).trim()}
     </Button>
   );
 }
@@ -171,6 +215,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   sender: { paddingRight: 0, borderRightWidth: 0, maxWidth: "100%" },
   senderText: { flexShrink: 1 },
+  // Nothing to open, but still a line to read: a disabled button fades it too far.
+  relayWithoutChat: { paddingRight: 0, borderRightWidth: 0, maxWidth: "100%", opacity: 1 },
   toggle: { alignSelf: "flex-start", paddingHorizontal: 0, minHeight: 0, borderWidth: 0 },
   expandedToggle: { marginTop: theme.spacing[2] },
   // Let the body alone size the row. Measuring overflow only changes what paints at its foot.

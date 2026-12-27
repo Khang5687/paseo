@@ -16,6 +16,8 @@ export interface PaseoTerminalInputKeyEvent {
 }
 
 export interface PaseoTerminalInputViewProps extends ViewProps {
+  /** The keyboard treats the input as a password field (the program reads with echo off). */
+  secure?: boolean;
   onTerminalInput?: (data: string) => void;
   onTerminalKey?: (event: PaseoTerminalInputKeyEvent) => void;
   onFocusChange?: (focused: boolean) => void;

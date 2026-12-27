@@ -319,9 +319,9 @@ async function renderDeck() {
 it("shows both initial tab labels and reflects a panel title change without a layout update", async () => {
   await renderDeck();
   const rail = page.getByRole("region", { name: "Workspace B", exact: true });
-  const button = (name: string) => rail.getByRole("button", { name, exact: true });
-  await expect.element(button("b-1.ts")).toBeVisible();
-  await expect.element(button("b-2.ts")).toBeVisible();
+  const tabChip = (name: string) => rail.getByRole("tab", { name, exact: true });
+  await expect.element(tabChip("b-1.ts")).toBeVisible();
+  await expect.element(tabChip("b-2.ts")).toBeVisible();
 
   const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_B.key];
   const tab = collectAllTabs(layout.root).find(
@@ -334,8 +334,8 @@ it("shows both initial tab labels and reflects a panel title change without a la
     await act(async () => {
       setPanelInstanceAttributes(identity, { modified: false, title: "Renamed" });
     });
-    await expect.element(button("Renamed")).toBeVisible();
-    await expect.element(button("b-2.ts")).toBeVisible();
+    await expect.element(tabChip("Renamed")).toBeVisible();
+    await expect.element(tabChip("b-2.ts")).toBeVisible();
   } finally {
     await act(async () => {
       setPanelInstanceAttributes(identity, { modified: false });
@@ -364,8 +364,8 @@ describe("WorkspaceScreenModel switch-cover relinquish", () => {
     const workspaceA = page.getByRole("region", { name: "Workspace A", exact: true });
     const workspaceB = page.getByRole("region", { name: "Workspace B", exact: true });
 
-    await expect.element(workspaceA.getByRole("button", { name: "a-1.ts" })).toBeVisible();
-    await expect.element(workspaceB.getByRole("button", { name: "b-1.ts" })).toBeVisible();
+    await expect.element(workspaceA.getByRole("tab", { name: "a-1.ts" })).toBeVisible();
+    await expect.element(workspaceB.getByRole("tab", { name: "b-1.ts" })).toBeVisible();
     expect(getComputedStyle(indicatorHost()).opacity).toBe("0");
 
     // Start an opening switch cover for the active workspace (Workspace B).
@@ -374,18 +374,18 @@ describe("WorkspaceScreenModel switch-cover relinquish", () => {
     await expect.poll(() => getComputedStyle(indicatorHost()).opacity).toBe("1");
 
     // Tab commands on INACTIVE retained Workspace A leave B's cover intact.
-    await runTabCommand(workspaceA.getByRole("button", { name: "a-1.ts" }));
+    await runTabCommand(workspaceA.getByRole("tab", { name: "a-1.ts" }));
     await runTabCommand(
       workspaceA.getByRole("button", { name: "New tab in Workspace A", exact: true }),
     );
     await expect
-      .element(workspaceA.getByRole("button", { name: "New tab", exact: true }).nth(1))
+      .element(workspaceA.getByRole("tab", { name: "New tab", exact: true }))
       .toBeVisible();
     await runTabCommand(workspaceA.getByRole("button", { name: "Close", exact: true }).last());
     await expect.poll(() => getComputedStyle(indicatorHost()).opacity).toBe("1");
 
     // 1. Revealing a tab in active Workspace B (`commands.tabs.reveal`) relinquishes the cover.
-    await runTabCommand(workspaceB.getByRole("button", { name: "b-1.ts" }));
+    await runTabCommand(workspaceB.getByRole("tab", { name: "b-1.ts" }));
     await expect.poll(() => getComputedStyle(indicatorHost()).opacity).toBe("0");
 
     // 2. Opening a new tab in active Workspace B (`commands.tabs.openNewTab`) relinquishes the cover.
@@ -395,7 +395,7 @@ describe("WorkspaceScreenModel switch-cover relinquish", () => {
       workspaceB.getByRole("button", { name: "New tab in Workspace B", exact: true }),
     );
     await expect
-      .element(workspaceB.getByRole("button", { name: "New tab", exact: true }).nth(1))
+      .element(workspaceB.getByRole("tab", { name: "New tab", exact: true }))
       .toBeVisible();
     await expect.poll(() => getComputedStyle(indicatorHost()).opacity).toBe("0");
 
@@ -416,7 +416,7 @@ describe("WorkspaceScreenModel switch-cover relinquish", () => {
     // Switching active selection to previously inactive Workspace A enables relinquish on A's tabs.
     await page.getByRole("button", { name: "Switch to Workspace A", exact: true }).click();
     await expect.poll(() => getComputedStyle(indicatorHost()).opacity).toBe("1");
-    await runTabCommand(workspaceA.getByRole("button", { name: "a-1.ts" }));
+    await runTabCommand(workspaceA.getByRole("tab", { name: "a-1.ts" }));
     await expect.poll(() => getComputedStyle(indicatorHost()).opacity).toBe("0");
   });
 });

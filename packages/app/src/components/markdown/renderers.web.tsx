@@ -11,14 +11,16 @@ import {
 import {
   registerKaTeXStyleLoader,
   type CodeBlockRendererProps,
+  type ImageRendererProps,
   type LinkRendererProps,
   type MarkdownRenderers,
 } from "react-native-enriched-markdown";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { StyleSheet } from "react-native-unistyles";
 import { buildInternalLinkRoute } from "@getpaseo/protocol/internal-link";
 import { classifyLink } from "@getpaseo/protocol/link-classification";
 import { isExternalHref, parseFileProtocolUrl } from "@/assistant-file-links/parse";
 import { useFileLink } from "@/assistant-file-links";
+import { CodeFence } from "@/code-run/fence";
 import {
   MARKDOWN_COPY_LINK_TITLE_ATTRIBUTE,
   MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE,
@@ -26,28 +28,19 @@ import {
 import { getIsElectron } from "@/constants/platform";
 import { useForgeShorthand } from "@/git/forge-shorthand";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
-import type { Theme } from "@/styles/theme";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useOpenLinkMenu } from "./link-menu";
 import { MermaidFence } from "./fence/mermaid";
+import { MarkdownImageSizesContext } from "./image-sizes";
+import { IMAGE_BOX_HEIGHT } from "./styles";
 import { isRecognizedLink, markdownLinkSource } from "./source";
 import { PENDING_MARKDOWN_LINK } from "./streaming";
 import { MarkdownStreamingContext } from "./streaming-context";
 import { WebBlockquote } from "./quote-block.web";
 
-const ThemedCodeBlock = withUnistyles(HighlightedCodeBlock);
-const codeStyle = (theme: Theme) => ({
-  inheritedStyles: {
-    color: theme.colors.foreground,
-    fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.code,
-  },
-  textStyle: { backgroundColor: theme.colors.surface2, padding: 12, borderRadius: 8 },
-});
 function WebCodeBlock({ code, language }: CodeBlockRendererProps) {
   if (language?.toLowerCase() === "mermaid") return <MermaidFence code={code} />;
-  return <ThemedCodeBlock code={code} language={language} uniProps={codeStyle} />;
+  return <CodeFence code={code} language={language} />;
 }
 
 // The library styles links inline, so a stylesheet :hover rule cannot underline them.
@@ -181,9 +174,11 @@ function InteractiveWebLink({ link, anchorProps, plainText, children }: LinkRend
   const forgeShorthand = useForgeShorthand();
   // A forge reference like `#12` carries its web URL so hover, copy and new-tab opens work.
   const forgeUrl = link.sourceType === "text" ? forgeShorthand?.resolve(link.url) : null;
-  const { tooltipPath, onHoverIn } = useFileLink(
-    forgeUrl ? markdownLinkSource(forgeUrl) : markdownLinkSource(link.url, link.sourceType),
+  const source = useMemo(
+    () => (forgeUrl ? markdownLinkSource(forgeUrl) : markdownLinkSource(link.url, link.sourceType)),
+    [forgeUrl, link.url, link.sourceType],
   );
+  const { tooltipPath, onHoverIn } = useFileLink(source);
   const rawDestination = forgeUrl ?? anchorProps.href;
   const resolvedHref = resolveWebAnchorHref(rawDestination);
   const visibleText = plainText ?? null;
@@ -310,8 +305,27 @@ registerKaTeXStyleLoader(async () => {
   mod.ensureKaTeXStyles();
 });
 
+/** A block picture of a known size gets its real height from the first frame, before it loads. */
+function WebImage({ isInline, imageProps }: ImageRendererProps) {
+  const size = useContext(MarkdownImageSizesContext).get(imageProps.src ?? "");
+  const style = useMemo(
+    () =>
+      isInline || !size
+        ? imageProps.style
+        : {
+            ...imageProps.style,
+            height: "auto",
+            aspectRatio: `${size.width} / ${size.height}`,
+            maxHeight: IMAGE_BOX_HEIGHT,
+          },
+    [imageProps.style, isInline, size],
+  );
+  return <img {...imageProps} style={style} />;
+}
+
 export const WEB_RENDERERS: MarkdownRenderers = {
   codeBlock: WebCodeBlock,
+  image: WebImage,
   link: WebLink,
   blockquote: WebBlockquote,
 };
