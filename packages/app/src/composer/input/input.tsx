@@ -1942,11 +1942,16 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       voiceServerId,
     ]);
 
-    // Hardware keys come in order with the Enter behind them.
-    const hasHardwareKeyboard = useHardwareKeyboardPresent();
+    // Only a finger on Send can overtake the keyboard. Enter comes in order behind the letters.
+    const isPressingSendRef = useRef(false);
+    const pressSend = useCallback((send: () => void) => {
+      isPressingSendRef.current = true;
+      send();
+      isPressingSendRef.current = false;
+    }, []);
     const finishWord = useCallback(
-      () => (hasHardwareKeyboard ? null : (textInputRef.current?.finishWord?.() ?? null)),
-      [hasHardwareKeyboard],
+      () => (isPressingSendRef.current ? (textInputRef.current?.finishWord?.() ?? null) : null),
+      [],
     );
 
     const handleSendMessage = useCallback(
@@ -2051,20 +2056,19 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       }
       sendTapGuard?.sentByLongPress();
-      handleAlternateSendAction();
-    }, [alternateSendAction, handleAlternateSendAction, sendTapGuard]);
+      pressSend(handleAlternateSendAction);
+    }, [alternateSendAction, handleAlternateSendAction, pressSend, sendTapGuard]);
 
     // The button only. Enter leaves no finger over the button that takes the place of Send.
     const handleSendPress = useMemo(() => {
-      if (!sendTapGuard) return handleDefaultSendAction;
       const press = () => {
-        if (!sendTapGuard.allowsSend()) return;
-        sendTapGuard.sent();
-        handleDefaultSendAction();
+        if (sendTapGuard?.allowsSend() === false) return;
+        sendTapGuard?.sent();
+        pressSend(handleDefaultSendAction);
       };
       // A phone's keyboard may put words back in the box between the two taps of a double tap.
-      return isNative ? sendTapGuard.guardPress(press) : press;
-    }, [handleDefaultSendAction, sendTapGuard]);
+      return isNative && sendTapGuard ? sendTapGuard.guardPress(press) : press;
+    }, [handleDefaultSendAction, pressSend, sendTapGuard]);
 
     const handlePaste = useComposerPaste({
       isConnected,
@@ -2086,6 +2090,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     );
 
     const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
+    const hasHardwareKeyboard = useHardwareKeyboardPresent();
     const shouldSubmitOnEnter = resolveShouldSubmitOnEnter({
       supportsConfigurableComposerSendKeys,
       hasHardwareKeyboard,
