@@ -6,6 +6,7 @@ import {
   completeTextReveal,
   isTextRevealPacingSupported,
   isTextRevealSettled,
+  msUntilNextTextRevealStep,
   nextTextRevealFrame,
   retargetTextReveal,
   type TextRevealState,
@@ -18,21 +19,22 @@ export type MarkdownPhase = "streaming" | "complete";
  * Binds the paced reveal in @/agent-stream/text-reveal to a frame clock.
  *
  * All of the policy — what is revealed when, and where it is safe to cut — lives
- * in that module and is tested there. This hook only owns the requestAnimationFrame
- * wiring.
+ * in that module and is tested there. This hook only owns the wiring: it sleeps until the next
+ * step and takes the first frame after it. Asking for every frame instead would wake the page at
+ * the display's rate, 120 times a second on a ProMotion screen, to reveal nothing in most of them.
  */
 export function useRevealedText(text: string, phase: MarkdownPhase): string {
   const pacingSupported = isTextRevealPacingSupported();
   const stateRef = useRef<TextRevealState>(beginTextReveal(text));
   const [, forceRender] = useState(0);
-  const frameRef = useRef<number | null>(null);
-  const lastFrameAtRef = useRef<number | null>(null);
+  const lastStepRef = useRef<number | null>(null);
+  const cancelNextStepRef = useRef<(() => void) | null>(null);
 
   stateRef.current = retargetTextReveal(stateRef.current, text);
 
   useEffect(() => {
     const settle = () => {
-      lastFrameAtRef.current = null;
+      lastStepRef.current = null;
       const next = completeTextReveal(stateRef.current);
       if (next !== stateRef.current) {
         stateRef.current = next;
@@ -45,7 +47,7 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       return;
     }
     if (isTextRevealSettled(stateRef.current)) {
-      lastFrameAtRef.current = null;
+      lastStepRef.current = null;
       return;
     }
     if (typeof requestAnimationFrame !== "function") {
@@ -53,14 +55,27 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       return;
     }
 
+    // Text arrives between a step and its frame too. The step goes on with the new target: starting
+    // again would drop the reveal that is due and leave a gap of two steps.
+    if (cancelNextStepRef.current) return;
+
+    const requestTick = () => {
+      const frameId = requestAnimationFrame(tick);
+      cancelNextStepRef.current = () => cancelAnimationFrame(frameId);
+    };
+    const waitForNextStep = () => {
+      const timerId = setTimeout(requestTick, msUntilNextTextRevealStep(performance.now()));
+      cancelNextStepRef.current = () => clearTimeout(timerId);
+    };
     const tick = (timestamp: number) => {
-      frameRef.current = null;
-      const frame = nextTextRevealFrame(lastFrameAtRef.current, timestamp);
+      cancelNextStepRef.current = null;
+      const frame = nextTextRevealFrame(lastStepRef.current, timestamp);
       if (!frame) {
-        frameRef.current = requestAnimationFrame(tick);
+        // The frame began before the step did.
+        requestTick();
         return;
       }
-      lastFrameAtRef.current = frame.frameAtMs;
+      lastStepRef.current = frame.step;
 
       const next = advanceTextReveal(stateRef.current, frame.elapsedMs);
       if (next !== stateRef.current) {
@@ -68,18 +83,20 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
         forceRender((count) => count + 1);
       }
       if (!isTextRevealSettled(stateRef.current)) {
-        frameRef.current = requestAnimationFrame(tick);
+        waitForNextStep();
       }
     };
 
-    frameRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (frameRef.current !== null) {
-        cancelAnimationFrame(frameRef.current);
-        frameRef.current = null;
-      }
-    };
+    waitForNextStep();
   }, [text, pacingSupported, phase]);
+
+  useEffect(
+    () => () => {
+      cancelNextStepRef.current?.();
+      cancelNextStepRef.current = null;
+    },
+    [pacingSupported, phase],
+  );
 
   if (pacingSupported) {
     if (phase !== "streaming") {

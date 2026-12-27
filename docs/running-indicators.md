@@ -96,11 +96,20 @@ on an Android emulator with one ring on screen, the app used 12–15% of a core 
 8–10% with 27 steps, and 6–7% with either 18 or 12, because the native driver's own tick is what is
 left.
 
+<<<<<<< d1b0763a50c2477be525e8c13cb2b78ffcb6e6dd
 Two indicators only share frames when their steps turn over at the same instants. So the ring, the
 blink and the shimmer move on one grid of steps, `INDICATOR_STEP_MS` in
 `indicator-motion/steps.ts`: one step every 1000/30 ms, counted from one origin. A chat with a
 running tool call in view then draws 30 frames a second for all of them. A shimmer whose steps fell
 between the ring's would hold the window at 60.
+=======
+Two indicators only share frames when their steps turn over at the same instants. So the ring and
+the shimmer move on one grid of steps, `INDICATOR_STEP_MS` in `indicator-motion/steps.ts`: one step
+every 1000/30 ms, counted from one origin. A chat with a running tool call in view then draws 30
+frames a second for both. A shimmer whose steps fell between the ring's would hold the window at 60.
+The words of a reply being written move on the same grid, for the same reason; see
+[agent-stream-performance.md](agent-stream-performance.md#invariants).
+>>>>>>> perf/app-reveal-steps
 
 - The shimmer's pass is a whole number of steps, the one closest to its smooth length. The pass
   changes by at most half a step, 17 ms in 1 to 2.3 seconds.
