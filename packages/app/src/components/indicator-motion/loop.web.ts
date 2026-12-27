@@ -30,11 +30,22 @@ function currentStepStartMs(): number {
   return STEP_GRID_ORIGIN_MS + Math.floor(sinceOrigin / INDICATOR_STEP_MS) * INDICATOR_STEP_MS;
 }
 
+/** The box an animated element moves in. The element itself can leave its box and come back. */
+function findStillBox(element: HTMLElement): Element | null {
+  let box = element.parentElement;
+  while (box && box.getAnimations().length > 0) box = box.parentElement;
+  return box;
+}
+
 /**
  * Repeats `loop` on the element the returned ref is attached to, for as long as `loop` is given.
  *
  * The browser's animation engine runs it. A loop over `transform` or `opacity` is carried by the
  * compositor, so the page does no work per frame: no script, no style, no paint.
+ *
+ * It pauses while its box is not on screen, scrolled away or in something that is not displayed.
+ * Chromium keeps ticking a running animation there: 60 times a second for one that is scrolled away,
+ * and with the main thread for one that has no box at all.
  *
  * It is declared through the Web Animations API, not a CSS `@keyframes` rule, on purpose. A CSS
  * animation fires `animationiteration`, React listens for that event at the root, and a document
@@ -53,9 +64,20 @@ export function useIndicatorLoop(loop: IndicatorLoop | null): RefObject<View | n
       duration: loop.durationMs,
       iterations: Number.POSITIVE_INFINITY,
     });
-    // An explicit start also keeps loops that start in the same commit exactly together.
-    animation.startTime = loop.phase === "shared" ? STEP_GRID_ORIGIN_MS : currentStepStartMs();
+    const run = () => {
+      // An explicit start also keeps loops that start in the same commit exactly together.
+      animation.startTime = loop.phase === "shared" ? STEP_GRID_ORIGIN_MS : currentStepStartMs();
+    };
+    run();
+    const box = findStillBox(element);
+    if (!box) return () => animation.cancel();
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.at(-1)?.isIntersecting) animation.pause();
+      else if (animation.playState === "paused") run();
+    });
+    observer.observe(box);
     return () => {
+      observer.disconnect();
       animation.cancel();
     };
   }, [loop]);
