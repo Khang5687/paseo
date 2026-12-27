@@ -281,6 +281,41 @@ async function gone(title, key, letters, how, after) {
   check(`${key} ${letters} ${after}`, got.length + (left ? 1 : 0) === 1);
   if (left) await clear();
 }
+/** The first message of a new chat, and the app is killed. It must have made a chat, or stand in the box. */
+async function newChat(variant, i, letters, after) {
+  const title = `${variant} quiet`;
+  const key = `${variant} new chat, Send, then killed`;
+  const target = { kind: "draft", draftId: `lab-draft-${i}` };
+  const ids = async () => (await host.fetchAgents()).entries.map((entry) => entry.agent.id);
+  const before = await ids();
+  if (keyboardUp()) shell("input keyevent 4");
+  await ask("go", { serverId, workspaceId: chats[title], target });
+  await sleep(4000);
+  await openKeyboard();
+  press("ok ");
+  await sleep(1500);
+  const spot = await button(SEND);
+  if (i === 0) picture(`${variant}-new-chat`);
+  const keys = keysAt(letters, 100);
+  const first = keys.at(-1).up + 40;
+  await ask("written");
+  touch([...keys, { at: spot, down: first, up: first + 30 }], `sleep ${((first + 30 + after) / 1000).toFixed(3)}; kill -9 $(pidof ${APP})`);
+  await sleep(6000);
+  const made = (await ids()).filter((id) => !before.includes(id));
+  const got = [];
+  for (const id of made) {
+    const { entries } = await host.fetchAgentTimeline(id, { limit: 50 });
+    got.push(...entries.flatMap(({ item }) => (item.type === "user_message" ? [item.text] : [])));
+  }
+  await launch();
+  await ask("go", { serverId, workspaceId: chats[title], ...(made.length ? {} : { target }) });
+  await sleep(8000);
+  const left = made.length ? "" : shown();
+  console.log(`${key} ${letters} ${after} ms: made ${JSON.stringify(got)}; box "${left}"`);
+  count(key, "rounds");
+  count(key, `${got.length} chat made, box ${left ? "has it" : "empty"}`);
+  check(`${key} ${letters} ${after}`, got.length + (left ? 1 : 0) === 1);
+}
 const waits = {};
 /** A first word that the app has for sure, then the last word and Send in one go. */
 const behindLast = async (letters, behind, gap = 100) => {
@@ -480,6 +515,9 @@ for (const variant of variants) {
     });
     if (process.env.LAB.endsWith("l")) {
       const words = isEnglish ? ["one", "two", "three", "four"] : ["mootj", "chaamj", "boons", "saus"];
+      for (const [i, after] of [0, 100, 150, 200, 250, 300, 400, 500, 600, 800].entries())
+        await step(`new chat ${after}`, () => newChat(variant, i, words[i % 4], after));
+      await go(quiet);
       for (const [how, waitsFor] of [["home", [60, 200, 350]], ["screen off", [100, 250, 400]], ["killed", [300, 400, 450, 500, 550, 600, 650, 700, 800, 900, 1000, 1200]]])
         for (const [i, after] of waitsFor.entries())
           await step(`${how} ${after}`, () => gone(quiet, `${variant} Send, then ${how}`, words[i % 4], how, after));

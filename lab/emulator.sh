@@ -2,7 +2,10 @@
 out=/tmp/out
 mkdir -p "$out"
 export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
-image="system-images;android-35;google_apis;x86_64"
+# A mode that starts with 16 runs on Android 16.
+api=35
+case "${LAB:-}" in 16*) api=36; export LAB=${LAB#16} ;; esac
+image="system-images;android-$api;google_apis;x86_64"
 yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$image" > /dev/null
 export ANDROID_AVD_HOME=/tmp/avd
 mkdir -p "$ANDROID_AVD_HOME"
@@ -18,6 +21,7 @@ adb wait-for-device
 case "${LAB:-}" in en* | he*) locale=en-US ;; *) locale=vi-VN ;; esac
 adb shell "setprop persist.sys.locale $locale; setprop sys.boot_completed 0; stop; sleep 3; start"
 booted || exit 1
+{ adb shell getprop ro.build.fingerprint; adb shell "aflags list | grep -i refactor_insets_controller; dumpsys package com.google.android.inputmethod.latin | grep -m1 versionName"; } | tee "$out/phone.txt"
 adb shell settings put global hide_error_dialogs 1
 sleep 40
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null

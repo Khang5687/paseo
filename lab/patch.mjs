@@ -44,9 +44,9 @@ if (existsSync(words))
   patch(
     words,
     ["    this.isLettingGo = true;\n", `    this.isLettingGo = true;\n    ${log("letting go", '""')}\n`],
-    ["    this.timer = setTimeout(this.letGo, NO_SIGN_MS);\n", `    this.timer = setTimeout(this.letGo, NO_SIGN_MS);\n    ${log("app heard the press after", "Math.round(performance.now() - pressedAt)")}\n`],
+    ["    this.timer = setTimeout(this.letGo, isAndroid() ? LAST_LETTER_MS : 0);\n", `    this.timer = setTimeout(this.letGo, isAndroid() ? LAST_LETTER_MS : 0);\n    ${log("app heard the press after", "Math.round(performance.now() - pressedAt)")}\n`],
     ["    const isOfNext", `    ${log("phone got it at", "Math.round(reportedAt - this.pressedAt)")}\n    const isOfNext`],
-    [`"keyboardWillHide", this.letGo)`, `"keyboardWillHide", () => { ${log("will hide", "Math.round(performance.now() - this.pressedAt)")} this.letGo(); })`],
+    [`"keyboardWillHide", handleClosing)`, `"keyboardWillHide", () => { ${log("will hide", "Math.round(performance.now() - this.pressedAt)")} handleClosing(); })`],
     ["this.setTimer(this.letGo, CLOSE_LIMIT_MS)", `this.setTimer(() => { ${log("no sign", "Math.round(performance.now() - this.pressedAt)")} this.letGo(); }, CLOSE_LIMIT_MS)`],
     [`AppState.addEventListener("change", this.end)`, `AppState.addEventListener("change", (state) => { ${log("left the app", "`${state} ${Math.round(performance.now() - this.pressedAt)}`")} this.end(); })`],
     ["    this.isOver = true;\n", `    this.isOver = true;\n    ${log("heard", "this.text")}\n`],
