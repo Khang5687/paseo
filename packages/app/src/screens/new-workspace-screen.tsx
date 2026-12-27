@@ -151,6 +151,7 @@ import {
   createNewWorkspace,
   prepareNewWorkspaceChat,
   type CreationIdentity,
+  type SentChat,
   type WorkspaceCreationResult,
 } from "./new-workspace/create-workspace";
 import {
@@ -381,7 +382,8 @@ interface CreateChatAgentInput {
     withInitialAgent: boolean;
     agent?: CreateWorkspaceRequestOptions["agent"];
     onEvent?: (snapshot: CreationSnapshot) => void;
-    identity?: CreationIdentity;
+    /** The chat being sent, which may carry the ids of an earlier send. */
+    sentChat?: SentChat;
   }) => Promise<WorkspaceCreationResult>;
   serverId: string;
   draftKey: string;
@@ -544,7 +546,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
       attachments: workspaceNamingAttachments,
       withInitialAgent: true,
       agent: initialAgent,
-      identity: sent.identity,
+      sentChat: sent,
       onEvent: (snapshot) => {
         if (!snapshot.workspace || navigated) return;
         navigated = true;
@@ -1411,12 +1413,12 @@ export function NewWorkspaceScreen({
       withInitialAgent: boolean;
       agent?: CreateWorkspaceRequestOptions["agent"];
       onEvent?: (snapshot: CreationSnapshot) => void;
-      identity?: CreationIdentity;
+      sentChat?: SentChat;
     }) => {
       if (creationResult.workspace) {
         return creationResult;
       }
-      const identity = input.identity ?? creationIdentity;
+      const identity = input.sentChat?.identity ?? creationIdentity;
       const creation = {
         idempotencyKey: identity.draftId,
         launchTarget,
@@ -1426,6 +1428,7 @@ export function NewWorkspaceScreen({
         attachments: input.attachments,
         agent: input.agent,
         onEvent: input.onEvent,
+        onRefused: input.sentChat?.forget,
         mergeWorkspaces,
         serverId: selectedServerId,
         resolveClient: withConnectedClient,

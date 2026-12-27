@@ -20,10 +20,14 @@ const SERVER_ID = "host";
 
 /** What the device keeps; an app that is killed and opened again reads the same. */
 const device = vi.hoisted(() => new Map<string, string>());
+const storage = vi.hoisted(() => ({ isUnreadable: false }));
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
   default: {
-    getItem: async (key: string) => device.get(key) ?? null,
+    getItem: async (key: string) => {
+      if (storage.isUnreadable && key.includes("sent")) throw new Error("SQLITE_IOERR");
+      return device.get(key) ?? null;
+    },
     setItem: async (key: string, value: string) => {
       device.set(key, value);
     },
@@ -267,7 +271,9 @@ const PROJECT: HostProjectListItem = {
 function creatingHost() {
   const workspaces = new Map<string, string>();
   const uploads: string[] = [];
-  const link = { isLost: false };
+  const link = { isLost: false, fails: false };
+  /** A host keeps a creation that failed, and answers its key with that error from then on. */
+  const failed = new Set<string>();
   const client = {
     getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
     uploadFile: async ({ fileName, mimeType }: { fileName: string; mimeType: string }) => {
@@ -277,6 +283,8 @@ function creatingHost() {
       return { requestId: id, file, error: null };
     },
     createWorkspace: async (request: { idempotencyKey: string }) => {
+      if (link.fails) failed.add(request.idempotencyKey);
+      if (failed.has(request.idempotencyKey)) return { workspace: null, error: "fetch failed" };
       const id = workspaces.get(request.idempotencyKey) ?? `ws-${workspaces.size + 1}`;
       workspaces.set(request.idempotencyKey, id);
       // The workspace is made, and the app is gone before it hears so.
@@ -327,6 +335,7 @@ async function sendChat(host: ReturnType<typeof creatingHost>, opening: number, 
     mergeWorkspaces: () => {},
     serverId: SERVER_ID,
     messages: MESSAGES,
+    onRefused: sent.forget,
   });
   return sent;
 }
@@ -341,6 +350,7 @@ describe("prepareNewWorkspaceChat", () => {
   afterEach(() => {
     __setAttachmentStoreForTests(null);
     device.clear();
+    storage.isUnreadable = false;
     vi.useRealTimers();
   });
 
@@ -370,7 +380,7 @@ describe("prepareNewWorkspaceChat", () => {
     expect([...host.workspaces.values()]).toEqual(["ws-1", "ws-2"]);
   });
 
-  it("treats the same words a day after a lost send as a new chat", async () => {
+  it("treats the same words an hour after a lost send as a new chat", async () => {
     __setAttachmentStoreForTests(photoStore);
     vi.useFakeTimers({ toFake: ["Date"] });
     const host = creatingHost();
@@ -378,10 +388,32 @@ describe("prepareNewWorkspaceChat", () => {
     await expect(sendChat(host, 1)).rejects.toThrow("closed");
 
     host.link.isLost = false;
-    vi.advanceTimersByTime(25 * 60 * 60 * 1000);
+    vi.advanceTimersByTime(61 * 60 * 1000);
     await sendChat(host, 2);
 
     expect([...host.workspaces.values()]).toEqual(["ws-1", "ws-2"]);
+  });
+
+  it("tries afresh after the host answered that the creation failed", async () => {
+    __setAttachmentStoreForTests(photoStore);
+    const host = creatingHost();
+    host.link.fails = true;
+    await expect(sendChat(host, 1)).rejects.toThrow("fetch failed");
+
+    host.link.fails = false;
+    await sendChat(host, 2);
+
+    expect([...host.workspaces.values()]).toEqual(["ws-1"]);
+  });
+
+  it("makes the workspace on a device whose storage cannot be read", async () => {
+    __setAttachmentStoreForTests(photoStore);
+    const host = creatingHost();
+    storage.isUnreadable = true;
+
+    await sendChat(host, 1);
+
+    expect([...host.workspaces.values()]).toEqual(["ws-1"]);
   });
 
   it("keeps the words of a typed chat off the device", async () => {

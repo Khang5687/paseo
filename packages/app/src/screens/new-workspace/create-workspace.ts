@@ -11,7 +11,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { z } from "zod";
-import { prepareImageAttachmentsForSend } from "@/attachments/service";
+import { prepareImageAttachmentsForSend, type PreparedImagePayload } from "@/attachments/service";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { promptAsSent, SentDraftSchema, warnUnsaved } from "@/composer/draft/create-agent-request";
 import { draftCreationKey } from "@/composer/draft/creation-key";
@@ -28,14 +28,25 @@ export interface CreationIdentity {
   worktreeSlug: string;
 }
 
+/** A new workspace's first chat, ready to go out. */
+export interface SentChat {
+  /** The screen's own ids, or those an earlier send of this chat went out with. */
+  identity: CreationIdentity;
+  /** The first message as it goes out. */
+  prompt: string | undefined;
+  imagePayload: PreparedImagePayload;
+  /** Ends it, once the workspace has the chat or the host refused it: the next send is a new one. */
+  forget: () => Promise<void>;
+}
+
 const SentChatSchema = SentDraftSchema.extend({
   draftId: z.string(),
   worktreeSlug: z.string(),
   sentAt: z.number(),
 });
 
-/** A retry comes well within this. Past it, the same words are a new chat. */
-const SENT_CHAT_TTL_MS = 24 * 60 * 60 * 1000;
+/** A send after a killed app comes within minutes. Past this, the same words are a new chat. */
+const SENT_CHAT_TTL_MS = 60 * 60 * 1000;
 
 /**
  * A new workspace's first chat as it goes out. An app killed before the chat was handed over sends
@@ -49,9 +60,9 @@ export async function prepareNewWorkspaceChat(input: {
   prompt: string | undefined;
   images: AttachmentMetadata[];
   resolveClient: () => DaemonClient;
-}) {
+}): Promise<SentChat> {
   const key = `paseo-sent-new-workspace:${input.draftKey}`;
-  const saved = await readValidatedJson(AsyncStorage, key, SentChatSchema);
+  const saved = await readValidatedJson(AsyncStorage, key, SentChatSchema).catch(() => null);
   const sent = saved && Date.now() - saved.sentAt < SENT_CHAT_TTL_MS ? saved : null;
   const identity: CreationIdentity = sent
     ? { draftId: sent.draftId, worktreeSlug: sent.worktreeSlug }
@@ -78,7 +89,6 @@ export async function prepareNewWorkspaceChat(input: {
     identity,
     prompt,
     imagePayload,
-    /** Ends it once the box has given the chat up: the same words after this are a new one. */
     forget: () => AsyncStorage.removeItem(key).catch(warnUnsaved),
   };
 }
@@ -161,6 +171,8 @@ export async function createNewWorkspace(input: {
   withInitialAgent: boolean;
   agent?: CreateWorkspaceRequestOptions["agent"];
   onEvent?: (snapshot: CreationSnapshot) => void;
+  /** The host answered that it made no workspace. It answers the same key that way from then on. */
+  onRefused?: () => Promise<void>;
   prompt: string;
   attachments: AgentAttachment[];
   mergeWorkspaces: (
@@ -202,6 +214,7 @@ export async function createNewWorkspace(input: {
     onEvent: input.onEvent,
   });
   if (payload.error || !payload.workspace) {
+    if (!payload.workspace) await input.onRefused?.();
     throw new Error(payload.error ?? input.messages.createFailed);
   }
   const normalizedWorkspace = normalizeWorkspaceDescriptor(payload.workspace);
