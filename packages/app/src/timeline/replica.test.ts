@@ -13,7 +13,7 @@ import {
   type ReplicaSqliteConnection,
   type SqliteValue,
 } from "@/runtime/replica-cache/row-store-sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type {
   AgentSnapshotPayload,
@@ -33,10 +33,14 @@ import {
   useSessionStore,
 } from "@/stores/session-store";
 import { useCreateFlowStore, type PendingCreateAttempt } from "@/stores/create-flow-store";
+import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import type { StreamItem } from "@/types/stream";
 import { announcedNews } from "./news";
-import type { AgentStreamReducerEvent } from "./session-stream-reducers";
+import {
+  OFF_SCREEN_STREAM_FLUSH_DELAY_MS,
+  type AgentStreamReducerEvent,
+} from "./session-stream-reducers";
 import {
   planTimelineTailFetch,
   type ProjectedTimelineForwardFetchPlan,
@@ -3246,6 +3250,114 @@ describe("timeline memory lifetime", () => {
     expect(timelineStatus(ACTIVE)).toBe("synced");
     expect(timelineStatus(OTHER)).toBe("synced");
     expect(host.fetches).toEqual([ACTIVE, OTHER]);
+  });
+
+  describe("rows of a chat that is not on screen", () => {
+    function say(owner: ViewedTimelineOwner, agentId: string, text: string, seq: number) {
+      owner.applyStreamEvent(agentId, {
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: { type: "assistant_message", text, messageId: "reply" },
+        },
+        seq,
+        epoch: "epoch-1",
+        timestamp: new Date("2026-08-26T10:01:00.000Z"),
+      });
+    }
+
+    function rowsOf(agentId: string): StreamItem[] {
+      const session = useSessionStore.getState().sessions[SERVER_ID];
+      return [
+        ...(session?.agentStreamTail.get(agentId) ?? []),
+        ...(session?.agentStreamHead.get(agentId) ?? []),
+      ];
+    }
+
+    const textOf = (row: StreamItem) => ("text" in row ? row.text : row.kind);
+
+    function liveText(agentId: string): string {
+      return rowsOf(agentId)
+        .flatMap((entry) => (entry.kind === "assistant_message" ? [entry.text] : []))
+        .join("|");
+    }
+
+    async function openTwoChats() {
+      const host = openHost([ACTIVE, OTHER]);
+      host.owner.setActive(true);
+      host.view([OTHER]);
+      await expect.poll(() => timelineStatus(OTHER)).toBe("synced");
+      host.view([ACTIVE]);
+      await expect.poll(() => timelineStatus(ACTIVE)).toBe("synced");
+      vi.useFakeTimers();
+      return host;
+    }
+
+    afterEach(() => vi.useRealTimers());
+
+    it("wait for each other while another chat keeps writing", async () => {
+      const host = await openTwoChats();
+      say(host.owner, OTHER, "one", 2);
+      say(host.owner, ACTIVE, "seen", 2);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(liveText(ACTIVE)).toContain("seen");
+      say(host.owner, OTHER, " two", 3);
+      say(host.owner, ACTIVE, " more", 3);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}`);
+
+      await vi.advanceTimersByTimeAsync(OFF_SCREEN_STREAM_FLUSH_DELAY_MS);
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}|one two`);
+    });
+
+    it("are there at once when the chat comes on screen", async () => {
+      const host = await openTwoChats();
+      say(host.owner, OTHER, "news", 2);
+      host.view([OTHER]);
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}|news`);
+    });
+
+    it("are there at once when the app comes back", async () => {
+      const host = await openTwoChats();
+      host.owner.setActive(false);
+      say(host.owner, ACTIVE, "news", 2);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(liveText(ACTIVE)).toBe(`history of ${ACTIVE}`);
+      host.hold(ACTIVE);
+      host.owner.setActive(true);
+      expect(liveText(ACTIVE)).toBe(`history of ${ACTIVE}|news`);
+    });
+
+    it("are committed when the turn ends", async () => {
+      const host = await openTwoChats();
+      say(host.owner, OTHER, "answer", 2);
+      host.owner.applyStreamEvent(OTHER, {
+        event: { type: "turn_completed", provider: "codex" },
+        timestamp: new Date("2026-08-26T10:02:00.000Z"),
+      });
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}|answer`);
+    });
+
+    it("are committed when the chat leaves the screen before its next frame", async () => {
+      const host = await openTwoChats();
+      say(host.owner, ACTIVE, "late", 2);
+      host.view([OTHER]);
+      expect(liveText(ACTIVE)).toBe(`history of ${ACTIVE}|late`);
+    });
+
+    it("stay above a message sent to the chat from elsewhere", async () => {
+      const host = await openTwoChats();
+      useSessionStore.getState().setViewedTimelineSync(SERVER_ID, host.owner);
+      say(host.owner, OTHER, "before", 2);
+      createMessageSubmissionWriter(SERVER_ID).begin(OTHER, {
+        kind: "user_message",
+        id: "sent",
+        clientMessageId: "sent",
+        text: "my words",
+        timestamp: new Date("2026-08-26T10:03:00.000Z"),
+      });
+      expect(rowsOf(OTHER).map(textOf)).toEqual([`history of ${OTHER}`, "before", "my words"]);
+    });
   });
 
   it("releases a hidden chat's timeline when its agent is archived", async () => {

@@ -849,8 +849,10 @@ export function createViewedTimelineOwner(input: {
       input.replica.catchUpSettled(agentId);
     },
   });
+  let appActive = true;
   const streamQueue = createSessionAgentStreamReducerQueue({
     serverId: input.serverId,
+    isOnScreen: (agentId) => appActive && sync.isVisible(agentId),
     setAgentStreamState: (...args) => useSessionStore.getState().setAgentStreamState(...args),
     recoverTimelineGap: (agentId, cursor) => sync.recoverGap(agentId, cursor),
     onCommitted: (agentId) => input.replica.timelineUpdated(agentId),
@@ -882,6 +884,19 @@ export function createViewedTimelineOwner(input: {
     input.replica.readCursor(agentId) ?? input.ports.readCursor(agentId);
   const owner: ViewedTimelineOwner = {
     ...sync,
+    setActive(active) {
+      appActive = active;
+      // Before the sync asks the host what it missed: a waiting row is not a missed one.
+      if (active) streamQueue.flushOnScreen();
+      sync.setActive(active);
+    },
+    replaceVisibleAgentIds(sourceId, agentIds) {
+      // A chat that leaves the screen keeps nothing waiting; what judges it then sees all of it.
+      streamQueue.flushOnScreen();
+      // In the caller's layout effect, so the chat's first frame already holds its newest words.
+      for (const agentId of agentIds) streamQueue.flushAgent(agentId);
+      sync.replaceVisibleAgentIds(sourceId, agentIds);
+    },
     async readAhead(agentId, fetch) {
       if (sync.isVisible(agentId)) return;
       const session = useSessionStore.getState().sessions[input.serverId];
@@ -889,14 +904,16 @@ export function createViewedTimelineOwner(input: {
         await input.replica.readAhead(agentId, fetch);
         return;
       }
+      // Rows of a chat off screen wait to be committed; the cursor counts only committed ones.
+      owner.flushStreamAgent(agentId);
       const before = readCursor(agentId);
       if (!before) return;
       const page = await fetchAhead(before, fetch);
       // Opened or live meanwhile: the chat takes its own news, and a page applied twice repeats it.
+      owner.flushStreamAgent(agentId);
       const after = readCursor(agentId);
       if (sync.isVisible(agentId) || after?.endSeq !== before.endSeq) return;
       if (page.entries.length === 0 || after.epoch !== before.epoch) return;
-      owner.flushStreamAgent(agentId);
       owner.applyTimelineResponse(page);
     },
     applyTimelineResponse(receivedPayload, options) {
