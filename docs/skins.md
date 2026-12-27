@@ -78,6 +78,11 @@ the darkest 1% on light themes; pure white or pure black is assumed when the ima
 measured. Blending is gamma-encoded sRGB, which is how Chromium composites; a linear-light model
 would let too much art through.
 
+Words that stand straight on the art and that he has to read take `foreground`, which has 4.5:1
+in every theme. The pills in the phone's status line do (`useComposerPillLook`); their icons and
+state dots stay at 3:1. Status colors have no floor, so a number in green or red drops its color
+there (`DiffStat` `isPlain`).
+
 Muted text sits at the 3:1 tier on purpose. Paseo's light muted grey is only 4.83:1 on plain
 white, so holding it at 4.5:1 over art left 3–5% of any image visible in light themes. Users who
 need more get it from the OS More Contrast setting.
