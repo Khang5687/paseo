@@ -8,7 +8,7 @@ import {
 import { createWorkspaceAgentVisibilitySelector } from "@/workspace-tabs/agent-visibility";
 import { getProviderSubagentDescriptor } from "./provider-index";
 import { providerSubagentKey, useProviderSubagentStore } from "./provider-store";
-import { useSessionStore, type Agent } from "@/stores/session-store";
+import { useSessionStore, useSessionStreamStore, type Agent } from "@/stores/session-store";
 import { countFieldReads } from "@/test/count-field-reads";
 import { IterationCountingMap } from "@/test/iteration-counting-map";
 
@@ -721,7 +721,7 @@ describe("createSubagentsForParentSelector", () => {
     select(useSessionStore.getState());
     const reads = countFieldReads(agents.values());
     const before = agents.iterations;
-    const unsubscribe = useSessionStore.subscribe(select);
+    const unsubscribe = useSessionStreamStore.subscribe(select);
     try {
       for (let tick = 0; tick < 100; tick++) {
         useSessionStore.getState().setAgentStreamState(SERVER_ID, "agent-0", {
