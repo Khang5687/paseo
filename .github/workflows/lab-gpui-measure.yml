@@ -1,0 +1,33 @@
+# Lab branch only (lab/mac-gpui): measures the Electron app and the GPUI app on one Mac. Never merged.
+name: Lab GPUI measure
+
+on:
+  push:
+    branches: [lab/mac-gpui]
+    paths: ["lab/gpui/measure.txt"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: lab
+      - name: What this Mac allows
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          system_profiler SPDisplaysDataType
+          swiftc -O lab/gpui/screen.swift -o "$RUNNER_TEMP/screen"
+          mkdir -p "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/out"
+          open -a TextEdit; sleep 4
+          printf 'info\nshot\tdesk.png\nrun\t1500\t8000\topen\t0\t0\t1900\t1000\topen\t-a\tCalculator\nrun\t800\t4000\tclick\t0\t0\t1900\t1000\tclick\t40\t10\nshot\tafter.png\n' | "$RUNNER_TEMP/screen" | cut -c1-3000
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: probe
+          path: ${{ runner.temp }}/out
