@@ -241,7 +241,7 @@ async function interrupted(variant, link) {
   else if (!straightToDownloads) {
     await clean();
     await ask("route", { path: "/settings/chat" });
-    await sleep(3000);
+    await showFolder();
     await tapText(/^Change$/);
     await pickFolder(PLACES.documents, `${variant}-${link}-keep`);
   }
