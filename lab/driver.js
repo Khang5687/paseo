@@ -45,6 +45,11 @@ const commands = {
   route: ({ path }) => {
     require("expo-router").router.navigate(path);
   },
+  setting: async (values) => {
+    const storage = require("@react-native-async-storage/async-storage").default;
+    const key = "@paseo:app-settings";
+    await storage.setItem(key, JSON.stringify({ ...JSON.parse((await storage.getItem(key)) ?? "{}"), ...values }));
+  },
   press: ({ testID }) => {
     const target = inTree(
       (fiber) => idOf(fiber) === testID && typeof fiber.memoizedProps.onPress === "function",

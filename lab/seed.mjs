@@ -24,19 +24,28 @@ async function connect(left = 60) {
 const client = await connect();
 const REPLIES = {
   Manager: [
-    "Background: 3 subagents running; full report when done. Noted for the full report: tonight's last update (`559d5e1d31`) is out for the phone and iPad, and for your Mac once it's back online.",
+    "The price list is done. I checked it against the shop, and the two old lines are gone.",
+    "",
+    "Next I send it to you, once you say yes on the card below.",
+  ],
+  Questions: [
+    "Two things for you.",
+    "",
+    "C1: shows the folder",
+    "",
+    "```bash",
+    "ls -la",
+    "```",
     "",
     "❓ **Q901** - **Button color**: Which color does the button get on the login page?",
     "",
-    "➡️ blue",
+    "➡️ My pick: I make it blue.",
   ],
-  // Works for half an hour, so what the plugin tells it waits in the queue above the message box.
-  Busy: ["Busy."],
 };
 const agents = {};
 const chats = {};
 await client.patchDaemonConfig({ pluginsEnabled: true });
-await client.installDirectoryPlugin(process.argv[3]);
+for (const plugin of process.argv.slice(3)) await client.installDirectoryPlugin(plugin);
 for (const [title, lines] of Object.entries(REPLIES)) {
   const dir = `/tmp/lab-projects/${title.toLowerCase().replace(" ", "-")}`;
   mkdirSync(dir, { recursive: true });

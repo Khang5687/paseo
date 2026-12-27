@@ -1,6 +1,6 @@
 // Lab only. control.mjs <variant...>: opens each screen at each phone width, takes its picture, writes the boxes.
-import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -74,47 +74,105 @@ const box = async (testID, nth = 0) => {
 async function tap(testID, nth) {
   const [x, y, w, h] = await box(testID, nth);
   // In the message box the words are at the top and the buttons below them.
-  const down = testID === "message-input-root" ? 24 : h / 2;
+  const down = testID === "message-input-root" ? 24 : Math.min(h / 2, 60);
   shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + down) * DP)}`);
   await sleep(1500);
 }
-const post = async (route, agentId, body = {}) => {
+// FILMS of the send card, by finger.
+const post = async (route, body) => {
   const res = await fetch(`http://127.0.0.1:47930${route}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ v: 1, agent_id: agentId, ...body }),
+    body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${route}: ${text}`);
+  return JSON.parse(text);
 };
-const THEIRS = "Great module! Does it hide itself from other apps? My bank app checks for root, and it found something after I installed it. Also, where do I put the obb file? I copied it to Android/obb, but the game hangs on the loading screen every time I start it.";
-const REPLY = "Thanks! The module adds files to /system, so other apps can see them. I'm working on hiding them on KernelSU.\n\nPut the .obb file next to the APK in Add game. In the normal Android/obb folder the app won't find it.";
-const SHORTER = "Thanks! The module adds files to /system, so other apps can see them.\n\nPick the .obb file next to the APK in Add game. In the normal Android/obb folder the app won't find it.";
-const me = agents.Manager;
-const askPost = (over = {}) =>
-  post("/ask", me, {
-    site: "xda",
-    to: "yaros1av",
-    where: "Throwback32 thread",
-    page: "https://xdaforums.com/t/throwback32.4812514/post-90620001",
-    title: null,
-    their_words: THEIRS,
-    live_text: null,
-    text: REPLY,
-    files: [],
-    not_before: null,
+mkdirSync("/tmp/files", { recursive: true });
+const file = (name, size, fill) => {
+  writeFileSync(`/tmp/files/${name}`, typeof size === "number" ? Buffer.alloc(size, fill) : size);
+  return `/tmp/files/${name}`;
+};
+const PDF = file("price-list-december.pdf", 284_000, 1);
+const NOTES = file("packing-notes.md", "# Packing notes\n\nOne.\n");
+const SHEET = file("a-very-long-file-name-that-nobody-should-ever-give-to-a-real-invoice-2026.xlsx", 1_900_000, 2);
+const LONG = Array.from({ length: 20 }, (_, i) => `${i + 1}. The crates left the dock this morning.`).join("\n");
+const askSend = (messages, over = {}) =>
+  post("/send", {
+    v: 4,
+    platform: "wa",
+    ref: "15551234567@s.whatsapp.net",
+    chat_id: "15551234567@s.whatsapp.net",
+    chat_name: "Jordan Lee",
+    profile: "personal",
+    agent_id: agents.Manager,
+    at: null,
+    job: null,
+    messages: messages.map((m) => ({ images: [], files: [], later: [], ...m })),
     ...over,
   });
-const stateOf = async (id) => (await post("/list", me)).posts.find((p) => p.id === id)?.state;
 const keyboardUp = () => shell("dumpsys input_method").includes("mInputShown=true");
+const keyboardTop = () => {
+  const frames = shell("dumpsys window InputMethod | grep -oE 'touchableRegion=SkRegion\\([^)]*\\)' || true").trim().split("\n")[0];
+  return keyboardUp() ? frames : "closed";
+};
+const type = async (words) => {
+  shell(`input text ${words.replaceAll(" ", "%s")}`);
+  await sleep(1000);
+};
+const PARTS =
+  "^(send-card|send-card-(line|body|main|quiet|extra|edited|file|done|problem|fold|removed)|edit-view(-.*)?|message-input-root|open-question-Q901(-text)?|code-run-(card|command|confirm))$";
 
 let failed = false;
 for (const variant of variants) {
+  let started = 0;
   const say = async (name) => {
+    const at = started ? `${((Date.now() - started) / 1000).toFixed(1)}s` : "";
     picture(`${variant}-${name}`);
-    const rows = await ask("boxes", { pattern: "^(send|post)-card(-.*)?$|^message-input-root$" });
-    console.log(variant, name, JSON.stringify(rows.map(({ id, box: b }) => [id, ...(b ?? [])])));
+    const rows = await ask("boxes", { pattern: PARTS });
+    console.log(variant, name, at, "keyboard", keyboardTop(), JSON.stringify(rows.map(({ id, box: b }) => [id, ...(b ?? [])])));
   };
+  /** One film. Its steps are logged with the second they came at. */
+  const film = async (name, act) => {
+    shell("rm -f /sdcard/film.mp4");
+    const recorder = spawn("adb", ["shell", "screenrecord --size 720x1584 --bit-rate 8000000 --time-limit 170 /sdcard/film.mp4"], { stdio: "ignore" });
+    const over = new Promise((resolve) => recorder.on("exit", resolve));
+    await sleep(1200);
+    started = Date.now();
+    try {
+      await act();
+    } catch (error) {
+      failed = true;
+      console.log(variant, name, "FAILED", error.stack?.slice(0, 500));
+      picture(`${variant}-${name}-failed`);
+    }
+    await sleep(800);
+    shell("pkill -INT screenrecord || true");
+    await over;
+    await sleep(500);
+    adb("pull", "/sdcard/film.mp4", `${OUT}/${variant}-${name}.mp4`);
+    started = 0;
+    if (keyboardUp()) shell("input keyevent 4");
+    await sleep(1500);
+  };
+  const back = async () => {
+    if (keyboardUp()) shell("input keyevent 4");
+    await sleep(1500);
+  };
+  const drag = async (testID, dy, ms = 400) => {
+    const [x, y, w, h] = await box(testID);
+    const cx = Math.round((x + w / 2) * DP);
+    const cy = Math.round((y + h / 2) * DP);
+    shell(`input swipe ${cx} ${cy} ${cx} ${Math.max(60, cy + dy * DP)} ${ms}`);
+    await sleep(1500);
+  };
+  const has = async (testID) => (await ask("boxes", { pattern: `^${testID}$` })).some((b) => b.box?.[3] > 0);
+  const waitFor = async (testID) => {
+    await box(testID);
+    await sleep(1500);
+  };
+  const inBoxes = async () => (await ask("texts")).map(({ words }) => words).filter((words) => /MyDraft|Typed/.test(words));
   try {
     shell(`pm uninstall ${APP} || true`);
     adb("install", "-g", `/tmp/apk/${variant}.apk`);
@@ -130,104 +188,141 @@ for (const variant of variants) {
     await press("plugin-execution-approval-allow").catch((error) => console.log(String(error).slice(0, 200)));
     await sleep(3000);
 
-    const down = async () => {
-      if (keyboardUp()) shell("input keyevent 4");
-      await sleep(2500);
-    };
-    const { id } = await askPost({ not_before: Date.now() / 1000 + 3 * 3600 });
-    await box("post-card");
-    await sleep(2500);
-    await say("1-reply");
-    await tap("message-input-root");
-    await sleep(2000);
-    console.log("keyboard up", keyboardUp());
-    await say("2-chat-keyboard");
-    await down();
-    await tap("send-card-extra");
-    await sleep(2500);
-    shell("input text Shorter.%sLeave%sKernelSU%sout.");
-    await sleep(1500);
-    console.log("keyboard up", keyboardUp());
-    await say("3-wish-keyboard");
-    await tap("send-card-main");
-    await sleep(3000);
-    await down();
-    console.log("after the wish:", await stateOf(id));
-    await say("4-changing");
-    await post("/revise", me, { id, text: SHORTER, title: null, files: null, not_before: null });
-    await sleep(3000);
-    await say("5-new-version");
-    await tap("post-card-edit");
-    await sleep(2500);
-    shell("input text %sBye!");
-    await sleep(1500);
-    console.log("keyboard up", keyboardUp());
-    await say("6-edit-keyboard");
-    await tap("send-card-main");
-    await sleep(1500);
-    await down();
-    await say("7-edited");
-    await tap("send-card-main");
-    await sleep(3000);
-    console.log("after Post with a time:", await stateOf(id));
-    await say("8-planned");
-    await tap("post-card-cancel");
-    await sleep(3000);
-    console.log("after Cancel:", await stateOf(id));
-    await say("9-cancelled");
-    await post("/cancel", me, { id });
-    await sleep(1500);
+    const oneFile = [{ text: "Hi Jordan, the new price list for December is here.", files: [PDF] }];
+    await askSend(oneFile);
+    await waitFor("send-card");
+    await film("a-one-file", async () => {
+      await say("a1-open");
+      await tap("send-card-edit");
+      await say("a2-edit");
+      await type(" Typed words.");
+      await say("a3-typed");
+      await drag("edit-view-input", -120);
+      await say("a4-dragged-up");
+      await drag("edit-view-chips", 100);
+      await say("a5-dragged-down");
+      if (await has("edit-view")) {
+        await back();
+      } else {
+        await tap("send-card-line");
+      }
+      await say("a6-keyboard-closed");
+      await drag("send-card-details", 160, 250);
+      await say("a7-folded");
+      if (await has("send-card-line")) await tap("send-card-line");
+      await say("a8-open-again");
+      await tap("send-card-edit");
+      await tap("edit-view-chip-X");
+      await say("a9-file-off");
+      await tap("edit-view-Done");
+      await say("a10-done");
+      await tap("send-card-edit");
+      await tap("edit-view-chip-Undo2");
+      await tap("edit-view-Cancel");
+      await say("a11-cancelled");
+      const [x, y, w, h] = await box("send-card-main");
+      const at = `${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`;
+      shell(`input tap ${at}`);
+      await say("a12-sending");
+      await sleep(3000);
+      await say("a13-sent");
+    });
 
-    // Two quick taps are one post, and what the agent gets is the text on the card, to the byte.
-    const now = await askPost({ text: SHORTER });
-    await box("post-card");
-    await sleep(2500);
-    const [mx, my, mw, mh] = await box("send-card-main");
-    const at = `${Math.round((mx + mw / 2) * DP)} ${Math.round((my + mh / 2) * DP)}`;
-    shell(`input tap ${at}; input tap ${at}`);
-    await sleep(3000);
-    console.log("after two quick taps:", await stateOf(now.id));
-    await say("10-posting");
-    const taken = await post("/take", me, { id: now.id });
-    console.log("same bytes:", taken.text === SHORTER);
-    await post("/done", me, { id: now.id, link: "https://xdaforums.com/t/throwback32.4812514/post-90620099", on_page: SHORTER, title_on_page: null });
-    await sleep(2500);
-    console.log("after done:", await stateOf(now.id));
-    await say("11-posted");
-    if ((await ask("boxes", { pattern: "^post-card-X$" })).length) await tap("post-card-X");
+    await askSend([{ text: LONG, files: [PDF, NOTES, SHEET] }]);
+    await waitFor("send-card");
+    await film("b-long-text", async () => {
+      await say("b1-open");
+      await tap("send-card-edit");
+      await say("b2-edit");
+      await type("Typed ");
+      await say("b3-typed");
+      await drag("edit-view-input", 100);
+      await say("b4-scrolled");
+      await drag("edit-view-input", -100);
+      await tap("edit-view-Done");
+      await say("b5-done");
+      await tap("send-card-main");
+      await sleep(3000);
+      await say("b6-sent");
+    });
 
-    // A new version comes and a tap lands in the same moment.
-    const swap = await askPost({ text: "First words." });
-    await box("post-card");
-    await sleep(2500);
-    const [sx, sy, sw, sh] = await box("send-card-main");
-    await post("/revise", me, { id: swap.id, text: "Other words.", title: null, files: null, not_before: null });
-    for (let i = 0; i < 4; i += 1) shell(`input tap ${Math.round((sx + sw / 2) * DP)} ${Math.round((sy + sh / 2) * DP)}`);
-    await sleep(1500);
-    console.log("a tap right after a new version:", await stateOf(swap.id));
-    await post("/cancel", me, { id: swap.id });
-    await sleep(1500);
+    const asked = await askSend(
+      [
+        { text: "Hi Mai, the {month} report is ready. The total is {total}.", files: [PDF] },
+        { text: "See you Friday!" },
+      ],
+      { chat_name: "Mai", job: { sentence: null, wait: null } },
+    ).catch((error) => console.log("blanks:", String(error).slice(0, 300)));
+    if (!asked) await askSend([{ text: "Hi Mai, the report is ready.", files: [PDF] }, { text: "See you Friday!" }], { chat_name: "Mai" });
+    await waitFor("send-card");
+    await film("c-two-and-blanks", async () => {
+      await say("c1-open");
+      await tap("send-card-edit", 0);
+      await say("c2-edit-first");
+      await tap("edit-view-Done");
+      await tap("send-card-edit", 1);
+      await type(" Typed.");
+      await say("c3-edit-second");
+      await tap("edit-view-Remove");
+      await say("c4-removed");
+    });
+    await tap("send-card-fold");
 
-    const github = await askPost({ site: "github", to: "retro-ana", where: "throwback32 issue 12", page: "https://github.com/x/y/issues/12", their_words: "It crashes on my Pixel 9.", text: "Fixed in 0.4.1, thanks!" });
-    await box("post-card");
+    await askSend(oneFile, { chat_name: "Bill Turner" });
     await sleep(2500);
-    await say("12-copy-and-open");
-    await tap("send-card-main");
-    await sleep(4000);
-    picture(`${variant}-13-page`);
-    console.log("in front:", shell("dumpsys activity activities | grep -m1 topResumedActivity").trim());
-    shell(`am start -n ${APP}/.MainActivity`);
-    await sleep(4000);
-    await say("14-did-you-post-it");
-    await tap("message-input-root");
-    await sleep(1500);
-    shell("input keyevent 279");
-    await sleep(1500);
-    await say("15-pasted");
-    await down();
-    await tap("send-card-main");
-    await sleep(2500);
-    console.log("after I posted it:", await stateOf(github.id));
+    if (!(await has("send-card"))) await tap("send-card-line");
+    await waitFor("send-card");
+    await film("d-message-box-first", async () => {
+      await tap("message-input-root");
+      await type("MyDraft");
+      await say("d1-message-box");
+      await tap("send-card-edit");
+      await say("d2-now-the-card");
+      await type(" Typed.");
+      await say("d3-typed");
+      await tap("edit-view-Done");
+      await say("d4-done");
+      console.log(variant, "the message box still holds:", JSON.stringify(await inBoxes()));
+      await tap("message-input-root");
+      await type(" goes on");
+      await say("d5-message-box-again");
+    });
+
+    await ask("go", { serverId, workspaceId: chats.Questions });
+    await sleep(5000);
+    await film("e-question", async () => {
+      await say("e1-question");
+      await tap("open-question-Q901-text");
+      await type("Green please");
+      await say("e2-question-typed");
+      await back();
+      await say("e3-question-closed");
+    });
+    await film("f-run-card", async () => {
+      await tap("code-block-run");
+      await sleep(1500);
+      await say("f1-run");
+      await tap("code-run-command");
+      await type(" -h");
+      await say("f2-run-typed");
+      await back();
+      await say("f3-run-closed");
+    });
+
+    await ask("setting", { uiBaseFontSize: 18 });
+    await launch();
+    await ask("go", { serverId, workspaceId: chats.Manager });
+    await sleep(5000);
+    if (!(await has("send-card"))) await tap("send-card-line");
+    await waitFor("send-card");
+    await film("g-text-18", async () => {
+      await say("g1-open");
+      await tap("send-card-edit");
+      await say("g2-edit");
+      await type(" Typed.");
+      await back();
+      await say("g3-closed");
+    });
   } catch (error) {
     failed = true;
     console.log(variant, "FAILED", error.stack?.slice(0, 700));
