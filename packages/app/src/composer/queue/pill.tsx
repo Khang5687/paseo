@@ -118,6 +118,7 @@ function AvailableQueuePill({
     [allowsPress, box, hasControls, isCompact, isPaused, model, notes, rows],
   );
   const hasFailed = queue.status === "error";
+  const wasRefused = isPaused && queue.heldReason !== null;
   const isShown =
     holds === "messages"
       ? rows.length > 0 || (hasFailed && notes.length === 0)
@@ -135,13 +136,13 @@ function AvailableQueuePill({
   let icon = holds === "notes" ? notesIcon : queuedIcon;
   if (isPaused) icon = pausedIcon;
   else if (view.notice) icon = waitsIcon;
+  const mark = wasRefused ? ({ bucket: "failed" } as const) : { bucket: null, icon };
   let segment: ComposerTrackPillSegment;
   let title: string;
   if (holds === "notes") {
     title = t("composer.queue.notesHeader", { count: settledNotes.length });
     segment = {
-      bucket: null,
-      icon,
+      ...mark,
       text: t("composer.queue.notesPill", { count: settledNotes.length }),
     };
   } else if (rows.length === 0) {
@@ -149,10 +150,9 @@ function AvailableQueuePill({
     segment = { bucket: "failed", text: t("composer.queue.loadFailed") };
   } else {
     title = t("composer.queue.header", { count: rows.length });
-    const { text, shared } = queuePillText(rows, isPaused, t);
+    const { text, shared } = queuePillText(rows, queue, t);
     segment = {
-      bucket: null,
-      icon,
+      ...mark,
       text,
       shared: { text: shared },
     };
@@ -177,6 +177,7 @@ function AvailableQueuePill({
         sendBehavior={sendBehavior}
         view={view}
         held={queue.held}
+        wasRefused={wasRefused}
         hasFailed={hasFailed}
         canMove={canControl && rows.length > 1}
         allowsPress={allowsPress}

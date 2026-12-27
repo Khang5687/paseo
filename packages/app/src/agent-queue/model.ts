@@ -32,6 +32,8 @@ export interface AgentQueueSnapshot {
   status: SyncStatus;
   /** The host waits for Send now or the next prompt before it sends these. */
   held: boolean;
+  /** The error, when a failed start holds the queue. */
+  heldReason: string | null;
   /** Admission order. The first row is sent next. */
   items: readonly PaseoAgentQueueItem[];
   /** Rows with a command or optimistic enqueue in flight. */
@@ -81,6 +83,7 @@ export function createAgentQueueModel({
         snapshot: {
           status: stand ? "stale" : source.status,
           held: source.data?.meta.held ?? stand?.held ?? false,
+          heldReason: source.data?.meta.heldReason ?? null,
           items: source.data?.items ?? stand?.items ?? [],
           busy: mergeSets(busy, source.pending),
         },

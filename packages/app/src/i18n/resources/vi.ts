@@ -320,6 +320,8 @@ export const vi: TranslationResources = {
       reorder: "Kéo để sắp xếp lại",
       nextPill: "Tiếp theo: {{words}}",
       pausedPill: "Tạm dừng · {{count}}",
+      notSentPill: "Chưa gửi · {{count}}",
+      notSent: "Không gửi được: {{reason}}",
       waitingPill_one: "{{count}} đang chờ",
       waitingPill_other: "{{count}} đang chờ",
       notes: "Ghi chú cho agent",

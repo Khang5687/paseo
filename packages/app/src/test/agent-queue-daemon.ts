@@ -81,8 +81,8 @@ export async function startAgentQueueDaemon(options: { features?: Record<string,
   const backend = createMemoryCollectionBackend({
     resource: AgentQueueCollection,
     read: async ({ agentId }) => {
-      const { held, items } = queues.get(agentId) ?? queueOf();
-      return { items, meta: { held } };
+      const { items, ...meta } = queues.get(agentId) ?? queueOf();
+      return { items, meta };
     },
     onActiveChange: ({ agentId }, active) => {
       if (active) subscribed.add(agentId);

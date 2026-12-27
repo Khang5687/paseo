@@ -32,6 +32,7 @@ function present(
   items: PaseoAgentQueueItem[],
   options: {
     held?: boolean;
+    heldReason?: string;
     busy?: string[];
     titles?: Record<string, string>;
     waitsForCompaction?: boolean;
@@ -41,6 +42,7 @@ function present(
     {
       status: "ready",
       held: options.held ?? false,
+      heldReason: options.heldReason ?? null,
       items,
       busy: new Set(options.busy),
     },
@@ -253,6 +255,13 @@ describe("presentQueue", () => {
     expect(present([], { held: true }).notice).toBeNull();
   });
 
+  it("says why, when the host could not start the queued messages", () => {
+    expect(
+      present([item("a", { held: true })], { held: true, heldReason: "usage limit reached" })
+        .notice,
+    ).toBe("Could not send: usage limit reached");
+  });
+
   it("says that messages wait for the compaction, unless something else holds them", () => {
     const waiting = { waitsForCompaction: true };
     expect(present([item("a")], waiting).notice).toBe("Sends when compacting is done");
@@ -268,6 +277,7 @@ describe("presentQueue", () => {
       {
         status: "ready",
         held: true,
+        heldReason: null,
         items: [
           item("a", { state: "dispatching", held: true }),
           item("b", { seq: 2, state: "queued", held: true }),
@@ -290,6 +300,7 @@ describe("presentQueue", () => {
       {
         status: "ready",
         held: true,
+        heldReason: null,
         items: [item("a", { state: "queued", held: true })],
         busy: new Set(),
       },

@@ -324,6 +324,8 @@ export const ru: TranslationResources = {
       reorder: "Перетащите, чтобы изменить порядок",
       nextPill: "Далее: {{words}}",
       pausedPill: "Пауза · {{count}}",
+      notSentPill: "Не отправлено · {{count}}",
+      notSent: "Не удалось отправить: {{reason}}",
       waitingPill_one: "В очереди: {{count}}",
       waitingPill_few: "В очереди: {{count}}",
       waitingPill_many: "В очереди: {{count}}",

@@ -320,6 +320,8 @@ export const es: TranslationResources = {
       reorder: "Arrastra para reordenar",
       nextPill: "Siguiente: {{words}}",
       pausedPill: "En pausa · {{count}}",
+      notSentPill: "Sin enviar · {{count}}",
+      notSent: "No se pudo enviar: {{reason}}",
       waitingPill_one: "{{count}} en cola",
       waitingPill_other: "{{count}} en cola",
       notes: "Notas para el agente",

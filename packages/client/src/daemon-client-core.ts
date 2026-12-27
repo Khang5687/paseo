@@ -43,7 +43,7 @@ import {
 } from "./connection/index.js";
 import { CreationClient } from "./creation/index.js";
 import type { CreationSnapshot, QueuedAgentMessagePayload } from "@getpaseo/protocol/messages";
-import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
+import { AgentQueueCollection, type AgentQueueMeta } from "@getpaseo/protocol/sync/resources";
 import {
   type CollectionState,
   SyncedStoreRegistry,
@@ -1739,11 +1739,10 @@ export type AgentBackgroundWorkListPayload =
   CorrelatedResponsePayload<"agent.background_work.list.response">;
 export type AgentBackgroundWorkItem = AgentBackgroundWorkListPayload["items"][number];
 export type AgentQueueItem = QueuedAgentMessagePayload;
-export interface AgentQueueListResult {
-  held: boolean;
+export interface AgentQueueListResult extends AgentQueueMeta {
   items: AgentQueueItem[];
 }
-export type AgentQueueStore = SyncStore<CollectionState<AgentQueueItem, { held: boolean }>>;
+export type AgentQueueStore = SyncStore<CollectionState<AgentQueueItem, AgentQueueMeta>>;
 export type AgentQueueWithdrawPayload = CorrelatedResponsePayload<"agent.queue.withdraw.response">;
 export type AgentQueueWithdrawResult =
   | { withdrawn: true; item: AgentQueueItem }
@@ -6359,7 +6358,7 @@ export class DaemonClientCore {
   ): Promise<AgentQueueListResult> {
     this.assertAgentMessageQueueSupported();
     const { items, meta } = await this.readSync(AgentQueueCollection, { agentId }, options);
-    return { held: meta.held, items: [...items] };
+    return { ...meta, items: [...items] };
   }
 
   /** The agent's queue, kept current while subscribed. */
