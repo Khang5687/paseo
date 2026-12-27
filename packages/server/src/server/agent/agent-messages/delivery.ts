@@ -1126,6 +1126,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     completion: CompletionContext,
   ): Promise<void> {
     if (!messages.length) return;
+    const inbox = inboxes.get(recipientId);
+    // Sending works again, so a later hold is not about the old error.
+    if (inbox) inbox.heldReason = null;
     const ids = idsOf(messages);
     const completionEntries: Array<{
       key: string;
@@ -1867,7 +1870,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   /** Without a message admitted since the Stop, the queue is held again. */
   function holdIfNothingReopensIt(recipientId: string): void {
     const inbox = inboxes.get(recipientId);
-    if (inbox?.messages.every((message) => message.held)) hold(recipientId, inbox);
+    if (inbox?.messages.every((message) => message.held))
+      hold(recipientId, inbox, inbox.heldReason);
   }
 
   /** Settle the dispatches a crash or shutdown interrupted, from what the history shows. */
