@@ -73,6 +73,18 @@ So on native a held indicator stays bound to its clock and stops running it:
 
 Web does not do this: a held indicator on web cancels its loop and draws its resting frame.
 
+## Loading spinners and skeletons
+
+A spinner or a skeleton is a perpetual animation too, for as long as it is mounted. Out of sight is
+not enough to stop it: at opacity 0 or in a closed drawer an Android `ProgressBar` keeps
+`RenderThread` awake, and an `Animated.loop` keeps the main thread drawing. One of either costs an
+idle app 60 frames a second. Android then counts no rendered frames (`dumpsys gfxinfo` says 0),
+because nothing on screen changed, so look at the threads' CPU time or at an `atrace`.
+
+- `useSkeletonPulse` runs only while `useIndicatorMotion()` says `moving`.
+- A spinner that stays mounted while it is not needed, as the one of the workspace switch does,
+  leaves the layout (`display: "none"`). Its views turn invisible, and Android stops the spinner.
+
 ## Frames
 
 Keeping the animation off the React thread does not make it free. Every time an indicator moves,

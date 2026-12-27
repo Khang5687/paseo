@@ -493,9 +493,12 @@ function SwitchDeck({
     null,
     undefined,
   );
+  // An Android ProgressBar at opacity 0 still turns, and keeps the window drawing 60 frames a
+  // second. Out of the layout it stops, and the UI thread can bring it back while JS is busy.
   const indicatorStyle = useAnimatedStyle(
     () => ({
       opacity: spinnerOpacity.value,
+      display: spinnerOpacity.value > 0 ? ("flex" as const) : ("none" as const),
     }),
     [spinnerOpacity],
   );
