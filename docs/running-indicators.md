@@ -97,8 +97,6 @@ Two indicators only share frames when their steps turn over at the same instants
 the shimmer move on one grid of steps, `INDICATOR_STEP_MS` in `indicator-motion/steps.ts`: one step
 every 1000/30 ms, counted from one origin. A chat with a running tool call in view then draws 30
 frames a second for both. A shimmer whose steps fell between the ring's would hold the window at 60.
-The words of a reply being written move on the same grid, for the same reason; see
-[agent-stream-performance.md](agent-stream-performance.md#invariants).
 
 - The shimmer's pass is a whole number of steps, the one closest to its smooth length. The pass
   changes by at most half a step, 17 ms in 1 to 2.3 seconds.
@@ -107,6 +105,9 @@ The words of a reply being written move on the same grid, for the same reason; s
 - The loader's steps are 158 ms long and are not on the grid. Measured in Chromium, a running turn
   draws about 36 frames a second: 30 for the ring and the shimmer, the rest for the loader and the
   elapsed counter.
+
+The words of a reply being written move on the same grid, for the same reason; see
+[agent-stream-performance.md](agent-stream-performance.md#invariants).
 
 ## Web
 
