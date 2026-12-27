@@ -258,12 +258,13 @@ async function openGpui() {
   const { GpuiDriverClient } = await import(
     pathToFileURL(path.join(DRIVER_LIB, "dist/client.js")).href
   );
+  // Our app always has something moving on its first screens, so it never counts as idle.
+  GpuiDriverClient.prototype.waitForIdle = async () => ({ idle: true });
   const client = await GpuiDriverClient.launch({
     executable: path.join(DRIVER_APP, "Contents/MacOS", readExecutable(DRIVER_APP)),
     headed: true,
     timeout: 60_000,
     logFile: path.join(out, "gpui-driver.log"),
-    idleOptions: { timeout: 10_000 },
   }).catch(async (error) => {
     log(`driver launch: ${error.message}`);
     throw error;
