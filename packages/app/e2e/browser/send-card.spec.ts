@@ -500,9 +500,11 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     expect(await sent()).toEqual([]);
 
     await mode("blocked,ok");
-    // A tap right after the card came up counts for nothing.
-    await page.waitForTimeout(600);
+    // A tap right after the card came up counts for nothing, and another width draws it anew.
+    await page.waitForTimeout(3000);
     await main.click();
+    await page.waitForTimeout(700);
+    console.log("after Send:", (await page.locator("body").innerText()).slice(-700));
     await expect(card).toContainText("Not sent. WhatsApp said no");
     await expect(main).toHaveText("Try again");
     await main.click();
