@@ -27,6 +27,7 @@ export function useSettledNotes<Note extends { id: string }>(
     }
     if (isLoaded) wasLoaded.current = true;
 
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const settle = () => {
       const time = performance.now();
       const next = [...seen].filter(([, at]) => time - at >= NOTE_SETTLE_MS).map(([id]) => id);
@@ -35,11 +36,12 @@ export function useSettledNotes<Note extends { id: string }>(
           ? current
           : new Set(next),
       );
+      // A timer can come a little early by this clock, so what is left gets another one.
+      const ages = [...seen.values()].map((at) => time - at).filter((age) => age < NOTE_SETTLE_MS);
+      if (ages.length > 0) timer = setTimeout(settle, NOTE_SETTLE_MS - Math.max(...ages));
     };
     settle();
-    const waits = [...seen.values()].map((at) => at + NOTE_SETTLE_MS - now).filter((ms) => ms > 0);
-    const timers = waits.map((ms) => setTimeout(settle, ms));
-    return () => timers.forEach(clearTimeout);
+    return () => clearTimeout(timer);
   }, [isLoaded, notes]);
   return useMemo(() => notes.filter((note) => settledIds.has(note.id)), [notes, settledIds]);
 }

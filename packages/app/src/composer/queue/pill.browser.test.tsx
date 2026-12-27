@@ -295,6 +295,23 @@ test("a note that goes out within a second never shows; one that stays does", as
   expect(notesPillText()).toBeNull();
 });
 
+test("a note still shows when its timer comes a little early", async () => {
+  await screenOf(360, 792);
+  await showChat([]);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  onTestFinished(() => clock.mockRestore());
+  await hold([finishNotice(0)]);
+  now += NOTE_SETTLE_MS - 0.5;
+  await act(async () => void vi.advanceTimersByTime(NOTE_SETTLE_MS));
+  expect(notesPillText()).toBeNull();
+  now += 1;
+  await act(async () => void vi.advanceTimersByTime(1));
+  expect(notesPillText()).toBe("1 note");
+});
+
 test("the sheet lists his messages first and the notes apart, with Send now and Remove only", async () => {
   await screenOf(360, 792);
   await showChat([scriptNote(0), message(1), finishNotice(2), message(3)]);
@@ -331,7 +348,20 @@ test("clearing the notes leaves a message he queued meanwhile, and only a paused
 
 /** Moves a row by its grip, on the keyboard. */
 async function moveByKeys(index: number, ...keys: string[]) {
-  find(`composer-queue-drag-message-${index}`)!.focus();
+  const grip = find(`composer-queue-drag-message-${index}`)!;
+  // The list still grows into place after it opens, and a move is measured.
+  let before = "";
+  await expect
+    .poll(
+      () => {
+        const last = before;
+        before = JSON.stringify(grip.getBoundingClientRect());
+        return before === last;
+      },
+      { interval: 100 },
+    )
+    .toBe(true);
+  grip.focus();
   for (const key of keys) {
     // A pick-up listens for the next key a moment later, and a move is measured.
     await act(async () => {
@@ -373,6 +403,10 @@ test("a drop lands where he put it when a message goes out during the drag", asy
   await showChat(messages(4));
   await press("composer-queue-pill");
   await moveByKeys(3, " ", "{ArrowUp}");
+  // What a screen reader hears: he has put it at the place of Message 2.
+  await expect
+    .poll(() => document.querySelector('[id^="DndLiveRegion"]')?.textContent)
+    .toContain("moved over droppable area message-2");
   await hold(host.getQueue().items.slice(1));
   await act(async () => userEvent.keyboard(" "));
   await expect
