@@ -3328,6 +3328,13 @@ describe("timeline memory lifetime", () => {
       expect(liveText(ACTIVE)).toBe(`history of ${ACTIVE}|news`);
     });
 
+    it("are committed when the link drops, so the next one asks for no row twice", async () => {
+      const host = await openTwoChats();
+      say(host.owner, OTHER, "news", 2);
+      host.owner.setConnected(false);
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}|news`);
+    });
+
     it("are committed when the turn ends", async () => {
       const host = await openTwoChats();
       say(host.owner, OTHER, "answer", 2);

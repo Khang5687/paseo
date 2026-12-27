@@ -890,6 +890,11 @@ export function createViewedTimelineOwner(input: {
       if (active) streamQueue.flushOnScreen();
       sync.setActive(active);
     },
+    setConnected(connected) {
+      // Same for every opened chat: the sync asks for what came after its last committed row.
+      streamQueue.flush();
+      sync.setConnected(connected);
+    },
     replaceVisibleAgentIds(sourceId, agentIds) {
       // A chat that leaves the screen keeps nothing waiting; what judges it then sees all of it.
       streamQueue.flushOnScreen();
