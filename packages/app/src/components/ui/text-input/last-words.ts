@@ -22,7 +22,8 @@ const isAndroid = () => Platform.OS === "android";
  * to close. Up to Android 15 the keyboard takes its keys and that request in the order they came,
  * so once it closes, every letter from before the tap is in, and none from after it. Android 16
  * starts to close it without asking it: that sign alone is too early there, and the keyboard takes
- * keys while it slides away. So `LAST_LETTER_MS` counts too.
+ * keys while it slides away. So `LAST_LETTER_MS` counts too. Some phones close it that way and still
+ * say Android 15.
  *
  * iOS settles its last word while the input lets go of its focus, so there it lets go at once.
  */
@@ -54,7 +55,7 @@ export class LastWords {
 
   /** `reportedAt` is when the phone got this change. Returns what he has of his next message. */
   hear(text: string, reportedAt: number): string {
-    const stillTakesKeys = isAndroid() && (!this.closesKeyboard || Number(Platform.Version) >= 36);
+    const stillTakesKeys = isAndroid() && (!this.closesKeyboard || Number(Platform.Version) >= 35);
     const isOfNext =
       stillTakesKeys && this.isLeftBehind && reportedAt - this.pressedAt > LAST_LETTER_MS;
     // A tone put on the last word late is no new letter.

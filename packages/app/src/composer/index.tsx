@@ -32,6 +32,7 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import {
+  Platform,
   View,
   Text,
   StyleSheet as RNStyleSheet,
@@ -2070,16 +2071,21 @@ function ComposerContentImpl({
     (
       payload: MessagePayload,
       deliver: (payload: MessagePayload) => void,
-      closesKeyboard = false,
+      closesKeyboard: boolean,
     ) => {
+      const { finalText } = payload;
       const staysInBox = payload.text.startsWith("/") || onSubmitMessageRef.current;
-      if (!payload.finalText || !staysInBox) {
+      if (!finalText || !staysInBox) {
         deliver(payload);
         return;
       }
-      // iOS settles the last word only then.
-      if (closesKeyboard) messageInputRef.current?.blur();
-      void payload.finalText.then((text) => deliver({ ...payload, text, finalText: undefined }));
+      // iOS settles the last word only as the box loses its focus.
+      const isBlurred = closesKeyboard || Platform.OS === "ios";
+      if (isBlurred) messageInputRef.current?.blur();
+      void (async () => {
+        deliver({ ...payload, text: await finalText, finalText: undefined });
+        if (isBlurred && !closesKeyboard) messageInputRef.current?.focus();
+      })();
     },
     [],
   );
@@ -2425,7 +2431,7 @@ function ComposerContentImpl({
   );
 
   const handleQueue = useCallback(
-    (payload: MessagePayload) => whenWhole(payload, queuePayload),
+    (payload: MessagePayload) => whenWhole(payload, queuePayload, false),
     [queuePayload, whenWhole],
   );
 

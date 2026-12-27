@@ -210,8 +210,8 @@ describe("the last word of a message", () => {
   });
 
   it.each([
-    { version: 35, message: "Hih", box: "" },
-    { version: 36, message: "Hi", box: "h" },
+    { version: 34, message: "Hih", box: "" },
+    { version: 35, message: "Hi", box: "h" },
   ])(
     "Android $version takes a key while the keyboard closes",
     async ({ version, message, box }) => {

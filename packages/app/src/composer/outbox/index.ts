@@ -10,10 +10,12 @@ import {
 } from "@/composer/submission/host-delivery-check";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { describeSendError } from "@/composer/submit";
+import { isNative } from "@/constants/platform";
 import { getAppSettings } from "@/hooks/use-settings";
 import { clearQuestionAnswers, pushAnswersBeforeSend } from "@/questions/answer-store";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { flushDraftPersistStorage } from "@/stores/draft-store";
 import { useSessionStore } from "@/stores/session-store";
 import { generateMessageId } from "@/types/stream";
 import { deliverOutboxEntry, type OutboxClient, type OutboxDelivery } from "./deliver";
@@ -301,6 +303,9 @@ export async function sendThroughOutbox(
       ? { ...sent, activeTurnBehavior: "steer" }
       : sent;
   useOutboxStore.getState().put(entry);
+  // The draft store waits between two writes: an app closed in that time would send this message
+  // and still have its words in the box.
+  if (isNative && box) void flushDraftPersistStorage();
   let handleWaiting = () => {};
   // Executor form: no shipped app code relies on Promise.withResolvers under Hermes.
   const hostIsAway = new Promise<"waiting">((resolve) => {
