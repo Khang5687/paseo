@@ -3208,6 +3208,8 @@ export const ptBR: TranslationResources = {
     notWhole: "O arquivo não chegou inteiro, por isso não foi salvo. Tente de novo.",
     phoneFull: "O telefone está cheio. Libere espaço e tente de novo.",
     folderRefused: "O Paseo não conseguiu gravar nessa pasta. Tente outra.",
+    systemRefused:
+      "O Paseo não conseguiu salvar em {{where}}. Escolha outra pasta nas Configurações.",
     install: "Instalar",
     installFailed: "Não foi possível abrir o instalador.",
     fileGone: "Não foi possível baixar o arquivo: ele não está mais lá.",

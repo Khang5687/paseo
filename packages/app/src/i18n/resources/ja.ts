@@ -3194,6 +3194,7 @@ export const ja: TranslationResources = {
     notWhole: "ファイルが最後まで届かなかったため、保存しませんでした。もう一度お試しください。",
     phoneFull: "スマートフォンの空き容量がありません。空きを作ってからもう一度お試しください。",
     folderRefused: "そのフォルダに書き込めませんでした。別のフォルダをお試しください。",
+    systemRefused: "{{where}} に保存できませんでした。設定で別のフォルダを選んでください。",
     install: "インストール",
     installFailed: "インストーラーを開けませんでした。",
     fileGone: "ファイルをダウンロードできませんでした。ファイルはもうありません。",

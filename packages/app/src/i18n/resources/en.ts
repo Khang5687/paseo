@@ -3185,6 +3185,7 @@ export const en = {
     notWhole: "The file did not arrive whole, so it was not saved. Try again.",
     phoneFull: "This phone is full. Make some space and try again.",
     folderRefused: "Paseo could not write to that folder. Try another one.",
+    systemRefused: "Paseo could not save to {{where}}. Pick another folder in Settings.",
     install: "Install",
     installFailed: "Could not open the installer.",
     fileGone: "Could not download the file: it is not there any more.",
