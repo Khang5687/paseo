@@ -495,6 +495,8 @@ export type AgentTimelineItem =
       attachmentFiles?: UserMessageAttachmentFile[];
       images?: UploadedImage[];
       author?: UserMessageAuthor;
+      /** No turn took it and its sender got it back to send again. */
+      returned?: boolean;
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }

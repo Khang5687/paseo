@@ -1062,6 +1062,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     attachmentFiles: z.array(z.object({ label: z.string(), path: z.string() })).optional(),
     images: z.array(UploadedImageSchema).optional(),
     author: UserMessageAuthorSchema.optional(),
+    returned: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("assistant_message"),

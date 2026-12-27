@@ -66,11 +66,12 @@ export async function findMessageDelivery(
       input.agentId,
       cursor ? planTimelineCatchUpAfter(cursor) : planTimelineTailFetch(),
     );
-    const found = result.entries.some(
+    const found = result.entries.find(
       ({ item }) =>
         item.type === "user_message" && (item.messageId === id || item.clientMessageId === id),
-    );
-    if (found) return "delivered";
+    )?.item;
+    // A refused message is in the history too, but no turn took it.
+    if (found) return "returned" in found && found.returned ? "missing" : "delivered";
     if (!cursor || !result.hasNewer || !result.endCursor) return "missing";
     cursor = result.endCursor;
   }

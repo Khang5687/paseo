@@ -184,6 +184,8 @@ export interface UserMessageItem {
   attachmentFiles?: UserMessageAttachmentFile[];
   /** The account that sent the prompt, as the host stamped it. Absent without accounts. */
   author?: UserMessageAuthor;
+  /** No turn took it and its sender got it back to send again. */
+  returned?: boolean;
 }
 
 export interface UserMessageInput {
@@ -198,6 +200,7 @@ export interface UserMessageInput {
   attachments?: AgentAttachment[];
   attachmentFiles?: UserMessageAttachmentFile[];
   author?: UserMessageAuthor;
+  returned?: boolean;
 }
 
 export function createUserMessage(input: UserMessageInput): UserMessageItem {
@@ -222,6 +225,7 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
       ? { attachmentFiles: input.attachmentFiles }
       : {}),
     ...(input.author ? { author: input.author } : {}),
+    ...(input.returned ? { returned: true } : {}),
   };
 }
 
@@ -455,7 +459,8 @@ function isSameUserMessage(existing: UserMessageItem, merged: UserMessageItem): 
     existing.images === merged.images &&
     existing.attachments === merged.attachments &&
     existing.attachmentFiles === merged.attachmentFiles &&
-    existing.author === merged.author
+    existing.author === merged.author &&
+    existing.returned === merged.returned
   );
 }
 
@@ -501,6 +506,7 @@ function produceUserMessage(
     ...advanceTimelinePosition(existing.timelineCursor, incoming.timelineCursor),
     // Host facts, like the ids: an optimistic row learns them from the daemon's echo.
     attachmentFiles: incoming.attachmentFiles ?? existing.attachmentFiles,
+    returned: incoming.returned ?? existing.returned,
   });
   if (isSameUserMessage(existing, merged)) {
     return { items, index, message: existing, matched: true };
@@ -1314,6 +1320,7 @@ function appendUserMessage(
   images?: UserMessageImageAttachment[],
   attachmentFiles?: UserMessageAttachmentFile[],
   author?: UserMessageAuthor,
+  returned?: boolean,
 ): StreamItem[] {
   const { chunk, hasContent: hasText } = normalizeUserMessageText(text, attachmentFiles);
   const hasContent = hasText || Boolean(images && images.length > 0);
@@ -1331,6 +1338,7 @@ function appendUserMessage(
     text: chunk,
     images,
     author,
+    returned,
     timestamp,
     attachmentFiles,
   });
@@ -2180,6 +2188,7 @@ function reduceTimelineEvent(
         toDaemonUploadedImageAttachments(item.images),
         item.attachmentFiles,
         item.author,
+        item.returned,
       );
     case "assistant_message":
       if (index) index.ids ??= new Set(state.map((row) => row.id));
@@ -2568,6 +2577,7 @@ function buildCanonicalUserMessage(params: {
     text: normalized.chunk,
     images,
     author: item.author,
+    returned: item.returned,
     timestamp,
     attachmentFiles,
   });

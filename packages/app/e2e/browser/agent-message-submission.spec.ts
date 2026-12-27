@@ -328,6 +328,8 @@ async function expectRejectedPromptBeforeError(page: Page, prompt: string, error
   await expect(messages).toHaveCount(2);
   await expect(messages.nth(0)).toContainText(prompt);
   await expect(messages.nth(1)).toContainText(`The agent stopped: ${errorMessage}`);
+  // The message is back in the box, so there is no second way to send it.
+  await expect(page.getByTestId("turn-failure-retry")).toHaveCount(0);
   await expect(page.getByTestId("assistant-message")).toHaveCount(0);
 }
 

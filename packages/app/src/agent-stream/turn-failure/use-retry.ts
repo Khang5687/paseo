@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useTranslation } from "react-i18next";
+import { create } from "zustand";
 import { acquireUserMessageImage } from "@/attachments/daemon-uploaded-image";
 import { composeRewoundAttachments } from "@/components/rewind/composer-restore";
 import { dispatchComposerAgentMessage } from "@/composer/actions";
@@ -19,6 +20,15 @@ import type { StreamItem, UserMessageItem } from "@/types/stream";
 import { findRetryMessage, sendFromQueue } from "./retry";
 
 const NO_ITEMS: readonly StreamItem[] = [];
+
+/**
+ * Messages that were sent again. The to-send list has the second try from then on: it goes out, or
+ * its words go back to the box. A second button here would send them twice.
+ */
+const useSentAgain = create<{ ids: ReadonlySet<string>; add: (id: string) => void }>()((set) => ({
+  ids: new Set(),
+  add: (id) => set((state) => ({ ids: new Set(state.ids).add(id) })),
+}));
 
 interface RetryTarget {
   serverId: string;
@@ -51,7 +61,11 @@ async function sendAgain(
       supportsForgeAttachments: hostSupportsFeature(serverInfo, "forgeSearch"),
     }),
     submission: createMessageSubmissionWriter(serverId),
-    outbox: createComposerOutbox(serverId, agentId),
+    outbox: createComposerOutbox(serverId, agentId, {
+      onListed: () => useSentAgain.getState().add(message.id),
+      // The box shows why.
+      onReturned: () => {},
+    }),
     checkDelivery: createMessageDeliveryCheck(serverId, agentId),
     resendClient: () => getResendClient(serverId),
   });
@@ -74,6 +88,7 @@ export function useTurnRetry(target: RetryTarget): {
       failureId,
     });
   });
+  const isSentAgain = useSentAgain((state) => message !== null && state.ids.has(message.id));
   const retry = useCallback(async () => {
     if (!message) return;
     const client = getHostRuntimeStore().getClient(serverId);
@@ -90,5 +105,5 @@ export function useTurnRetry(target: RetryTarget): {
       setIsSending(false);
     }
   }, [agentId, failureId, message, serverId, t, toast]);
-  return { retry: message ? retry : null, isSending };
+  return { retry: message && !isSentAgain ? retry : null, isSending };
 }

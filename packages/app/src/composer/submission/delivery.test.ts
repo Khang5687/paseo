@@ -70,6 +70,17 @@ describe("findMessageDelivery", () => {
     ]);
   });
 
+  it("says missing when no turn took the message in the history", async () => {
+    const row = userRow("msg-1", 11);
+    const fetchAgentTimeline = vi
+      .fn<DeliveryCheckClient["fetchAgentTimeline"]>()
+      .mockResolvedValue(
+        page([{ ...row, item: { ...row.item, returned: true } as Entry["item"] }]),
+      );
+
+    await expect(findMessageDelivery({ fetchAgentTimeline }, input)).resolves.toBe("missing");
+  });
+
   it("says missing when the host's history has no such message", async () => {
     const fetchAgentTimeline = vi
       .fn<DeliveryCheckClient["fetchAgentTimeline"]>()

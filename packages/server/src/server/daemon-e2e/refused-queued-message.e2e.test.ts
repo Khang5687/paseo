@@ -55,6 +55,11 @@ async function setup() {
     provider,
     queue: (text: string) => client.sendAgentMessage(id, text, { activeTurnBehavior: "queue" }),
     timesSent: (text: string) => sent.join().split(text).length - 1,
+    /** The chat as a client reads it. */
+    timeline: async () =>
+      (await client.fetchAgentTimeline(id, { direction: "tail", limit: 0 })).entries.map(
+        ({ item }) => item,
+      ),
     chat: async () =>
       (await agentManager.getTimeline(id)).flatMap((item) => {
         if (item.type === "user_message") return [`him: ${item.text}`];
@@ -79,6 +84,22 @@ test("a refused queued message is in the chat only once it went out, and goes ou
   await client.setAgentQueuePaused(id, false);
   await expect.poll(() => timesSent("alpha"), WITHIN).toBe(1);
   await expect.poll(chat, WITHIN).toEqual([expect.stringMatching(/^error: /), "him: alpha"]);
+}, 60_000);
+
+test("a refused direct message says that its sender has it back", async () => {
+  const { client, id, provider, timeline } = await setup();
+  await expect(client.sendAgentMessage(id, "alpha")).rejects.toThrow("usage limit reached");
+  const messages = async () =>
+    (await timeline()).flatMap((item) =>
+      item.type === "user_message" ? [{ text: item.text, returned: item.returned }] : [],
+    );
+  await expect.poll(messages, WITHIN).toEqual([{ text: "alpha", returned: true }]);
+
+  provider.isLimited = false;
+  await client.sendAgentMessage(id, "alpha");
+  await expect
+    .poll(messages, WITHIN)
+    .toEqual([{ text: "alpha", returned: true }, { text: "alpha" }]);
 }, 60_000);
 
 test("a direct message after a refused one takes neither message twice", async () => {

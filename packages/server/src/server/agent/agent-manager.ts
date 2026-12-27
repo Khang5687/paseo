@@ -1058,6 +1058,9 @@ export type ActiveTurnSteerDispatchResult =
   | { status: "inactive" | "steered" | "busy" }
   | { status: "replaced"; iterator: AsyncGenerator<AgentStreamEvent> };
 
+/** The message queue, or the sender, whom the error reaches with the message still at hand. */
+export type PromptKeeper = "queue" | "sender";
+
 export interface AgentPromptSubmissionOptions extends AgentRunOptions {
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
   uploadedImages?: readonly UploadedImage[];
@@ -1067,8 +1070,8 @@ export interface AgentPromptSubmissionOptions extends AgentRunOptions {
   authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Initiating caller context for turn/permission hooks; stripped before provider `run`. */
   caller?: DaemonCaller;
-  /** The message queue keeps the prompt when no turn starts, so the chat may not show it as sent. */
-  fromQueue?: boolean;
+  /** Who still has the prompt when no turn starts. Without one, only the chat shows it. */
+  keptBy?: PromptKeeper;
 }
 
 export interface AgentPromptSteerOptions extends AgentSteerOptions {
@@ -1082,8 +1085,8 @@ export interface AgentPromptSteerOptions extends AgentSteerOptions {
   allowReplace?: boolean;
   /** Initiating caller context for cross-account steer policy; stripped before provider `steer`. */
   caller?: DaemonCaller;
-  /** See {@link AgentPromptSubmissionOptions.fromQueue}. */
-  fromQueue?: boolean;
+  /** See {@link AgentPromptSubmissionOptions.keptBy}. */
+  keptBy?: PromptKeeper;
 }
 
 function stripSteerOptions(
@@ -1122,7 +1125,7 @@ function toProviderRunOptions(options?: AgentPromptSubmissionOptions): AgentRunO
     uploadedImagesByMessageId: _byMsg,
     authorsByMessageId: _authors,
     caller: _caller,
-    fromQueue: _fromQueue,
+    keptBy: _keptBy,
     ...providerOptions
   } = options;
   return providerOptions;
@@ -1136,7 +1139,7 @@ function toProviderSteerOptions(options?: AgentPromptSteerOptions): AgentSteerOp
     authorsByMessageId: _authors,
     allowReplace: _allowReplace,
     caller: _caller,
-    fromQueue: _fromQueue,
+    keptBy: _keptBy,
     ...providerOptions
   } = options;
   return providerOptions;
@@ -7167,7 +7170,7 @@ export class AgentManager {
         await this.handleStreamEvent(
           agent,
           { type: "turn_failed", provider: agent.provider, error: errorMsg },
-          { promptStaysQueued: options?.fromQueue },
+          { promptStaysQueued: options?.keptBy === "queue" },
         );
         const wakeFollowUp = this.finalizeForegroundTurn(agent);
         if (wakeFollowUp) this.queuedFollowUpHook?.onForegroundTurnFinalized(agent.id);
@@ -11036,12 +11039,13 @@ export class AgentManager {
     prompt: AgentPromptInput,
     options: AgentPromptSubmissionOptions | undefined,
   ): Promise<void> {
-    if (!options?.clientMessageId || options.fromQueue) return;
+    if (!options?.clientMessageId || options.keptBy === "queue") return;
     await this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
       messageId: options.clientMessageId,
       uploadedImages: options.uploadedImages,
       uploadedImagesByMessageId: options.uploadedImagesByMessageId,
       authorsByMessageId: options.authorsByMessageId,
+      returned: options.keptBy === "sender",
     });
   }
 
@@ -11058,6 +11062,7 @@ export class AgentManager {
       uploadedImages?: readonly UploadedImage[];
       uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
       authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
+      returned?: boolean;
     },
   ): Promise<void> {
     const images = options?.uploadedImages ? [...options.uploadedImages] : [];
@@ -11075,6 +11080,7 @@ export class AgentManager {
       clientMessageId,
       ...(images.length > 0 && !perMessageImages ? { images } : {}),
       ...(attachmentFiles.length > 0 ? { attachmentFiles } : {}),
+      ...(options?.returned ? { returned: true } : {}),
     });
     const providerPromptText = options?.providerPromptText ?? renderProviderPromptText(prompt);
     const writes: Promise<void>[] = [];
