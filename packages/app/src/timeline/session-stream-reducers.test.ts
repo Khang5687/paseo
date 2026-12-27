@@ -18,7 +18,7 @@ import {
   type AgentToolCallItem,
   type StreamItem,
 } from "@/types/stream";
-import { useSessionStore } from "@/stores/session-store";
+import { useSessionStore, useSessionStreamStore } from "@/stores/session-store";
 import {
   createAgentStreamReducerQueue,
   createSessionAgentStreamReducerQueue,
@@ -5603,7 +5603,7 @@ describe("createSessionAgentStreamReducerQueue", () => {
       isOnScreen: () => true,
     });
     const writes: unknown[] = [];
-    const unsubscribe = useSessionStore.subscribe((state) => {
+    const unsubscribe = useSessionStreamStore.subscribe((state) => {
       const session = state.sessions["server-1"];
       writes.push({
         tail: session?.agentStreamTail.get("agent-1") ?? [],
