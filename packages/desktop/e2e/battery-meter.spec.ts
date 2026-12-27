@@ -40,7 +40,7 @@ import { measureUse, type WindowUse } from "./support/processor-time";
  *                                    PASEO_WEB_PLATFORM=electron, and the desktop's main.js
  *   PASEO_BATTERY_OUT=<dir>          where report.json, report.md and the profiles go
  *   PASEO_BATTERY_WINDOW_MS=30000    length of each case
- *   PASEO_BATTERY_ROUNDS=2           launches per build
+ *   PASEO_BATTERY_ROUNDS=3           launches per build
  *   PASEO_BATTERY_PLUGINS=6          plugins, each with a process of its own
  *   PASEO_BATTERY_WORKSPACES=60      workspaces in the sidebar
  *   PASEO_BATTERY_TURNS=10           turns of history in each long chat
@@ -49,7 +49,7 @@ import { measureUse, type WindowUse } from "./support/processor-time";
 const RUN = process.env.PASEO_BATTERY_METER === "1";
 const OUT = path.resolve(process.env.PASEO_BATTERY_OUT ?? "battery-meter");
 const WINDOW_MS = Number(process.env.PASEO_BATTERY_WINDOW_MS ?? 30_000);
-const ROUNDS = Number(process.env.PASEO_BATTERY_ROUNDS ?? 2);
+const ROUNDS = Number(process.env.PASEO_BATTERY_ROUNDS ?? 3);
 const PLUGINS = Number(process.env.PASEO_BATTERY_PLUGINS ?? 6);
 const WORKSPACES = Number(process.env.PASEO_BATTERY_WORKSPACES ?? 60);
 const WORKSPACES_PER_PROJECT = 5;
@@ -494,11 +494,42 @@ async function measureBuild(input: {
   }
 }
 
-function summarize(builds: Build[], launches: Launch[]): string {
+/** WindowServer draws for every app on the Mac, so it stays out of the sum. */
+function totalSeconds(processes: WindowUse["processes"]): number {
+  return Object.entries(processes)
+    .filter(([kind]) => kind !== "WindowServer")
+    .reduce((sum, [, { cpuSecondsPerMinute }]) => sum + cpuSecondsPerMinute, 0);
+}
+
+/** The same use, as if the machine had been equally fast in every window of the run. */
+function atSameSpeed(launches: Launch[]): Launch[] {
+  const usual = median(
+    launches.flatMap(({ cases }) => Object.values(cases).map(({ gaugeMs }) => gaugeMs)),
+  );
+  return launches.map((launched) => ({
+    ...launched,
+    cases: Object.fromEntries(
+      Object.entries(launched.cases).map(([name, use]) => {
+        const factor = usual / use.gaugeMs;
+        const processes = Object.fromEntries(
+          Object.entries(use.processes).map(([kind, entry]) => [
+            kind,
+            { ...entry, cpuSecondsPerMinute: entry.cpuSecondsPerMinute * factor },
+          ]),
+        );
+        const page = { ...use.page, taskMsPerSecond: use.page.taskMsPerSecond * factor };
+        return [name, { ...use, processes, page }];
+      }),
+    ),
+  }));
+}
+
+function summarize(builds: Build[], measured: Launch[]): string {
+  const launches = atSameSpeed(measured);
   const of = (build: string) => launches.filter((item) => item.build === build);
   const row = (cells: Array<string | number>) => `| ${cells.join(" | ")} |`;
   const lines = [
-    `Processor seconds per minute (60 = one core fully busy), median of ${ROUNDS} launches.`,
+    `Processor seconds per minute (60 = one core fully busy), median of ${ROUNDS} launches, corrected for how fast the machine was.`,
     "",
     row(["case", "build", "all", "main", "renderer", "GPU", "daemon", "plugins", "WindowServer"]),
     row(Array.from({ length: 9 }, () => "---")),
@@ -508,14 +539,7 @@ function summarize(builds: Build[], launches: Launch[]): string {
       const uses = of(build.name).map((item) => item.cases[name].processes);
       const cpu = (kind: string) =>
         median(uses.map((use) => use[kind]?.cpuSecondsPerMinute ?? 0)).toFixed(2);
-      // WindowServer draws for every app on the Mac, so it stays out of the sum.
-      const all = median(
-        uses.map((use) =>
-          Object.entries(use)
-            .filter(([kind]) => kind !== "WindowServer")
-            .reduce((sum, [, { cpuSecondsPerMinute }]) => sum + cpuSecondsPerMinute, 0),
-        ),
-      ).toFixed(2);
+      const all = median(uses.map(totalSeconds)).toFixed(2);
       lines.push(
         row([
           name,
@@ -566,6 +590,22 @@ function summarize(builds: Build[], launches: Launch[]): string {
         ]),
       );
     }
+  }
+  lines.push(
+    "",
+    "All processes in each launch, corrected, and how slow the machine was (1 = usual):",
+    "",
+    row(["case", ...launches.map(({ build }) => build)]),
+    row(["---", ...launches.map(() => "---")]),
+  );
+  for (const { name } of CASES) {
+    const cells = launches.map((launched, index) => {
+      const { processes } = measured[index].cases[name];
+      const raw = totalSeconds(processes);
+      const corrected = totalSeconds(launched.cases[name].processes);
+      return `${corrected.toFixed(2)} (${(raw / corrected).toFixed(2)})`;
+    });
+    lines.push(row([name, ...cells]));
   }
   lines.push(
     "",

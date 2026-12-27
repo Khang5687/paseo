@@ -27,6 +27,8 @@ export interface PageUse {
 export interface WindowUse {
   processes: Record<string, ProcessUse>;
   page: PageUse;
+  /** Processor time of one fixed job, timed all through the window: how slow the machine was. */
+  gaugeMs: number;
 }
 
 interface ProcessReading {
@@ -142,6 +144,35 @@ async function readPage(page: DevTools): Promise<Map<string, number>> {
   return new Map(metrics.map((metric) => [metric.name, metric.value]));
 }
 
+const GAUGE_EVERY_MS = 250;
+const GAUGE_TEXT = JSON.stringify(
+  Array.from({ length: 2_000 }, (_, index) => ({
+    id: index,
+    name: `row ${index}`,
+    tags: ["a", "b"],
+  })),
+);
+
+/**
+ * Times a fixed job for as long as `work` runs. A shared machine can be half as fast from one
+ * launch to the next, for every process alike, and only this tells it from a change in the app.
+ */
+async function gaugeDuring(work: () => Promise<void>): Promise<number> {
+  const times: number[] = [];
+  const timer = setInterval(() => {
+    const before = process.cpuUsage();
+    JSON.parse(GAUGE_TEXT);
+    const { user, system } = process.cpuUsage(before);
+    times.push((user + system) / 1000);
+  }, GAUGE_EVERY_MS);
+  try {
+    await work();
+  } finally {
+    clearInterval(timer);
+  }
+  return times.sort((left, right) => left - right)[Math.floor(times.length / 2)];
+}
+
 /** Runs `work` and says what every process of the app used meanwhile. */
 export async function measureUse(input: {
   electronPid: number;
@@ -158,7 +189,7 @@ export async function measureUse(input: {
     return { page, processes: new Map([...host, ...app]), at: performance.now() };
   };
   const before = await read();
-  await work();
+  const gaugeMs = await gaugeDuring(work);
   const after = await read();
   const seconds = (after.at - before.at) / 1000;
 
@@ -184,6 +215,7 @@ export async function measureUse(input: {
     ((after.page.get(name) ?? 0) - (before.page.get(name) ?? 0)) / seconds;
   return {
     processes,
+    gaugeMs,
     page: {
       taskMsPerSecond: rate("TaskDuration") * 1000,
       scriptMsPerSecond: rate("ScriptDuration") * 1000,
