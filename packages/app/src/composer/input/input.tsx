@@ -248,7 +248,7 @@ export interface MessageInputProps {
   /** Optional handler used when submit button is in loading state. */
   onSubmitLoadingPress?: () => void;
   /** Told when the Send button sends, so what takes its place can ignore the rest of that press. */
-  sendTapGuard?: Pick<SendTapHandlers, "sent" | "sentByLongPress">;
+  sendTapGuard?: Pick<SendTapHandlers, "sent" | "sentByLongPress" | "allowsSend">;
   /** Intercept key press events before default handling. Return true to prevent default. */
   onKeyPress?: (event: ComposerKeyPressEvent) => boolean;
   /** Reports selection updates from user input and programmatic replacements. */
@@ -2016,6 +2016,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const alternateSendAction = resolveAlternateSendAction(sendActionContext);
 
     const handleLongPressSend = useCallback(() => {
+      if (sendTapGuard?.allowsSend() === false) return;
       if (alternateSendAction && supportsTouchHaptics) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       }
@@ -2025,6 +2026,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     // The button only. Enter leaves no finger over the button that takes the place of Send.
     const handleSendPress = useCallback(() => {
+      if (sendTapGuard?.allowsSend() === false) return;
       sendTapGuard?.sent();
       handleDefaultSendAction();
     }, [handleDefaultSendAction, sendTapGuard]);

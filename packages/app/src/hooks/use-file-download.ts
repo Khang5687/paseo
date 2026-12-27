@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useAppSettings } from "@/hooks/use-settings";
+import { useSaveDestination } from "@/hooks/use-save-destination";
 import { addSavedFile } from "@/offline-files/saver";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { useDownloadStore } from "@/stores/download-store";
@@ -53,8 +53,7 @@ export function useFileDownload({
     [client, normalizedWorkspaceRoot, t],
   );
   const startDownload = useDownloadStore((state) => state.startDownload);
-  const { settings, updateSettings } = useAppSettings();
-  const { downloadAskWhere, downloadFolderUri } = settings;
+  const destination = useSaveDestination();
 
   return useCallback(
     ({ fileName, path, cwd }) => {
@@ -76,22 +75,16 @@ export function useFileDownload({
             path,
             onProgress,
           }),
-        destination: {
-          askWhere: downloadAskWhere,
-          folderUri: downloadFolderUri,
-          onFolderPicked: (folderUri) => void updateSettings({ downloadFolderUri: folderUri }),
-        },
+        destination,
       });
     },
     [
       daemonProfile,
-      downloadAskWhere,
-      downloadFolderUri,
+      destination,
       normalizedWorkspaceRoot,
       requestFileDownloadToken,
       serverId,
       startDownload,
-      updateSettings,
       workspaceScopeId,
     ],
   );

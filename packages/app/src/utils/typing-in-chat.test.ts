@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { useIsTypingInChatFind, useReportChatFindTyping } from "./typing";
+import { useIsTyping, useReportTyping } from "./typing-in-chat";
 
 const keyboard = vi.hoisted(() => {
   const listeners = new Map<string, Set<() => void>>();
@@ -19,11 +19,11 @@ vi.mock("react-native-keyboard-controller", () => ({
 }));
 vi.mock("@/constants/platform", () => ({ isNative: true, isWeb: false }));
 
-const CHAT = { serverId: "host", agentId: "chat" };
+const FIND = { serverId: "host", agentId: "chat", field: "find" } as const;
 
 function openFind() {
-  const reader = renderHook(() => useIsTypingInChatFind(CHAT));
-  const bar = renderHook(() => useReportChatFindTyping(CHAT));
+  const reader = renderHook(() => useIsTyping(FIND));
+  const bar = renderHook(() => useReportTyping(FIND));
   return {
     isTyping: () => reader.result.current,
     focus: (focused: boolean) => act(() => bar.result.current(focused)),

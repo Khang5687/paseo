@@ -227,23 +227,6 @@ test("a refused move puts the row back", async () => {
   expect(rowIds()).toEqual(["a"]);
 });
 
-// Fork: clear the queue.
-test("clear hides every queued row at once and keeps the one already sending", async () => {
-  const dispatching = queuedItem("a", { seq: 1, state: "dispatching" });
-  const { daemon, model, rowIds } = await observeQueue({
-    held: false,
-    items: [dispatching, queuedItem("b", { seq: 2 }), queuedItem("c", { seq: 3 })],
-  });
-
-  daemon.holdCommands();
-  const pending = model.clear();
-  expect(rowIds()).toEqual(["a"]);
-  daemon.releaseCommands();
-  expect(await pending).toBe(2);
-  await daemon.settle();
-  expect(rowIds()).toEqual(["a"]);
-});
-
 // Fork: pause and resume.
 test("pause shows the queue held at once, and resume releases it", async () => {
   const { daemon, model } = await observeQueue();

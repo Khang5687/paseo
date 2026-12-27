@@ -1,5 +1,6 @@
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { ComposerCardsAboveContext } from "@/composer/status-line";
+import { ComposerCardsAboveContext, ComposerStatusLine } from "@/composer/status-line";
+import { ComposerTrackBar } from "@/composer/tracks";
 import { useNativeSplashHold } from "@/native-splash";
 import {
   loadingSwitchContent,
@@ -134,6 +135,8 @@ import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
 import { AgentTracks } from "@/panels/agent-tracks";
 import { PluginComposerCards } from "@/plugins";
+import { ComposerQueuePill } from "@/composer/queue/pill";
+import { QueueMessageBoxProvider } from "@/composer/queue/message-box";
 import { AgentStatusLine } from "@/composer/last-seen/agent-status-line";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { ParentAgentCallout, useParentAgentId } from "@/subagents/parent";
@@ -1723,15 +1726,17 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   );
 
   const dock = (
-    <ChatSurface
-      serverId={serverId}
-      disabled={isArchivingCurrentAgent || isReadingArchived}
-      fullscreen={isComposerFullscreen}
-    >
-      {dockContent}
-      {composerSection}
-      {dockOverlay}
-    </ChatSurface>
+    <QueueMessageBoxProvider>
+      <ChatSurface
+        serverId={serverId}
+        disabled={isArchivingCurrentAgent || isReadingArchived}
+        fullscreen={isComposerFullscreen}
+      >
+        {dockContent}
+        {composerSection}
+        {dockOverlay}
+      </ChatSurface>
+    </QueueMessageBoxProvider>
   );
 
   // Not a stable event: each agent's callback writes to its own draft.
@@ -2639,15 +2644,31 @@ function EmbeddedAgentComposer({
     { enabled: surface.isActive },
   );
 
+  // No tracks stand above an embed, so what he queues here has a line of its own.
+  const topAccessory = useMemo(
+    () => (
+      <ComposerStatusLine trailing={null}>
+        <ComposerTrackBar>
+          <ComposerQueuePill serverId={serverId} agentId={agentId} holds="messages" />
+          <ComposerQueuePill serverId={serverId} agentId={agentId} holds="notes" />
+        </ComposerTrackBar>
+      </ComposerStatusLine>
+    ),
+    [agentId, serverId],
+  );
+
   return (
-    <AgentComposer
-      {...props}
-      workspaceId={workspaceId}
-      onClientSlashCommand={handleClientSlashCommand}
-      autoFocus={false}
-      inputMode={options.inputMode}
-      placeholder={options.placeholder}
-    />
+    <QueueMessageBoxProvider>
+      <AgentComposer
+        {...props}
+        workspaceId={workspaceId}
+        onClientSlashCommand={handleClientSlashCommand}
+        autoFocus={false}
+        inputMode={options.inputMode}
+        placeholder={options.placeholder}
+        topAccessory={topAccessory}
+      />
+    </QueueMessageBoxProvider>
   );
 }
 
