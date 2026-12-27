@@ -109,13 +109,13 @@ test.describe("phone", () => {
   test("a refused message", async ({ page }) => {
     const agent = await openChat(page, PHONE);
     try {
-      await submitMessageWithButton(page, "Then build it. LIMIT");
+      await submitMessageWithButton(page, "Then build it.\nCheck the battery fix.\nTell me when it is out. LIMIT");
       await expect(failure(page)).toBeVisible({ timeout: 30_000 });
       await expect(composerLocator(page)).toContainText("Then build it.");
       await page.waitForTimeout(1500);
       await expect(alone(page)).toHaveCount(0);
       await shoot(page, "D-refused");
-      await page.getByRole("button", { name: /full ?screen/i }).first().click({ timeout: 3000 }).catch(() => console.log("no full screen button"));
+      await page.getByRole("button", { name: "Fullscreen", exact: true }).click();
       await page.waitForTimeout(800);
       await shoot(page, "D-refused-full", ["dark"]);
     } finally {
@@ -132,7 +132,7 @@ test.describe("phone", () => {
       await expect(alone(page)).toBeVisible({ timeout: 30_000 });
       await page.waitForTimeout(1500);
       await shoot(page, "D-other");
-      await alone(page).getByText(BIG).tap();
+      await alone(page).getByText(/holiday/).tap();
       await page.waitForTimeout(500);
       await shoot(page, "D-other-open", ["dark"]);
       route.remove();
