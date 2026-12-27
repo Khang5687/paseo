@@ -249,6 +249,27 @@ async function twoMessages(title, key, first, second, pause, slow = false) {
   if (left) await clear();
 }
 
+/** "hi", then "hello" at 30 ms a letter right behind the send: on the glass, or on a keyboard with keys. */
+async function quickHello(title, key, onGlass) {
+  await openKeyboard();
+  await ask("written");
+  const before = await received(title);
+  if (onGlass) {
+    await type("hi");
+    const keys = keysAt("hello", 30).map((k) => ({ ...k, down: k.down + 80, up: k.up + 80 }));
+    touch([{ at: sendAt, down: 0, up: 40 }, ...keys]);
+  } else shell("input keyevent --delay 30 36 37 66 36 33 40 40 43");
+  await settle(title);
+  const log = await ask("written");
+  const got = (await received(title)).slice(before.length);
+  const left = shown();
+  console.log(`${key}: arrived ${JSON.stringify(got)}; box "${left}"; ${line(log)}`);
+  count(key, "rounds");
+  count(key, `arrived ${JSON.stringify(got)}, box "${left}"`);
+  check(key, got.length === 1 && got[0].toLowerCase() === "hi" && "hello".endsWith(left.toLowerCase()));
+  if (left) await clear();
+}
+
 const isEnglish = !process.env.LAB.startsWith("vi");
 const pick = (vietnamese, english) => (isEnglish ? english : vietnamese).split(" ");
 const WORDS = pick(
@@ -326,10 +347,14 @@ for (const variant of variants) {
     for (const [i, letters] of (isEnglish ? ["good morning", "see you", "thank you"] : ["xin chaof", "caarm own", "hen gawpj"]).entries())
       await step(`double ${letters}`, () => doubleTap(quiet, `${variant} normal line, two words`, letters, [50, 80, 120][i]));
     const quick = pick("mootj hai ba boons nawm saus bayr tams chins muwowif", "one two three four five six seven eight nine ten");
-    for (const [i, letters] of quick.entries())
-      await step(`straight ${letters}`, () => straightAway(quiet, `${variant} Send straight behind the last letter`, letters, [10, 40, 80, 120, 200][i % 5], GAPS[i]));
+    for (const [i, letters] of [...quick, ...quick].entries())
+      await step(`straight ${letters}`, () => straightAway(quiet, `${variant} Send straight behind the last letter`, letters, [10, 40, 80, 120, 200][i % 5], GAPS[(i + (i > 9 ? 3 : 0)) % 10]));
     for (const [i, pause] of [600, 900, 1200, 600, 900].entries())
       await step(`pair ${i}`, () => twoMessages(quiet, `${variant} two messages, normal line`, quick[i], quick[i + 1], pause));
+    for (let i = 0; i < 5; i += 1) {
+      await step(`hello glass ${i}`, () => quickHello(quiet, `${variant} hi, Send, hello on the glass`, true));
+      await step(`hello keys ${i}`, () => quickHello(quiet, `${variant} hi, Enter, hello on real keys`, false));
+    }
     late = 2000;
     await sleep(3000);
     for (const [i, letters] of pick("chaamj mangj yeeus dowij laau", "slow long far high deep").entries())
