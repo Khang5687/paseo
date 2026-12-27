@@ -106,9 +106,11 @@ export function useOpenCard(cards: readonly { key: string; quiet: boolean }[]): 
     (cards.find(({ key }) => folded(key) === false) ?? cards.find(({ key, quiet }) => !quiet && folded(key) === undefined))?.key ??
     null;
   const openKey = useSyncExternalStore(subscribe, read, read);
+  // Read on its own: his tap on the line of the card whose turn it is changes only this.
+  const isOpened = () => openKey !== null && folded(openKey) === false;
   return {
     openKey,
-    opened: openKey !== null && folded(openKey) === false,
+    opened: useSyncExternalStore(subscribe, isOpened, isOpened),
     // Folding one folds all: another card must not jump into its place.
     open: (chosen) => cards.forEach(({ key }) => change(key, { folded: key !== chosen })),
   };
