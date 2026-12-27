@@ -3804,6 +3804,8 @@ export const en = {
       openFrom: "Open from",
       chooseFile: "Which file do you mean?",
       failedToLoadPreview: "Failed to load file preview",
+      pdfLocked: "This PDF has a password. Open it with another app.",
+      pdfBroken: "This PDF cannot be shown. Open it with another app.",
       editor: {
         preview: "Preview",
         source: "Source",

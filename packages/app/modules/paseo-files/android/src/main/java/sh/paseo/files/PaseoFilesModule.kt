@@ -108,6 +108,12 @@ class PaseoFilesModule : Module() {
       context.startActivity(chooser)
       true
     }
+
+    View(PdfView::class) {
+      Events("onPage", "onFailed")
+      Prop("uri") { view: PdfView, uri: String -> view.open(uri) }
+      OnViewDestroys { view: PdfView -> view.close() }
+    }
   }
 
   private fun copyWhole(fileUri: String, size: Long, target: Uri) {

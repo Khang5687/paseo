@@ -3815,6 +3815,8 @@ export const ja: TranslationResources = {
       openFrom: "開く場所",
       chooseFile: "どのファイルですか？",
       failedToLoadPreview: "ファイルプレビューの読み込みに失敗しました",
+      pdfLocked: "この PDF にはパスワードがかかっています。別のアプリで開いてください。",
+      pdfBroken: "この PDF を表示できません。別のアプリで開いてください。",
       editor: {
         preview: "プレビュー",
         source: "ソース",

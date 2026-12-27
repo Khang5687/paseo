@@ -3828,6 +3828,8 @@ export const ptBR: TranslationResources = {
       openFrom: "Abrir de",
       chooseFile: "Qual arquivo você quer dizer?",
       failedToLoadPreview: "Falha ao carregar prévia do arquivo",
+      pdfLocked: "Este PDF tem senha. Abra com outro app.",
+      pdfBroken: "Não é possível mostrar este PDF. Abra com outro app.",
       editor: {
         preview: "Prévia",
         source: "Fonte",

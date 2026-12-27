@@ -3925,6 +3925,8 @@ export const ar: TranslationResources = {
       openFrom: "فتح من",
       chooseFile: "أي ملف تقصد؟",
       failedToLoadPreview: "فشل تحميل معاينة الملف",
+      pdfLocked: "ملف PDF هذا محمي بكلمة مرور. افتحه بتطبيق آخر.",
+      pdfBroken: "تعذر عرض ملف PDF هذا. افتحه بتطبيق آخر.",
       editor: {
         preview: "معاينة",
         source: "المصدر",

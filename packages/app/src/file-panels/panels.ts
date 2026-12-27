@@ -1,9 +1,9 @@
 import { useMemo } from "react";
-import { Platform } from "react-native";
 import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { useInstalledPlugins } from "@/plugins/registry";
 import type { SavePendingChanges } from "@/panels/panel-instance-attributes";
 import { hostFilePanels, type FilePanel } from "./catalog";
+import { canShowPdf } from "./pdf/support";
 import { resolveFilePanel, type FilePanelFile } from "./resolve";
 export type { FilePanel, PluginFilePanel } from "./catalog";
 
@@ -13,8 +13,7 @@ export type BuiltinFilePanelProps = Omit<PluginFilePanelProps, "openScreen"> & {
   onSaveReady(save: SavePendingChanges | undefined): void;
 };
 
-// Android's WebView has no PDF viewer; DocumentFrame refuses PDFs there.
-const DEVICE = { inlinePdf: Platform.OS !== "android" };
+const DEVICE = { inlinePdf: canShowPdf };
 
 export function useFilePanels(serverId: string): readonly FilePanel[] {
   const plugins = useInstalledPlugins();

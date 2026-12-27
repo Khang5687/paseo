@@ -3850,6 +3850,8 @@ export const es: TranslationResources = {
       openFrom: "Abrir desde",
       chooseFile: "¿A qué archivo te refieres?",
       failedToLoadPreview: "No se pudo cargar la vista previa del archivo",
+      pdfLocked: "Este PDF tiene contraseña. Ábrelo con otra app.",
+      pdfBroken: "No se puede mostrar este PDF. Ábrelo con otra app.",
       editor: {
         preview: "Vista previa",
         source: "Código fuente",

@@ -3745,6 +3745,8 @@ export const zhCN: TranslationResources = {
       openFrom: "打开位置",
       chooseFile: "你指的是哪个文件？",
       failedToLoadPreview: "加载文件预览失败",
+      pdfLocked: "此 PDF 有密码。请用其他应用打开。",
+      pdfBroken: "无法显示此 PDF。请用其他应用打开。",
       editor: {
         preview: "预览",
         source: "源代码",

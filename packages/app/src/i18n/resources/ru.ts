@@ -3904,6 +3904,8 @@ export const ru: TranslationResources = {
       openFrom: "Открыть с",
       chooseFile: "Какой файл вы имеете в виду?",
       failedToLoadPreview: "Не удалось загрузить предварительный просмотр файла.",
+      pdfLocked: "Этот PDF защищён паролем. Откройте его в другом приложении.",
+      pdfBroken: "Не удаётся показать этот PDF. Откройте его в другом приложении.",
       editor: {
         preview: "Предпросмотр",
         source: "Исходный текст",

@@ -3882,6 +3882,8 @@ export const fr: TranslationResources = {
       openFrom: "Ouvrir depuis",
       chooseFile: "De quel fichier s’agit-il ?",
       failedToLoadPreview: "Impossible de charger l’aperçu du fichier",
+      pdfLocked: "Ce PDF est protégé par un mot de passe. Ouvrez-le avec une autre application.",
+      pdfBroken: "Impossible d'afficher ce PDF. Ouvrez-le avec une autre application.",
       editor: {
         preview: "Aperçu",
         source: "Source",

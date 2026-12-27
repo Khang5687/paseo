@@ -1,3 +1,6 @@
+import type { ComponentType } from "react";
+import type { NativeSyntheticEvent, ViewProps } from "react-native";
+
 // Android only; index.android.ts has the real module.
 
 /**
@@ -33,3 +36,11 @@ export interface PaseoFilesModule {
 }
 
 export const paseoFiles: PaseoFilesModule | null = null;
+
+export interface PdfViewProps extends ViewProps {
+  uri: string;
+  onPage: (event: NativeSyntheticEvent<{ page: number; count: number }>) => void;
+  onFailed: (event: NativeSyntheticEvent<{ locked: boolean }>) => void;
+}
+
+export const PdfView: ComponentType<PdfViewProps> | null = null;
