@@ -263,10 +263,9 @@ export class CreationService {
   }
 
   /**
-   * Settles a creation that stopped while it made the agent. An agent is stored before its prompt
-   * goes out, so with none stored nothing was attempted and the retry starts it. An agent saved
-   * before its creation finished is the outcome when no prompt was requested: the retry returns it
-   * instead of a failure.
+   * Settles a creation that stopped while it made the agent. No prompt has gone out at that step, so
+   * with no agent stored the retry starts one. An agent saved before its creation finished is the
+   * outcome when no prompt was requested: the retry returns it instead of a failure.
    */
   private async recoverStoppedAgent(
     identity: string,
@@ -278,8 +277,11 @@ export class CreationService {
       (record.snapshot.outcomeUnknown === true && record.snapshot.failedStage === "agent");
     if (!stoppedAtAgent) return;
     if (!(await input.exists("agent", record.snapshot.agentId!))) {
+      // The user may have deleted it, and storage takes no more writes for a deleted id. So the
+      // retry gets a new one. An id the client picked cannot change, so that one stays refused.
+      if (input.agentId) return;
       record.inFlight = null;
-      record.snapshot = { ...record.snapshot, outcomeUnknown: undefined };
+      record.snapshot = { ...record.snapshot, agentId: randomUUID(), outcomeUnknown: undefined };
       return;
     }
     if (input.kind !== "agent" || input.hasPrompt) return;
@@ -298,7 +300,7 @@ export class CreationService {
   }
 
   // COMPAT(agentRequestReceipts): added in v0.8.0, remove after 2027-03-11 once old creation receipts can expire.
-  // Import the previous receipt format; it is never a second execution path.
+  // Import the previous receipt format. It starts again only as recoverStoppedAgent allows.
   private async readLegacyAgent(
     identity: string,
     input: CreationInput,
