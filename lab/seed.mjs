@@ -1,4 +1,4 @@
-// Lab only. One chat per text size, each with a command that waits on him. Writes /tmp/world.json.
+// Lab only. Chats that show each row whose text stands beside its buttons. Writes /tmp/world.json.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -22,61 +22,54 @@ async function connect(left = 60) {
   }
 }
 const client = await connect();
-// The script of the owner's film: about thirty lines in bursts, then a prompt that waits.
-writeFileSync(
-  "/tmp/clean-up.sh",
-  `echo "1. Test branches on this machine"
-for i in $(seq 1 12); do echo "test/commit-time-$i: already gone"; sleep 0.15; done
-echo "2. Test branches on GitHub"
-for i in $(seq 1 5); do echo "error: failed to push some refs to"; echo "'https://github.com/example/app-$i.git'"; sleep 0.3; done
-echo "3. Nine private test repos on GitHub"
-echo
-echo "! First copy your one-time code: AB12-CD34"
-echo -n "Press Enter to open https://github.com/login/device in your browser... "
-while read -r answer; do
-  for i in $(seq 1 6); do echo "more $i $answer"; sleep 0.4; done
-done
-`,
-);
-const reply = `Background: 6 subagents running; full report when done.
-
-C51: Cleans up after our tests: old test branches and nine private test projects on your GitHub (replaces C50; GitHub asks you twice in the browser)
-\`\`\`bash
-bash /tmp/clean-up.sh
-\`\`\`
-
-Goal: **Phone feels good**, waits on you, 3 of 5 done.
-
-Left to do:
-- You: run C51, then I check **the disk**
-`;
-const chats = {};
+const REPLIES = {
+  Manager: [
+    "The price list is done. I checked it against the shop, and the two old lines are gone.",
+    "",
+    "Next I send it to you, once you say yes on the card below.",
+  ],
+  Questions: [
+    "Two things for you.",
+    "",
+    "C1: shows the folder",
+    "",
+    "```bash",
+    "ls -la",
+    "```",
+    "",
+    "❓ **Q901** - **Button color**: Which color does the button get on the login page?",
+    "",
+    "➡️ My pick: I make it blue.",
+  ],
+};
 const agents = {};
-const names = process.argv.slice(3);
-for (const title of names.flatMap((name) => [`Manager ${name} 15`, `Manager ${name} 18`])) {
-  const dir = `/tmp/lab-projects/${title.toLowerCase().replaceAll(" ", "-")}`;
+const chats = {};
+await client.patchDaemonConfig({ pluginsEnabled: true });
+for (const plugin of process.argv.slice(3)) await client.installDirectoryPlugin(plugin);
+for (const [title, lines] of Object.entries(REPLIES)) {
+  const dir = `/tmp/lab-projects/${title.toLowerCase().replace(" ", "-")}`;
   mkdirSync(dir, { recursive: true });
-  writeFileSync(`${dir}/README.md`, "# Paseo\n");
+  writeFileSync(`${dir}/README.md`, `# ${title}\n`);
   const git = (...rest) =>
     execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t.t", ...rest]);
   git("init", "-q", "-b", "main");
-  git("add", "README.md");
+  git("add", ".");
   git("commit", "-qm", "init");
   const made = await client.createWorkspace({
     source: { kind: "directory", path: dir },
     title,
     agent: {
       provider: "mock",
-      model: "e2e-fast-stream",
+      model: title === "Busy" ? "thirty-minute-stream" : "e2e-fast-stream",
       modeId: "load-test",
       cwd: dir,
       title,
       initialPrompt: "Start.",
-      featureValues: { mockAssistantResponses: [reply] },
+      ...(title === "Busy" ? {} : { featureValues: { mockAssistantResponses: [lines.join("\n"), "Noted.", "Noted.", "Noted."] } }),
     },
   });
   if (made.error || !made.agent) throw new Error(JSON.stringify(made).slice(0, 500));
-  await client.waitForFinish(made.agent.id, 60_000);
+  if (title !== "Busy") await client.waitForFinish(made.agent.id, 60_000);
   agents[title] = made.agent.id;
   chats[title] = made.workspace?.id ?? made.agent.workspaceId;
 }

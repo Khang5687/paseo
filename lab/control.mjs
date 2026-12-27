@@ -1,6 +1,6 @@
 // Lab only. control.mjs <variant...>: a Run card with thirty lines, in the sheet, by finger.
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -81,221 +81,136 @@ async function tap(id) {
   await sleep(1200);
 }
 const type = (words) => hand("type", words);
-/** How far the output is scrolled, how far it can be, and where the sheet stands, in dp. */
-async function where(name) {
-  await sleep(300);
-  const out = await ask("scroller", { testID: "code-run-output" });
-  const all = await ask("boxes", { pattern: "^code-run-" });
-  const span = (id) => {
-    const n = all.findLast((node) => node.id === id && node.box?.[3] > 0);
-    return n ? [n.box[1], n.box[1] + n.box[3]] : null;
-  };
-  const row = {
-    out,
-    output: span("code-run-output"),
-    run: span("code-run-close"),
-    answer: span("code-run-answer"),
-    send: span("code-run-answer-send"),
-  };
-  console.log(name, JSON.stringify(row));
-  return row;
-}
-/** The middle of the output as it shows, in points. */
-async function middle() {
-  const [x, y] = await at("code-run-close");
-  return [Math.round(x - 160), Math.round(y + 40 + 140)];
-}
-/** A slow finger over the output. The sheet springs back, so its place is read all the way. */
-async function drag(name, dy, dx = 0) {
-  const [x, y] = await middle();
-  return moved(name, "pan", x, Math.round(y - dy / 2), dx, dy, 1500);
-}
-/** One touch: 40 up, then 120 down, in steps of 5 points. */
-async function turn(name) {
-  const [x, y] = await middle();
-  const from = Math.round(y - 20);
-  const ys = [0];
-  for (let up = 5; up <= 40; up += 5) ys.push(-up);
-  for (let down = -35; down <= 80; down += 5) ys.push(down);
-  const samples = ys.map((dy, i) => ({ offsetMs: i * 50, point: { x, y: from + dy } }));
-  return moved(name, "path", JSON.stringify({ durationMs: samples.at(-1).offsetMs, samples }));
-}
-async function moved(name, ...gesture) {
-  const start = await where(`${name} start`);
-  let most = start;
-  let running = true;
-  const watch = (async () => {
-    while (running) {
-      const run = (await ask("boxes", { pattern: "^code-run-close$" })).at(-1)?.box;
-      if (run && Math.abs(run[1] - start.run[0]) > Math.abs(most.run[0] - start.run[0]))
-        most = { ...most, run: [run[1], run[1] + run[3]] };
-      await sleep(60);
-    }
-  })();
-  await handLater("gesture", ...gesture);
-  running = false;
-  await watch;
-  await sleep(1200);
-  const after = await where(`${name} after`);
-  console.log(name, "sheet moved", most.run[0] - start.run[0]);
-  return { held: { ...after, run: most.run }, after };
-}
-async function handLater(...args) {
-  const { execFile } = await import("node:child_process");
-  const all = [...args.map(String), "--platform", "ios", "--udid", process.env.DEVICE, "--session", "lab"];
-  await new Promise((resolve, reject) =>
-    execFile("agent-device", all, { timeout: 240_000 }, (error, out, err) =>
-      error ? reject(new Error(`${args.join(" ")}: ${out} ${err}`.slice(0, 1200))) : resolve(out),
-    ),
-  );
-}
-async function flick(name, dy) {
-  const [x, y] = await middle();
-  hand("swipe", x, Math.round(y - dy / 2), x, Math.round(y + dy / 2));
-  await sleep(1800);
-  return where(name);
-}
-const failures = [];
-const check = (what, ok) => {
-  console.log(ok ? "  ok  " : "  RED ", what);
-  if (!ok) failures.push(what);
+// FILMS of the send card, by finger.
+const post = async (route, body) => {
+  const res = await fetch(`http://127.0.0.1:47930${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${route}: ${text}`);
+  return JSON.parse(text);
 };
-const atEnd = (row) => Boolean(row.out) && row.out.offset >= row.out.range - 8;
-/** The card is where it was: the sheet did not go with the finger. */
-const stays = (row, first) =>
-  Boolean(row.run && first.run) && Math.abs(row.run[0] - first.run[0]) <= 2;
-
-const isOpen = async () =>
-  (await ask("boxes", { pattern: "-run-.*C51$" })).some((b) => b.box?.[3] > 0);
-async function sheet(s) {
-  for (let left = 4; left > 0 && !(await isOpen()); left -= 1) {
-    clearQuestion();
-    await tap("waiting-commands-pill");
-    await sleep(2500);
-  }
-  picture(s("00-sheet"));
-  await tap(/-run-.*C51$/);
-  await sleep(800);
-  await tap("code-run-confirm");
-  await sleep(3500);
-  picture(s("01-running"));
-  await where(s("01-running"));
-  await sleep(6000);
-  picture(s("02-prompt"));
-  clearQuestion();
-  let first = await where(s("02-prompt"));
-  check(s("a run opens at its newest line"), atEnd(first));
-
-  const turned = await turn(s("03-turn-at-end"));
-  check(s("the sheet stays when the finger turns around at the last line"), stays(turned.held, first));
-  first = await flick(s("03-end-again"), -120);
-  const back = await drag(s("03-down"), 110);
-  check(s("a drag down shows older lines"), back.held.out.offset < back.held.out.range - 60);
-  check(s("the sheet stays while he drags down"), stays(back.held, first));
-  const slant = await drag(s("03-slanted"), 70, 70);
-  check(s("the sheet stays with a slanted drag"), stays(slant.held, first));
-  await flick(s("04-flick-to-top"), 120);
-  const top = await flick(s("04-flick-to-top-again"), 120);
-  check(s("flicks reach the first line"), top.out.offset <= 2);
-  const over = await drag(s("05-down-at-top"), 110);
-  check(s("the sheet stays at the first line"), stays(over.held, first));
-  const up = await drag(s("06-up"), -110);
-  check(s("a drag up scrolls"), up.held.out.offset > 60);
-  check(s("the sheet stays while he drags up"), stays(up.held, first));
-  const across = await drag(s("06-slanted-up"), -70, 70);
-  check(s("a slanted drag up scrolls"), across.after.out.offset > up.after.out.offset + 30);
-  check(s("the sheet stays with a slanted drag up"), stays(across.held, first));
-  await flick(s("07-flick-to-end"), -120);
-  const end = await flick(s("07-flick-to-end-again"), -120);
-  check(s("flicks reach the last line"), atEnd(end));
-  const past = await drag(s("08-up-at-end"), -110);
-  check(s("the sheet stays at the last line"), stays(past.held, end));
-
-  clearQuestion();
-  await tap("code-run-answer");
-  await sleep(2000);
-  const typing = await where(s("09-keyboard"));
-  picture(s("09-keyboard"));
-  check(
-    s("answer and Send are whole with the keyboard"),
-    Boolean(typing.answer && typing.send) && typing.send[1] - typing.send[0] >= 28,
-  );
-  check(s("the last line is there with the keyboard"), atEnd(typing) && Boolean(typing.output));
-  type("again");
-  await tap("code-run-answer-send");
-  await sleep(4500);
-  clearQuestion();
-  const more = await where(s("10-more-output"));
-  picture(s("10-more-output"));
-  check(s("new output is followed"), atEnd(more) && more.out.range > typing.out.range);
-  const older = await flick(s("12-read-older"), 100);
-  await tap("code-run-answer");
-  type("more");
-  await tap("code-run-answer-send");
-  await sleep(4000);
-  clearQuestion();
-  const kept = await where(s("13-more-while-older"));
-  check(
-    s("scrolled up, it stays there"),
-    Math.abs(kept.out.offset - older.out.offset) <= 2 && kept.out.range > older.out.range,
-  );
-  hand("press", 200, 58);
-  await sleep(2500);
-  check(s("a tap beside the sheet closes it"), !(await isOpen()));
-  await tap("waiting-commands-pill");
-  await sleep(2000);
-  clearQuestion();
-  const again = await where(s("15-reopened"));
-  picture(s("15-reopened"));
-  check(s("opened again, it is at the newest line"), atEnd(again));
-  const [, runTop] = await at(/-run-.*C51$/);
-  hand("gesture", "pan", 300, Math.round(runTop - 30), 0, 90, 900);
-  await sleep(1500);
-  const [, runAfter] = await at(/-run-.*C51$/);
-  check(s("a short drag on the rest springs back"), Math.abs(runAfter - runTop) <= 2);
-  hand("swipe", 300, Math.round(runTop - 30), 300, Math.round(runTop + 400));
-  await sleep(2500);
-  check(s("a drag on the rest closes the sheet"), !(await isOpen()));
-}
-async function place(s, name) {
-  picture(s(name));
-  const page = await where(s(name));
-  if (!page.output) return console.log(name, "shows no output");
-  const moved = await drag(s(name), 80);
-  check(s(`${name}: the output scrolls`), moved.held.out.offset < page.out.offset - 40);
-}
-
+mkdirSync("/tmp/files", { recursive: true });
+const file = (name, size, fill) => {
+  writeFileSync(`/tmp/files/${name}`, typeof size === "number" ? Buffer.alloc(size, fill) : size);
+  return `/tmp/files/${name}`;
+};
+const PDF = file("price-list-december.pdf", 284_000, 1);
+const NOTES = file("packing-notes.md", "# Packing notes\n\nOne.\n");
+const SHEET = file("a-very-long-file-name-that-nobody-should-ever-give-to-a-real-invoice-2026.xlsx", 1_900_000, 2);
+const LONG = Array.from({ length: 20 }, (_, i) => `${i + 1}. The crates left the dock this morning.`).join("\n");
+const ids = [];
+const askSend = async (messages, over = {}) => {
+  const made = await post("/send", {
+    v: 4,
+    platform: "wa",
+    ref: "15551234567@s.whatsapp.net",
+    chat_id: "15551234567@s.whatsapp.net",
+    chat_name: "Jordan Lee",
+    profile: "personal",
+    agent_id: agents.Manager,
+    at: null,
+    job: null,
+    messages: messages.map((m) => ({ images: [], files: [], later: [], ...m })),
+    ...over,
+  });
+  ids.push(made.id);
+  return made;
+};
+const PARTS =
+  "^(send-card|send-card-(line|body|main|edited|done)|edit-view|edit-view-(input|chips|Done|Cancel)|message-input-root|code-run-(card|command))$";
+let failed = false;
 for (const variant of variants) {
-  try {
+  const say = async (name) => {
+    picture(`${variant}-${name}`);
+    const rows = await ask("boxes", { pattern: PARTS });
+    console.log(variant, name, JSON.stringify(rows.map(({ id, box: b }) => [id, ...(b ?? [])])));
+  };
+  const film = async (name, act) => {
+    const recorder = spawn("xcrun", ["simctl", "io", "booted", "recordVideo", "--codec", "h264", "--force", `${OUT}/${variant}-${name}.mp4`], { stdio: "ignore" });
+    const over = new Promise((resolve) => recorder.on("exit", resolve));
+    await sleep(2500);
     try {
-      simctl("uninstall", "booted", APP);
-    } catch {}
+      await act();
+    } catch (error) {
+      failed = true;
+      console.log(variant, name, "FAILED", error.stack?.slice(0, 900));
+      picture(`${variant}-${name}-failed`);
+    }
+    await sleep(1000);
+    recorder.kill("SIGINT");
+    await over;
+  };
+  /** Near its left side: the middle of a low card can hold "More". */
+  const tapLeft = async (id) => {
+    const [x, y, , h] = await at(id);
+    hand("press", Math.round(x + 40), Math.round(y + Math.min(h / 2, 30)));
+    await sleep(1500);
+  };
+  const show = async (messages, over) => {
+    await askSend(messages, over);
+    await at("send-card");
+    await sleep(2000);
+  };
+  try {
     simctl("install", "booted", `/tmp/apps/${variant}.app`);
     simctl("ui", "booted", "appearance", "dark");
     await launch();
     await ask("addHost", { serverId, endpoint: "localhost:6812" });
     await sleep(6000);
-    for (const size of [15]) {
-      const s = (step) => `${variant}-${size}-${step}`;
-      try {
-        await ask("settings", { updates: { uiBaseFontSize: size, contentFontSize: size } });
-        await ask("skin", { skin: "dark" });
-        await ask("go", { serverId, workspaceId: chats[`Manager ${variant} ${size}`] });
-        await sleep(4000);
-        await sheet(s);
-        await place(s, "16-chat");
-      } catch (error) {
-        failures.push(s("run"));
-        console.log(s("FAILED"), error.stack?.slice(0, 1800));
-        picture(s("failed"));
-        await launch();
-      }
-    }
+    await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
+    await ask("skin", { skin: "bright" });
+    await ask("go", { serverId, workspaceId: chats.Manager });
+    await sleep(4000);
+    clearQuestion();
+    await ask("press", { testID: "plugin-execution-approval-allow" }).catch((error) => console.log(String(error).slice(0, 200)));
+    await sleep(3000);
+
+    await show([{ text: LONG, files: [PDF, NOTES, SHEET] }]);
+    await film("a-long-text", async () => {
+      await say("a1-open");
+      await tapLeft("send-card-edit");
+      await say("a2-edit");
+      type(" Typed.");
+      await say("a3-typed");
+      await tap("edit-view-Done");
+      await say("a4-done");
+      await tap("send-card-main");
+      await sleep(3000);
+      await say("a5-sent");
+    });
+    await show([{ text: "Hi Jordan, the new price list is here.", files: [PDF] }]);
+    await film("b-message-box-first", async () => {
+      const [x, y] = await at("message-input-root");
+      hand("press", Math.round(x + 60), Math.round(y + 24));
+      await sleep(1500);
+      type("MyDraft");
+      await say("b1-message-box");
+      await tapLeft("send-card-edit");
+      await say("b2-now-the-card");
+      type(" Typed.");
+      await tap("edit-view-Done");
+      await say("b3-done");
+      const [cx, cy, cw] = await at("send-card");
+      hand("gesture", "pan", Math.round(cx + cw / 3), Math.round(cy + 24), 0, 110, 500);
+      await sleep(1500);
+      await say("b4-pulled-down");
+    });
+    await ask("go", { serverId, workspaceId: chats.Questions });
+    await sleep(5000);
+    await film("c-run-card", async () => {
+      await tap("code-block-run");
+      await tap("code-run-command");
+      await sleep(1000);
+      type(" -h");
+      await say("c1-run-typed");
+    });
   } catch (error) {
-    failures.push(variant);
-    console.log(variant, "FAILED", error.stack?.slice(0, 900));
+    failed = true;
+    console.log(variant, "FAILED", error.stack?.slice(0, 1200));
     picture(`${variant}-failed`);
   }
 }
-console.log(failures.length ? `RED:\n${failures.join("\n")}` : "all green");
-process.exit(failures.length ? 1 : 0);
+process.exit(failed ? 1 : 0);

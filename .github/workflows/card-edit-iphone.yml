@@ -1,10 +1,10 @@
 # Throwaway lab: iPhone simulator pictures with a background picture on. Never merged.
-name: Run output iPhone
-on: { push: { branches: ["check/run-output-iphone*"] } }
+name: Card edit iPhone
+on: { push: { branches: ["check/card-edit-iphone*"] } }
 permissions: { contents: read, actions: read }
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
-  VARIANTS: "fix=ea5fb72681f687d52ba6f40fe5836822b90d1e08"
+  VARIANTS: "new=39c1fe0df1e22deb9c66cc6685cbb774eb216d7f"
 jobs:
   ios:
     runs-on: xcode-27
@@ -18,7 +18,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /tmp/native-apps
-          key: run-output-ios-1
+          key: card-edit-ios-1
       - run: |
           sudo xcode-select -s /Applications/Xcode_27.1.app
           cp -r lab /tmp/lab

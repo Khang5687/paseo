@@ -8,12 +8,14 @@ device=$(xcrun simctl create lab "iPhone 17" "$runtime" || xcrun simctl create l
 echo "$runtime $device"
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b | tail -3
+export CHATBRIDGE_APPROVE_PORT=47930 CHATBRIDGE_BIN=/tmp/lab/fake-chat.mjs FAKE_CHAT_DIR=/tmp/fake-chat
+mkdir -p /tmp/fake-chat && printf ok > /tmp/fake-chat/mode && touch /tmp/fake-chat/sent.jsonl
 env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/lab-home PASEO_LISTEN=127.0.0.1:6812 PASEO_RELAY_ENABLED=false \
   PASEO_NODE_ENV=development PASEO_DICTATION_ENABLED=false node packages/server/dist/scripts/supervisor-entrypoint.js \
   >> "$out/daemon.log" 2>&1 &
 curl -s -o /dev/null --retry 90 --retry-delay 2 --retry-all-errors http://127.0.0.1:6812/api/health
 names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
-if ! node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" $names; then
+if ! node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" /tmp/lab/chatbridge-approve; then
   tail -40 "$out/daemon.log"
   exit 1
 fi
