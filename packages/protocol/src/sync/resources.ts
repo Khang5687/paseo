@@ -7,12 +7,19 @@ import type {
 } from "../messages.js";
 import { defineSyncCollection } from "./descriptor.js";
 
+export interface AgentQueueMeta {
+  /** The queue waits for the next prompt, for Send now or for Resume. */
+  held: boolean;
+  /** Why the host holds it, when starting its messages failed. Older hosts do not say. */
+  heldReason?: string;
+}
+
 /** One agent's message queue, in delivery order, plus whether it waits for the next prompt. */
 export const AgentQueueCollection = defineSyncCollection<
   "agent.queue",
   { agentId: string },
   QueuedAgentMessagePayload,
-  { held: boolean }
+  AgentQueueMeta
 >({
   prefix: "agent.queue",
   key: ({ agentId }) => agentId,

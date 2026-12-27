@@ -276,7 +276,7 @@ Any sender picks `queue`, `steer`, or `interrupt` with `activeTurnBehavior`. Age
 - **`queue`** waits for any running or starting turn (including compaction) to end on its own or fail, then delivers the queued prompts together. The daemon releases it when it observes the recipient settle; a two-second timer also retries. On an idle recipient, agent messages wait two quiet seconds (steady arrivals cannot hold that window open past ten seconds); a non-agent queued message skips that quiet window and starts a turn at once. A non-agent queued message is sent unwrapped when dispatched alone, and in a `kind="user-message"` envelope when it shares a prompt with other messages.
 - **`steer`** from an agent sender enters the running turn without cutting it, carrying earlier agent-queued messages ahead of it while leaving human-queued items untouched in the queue. Finish notifications batch across the two-second quiet window before steering so parallel completions arrive together. A run the provider starts by itself, such as OMP answering a background job result, takes steers like a prompted turn; for that, the provider session must name the run in its `turn_started` event and accept that id in `steerActiveTurn`. If the provider cannot steer (`canSteer` is false, e.g., ACP agents), the daemon keeps the message queued until the turn ends rather than interrupting it. If the provider can steer and refuses this one, the message also waits in the queue, and the daemon offers it again while the turn runs: after 5 seconds, then at doubling intervals up to a minute. A Stop ends these offers. The daemon log says `Steer waits in the queue` with the reason the first time a steer has to wait, and `Steer from the queue delivered late` with the wait when it arrives.
 - **`interrupt`** is dispatched at admission the same way, replacing the running turn and carrying earlier non-human-queued messages ahead of it.
-- **A person's direct prompt** (`steer` or `interrupt` from app, CLI, plugins, Hub, or top-level MCP) runs immediately by itself and does **not** sweep queued messages. Queued messages stay intact in the queue track and dispatch once the turn settles, unless the queue is behind a staged provider switch (where the switch queues behind items meant for the current provider). When a non-command, non-resume direct human prompt succeeds on a held queue (after Stop or a refused start), it reopens the held queue so remaining queued items resume after the turn ends.
+- **A person's direct prompt** (`steer` or `interrupt` from app, CLI, plugins, Hub, or top-level MCP) runs immediately by itself and does **not** sweep queued messages. Queued messages stay intact in the queue track and dispatch once the turn settles, unless the queue is behind a staged provider switch (where the switch queues behind items meant for the current provider). When a non-command, non-resume direct human prompt succeeds on a held queue (after Stop or a refused start), it reopens the held queue so remaining queued items resume after the turn ends. A start that fails holds the queue with its error in `heldReason`, which clients show; it is not saved, so after a daemon restart the queue only says that it waits.
 - **Stop** (the stop button, Escape, `cancel_agent`, a Hub interrupt) starts nothing. Messages admitted before the Stop are held, not dropped, including an interrupt whose turn had not started yet. Held items wait until reopened by a direct non-command prompt, a newly admitted message, or explicit Send now (`promote`). A queue step or dispatch decided before the Stop is void, and the queue is held again when the message that reopened it is withdrawn. A replacing prompt, a reload, and a rewind are not a Stop. Neither is `cancel_agent` on a recipient with no running or starting turn: it stops nothing, reports that it canceled no run, and a queued message keeps its quiet window.
 - **A compaction** makes every prompt above wait, a person's direct prompt included; see [Compaction](#compaction).
 
@@ -787,9 +787,27 @@ subagents and stay in the subagents track.
 
 ## The queue track
 
-The queue track is the list above the composer of the messages the host holds for the open agent
-(`packages/app/src/composer/queue/`). One list covers every sender, in the order the host sends
-them: your queued prompts, agent messages, finish notifications, and change-request updates.
+The queue track shows the messages the host holds for the open agent
+(`packages/app/src/composer/queue/`). It is one pill in the row above the composer, however many
+wait; tap it for the list, in a sheet on a phone and a popover on a wide window. Nothing you need
+not act on takes room of its own above the message box, so do not add a second lane for the queue.
+
+- **Your messages** (what you typed, and what a hidden chat passed on for you) have a pill after
+  the open questions and waiting commands. One waiting message shows its words ("Next: ..."), more
+  show their number. A held queue says "Paused · N" there, so you see it without opening the list.
+- **Notes for the agent** are the rest: what scripts and plugins send in your name, agent
+  messages, finish notifications, change-request updates. They are a quiet group under your messages
+  in the list. Only while none of yours wait do they get a pill, the last in the row. The host
+  steers most notes within a second, so a note's pill waits that long
+  (`NOTE_SETTLE_MS`) and a passing note draws nothing. A list of notes alone has no Pause. Clear
+  takes what the list's title counts: your messages, or in a list of notes alone, the notes.
+
+The host's queue holds both in one order, and `moveAgentQueueItem` counts in that order:
+`hostIndexFor` turns a place among your messages into one.
+
+The pill row stands inside the composer on a phone and beside it on a wide window. The composer
+offers its message box through `QueueMessageBoxProvider`, so Edit in the list reaches it. Whatever
+mounts `ComposerQueuePill` needs that provider around both.
 
 The host owns the [queue](#relationships). `packages/app/src/agent-queue/` reads it as the open
 agent's `agent.queue` synced collection through `packages/app/src/sync/`, subscribed while the
@@ -819,15 +837,22 @@ does not name Stop, because a refused turn start holds the queue too.
 
 A host with `server_info.features.agentQueueControls` (the fork's daemon) adds four controls:
 
-- **Reorder.** Drag a row by its grip, or use the row menu (Move to top, up, down; the touch
-  path). The host hands the seqs in use out again in the new order, so a later Send now still
+- **Reorder.** Drag a row by its grip, or use the row menu (Move to top, up, down; a page of the
+  same sheet on a phone). The host hands the seqs in use out again in the new order, so a later Send now still
   takes everything above the row. A `dispatching` row cannot move.
-- **Pause and Resume** in the `Queue · N` header. Pause is the same hold a Stop leaves, so the next
+- **Pause and Resume** in the list's title. Pause is the same hold a Stop leaves, so the next
   prompt you send still releases it; Resume releases it without one and saves that, so a restart
   does not hold it again.
-- **Clear** in the header asks first, then withdraws every row the host has not started sending.
-- **Collapse.** Past three rows the track shows the first two and a Show N more toggle. This one is
-  app-only.
+- **Clear** in the title asks first, then withdraws every row the host has not started sending.
+
+Queue a message while the row is swiped to its end and the row goes back to its start, where the pill
+is. It does not move under a finger, and while the keyboard moves it waits until that is done
+(`pill-row-start.ts`): Send closes the keyboard on a phone, so both start from one tap.
+
+To check it again: `packages/app/src/composer/queue/pill.browser.test.tsx` opens the list at a
+phone's and a computer's size, and `packages/app/e2e/browser/queue-controls.spec.ts` drives it on a
+real host. By hand, start a long turn, queue two messages and send a finish notice from another
+agent: you see one pill with "2 queued", and the notice under your messages in its list.
 
 A host without `server_info.features.agentMessageQueue` has no queue track. The composer offers no
 Queue action there, and a `queue` send behavior sends as `steer`, so it does not cut the running

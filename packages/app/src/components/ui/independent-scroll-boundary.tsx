@@ -7,6 +7,9 @@ const IndependentScrollGestureContext = createContext<ReturnType<typeof Gesture.
   null,
 );
 
+/** Points the finger goes before the drag is ours; an iPhone starts a scroll at about ten. */
+const DRAG_START = 8;
+
 /** The native scroll gesture of the enclosing boundary, for gestures that must not cancel it. */
 export function useIndependentScrollGesture(): ReturnType<typeof Gesture.Native> | null {
   return useContext(IndependentScrollGestureContext);
@@ -18,9 +21,13 @@ export function useIndependentScrollGesture(): ReturnType<typeof Gesture.Native>
  * When activation waits for the scroll view to intercept a drag, ordinary pressables receive taps.
  *
  * With `holdsSheet` the sheet around it waits for this scroll, so a drag that starts here never
- * moves the sheet. Without it, an iPhone gives a drag down at the first line to the sheet, and an
- * Android scroll that waits to intercept loses a slanted drag: the sheet's pan counts the distance
- * in every direction, the scroll view only up and down.
+ * moves the sheet. Without it, an Android scroll that waits to intercept loses a slanted drag: the
+ * sheet's pan counts the distance in every direction, the scroll view only up and down.
+ *
+ * On an iPhone the scroll view gives a drag past its first or last line away, so waiting for the
+ * scroll is not enough there. The sheet waits for a drag of our own instead, which does nothing
+ * else. It takes both directions: a drag up at the last line would go to the sheet's own scroll,
+ * which cancels ours, and a finger that then turns around would move the sheet.
  */
 export function IndependentScrollBoundary({
   children,
@@ -33,25 +40,30 @@ export function IndependentScrollBoundary({
 }) {
   const attachToSheet = useAttachSheetContentDrag();
   const waits = holdsSheet && attachToSheet !== undefined;
-  const gestureRef = useRef<GestureType | undefined>(undefined);
+  const holdsWithDrag = Platform.OS === "ios" && waits;
+  const heldBy = useRef<GestureType | undefined>(undefined);
   const nativeScrollGesture = useMemo(
     () =>
       Gesture.Native()
         .shouldActivateOnStart(activateOnStart)
         .shouldCancelWhenOutside(false)
-        .disallowInterruption(true)
-        .withRef(gestureRef),
+        .disallowInterruption(true),
     [activateOnStart],
   );
-  useEffect(() => (waits ? attachToSheet(gestureRef) : undefined), [attachToSheet, waits]);
+  const gesture = useMemo(() => {
+    if (!holdsWithDrag) return nativeScrollGesture.withRef(heldBy);
+    const drag = Gesture.Pan().activeOffsetY([-DRAG_START, DRAG_START]).withRef(heldBy);
+    return Gesture.Simultaneous(nativeScrollGesture, drag);
+  }, [holdsWithDrag, nativeScrollGesture]);
+  useEffect(() => (waits ? attachToSheet(heldBy) : undefined), [attachToSheet, waits]);
 
-  if (Platform.OS !== "android" && !(Platform.OS === "ios" && waits)) {
+  if (Platform.OS !== "android" && !holdsWithDrag) {
     return children;
   }
 
   return (
     <IndependentScrollGestureContext.Provider value={nativeScrollGesture}>
-      <GestureDetector gesture={nativeScrollGesture}>{children}</GestureDetector>
+      <GestureDetector gesture={gesture}>{children}</GestureDetector>
     </IndependentScrollGestureContext.Provider>
   );
 }

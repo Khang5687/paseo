@@ -1,8 +1,15 @@
-import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { Text, useWindowDimensions, View } from "react-native";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { useShallow } from "zustand/shallow";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowRightLeft from "lucide-react-native/icons/arrow-right-left";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
@@ -11,50 +18,37 @@ import Bot from "lucide-react-native/icons/bot";
 import GitPullRequest from "lucide-react-native/icons/git-pull-request";
 import GripVertical from "lucide-react-native/icons/grip-vertical";
 import Hourglass from "lucide-react-native/icons/hourglass";
-import ListX from "lucide-react-native/icons/list-x";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Paperclip from "lucide-react-native/icons/paperclip";
 import Pause from "lucide-react-native/icons/pause";
 import Pencil from "lucide-react-native/icons/pencil";
-import Play from "lucide-react-native/icons/play";
+import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import X from "lucide-react-native/icons/x";
-import type { PaseoAgentQueueItem } from "@getpaseo/client";
-import { useAgentQueue } from "@/agent-queue";
-import { selectQueueWaitsForCompaction } from "@/agent-stream/compaction/model";
+import type { AgentQueueModel } from "@/agent-queue";
 import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
 import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   extraMutedIconColorMapping,
   mutedIconColorMapping,
 } from "@/components/ui/icon-button-chrome";
-import type { MenuTriggerState } from "@/components/ui/menu";
+import {
+  MenuItem,
+  useMenuContext,
+  useMenuSubTrigger,
+  type MenuPageDefinition,
+} from "@/components/ui/menu";
 import { paneContentToolbarIconSize, ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { ScrollView } from "@/components/ui/scroll-view";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { isNative, isWeb } from "@/constants/platform";
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import type { SendBehavior } from "@/composer/input/state";
-import { COMPOSER_PADDING_HORIZONTAL } from "@/composer/input/toolbar-rails";
-import { useKeyboardIsOver } from "@/keyboard/shift";
-import { useHostFeatureAvailability } from "@/runtime/host-features";
+import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
-import { confirmDialog } from "@/utils/confirm-dialog";
-import {
-  cancelQueuedMessage,
-  editQueuedMessage,
-  sendQueuedMessageNow,
-  type RestoredQueuedMessage,
-} from "./actions";
-import { useQueueTapGuard } from "./tap-guard";
-import { foldedRowCount, presentQueue, type QueueRowView } from "./view";
+import { cancelQueuedMessage, editQueuedMessage, sendQueuedMessageNow } from "./actions";
+import type { QueueMessageBox } from "./message-box";
+import { hostIndexFor, type QueueRowView, type QueueView } from "./view";
 
 const ThemedArrowDown = withUnistyles(ArrowDown);
 const ThemedArrowRightLeft = withUnistyles(ArrowRightLeft);
@@ -64,12 +58,12 @@ const ThemedBot = withUnistyles(Bot);
 const ThemedGitPullRequest = withUnistyles(GitPullRequest);
 const ThemedGripVertical = withUnistyles(GripVertical);
 const ThemedHourglass = withUnistyles(Hourglass);
-const ThemedListX = withUnistyles(ListX);
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedPause = withUnistyles(Pause);
+const ThemedTriangleAlert = withUnistyles(TriangleAlert);
+const dangerIconColorMapping = (theme: Theme) => ({ color: theme.colors.statusDanger });
 const ThemedPencil = withUnistyles(Pencil);
-const ThemedPlay = withUnistyles(Play);
 const ThemedX = withUnistyles(X);
 const moveToTopIcon = <ThemedArrowUpToLine size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
 const moveUpIcon = <ThemedArrowUp size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
@@ -78,133 +72,68 @@ const destructiveIconColorMapping = (theme: Theme) => ({ color: theme.colors.des
 const editIcon = <ThemedPencil size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
 const removeIcon = <ThemedX size={ICON_SIZE.sm} uniProps={destructiveIconColorMapping} />;
 
-/** A few rows and the top of the next, so a longer queue reads as scrollable. */
-const QUEUE_MAX_HEIGHT = 240;
-/** Keep ~2 rows readable on phones without crowding the conversation or composer. */
-const QUEUE_MAX_HEIGHT_COMPACT = 140;
 const DRAG_GRIP_SIZE = 14;
-const DRAG_HANDLE_SLOT = {
-  position: "absolute",
-  left: 0,
-  width: COMPOSER_PADDING_HORIZONTAL,
-  top: 0,
-  bottom: 0,
-  alignItems: "center",
-  justifyContent: "center",
-} as const;
-/** Under this window height a phone's keyboard has taken the room, or the phone lies on its side. */
-const CROWDED_WINDOW_HEIGHT = 560;
+/** In the list, and on its own page, where two notes that begin alike can be told apart. */
+const ROW_MESSAGE_LINES = 2;
+const PAGE_MESSAGE_LINES = 8;
 
-interface ComposerQueueTrackProps {
+interface QueueTarget {
+  /** A prop, not the context: a phone's sheet is drawn at the root of the app, outside of it. */
+  box: RefObject<QueueMessageBox | null>;
   serverId: string;
   agentId: string;
+  model: AgentQueueModel;
   /** The user's send behavior setting. Send now interrupts only when it is `interrupt`; otherwise it steers. */
   sendBehavior: SendBehavior;
-  providerLabel: (provider: string) => string;
-  onMessageSent?: () => void;
-  onRestore: (message: RestoredQueuedMessage) => void;
-  onAlreadySending: () => void;
-  onError: (error: unknown) => void;
 }
 
-/** How much of the queue shows: all of it once opened, else what the room allows. */
-function useQueueFold(rows: QueueRowView[], isCompact: boolean) {
-  const isKeyboardOver = useKeyboardIsOver(0);
-  const isShortWindow = useWindowDimensions().height < CROWDED_WINDOW_HEIGHT;
-  const isCrowded = isCompact && (isKeyboardOver || isShortWindow);
-  // Opening the keyboard folds a queue he had expanded before it.
-  const [expandedIn, setExpandedIn] = useState<"crowded" | "roomy" | null>(null);
-  const room = isCrowded ? "crowded" : "roomy";
-  const isExpanded = expandedIn === room;
-  const foldedCount = foldedRowCount(rows.length, isCrowded);
-  // The shown rows are a prefix, so their indexes are queue indexes.
-  const shownRows = useMemo(
-    () => (isExpanded ? rows : rows.slice(0, foldedCount)),
-    [foldedCount, isExpanded, rows],
-  );
-  const toggleExpanded = useCallback(
-    () => setExpandedIn((current) => (current === room ? null : room)),
-    [room],
-  );
-  return { isCrowded, isExpanded, foldedCount, shownRows, toggleExpanded };
+interface QueueRowActions {
+  onEdit: (messageId: string) => void;
+  onCancel: (messageId: string) => void;
+  onSendNow: (messageId: string) => void;
+  /** Puts one of his messages at `toIndex` among his own. */
+  onMove: (messageId: string, toIndex: number) => void;
 }
 
-/** The messages the host holds for this agent, in the order it will send them. */
-export function ComposerQueueTrack({
-  serverId,
-  agentId,
-  sendBehavior,
-  providerLabel,
-  onMessageSent,
-  onRestore,
-  onAlreadySending,
-  onError,
-}: ComposerQueueTrackProps): ReactElement | null {
-  const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
-  const iconSize = paneContentToolbarIconSize(isCompact);
-  const { model, queue } = useAgentQueue(serverId, agentId);
-  // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
-  // Until the host says, rows from the last visit stand as they did then.
-  const canControl = useHostFeatureAvailability(serverId, "agentQueueControls") !== false;
-  const titles = useSessionStore(useShallow(selectSenderTitles(queue.items, serverId)));
-  const deliveredIds = useSessionStore((state) =>
-    queue.items.length > 0
-      ? state.sessions[serverId]?.observedDeliveredQueueIds.get(agentId)
-      : undefined,
-  );
-  const waitsForCompaction = useSessionStore((state) =>
-    selectQueueWaitsForCompaction(state.sessions[serverId], agentId, sendBehavior === "queue"),
-  );
-  const view = useMemo(
-    () =>
-      presentQueue(queue, {
-        t,
-        agentTitle: (senderId) => titles[senderId] ?? null,
-        providerLabel,
-        deliveredIds,
-        waitsForCompaction,
-      }),
-    [deliveredIds, providerLabel, queue, t, titles, waitsForCompaction],
-  );
-
-  const rowCount = view.rows.length;
-  const { isCrowded, isExpanded, foldedCount, shownRows, toggleExpanded } = useQueueFold(
-    view.rows,
-    isCompact,
-  );
-  const shownCount = shownRows.length;
-  const allowsPress = useQueueTapGuard(view.rows);
-
-  const handleEdit = useCallback(
+function useQueueRowActions(
+  { box, serverId, agentId, model, sendBehavior }: QueueTarget,
+  rows: readonly QueueRowView[],
+): QueueRowActions {
+  const onEdit = useCallback(
     (messageId: string) => {
-      if (!allowsPress()) return;
+      // The words leave the host's queue, so there has to be a box that takes them.
+      const messageBox = box.current;
+      if (!messageBox) return;
       editQueuedMessage({
         model,
         messageId,
-        restore: onRestore,
-        alreadySending: onAlreadySending,
-      }).catch(onError);
+        restore: messageBox.onRestore,
+        alreadySending: messageBox.onAlreadySending,
+      }).catch(messageBox.onError);
     },
-    [allowsPress, model, onRestore, onAlreadySending, onError],
+    [box, model],
   );
-  const handleCancel = useCallback(
+  const onCancel = useCallback(
     (messageId: string) => {
-      if (!allowsPress()) return;
-      cancelQueuedMessage({ model, messageId, alreadySending: onAlreadySending }).catch(onError);
+      const messageBox = box.current;
+      if (!messageBox) return;
+      cancelQueuedMessage({ model, messageId, alreadySending: messageBox.onAlreadySending }).catch(
+        messageBox.onError,
+      );
     },
-    [allowsPress, model, onAlreadySending, onError],
+    [box, model],
   );
-  const handleSendNow = useCallback(
+  const onSendNow = useCallback(
     (messageId: string) => {
-      if (!allowsPress()) return;
+      const messageBox = box.current;
+      if (!messageBox) return;
       const subscribeDelivered = (onDelivered: () => void) => {
         const before = useSessionStore
           .getState()
           .sessions[serverId]?.observedDeliveredQueueIds.get(agentId);
         return useSessionStore.subscribe((state) => {
-          const current = state.sessions[serverId]?.observedDeliveredQueueIds.get(agentId);
-          if (current && current !== before) {
+          const delivered = state.sessions[serverId]?.observedDeliveredQueueIds.get(agentId);
+          if (delivered && delivered !== before) {
             onDelivered();
           }
         });
@@ -214,89 +143,122 @@ export function ComposerQueueTrack({
         messageId,
         sendBehavior,
         subscribeDelivered,
-        onMessageSent,
-      }).catch(onError);
+        onMessageSent: messageBox.onMessageSent,
+      }).catch(messageBox.onError);
     },
-    [agentId, allowsPress, model, onError, onMessageSent, sendBehavior, serverId],
+    [agentId, box, model, sendBehavior, serverId],
   );
-  const handleMove = useCallback(
+  const onMove = useCallback(
     (messageId: string, toIndex: number) => {
-      model.move(messageId, toIndex).catch(onError);
+      model.move(messageId, hostIndexFor(rows, messageId, toIndex)).catch(box.current?.onError);
     },
-    [model, onError],
+    [box, model, rows],
+  );
+  return useMemo(
+    () => ({ onEdit, onCancel, onSendNow, onMove }),
+    [onCancel, onEdit, onMove, onSendNow],
+  );
+}
+
+/**
+ * What stands in the queue's panel: his messages in the order the host will send them, and under
+ * them what others queued for the agent.
+ */
+export function ComposerQueueTrack({
+  view,
+  held,
+  wasRefused,
+  hasFailed,
+  canMove,
+  allowsPress,
+  ...target
+}: QueueTarget & {
+  view: QueueView;
+  held: boolean;
+  /** A failed start holds the queue, and the notice says why. */
+  wasRefused: boolean;
+  hasFailed: boolean;
+  canMove: boolean;
+  /**
+   * False for the moment after a row left, when the next one has slid under his finger. Only the
+   * buttons in the rows ask: a row's page names its one message and does not slide.
+   */
+  allowsPress: () => boolean;
+}): ReactElement {
+  const { t } = useTranslation();
+  const { selectItem } = useMenuContext("ComposerQueueTrack");
+  const { model } = target;
+  const { rows, notes, notice } = view;
+  let noticeIcon = <ThemedHourglass size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />;
+  if (wasRefused) {
+    noticeIcon = <ThemedTriangleAlert size={ICON_SIZE.xs} uniProps={dangerIconColorMapping} />;
+  } else if (held) {
+    noticeIcon = <ThemedPause size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />;
+  }
+  const actions = useQueueRowActions(target, rows);
+  const { onEdit, onCancel, onSendNow, onMove } = actions;
+  const handleCancel = useCallback(
+    (messageId: string) => {
+      if (allowsPress()) onCancel(messageId);
+    },
+    [allowsPress, onCancel],
+  );
+  const handleSendNow = useCallback(
+    (messageId: string) => {
+      if (allowsPress()) onSendNow(messageId);
+    },
+    [allowsPress, onSendNow],
+  );
+  // The words go to the message box, so the panel makes room for it first.
+  const handleEdit = useCallback(
+    (messageId: string) => {
+      if (allowsPress()) selectItem(() => onEdit(messageId), true);
+    },
+    [allowsPress, onEdit, selectItem],
   );
   const handleDragEnd = useCallback(
-    (rows: QueueRowView[], movedId: string) => {
-      const toIndex = rows.findIndex((row) => row.id === movedId);
-      if (toIndex !== -1) handleMove(movedId, toIndex);
+    (moved: QueueRowView[], movedId: string) => {
+      const place = moved.findIndex((row) => row.id === movedId);
+      if (place === -1) return;
+      // A message may have gone out during the drag, so its place is before the row he put it at,
+      // in the list of now.
+      const following = new Set(moved.slice(place + 1).map((row) => row.id));
+      const others = rows.filter((row) => row.id !== movedId);
+      const next = others.findIndex((row) => following.has(row.id));
+      onMove(movedId, next === -1 ? others.length : next);
     },
-    [handleMove],
+    [onMove, rows],
   );
-  const handleTogglePaused = useCallback(() => {
-    if (!allowsPress()) return;
-    model.setPaused(!queue.held).catch(onError);
-  }, [allowsPress, model, onError, queue.held]);
-  const handleClear = useCallback(() => {
-    if (!allowsPress()) return;
-    void (async () => {
-      const confirmed = await confirmDialog({
-        title: t("composer.queue.clearTitle"),
-        message: t("composer.queue.clearMessage"),
-        confirmLabel: t("composer.queue.clearConfirm"),
-        destructive: true,
-      });
-      if (confirmed) await model.clear();
-    })().catch(onError);
-  }, [allowsPress, model, onError, t]);
-  const handleToggleExpanded = useCallback(() => {
-    if (allowsPress()) toggleExpanded();
-  }, [allowsPress, toggleExpanded]);
   const renderDraggableRow = useCallback(
-    ({ item, index, isActive }: DraggableRenderItemInfo<QueueRowView>) => (
-      // Cells stay contiguous (the gap lives inside them) so native drag offsets match the
-      // measured cell heights.
-      <View style={index < shownCount - 1 ? styles.cellGap : undefined}>
-        <QueueRow
-          row={item}
-          index={index}
-          count={rowCount}
-          dragging={isActive}
-          onEdit={handleEdit}
-          onCancel={handleCancel}
-          onSendNow={handleSendNow}
-          onMove={handleMove}
-        />
-      </View>
+    ({ item, isActive }: DraggableRenderItemInfo<QueueRowView>) => (
+      <QueueRow
+        row={item}
+        canMove
+        hasGripRail
+        dragging={isActive}
+        onEdit={handleEdit}
+        onCancel={handleCancel}
+        onSendNow={handleSendNow}
+      />
     ),
-    [handleCancel, handleEdit, handleMove, handleSendNow, rowCount, shownCount],
+    [handleCancel, handleEdit, handleSendNow],
   );
-
-  const failedToLoad = queue.status === "error";
-  if (rowCount === 0 && !failedToLoad) return null;
-  const showsHeader = canControl && rowCount > 0;
-  const hiddenCount = rowCount - foldedCount;
-  // The header beside it already says how many there are, and a narrow phone has no room for both.
-  const expandLabel =
-    foldedCount === 0
-      ? t("composer.queue.show")
-      : t("composer.queue.showMore", { count: hiddenCount });
-  const expandToggle =
-    hiddenCount > 0 ? (
-      <Button
-        variant="ghost"
-        size="sm"
-        onPress={handleToggleExpanded}
-        testID="composer-queue-collapse-toggle"
-      >
-        {isExpanded ? t("composer.queue.showLess") : expandLabel}
-      </Button>
-    ) : null;
-  // Folded to its header, the queue is one line, so the toggle sits in it.
-  const togglesInHeader = showsHeader && isCrowded;
+  const plainRow = (row: QueueRowView) => (
+    <QueueRow
+      key={row.id}
+      row={row}
+      canMove={false}
+      hasGripRail={canMove}
+      dragging={false}
+      onEdit={handleEdit}
+      onCancel={handleCancel}
+      onSendNow={handleSendNow}
+    />
+  );
 
   return (
-    <View style={styles.track}>
-      {failedToLoad ? (
+    <ComposerTrackScroll contentStyle={styles.track} testID="composer-queue-panel">
+      {hasFailed ? (
         <View style={styles.status}>
           <Text style={styles.muted}>{t("composer.queue.loadFailed")}</Text>
           <Button variant="ghost" size="sm" onPress={model.retry}>
@@ -304,91 +266,42 @@ export function ComposerQueueTrack({
           </Button>
         </View>
       ) : null}
-      {showsHeader ? (
+      {notice ? (
         <View style={styles.status}>
-          <Text style={[styles.muted, styles.header]} numberOfLines={1}>
-            {t("composer.queue.header", { count: rowCount })}
-          </Text>
-          {togglesInHeader ? expandToggle : null}
-          <ToolbarButton
-            label={queue.held ? t("composer.queue.resume") : t("composer.queue.pause")}
-            tooltipSide="top"
-            compact={isCompact}
-            onPress={handleTogglePaused}
-            testID="composer-queue-pause-toggle"
-          >
-            {queue.held ? (
-              <ThemedPlay size={iconSize} uniProps={mutedIconColorMapping} />
-            ) : (
-              <ThemedPause size={iconSize} uniProps={mutedIconColorMapping} />
-            )}
-          </ToolbarButton>
-          <ToolbarButton
-            label={t("composer.queue.clear")}
-            tooltipSide="top"
-            compact={isCompact}
-            onPress={handleClear}
-            testID="composer-queue-clear"
-          >
-            <ThemedListX size={iconSize} uniProps={mutedIconColorMapping} />
-          </ToolbarButton>
+          <LineIcon>{noticeIcon}</LineIcon>
+          <Text style={styles.muted}>{notice}</Text>
         </View>
       ) : null}
-      {view.notice ? (
-        <View style={styles.status}>
-          <LineIcon>
-            {queue.held ? (
-              <ThemedPause size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-            ) : (
-              <ThemedHourglass size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-            )}
-          </LineIcon>
-          <Text style={styles.muted}>{view.notice}</Text>
-        </View>
-      ) : null}
-      {/* The frame sizes the list: a style on this ScrollView is dropped on web. */}
-      <View
-        style={[
-          styles.rowsFrame,
-          isCompact && styles.rowsFrameCompact,
-          shownCount === 0 && styles.rowsFrameFolded,
-        ]}
-      >
-        <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled>
-          {canControl ? (
-            <View role="list" aria-label={t("composer.queue.title")}>
-              <DraggableList
-                data={shownRows}
-                keyExtractor={rowKey}
-                renderItem={renderDraggableRow}
-                onDragEnd={handleDragEnd}
-                extraData={shownCount}
-                scrollEnabled={false}
-                useDragHandle
-                testID="composer-queue-list"
-              />
-            </View>
+      {rows.length > 0 ? (
+        <View role="list" aria-label={t("composer.queue.title")}>
+          {canMove ? (
+            <DraggableList
+              data={rows}
+              keyExtractor={rowKey}
+              renderItem={renderDraggableRow}
+              onDragEnd={handleDragEnd}
+              scrollEnabled={false}
+              useDragHandle
+              testID="composer-queue-list"
+            />
           ) : (
-            <View style={styles.rows} role="list" aria-label={t("composer.queue.title")}>
-              {shownRows.map((row) => (
-                <QueueRow
-                  key={row.id}
-                  row={row}
-                  index={null}
-                  count={rowCount}
-                  dragging={false}
-                  onEdit={handleEdit}
-                  onCancel={handleCancel}
-                  onSendNow={handleSendNow}
-                  onMove={handleMove}
-                />
-              ))}
-            </View>
+            <View testID="composer-queue-list">{rows.map(plainRow)}</View>
           )}
-        </ScrollView>
-      </View>
-      {expandToggle && !togglesInHeader ? <View style={styles.status}>{expandToggle}</View> : null}
-    </View>
+        </View>
+      ) : null}
+      {notes.length > 0 ? (
+        <View role="list" aria-label={t("composer.queue.notes")} testID="composer-queue-notes">
+          {rows.length > 0 ? (
+            <View style={styles.status}>
+              <Text style={styles.muted}>
+                {t("composer.queue.notesHeader", { count: notes.length })}
+              </Text>
+            </View>
+          ) : null}
+          {notes.map(plainRow)}
+        </View>
+      ) : null}
+    </ComposerTrackScroll>
   );
 }
 
@@ -401,22 +314,7 @@ function LineIcon({ children }: { children: ReactNode }): ReactElement {
   return <View style={styles.lineIcon}>{children}</View>;
 }
 
-function selectSenderTitles(items: readonly PaseoAgentQueueItem[], hostId: string) {
-  return (state: ReturnType<typeof useSessionStore.getState>): Record<string, string> => {
-    const titles: Record<string, string> = {};
-    for (const { sender } of items) {
-      if (sender.kind !== "agent_message" && sender.kind !== "agent_notification") continue;
-      const session = state.sessions[sender.serverId ?? hostId];
-      const relayedBy = sender.kind === "agent_message" ? sender.ownerRelay?.agentId : undefined;
-      const agentId = relayedBy ?? sender.agentId;
-      const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
-      if (agent?.title) titles[agentId] = agent.title;
-    }
-    return titles;
-  };
-}
-
-function QueueRowContent({ row }: { row: QueueRowView }): ReactElement {
+function QueueRowContent({ row, lines }: { row: QueueRowView; lines: number }): ReactElement {
   return (
     <>
       {row.label ? (
@@ -434,7 +332,7 @@ function QueueRowContent({ row }: { row: QueueRowView }): ReactElement {
         </View>
       ) : null}
       {row.preview ? (
-        <Text style={styles.preview} numberOfLines={2} ellipsizeMode="tail">
+        <Text style={styles.preview} numberOfLines={lines} ellipsizeMode="tail">
           {row.preview}
         </Text>
       ) : null}
@@ -464,25 +362,23 @@ function QueueRowContent({ row }: { row: QueueRowView }): ReactElement {
  * One queued message inside its hover target. The drag grip shows while the pointer is over the
  * row, keyboard focus is inside it, or the row is dragged, and always where there is no hover.
  */
-function QueueRow({
+const QueueRow = memo(function QueueRow({
   row,
-  index,
-  count,
+  canMove,
+  hasGripRail,
   dragging,
   onEdit,
   onCancel,
   onSendNow,
-  onMove,
 }: {
   row: QueueRowView;
-  /** Where the row sits in a queue the host can reorder. Null when it cannot. */
-  index: number | null;
-  count: number;
+  canMove: boolean;
+  /** Some row of the panel has a grip, so every row keeps its text level with that one's. */
+  hasGripRail: boolean;
   dragging: boolean;
   onEdit: (messageId: string) => void;
   onCancel: (messageId: string) => void;
   onSendNow: (messageId: string) => void;
-  onMove: (messageId: string, toIndex: number) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
@@ -490,6 +386,10 @@ function QueueRow({
   const handleEdit = useCallback(() => onEdit(row.id), [onEdit, row.id]);
   const handleCancel = useCallback(() => onCancel(row.id), [onCancel, row.id]);
   const handleSendNow = useCallback(() => onSendNow(row.id), [onSendNow, row.id]);
+  const { anchorRef: menuRef, open: openMenu } = useMenuSubTrigger({
+    id: rowPageId(row.id),
+    disabled: row.disabled,
+  });
   const [isHovered, setIsHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
@@ -497,8 +397,8 @@ function QueueRow({
   const [hasFocus, setHasFocus] = useState(false);
   const handleFocus = useCallback(() => setHasFocus(true), []);
   const handleBlur = useCallback(() => setHasFocus(false), []);
-  const canMove = index !== null && count > 1;
-  const gripVisible = isHovered || hasFocus || dragging || isNative || isCompact;
+  const revealsWithoutHover = useRevealsWithoutHover();
+  const gripVisible = isHovered || hasFocus || dragging || revealsWithoutHover;
 
   return (
     <View
@@ -508,8 +408,15 @@ function QueueRow({
       onFocus={handleFocus}
       onBlur={handleBlur}
     >
-      <View style={styles.row} role="listitem">
-        {index !== null ? (
+      <View
+        style={[
+          styles.row,
+          hasGripRail && styles.rowBesideGrip,
+          (isHovered || dragging) && styles.rowActive,
+        ]}
+        role="listitem"
+      >
+        {canMove ? (
           <DraggableListHandle
             accessibilityLabel={t("composer.queue.reorder")}
             style={gripVisible ? styles.dragHandle : styles.dragHandleHidden}
@@ -528,24 +435,27 @@ function QueueRow({
             onPress={handleEdit}
             testID={`composer-queue-edit-${row.id}`}
           >
-            <QueueRowContent row={row} />
+            <QueueRowContent row={row} lines={ROW_MESSAGE_LINES} />
           </PressHighlight>
         ) : (
           <View style={styles.body}>
-            <QueueRowContent row={row} />
+            <QueueRowContent row={row} lines={ROW_MESSAGE_LINES} />
           </View>
         )}
         <View style={styles.actions}>
           {isCompact || canMove ? (
-            <QueueRowMenu
-              row={row}
-              index={canMove ? index : null}
-              count={count}
-              iconSize={iconSize}
-              onMove={onMove}
-              onEdit={isCompact && row.canEdit ? handleEdit : undefined}
-              onRemove={isCompact ? handleCancel : undefined}
-            />
+            <View ref={menuRef} collapsable={false}>
+              <ToolbarButton
+                label={t("composer.queue.actions")}
+                tooltipSide="top"
+                compact={isCompact}
+                disabled={row.disabled}
+                onPress={openMenu}
+                testID={`composer-queue-menu-${row.id}`}
+              >
+                <ThemedMoreVertical size={iconSize} uniProps={mutedIconColorMapping} />
+              </ToolbarButton>
+            </View>
           ) : null}
           {!isCompact && row.canEdit ? (
             <ToolbarButton
@@ -580,60 +490,103 @@ function QueueRow({
       </View>
     </View>
   );
+});
+
+function rowPageId(messageId: string): string {
+  return `message-${messageId}`;
 }
 
 /**
- * The row's quieter actions: reordering without a drag, and on a phone also Edit and Remove. Four
- * buttons in the row left its text half of a phone's width, with Remove beside Send now.
+ * The page behind each row's ⋮: reordering without a drag, and on a phone also Edit and Remove.
+ * Four buttons in the row left its text half of a phone's width, with Remove beside Send now.
  */
-function QueueRowMenu({
+export function useQueueRowPages({
+  rows,
+  notes,
+  canMove,
+  ...target
+}: QueueTarget & {
+  rows: readonly QueueRowView[];
+  notes: readonly QueueRowView[];
+  canMove: boolean;
+}): MenuPageDefinition[] {
+  const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+  const actions = useQueueRowActions(target, rows);
+  return useMemo(() => {
+    const page = (row: QueueRowView, index: number | null): MenuPageDefinition => ({
+      id: rowPageId(row.id),
+      title: t("composer.queue.actions"),
+      hoverIntent: false,
+      scrollable: true,
+      content: (
+        <QueueRowPage
+          row={row}
+          index={index}
+          count={rows.length}
+          onMove={actions.onMove}
+          onEdit={isCompact && row.canEdit ? actions.onEdit : undefined}
+          onRemove={isCompact ? actions.onCancel : undefined}
+          showsMessage={isCompact}
+        />
+      ),
+    });
+    // On a wide screen the page only moves, so with nothing to move there is no page.
+    if (!isCompact && !canMove) return [];
+    return [
+      ...rows.map((row, index) => page(row, canMove ? index : null)),
+      ...notes.map((row) => page(row, null)),
+    ];
+  }, [actions, canMove, isCompact, notes, rows, t]);
+}
+
+function QueueRowPage({
   row,
   index,
   count,
-  iconSize,
   onMove,
   onEdit,
   onRemove,
+  showsMessage,
 }: {
   row: QueueRowView;
   /** Null when the message has nowhere to move. */
   index: number | null;
   count: number;
-  iconSize: number;
   onMove: (messageId: string, toIndex: number) => void;
-  onEdit?: () => void;
-  onRemove?: () => void;
+  onEdit?: (messageId: string) => void;
+  onRemove?: (messageId: string) => void;
+  /** On a phone the page takes the list's place, so it says which message it is about. */
+  showsMessage: boolean;
 }): ReactElement {
   const { t } = useTranslation();
-  const label = t("composer.queue.actions");
+  const { goBack } = useMenuContext("QueueRowPage");
+  const handleEdit = useCallback(() => onEdit?.(row.id), [onEdit, row.id]);
+  const handleRemove = useCallback(() => {
+    goBack();
+    onRemove?.(row.id);
+  }, [goBack, onRemove, row.id]);
   return (
-    <DropdownMenu compactMode="sheet">
-      <DropdownMenuTrigger
-        hitSlop={4}
-        style={menuTriggerStyle}
-        disabled={row.disabled}
-        accessibilityRole={isWeb ? undefined : "button"}
-        accessibilityLabel={label}
-        testID={`composer-queue-menu-${row.id}`}
-      >
-        <ThemedMoreVertical size={iconSize} uniProps={mutedIconColorMapping} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" width={200} sheetTitle={label}>
-        {onEdit ? (
-          <DropdownMenuItem leading={editIcon} onSelect={onEdit}>
-            {t("composer.queue.edit")}
-          </DropdownMenuItem>
-        ) : null}
-        {index === null ? null : (
-          <MoveItems messageId={row.id} index={index} count={count} onMove={onMove} />
-        )}
-        {onRemove ? (
-          <DropdownMenuItem leading={removeIcon} destructive onSelect={onRemove}>
-            {t("composer.queue.cancel")}
-          </DropdownMenuItem>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      {showsMessage ? (
+        <View style={styles.pageMessage}>
+          <QueueRowContent row={row} lines={PAGE_MESSAGE_LINES} />
+        </View>
+      ) : null}
+      {onEdit ? (
+        <MenuItem leading={editIcon} onSelect={handleEdit}>
+          {t("composer.queue.edit")}
+        </MenuItem>
+      ) : null}
+      {index === null ? null : (
+        <MoveItems messageId={row.id} index={index} count={count} onMove={onMove} />
+      )}
+      {onRemove ? (
+        <MenuItem leading={removeIcon} destructive closeOnSelect={false} onSelect={handleRemove}>
+          {t("composer.queue.cancel")}
+        </MenuItem>
+      ) : null}
+    </>
   );
 }
 
@@ -649,136 +602,131 @@ function MoveItems({
   onMove: (messageId: string, toIndex: number) => void;
 }): ReactElement {
   const { t } = useTranslation();
-  const handleMoveToTop = useCallback(() => onMove(messageId, 0), [messageId, onMove]);
-  const handleMoveUp = useCallback(() => onMove(messageId, index - 1), [index, messageId, onMove]);
-  const handleMoveDown = useCallback(
-    () => onMove(messageId, index + 1),
-    [index, messageId, onMove],
+  const { goBack } = useMenuContext("MoveItems");
+  // Back to the list, which shows where the message stands now.
+  const moveTo = useCallback(
+    (toIndex: number) => {
+      goBack();
+      onMove(messageId, toIndex);
+    },
+    [goBack, messageId, onMove],
   );
+  const handleMoveToTop = useCallback(() => moveTo(0), [moveTo]);
+  const handleMoveUp = useCallback(() => moveTo(index - 1), [index, moveTo]);
+  const handleMoveDown = useCallback(() => moveTo(index + 1), [index, moveTo]);
   return (
     <>
-      <DropdownMenuItem leading={moveToTopIcon} disabled={index === 0} onSelect={handleMoveToTop}>
+      <MenuItem
+        leading={moveToTopIcon}
+        disabled={index === 0}
+        closeOnSelect={false}
+        onSelect={handleMoveToTop}
+      >
         {t("composer.queue.moveToTop")}
-      </DropdownMenuItem>
-      <DropdownMenuItem leading={moveUpIcon} disabled={index === 0} onSelect={handleMoveUp}>
+      </MenuItem>
+      <MenuItem
+        leading={moveUpIcon}
+        disabled={index === 0}
+        closeOnSelect={false}
+        onSelect={handleMoveUp}
+      >
         {t("composer.queue.moveUp")}
-      </DropdownMenuItem>
-      <DropdownMenuItem
+      </MenuItem>
+      <MenuItem
         leading={moveDownIcon}
         disabled={index === count - 1}
+        closeOnSelect={false}
         onSelect={handleMoveDown}
       >
         {t("composer.queue.moveDown")}
-      </DropdownMenuItem>
+      </MenuItem>
     </>
   );
 }
 
-function menuTriggerStyle({ hovered, pressed, open }: MenuTriggerState) {
-  return [styles.menuTrigger, (hovered || pressed || open) && styles.menuTriggerActive];
-}
-
-const styles = StyleSheet.create((theme) => ({
-  // The composer's height is capped. When it runs out, the queue gives up height and its rows
-  // scroll before the message input shrinks.
-  track: {
-    flexShrink: 1000,
-    minHeight: 0,
-    gap: theme.spacing[2],
-  },
-  // Rows put their text on the composer's text rail: the same border, then the same padding.
-  // The status line carries a clear border to land there too.
-  status: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    paddingHorizontal: COMPOSER_PADDING_HORIZONTAL,
-    borderLeftWidth: theme.borderWidth[1],
-    borderColor: "transparent",
-  },
-  header: {
-    flex: 1,
-    minWidth: 0,
-  },
-  muted: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-  },
-  rowsFrame: {
-    flexShrink: 1,
-    minHeight: 0,
-    maxHeight: QUEUE_MAX_HEIGHT,
-  },
-  rowsFrameCompact: {
-    maxHeight: QUEUE_MAX_HEIGHT_COMPACT,
-  },
-  // The list stays mounted, so the rows come back at once; it takes no gap of the track.
-  rowsFrameFolded: {
-    display: "none",
-  },
-  rows: {
-    gap: theme.spacing[2],
-  },
-  cellGap: {
-    paddingBottom: theme.spacing[2],
-  },
-  hoverTarget: {
-    position: "relative",
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    paddingLeft: COMPOSER_PADDING_HORIZONTAL,
-    paddingRight: theme.spacing[2],
-    paddingVertical: theme.spacing[2],
-    backgroundColor: theme.colors.surface1,
-    borderRadius: theme.borderRadius.lg,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-  },
-  // The grip hangs in the row's leading padding, so the text keeps the composer's rail and
-  // revealing it on hover moves nothing.
-  dragHandle: DRAG_HANDLE_SLOT,
-  dragHandleHidden: { ...DRAG_HANDLE_SLOT, opacity: 0 },
-  body: {
-    flex: 1,
-    minWidth: 0,
-    gap: theme.spacing[1],
-  },
-  bodyPressed: {
-    opacity: 0.6,
-  },
-  meta: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  lineIcon: {
-    flexShrink: 0,
-  },
-  metaText: {
-    flexShrink: 1,
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-  },
-  preview: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-  },
-  actions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  menuTrigger: {
-    width: 32,
-    height: 32,
-    borderRadius: theme.borderRadius.full,
+const styles = StyleSheet.create((theme) => {
+  const dragHandle = {
+    position: "absolute",
+    left: 0,
+    width: theme.spacing[6],
+    top: 0,
+    bottom: 0,
     alignItems: "center",
     justifyContent: "center",
-  },
-  menuTriggerActive: {
-    backgroundColor: theme.colors.surface2,
-  },
-}));
+  } as const;
+  return {
+    track: {
+      gap: theme.spacing[2],
+      paddingVertical: theme.spacing[1],
+    },
+    // Level with the panel's title.
+    status: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
+      paddingHorizontal: theme.spacing[3],
+      paddingVertical: theme.spacing[1],
+    },
+    muted: {
+      flexShrink: 1,
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+    },
+    hoverTarget: {
+      position: "relative",
+    },
+    row: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
+      marginHorizontal: theme.spacing[1],
+      paddingHorizontal: theme.spacing[2],
+      paddingVertical: theme.spacing[2],
+      borderRadius: theme.borderRadius.md,
+    },
+    // The grip hangs in the row's leading padding, so revealing it on hover moves nothing.
+    rowBesideGrip: {
+      paddingLeft: theme.spacing[6],
+    },
+    rowActive: {
+      backgroundColor: theme.colors.surface2,
+    },
+    dragHandle,
+    dragHandleHidden: { ...dragHandle, opacity: 0 },
+    pageMessage: {
+      gap: theme.spacing[1],
+      paddingHorizontal: theme.spacing[3],
+      paddingBottom: theme.spacing[2],
+    },
+    body: {
+      flex: 1,
+      minWidth: 0,
+      gap: theme.spacing[1],
+    },
+    bodyPressed: {
+      opacity: 0.6,
+    },
+    meta: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[1],
+    },
+    lineIcon: {
+      flexShrink: 0,
+    },
+    metaText: {
+      flexShrink: 1,
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+    },
+    preview: {
+      color: theme.colors.foreground,
+      fontSize: theme.fontSize.base,
+    },
+    actions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[1],
+    },
+  };
+});

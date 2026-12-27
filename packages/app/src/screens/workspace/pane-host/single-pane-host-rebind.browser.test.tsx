@@ -89,6 +89,11 @@ vi.mock("@/agent-queue", async (importOriginal) => {
 });
 // Voice mode, for a test that presses its button.
 const fakeVoice = vi.hoisted(() => ({ current: null as VoiceContextValue | null }));
+// A factory runs before the imports of this file, so it has to load the sheet itself.
+vi.mock("@gorhom/bottom-sheet", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  ...(await import("@/test/phone-sheet")),
+}));
 vi.mock("@/contexts/voice-context", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/contexts/voice-context")>();
   const useVoiceOptional: typeof real.useVoiceOptional = () => {
@@ -1391,6 +1396,11 @@ test("rule: a second tap where Send was does not stop the chat, and a later tap 
   }
 }, 60_000);
 
+/** His messages stand behind the queue's pill. */
+async function openQueue() {
+  await act(async () => visible("composer-queue-pill").click());
+}
+
 test("rule: taking a queued message back to edit keeps the words he was typing", async () => {
   await connect({}, { agentMessageQueue: true });
   let queued = queuedMessage("");
@@ -1398,6 +1408,7 @@ test("rule: taking a queued message back to edit keeps the words he was typing",
     getSnapshot: () => ({
       status: "ready",
       held: false,
+      heldReason: null,
       items: [queued],
       busy: new Set(),
     }),
@@ -1416,6 +1427,7 @@ test("rule: taking a queued message back to edit keeps the words he was typing",
         queued = { ...queuedMessage(message), attachments: hasFile ? [NOTES] : [] };
         await setComposerText(typing);
         await dropAttachments();
+        await openQueue();
         await act(async () =>
           document.querySelector<HTMLElement>('[data-testid^="composer-queue-edit-"]')!.click(),
         );
@@ -1457,7 +1469,7 @@ function hostQueue() {
     Object.assign(client, { sync });
   }
   heldQueue.current = {
-    getSnapshot: () => ({ status: "ready", held: false, items, busy: new Set() }),
+    getSnapshot: () => ({ status: "ready", held: false, heldReason: null, items, busy: new Set() }),
     withdraw: async (messageId) => {
       const item = items.find(({ id }) => id === messageId)!;
       items = items.filter((other) => other !== item);
@@ -1488,6 +1500,7 @@ for (const { host, canMove, order } of [
     queue.hold("one", "two", "three");
     seedAgent(A, RUNNING);
     await switchTo(A);
+    await openQueue();
     const edits = document.querySelectorAll<HTMLElement>('[data-testid^="composer-queue-edit-"]');
     await act(async () => edits[1]!.click());
     expect(composerText()).toBe("two");
@@ -1763,13 +1776,13 @@ test("rule: a chat he opens is painted once, with its end in its final place", a
           const ends = await filmOpening(chat, () => {
             // The rows of his last visit are there before the host says a word.
             expect(onScreen("draft-history-trigger")).toBe(above.drafts);
-            expect(onScreen("composer-queue-list")).toBe(above.queue > 0);
+            expect(onScreen("composer-queue-pill")).toBe(above.queue > 0);
             setHostInfo(known);
             host.answer();
           });
           expect({ above, ends: new Set(ends).size }).toEqual({ above, ends: 1 });
           expect(onScreen("draft-history-trigger")).toBe(above.drafts);
-          expect(onScreen("composer-queue-list")).toBe(above.queue > 0);
+          expect(onScreen("composer-queue-pill")).toBe(above.queue > 0);
         }
       },
     ),
@@ -1801,8 +1814,10 @@ test.each([390, 1180])(
 
     await filmOpening(B, host.answer);
     const [atNextVisit] = await filmOpening(A, host.answer);
-    // From then on it has a row of its own.
-    expect(ends[0]! - atNextVisit!).toBeGreaterThanOrEqual(32);
+    // From then on a phone's line has room of its own; the wide row floats and takes none.
+    const room = ends[0]! - atNextVisit!;
+    if (width === 390) expect(room).toBeGreaterThanOrEqual(32);
+    else expect(room).toBe(0);
   },
 );
 
@@ -1816,7 +1831,7 @@ async function leaveQueue(status: "idle" | "running", held: boolean) {
   host.above.set(A.agentId, { ...NOTHING_ABOVE, queue: 2, held });
   seedAgent(A, { status });
   await filmOpening(A, host.answer);
-  expect(onScreen("composer-queue-list")).toBe(true);
+  expect(onScreen("composer-queue-pill")).toBe(true);
   await filmOpening(B, host.answer);
   return host;
 }
@@ -1824,8 +1839,8 @@ async function leaveQueue(status: "idle" | "running", held: boolean) {
 test("shows a queue on hold again at once, still on hold", async () => {
   const host = await leaveQueue("idle", true);
   await filmOpening(A, () => {
-    expect(onScreen("composer-queue-list")).toBe(true);
-    expect(page.getByRole("button", { name: "Resume queue" }).elements()).toHaveLength(1);
+    expect(onScreen("composer-queue-pill")).toBe(true);
+    expect(visible("composer-queue-pill").textContent).toBe("Paused · 2");
     host.answer();
   });
 });
@@ -1835,7 +1850,7 @@ test("does not bring back the rows an agent has sent and finished since", async 
   host.above.set(A.agentId, NOTHING_ABOVE);
   seedAgent(A, { status: "idle" });
   await filmOpening(A, () => {
-    expect(onScreen("composer-queue-list")).toBe(false);
+    expect(onScreen("composer-queue-pill")).toBe(false);
     host.answer();
   });
 });
@@ -1844,10 +1859,10 @@ test("takes the rows of his last visit away when the host has sent them since", 
   const host = await leaveQueue("running", false);
   host.above.set(A.agentId, NOTHING_ABOVE);
   await filmOpening(A, () => {
-    expect(onScreen("composer-queue-list")).toBe(true);
+    expect(onScreen("composer-queue-pill")).toBe(true);
     host.answer();
   });
-  expect(onScreen("composer-queue-list")).toBe(false);
+  expect(onScreen("composer-queue-pill")).toBe(false);
 });
 
 test("leaves the Copy button of the last answer its press room beside a late old drafts button", async () => {
@@ -1899,4 +1914,40 @@ test("keeps the line's room on the phone while the host has not sent what stood 
     getComputedStyle(visible("composer-status-line")).position !== "absolute";
   await expect(firstFrameOfSwitch(A, lineTakesRoom)).resolves.toBe(true);
   await expect(firstFrameOfSwitch(B, lineTakesRoom)).resolves.toBe(false);
+});
+
+test("a tap that lands on Stop just after the queue's list went does not stop the chat", async () => {
+  const queue = hostQueue();
+  let stops = 0;
+  const cancelAgent = (async () => {
+    stops += 1;
+  }) as unknown as DaemonClient["cancelAgent"];
+  await connect(
+    { ...queue.answers, cancelAgent },
+    { agentMessageQueue: true, agentQueueControls: true },
+  );
+  queue.hold("one");
+  seedAgent(A, RUNNING);
+  await switchTo(A);
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  onTestFinished(() => clock.mockRestore());
+  await openQueue();
+  expect(document.querySelector('[data-testid="composer-queue-panel"]')).not.toBeNull();
+  queue.hold();
+  // Any change of the host's features makes the pill read this test's queue again.
+  await act(async () => {
+    const store = useSessionStore.getState();
+    const info = store.sessions[SERVER_ID]!.serverInfo!;
+    const features = { ...info.features, agentQueueControls: false };
+    store.updateSessionServerInfo(SERVER_ID, { ...info, features });
+  });
+  expect(document.querySelector('[data-testid="composer-queue-panel"]')).toBeNull();
+  const stop = toolbarButton("Stop agent");
+  now += 300;
+  await act(async () => stop.click());
+  expect(stops).toBe(0);
+  now += 300;
+  await act(async () => stop.click());
+  expect(stops).toBe(1);
 });

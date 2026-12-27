@@ -89,6 +89,7 @@ import { getShortcutOs } from "@/utils/shortcut-platform";
 import { getIsElectron, isNative, isWeb } from "@/constants/platform";
 import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { useKeepMessageBoxInView } from "@/composer/dock";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { RenderProfile } from "@/utils/render-profiler";
 import { ComposerInputPresentation } from "./presentation";
@@ -1835,6 +1836,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     }, [showDictationOverlay]);
     const showRealtimeOverlay = isRealtimeVoiceForCurrentAgent;
     const showOverlay = showDictationOverlay || showRealtimeOverlay;
+    useKeepMessageBoxInView(showOverlay);
     const surfacePresentation = resolveComposerSurfacePresentation(showOverlay);
 
     useEffect(() => {
@@ -2044,6 +2046,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const alternateSendAction = resolveAlternateSendAction(sendActionContext);
 
     const handleLongPressSend = useCallback(() => {
+      if (sendTapGuard?.allowsSend() === false) return;
       if (alternateSendAction && supportsTouchHaptics) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       }
@@ -2055,6 +2058,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const handleSendPress = useMemo(() => {
       if (!sendTapGuard) return handleDefaultSendAction;
       const press = () => {
+        if (!sendTapGuard.allowsSend()) return;
         sendTapGuard.sent();
         handleDefaultSendAction();
       };

@@ -1,4 +1,6 @@
 export { useOverlayRegistration, type OverlayHandle } from "./internal/overlay";
+/** Claims keys above the overlay it stands in, and covers no actions: for a state, not a surface. */
+export { useOverlayKeys } from "./internal/overlay-registration";
 export type { KeyboardInputEvent } from "./internal/overlays";
 export {
   dispatchTopOverlayKeyDown,

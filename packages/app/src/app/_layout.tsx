@@ -63,6 +63,8 @@ import { CommandCenterWorkspaceActions } from "@/command-center/workspace-regist
 import { PluginCommandCenterActions } from "@/plugins/command-center/registration";
 import { PluginNeedsYouCounters } from "@/plugins/needs-you-items";
 import { TapRecorderHost } from "@/usage-store/tap-recorder-host";
+import { readyAtPush } from "@/ready-at-push";
+import { ReadyAtPushHost } from "@/ready-at-push/host";
 import { PluginShortcuts, pluginActionOwnerOrder } from "@/plugins/shortcuts";
 import { pluginRegistry } from "@/plugins/registry";
 import { AddProjectFlowHost } from "@/components/add-project-flow-host";
@@ -129,7 +131,10 @@ import {
   useIsSettingsRoute,
   useIsWorkspaceRoute,
 } from "@/navigation/route-location";
-import { recordCommittedWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import {
+  recordCommittedWorkspaceSelection,
+  type ActiveWorkspaceSelection,
+} from "@/stores/navigation-active-workspace-store";
 import {
   resolveSettingsSidebarGesturesEnabled,
   useSettingsRouteEntry,
@@ -634,6 +639,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <PluginCommandCenterActions />
         <PluginNeedsYouCounters />
         <TapRecorderHost />
+        <ReadyAtPushHost />
         <VisitHistoryHost />
         <PluginShortcuts plugins={pluginRegistry} />
         <WorkspacePinShortcutHandler />
@@ -1090,6 +1096,11 @@ function RootAppTree() {
   );
 }
 
+/** Nobody saw a chat that was built without a window (docs/ready-at-push.md). */
+function recordSeenWorkspace(selection: ActiveWorkspaceSelection): void {
+  readyAtPush.whenSeen(() => recordCommittedWorkspaceSelection(selection));
+}
+
 export default function RootLayout() {
   useEffect(() => installWebScrollbarStyles(), []);
   useEffect(() => {
@@ -1102,7 +1113,7 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <RouteLocationProvider onCommitActiveWorkspace={recordCommittedWorkspaceSelection}>
+    <RouteLocationProvider onCommitActiveWorkspace={recordSeenWorkspace}>
       <RootAppTree />
     </RouteLocationProvider>
   );

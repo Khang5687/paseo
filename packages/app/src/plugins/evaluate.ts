@@ -505,7 +505,12 @@ export function runPluginClientBundle(
       composerPillItemIds.add(itemId);
       return register(
         collector.composerPillItems,
-        { id: itemId, title, Component: contribution.Component },
+        {
+          id: itemId,
+          title,
+          asksUser: contribution.asksUser === true,
+          Component: contribution.Component,
+        },
         () => composerPillItemIds.delete(itemId),
       );
     },

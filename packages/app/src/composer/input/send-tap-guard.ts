@@ -8,6 +8,7 @@ const SAME_TAP_WINDOW_MS = 600;
  */
 export class SendTapGuard {
   private sentAt = Number.NEGATIVE_INFINITY;
+  private coverLeftAt = Number.NEGATIVE_INFINITY;
   private held = false;
 
   constructor(private readonly now: () => number = () => performance.now()) {}
@@ -28,8 +29,21 @@ export class SendTapGuard {
     this.sentAt = this.now();
   }
 
+  /**
+   * The queue's list, which covers the message box on a phone, went away by itself. A tap meant for
+   * it lands on the box.
+   */
+  coverLeft(): void {
+    this.coverLeftAt = this.now();
+  }
+
+  /** Whether a press on Send is one of its own. */
+  allowsSend(): boolean {
+    return this.now() - this.coverLeftAt >= SAME_TAP_WINDOW_MS;
+  }
+
   /** Whether a press on Stop or Voice mode is one of its own. */
   allowsPress(): boolean {
-    return !this.held && this.now() - this.sentAt >= SAME_TAP_WINDOW_MS;
+    return !this.held && this.allowsSend() && this.now() - this.sentAt >= SAME_TAP_WINDOW_MS;
   }
 }

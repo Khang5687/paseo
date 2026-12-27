@@ -36,6 +36,7 @@ import {
   updateComposerCapacity,
   type ComposerCapacity,
 } from "./internal/capacity";
+import { useKeyboardCover, type KeyboardCover } from "./internal/keyboard-cover";
 import { resolveDockBottomPlacement } from "./resting-height";
 
 interface ViewportSizingValue {
@@ -45,6 +46,7 @@ interface ViewportSizingValue {
   /** The height of what stands below the pinned cards, the resting padding aside. */
   belowCard: SharedValue<number>;
   restingPadding: number;
+  cover?: KeyboardCover;
 }
 
 const ViewportSizing = createContext<ViewportSizingValue | null>(null);
@@ -55,6 +57,7 @@ interface ComposerViewportProps extends ViewProps {
   restingPadding?: number;
   centered?: boolean;
   fullscreen?: boolean;
+  cover?: KeyboardCover;
 }
 
 /**
@@ -70,6 +73,7 @@ function ComposerViewport({
   restingPadding = 0,
   centered = false,
   fullscreen = false,
+  cover,
   ...props
 }: ComposerViewportProps) {
   const measuredHeight = useSharedValue(0);
@@ -77,9 +81,10 @@ function ComposerViewport({
   const hasPinnedCard = useSharedValue(false);
   const belowCard = useSharedValue(0);
   const viewport = useMemo(
-    () => ({ sizing, hasPinnedCard, belowCard, restingPadding }),
-    [belowCard, hasPinnedCard, restingPadding, sizing],
+    () => ({ sizing, hasPinnedCard, belowCard, restingPadding, cover }),
+    [belowCard, cover, hasPinnedCard, restingPadding, sizing],
   );
+  const covered = cover?.roomForCard ?? 0;
   const { layoutShift, bottomInset: safeAreaBottom } = useKeyboardShift();
   useAnimatedReaction(
     () => ({
@@ -89,12 +94,13 @@ function ComposerViewport({
       keyboardShift: layoutShift.value,
       keyboardGap,
       centered,
+      covered,
     }),
     (geometry) => {
       if (geometry.height <= 0) return;
       sizing.value = updateComposerCapacity(sizing.value, geometry);
     },
-    [],
+    [covered],
   );
   const measureViewport = useCallback(
     (event: LayoutChangeEvent) => {
@@ -180,16 +186,30 @@ function ConstrainedComposerInputCap({
 }
 
 /** For the view that holds all that stands below the pinned cards. */
-export function useMeasureBelowCard(): ((event: LayoutChangeEvent) => void) | undefined {
-  const belowCard = useContext(ViewportSizing)?.belowCard;
+export function useBelowCardProps(): Pick<ViewProps, "onLayout" | "onFocus"> {
+  const viewport = useContext(ViewportSizing);
+  const belowCard = viewport?.belowCard;
+  const cover = viewport?.cover;
   return useMemo(
-    () =>
-      belowCard &&
-      ((event: LayoutChangeEvent) => {
-        belowCard.value = event.nativeEvent.layout.height;
-      }),
-    [belowCard],
+    () => ({
+      onLayout: (event) => {
+        if (belowCard) belowCard.value = event.nativeEvent.layout.height;
+        cover?.measureBelowCard(event);
+      },
+      onFocus: cover?.onMessageBoxFocus,
+    }),
+    [belowCard, cover],
   );
+}
+
+/** While he speaks into the message box, the keyboard of a card does not cover it. */
+export function useKeepMessageBoxInView(speaking: boolean): void {
+  const setSpeaking = useContext(ViewportSizing)?.cover?.setSpeaking;
+  useEffect(() => {
+    if (!speaking || !setSpeaking) return;
+    setSpeaking(true);
+    return () => setSpeaking(false);
+  }, [setSpeaking, speaking]);
 }
 
 /** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
@@ -200,7 +220,7 @@ export function ComposerCardCap({ children }: { children: ReactNode }) {
 }
 
 function ConstrainedComposerCardCap({
-  viewport: { sizing, hasPinnedCard, belowCard, restingPadding },
+  viewport: { sizing, hasPinnedCard, belowCard, restingPadding, cover },
   children,
 }: {
   viewport: ViewportSizingValue;
@@ -225,7 +245,7 @@ function ConstrainedComposerCardCap({
   );
   useEffect(() => () => void (hasPinnedCard.value = false), [hasPinnedCard]);
   return (
-    <View style={dockStyles.cardCap}>
+    <View style={dockStyles.cardCap} onFocus={cover?.onCardFocus}>
       <Animated.View style={[dockStyles.card, constraint]} onLayout={measureCard}>
         {children}
       </Animated.View>
@@ -297,6 +317,8 @@ interface ComposerDockProps {
    * surface stops translating. The screen that owns the chrome hides it.
    */
   fullscreen?: boolean;
+  /** The content has text boxes of its own; the keyboard for one of them covers the composer. */
+  coversForContent?: boolean;
 }
 
 /** The stationary viewport, translated surface, and bounded composer are one owner. */
@@ -304,6 +326,7 @@ export function ComposerDock({
   children: [content, composer, overlay],
   centered = false,
   fullscreen = false,
+  coversForContent = false,
 }: ComposerDockProps) {
   const insets = useSafeAreaInsets();
   const contentMaxWidth = resolveContentMaxWidth(useAppSettings().settings);
@@ -312,6 +335,16 @@ export function ComposerDock({
   // Preserve the existing centered form's visual balance on tablets.
   const bottomInset = centered ? HEADER_INNER_HEIGHT + 24 : 0;
   const conversationReservation = useInlineSlotReservation(fullscreen);
+  const cover = useKeyboardCover(placement.restingPadding, coversForContent);
+  const measureConversationSlot = conversationReservation.measureSlot;
+  const measureCoverSlot = cover.measureSlot;
+  const measureSlot = useCallback(
+    (event: LayoutChangeEvent) => {
+      measureConversationSlot(event);
+      measureCoverSlot(event);
+    },
+    [measureConversationSlot, measureCoverSlot],
+  );
   const fullscreenSurface = [
     themedStyles.fullscreenComposer,
     {
@@ -375,9 +408,14 @@ export function ComposerDock({
       keyboardGap={placement.keyboardGap}
       restingPadding={placement.restingPadding}
       fullscreen={fullscreen}
+      cover={cover}
     >
       <View style={dockStyles.surface}>
-        <KeyboardTranslateView style={dockStyles.surface} keyboardGap={placement.keyboardGap}>
+        <KeyboardTranslateView
+          style={dockStyles.surface}
+          keyboardGap={placement.keyboardGap}
+          covered={cover.covered}
+        >
           <View
             testID="composer-dock-content"
             collapsable={false}
@@ -387,7 +425,7 @@ export function ComposerDock({
             {/* A responder ancestor intercepts native scroll drags on Android Fabric.
                 Only unclaimed background touches may reach this sibling. */}
             <ComposerDockBackground style={StyleSheet.absoluteFill} />
-            <View style={dockStyles.content} pointerEvents="box-none">
+            <View style={dockStyles.content} pointerEvents="box-none" onFocus={cover.onChatFocus}>
               {content}
             </View>
           </View>
@@ -397,10 +435,11 @@ export function ComposerDock({
           style={fullscreen ? StyleSheet.absoluteFill : dockStyles.composer}
           enabled={!fullscreen}
           keyboardGap={placement.keyboardGap}
+          covered={cover.covered}
         >
           <ComposerViewportContent
             style={fullscreen ? dockStyles.fullscreenSurface : dockStyles.composer}
-            onLayout={conversationReservation.measureSlot}
+            onLayout={measureSlot}
           >
             <View
               style={
