@@ -1,5 +1,5 @@
 // Throwaway: pictures of the queue's pill and its list.
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "../support/fixtures";
 import { composerLocator, expectComposerVisible, submitMessageWithButton } from "../support/helpers/composer";
@@ -160,6 +160,7 @@ async function hisCase(page: Page, size: { width: number; height: number }) {
   await expect(page.getByTestId("btw-answering")).toHaveCount(0, { timeout: 60_000 });
   if (size.width < 700) await closeSheet(page, "By the way");
   else await page.getByTestId("btw-hide").click();
+  await writeFile(path.join(agent.cwd, "README.md"), Array.from({ length: 42 }, (_, n) => `line ${n}`).join("\n"));
   await run(agent);
   await queue(agent, note(1));
   await queue(agent, note(2));
@@ -177,7 +178,7 @@ async function order(page: Page, name: string) {
 const rowTo = (page: Page, left: number) =>
   page.getByTestId("composer-track-scroll").evaluate((row, to) => (row.scrollLeft = to), left);
 
-for (const [screen, size] of Object.entries(SCREENS)) test.describe(`row ${screen}`, () => {
+for (const [screen, size] of Object.entries({ phone: PHONE })) test.describe(`row ${screen}`, () => {
   if (screen !== "mac") test.use({ isMobile: true, hasTouch: true });
   test(`the row on ${screen}`, async ({ page }) => {
     const agent = await hisCase(page, size);
@@ -189,26 +190,32 @@ for (const [screen, size] of Object.entries(SCREENS)) test.describe(`row ${scree
           await approveClientPluginsInUi(page, ["lab-ready", "lab-sends", "lab-usage"]);
           await expect(page.getByText("Posting 3")).toBeVisible({ timeout: 30_000 });
           await page.waitForTimeout(1500);
-          await order(page, screen);
-          await shoot(page, `30-${screen}-row`);
-          await rowTo(page, 9999);
-          await shoot(page, `31-${screen}-row-end`);
-          if (screen === "phone") {
-            await textSize(page, 18, 18);
-            await page.reload();
-            await expect(page.getByText("Posting 3")).toBeVisible({ timeout: 30_000 });
-            await page.waitForTimeout(1500);
-            await shoot(page, "32-phone-text18-row");
-            await rowTo(page, 9999);
-            await shoot(page, "33-phone-text18-row-end");
-            await textSize(page, 15, 16);
-          }
           if (screen === "phone" || screen === "mac") {
             await art(page);
             await openAgentRoute(page, agent);
             await expect(page.getByText("Posting 3")).toBeVisible({ timeout: 30_000 });
             await page.waitForTimeout(1500);
-            await shoot(page, `34-${screen}-row-picture`);
+            await shoot(page, "A-phone-15");
+            await rowTo(page, 9999);
+            await shoot(page, "A-phone-15-end");
+            await rowTo(page, 0);
+            console.log("LINE", JSON.stringify(await page.getByTestId("composer-track-scroll").evaluate((row) => {
+              const pills = [...row.querySelectorAll('[role="button"]')];
+              return pills.map((pill) => {
+                const box = pill.getBoundingClientRect();
+                const x = box.x + box.width / 2;
+                let up = box.y, down = box.bottom;
+                const hits = (y: number) => pill.contains(document.elementFromPoint(x, y));
+                while (hits(up - 1)) up -= 1;
+                while (hits(down)) down += 1;
+                return [pill.textContent, box.height, Math.round(down - up)];
+              });
+            })));
+            await textSize(page, 18, 18);
+            await page.reload();
+            await expect(page.getByText("Posting 3")).toBeVisible({ timeout: 30_000 });
+            await page.waitForTimeout(1500);
+            await shoot(page, "A-phone-18");
           }
         },
       );
@@ -218,43 +225,3 @@ for (const [screen, size] of Object.entries(SCREENS)) test.describe(`row ${scree
   });
 });
 
-test("one card is open at a time", async ({ page }) => {
-  const agent = await openChat(page, PHONE);
-  try {
-    await withInstalledDirectoryPlugins(
-      [plugin("send", "Send", "Send waits", true, true), plugin("post", "Megaphone", "Post waits", true, true)],
-      async () => {
-        await page.reload();
-        await approveClientPluginsInUi(page, ["lab-send", "lab-post"]);
-        await expect(page.getByTestId(/^card-/)).toHaveCount(1, { timeout: 30_000 });
-        await page.waitForTimeout(1000);
-        await shoot(page, "40-one-card");
-        const first = (await page.getByTestId(/^card-/).getAttribute("data-testid"))!.slice(5);
-        const other = first === "send" ? "post" : "send";
-        await page.getByTestId(`fold-${first}`).click();
-        await expect(page.getByTestId(/^card-/)).toHaveCount(0);
-        await shoot(page, "41-both-folded", ["dark"]);
-        await page.getByTestId(`line-${first}`).click();
-        await expect(page.getByTestId(`card-${first}`)).toBeVisible();
-        await page.getByTestId(`line-${other}`).click();
-        await expect(page.getByTestId(`card-${other}`)).toBeVisible();
-        await expect(page.getByTestId(/^card-/)).toHaveCount(1);
-        await page.getByTestId(`fold-${other}`).click();
-        await composerLocator(page).click();
-        await page.evaluate((name) => window.dispatchEvent(new Event(`lab-ask-${name}`)), other);
-        await page.waitForTimeout(500);
-        await expect(page.getByTestId(/^card-/)).toHaveCount(0);
-        await shoot(page, "43-typing-no-card", ["dark"]);
-        await composerLocator(page).blur();
-        await expect(page.getByTestId(`card-${other}`)).toBeVisible();
-        await composerLocator(page).click();
-        await page.waitForTimeout(500);
-        await expect(page.getByTestId(`card-${other}`)).toBeVisible();
-        await page.getByTestId(`done-${other}`).click();
-        await shoot(page, "42-after-done", ["dark"]);
-      },
-    );
-  } finally {
-    await agent.cleanup();
-  }
-});
