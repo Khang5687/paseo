@@ -1916,3 +1916,39 @@ test("keeps the line's room on the phone while the host has not sent what stood 
   await expect(firstFrameOfSwitch(A, lineTakesRoom)).resolves.toBe(true);
   await expect(firstFrameOfSwitch(B, lineTakesRoom)).resolves.toBe(false);
 });
+
+test("a tap that lands on Stop just after the queue's list went does not stop the chat", async () => {
+  const queue = hostQueue();
+  let stops = 0;
+  const cancelAgent = (async () => {
+    stops += 1;
+  }) as unknown as DaemonClient["cancelAgent"];
+  await connect(
+    { ...queue.answers, cancelAgent },
+    { agentMessageQueue: true, agentQueueControls: true },
+  );
+  queue.hold("one");
+  seedAgent(A, RUNNING);
+  await switchTo(A);
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  onTestFinished(() => clock.mockRestore());
+  await openQueue();
+  expect(document.querySelector('[data-testid="composer-queue-panel"]')).not.toBeNull();
+  queue.hold();
+  // Any change of the host's features makes the pill read this test's queue again.
+  await act(async () => {
+    const store = useSessionStore.getState();
+    const info = store.sessions[SERVER_ID]!.serverInfo!;
+    const features = { ...info.features, agentQueueControls: false };
+    store.updateSessionServerInfo(SERVER_ID, { ...info, features });
+  });
+  expect(document.querySelector('[data-testid="composer-queue-panel"]')).toBeNull();
+  const stop = toolbarButton("Stop agent");
+  now += 300;
+  await act(async () => stop.click());
+  expect(stops).toBe(0);
+  now += 300;
+  await act(async () => stop.click());
+  expect(stops).toBe(1);
+});
