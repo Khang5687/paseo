@@ -15,9 +15,8 @@ const BEAT_MS = 50;
 const STOP_MS = 200;
 /** GC entries reach the observer some turns after the stop. */
 const GC_ENTRIES_WAIT_MS = 250;
-const RECENT_GCS = 64;
-/** A longer stop without CPU time is a machine that slept. */
-const SLEEP_MS = 10_000;
+/** Outside Linux the clock also runs while the machine sleeps, so a longer stop may be a sleep. */
+const MAYBE_SLEPT_MS = process.platform === "linux" ? Infinity : 10_000;
 const DETAIL_CHARS = 160;
 
 /** Synchronous work that can grow with the data. A kind may run inside another. */
@@ -99,18 +98,23 @@ export function startStopRecorder(
   logger: Logger,
   { stopMs = STOP_MS }: { stopMs?: number } = {},
 ): () => void {
-  const gcs: { start: number; ms: number; major: boolean }[] = [];
+  let last = readUsage();
+  /** The beats before the stops whose report still waits for GC entries, oldest first. */
+  const reporting: Usage[] = [];
+  let gcs: { start: number; ms: number; major: boolean }[] = [];
   const observer = new PerformanceObserver((list) => {
     const entries: (PerformanceEntry & { detail?: { kind?: number } })[] = list.getEntries();
     for (const entry of entries) {
       const major = entry.detail?.kind === constants.NODE_PERFORMANCE_GC_MAJOR;
       gcs.push({ start: entry.startTime, ms: entry.duration, major });
     }
-    if (gcs.length > RECENT_GCS) gcs.splice(0, gcs.length - RECENT_GCS);
+    const since = (reporting[0] ?? last).at;
+    gcs = gcs.filter((gc) => gc.start + gc.ms > since);
   });
   observer.observe({ entryTypes: ["gc"] });
 
   const report = (before: Usage, after: Usage, ms: number, work: object) => {
+    reporting.shift();
     const during = gcs.filter((gc) => gc.start < after.at && gc.start + gc.ms > before.at);
     const sum = (list: typeof gcs) => Math.round(list.reduce((total, gc) => total + gc.ms, 0));
     logger.warn(
@@ -124,6 +128,7 @@ export function startStopRecorder(
         majorGcMs: sum(during.filter((gc) => gc.major)),
         majorFaults: after.majorFaults - before.majorFaults,
         preempted: after.preempted - before.preempted,
+        ...(maybeSlept(before, after, ms) ? { maybeSlept: true } : {}),
         work,
       },
       "event_loop_stopped",
@@ -131,12 +136,12 @@ export function startStopRecorder(
   };
 
   resetTotals();
-  let last = readUsage();
   const beat = setInterval(() => {
     const before = last;
     last = readUsage();
     const ms = last.at - before.at - BEAT_MS;
-    if (ms >= stopMs && !slept(before, last, ms)) {
+    if (ms >= stopMs) {
+      reporting.push(before);
       setTimeout(report, GC_ENTRIES_WAIT_MS, before, last, ms, describeTotals()).unref();
     }
     resetTotals();
@@ -148,7 +153,7 @@ export function startStopRecorder(
   };
 }
 
-function slept(before: Usage, after: Usage, ms: number): boolean {
-  if (ms < SLEEP_MS || before.cpuMs === null || after.cpuMs === null) return false;
-  return after.cpuMs - before.cpuMs < ms / 10;
+function maybeSlept(before: Usage, after: Usage, ms: number): boolean {
+  if (ms < MAYBE_SLEPT_MS) return false;
+  return before.cpuMs === null || after.cpuMs === null || after.cpuMs - before.cpuMs < ms / 10;
 }

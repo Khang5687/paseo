@@ -5875,6 +5875,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     const fingerprint = JSON.stringify(snapshot);
     const fingerprintMatches = target.latestFingerprint === fingerprint;
     if (fingerprintMatches && !options?.forceEmit) {
+      noteWork("git", startedAt, "unchanged snapshot");
       return;
     }
     target.latestFingerprint = invalidatedInFlight ? null : fingerprint;

@@ -1,11 +1,15 @@
-import { performance } from "node:perf_hooks";
+import path from "node:path";
+import { performance, PerformanceObserver } from "node:perf_hooks";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../test-utils/temp-dir.js";
 import { createTestLogger } from "../test-utils/test-logger.js";
-import { openDaemonDatabase } from "./database/index.js";
+import { openDaemonDatabase, type ReadSql } from "./database/index.js";
+import { SqliteDaemonDatabase } from "./database/internal/daemon-database.js";
 import { noteWork, startStopRecorder } from "./stop-recorder.js";
 
 interface StopLine {
@@ -30,7 +34,7 @@ function record(options?: { stopMs: number }): StopLine[] {
 }
 
 /** Runs until the thread has used `ms` of CPU, so a busy machine only makes it longer. */
-function useCpu(ms: number): void {
+function burnCpu(ms: number): void {
   const start = process.cpuUsage();
   for (let used = 0; used < ms * 1000; ) {
     const { user, system } = process.cpuUsage(start);
@@ -61,7 +65,7 @@ describe("the stop recorder", () => {
         [300, "long"],
       ] as const) {
         const start = performance.now();
-        useCpu(ms);
+        burnCpu(ms);
         noteWork("request", start, name);
       }
     });
@@ -90,6 +94,26 @@ describe("the stop recorder", () => {
     expect(line.gcMs).toBeGreaterThanOrEqual(line.majorGcMs);
   });
 
+  it("counts every collection of a stop that had very many", async () => {
+    setFlagsFromString("--expose-gc");
+    const collect: (options: { type: "minor" }) => void = runInNewContext("gc");
+    const lines = record();
+    await sleep(60);
+    const durations: number[] = [];
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) durations.push(entry.duration);
+    });
+    const collectMinor = () => collect({ type: "minor" });
+    const line = await stopLine(lines, () => {
+      observer.observe({ entryTypes: ["gc"] });
+      holdFor(400, collectMinor);
+    });
+    observer.disconnect();
+    expect(durations.length).toBeGreaterThan(64);
+    const ms = durations.reduce((total, duration) => total + duration, 0);
+    expect(line.gcMs).toBeGreaterThanOrEqual(Math.floor(ms * 0.9));
+  });
+
   it("names a slow query without its values", async () => {
     const database = openDaemonDatabase({
       path: ":memory:",
@@ -105,10 +129,42 @@ describe("the stop recorder", () => {
     expect(JSON.stringify(line)).not.toContain("7654321");
   });
 
+  it("names the slow statement of a transaction, not the last one", async () => {
+    const database = openDaemonDatabase({
+      path: ":memory:",
+      modules: [],
+      logger: createTestLogger(),
+    });
+    const read = (sql: ReadSql) => {
+      sql.get("SELECT 0 AS first");
+      for (const _ of sql.iterate("SELECT 1 AS slow")) burnCpu(300);
+      sql.get("SELECT 2 AS last");
+    };
+    const line = await stopLine(record(), () => database.read(read));
+    database.close();
+    expect(line.work.database).toMatchObject({ count: 1, slowest: "SELECT 1 AS slow" });
+  });
+
+  it("names a wait for a lock that ends in an error", async () => {
+    const directory = createTempDirSync("paseo-stop-recorder-");
+    const file = path.join(directory, "locked.db");
+    const holder = new DatabaseSync(file);
+    const waiter = new DatabaseSync(file, { timeout: 400 });
+    const database = new SqliteDaemonDatabase(waiter, createTestLogger());
+    holder.exec("BEGIN IMMEDIATE");
+    const write = () => database.write((sql) => sql.exec("SELECT 1"));
+    const line = await stopLine(record(), () => expect(write).toThrow("database is locked"));
+    holder.close();
+    expect(database.read((sql) => sql.get("SELECT 1 AS one"))).toEqual({ one: 1 });
+    waiter.close();
+    removeTempDirSync(directory);
+    expect(line.work.database).toMatchObject({ count: 1, slowest: "BEGIN IMMEDIATE" });
+  });
+
   it("writes nothing for a shorter stop", async () => {
     const lines = record({ stopMs: 60_000 });
     await sleep(60);
-    useCpu(300);
+    burnCpu(300);
     await sleep(400);
     expect(lines).toEqual([]);
   });
