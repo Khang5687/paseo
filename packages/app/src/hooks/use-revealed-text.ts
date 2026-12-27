@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { isWeb } from "@/constants/platform";
 import {
   advanceTextReveal,
   beginTextReveal,
@@ -20,8 +21,8 @@ export type MarkdownPhase = "streaming" | "complete";
  *
  * All of the policy — what is revealed when, and where it is safe to cut — lives
  * in that module and is tested there. This hook only owns the wiring: it sleeps until the next
- * step and takes the first frame after it. Asking for every frame instead would wake the page at
- * the display's rate, 120 times a second on a ProMotion screen, to reveal nothing in most of them.
+ * step and reveals from the timer. React commits after the callback that set the state, so a reveal
+ * from an animation frame would draw the window twice: that frame, and the one with the text in it.
  */
 export function useRevealedText(text: string, phase: MarkdownPhase): string {
   const pacingSupported = isTextRevealPacingSupported();
@@ -50,29 +51,27 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       lastStepRef.current = null;
       return;
     }
-    if (typeof requestAnimationFrame !== "function") {
-      settle();
-      return;
-    }
-
-    // Text arrives between a step and its frame too. The step goes on with the new target: starting
-    // again would drop the reveal that is due and leave a gap of two steps.
+    // A step that is waited for goes on with the new text as its target.
     if (cancelNextStepRef.current) return;
 
-    const requestTick = () => {
-      const frameId = requestAnimationFrame(tick);
-      cancelNextStepRef.current = () => cancelAnimationFrame(frameId);
-    };
     const waitForNextStep = () => {
-      const timerId = setTimeout(requestTick, msUntilNextTextRevealStep(performance.now()));
+      const timerId = setTimeout(onStep, msUntilNextTextRevealStep(performance.now()));
       cancelNextStepRef.current = () => clearTimeout(timerId);
     };
-    const tick = (timestamp: number) => {
+    const onStep = () => {
+      if (isWeb && document.visibilityState === "hidden") {
+        // The first frame drawn once the window shows again.
+        const frameId = requestAnimationFrame(reveal);
+        cancelNextStepRef.current = () => cancelAnimationFrame(frameId);
+        return;
+      }
+      reveal();
+    };
+    const reveal = () => {
       cancelNextStepRef.current = null;
-      const frame = nextTextRevealFrame(lastStepRef.current, timestamp);
+      const frame = nextTextRevealFrame(lastStepRef.current, performance.now());
       if (!frame) {
-        // The frame began before the step did.
-        requestTick();
+        waitForNextStep();
         return;
       }
       lastStepRef.current = frame.step;
