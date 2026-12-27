@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { isWeb } from "@/constants/platform";
 import {
@@ -21,8 +22,9 @@ export type MarkdownPhase = "streaming" | "complete";
  *
  * All of the policy — what is revealed when, and where it is safe to cut — lives
  * in that module and is tested there. This hook only owns the wiring: it sleeps until the next
- * step and reveals from the timer. React commits after the callback that set the state, so a reveal
- * from an animation frame would draw the window twice: that frame, and the one with the text in it.
+ * step, and on web reveals in the first frame after it. React has to commit inside that frame's
+ * callback. Left to its scheduler it commits after the frame, and the window is drawn twice: once
+ * for the indicators that turn over in that frame, and once for the text.
  */
 export function useRevealedText(text: string, phase: MarkdownPhase): string {
   const pacingSupported = isTextRevealPacingSupported();
@@ -59,13 +61,14 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       cancelNextStepRef.current = () => clearTimeout(timerId);
     };
     const onStep = () => {
-      if (isWeb && document.visibilityState === "hidden") {
-        // The first frame drawn once the window shows again.
-        const frameId = requestAnimationFrame(reveal);
-        cancelNextStepRef.current = () => cancelAnimationFrame(frameId);
+      if (!isWeb) {
+        reveal();
         return;
       }
-      reveal();
+      // The next frame is the one the indicators turn over in. A hidden window has none until it
+      // shows again.
+      const frameId = requestAnimationFrame(() => flushSync(reveal));
+      cancelNextStepRef.current = () => cancelAnimationFrame(frameId);
     };
     const reveal = () => {
       cancelNextStepRef.current = null;

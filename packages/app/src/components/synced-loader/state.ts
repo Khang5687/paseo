@@ -1,6 +1,12 @@
-export const SYNCED_LOADER_DURATION_MS = 950;
+import { INDICATOR_STEP_MS } from "@/components/indicator-motion/steps";
+
 export const SYNCED_LOADER_DOT_COUNT = 6;
+<<<<<<< 0f42b4fe82cc38e9b00eb4fd2da80e8f3d51986d
 export const SYNCED_LOADER_STEP_MS = SYNCED_LOADER_DURATION_MS / SYNCED_LOADER_DOT_COUNT;
+=======
+// Each of its steps is a whole number of grid steps, so it changes in a frame the ring draws anyway.
+export const SYNCED_LOADER_DURATION_MS = SYNCED_LOADER_DOT_COUNT * 5 * INDICATOR_STEP_MS;
+>>>>>>> perf/app-one-beat
 
 const SYNCED_LOADER_OPACITY_STATES = [
   [1, 0, 0.78, 0, 0.56, 0.34],
