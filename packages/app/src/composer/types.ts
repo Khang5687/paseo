@@ -28,4 +28,6 @@ export interface TextReplacement {
   /** The draft the text belongs to. The editor never carries one draft's input into another. */
   documentKey: string;
   text: string;
+  /** The text came in above his own, so the caret stays where it was in his words. */
+  isAboveCaret?: boolean;
 }

@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { commandCenterSection, openCommandCenter } from "../support/helpers/command-center";
 import {
   downloadFileFromPreview,
@@ -255,6 +256,37 @@ test.describe("Assistant file links", () => {
         await expect(page.getByLabel(`Line ${line}, column 1`)).toBeVisible();
       }
     } finally {
+      await session.cleanup();
+    }
+  });
+
+  test("opens the saved copy at the line while the host is away", async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    const gate = await installDaemonWebSocketGate(page);
+    const session = await seedAgentWithFileLink({
+      target: "target.ts:42",
+      fileName: "target.ts",
+      content: Array.from({ length: 80 }, (_, n) => `export const line${n + 1} = ${n + 1};`).join(
+        "\n",
+      ),
+    });
+    try {
+      await openAgentRoute(page, session);
+      // Opening the file once keeps a copy on this device.
+      await openAssistantInlinePath(page, "target.ts:42");
+      await expect(page.getByLabel("Line 42, column 1")).toBeVisible();
+      await returnToAssistant(page, session.agentId);
+      await gate.drop();
+      await gate.waitForBlockedConnection();
+
+      await openAssistantInlinePath(page, "target.ts:42");
+      const saved = page.getByTestId("saved-file-screen");
+      await expect(saved.getByTestId("offline-file-bar")).toBeVisible({ timeout: 30_000 });
+      await expect(saved.getByLabel("Line 42, column 1")).toBeVisible();
+      await expect(saved.locator(".cm-line", { hasText: "line42 = 42" })).toBeInViewport();
+      await page.screenshot({ path: testInfo.outputPath("saved-copy-at-line.png") });
+    } finally {
+      gate.restore();
       await session.cleanup();
     }
   });

@@ -9,11 +9,13 @@ import {
   toDeliveryCheckClient,
 } from "@/composer/submission/host-delivery-check";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
+import { describeSendError } from "@/composer/submit";
 import { getAppSettings } from "@/hooks/use-settings";
-import { i18n } from "@/i18n/i18next";
 import { clearQuestionAnswers, pushAnswersBeforeSend } from "@/questions/answer-store";
+import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { generateMessageId } from "@/types/stream";
 import { deliverOutboxEntry, type OutboxClient, type OutboxDelivery } from "./deliver";
 import { startSendKeepAlive, stopSendKeepAlive, registerSendKeepAliveTask } from "./keep-alive";
 import { countOutboxPhotos, type OutboxEntry, type OutboxSendResult } from "./model";
@@ -29,8 +31,17 @@ const KEEP_ALIVE_WAIT_MS = 5 * 60_000;
 /** A message the host has not answered by then says "Sending". */
 const ANSWER_MS = 3000;
 
+/** The message box a send came from. */
+export interface SendingBox {
+  /** The list has the message, so the box is free for the next one. */
+  onListed: () => void;
+  /** The host refused the message. The list hands it back to the chat's box. */
+  onReturned: (error: unknown) => void;
+}
+
 interface RunningSend {
   entry: OutboxEntry;
+  isFromBox: boolean;
   cancel: AbortController;
   /** Counts the wait for the host; undefined while the host is connected. */
   restTimer: ReturnType<typeof setTimeout> | undefined;
@@ -129,21 +140,60 @@ function stopAwaitingAnswer(send: RunningSend): void {
   useOutboxStore.getState().setUnanswered(send.entry.id, false);
 }
 
-async function run(entry: OutboxEntry, onWaiting?: () => void): Promise<OutboxDelivery> {
+const chatKeyOf = ({ serverId, agentId }: Pick<OutboxEntry, "serverId" | "agentId">) =>
+  JSON.stringify([serverId, agentId]);
+
+/** Puts a message on the way back to its chat's box. */
+function takeBack(send: RunningSend): void {
+  send.cancel.abort();
+  useOutboxStore.getState().put({ ...send.entry, failure: "" });
+}
+
+/**
+ * The messages behind one that goes back to the box go back with it, so none reaches the agent
+ * before the one he wrote first. Answers go on: their cards do not depend on his other words.
+ */
+function takeBackThoseBehind(refused: OutboxEntry): void {
+  for (const send of running.values()) {
+    const { entry } = send;
+    if (entry.id === refused.id || chatKeyOf(entry) !== chatKeyOf(refused)) continue;
+    if (entry.createdAt < refused.createdAt || entry.sendStarted || entry.questionIds) continue;
+    takeBack(send);
+  }
+}
+
+/**
+ * Keeps a refused message on the list with its reason, for the chat's composer to hand back. Not
+ * when its sender still waits for the answer: that one keeps the message.
+ */
+function keepRefused(send: RunningSend, error: unknown): void {
+  const store = useOutboxStore.getState();
+  if (!send.isFromBox && !(send.entry.id in store.waiting)) return;
+  store.put({ ...send.entry, failure: describeSendError(error) });
+  if (!send.entry.questionIds) takeBackThoseBehind(send.entry);
+}
+
+async function run(
+  entry: OutboxEntry,
+  options: { isFromBox: boolean; onWaiting?: () => void },
+): Promise<OutboxDelivery> {
   const { id, serverId, agentId } = entry;
+  const { isFromBox, onWaiting } = options;
   const send: RunningSend = {
     entry,
+    isFromBox,
     cancel: new AbortController(),
     restTimer: undefined,
     answerTimer: undefined,
     isResting: false,
   };
-  const place = takePlace(JSON.stringify([serverId, agentId]), entry.createdAt);
+  const place = takePlace(chatKeyOf(entry), { createdAt: entry.createdAt, isFromBox });
   running.set(id, send);
   refreshKeepAlive();
   try {
     return await deliverOutboxEntry(entry, {
       waitForClient: async () => {
+        if (send.cancel.signal.aborted) return null;
         const current = connectedClient(serverId);
         if (current) {
           awaitAnswer(send);
@@ -160,7 +210,8 @@ async function run(entry: OutboxEntry, onWaiting?: () => void): Promise<OutboxDe
         return client;
       },
       place: {
-        myTurn: () => myTurnWhileConnected(serverId, place),
+        myTurn: async () =>
+          (await myTurnWhileConnected(serverId, place)) && !send.cancel.signal.aborted,
         // Messages that waited go one after the other: a host works on several at once, and one
         // with photos takes longer than the words behind it.
         setLeft: (hasLeft) => place.setLeft(hasLeft && !(id in useOutboxStore.getState().waiting)),
@@ -178,6 +229,10 @@ async function run(entry: OutboxEntry, onWaiting?: () => void): Promise<OutboxDe
         if (running.has(id)) useOutboxStore.getState().put(next);
       },
     });
+  } catch (error) {
+    // Before the next one gets its turn below.
+    keepRefused(send, error);
+    throw error;
   } finally {
     running.delete(id);
     stopAwaitingAnswer(send);
@@ -186,11 +241,12 @@ async function run(entry: OutboxEntry, onWaiting?: () => void): Promise<OutboxDe
   }
 }
 
-/**
- * Ends a send no composer waits for: it waited for its host, or the app was closed. A real failure
- * stays on the list with its reason, and the chat's composer hands the message back.
- */
-async function settleAlone(entry: OutboxEntry, delivery: Promise<OutboxDelivery>): Promise<void> {
+/** Ends a send no composer waits for: it waited for its host, or the app was closed. */
+async function settleAlone(
+  entry: OutboxEntry,
+  delivery: Promise<OutboxDelivery>,
+  box?: SendingBox,
+): Promise<void> {
   const { id, serverId, agentId, questionIds } = entry;
   try {
     const result = await delivery;
@@ -203,17 +259,8 @@ async function settleAlone(entry: OutboxEntry, delivery: Promise<OutboxDelivery>
     if (questionIds) clearQuestionAnswers({ serverId, agentId, questionIds });
   } catch (error) {
     createMessageSubmissionWriter(serverId).reject(agentId, id);
-    returnToBox(useOutboxStore.getState().entries[id] ?? entry, error);
+    box?.onReturned(error);
   }
-}
-
-/** The chat's composer takes the message from the list, with the reason it did not go out. */
-function returnToBox(entry: OutboxEntry, error: unknown): void {
-  const failure =
-    error instanceof Error && error.message
-      ? error.message
-      : i18n.t("composer.errors.failedToSend");
-  useOutboxStore.getState().put({ ...entry, failure });
 }
 
 /** Whether an earlier message of this chat waited for the host and is not there yet. */
@@ -227,10 +274,13 @@ function isBehindWaitingMessage({ serverId, agentId }: OutboxEntry): boolean {
 /**
  * Sends a message through the to-send list: saved on the device first, sent once the host is
  * there, behind the chat's earlier ones, and tried again after a lost connection. Resolves like a
- * send, or as soon as the host turns out to be away; throws a real failure, after which the
- * composer hands the message back.
+ * send, or as soon as the host turns out to be away; throws a real failure, for the sender keeps
+ * the message. One from the `box` stays with the list instead, which hands it back.
  */
-export async function sendThroughOutbox(sent: OutboxEntry): Promise<OutboxSendResult> {
+export async function sendThroughOutbox(
+  sent: OutboxEntry,
+  box?: SendingBox,
+): Promise<OutboxSendResult> {
   // Messages that waited together arrive together: the second must not cut off the first.
   const entry: OutboxEntry =
     sent.activeTurnBehavior === "interrupt" && isBehindWaitingMessage(sent)
@@ -242,22 +292,32 @@ export async function sendThroughOutbox(sent: OutboxEntry): Promise<OutboxSendRe
   const hostIsAway = new Promise<"waiting">((resolve) => {
     handleWaiting = () => resolve("waiting");
   });
-  const delivery = run(entry, handleWaiting);
+  const delivery = run(entry, { isFromBox: box !== undefined, onWaiting: handleWaiting });
+  box?.onListed();
   let result: OutboxDelivery | "waiting";
   try {
     result = await Promise.race([delivery, hostIsAway]);
   } catch (error) {
-    useOutboxStore.getState().remove(entry.id);
-    throw error;
+    if (!box) {
+      useOutboxStore.getState().remove(entry.id);
+      throw error;
+    }
+    createMessageSubmissionWriter(entry.serverId).reject(entry.agentId, entry.id);
+    box.onReturned(error);
+    return "returned";
   }
   if (result === "waiting") {
     showLeftMessages(entry.serverId, entry.agentId);
-    void settleAlone(entry, delivery);
+    void settleAlone(entry, delivery, box);
     return "waiting";
   }
+  // The host refused one before it, so both are on their way back to the box.
+  if (result === "cancelled") {
+    createMessageSubmissionWriter(entry.serverId).reject(entry.agentId, entry.id);
+    return "returned";
+  }
   useOutboxStore.getState().remove(entry.id);
-  // Only a waiting message can be taken back.
-  return result === "queued" ? "queued" : "delivered";
+  return result;
 }
 
 /** Takes a message back. Does nothing once it left this device, for the host may have it. */
@@ -265,10 +325,11 @@ export function cancelOutboxMessage(id: string): void {
   const send = running.get(id);
   const store = useOutboxStore.getState();
   if (!send || !store.waiting[id] || send.entry.sendStarted) return;
+  // Words go back to the chat's box.
+  if (!send.entry.questionIds) return takeBack(send);
+  // The answers are still on their cards, which come back.
   send.cancel.abort();
-  // The answers are still on their cards, which come back. Words go back to the chat's box.
-  if (send.entry.questionIds) store.remove(id);
-  else store.put({ ...send.entry, failure: "" });
+  store.remove(id);
 }
 
 /**
@@ -305,26 +366,51 @@ export function showLeftMessages(serverId: string, agentId: string): void {
   }
 }
 
-/** The to-send list for one send to a chat. Create it before sending. */
-export function createComposerOutbox(serverId: string, agentId: string): ComposerOutbox {
-  return { serverId, since: readDeliveryCursor(serverId, agentId), send: sendThroughOutbox };
+/** Puts words that never became a message on the way back to the chat's box; `failure` says why. */
+export function handBackWords(
+  words: Pick<OutboxEntry, "serverId" | "agentId" | "text" | "failure">,
+): void {
+  useOutboxStore.getState().put({
+    ...words,
+    id: generateMessageId(),
+    spoken: false,
+    attachments: [],
+    attachmentSubmitFormat: "forge",
+    activeTurnBehavior: null,
+    uploads: [],
+    sendStarted: false,
+    since: null,
+    createdAt: Date.now(),
+  });
 }
 
-/** The message did not go out and is in the chat's message box now. */
-export class MessageReturnedError extends Error {}
+/**
+ * Waits until the messages from the chat's box that are on their way have come to an end. Resolves
+ * with false when the host goes away first: they still wait on the list then.
+ */
+export async function whenEarlierSendsEnd(serverId: string, agentId: string): Promise<boolean> {
+  const place = takePlace(chatKeyOf({ serverId, agentId }), {
+    createdAt: Date.now(),
+    isFromBox: true,
+  });
+  try {
+    return await myTurnWhileConnected(serverId, place);
+  } finally {
+    place.leave();
+  }
+}
 
-/** For a send that starts outside the message box: a message that fails to go out lands there. */
-export function createReturningOutbox(serverId: string, agentId: string): ComposerOutbox {
+/** The to-send list for one send to a chat. Create it before sending. */
+export function createComposerOutbox(
+  serverId: string,
+  agentId: string,
+  box?: SendingBox,
+): ComposerOutbox {
   return {
-    ...createComposerOutbox(serverId, agentId),
-    send: async (entry) => {
-      try {
-        return await sendThroughOutbox(entry);
-      } catch (error) {
-        returnToBox(entry, error);
-        throw new MessageReturnedError("The message is back in the box", { cause: error });
-      }
-    },
+    serverId,
+    since: readDeliveryCursor(serverId, agentId),
+    send: (entry) => sendThroughOutbox(entry, box),
+    whenEarlierSendsEnd: () => whenEarlierSendsEnd(serverId, agentId),
   };
 }
 
@@ -335,7 +421,7 @@ function resumeSend(entry: OutboxEntry): void {
   if (entry.failure !== null) return;
   // From the start, so its card or row does not say that nothing was sent.
   store.setWaiting(entry.id, false);
-  void settleAlone(entry, run(entry));
+  void settleAlone(entry, run(entry, { isFromBox: entry.questionIds === undefined }));
 }
 
 /** Resolves once nothing on the to-send list needs the process: the Android service's JS task. */

@@ -50,7 +50,10 @@ class PdfDocument(context: Context, private val uri: Uri) {
     val sizes =
       List(opened.pageCount) { index ->
         try {
-          opened.openPage(index).use { PageSize(it.width, it.height) }.also { last = it }
+          val size = opened.openPage(index).use { PageSize(it.width, it.height) }
+          // What it finds in place of a page has no size.
+          check(size.width > 0 && size.height > 0)
+          size.also { last = it }
         } catch (error: Exception) {
           last ?: A4
         }

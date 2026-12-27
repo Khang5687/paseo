@@ -402,6 +402,7 @@ export const ko: TranslationResources = {
     },
     sendingPhotos_one: "사진 {{count}}장 보내는 중…",
     sendingPhotos_other: "사진 {{count}}장 중 {{current}}번째 보내는 중…",
+    comesBackToEmptyBox: "이 입력창이 비면 “{{message}}”이(가) 여기로 돌아옵니다.",
     messageDeclinesRequest: "메시지를 보내면 위의 요청이 거부됩니다.",
     sendInBackground: {
       notice_one: "{{chat}}에 사진 {{count}}장 보내는 중",
@@ -713,6 +714,7 @@ export const ko: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "플러그인 카드 오류",
     sending: "보내는 중…",
     diagram: {
       diagram: "다이어그램",
@@ -3419,6 +3421,8 @@ export const ko: TranslationResources = {
   questions: {
     pill_one: "열린 질문 {{count}}개",
     pill_other: "열린 질문 {{count}}개",
+    pillShort_one: "질문 {{count}}개",
+    pillShort_other: "질문 {{count}}개",
     panelTitle: "열린 질문",
     goWithPick: "추천대로 답하기",
     myPick: "제 추천:",
@@ -4602,6 +4606,11 @@ export const ko: TranslationResources = {
         label: "알림 미리보기 숨기기",
         description: "메시지나 명령 텍스트 없이 일반 푸시 알림을 보냅니다",
         info: "모바일 푸시 알림은 Expo와 Google 또는 Apple 푸시 서버를 암호화 없이 거칩니다. 코드, 프롬프트, 경로, 플러그인 세부 정보를 기기에만 남기려면 이 옵션을 켜세요.",
+      },
+      readyAtPush: {
+        label: "알림이 오면 채팅 준비하기",
+        description:
+          "질문, 권한 요청, 실패 알림이 오고 앱이 닫혀 있을 때, 최대 10분에 한 번만 준비합니다. 채팅이 더 빨리 열립니다.",
       },
       events: {
         title: "이벤트",

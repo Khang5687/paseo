@@ -426,6 +426,7 @@ export const ar: TranslationResources = {
     sendingPhotos_two: "جارٍ إرسال الصورة {{current}} من {{count}}…",
     sendingPhotos_few: "جارٍ إرسال الصورة {{current}} من {{count}}…",
     sendingPhotos_many: "جارٍ إرسال الصورة {{current}} من {{count}}…",
+    comesBackToEmptyBox: "سيعود «{{message}}» إلى هنا عندما يصبح هذا المربع فارغًا.",
     messageDeclinesRequest: "إرسال رسالة يرفض الطلب أعلاه.",
     sendInBackground: {
       notice_one: "جارٍ إرسال {{count}} صورة إلى {{chat}}",
@@ -744,6 +745,7 @@ export const ar: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "تعطّلت بطاقة إضافة",
     sending: "جارٍ الإرسال…",
     diagram: {
       diagram: "مخطط",
@@ -3468,6 +3470,12 @@ export const ar: TranslationResources = {
     pill_two: "سؤالان مفتوحان ({{count}})",
     pill_few: "{{count}} أسئلة مفتوحة",
     pill_many: "{{count}} سؤالًا مفتوحًا",
+    pillShort_one: "سؤال واحد ({{count}})",
+    pillShort_other: "{{count}} سؤال",
+    pillShort_zero: "لا أسئلة ({{count}})",
+    pillShort_two: "سؤالان ({{count}})",
+    pillShort_few: "{{count}} أسئلة",
+    pillShort_many: "{{count}} سؤالًا",
     panelTitle: "الأسئلة المفتوحة",
     goWithPick: "اعتمد الاقتراح",
     myPick: "اقتراحي:",
@@ -4761,6 +4769,11 @@ export const ar: TranslationResources = {
         label: "إخفاء معاينات الإشعارات",
         description: "إرسال تنبيهات فورية عامة بدون نصوص الرسائل أو الأوامر",
         info: "تمر إشعارات الجوال الفورية عبر خوادم Expo وGoogle أو Apple دون تشفير. فعّل هذا الخيار لإبقاء الشيفرة والأوامر والمسارات وتفاصيل الإضافات على جهازك.",
+      },
+      readyAtPush: {
+        label: "تجهيز المحادثة عند وصول إشعار",
+        description:
+          "عند وجود سؤال أو طلب إذن أو خطأ، والتطبيق مغلق، مرة واحدة على الأكثر كل 10 دقائق. بعدها تُفتح المحادثة أسرع.",
       },
       events: {
         title: "الأحداث",

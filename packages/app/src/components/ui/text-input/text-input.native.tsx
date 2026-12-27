@@ -29,6 +29,23 @@ type NativeInput = (TextInput | PasteTextInputInstance) & {
   getNativeRef?(): unknown;
 };
 
+/**
+ * Whether `next` is `old` with a last change of the keyboard in it: "Eigh" to "Eight", "ư" to
+ * "ừ". What he types into an emptied input is short beside the old text, or has little of it.
+ */
+function isChangeOf(oldText: string, nextText: string): boolean {
+  if (oldText === "" || nextText === "") return false;
+  // Letters and their marks apart.
+  const old = oldText.normalize("NFD");
+  const next = nextText.normalize("NFD");
+  const length = Math.min(old.length, next.length);
+  let start = 0;
+  while (start < length && old[start] === next[start]) start += 1;
+  let end = 0;
+  while (end < length - start && old.at(-1 - end) === next.at(-1 - end)) end += 1;
+  return start + end >= Math.max(old.length, next.length) / 2;
+}
+
 export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextInputProps>(
   function EditingTextInputNative(allProps, ref) {
     const isInsideBottomSheet = useIsInsideBottomSheet();
@@ -57,6 +74,9 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     // once the view is attached.
     const isAwaitingReplacementRef = useRef(false);
     const [replacement, setReplacement] = useState({ revision: 0, autoFocus: false });
+    const revisionRef = useRef(0);
+    /** What the input held when it was reset. */
+    const resetTextRef = useRef("");
     // Fabric re-measures the Android input when its `text` prop changes. A native edit only
     // refreshes a cached spannable, and batched IME deletes (Gboard hold-to-delete) leave the
     // measured height at the previous content, so an emptied draft keeps several lines. Render
@@ -135,7 +155,9 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           inputRef.current?.setNativeProps?.({ selection });
         },
         reset: () => {
+          if (textRef.current !== "") resetTextRef.current = textRef.current;
           textRef.current = "";
+          revisionRef.current += 1;
           const autoFocus = inputRef.current?.isFocused?.() ?? false;
           if (inputRef.current?.replaceText) {
             inputRef.current.replaceText("");
@@ -150,16 +172,28 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
       [setReplacementFocus],
     );
 
+    const { revision } = replacement;
     const handleChangeText = useCallback(
       (nextText: string) => {
         if (!isMountedRef.current) return;
+        // From the input that a reset replaces. A soft keyboard hands over its last letter late, on
+        // the old text: the words he just sent would stand in the box again, and a double tap on
+        // Send would send them twice.
+        if (revision !== revisionRef.current) {
+          if (!isAwaitingReplacementRef.current) return;
+          if (isChangeOf(resetTextRef.current, nextText)) {
+            // More late letters build on this one.
+            resetTextRef.current = nextText;
+            return;
+          }
+        }
         textRef.current = nextText;
         // Soft and hardware keyboards type without touching the app's root view.
         reportNativeUserActivity();
         onChangeText?.(nextText);
         bumpTextRevision();
       },
-      [onChangeText],
+      [onChangeText, revision],
     );
     const handleSelectionChange = useCallback(
       (event: Parameters<NonNullable<typeof onSelectionChange>>[0]) => {
@@ -178,14 +212,14 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
       [onPasteError, onPasteImages],
     );
 
-    const autoFocus = replacement.revision === 0 ? props.autoFocus : replacement.autoFocus;
+    const autoFocus = revision === 0 ? props.autoFocus : replacement.autoFocus;
 
     if (onPasteImages || onPasteError) {
       return (
         <PasteInput
           {...props}
           autoFocus={autoFocus}
-          key={replacement.revision}
+          key={revision}
           ref={assignInputRef as React.Ref<PasteTextInputInstance>}
           defaultValue={textRef.current}
           onChangeText={handleChangeText}
@@ -199,7 +233,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         <BottomSheetTextInput
           {...props}
           autoFocus={autoFocus}
-          key={replacement.revision}
+          key={revision}
           ref={assignInputRef as unknown as React.Ref<never>}
           defaultValue={textRef.current}
           onChangeText={handleChangeText}
@@ -211,7 +245,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
       <TextInput
         {...props}
         autoFocus={autoFocus}
-        key={replacement.revision}
+        key={revision}
         ref={assignInputRef as React.Ref<TextInput>}
         defaultValue={textRef.current}
         onChangeText={handleChangeText}

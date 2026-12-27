@@ -404,6 +404,7 @@ export const ja: TranslationResources = {
     },
     sendingPhotos_one: "写真 {{count}} 枚を送信中…",
     sendingPhotos_other: "写真を送信中（{{current}}/{{count}}）…",
+    comesBackToEmptyBox: "「{{message}}」は、この入力欄が空になるとここに戻ります。",
     messageDeclinesRequest: "メッセージを送ると、上のリクエストは拒否されます。",
     sendInBackground: {
       notice_one: "写真 {{count}} 枚を {{chat}} に送信中",
@@ -719,6 +720,7 @@ export const ja: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "プラグインカードでエラー",
     sending: "送信中…",
     diagram: {
       diagram: "図",
@@ -3428,6 +3430,8 @@ export const ja: TranslationResources = {
   questions: {
     pill_one: "未回答の質問 {{count}} 件",
     pill_other: "未回答の質問 {{count}} 件",
+    pillShort_one: "質問 {{count}} 件",
+    pillShort_other: "質問 {{count}} 件",
     panelTitle: "未回答の質問",
     goWithPick: "おすすめで回答",
     myPick: "私のおすすめ：",
@@ -4579,6 +4583,11 @@ export const ja: TranslationResources = {
         label: "通知のプレビューを非表示",
         description: "メッセージやコマンドを含まない汎用プッシュ通知を送信します",
         info: "モバイルのプッシュ通知は、Expo および Google または Apple のプッシュサーバーを暗号化なしで経由します。コード、プロンプト、パス、プラグインの詳細をデバイス外に出さない場合は有効にしてください。",
+      },
+      readyAtPush: {
+        label: "通知が届いたらチャットを準備する",
+        description:
+          "質問、許可、エラーの通知で、アプリが閉じているとき、最大で10分に1回だけ行います。チャットがより速く開きます。",
       },
       events: {
         title: "イベント",

@@ -67,7 +67,7 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
   );
   const answerFor = (question: AgentOpenQuestion) => answers.get(question.id);
   const openText = openQuestionsPillText(open, answerFor, t);
-  const sharedText = openQuestionsPillText(open, answerFor, t, { withLabels: false });
+  const sharedText = openQuestionsPillText(open, answerFor, t, { isShort: true });
   const segments = useMemo((): ComposerTrackPillSegment[] => {
     if (open.length === 0) {
       const reason = latestHoldReason(held);

@@ -401,6 +401,7 @@ export const en = {
     },
     sendingPhotos_one: "Sending {{count}} photo…",
     sendingPhotos_other: "Sending {{current}} of {{count}} photos…",
+    comesBackToEmptyBox: "“{{message}}” comes back here once this box is empty.",
     messageDeclinesRequest: "Sending a message says no to the request above.",
     sendInBackground: {
       notice_one: "Sending {{count}} photo to {{chat}}",
@@ -709,6 +710,7 @@ export const en = {
     },
   },
   message: {
+    pluginCardFailed: "Plugin card failed",
     sending: "Sending…",
     diagram: {
       diagram: "Diagram",
@@ -3417,6 +3419,8 @@ export const en = {
   questions: {
     pill_one: "{{count}} open question",
     pill_other: "{{count}} open questions",
+    pillShort_one: "{{count}} question",
+    pillShort_other: "{{count}} questions",
     panelTitle: "Open questions",
     goWithPick: "Go with pick",
     myPick: "My pick:",
@@ -4602,6 +4606,11 @@ export const en = {
         label: "Hide notification previews",
         description: "Send generic push alerts without message or command text",
         info: "Mobile push notifications travel through Expo and Google or Apple push servers unencrypted. Turn this on to keep code, prompts, paths, and plugin details on your device.",
+      },
+      readyAtPush: {
+        label: "Get the chat ready when a notification comes",
+        description:
+          "For a question, a permission or a failure, while the app is closed, at most once every 10 minutes. The chat then opens faster.",
       },
       events: {
         title: "Events",

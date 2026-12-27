@@ -1,11 +1,12 @@
 import { useCallback, useState } from "react";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useTranslation } from "react-i18next";
+import { create } from "zustand";
 import { acquireUserMessageImage } from "@/attachments/daemon-uploaded-image";
 import { composeRewoundAttachments } from "@/components/rewind/composer-restore";
 import { dispatchComposerAgentMessage } from "@/composer/actions";
 import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
-import { createReturningOutbox, MessageReturnedError } from "@/composer/outbox";
+import { createComposerOutbox } from "@/composer/outbox";
 import {
   createMessageDeliveryCheck,
   getResendClient,
@@ -19,6 +20,17 @@ import type { StreamItem, UserMessageItem } from "@/types/stream";
 import { findRetryMessage, sendFromQueue } from "./retry";
 
 const NO_ITEMS: readonly StreamItem[] = [];
+
+/**
+ * Messages whose second try is back in the box, which then is the one way to send them. The host
+ * marks the ones it refused itself (`returned`); some never reach it.
+ */
+const useRetriesInBox = create<{ ids: ReadonlySet<string>; add: (id: string) => void }>()(
+  (set) => ({
+    ids: new Set(),
+    add: (id) => set((state) => ({ ids: new Set(state.ids).add(id) })),
+  }),
+);
 
 interface RetryTarget {
   serverId: string;
@@ -51,7 +63,10 @@ async function sendAgain(
       supportsForgeAttachments: hostSupportsFeature(serverInfo, "forgeSearch"),
     }),
     submission: createMessageSubmissionWriter(serverId),
-    outbox: createReturningOutbox(serverId, agentId),
+    outbox: createComposerOutbox(serverId, agentId, {
+      onListed: () => {},
+      onReturned: () => useRetriesInBox.getState().add(message.id),
+    }),
     checkDelivery: createMessageDeliveryCheck(serverId, agentId),
     resendClient: () => getResendClient(serverId),
   });
@@ -66,7 +81,6 @@ export function useTurnRetry(target: RetryTarget): {
   const { t } = useTranslation();
   const toast = useToast();
   const [isSending, setIsSending] = useState(false);
-  const [isInBox, setIsInBox] = useState(false);
   const message = useSessionStore((state) => {
     const session = state.sessions[serverId];
     return findRetryMessage({
@@ -75,6 +89,7 @@ export function useTurnRetry(target: RetryTarget): {
       failureId,
     });
   });
+  const isInBox = useRetriesInBox((state) => message !== null && state.ids.has(message.id));
   const retry = useCallback(async () => {
     if (!message) return;
     const client = getHostRuntimeStore().getClient(serverId);
@@ -85,10 +100,8 @@ export function useTurnRetry(target: RetryTarget): {
     setIsSending(true);
     try {
       await sendAgain(client, { serverId, agentId, failureId }, message);
-    } catch (error) {
-      // The box says why.
-      if (error instanceof MessageReturnedError) setIsInBox(true);
-      else toast.error(t("agentStream.failure.retryFailed"));
+    } catch {
+      toast.error(t("agentStream.failure.retryFailed"));
     } finally {
       setIsSending(false);
     }

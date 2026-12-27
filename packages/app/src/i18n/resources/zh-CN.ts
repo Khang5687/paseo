@@ -402,6 +402,7 @@ export const zhCN: TranslationResources = {
     },
     sendingPhotos_one: "正在发送 {{count}} 张照片…",
     sendingPhotos_other: "正在发送第 {{current}} 张，共 {{count}} 张照片…",
+    comesBackToEmptyBox: "此输入框清空后，“{{message}}”会回到这里。",
     messageDeclinesRequest: "发送消息会拒绝上面的请求。",
     sendInBackground: {
       notice_one: "正在向 {{chat}} 发送 {{count}} 张照片",
@@ -707,6 +708,7 @@ export const zhCN: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "插件卡片出错",
     sending: "正在发送…",
     diagram: {
       diagram: "图表",
@@ -3359,6 +3361,8 @@ export const zhCN: TranslationResources = {
   questions: {
     pill_one: "{{count}} 个待答问题",
     pill_other: "{{count}} 个待答问题",
+    pillShort_one: "{{count}} 个问题",
+    pillShort_other: "{{count}} 个问题",
     panelTitle: "待答问题",
     goWithPick: "采用推荐",
     myPick: "我的建议：",
@@ -4537,6 +4541,11 @@ export const zhCN: TranslationResources = {
         label: "隐藏通知预览",
         description: "发送不包含消息或命令文本的通用推送提醒",
         info: "移动推送通知会以未加密方式经过 Expo 以及 Google 或 Apple 推送服务器。开启此项可将代码、提示词、路径和插件详情保留在本地设备上。",
+      },
+      readyAtPush: {
+        label: "收到通知时提前准备好聊天",
+        description:
+          "仅限提问、权限请求或失败通知，且应用已关闭时，最多每 10 分钟一次。这样聊天打开得更快。",
       },
       events: {
         title: "事件",
