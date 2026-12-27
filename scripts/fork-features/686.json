@@ -1,0 +1,5 @@
+{
+  "pr": 686,
+  "title": "fix(ci): the weekly full run tests today's main, and downloads its grammars",
+  "tests": ["scripts/fork-check-github.test.mjs"]
+}

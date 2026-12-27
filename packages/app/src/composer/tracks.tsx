@@ -52,8 +52,10 @@ import {
   COMPOSER_PILL_CLEARANCE,
   ComposerPillRowContext,
   useComposerPillBody,
+  useSharesPillRow,
   type ComposerPillRow,
 } from "./pill-styles";
+import { usePillRowStart } from "./pill-row-start";
 import { useComposerStatusLine } from "./status-line";
 
 const ThemedClock = withUnistyles(Clock);
@@ -111,9 +113,10 @@ export function ComposerTrackBar({
     [],
   );
   const hasOnePill = pillCount === 1;
+  const { showStart, scrollRef, touch } = usePillRowStart();
   const pillRow = useMemo<ComposerPillRow>(
-    () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth }),
-    [addPill, hasOnePill, pillsWidth, rowWidth],
+    () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth, showStart }),
+    [addPill, hasOnePill, pillsWidth, rowWidth, showStart],
   );
   return (
     <View
@@ -134,6 +137,8 @@ export function ComposerTrackBar({
             <GestureDetector gesture={scrollGesture}>
               <Animated.ScrollView
                 {...fade.props}
+                {...touch}
+                ref={scrollRef}
                 testID="composer-track-scroll"
                 style={[styles.trackScroller, fade.style]}
                 horizontal
@@ -163,6 +168,8 @@ export function ComposerTrackBar({
 export interface ComposerTrackPillSegment {
   /** Leading mark — a dot, or the running ring. `null` draws the text on its own. */
   bucket: StatusDotBucket | null;
+  /** A glyph in place of the bucket's mark, for a pill that says what it holds, not a state. */
+  icon?: ReactElement;
   /** Short enough to stay on one line alongside its siblings: "1 failed", "2/7 tasks", "3". */
   text: string;
   /**
@@ -207,6 +214,8 @@ export interface ComposerTrackPillProps {
    * null says the title alone (the panel body carries the status).
    */
   panelStatus?: string | null;
+  /** Controls for the whole panel, at the end of its title. They stay while the list scrolls. */
+  panelTrailing?: ReactNode;
   /**
    * The text is what he has to read, so the pill gets more of the line: on a phone, all that the
    * other pills leave.
@@ -261,11 +270,13 @@ function ComposerTrackPanelTitle({
   title,
   segments,
   status,
+  trailing,
   testID,
 }: {
   title: string;
   segments: readonly ComposerTrackPillSegment[];
   status?: string | null;
+  trailing?: ReactNode;
   testID: string;
 }): ReactElement | null {
   const { presentation } = useMenuContext("ComposerTrackPill");
@@ -274,7 +285,14 @@ function ComposerTrackPanelTitle({
   }
   let after = segments.map((segment) => segment.text);
   if (status !== undefined) after = status === null ? [] : [status];
-  return <MenuLabel testID={testID}>{[title, ...after].join(" · ")}</MenuLabel>;
+  const label = <MenuLabel testID={testID}>{[title, ...after].join(" · ")}</MenuLabel>;
+  if (!trailing) return label;
+  return (
+    <View style={styles.panelTitle}>
+      <View style={styles.panelTitleLabel}>{label}</View>
+      {trailing}
+    </View>
+  );
 }
 
 export function ComposerTrackPill({
@@ -285,6 +303,7 @@ export function ComposerTrackPill({
   children,
   pages,
   panelStatus,
+  panelTrailing,
   roomy = false,
   ownScroll = false,
   open,
@@ -309,6 +328,7 @@ export function ComposerTrackPill({
         align="start"
         offset={PANEL_OFFSET}
         sheetTitle={panelTitle}
+        sheetTrailing={panelTrailing}
         pages={pages}
         minWidth={PANEL_MIN_WIDTH}
         maxWidth={PANEL_MAX_WIDTH}
@@ -320,6 +340,7 @@ export function ComposerTrackPill({
           title={panelTitle}
           segments={segments}
           status={panelStatus}
+          trailing={panelTrailing}
           testID={`${testID}-panel-title`}
         />
         {children}
@@ -350,7 +371,7 @@ function ComposerTrackPillTrigger({
   const row = useContext(ComposerPillRowContext);
   const rowWidth = row?.width ?? windowWidth - 2 * BAR_INSET;
   const isAlone = row?.hasOnePill ?? false;
-  const sharesRow = isCompact && row !== null && !isAlone;
+  const sharesRow = useSharesPillRow();
   const [ownWidth, setOwnWidth] = useState<number | null>(null);
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => setOwnWidth(event.nativeEvent.layout.width),
@@ -406,11 +427,13 @@ function ComposerTrackPillTrigger({
               style={styles.segment}
               testID={`${testID}-segment-${index}`}
             >
-              <ComposerTrackMark
-                bucket={segment.bucket}
-                scheduled={segment.scheduled}
-                waiting={segment.waiting}
-              />
+              {segment.icon ?? (
+                <ComposerTrackMark
+                  bucket={segment.bucket}
+                  scheduled={segment.scheduled}
+                  waiting={segment.waiting}
+                />
+              )}
               <Text style={labelStyle} numberOfLines={1}>
                 {text}
               </Text>
@@ -721,6 +744,12 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       gap: theme.spacing[1],
     },
+    panelTitle: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingRight: theme.spacing[2],
+    },
+    panelTitleLabel: { flex: 1, minWidth: 0 },
     row: trackRow,
     rowActive: { ...trackRow, backgroundColor: theme.colors.surface2 },
     // Segments sit twice as far apart as a mark sits from its own text, so a count reads as

@@ -2,16 +2,20 @@ import type { Dialog, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
 import { expectComposerVisible } from "../support/helpers/composer";
 import {
+  closeQueue,
+  expectQueueEmpty,
+  openQueue,
   queuedRow,
   queuedRows,
   queuePausedNotice,
+  queuePill,
   queueThroughHost,
   seedAgentWithOpenTurn,
   type AgentWithOpenTurn,
 } from "../support/helpers/composer-queue";
-import { openAgentRoute } from "../support/helpers/mock-agent";
+import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
-// Fork: reorder, pause/resume, clear and collapse on upstream's daemon queue, at phone width
+// Fork: the pill, reorder, pause/resume and clear on upstream's daemon queue, at phone width
 // and by tapping only; then the drag grip's hover rule at desktop width.
 
 async function hostQueue(agent: AgentWithOpenTurn): Promise<{ held: boolean; texts: string[] }> {
@@ -33,7 +37,7 @@ async function messageIdOf(agent: AgentWithOpenTurn, text: string): Promise<stri
   return item.id;
 }
 
-/** Row texts on screen, top to bottom. Collapsed rows are not rendered. */
+/** Row texts on screen, top to bottom. */
 async function shownOrder(page: Page): Promise<string[]> {
   const rows = queuedRows(page);
   const shown: Array<{ text: string; y: number }> = [];
@@ -80,7 +84,7 @@ async function chooseRowAction(
 test.describe("Queue controls on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test("reorders, pauses, collapses and clears the queue", async ({ page }) => {
+  test("reorders, pauses and clears the queue", async ({ page }) => {
     test.setTimeout(180_000);
     const agent = await seedAgentWithOpenTurn({
       repoPrefix: "queue-controls-",
@@ -92,6 +96,8 @@ test.describe("Queue controls on a phone", () => {
       await queueThroughHost(agent, ["First", "Second"]);
 
       await test.step("the queue shows a counted header in send order", async () => {
+        await expect(queuePill(page)).toHaveText("2 queued");
+        await openQueue(page);
         await expect(page.getByText("Queue · 2", { exact: true })).toBeVisible();
         await expectShownOrder(page, ["First", "Second"]);
       });
@@ -117,16 +123,14 @@ test.describe("Queue controls on a phone", () => {
         await expectHostQueue(agent, { held: false, texts: ["First", "Second"] });
       });
 
-      await test.step("past three messages the queue shows two rows until expanded", async () => {
+      await test.step("a longer queue takes no more room above the message box", async () => {
+        await closeQueue(page);
+        const { y } = (await queuePill(page).boundingBox())!;
         await queueThroughHost(agent, ["Third", "Fourth"]);
-        const toggle = page.getByTestId("composer-queue-collapse-toggle");
-        await expect(toggle).toHaveText("Show 2 more");
-        await expectShownOrder(page, ["First", "Second"]);
-        await toggle.tap();
-        await expect(toggle).toHaveText("Show less");
+        await expect(queuePill(page)).toHaveText("4 queued");
+        expect((await queuePill(page).boundingBox())!.y).toBe(y);
+        await openQueue(page);
         await expectShownOrder(page, ["First", "Second", "Third", "Fourth"]);
-        await toggle.tap();
-        await expect(queuedRow(page, "Third")).toHaveCount(0);
       });
 
       await test.step("clear asks first and empties the queue only when confirmed", async () => {
@@ -136,9 +140,46 @@ test.describe("Queue controls on a phone", () => {
           texts: ["First", "Second", "Third", "Fourth"],
         });
         await clearQueue(page, true);
-        await expect(queuedRows(page)).toHaveCount(0);
+        await expectQueueEmpty(page);
         await expectHostQueue(agent, { held: false, texts: [] });
       });
+    } finally {
+      await agent.cleanup();
+    }
+  });
+});
+
+test.describe("The last message on a phone", () => {
+  test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
+
+  test("a double tap on Send now does not reach the Stop button behind the sheet", async ({
+    page,
+  }) => {
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "queue-last-",
+      title: "Last message",
+      model: "one-minute-stream",
+      initialPrompt: "Keep running.",
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expect(page.getByTestId("turn-working-indicator")).toBeVisible({ timeout: 30_000 });
+      await agent.client.sendAgentMessage(agent.agentId, "Only one", {
+        activeTurnBehavior: "queue",
+      });
+      await openQueue(page);
+      const sendNow = page.getByRole("button", { name: "Send queued message now" });
+      // Waits until the sheet has stopped.
+      await sendNow.tap({ trial: true });
+      const { x, y, width, height } = (await sendNow.boundingBox())!;
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await expectQueueEmpty(page);
+      await expect(page.getByTestId("user-message").filter({ hasText: "Only one" })).toBeVisible();
+      await expect(page.getByTestId("turn-working-indicator")).toBeVisible();
+      expect((await agent.client.fetchAgent({ agentId: agent.agentId }))?.agent.status).toBe(
+        "running",
+      );
     } finally {
       await agent.cleanup();
     }
@@ -157,6 +198,7 @@ test.describe("Queue drag grip on a desktop", () => {
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
       await queueThroughHost(agent, ["First", "Second"]);
+      await openQueue(page);
       const first = dragGrip(page, await messageIdOf(agent, "First"));
       const second = dragGrip(page, await messageIdOf(agent, "Second"));
 

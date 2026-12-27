@@ -2,12 +2,18 @@ import { Directory, File as FSFile, FileMode, Paths } from "expo-file-system";
 import { getInfoAsync } from "expo-file-system/legacy";
 import { Platform } from "react-native";
 import { i18n } from "@/i18n/i18next";
+import { paseoFiles } from "../../modules/paseo-files";
 import { androidTypeOf } from "./android-type";
 import { discardDownloadTargetFile, resolveDownloadTargetFile } from "./cache-file";
 import { sanitizeDownloadFileName, uniqueFileName } from "./file-names";
 import { pickDirectory } from "./folder";
 import { folderWriteProblem } from "./problem";
 import { shareFileUri } from "./share-file";
+import {
+  canSaveToSystemDownloads,
+  saveToSystemDownloads,
+  SYSTEM_DOWNLOADS_NAME,
+} from "./system-downloads";
 import type { SaveOutcome, SaveRequest } from "./types";
 import { writeWhole } from "./write-whole";
 
@@ -17,8 +23,8 @@ const IOS_SAVE_DIRECTORY = "Downloads";
 /**
  * iOS and Android. "Ask" opens the system's own destination UI: the share sheet on iOS (it has
  * Save to Files and Save Video), a folder picker on Android. "Don't ask" saves to a place the
- * owner can open without Paseo: the app's folder in the Files app on iOS, a folder picked once
- * on Android.
+ * owner can open without Paseo: the app's folder in the Files app on iOS; on Android the folder
+ * picked in Settings, else Downloads/Paseo.
  */
 export async function saveFile(request: SaveRequest): Promise<SaveOutcome> {
   const cached = await toCacheFile(request);
@@ -70,12 +76,24 @@ async function saveToFilesApp(file: FSFile, fileName: string): Promise<SaveOutco
 
 async function saveToAndroidFolder(file: FSFile, request: SaveRequest): Promise<SaveOutcome> {
   const { preferences } = request;
-  if (!preferences.askWhere && preferences.folderUri) {
-    const stored = new Directory(preferences.folderUri);
-    if (directoryIsUsable(stored)) {
+  if (!preferences.askWhere) {
+    const stored = preferences.folderUri ? new Directory(preferences.folderUri) : null;
+    if (stored && directoryIsUsable(stored)) {
       return writeIntoFolder(stored, file, request);
     }
-    // The folder was deleted or its permission was revoked: choose again below.
+    if (canSaveToSystemDownloads) {
+      const uri = await saveToSystemDownloads(file, sanitizeDownloadFileName(request.fileName));
+      // The folder was deleted or its permission was revoked. Say it once, then stay here.
+      if (stored) preferences.onFolderGone?.();
+      return {
+        kind: "saved",
+        where: SYSTEM_DOWNLOADS_NAME,
+        revealPath: null,
+        openWith: { uri, mimeType: request.mimeType },
+        ...(stored ? { folderGone: true } : {}),
+      };
+    }
+    // A binary without the shared folder: choose one below.
   }
   const picked = await pickDirectory();
   if (!picked) {
@@ -110,6 +128,29 @@ async function writeIntoFolder(
 ): Promise<SaveOutcome> {
   // The folder numbers the name itself when it is taken.
   const name = sanitizeDownloadFileName(fileName);
+  return {
+    kind: "saved",
+    where: directory.name,
+    revealPath: null,
+    openWith: { uri: await writeDocument(directory, file, name), mimeType },
+  };
+}
+
+async function writeDocument(directory: Directory, file: FSFile, name: string): Promise<string> {
+  if (paseoFiles) {
+    try {
+      return await paseoFiles.saveToFolder(
+        file.uri,
+        file.size,
+        directory.uri,
+        name,
+        androidTypeOf(name),
+      );
+    } catch (error) {
+      throw folderWriteProblem(error);
+    }
+  }
+  // A binary without the module.
   const target = newDocument(directory, name);
   await writeWhole(
     { size: file.size, open: () => file.open(FileMode.ReadOnly) },
@@ -117,10 +158,5 @@ async function writeIntoFolder(
     // Any small native call does; its answer comes from another thread, also in the background.
     () => getInfoAsync(file.uri),
   );
-  return {
-    kind: "saved",
-    where: directory.name,
-    revealPath: null,
-    openWith: { uri: target.uri, mimeType },
-  };
+  return target.uri;
 }

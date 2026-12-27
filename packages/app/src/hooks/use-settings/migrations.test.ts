@@ -204,6 +204,39 @@ describe("migrateAppSettings", () => {
     expect(appliedIds(storage)).not.toContain("mac-fork-auto-download");
   });
 
+  it("moves a phone off the old Ask where to save default once, then lets it be picked", async () => {
+    const storage = createInMemoryKeyValueStorage();
+    const asking = { ...settingsWith("steer"), downloadAskWhere: true, downloadFolderUri: null };
+
+    const first = await migrateAppSettings(asking, storage, undefined, { systemDownloads: true });
+    const second = await migrateAppSettings(asking, storage, undefined, { systemDownloads: true });
+
+    expect(first.downloadAskWhere).toBe(false);
+    expect(JSON.parse(storage.entries.get(APP_SETTINGS_KEY) ?? "{}").downloadAskWhere).toBe(false);
+    expect(second.downloadAskWhere).toBe(true);
+  });
+
+  it("keeps the folder someone picked, and their answer about asking", async () => {
+    const folder = "content://com.android.externalstorage.documents/tree/primary%3AWork";
+    for (const downloadAskWhere of [true, false]) {
+      const picked = { ...settingsWith("steer"), downloadAskWhere, downloadFolderUri: folder };
+      const result = await migrateAppSettings(picked, createInMemoryKeyValueStorage(), undefined, {
+        systemDownloads: true,
+      });
+      expect(result).toMatchObject({ downloadAskWhere, downloadFolderUri: folder });
+    }
+  });
+
+  it("leaves asking on where there is no shared Downloads folder", async () => {
+    const storage = createInMemoryKeyValueStorage();
+    const asking = { ...settingsWith("steer"), downloadAskWhere: true };
+
+    const result = await migrateAppSettings(asking, storage, undefined, { native: true });
+
+    expect(result.downloadAskWhere).toBe(true);
+    expect(appliedIds(storage)).not.toContain("android-system-downloads");
+  });
+
   it("stays unmarked when the settings write fails, so a later launch retries", async () => {
     const storage = createFailingWriteStorage(APP_SETTINGS_KEY);
 

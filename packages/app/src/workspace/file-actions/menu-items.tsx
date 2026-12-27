@@ -4,6 +4,7 @@ import { withUnistyles } from "react-native-unistyles";
 import AppWindow from "lucide-react-native/icons/app-window";
 import Copy from "lucide-react-native/icons/copy";
 import Download from "lucide-react-native/icons/download";
+import ExternalLink from "lucide-react-native/icons/external-link";
 import FolderOpen from "lucide-react-native/icons/folder-open";
 import FolderTree from "lucide-react-native/icons/folder-tree";
 import { MenuItem } from "@/components/ui/menu";
@@ -16,6 +17,7 @@ const ICONS = {
   "reveal-in-files": withUnistyles(FolderTree),
   "reveal-in-file-manager": withUnistyles(FolderOpen),
   "open-in-default-app": withUnistyles(AppWindow),
+  "open-with": withUnistyles(ExternalLink),
   download: withUnistyles(Download),
   "copy-path": withUnistyles(Copy),
   "copy-relative-path": withUnistyles(Copy),
@@ -36,6 +38,7 @@ export function WorkspaceFileActionItems({
     "reveal-in-files": t("workspace.fileActions.revealInFiles"),
     "reveal-in-file-manager": t("workspace.fileActions.revealIn", { target: revealTargetName }),
     "open-in-default-app": t("workspace.fileActions.openInDefaultApp"),
+    "open-with": t("downloads.openWith"),
     download: t("workspace.fileActions.download"),
     "copy-path": t("workspace.fileActions.copyPath"),
     "copy-relative-path": t("workspace.fileActions.copyRelativePath"),
