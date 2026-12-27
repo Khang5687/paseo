@@ -39,4 +39,25 @@ describe("useRevealedText", () => {
     act(() => flushCompletedTextAndAssert(full));
     expect(host.textContent).toBe(full);
   });
+
+  it("changes the page thirty times a second while text arrives", async () => {
+    act(() => renderStreamedText("Hello ", "streaming"));
+    let reveals = 0;
+    const changes = new MutationObserver(() => {
+      reveals += 1;
+    });
+    changes.observe(host, { childList: true, characterData: true, subtree: true });
+    act(() => renderStreamedText(`Hello ${"world ".repeat(400)}`, "streaming"));
+    const startedAt = performance.now();
+    // Outside act, which would hold every update back to its end.
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const steps = ((performance.now() - startedAt) * 30) / 1000;
+    changes.disconnect();
+
+    expect(host.textContent.length).toBeGreaterThan(1_000);
+    expect(reveals).toBeGreaterThan(steps / 2);
+    expect(reveals).toBeLessThan(steps + 2);
+  });
 });
