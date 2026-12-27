@@ -402,8 +402,9 @@ for (const variant of variants) {
       console.log(variant, "open after:", await names());
     });
     mode("ok");
-    for (const id of ids.splice(0)) await post("/withdraw", { profile: "personal", id }).catch(() => {});
+    for (const id of ids.splice(0)) await post("/withdraw", { v: 2, profile: "personal", id });
     await gone("send-card");
+    await sleep(1500);
 
     await askSend(oneFile, { at: Date.now() / 1000 + 6 * 3600 });
     await waitFor("send-card");
