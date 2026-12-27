@@ -369,6 +369,11 @@ async function calibrate() {
         .shot(path.join(out, `cal-${name}-start.png`))
         .catch((e) => log(`shot: ${e.message}`));
       await tell("shot", `cal-${name}-desk.png`);
+      if (process.env.PICTURES === "1") {
+        // The question about the lab plugin covers the app until it is answered.
+        await app.tapText("Allow").catch((e) => log(`allow: ${e.message.slice(0, 80)}`));
+        await sleep(2000);
+      }
       const first = await rectOf(app, rowId("longA"));
       writeFileSync(path.join(out, `cal-${name}.txt`), await app.texts());
       if (!first) throw new Error("no chat rows; see the pictures");
