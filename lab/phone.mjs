@@ -94,7 +94,11 @@ export function readKeys() {
   console.log("keys Gboard names:", [...seen.keys()].join(""));
   if (seen.size >= 26) keys = new Map([...keys, ...seen]);
 }
-/** Types on the drawn keys, so the last word stays underlined. */
-export const press = (letters, gap = 110) =>
-  touch([...letters].map((letter, i) => ({ at: keys.get(letter), down: i * gap, up: i * gap + 45 })));
+/** The drawn keys of these letters as touches, the first one `from` ms after the start. */
+export const keysAt = (letters, gap = 110, from = 0) =>
+  [...letters].map((letter, i) => ({
+    at: keys.get(letter), down: from + i * gap, up: from + i * gap + 45,
+  }));
+/** Types on the drawn keys, so the last word stays unfinished. */
+export const press = (letters, gap) => touch(keysAt(letters, gap));
 export { sleep };

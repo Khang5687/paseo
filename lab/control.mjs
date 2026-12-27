@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { WebSocketServer } from "ws";
-import { OUT, adb, findGlass, keyboardUp, nodes, picture, press, readKeys, shell, sleep, touch, unfinished } from "./phone.mjs";
+import { OUT, adb, findGlass, keyboardUp, keysAt, nodes, picture, press, readKeys, shell, sleep, touch, unfinished } from "./phone.mjs";
 
 const variants = process.argv.slice(2);
 const APP = "sh.paseo.debug";
@@ -103,9 +103,23 @@ async function openKeyboard() {
   await sleep(1800);
   if (!keyboardUp()) throw new Error("the keyboard stays away");
 }
+/** Empties the box and opens the keyboard anew: it may still write to a box that is gone. */
 async function clear() {
   shell("input keycombination 113 29; input keyevent 67");
   await sleep(800);
+  if (keyboardUp()) shell("input keyevent 4");
+  await sleep(1200);
+  await openKeyboard();
+}
+/** Whether letters still reach the box. `q` is taken away again. */
+async function isDead() {
+  await ask("written");
+  press("q");
+  await sleep(900);
+  const dead = !(await ask("written")).some(([, what]) => what === "change");
+  if (!dead) shell("input keyevent 67");
+  await sleep(500);
+  return dead;
 }
 let held = null;
 /** The word Gboard makes of the keys, as the app has it. */
@@ -135,8 +149,10 @@ const count = (key, what) => {
 };
 
 /** One double tap: `gap` ms from the first touch to the second. */
-async function doubleTap(title, key, letters, gap, slow = false) {
+async function doubleTap(title, key, letters, gap, { slow = false, saved = false } = {}) {
   const word = await type(letters);
+  // Long enough for the host to have the words as his draft, and to say so.
+  if (saved) await sleep(late * 3 + 1500);
   const before = await received(title);
   const at = await button(SEND);
   if (gap === 40) picture(`${key.replaceAll(" ", "-")}-underlined-${gap}`);
@@ -170,16 +186,25 @@ async function doubleTap(title, key, letters, gap, slow = false) {
   if (back.length) count(key, "came back into the box");
   if (pressedOther) count(key, "hit Stop or Voice");
   check(`${key} ${word} ${gap}`, times2 === 1 && !others.length && !left && !back.length && !pressedOther);
-  if (left) await clear();
+  const dead = await isDead();
+  if (dead) {
+    count(key, "keyboard dead after");
+    console.log("  the keyboard writes to nothing");
+    picture(`${key.replaceAll(" ", "-")}-dead`);
+    writeFileSync(`${OUT}/${key.replaceAll(" ", "-")}-dead.txt`, shell("dumpsys input_method").slice(0, 60_000));
+  }
+  if (left || dead) await clear();
 }
-/** Two different messages, the second typed and sent right behind the first. */
-async function twoMessages(title, key, first, second, slow = false) {
+/** Two different messages: he types the second `pause` ms after his finger left Send. */
+async function twoMessages(title, key, first, second, pause, slow = false) {
   const one = await type(first);
+  if (slow) await sleep(late * 3 + 1500);
+  await ask("written");
   const before = await received(title);
   const at = await button(SEND);
-  touch([{ at, down: 0, up: 50 }]);
-  press(second, 90);
-  touch([{ at, down: 0, up: 50 }]);
+  const letters = keysAt(second, 90, 50 + pause);
+  const again = letters.at(-1).up + 120;
+  touch([{ at, down: 0, up: 50 }, ...letters, { at, down: again, up: again + 50 }]);
   if (slow) {
     await sleep(300);
     picture(`${key.replaceAll(" ", "-")}-second-sent`);
@@ -190,16 +215,23 @@ async function twoMessages(title, key, first, second, slow = false) {
   const log = await ask("written");
   const got = (await received(title)).slice(before.length);
   const left = shown();
-  console.log(`${key} "${one}" then ${second}: arrived ${JSON.stringify(got)}; box "${left}"; ${line(log)}`);
+  console.log(`${key} pause ${pause} "${one}" then ${second}: arrived ${JSON.stringify(got)}; box "${left}"; ${line(log)}`);
   count(key, "pairs");
-  const both = got.length === 2 && got[0] === one && got[1] !== one;
-  count(key, both ? "both once, in order" : `arrived ${got.length}, box "${left}"`);
-  check(`${key} ${first} ${second}`, both && !left);
-  if (left) await clear();
+  const full = got.length === 2 && got[0] === one && got[1].normalize("NFD").replace(/[^a-z]/gi, "").length >= new Set(second).size - 1;
+  if (full) count(key, "both once, in order");
+  else count(key, got.length === 2 ? "second lost letters" : `arrived ${got.length}, box "${left}"`);
+  check(`${key} ${first} ${second} ${pause}`, full && !left);
+  const dead = await isDead();
+  if (dead) count(key, "keyboard dead after");
+  if (left || dead) await clear();
 }
 
-const WORDS =
-  "vieejt tieengs trowif ddejp nhaf muwaf nawngs soong nuis bieenr casch ddowif nguwowif hocj chuwx thaayf banf dduwowngf khoong cuxng".split(" ");
+const isEnglish = process.env.LAB.startsWith("en");
+const pick = (vietnamese, english) => (isEnglish ? english : vietnamese).split(" ");
+const WORDS = pick(
+  "vieejt tieengs trowif ddejp nhaf muwaf nawngs soong nuis bieenr casch ddowif nguwowif hocj chuwx thaayf banf dduwowngf khoong cuxng",
+  "hello water garden yellow bridge summer letter window silver planet orange market finger ticket button pocket doctor engine flower river",
+);
 const GAPS = [40, 50, 60, 70, 80, 90, 100, 110, 130, 150];
 let hasGlass = false;
 
@@ -248,33 +280,38 @@ for (const variant of variants) {
     await openKeyboard();
     const slug = (name) => `${variant}-${name}`;
     await step("typing", async () => {
-      await type("vieejt");
+      await type(WORDS[0]);
       picture(slug("1-typing"));
       await clear();
     });
     for (const [i, letters] of WORDS.entries())
       await step(`double ${letters}`, () => doubleTap(quiet, `${variant} normal line`, letters, GAPS[i % 10]));
-    for (const [i, letters] of ["xin chaof", "caarm own", "hen gawpj"].entries())
+    for (const [i, letters] of (isEnglish ? ["good morning", "see you", "thank you"] : ["xin chaof", "caarm own", "hen gawpj"]).entries())
       await step(`double ${letters}`, () => doubleTap(quiet, `${variant} normal line, two words`, letters, [50, 80, 120][i]));
-    for (const [first, second] of [["mootj", "hai"], ["ba", "boons"], ["nawm", "saus"]])
-      await step(`pair ${first}`, () => twoMessages(quiet, `${variant} two messages, normal line`, first, second));
+    const pairs = pick("mootj hai ba boons nawm saus", "one two three four five six");
+    for (const [i, pause] of [100, 300, 500, 800, 1200, 2000].entries())
+      await step(`pair ${pause}`, () => twoMessages(quiet, `${variant} two messages, normal line, pause ${pause}`, pairs[i], pairs[(i + 1) % 6], pause));
     late = 2000;
-    for (const [i, letters] of ["chaamj", "mangj", "yeeus", "dowij", "laau"].entries())
-      await step(`slow ${letters}`, () => doubleTap(quiet, `${variant} slow line`, letters, [40, 60, 90, 120, 150][i], true));
-    for (const [first, second] of [["bayr", "tams"], ["chins", "muwowif"], ["traaus", "bof"]])
-      await step(`slow pair ${first}`, () => twoMessages(quiet, `${variant} two messages, slow line`, first, second, true));
+    await sleep(3000);
+    for (const [i, letters] of pick("chaamj mangj yeeus dowij laau", "slow long far high deep").entries())
+      await step(`slow ${letters}`, () => doubleTap(quiet, `${variant} slow line`, letters, [40, 60, 90, 120, 150][i], { slow: true, saved: true }));
+    for (const [i, letters] of pick("nhanh voij gaaps", "quick rush hurry").entries())
+      await step(`slow at once ${letters}`, () => doubleTap(quiet, `${variant} slow line, sent before the host had the draft`, letters, [40, 90, 150][i], { slow: true }));
+    const far = pick("bayr tams chins muwowif", "seven eight nine ten");
+    for (const [i, pause] of [500, 1200, 2000].entries())
+      await step(`slow pair ${pause}`, () => twoMessages(quiet, `${variant} two messages, slow line, pause ${pause}`, far[i], far[i + 1], pause, true));
     late = 0;
     await sleep(6000);
     await go(busy);
-    for (const [i, letters] of ["ddi", "veef", "awn", "nguwr", "chowi", "lamf", "nois", "nghe", "ddocj", "vieets"].entries())
+    for (const [i, letters] of pick("ddi veef awn nguwr chowi lamf nois nghe ddocj vieets", "walk sleep drink sing work listen read write jump rest").entries())
       await step(`working ${letters}`, () => doubleTap(busy, `${variant} agent working`, letters, GAPS[i]));
     await step("agent working picture", async () => {
-      await type("xem");
+      await type(pick("xem", "look")[0]);
       const at = await button(SEND);
       touch([{ at, down: 0, up: 50 }]);
       await sleep(2500);
       picture(slug("3-agent-working-empty-box"));
-      await type("nuwax");
+      await type(pick("nuwax", "again")[0]);
       picture(slug("4-agent-working-typing"));
       await clear();
     });
