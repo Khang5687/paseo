@@ -26,7 +26,7 @@ export function useChatSends(agentId: string) {
     full,
     /** Those the pill stands for. */
     rest: useIsCovered(agentId) ? mine : mine.filter((card) => card !== full),
-    needs: mine.filter((card) => needsHim(card) && card.state !== "sending").map(({ id, state }) => `${id} ${state}`),
+    needs: mine.filter((card) => needsHim(card) && card.state !== "sending").map(keyOf),
     foldAll: () => openByKey(null),
     open: (card: SendCard) => {
       openByKey(keyOf(card));
@@ -38,5 +38,8 @@ export function useChatSends(agentId: string) {
 /** On its way without a tap of his now, so it takes no other card's turn. */
 const leaves = ({ state, byItself }: SendCard): boolean => state === "sending" && byItself;
 
-/** The countdown and a failure show in full, also after he folded the ask. */
-const keyOf = ({ id, state }: SendCard): string => (state === "holding" || state === "failed" || state === "unknown" ? `${id} ${state}` : id);
+/** The countdown and each failure show in full, also after he folded the ask or the failure before. */
+function keyOf({ id, state, stateAt }: SendCard): string {
+  if (state === "holding") return `${id} holding`;
+  return state === "failed" || state === "unknown" ? `${id} ${state} ${stateAt}` : id;
+}
