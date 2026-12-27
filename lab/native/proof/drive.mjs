@@ -146,9 +146,15 @@ async function openApp() {
   await sleep(6000);
 }
 const killApp = () => shell(`am force-stop ${APP}`);
-/** Adds the host the way a person does: Connect manually, host and port. */
+const inApp = id("menu-button");
+const onNewWorkspace = id("new-workspace-header");
+/** Adds the host the way a person does, unless the build already found it on localhost. */
 async function connectHost(variant) {
-  await tap("Connect manually", (node) => node.text === "Connect manually");
+  const manual = (node) => node.text === "Connect manually";
+  const first = await waitFor("the app", (node) => inApp(node) || manual(node));
+  if (inApp(first)) return;
+  tapNode(first);
+  await sleep(1500);
   const direct = await find(id("add-host-method-direct"));
   if (direct) {
     tapNode(direct);
@@ -164,13 +170,15 @@ async function connectHost(variant) {
   shell("input keyevent 66");
   await sleep(6000);
   if (await find(id("direct-host-input"))) await tap("Connect", id("direct-host-submit"));
-  await waitFor("the app with a host", (node) => node["resource-id"] === "menu-button");
+  await waitFor("the app with a host", inApp);
   shot(`${variant}-0-connected`);
 }
 /** Opens a workspace from the sidebar, whatever is on screen. */
 async function openWorkspace(workspaceId) {
   const row = idStarts("sidebar-workspace-row-");
-  const mine = (node) => row(node) && node["resource-id"].endsWith(`:${workspaceId}`);
+  const visible = (node) => Number(node.bounds?.match(/-?\d+/)?.[0]) >= 0;
+  const mine = (node) =>
+    row(node) && node["resource-id"].endsWith(`:${workspaceId}`) && visible(node);
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const found = await find(mine);
     if (found) {
@@ -186,9 +194,10 @@ async function openWorkspace(workspaceId) {
   }
   throw new Error("the workspace is not in the sidebar");
 }
-/** Leaves the chat on screen as it is, or opens it. */
+/** Leaves the chat on screen as it is, or opens it when the app came up somewhere else. */
 async function ensureBox(workspaceId) {
-  if (!(await find(isBox))) await openWorkspace(workspaceId);
+  const nodes = await screen();
+  if (!nodes.some(isBox) || nodes.some(onNewWorkspace)) await openWorkspace(workspaceId);
 }
 
 // ---- a picture for the photo picker ----
