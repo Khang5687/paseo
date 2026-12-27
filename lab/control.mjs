@@ -309,8 +309,8 @@ for (const variant of variants) {
       console.log(variant, "in the boxes:", JSON.stringify(await inBoxes()));
       await back();
       await say("e3-question-closed");
-      await back();
-      await sleep(1000);
+      shell(`input tap ${180 * DP} ${60 * DP}`);
+      await sleep(1500);
     });
     await film("f-run-card", async () => {
       await tap("code-block-run");

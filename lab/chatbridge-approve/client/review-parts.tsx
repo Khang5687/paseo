@@ -67,6 +67,11 @@ export function usePullToFold(onFold: (() => void) | null) {
   const fold = useRef(onFold);
   fold.current = onFold;
   const scrolls = useRef(false);
+  // The keyboard first: Android hands the cursor of a box that is gone to the next box, and the keyboard stays.
+  const foldNow = useRef(() => {
+    Keyboard.dismiss();
+    fold.current?.();
+  }).current;
   const [top, rest] = useMemo(() => {
     const handlers = (isFree: () => boolean): GestureResponderHandlers => {
       const back = () => Animated.spring(y, { toValue: 0, useNativeDriver: false, bounciness: 0, speed: 24 }).start();
@@ -77,15 +82,14 @@ export function usePullToFold(onFold: (() => void) | null) {
         onPanResponderMove: (_event, { dy }) => y.setValue(Math.max(0, dy)),
         onPanResponderRelease: (_event, { dy, vy }) => {
           if (dy < FOLD_AFTER && !(vy > FLICK && dy > 0)) return back();
-          Keyboard.dismiss();
-          fold.current?.();
+          foldNow();
         },
         onPanResponderTerminate: back,
       }).panHandlers;
     };
     return [handlers(() => true), handlers(() => !scrolls.current)];
-  }, [y]);
-  return { top, rest, scrolls, style: { transform: [{ translateY: y }] } };
+  }, [y, foldNow]);
+  return { top, rest, scrolls, fold: foldNow, style: { transform: [{ translateY: y }] } };
 }
 export type Pull = ReturnType<typeof usePullToFold>;
 
@@ -187,6 +191,7 @@ export function Problem({ text, styles }: { text: string | null; styles: CardSty
   return (
     <ScrollView
       nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
       onContentSizeChange={(_width, whole) => setHeight(whole)}
       style={[styles.problem, { minHeight: Math.min(height, styles.problemLeast.height) }]}
       contentContainerStyle={styles.problemContent}
@@ -246,6 +251,8 @@ export function BubbleList({ items, pull, styles }: { items: readonly { key: num
       <ScrollView
         ref={list}
         nestedScrollEnabled
+        // From the message box one tap on the words must do, not one to close the keyboard and one to edit.
+        keyboardShouldPersistTaps="handled"
         onContentSizeChange={(_width, height) => setLength(height)}
         onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
         onScroll={(event) => setAt(event.nativeEvent.contentOffset.y)}
@@ -390,12 +397,14 @@ export function Bubble({
 export function ChangeLine({
   text,
   undo,
+  icon = "Undo2",
   onUndo,
   styles,
   testID,
 }: {
   text: string;
   undo: string;
+  icon?: string;
   onUndo: () => void;
   styles: CardStyles;
   testID: string;
@@ -405,7 +414,7 @@ export function ChangeLine({
       <Text numberOfLines={1} style={styles.changedText}>
         {text}
       </Text>
-      <Link icon="Undo2" label={undo} onPress={onUndo} styles={styles} />
+      <Link icon={icon} label={undo} onPress={onUndo} styles={styles} />
     </View>
   );
 }
