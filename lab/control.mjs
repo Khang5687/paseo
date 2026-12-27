@@ -175,11 +175,44 @@ async function sendAndWatch(label, ms = 7000) {
     await sleep(60);
   }
 }
+/** Swipes the sheet down from a row of the list. The emulator is slow, so it says what it took. */
 const closeByList = async () => {
   const [x, y, w] = await box("composer-queue-list|composer-queue-notes");
-  swipe(x + w / 2 - 40, y + 20, x + w / 2 - 40, 780, 250);
-  await until("the sheet is gone", async () => !(await has("composer-queue-panel")));
+  const at = x + w / 2 - 40;
+  const ways = {
+    "swipe 250 ms": () => swipe(at, y + 12, at, 785, 250),
+    "swipe 120 ms": () => swipe(at, y + 12, at, 785, 120),
+    "swipe 700 ms": () => swipe(at, y + 12, at, 785, 700),
+    "steps": async () => {
+      const px = Math.round(at * DP);
+      shell(`input motionevent DOWN ${px} ${(y + 12) * DP}; for i in 1 2 3 4 5 6 7 8; do input motionevent MOVE ${px} $((${(y + 12) * DP} + i * ${Math.round(((785 - y - 12) * DP) / 8)})); done; input motionevent UP ${px} ${785 * DP}`);
+    },
+  };
+  for (const [name, act] of Object.entries(ways)) {
+    await act();
+    for (let left = 10; left > 0; left -= 1) {
+      if (!(await has("composer-queue-panel"))) {
+        console.log("closed by", name);
+        return;
+      }
+      await sleep(250);
+    }
+    console.log("still open after", name);
+  }
+  throw new Error("no swipe from the list closes the sheet");
 };
+async function tapWords(wanted) {
+  for (let left = 40; left > 0; left -= 1) {
+    const found = (await ask("texts")).find((text) => text.words === wanted && text.box[2] > 0);
+    if (found) {
+      const [x, y] = middle(found.box);
+      shell(`input tap ${x} ${y}`);
+      return;
+    }
+    await sleep(250);
+  }
+  throw new Error(`no words ${wanted}`);
+}
 const openList = async () => {
   await tap("composer-queue-pill|composer-queue-notes-pill");
   await box("composer-queue-panel");
@@ -218,13 +251,13 @@ try {
     await tapMessageBox();
     await until("the keyboard is up", keyboardUp);
     await sleep(1500);
-    await type("Also tell them the battery fix is in this build");
+    await type("Add the battery fix");
     await say("a2-typed");
     lag = 2500;
     await sleep(500);
     await sendAndWatch("first message");
     await say("a3-one-queued");
-    await type("Then check the links in the first post");
+    await type("Then check the links");
     await sendAndWatch("second message");
     await say("a4-two-queued");
     lag = 0;
@@ -265,7 +298,7 @@ try {
     await tap("composer-queue-menu-.*", 1);
     await sleep(1200);
     await say("b6-row-menu");
-    await tap("a11y:Edit queued message");
+    await tapWords("Edit queued message");
     await sleep(2500);
     await say("b7-edit");
     console.log("box", JSON.stringify((await words()).slice(-12)));
@@ -281,6 +314,17 @@ try {
     if (await has("composer-queue-panel")) await closeByList();
     await sleep(1000);
     await say("b10-end");
+    // The last message: a second tap on Send now lands where Stop is.
+    while (await has("composer-queue-pill")) {
+      await openList();
+      const [x, y] = middle(await box("a11y:Send queued message now", 0));
+      shell(`input tap ${x} ${y}; input tap ${x} ${y}`);
+      await sleep(2500);
+      if (await has("composer-queue-panel")) await closeByList();
+      await sleep(800);
+    }
+    await say("b11-sent-twice-tapped");
+    console.log("agent", (await host.fetchAgent({ agentId: agents.List }))?.agent.status);
   });
 
   await ask("skin", { skin: "bright" });
