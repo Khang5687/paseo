@@ -30,17 +30,20 @@ type NativeInput = (TextInput | PasteTextInputInstance) & {
 };
 
 /**
- * Whether `next` is `old` with a last change of the keyboard in it: "Eigh" to "Eight", "Tam" to
- * "Tám". What he types into an emptied input shares nothing with the old text.
+ * Whether `next` is `old` with a last change of the keyboard in it: "Eigh" to "Eight", "ư" to
+ * "ừ". What he types into an emptied input is short beside the old text, or has little of it.
  */
-function isChangeOf(old: string, next: string): boolean {
-  if (old === "" || next === "") return false;
+function isChangeOf(oldText: string, nextText: string): boolean {
+  if (oldText === "" || nextText === "") return false;
+  // Letters and their marks apart.
+  const old = oldText.normalize("NFD");
+  const next = nextText.normalize("NFD");
   const length = Math.min(old.length, next.length);
   let start = 0;
   while (start < length && old[start] === next[start]) start += 1;
   let end = 0;
   while (end < length - start && old.at(-1 - end) === next.at(-1 - end)) end += 1;
-  return start + end >= length / 2;
+  return start + end >= Math.max(old.length, next.length) / 2;
 }
 
 export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextInputProps>(
@@ -178,7 +181,11 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         // Send would send them twice.
         if (revision !== revisionRef.current) {
           if (!isAwaitingReplacementRef.current) return;
-          if (isChangeOf(resetTextRef.current, nextText)) return;
+          if (isChangeOf(resetTextRef.current, nextText)) {
+            // More late letters build on this one.
+            resetTextRef.current = nextText;
+            return;
+          }
         }
         textRef.current = nextText;
         // Soft and hardware keyboards type without touching the app's root view.

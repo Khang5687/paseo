@@ -103,6 +103,16 @@ const lastChange = oneof(
   constant((sent: string) => sent.slice(0, -1)),
 );
 
+/** New words that begin or end like the old ones. */
+const NEW_WORDS = [
+  { sent: "run the tests", next: "r" },
+  { sent: "run the tests", next: "s" },
+  { sent: "run the tests", next: "n" },
+  { sent: "hi", next: "hello" },
+  { sent: "fix it", next: "fix the other one" },
+  { sent: "ừ", next: "chạy" },
+];
+
 function sendWithLateChange(message: { sent: string; lastChange: (sent: string) => string }) {
   const late = message.lastChange(message.sent);
   act(() => listener()(message.sent));
@@ -119,9 +129,9 @@ function sendWithLateChange(message: { sent: string; lastChange: (sent: string) 
   expect(changes).toEqual([]);
 }
 
-/** A new letter stays, before and after the new input is there. */
-function typeRightAfterSend(next: string) {
-  act(() => listener()("before"));
+/** What he types into the emptied input stays, before and after the new input is there. */
+function typeRightAfterSend({ sent, next }: { sent: string; next: string }) {
+  act(() => listener()(sent));
   const oldListener = listener();
   act(() => {
     editorRef.current?.reset();
@@ -229,11 +239,31 @@ describe("EditingTextInputNative", () => {
       { minLength: 1, maxLength: 3 },
     );
     assertProperty(
-      property(messages, stringMatching(/^[A-Z]$/), (sentMessages, next) => {
+      property(messages, constantFrom(...NEW_WORDS), (sentMessages, next) => {
         sentMessages.forEach(sendWithLateChange);
         typeRightAfterSend(next);
       }),
     );
+  });
+
+  it.each([
+    { sent: "ư", late: ["ừ"] },
+    { sent: "a", late: ["á"] },
+    { sent: "Tam", late: ["Tám"] },
+    { sent: "Th", late: ["Thr", "Thre", "Three"] },
+  ])("drops the late $late on $sent", ({ sent, late }) => {
+    act(() =>
+      root?.render(
+        <EditingTextInput ref={editorRef} onChangeText={keepChange} onPasteImages={noop} />,
+      ),
+    );
+    act(() => listener()(sent));
+    const oldListener = listener();
+    act(() => {
+      editorRef.current?.reset();
+      for (const text of late) oldListener(text);
+    });
+    expect(editorRef.current?.getText()).toBe("");
   });
 
   it("restores focus after replacing a reset native input", () => {
