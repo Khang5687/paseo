@@ -1036,6 +1036,9 @@ export class MockLoadTestAgentSession implements AgentSession {
     if (this.activeTurn) {
       throw new Error("Mock load-test provider already has an active turn");
     }
+    if (promptToText(prompt).includes("LIMIT")) {
+      throw new Error("You have reached your usage limit. It resets at 3 PM.");
+    }
     if (this.remainingPromptRejections > 0) {
       this.remainingPromptRejections -= 1;
       throw new Error("Requested mock prompt rejection");
