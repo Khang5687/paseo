@@ -3,7 +3,7 @@ import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { i18n } from "@/i18n/i18next";
 
-function describeSendError(error: unknown, failedToSendMessage: string | undefined): string {
+export function describeSendError(error: unknown, failedToSendMessage?: string): string {
   // A lost connection reads as raw transport text ("Transport closed (code 1005)"), so say it in
   // plain words. A message that never left (no "unknown" outcome) is not on the host; the text
   // stays in the box. One that left may have run there, so its delivery is unconfirmed.
@@ -56,6 +56,13 @@ function collectManagedAttachmentIds(attachments: readonly unknown[]): string[] 
   return ids;
 }
 
+interface AgentInputDelivery<TAttachment> {
+  message: string;
+  attachments: TAttachment[];
+  /** Frees the box for the next message before this one's end: the to-send list has it. */
+  letGo: () => void;
+}
+
 export interface AgentInputSubmitActionInput<TAttachment> {
   message: string;
   attachments: TAttachment[];
@@ -66,8 +73,8 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   isAgentRunning: boolean;
   canSubmit: boolean;
   /** Resolves once the host has the message in its queue. */
-  queueMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
-  submitMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
+  queueMessage: (input: AgentInputDelivery<TAttachment>) => Promise<void>;
+  submitMessage: (input: AgentInputDelivery<TAttachment>) => Promise<void>;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
   /** Empties the box: the message is on its way. */
   clearInput: () => void;
@@ -117,14 +124,20 @@ export async function submitAgentInput<TAttachment>(
     const submittedRevision = shouldClearOnSubmit ? input.getDraftRevision() : null;
     input.setSendError(null);
     input.setIsProcessing(true);
+    // Once: by the end of this send the box may be busy with another.
+    let isHeld = true;
+    const letGo = () => {
+      if (isHeld) input.setIsProcessing(false);
+      isHeld = false;
+    };
 
     try {
       const deliver = shouldQueue ? input.queueMessage : input.submitMessage;
-      await deliver({ message: trimmedMessage, attachments });
+      await deliver({ message: trimmedMessage, attachments, letGo });
       if (!shouldClearOnSubmit || input.getDraftRevision() === submittedRevision) {
         input.clearDraft("sent");
       }
-      input.setIsProcessing(false);
+      letGo();
       return shouldQueue ? "queued" : "submitted";
     } catch (error) {
       input.onSubmitError?.(error);
@@ -132,7 +145,7 @@ export async function submitAgentInput<TAttachment>(
       if (!(error instanceof SubmitErrorShownByCaller)) {
         input.setSendError(describeSendError(error, input.failedToSendMessage));
       }
-      input.setIsProcessing(false);
+      letGo();
       return "failed";
     }
   } finally {

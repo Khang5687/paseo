@@ -2,6 +2,7 @@ import type { SendShortcut } from "@/hooks/use-settings";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
 import type { MessagePayload, TextReplacement } from "@/composer/types";
+import type { PromptSelection } from "@/rich-text";
 
 export type SendBehavior = ActiveTurnBehavior | "queue";
 
@@ -305,6 +306,17 @@ export function resolveComposerSurfaceText(
  */
 export function resolvePromptResetKey(currentKey: string, replacement: TextReplacement): string {
   return replacement.kind === "replace" ? currentKey : replacement.key;
+}
+
+/** The caret stays in his own words when text comes in above them; else the editor places it. */
+export function resolveCaretBelow(
+  replacement: TextReplacement,
+  oldLength: number,
+  caret: PromptSelection,
+): PromptSelection | undefined {
+  const added = replacement.text.length - oldLength;
+  if (!replacement.isAboveCaret || added <= 0) return undefined;
+  return { start: caret.start + added, end: caret.end + added };
 }
 
 /** A retained caret must fit the text the remounted editor shows. */

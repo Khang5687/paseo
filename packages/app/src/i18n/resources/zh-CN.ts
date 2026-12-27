@@ -393,6 +393,7 @@ export const zhCN: TranslationResources = {
     },
     sendingPhotos_one: "正在发送 {{count}} 张照片…",
     sendingPhotos_other: "正在发送第 {{current}} 张，共 {{count}} 张照片…",
+    comesBackToEmptyBox: "此输入框清空后，“{{message}}”会回到这里。",
     messageDeclinesRequest: "发送消息会拒绝上面的请求。",
     sendInBackground: {
       notice_one: "正在向 {{chat}} 发送 {{count}} 张照片",

@@ -183,6 +183,7 @@ describe("submitAgentInput", () => {
     expect(submitMessage).toHaveBeenCalledWith({
       message: "hello world",
       attachments: [],
+      letGo: expect.any(Function),
     });
     expect(clearInput).toHaveBeenCalledOnce();
     expect(setSendError).toHaveBeenCalledWith(null);
@@ -274,6 +275,7 @@ describe("submitAgentInput", () => {
     expect(submitMessage).toHaveBeenCalledWith({
       message: "keep me",
       attachments,
+      letGo: expect.any(Function),
     });
     expect(clearInput).not.toHaveBeenCalled();
     expect(setSendError).toHaveBeenCalledWith(null);
@@ -286,7 +288,7 @@ describe("submitAgentInput", () => {
     expect(clearDraft).toHaveBeenCalledWith("sent");
   });
 
-  function queueingComposer(queueMessage: () => Promise<void>) {
+  function queueingComposer(queueMessage: (input: { letGo: () => void }) => Promise<void>) {
     const composer = {
       text: "  queued message  ",
       attachments: [{ id: "img-1" }],
@@ -338,6 +340,28 @@ describe("submitAgentInput", () => {
     await expect(result).resolves.toBe("queued");
     expect(composer).toMatchObject({ draft: "sent", isProcessing: false, error: null });
     expect(sent).toEqual([]);
+  });
+
+  it("a send that let go of the box does not free it again from a later one", async () => {
+    const ends = [createDeferredPromise<void>(), createDeferredPromise<void>()];
+    const letGo: Array<() => void> = [];
+    const { composer, submit } = queueingComposer((input) => {
+      letGo.push(input.letGo);
+      return ends[letGo.length - 1]!.promise;
+    });
+
+    const first = submit();
+    letGo[0]!();
+    expect(composer.isProcessing).toBe(false);
+    composer.text = "the next one";
+    const second = submit();
+    expect(composer.isProcessing).toBe(true);
+    ends[0]!.resolve();
+    await first;
+    expect(composer.isProcessing).toBe(true);
+    ends[1]!.resolve();
+    await second;
+    expect(composer.isProcessing).toBe(false);
   });
 
   it("restores the composer when the host does not accept a queued message", async () => {
@@ -504,6 +528,7 @@ describe("submitAgentInput", () => {
     expect(submitMessage).toHaveBeenCalledWith({
       message: "",
       attachments: [],
+      letGo: expect.any(Function),
     });
     expect(clearDraft).toHaveBeenCalledWith("sent");
   });
