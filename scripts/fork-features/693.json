@@ -7,7 +7,8 @@
     "packages/app/src/plugins/composer-pill-items/index.browser.test.tsx",
     "packages/app/src/plugins/evaluate.test.ts",
     "packages/app/src/questions/answer-message.test.ts",
-    "packages/app/src/side-topics/chip.browser.test.tsx"
+    "packages/app/src/side-topics/chip.browser.test.tsx",
+    "packages/app/src/utils/typing-in-chat.test.ts"
   ],
   "e2e": [
     "packages/app/e2e/browser/agent-heartbeats-pill.spec.ts",

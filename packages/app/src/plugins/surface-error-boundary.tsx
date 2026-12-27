@@ -9,7 +9,8 @@ interface SurfaceErrorBoundaryProps {
   resetKey?: unknown;
   Surface: unknown;
   renderError?(error: string): ReactNode;
-  onFailed?(): void;
+  /** Told the error, which the caller then shows itself: nothing is drawn here. */
+  onFailed?(error: unknown): void;
 }
 
 export function SurfaceErrorBoundary({
@@ -23,7 +24,7 @@ export function SurfaceErrorBoundary({
   const handleError = useCallback(
     (error: unknown, componentStack: string | null | undefined) => {
       console.warn("[Plugins] Surface render failed", error, componentStack);
-      onFailed?.();
+      onFailed?.(error);
     },
     [onFailed],
   );
@@ -31,11 +32,15 @@ export function SurfaceErrorBoundary({
     <RenderErrorBoundary
       resetKeys={[installation, resetKey, Surface]}
       onError={handleError}
-      renderError={renderError ?? renderPluginFailed}
+      renderError={onFailed ? renderNothing : (renderError ?? renderPluginFailed)}
     >
       {children}
     </RenderErrorBoundary>
   );
+}
+
+function renderNothing() {
+  return null;
 }
 
 function renderPluginFailed(error: string) {

@@ -20,8 +20,8 @@ interface PluginChatItemHostProps<Target extends ChatItemProps> {
   /** The chat the item belongs to, handed to the component as props. Keep the object stable. */
   target: Target;
   Component: ComponentType<ChatItemHostProps & Target>;
-  /** The component threw and is not drawn. Keep the function stable. */
-  onFailed?(): void;
+  /** Told the error when the component throws, in place of drawing it. Keep the function stable. */
+  onFailed?(error: unknown): void;
 }
 
 /** Draws one plugin component for one chat, behind its own error boundary and environment. */

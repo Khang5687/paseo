@@ -12,6 +12,7 @@ import { SideTopicsChip } from "@/side-topics/chip";
 import type * as PluginsModule from "@/plugins";
 import { useSideTopicsStore } from "@/side-topics/store";
 import { useSessionStore, type Agent } from "@/stores/session-store";
+import { cardFailed, forgetCardFailure } from "@/plugins/composer-cards/failed-cards";
 import { find, mountInApp, press, unmountFromApp } from "@/test/mount-in-app";
 import { workspaceRef } from "@/workspace/ref";
 import { AgentTracks } from "./agent-tracks";
@@ -239,4 +240,16 @@ it("keeps an open list open when side topics arrive, get an answer or are read",
     expect(find("background-work")).toBe(pill);
     expect(find("background-work-panel")).not.toBeNull();
   }
+});
+
+it("says that a plugin's card crashed, and why in the list", async () => {
+  await rowOf(1280, false);
+  expect(find("plugin-card-failed")).toBeNull();
+  const chat = `${HOST}:${AGENT}`;
+  await act(async () => cardFailed({ chat, id: "posts/card", plugin: "posts", error: "boom" }));
+  expect(find("plugin-card-failed")?.textContent).toBe("Plugin card failed");
+  await press("plugin-card-failed");
+  await expect.poll(() => document.body.textContent).toContain("posts: boom");
+  await act(async () => forgetCardFailure(chat, "posts/card"));
+  expect(find("plugin-card-failed")).toBeNull();
 });

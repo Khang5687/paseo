@@ -732,6 +732,7 @@ export const ru: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Сбой карточки плагина",
     sending: "Отправка…",
     diagram: {
       diagram: "Диаграмма",

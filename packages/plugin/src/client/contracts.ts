@@ -711,7 +711,8 @@ export interface PluginComposerCardPlace {
   open(): void;
   /**
    * Asks for the place, or takes the ask back. The first card that asked opens when the place is
-   * free. An open card stays open until `fold()` or `close()`.
+   * free. An open card stays open until `fold()` or `close()`. On a phone, a card whose plugin has
+   * a pill with `asksUser` waits while the user types in the message box.
    */
   wantsOpen(wants: boolean): void;
   /** For the user's tap to fold it: leaves the place empty, and takes the ask back. */

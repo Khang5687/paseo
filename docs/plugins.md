@@ -1069,7 +1069,7 @@ chat cannot nest itself.
 
 `place.ts` holds which card is open, by chat and outside React, so a tab he comes back to shows the
 card he left open. The place is an offer: a plugin that does not read `isOpen` draws as it always
-did. Folding leaves the place empty, so his tap to see the chat never brings up another card; a card that is done gives the place on. Nothing but `open()`, his own tap, takes the place from an open card, because he may be typing
+did. Folding leaves the place empty, so his tap to see the chat never brings up another card; a card that is done gives the place on. On a phone a card also waits while he types in the message box, so it never takes the chat from under his thumbs. Only a card whose plugin has an `asksUser` pill waits: without the pill nothing would say that it is there. Nothing but `open()`, his own tap, takes the place from an open card, because he may be typing
 in it.
 
 `ComposerCardCap` (`packages/app/src/composer/dock/`) bounds the height. On native it follows the
