@@ -480,9 +480,12 @@ describe("t=0 compact mobile workspace switch cover", () => {
     await advanceFrames(SWITCH_SPINNER_DELAY_MS - 1);
     expect(opacityOf(h.maskHost())).toBe("1");
     expect(opacityOf(h.indicatorHost())).toBe("0");
+    // Only out of the layout does an Android spinner stop drawing frames.
+    expect(getComputedStyle(h.indicatorHost()).display).toBe("none");
 
     await advanceFrames(3 * FRAME_MS);
     expect(opacityOf(h.indicatorHost())).toBe("1");
+    expect(getComputedStyle(h.indicatorHost()).display).toBe("flex");
   });
 
   it("never arms the spinner when the destination is ready before the delay", async () => {
@@ -518,6 +521,7 @@ describe("t=0 compact mobile workspace switch cover", () => {
 
     await expect.poll(() => opacityOf(h.maskHost())).toBe("0");
     expect(opacityOf(h.indicatorHost())).toBe("0");
+    expect(getComputedStyle(h.indicatorHost()).display).toBe("none");
     expect(h.getController().getSnapshot()).toBeNull();
   });
 
