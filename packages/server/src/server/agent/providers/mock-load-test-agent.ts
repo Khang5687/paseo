@@ -956,6 +956,7 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly streamingAssistantResponse: string | null;
   private readonly streamingAssistantIntervalMs: number;
   private readonly rewindError: string | null;
+  private limitedTries = 0;
   private remainingPromptRejections: number;
   private remainingSteerFailures: number;
   private readonly compactions: MockCompaction[];
@@ -1036,7 +1037,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     if (this.activeTurn) {
       throw new Error("Mock load-test provider already has an active turn");
     }
-    if (promptToText(prompt).includes("LIMIT")) {
+    if (promptToText(prompt).includes("LIMIT") && this.limitedTries++ < 1) {
       throw new Error("You have reached your usage limit. It resets at 3 PM.");
     }
     if (this.remainingPromptRejections > 0) {

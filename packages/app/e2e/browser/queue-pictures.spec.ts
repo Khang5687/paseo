@@ -105,13 +105,15 @@ for (const [name, size] of [["phone", { width: 360, height: 792 }], ["mac", { wi
       await shoot(page, `not-sent-${name}`);
       await open(page);
       await shoot(page, `not-sent-${name}-open`);
+      await page.getByTestId("composer-queue-pause-toggle").click();
+      await expect(page.getByTestId("user-message")).toHaveCount(5, { timeout: 30_000 });
+      await page.waitForTimeout(4000);
+      await shoot(page, `resumed-${name}`, ["light"]);
       if (name === "phone") {
-        await close(page);
         await textSize(page, 18, 18);
         await page.reload();
-        await expect(pill(page)).toContainText("Not sent", { timeout: 60_000 });
-        await open(page);
-        await shoot(page, "not-sent-phone-18-open", ["light"]);
+        await page.waitForTimeout(3000);
+        await shoot(page, "resumed-phone-18", ["light"]);
       }
     } finally {
       await agent.cleanup();
