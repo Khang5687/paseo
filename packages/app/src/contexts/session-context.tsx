@@ -224,6 +224,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       timestamp: string;
       notification?: AgentAttentionNotificationPayload;
     }) => {
+      // An older host leaves the words of the notification to the chat's last reply here.
+      viewedTimelineSyncRef.current?.flushStreamAgent(params.agentId);
       deliverAgentAttentionOsNotification({
         serverId,
         params,
