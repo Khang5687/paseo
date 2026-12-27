@@ -194,6 +194,10 @@ for (const variant of variants) {
     await sleep(4000);
     await ask("skin", { skin: "bright" });
     await press("plugin-execution-approval-allow").catch((error) => console.log(String(error).slice(0, 200)));
+    // One question for each plugin.
+    await sleep(3000);
+    await press("plugin-execution-approval-allow").catch((error) => console.log(String(error).slice(0, 200)));
+    await sleep(1500);
     await sleep(3000);
 
     // What the variant before this one left.

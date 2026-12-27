@@ -142,7 +142,8 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     // As wide as its word: a slip from Remove must not land on it.
     done: { flexGrow: 0, flexShrink: 0, flexBasis: "auto", minWidth: 104, marginLeft: "auto" },
     /** His change, over the buttons, where no scroll hides it. */
-    changedRow: { paddingHorizontal: PAD },
+    // Gives way only when the words are at their least already: the buttons must stay in the card.
+    changedRow: { flexShrink: 1, minHeight: 0, overflow: "hidden", paddingHorizontal: PAD },
     tiles: { flexShrink: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: 8 },
     picture: { width: 84, height: 84, borderRadius: 10, overflow: "hidden", backgroundColor: c.surface2 },
     pictureAlone: { width: 200, height: 150, borderRadius: 12, overflow: "hidden", backgroundColor: c.surface2 },

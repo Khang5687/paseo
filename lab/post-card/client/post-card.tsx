@@ -529,7 +529,7 @@ export function PostLine({
   const moving = card.state === "ready" || card.state === "posting";
   return (
     <View style={styles.line} {...finger} testID={done ? "post-card-done" : "post-card-line"}>
-      <Pressable accessibilityRole="button" onPress={guard(done ? openLink : onOpen)} style={styles.linePress} testID="post-card-line-open">
+      <Pressable accessibilityRole="button" disabled={resting} onPress={guard(done ? openLink : onOpen)} style={styles.linePress} testID="post-card-line-open">
         {done ? (
           <Icon name="Check" size={18} color={styles.success.color} />
         ) : moving ? (
