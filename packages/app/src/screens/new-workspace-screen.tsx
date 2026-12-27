@@ -2,7 +2,6 @@ import { useAddHost } from "@/hosts/add-host";
 import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
 import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
-import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import {
   useCallback,
@@ -148,7 +147,12 @@ import {
   type NewWorkspaceProjectChoice,
   useNewWorkspaceProjectPicker,
 } from "./new-workspace/project-picker";
-import { createNewWorkspace, type WorkspaceCreationResult } from "./new-workspace/create-workspace";
+import {
+  createNewWorkspace,
+  prepareNewWorkspaceChat,
+  type CreationIdentity,
+  type WorkspaceCreationResult,
+} from "./new-workspace/create-workspace";
 import {
   useExistingWorktrees,
   useProjectWorktrees,
@@ -377,11 +381,13 @@ interface CreateChatAgentInput {
     withInitialAgent: boolean;
     agent?: CreateWorkspaceRequestOptions["agent"];
     onEvent?: (snapshot: CreationSnapshot) => void;
+    identity?: CreationIdentity;
   }) => Promise<WorkspaceCreationResult>;
   serverId: string;
   draftKey: string;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
-  draftId?: string;
+  /** The ids this screen made up, for a chat no earlier send has ids for. */
+  identity: CreationIdentity;
   draftContextScopeKey: string | null;
   supportsForgeSearch: boolean;
   /** Start the chat hidden from agents (docs/hidden-chats.md). */
@@ -469,7 +475,10 @@ function initialAgentStart(input: {
 
 async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<SubmitOutcome> {
   const { payload, composerState, ensureWorkspace, serverId, clearDraft } = input;
-  const clearConsumedDraft = captureWorkspaceDraftCleanup(input);
+  const clearConsumedDraft = captureWorkspaceDraftCleanup({
+    ...input,
+    draftId: input.identity.draftId,
+  });
   const { text, attachments, cwd, spoken } = payload;
   if (!composerState) {
     throw new Error(input.labels.composerStateRequired);
@@ -488,13 +497,16 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
   const wirePayload = splitComposerAttachmentsForSubmit(attachments, {
     format: attachmentSubmitFormat,
   });
-  const imagePayload =
-    wirePayload.images.length > 0
-      ? await prepareImageAttachmentsForSend({
-          client: input.resolveClient(),
-          images: wirePayload.images,
-        })
-      : {};
+  const start = initialAgentStart({ text, spoken, hiddenFromAgents: input.hiddenFromAgents });
+  const sent = await prepareNewWorkspaceChat({
+    draftKey: input.draftKey,
+    identity: input.identity,
+    prompt: start.initialPrompt,
+    images: wirePayload.images,
+    resolveClient: input.resolveClient,
+  });
+  const { imagePayload } = sent;
+  const { draftId } = sent.identity;
   const mergedAttachments = [
     ...(wirePayload.attachments ?? []),
     ...(imagePayload.attachments ?? []),
@@ -514,8 +526,9 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
         : {}),
     },
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
-    ...initialAgentStart({ text, spoken, hiddenFromAgents: input.hiddenFromAgents }),
-    clientMessageId: `${input.draftId}:initial-message`,
+    ...start,
+    ...(sent.prompt ? { initialPrompt: sent.prompt } : {}),
+    clientMessageId: `${draftId}:initial-message`,
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     attachments: mergedAttachments.length > 0 ? mergedAttachments : undefined,
     attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
@@ -531,6 +544,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
       attachments: workspaceNamingAttachments,
       withInitialAgent: true,
       agent: initialAgent,
+      identity: sent.identity,
       onEvent: (snapshot) => {
         if (!snapshot.workspace || navigated) return;
         navigated = true;
@@ -553,7 +567,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
           isStillOnCreateScreen: input.isStillOnCreateScreen,
           serverId,
           clearDraft,
-          draftId: input.draftId,
+          draftId,
           initialSetup,
           workspaceId: workspace.id,
           workspaceDirectory: workspace.workspaceDirectory,
@@ -565,9 +579,11 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
           agentCreation,
           hiddenFromAgents: input.hiddenFromAgents,
         });
+        if (delivery.outcome === "navigated") void sent.forget();
       },
     });
     if (!agent) throw new Error("Workspace creation returned no agent");
+    await sent.forget();
     return agent;
   };
   // A retry after a failed agent start belongs to the ready workspace's draft, not to this creation.
@@ -1395,12 +1411,14 @@ export function NewWorkspaceScreen({
       withInitialAgent: boolean;
       agent?: CreateWorkspaceRequestOptions["agent"];
       onEvent?: (snapshot: CreationSnapshot) => void;
+      identity?: CreationIdentity;
     }) => {
       if (creationResult.workspace) {
         return creationResult;
       }
+      const identity = input.identity ?? creationIdentity;
       const creation = {
-        idempotencyKey: creationIdentity.draftId,
+        idempotencyKey: identity.draftId,
         launchTarget,
         metadata: setup.getSnapshot().metadata,
         withInitialAgent: input.withInitialAgent,
@@ -1457,7 +1475,7 @@ export function NewWorkspaceScreen({
           project: selectedProject,
           isolation: createsWorktree ? "worktree" : "local",
           sourceDirectory: workingDirectory,
-          worktreeSlug: creationIdentity.worktreeSlug,
+          worktreeSlug: identity.worktreeSlug,
           checkoutRequest,
           branchName: setup.getSnapshot().branch,
         },
@@ -1526,7 +1544,7 @@ export function NewWorkspaceScreen({
           serverId: selectedServerId,
           clearDraft: chatDraft.clear,
           draftKey,
-          draftId: creationIdentity.draftId,
+          identity: creationIdentity,
           draftContextScopeKey,
           supportsForgeSearch,
           hiddenFromAgents: supportsHiddenChats && hiddenFromAgents,
