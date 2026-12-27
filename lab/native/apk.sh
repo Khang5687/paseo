@@ -4,6 +4,8 @@ set -euo pipefail
 sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
 df -h / | tail -1
 [[ $LABEL == *own* || $LABEL == *boot* ]] && pairs=$VARIANTS || pairs=${VARIANTS##* }
+# "ownlast": one app of this run's own, from the last variant, for all of them.
+[[ $LABEL != *ownlast* ]] || pairs=${VARIANTS##* }
 mkdir -p /tmp/apk
 for pair in $pairs; do
 # now-empty has the native code of now.

@@ -197,6 +197,51 @@ function isCoverDrawn() {
   )?.memoizedProps.value;
   return coverRuntime ? coverRuntime.covering.value === true : isSwitchCoverUp();
 }
+const holdsWords = (props, words) =>
+  (typeof props === "string" ? [props] : [props?.children, props?.text, props?.message]).some(
+    (word) => typeof word === "string" && word.includes(words),
+  );
+function isInside(fiber, testID) {
+  for (let node = fiber; node; node = node.return) if (testIdOf(node) === testID) return true;
+  return false;
+}
+/** Looks only at what a drawing changed: the whole tree each time took 0.5 s of the thread in a tap on a notification. */
+function chatArrived(root, until) {
+  until.coverUp ??= isSwitchCoverUp();
+  let panel = null;
+  changed(root.current, (fiber) => {
+    // The panel of the chat is the one on screen.
+    if (testIdOf(fiber) === until.chat && fiber.memoizedProps.active === true) panel = fiber;
+    else if (switchCover && fiber.type === switchCover)
+      until.coverUp = Boolean(fiber.memoizedProps.value);
+    else if (
+      until.news &&
+      !until.fresh &&
+      holdsWords(fiber.memoizedProps, until.news) &&
+      isInside(fiber, until.chat)
+    )
+      until.fresh = true;
+    return false;
+  });
+  if (panel) until.panelAt ??= performance.now();
+  if (panel && !until.shownAt) {
+    if (hasMessage(panel)) until.messageAt ??= performance.now();
+    // The app covers the messages with a loading state until the list has placed them, and the
+    // whole chat with a cover while the drawer slides.
+    const covers = ["agent-initial-fill", "agent-history-overlay"];
+    until.placing = Boolean(walk(panel.child, (node) => covers.includes(testIdOf(node))));
+    // The words that came to the host after the phone last had the chat, when it had them before the tap.
+    if (until.news)
+      until.fresh ||= Boolean(
+        walk(panel.child, ({ memoizedProps }) => holdsWords(memoizedProps, until.news)),
+      );
+  }
+  if (!until.messageAt) return false;
+  if (!until.placing) until.placedAt ??= performance.now();
+  if (!until.placing && !until.unmaskedAt && !isCoverDrawn()) until.unmaskedAt = performance.now();
+  if (!until.placing && !until.coverUp) until.shownAt ??= performance.now();
+  return Boolean(until.shownAt) && (!until.news || Boolean(until.fresh));
+}
 function matches(root, until) {
   // The chat as he left it, in the cover under the sidebar: when it is there, before the real one.
   if (until.look && !until.lookAt && changed(root.current, (fiber) => testIdOf(fiber) === "lab-look")) {
@@ -206,39 +251,7 @@ function matches(root, until) {
   if (until.boot) return bootArrived(root, until);
   if (until.diff) return diffArrived(root, until);
   if (until.chat) {
-    // The panel of the chat is the one on screen, and it has a message in it.
-    changed(root.current, (fiber) => {
-      if (testIdOf(fiber) === until.chat && fiber.memoizedProps.active === true) {
-        until.panel = fiber;
-        until.panelAt ??= performance.now();
-      }
-      return false;
-    });
-    const { panel } = until;
-    if (!panel || !(hasMessage(panel) || (panel.alternate && hasMessage(panel.alternate))))
-      return false;
-    until.messageAt ??= performance.now();
-    // The app covers the messages with a loading state until the list has placed them, and the
-    // whole chat with a cover while the drawer slides.
-    const now = walk(
-      root.current,
-      (node) => testIdOf(node) === until.chat && node.memoizedProps.active === true,
-    );
-    const covers = ["agent-initial-fill", "agent-history-overlay"];
-    const isPlacing =
-      !now || Boolean(walk(now.child, (node) => covers.includes(testIdOf(node))));
-    if (!isPlacing) until.placedAt ??= performance.now();
-    if (!isPlacing && !until.unmaskedAt && !isCoverDrawn()) until.unmaskedAt = performance.now();
-    const isCovered = isPlacing || isSwitchCoverUp();
-    if (!isCovered) until.shownAt ??= performance.now();
-    if (isCovered || !until.news) return !isCovered;
-    // The words that came to the host after the phone last had the chat.
-    return Boolean(walk(now.child, ({ memoizedProps: props }) => {
-      const words = typeof props === "string" ? props : [props?.children, props?.text, props?.message];
-      return typeof words === "string"
-        ? words.includes(until.news)
-        : words.some((word) => typeof word === "string" && word.includes(until.news));
-    }));
+    return chatArrived(root, until);
   }
   // A page built ahead is in the tree before the tap, on a screen the navigator keeps at 0.
   return Boolean(
