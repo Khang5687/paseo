@@ -27,7 +27,7 @@ Shows the owner every public post an agent wrote for him before it goes out: who
 
 ## Look
 
-At most one card is open above the message box, and only when it needs his tap. All other posts of the chat are in one pill in the line above the box (`client/post-pill.tsx`): a tap opens the list, with Cancel where the post can still be stopped. What the pill and the open card share is in `client/use-chat-posts.ts`.
+At most one card is open above the message box, and only when it needs his tap. All other posts of the chat are in two pills in the line above the box (`client/post-pill.tsx`): what waits for him stands first, what goes on without him after his queue. A tap opens the list, with Cancel where the post can still be stopped; one post that waits opens at once. What the pills and the open card share is in `client/use-chat-posts.ts`.
 
 `client/copied/` and `server/copied/` hold files of the send card (chatbridge `paseo-plugin/`), because Paseo refuses an import from outside a plugin's folder. Change them there, then copy them here; `server/copied/copied.test.ts` fails while they differ. What only a post has is in `client/`.
 

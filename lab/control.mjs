@@ -202,16 +202,16 @@ for (const variant of variants) {
 
     // PILL: both plugins as one pill each, and at most one open card of each.
     const mode = (words) => writeFileSync("/tmp/fake-chat/mode", words);
-    const pillBox = async (kind, left = 30) => {
+    const pillBox = async (kind, says, left = 30) => {
       for (; left > 0; left -= 1) {
-        const [found] = (await ask("boxes", { pattern: "^$", label: `the ${kind}s? of this chat` })).filter((b) => b.box?.[3] > 0);
+        const [found] = (await ask("boxes", { pattern: "^$", label: `${says}.*the ${kind}s? of this chat` })).filter((b) => b.box?.[3] > 0);
         if (found) return found;
         await sleep(1000);
       }
       throw new Error(`no pill for the ${kind}s`);
     };
-    const tapPill = async (kind) => {
-      const { id, box: [x, y, w, h] } = await pillBox(kind);
+    const tapPill = async (kind, says = "") => {
+      const { id, box: [x, y, w, h] } = await pillBox(kind, says);
       console.log(variant, "pill:", id, [x, y, w, h].join(" "));
       shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
       await waitFor(id.includes("Opens the") ? (kind === "post" ? "post-card" : "send-card") : "work-row");
@@ -286,7 +286,7 @@ for (const variant of variants) {
       await tap("message-input-root");
       await type("MyDraft");
       await say("p7-draft-keyboard");
-      await tapPill("post");
+      await tapPill("post", "Agent posts");
       await say("p8-list-from-keyboard");
       await tap("work-row-open", 0);
       await waitFor("post-card");
@@ -297,7 +297,7 @@ for (const variant of variants) {
     await film("q-post-fails", async () => {
       const ready = listOf(poster).find((p) => p.state === "ready");
       post3(["take", ready.id, "--out", "/tmp/taken"]);
-      await expectWords(/^Post waits \+2$|^Posting/);
+      await expectWords(/^Posting/);
       await say("q1-posting");
       post3(["failed", ready.id, "The forum asked for a new login."]);
       await waitFor("post-card");
@@ -359,8 +359,8 @@ for (const variant of variants) {
       await say("t2-post-asks");
       await tap("send-card-main");
       await gone("post-card");
-      await say("t3-two-pills");
-      await tapPill("message");
+      await say("t3-four-pills");
+      await tapPill("message", "Send [0-9]");
       await say("t4-list-with-cancel");
       await tap("work-row-action", 0);
       await waitFor("send-card");
@@ -424,7 +424,7 @@ for (const variant of variants) {
       await ask("go", { serverId, workspaceId: chats[poster] });
       await sleep(4000);
       await say("u4-posts-chat");
-      await tapPill("post");
+      await tapPill("post", "Agent posts|Posting");
       await say("u5-posts-list");
     });
   } catch (error) {

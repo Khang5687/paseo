@@ -10,35 +10,42 @@ import { aboutText, isDone, lineText, needsHim } from "./wording";
 const isTrouble = (card: PostCard): boolean => needsHim(card) && card.state !== "waiting" && card.state !== "copied";
 const waitsForHim = (card: PostCard): boolean => card.state === "waiting" || card.state === "copied";
 
-/** This chat's posts that are not open as a card, in the line above the message box. */
-export function PostPill({ agentId, openPopover }: PluginComposerPillItemProps) {
-  const { mine, rest, now, open } = useChatPosts(agentId);
-  const lastOut = Math.max(0, ...mine.filter(isDone).map(({ stateAt }) => stateAt)) || null;
-  const fresh = useJustNow(lastOut, now);
-  const inState = (is: (card: PostCard) => boolean) => rest.filter(is);
-  const trouble = inState(isTrouble);
-  const waiting = inState(waitsForHim);
-  const posting = inState(({ state }) => state === "posting");
-  const ready = inState(({ state }) => state === "ready");
-  const planned = inState(({ state }) => state === "planned");
-  const changing = inState(({ state }) => state === "changing");
+/** This chat's posts that wait for him and are not open as a card. It stands first in the line above the message box. */
+export function WaitingPosts({ agentId, openPopover }: PluginComposerPillItemProps) {
+  const { rest, open } = useChatPosts(agentId);
+  const trouble = rest.filter(isTrouble);
+  const waiting = rest.filter(waitsForHim);
   const [bad] = trouble;
-  const [only, ...others] = rest.filter((card) => !isDone(card));
   const pill = pillOf([
     { count: trouble.length, one: bad?.state === "unclear" ? "Is it out?" : bad?.state === "posted" ? "Other words out" : "Not posted", many: `${trouble.length} posts to check`, icon: "TriangleAlert" },
     { count: waiting.length, one: "Post waits", many: `${waiting.length} posts wait`, icon: "MessageSquareQuote" },
+  ]);
+  if (!pill) return null;
+  const [first, ...others] = [...trouble, ...waiting];
+  // A list of one would be a tap for nothing.
+  if (first && others.length === 0) {
+    return <ComposerPill icon={pill.icon} label={pill.label} title={`${pill.label}. Opens the post of this chat.`} onPress={() => open(first)} />;
+  }
+  return <ComposerPill icon={pill.icon} label={pill.label} title={`${pill.label}. Shows the posts of this chat.`} onPress={() => openPopover(PostList)} />;
+}
+
+/** This chat's posts that go on without him, after his queue and what runs. */
+export function PostsUnderWay({ agentId, openPopover }: PluginComposerPillItemProps) {
+  const { mine, rest, now } = useChatPosts(agentId);
+  const lastOut = Math.max(0, ...mine.filter(isDone).map(({ stateAt }) => stateAt)) || null;
+  const fresh = useJustNow(lastOut, now);
+  const inState = (is: PostCard["state"]) => rest.filter(({ state }) => state === is);
+  const [posting, ready, planned, changing] = [inState("posting"), inState("ready"), inState("planned"), inState("changing")];
+  const isIdle = posting.length + ready.length + planned.length + changing.length === 0;
+  const pill = pillOf([
     { count: posting.length, one: "Posting…", many: `Posting ${posting.length}`, icon: "MessageSquareQuote" },
     // Approved, but no agent took it yet: "posting" would not be true.
     { count: ready.length, one: "Agent posts it", many: `Agent posts ${ready.length}`, icon: "MessageSquareQuote" },
     { count: planned.length, one: `Post ${shortWhen(planned[0]?.notBefore ?? now, now)}`, many: `${planned.length} post later`, icon: "Clock" },
     { count: changing.length, one: "New version comes", many: `${changing.length} new versions`, icon: "MessageSquareQuote" },
-    { count: fresh && !only ? 1 : 0, one: "Posted", many: "", icon: "Check" },
+    { count: fresh && isIdle ? 1 : 0, one: "Posted", many: "", icon: "Check" },
   ]);
   if (!pill) return null;
-  // A list of one would be a tap for nothing.
-  if (only && others.length === 0 && needsHim(only)) {
-    return <ComposerPill icon={pill.icon} label={pill.label} title={`${pill.label}. Opens the post of this chat.`} onPress={() => open(only)} />;
-  }
   return <ComposerPill icon={pill.icon} label={pill.label} title={`${pill.label}. Shows the posts of this chat.`} onPress={() => openPopover(PostList)} />;
 }
 
