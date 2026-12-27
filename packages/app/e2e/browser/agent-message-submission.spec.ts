@@ -1271,14 +1271,14 @@ test.describe("Agent message submission", () => {
       await expect(row("Typed second.")).toBeVisible();
       await expectComposerText(page, "");
       // The slow line says so under both.
-      await expect(row("Typed first.").getByTestId("message-wait")).toContainText("Sending");
-      await expect(row("Typed second.").getByTestId("message-wait")).toContainText("Sending");
+      await expect(row("Typed first.").getByTestId("message-sending")).toHaveText("Sending…");
+      await expect(row("Typed second.").getByTestId("message-sending")).toHaveText("Sending…");
       expect(gate.requestCount()).toBe(1);
 
       gate.accept();
       expect((await gate.waitForRequest(2)).text).toBe("Typed second.");
       gate.accept(1);
-      await expect(page.getByTestId("message-wait")).toHaveCount(0, { timeout: 30_000 });
+      await expect(page.getByTestId("message-sending")).toHaveCount(0, { timeout: 30_000 });
       await expect(row("Typed first.")).toHaveCount(1);
       await expect(row("Typed second.")).toHaveCount(1);
       const texts = await page.getByTestId("user-message").allTextContents();
