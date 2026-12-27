@@ -180,12 +180,12 @@ const closeByList = async () => {
   const [x, y, w] = await box("composer-queue-list|composer-queue-notes");
   const at = x + w / 2 - 40;
   const ways = {
-    "swipe 250 ms": () => swipe(at, y + 12, at, 785, 250),
-    "swipe 120 ms": () => swipe(at, y + 12, at, 785, 120),
-    "swipe 700 ms": () => swipe(at, y + 12, at, 785, 700),
+    "swipe 250 ms": () => swipe(at, y + 3, at, 798, 250),
+    "swipe 120 ms": () => swipe(at, y + 3, at, 798, 120),
+    "swipe 700 ms": () => swipe(at, y + 3, at, 798, 700),
     "steps": async () => {
       const px = Math.round(at * DP);
-      shell(`input motionevent DOWN ${px} ${(y + 12) * DP}; for i in 1 2 3 4 5 6 7 8; do input motionevent MOVE ${px} $((${(y + 12) * DP} + i * ${Math.round(((785 - y - 12) * DP) / 8)})); done; input motionevent UP ${px} ${785 * DP}`);
+      shell(`input motionevent DOWN ${px} ${(y + 3) * DP}; for i in 1 2 3 4 5 6 7 8; do input motionevent MOVE ${px} $((${(y + 3) * DP} + i * ${Math.round(((798 - y - 3) * DP) / 8)})); done; input motionevent UP ${px} ${798 * DP}`);
     },
   };
   for (const [name, act] of Object.entries(ways)) {
@@ -302,9 +302,15 @@ try {
     await sleep(2500);
     await say("b7-edit");
     console.log("box", JSON.stringify((await words()).slice(-12)));
+    await tapMessageBox();
+    await until("the keyboard is up", keyboardUp);
+    await sleep(1200);
     await type(" and say thanks");
+    await sleep(3000);
     await sendAndWatch("the edited one goes back", 3000);
     await openList();
+    await until("the keyboard is gone", () => !keyboardUp());
+    await sleep(800);
     await say("b8-back-in-the-list");
     const before = await words();
     await tap("a11y:Send queued message now|a11y:Send queued message", 0);
@@ -349,6 +355,8 @@ try {
     await sleep(1200);
     await say("c4-row-swiped-right");
     await openList();
+    await until("the keyboard is gone", () => !keyboardUp());
+    await sleep(800);
     await say("c5-open-from-the-keyboard");
     await closeByList();
   });
