@@ -110,9 +110,10 @@ function AvailableQueuePill({
           held={isPaused}
           isCompact={isCompact}
           allowsPress={allowsPress}
+          onlyNotes={rows.length === 0 ? notes : null}
         />
       ) : null,
-    [allowsPress, box, hasControls, isCompact, isPaused, model],
+    [allowsPress, box, hasControls, isCompact, isPaused, model, notes, rows.length],
   );
   const hasFailed = queue.status === "error";
   const isShown =
@@ -246,12 +247,15 @@ function QueueControls({
   held,
   isCompact,
   allowsPress,
+  onlyNotes,
 }: {
   box: RefObject<QueueMessageBox | null>;
   model: AgentQueueModel;
   held: boolean;
   isCompact: boolean;
   allowsPress: () => boolean;
+  /** The notes, while the list holds nothing of his. */
+  onlyNotes: readonly QueueRowView[] | null;
 }): ReactElement {
   const { t } = useTranslation();
   const iconSize = paneContentToolbarIconSize(isCompact);
@@ -260,34 +264,50 @@ function QueueControls({
     model.setPaused(!held).catch(box.current?.onError);
   }, [allowsPress, box, held, model]);
   const handleClear = useCallback(() => {
-    if (!allowsPress()) return;
+    const messageBox = box.current;
+    if (!allowsPress() || !messageBox) return;
     void (async () => {
       const confirmed = await confirmDialog({
-        title: t("composer.queue.clearTitle"),
-        message: t("composer.queue.clearMessage"),
+        title: onlyNotes ? t("composer.queue.clearNotes") : t("composer.queue.clearTitle"),
+        message: onlyNotes
+          ? t("composer.queue.clearNotesMessage")
+          : t("composer.queue.clearMessage"),
         confirmLabel: t("composer.queue.clearConfirm"),
         destructive: true,
       });
-      if (confirmed) await model.clear();
-    })().catch(box.current?.onError);
-  }, [allowsPress, box, model, t]);
+      if (!confirmed) return;
+      if (!onlyNotes) {
+        await model.clear();
+        return;
+      }
+      // The host's clear takes the whole queue, with a message of his that came in since. A note
+      // that went out meanwhile is no longer there to take away.
+      await Promise.all(
+        onlyNotes
+          .filter((note) => !note.disabled)
+          .map((note) => model.withdraw(note.id, { optimistic: true })),
+      );
+    })().catch(messageBox.onError);
+  }, [allowsPress, box, model, onlyNotes, t]);
   return (
     <>
+      {onlyNotes && !held ? null : (
+        <ToolbarButton
+          label={held ? t("composer.queue.resume") : t("composer.queue.pause")}
+          tooltipSide="top"
+          compact={isCompact}
+          onPress={handleTogglePaused}
+          testID="composer-queue-pause-toggle"
+        >
+          {held ? (
+            <ThemedPlay size={iconSize} uniProps={mutedIconColorMapping} />
+          ) : (
+            <ThemedPause size={iconSize} uniProps={mutedIconColorMapping} />
+          )}
+        </ToolbarButton>
+      )}
       <ToolbarButton
-        label={held ? t("composer.queue.resume") : t("composer.queue.pause")}
-        tooltipSide="top"
-        compact={isCompact}
-        onPress={handleTogglePaused}
-        testID="composer-queue-pause-toggle"
-      >
-        {held ? (
-          <ThemedPlay size={iconSize} uniProps={mutedIconColorMapping} />
-        ) : (
-          <ThemedPause size={iconSize} uniProps={mutedIconColorMapping} />
-        )}
-      </ToolbarButton>
-      <ToolbarButton
-        label={t("composer.queue.clear")}
+        label={onlyNotes ? t("composer.queue.clearNotes") : t("composer.queue.clear")}
         tooltipSide="top"
         compact={isCompact}
         onPress={handleClear}

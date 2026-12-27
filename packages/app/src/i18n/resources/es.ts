@@ -324,6 +324,9 @@ export const es: TranslationResources = {
       waitingPill_other: "{{count}} en cola",
       notes: "Notas para el agente",
       notesHeader: "Notas para el agente · {{count}}",
+      clearNotes: "Borrar notas",
+      clearNotesMessage:
+        "Se eliminarán las notas en espera para este agente. Tus mensajes se conservan.",
       notesPill_one: "{{count}} nota",
       notesPill_other: "{{count}} notas",
       updateFailed: "No se pudo actualizar la cola",

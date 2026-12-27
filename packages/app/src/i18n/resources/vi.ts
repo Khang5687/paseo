@@ -324,6 +324,8 @@ export const vi: TranslationResources = {
       waitingPill_other: "{{count}} đang chờ",
       notes: "Ghi chú cho agent",
       notesHeader: "Ghi chú cho agent · {{count}}",
+      clearNotes: "Xóa ghi chú",
+      clearNotesMessage: "Các ghi chú đang chờ của agent này sẽ bị xóa. Tin nhắn của bạn vẫn còn.",
       notesPill_one: "{{count}} ghi chú",
       notesPill_other: "{{count}} ghi chú",
       updateFailed: "Không cập nhật được hàng đợi",

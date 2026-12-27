@@ -325,6 +325,9 @@ export const fr: TranslationResources = {
       waitingPill_other: "{{count}} en attente",
       notes: "Notes pour l’agent",
       notesHeader: "Notes pour l’agent · {{count}}",
+      clearNotes: "Effacer les notes",
+      clearNotesMessage:
+        "Les notes en attente pour cet agent seront supprimées. Vos messages restent.",
       notesPill_one: "{{count}} note",
       notesPill_other: "{{count}} notes",
       updateFailed: "Impossible de mettre à jour la file d’attente",

@@ -304,6 +304,26 @@ test("the sheet lists his messages first and the notes apart, with Send now and 
   expect(items.map((item) => item.textContent)).toEqual(["Cancel queued message"]);
 });
 
+test("clearing the notes leaves a message he queued meanwhile, and only a paused queue has Resume", async () => {
+  await screenOf(360, 792);
+  await showChat([scriptNote(0), finishNotice(1)]);
+  await press("composer-queue-notes-pill");
+  expect(find("composer-queue-pause-toggle")).toBeNull();
+  const confirm = vi.spyOn(window, "confirm").mockImplementation(() => {
+    host.hold([...host.getQueue().items, message(2)]);
+    return true;
+  });
+  onTestFinished(() => confirm.mockRestore());
+  await press("composer-queue-clear");
+  await expect.poll(pillText).toBe("Next: Message 2");
+  expect(host.getQueue().items.map(({ id }) => id)).toEqual(["message-2"]);
+
+  await hold([scriptNote(0)], { held: true });
+  await expect.poll(notesPillText, { timeout: 3_000 }).toBe("1 note");
+  await press("composer-queue-notes-pill");
+  expect(find("composer-queue-pause-toggle")?.getAttribute("aria-label")).toBe("Resume queue");
+});
+
 test("moving a message from its menu keeps the notes where they are", async () => {
   await screenOf(360, 792);
   await showChat([scriptNote(0), message(1), finishNotice(2), message(3), message(4)]);

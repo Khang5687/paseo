@@ -330,6 +330,9 @@ export const ru: TranslationResources = {
       waitingPill_other: "В очереди: {{count}}",
       notes: "Заметки для агента",
       notesHeader: "Заметки для агента · {{count}}",
+      clearNotes: "Очистить заметки",
+      clearNotesMessage:
+        "Заметки, ожидающие этого агента, будут удалены. Ваши сообщения останутся.",
       notesPill_one: "{{count}} заметка",
       notesPill_few: "{{count}} заметки",
       notesPill_many: "{{count}} заметок",
