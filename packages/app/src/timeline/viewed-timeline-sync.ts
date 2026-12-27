@@ -604,6 +604,8 @@ export interface ViewedTimelineSync extends ViewedTimelineUiBridge {
 
 /** What the timeline owner needs from membership beyond the UI-facing surface. */
 export interface ViewedTimelineMembership extends ViewedTimelineSync {
+  /** Whether a pane, sheet or other viewer shows the chat, also while the app itself is hidden. */
+  isVisible(agentId: string): boolean;
   /**
    * Whether the chat keeps its transcript and its place in the opened chats. A shown chat does;
    * a hidden one does until it is archived or falls past the hidden limit.
@@ -745,8 +747,10 @@ export function createViewedTimelineOwner(input: {
     onCatchUpOwed: (agentId) => input.replica.catchUpOwed(agentId),
     onCatchUpSettled: (agentId) => input.replica.catchUpSettled(agentId),
   });
+  let appActive = true;
   const streamQueue = createSessionAgentStreamReducerQueue({
     serverId: input.serverId,
+    isOnScreen: (agentId) => appActive && sync.isVisible(agentId),
     setAgentStreamState: (...args) => useSessionStore.getState().setAgentStreamState(...args),
     setAgentTimelineCursor: (...args) => useSessionStore.getState().setAgentTimelineCursor(...args),
     recoverTimelineGap: (agentId, cursor) => sync.recoverGap(agentId, cursor),
@@ -777,6 +781,17 @@ export function createViewedTimelineOwner(input: {
   });
   return {
     ...sync,
+    setActive(active) {
+      appActive = active;
+      // Before the sync asks the host what it missed: a waiting row is not a missed one.
+      if (active) streamQueue.flushOnScreen();
+      sync.setActive(active);
+    },
+    replaceVisibleAgentIds(sourceId, agentIds) {
+      // In the caller's layout effect, so the chat's first frame already holds its newest words.
+      for (const agentId of agentIds) streamQueue.flushAgent(agentId);
+      sync.replaceVisibleAgentIds(sourceId, agentIds);
+    },
     applyTimelineResponse(receivedPayload, options) {
       // A read that answers after its chat was released must not bring it back.
       if (!sync.isResident(receivedPayload.agentId)) return "discarded";
@@ -1549,6 +1564,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   };
 
   return {
+    isVisible,
     isResident,
     shownAgentIds: () => [...shownOrder],
     archiveChanged() {

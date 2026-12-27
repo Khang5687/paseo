@@ -5175,6 +5175,7 @@ describe("createAgentStreamReducerQueue", () => {
         });
       },
       handleSideEffects: () => {},
+      isOnScreen: () => true,
       scheduleFlush: scheduler.schedule,
       cancelFlush: scheduler.cancel,
     });
@@ -5212,6 +5213,7 @@ describe("createAgentStreamReducerQueue", () => {
         );
       },
       handleSideEffects: () => {},
+      isOnScreen: () => true,
       scheduleFlush: scheduler.schedule,
       cancelFlush: scheduler.cancel,
     });
@@ -5241,6 +5243,7 @@ describe("createAgentStreamReducerQueue", () => {
         currentCursor = result.cursor ?? undefined;
       },
       handleSideEffects: () => {},
+      isOnScreen: () => true,
       scheduleFlush: scheduler.schedule,
       cancelFlush: scheduler.cancel,
     });
@@ -5290,6 +5293,7 @@ describe("createAgentStreamReducerQueue", () => {
         );
       },
       handleSideEffects: () => {},
+      isOnScreen: () => true,
       scheduleFlush: scheduler.schedule,
       cancelFlush: scheduler.cancel,
     });
