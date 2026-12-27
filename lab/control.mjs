@@ -7,7 +7,7 @@ import { WebSocketServer } from "ws";
 const variants = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const OUT = "/tmp/out";
-const { serverId, chats } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
+const { serverId, chats, agents } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
 const picture = (name) => simctl("io", "booted", "screenshot", `${OUT}/${name}.png`);
 
 const server = new WebSocketServer({ port: 6900, host: "127.0.0.1" });
@@ -102,6 +102,7 @@ const NOTES = file("packing-notes.md", "# Packing notes\n\nOne.\n");
 const SHEET = file("a-very-long-file-name-that-nobody-should-ever-give-to-a-real-invoice-2026.xlsx", 1_900_000, 2);
 const LONG = Array.from({ length: 20 }, (_, i) => `${i + 1}. The crates left the dock this morning.`).join("\n");
 const ids = [];
+let manager = "Manager";
 const askSend = async (messages, over = {}) => {
   const made = await post("/send", {
     v: 4,
@@ -110,7 +111,7 @@ const askSend = async (messages, over = {}) => {
     chat_id: "15551234567@s.whatsapp.net",
     chat_name: "Jordan Lee",
     profile: "personal",
-    agent_id: agents.Manager,
+    agent_id: agents[manager],
     at: null,
     job: null,
     messages: messages.map((m) => ({ images: [], files: [], later: [], ...m })),

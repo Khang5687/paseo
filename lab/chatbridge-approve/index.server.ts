@@ -64,7 +64,8 @@ export default function contribute(server: PluginServerContext) {
       const agent = server.paseo.agents.ref(agentId);
       const found = await agent.refresh();
       if (!found || agent.archivedAt) return false; // a message would bring an archived chat back
-      await agent.send(text, { messageId, activeTurnBehavior: "queue" });
+      // Into a running turn: at its end is too late to act on it, and until then it fills the owner's queue.
+      await agent.send(text, { messageId, activeTurnBehavior: "steer" });
       return true;
     },
   });

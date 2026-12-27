@@ -52,6 +52,18 @@ export function useChanges(id: string): Changes {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** He has words or files here that the host does not know. */
+export const hasEdits = (id: string): boolean => {
+  const { draft, changes } = memory.get(id) ?? {};
+  return draft !== undefined || (changes?.size ?? 0) > 0;
+};
+
+/** What he types. The last key can come after Cancel, and must not bring the edit back. */
+export function changeDraft(id: string, next: Partial<Edit>): void {
+  const draft = memory.get(id)?.draft;
+  if (draft) change(id, { draft: { ...draft, ...next } });
+}
+
 export const setDraft = (id: string, draft: Draft | undefined): void => change(id, { draft });
 
 /** Keeps his words as a change. Once the edit ended, a late call does nothing. */
@@ -106,9 +118,11 @@ export function useOpenCard(cards: readonly { key: string; quiet: boolean }[]): 
     (cards.find(({ key }) => folded(key) === false) ?? cards.find(({ key, quiet }) => !quiet && folded(key) === undefined))?.key ??
     null;
   const openKey = useSyncExternalStore(subscribe, read, read);
+  // Read on its own: his tap on the line of the card whose turn it is changes only this.
+  const isOpened = () => openKey !== null && folded(openKey) === false;
   return {
     openKey,
-    opened: openKey !== null && folded(openKey) === false,
+    opened: useSyncExternalStore(subscribe, isOpened, isOpened),
     // Folding one folds all: another card must not jump into its place.
     open: (chosen) => cards.forEach(({ key }) => change(key, { folded: key !== chosen })),
   };

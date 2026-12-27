@@ -67,6 +67,11 @@ export function usePullToFold(onFold: (() => void) | null) {
   const fold = useRef(onFold);
   fold.current = onFold;
   const scrolls = useRef(false);
+  // The keyboard first: Android hands the cursor of a box that is gone to the next box, and the keyboard stays.
+  const foldNow = useRef(() => {
+    Keyboard.dismiss();
+    fold.current?.();
+  }).current;
   const [top, rest] = useMemo(() => {
     const handlers = (isFree: () => boolean): GestureResponderHandlers => {
       const back = () => Animated.spring(y, { toValue: 0, useNativeDriver: false, bounciness: 0, speed: 24 }).start();
@@ -77,15 +82,14 @@ export function usePullToFold(onFold: (() => void) | null) {
         onPanResponderMove: (_event, { dy }) => y.setValue(Math.max(0, dy)),
         onPanResponderRelease: (_event, { dy, vy }) => {
           if (dy < FOLD_AFTER && !(vy > FLICK && dy > 0)) return back();
-          Keyboard.dismiss();
-          fold.current?.();
+          foldNow();
         },
         onPanResponderTerminate: back,
       }).panHandlers;
     };
     return [handlers(() => true), handlers(() => !scrolls.current)];
-  }, [y]);
-  return { top, rest, scrolls, style: { transform: [{ translateY: y }] } };
+  }, [y, foldNow]);
+  return { top, rest, scrolls, fold: foldNow, style: { transform: [{ translateY: y }] } };
 }
 export type Pull = ReturnType<typeof usePullToFold>;
 
@@ -187,6 +191,7 @@ export function Problem({ text, styles }: { text: string | null; styles: CardSty
   return (
     <ScrollView
       nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
       onContentSizeChange={(_width, whole) => setHeight(whole)}
       style={[styles.problem, { minHeight: Math.min(height, styles.problemLeast.height) }]}
       contentContainerStyle={styles.problemContent}
@@ -203,11 +208,11 @@ export function Problem({ text, styles }: { text: string | null; styles: CardSty
 const FADE_STEPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 /** The bubbles dissolve into the card at an edge that hides some of them. Plugins get no gradient, so thin strips. */
-function EdgeFade({ edge, styles }: { edge: "top" | "bottom"; styles: CardStyles }) {
+function EdgeFade({ edge, low = false, styles }: { edge: "top" | "bottom"; low?: boolean; styles: CardStyles }) {
   return (
     <View
       pointerEvents="none"
-      style={[styles.fade, edge === "top" ? styles.fadeTop : styles.fadeBottom]}
+      style={[styles.fade, edge === "top" ? styles.fadeTop : styles.fadeBottom, low && styles.fadeBottomLow]}
       testID={`send-card-fade-${edge}`}
     >
       {FADE_STEPS.map((step) => (
@@ -233,9 +238,11 @@ export function BubbleList({ items, pull, styles }: { items: readonly { key: num
   const [at, setAt] = useState(0);
   const [tops, setTops] = useState<Readonly<Record<number, number>>>({});
   const bottom = at + room;
+  // The keyboard is up for the message box, so the card has next to nothing.
+  const low = room < MORE + 2 * FADE;
   const hidden = (edge: number) => (room > 0 ? items.filter(({ key }) => (tops[key] ?? 0) > edge - GLIMPSE).length : 0);
   // The pill's own row hides a little more, and what it hides counts too.
-  const below = hidden(bottom) > 0 ? hidden(bottom - MORE) : 0;
+  const below = hidden(bottom) > 0 ? hidden(low ? bottom : bottom - MORE) : 0;
   // No whole message, but the end of one: a file under a long text must not go out unseen.
   const more = below > 0 ? `${below} more` : room > 0 && length - bottom > BLANK ? "More" : null;
   if (pull) pull.scrolls.current = length > room + 1;
@@ -244,6 +251,8 @@ export function BubbleList({ items, pull, styles }: { items: readonly { key: num
       <ScrollView
         ref={list}
         nestedScrollEnabled
+        // From the message box one tap on the words must do, not one to close the keyboard and one to edit.
+        keyboardShouldPersistTaps="handled"
         onContentSizeChange={(_width, height) => setLength(height)}
         onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
         onScroll={(event) => setAt(event.nativeEvent.contentOffset.y)}
@@ -265,14 +274,14 @@ export function BubbleList({ items, pull, styles }: { items: readonly { key: num
         ))}
       </ScrollView>
       {at > 1 ? <EdgeFade edge="top" styles={styles} /> : null}
-      {more !== null ? <EdgeFade edge="bottom" styles={styles} /> : null}
+      {more !== null ? <EdgeFade edge="bottom" low={low} styles={styles} /> : null}
       {more !== null ? (
-        <View style={styles.moreRow}>
+        <View pointerEvents="box-none" style={[styles.moreRow, low && styles.moreRowLow]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${more} below`}
             onPress={() => list.current?.scrollTo({ y: at + Math.max(MORE, room - MORE - 2 * FADE), animated: true })}
-            style={styles.moreTouch}
+            style={[styles.moreTouch, low && styles.moreTouchLow]}
             testID="send-card-more"
           >
             <View style={styles.more}>
@@ -388,12 +397,14 @@ export function Bubble({
 export function ChangeLine({
   text,
   undo,
+  icon = "Undo2",
   onUndo,
   styles,
   testID,
 }: {
   text: string;
   undo: string;
+  icon?: string;
   onUndo: () => void;
   styles: CardStyles;
   testID: string;
@@ -403,7 +414,7 @@ export function ChangeLine({
       <Text numberOfLines={1} style={styles.changedText}>
         {text}
       </Text>
-      <Link icon="Undo2" label={undo} onPress={onUndo} styles={styles} />
+      <Link icon={icon} label={undo} onPress={onUndo} styles={styles} />
     </View>
   );
 }

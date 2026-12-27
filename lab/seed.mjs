@@ -46,6 +46,7 @@ const agents = {};
 const chats = {};
 await client.patchDaemonConfig({ pluginsEnabled: true });
 for (const plugin of process.argv.slice(3)) await client.installDirectoryPlugin(plugin);
+REPLIES["Manager new"] = REPLIES.Manager;
 for (const [title, lines] of Object.entries(REPLIES)) {
   const dir = `/tmp/lab-projects/${title.toLowerCase().replace(" ", "-")}`;
   mkdirSync(dir, { recursive: true });

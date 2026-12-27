@@ -1,6 +1,6 @@
 // Changing the words of a card. Nothing here knows about chats, apps or posts.
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ComponentRef } from "react";
 import { Keyboard, Platform, Pressable, Text, View } from "react-native";
 import type { CardStyles } from "./styles";
 
@@ -63,6 +63,21 @@ export function EditView({
     answer();
     Keyboard.dismiss();
   };
+  // Done waits until the box let go of the cursor: on Android the last key can come a moment after the tap.
+  const box = useRef<ComponentRef<typeof TextInput>>(null);
+  const isDone = useRef(false);
+  const doneNow = useRef(onDone);
+  doneNow.current = onDone;
+  const finish = () => {
+    if (Platform.OS === "web" || !box.current?.isFocused()) return end(onDone)();
+    isDone.current = true;
+    Keyboard.dismiss();
+  };
+  const onBlur = () => {
+    if (!isDone.current) return onLeave?.();
+    isDone.current = false;
+    doneNow.current();
+  };
   const insert = (words: string) => {
     const { start, end: stop } = cursor.current;
     onChange(text.slice(0, start) + words + text.slice(stop));
@@ -70,10 +85,11 @@ export function EditView({
   return (
     <View style={styles.editor} testID="edit-view">
       <TextInput
+        ref={box}
         accessibilityLabel={label}
         autoFocus={autoFocus}
         multiline
-        onBlur={Platform.OS === "web" ? undefined : () => onLeave?.()}
+        onBlur={Platform.OS === "web" ? undefined : onBlur}
         onChangeText={onChange}
         onSelectionChange={(event) => (cursor.current = event.nativeEvent.selection)}
         numberOfLines={editorRows(text, compact)}
@@ -106,7 +122,7 @@ export function EditView({
         <Pressable
           accessibilityRole="button"
           disabled={blocked}
-          onPress={end(onDone)}
+          onPress={finish}
           style={[styles.main, styles.done, blocked && styles.faded]}
           testID="edit-view-Done"
         >

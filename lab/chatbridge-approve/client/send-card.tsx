@@ -21,8 +21,10 @@ import { fillIn } from "../shared/blanks";
 import { APP_BUBBLES, APP_ICONS } from "./app-icons";
 import { Attachments, type OpenFile } from "./attachments";
 import {
+  changeDraft,
   endDraft,
   forgetEdits,
+  hasEdits,
   keepOpen,
   putMessageBack,
   removeMessage,
@@ -132,7 +134,9 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
   // The words of an edit he leaves in any way stay as his change. An empty box is no wish to send nothing.
   const leaveEdit = useRef(() => {});
   leaveEdit.current = () => {
-    if (typing && typingIn && !isEmpty(typingIn, typing)) endDraft(card.id, typing, typingIn.text);
+    // Of a message that is on its way too: if it fails, his words are there.
+    const from = card.messages.find((m) => m.index === draft?.index);
+    if (draft && from && !isEmpty(from, draft)) endDraft(card.id, draft, from.text);
     else if (draft) setDraft(card.id, undefined);
   };
   // One that went out or away meanwhile takes the text box with it, and so does another chat. While it counts down his
@@ -165,13 +169,13 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
     return (
       <Animated.View style={[styles.card, pull.style]} testID="send-card">
         <View {...pull.top}>
-          <SlimHead card={card} number={number} styles={styles} onFold={onFold} />
+          <SlimHead card={card} number={number} styles={styles} onFold={onFold && pull.fold} />
         </View>
         <Problem text={problemText(card)} styles={styles} />
         <EditView
           label="Message text"
           text={typing.text}
-          onChange={(text) => setDraft(card.id, { ...typing, text })}
+          onChange={(text) => changeDraft(card.id, { text })}
           chips={chipsOf(card, typingIn, typing)}
           hint={strangeHint}
           onCancel={() => setDraft(card.id, undefined)}
@@ -276,7 +280,7 @@ function chipsOf(card: SendCard, message: CardMessage, draft: Edit & { index: nu
   const { text, without } = draft;
   const inText = openBlanks(card, message, text);
   const blanks = card.job?.done ? [] : openBlanks(card, message);
-  const setWithout = (next: number[]) => setDraft(card.id, { ...draft, without: next });
+  const setWithout = (next: number[]) => changeDraft(card.id, { without: next });
   return [
     ...[...new Set(blanks)].map((name): EditChip =>
       inText.includes(name)
@@ -312,8 +316,6 @@ function doneText(card: SendCard, action: Action, { at }: Extra, now: number): s
 function useHoldWhileChanging(card: SendCard, picking: boolean, changed: boolean): void {
   const decide = useRpc(decideCard);
   const told = useRef(false);
-  const latest = useRef(changed);
-  latest.current = changed;
   const byItself = card.state === "scheduled" || card.state === "armed";
   const holding = byItself && (picking || changed);
   const tell = useRef((_editing: boolean) => {});
@@ -329,7 +331,8 @@ function useHoldWhileChanging(card: SendCard, picking: boolean, changed: boolean
   }, [byItself, holding]);
   useEffect(
     () => () => {
-      if (told.current && !latest.current) tell.current(false);
+      // The edit he leaves has ended by now, maybe with nothing changed: the last draw does not know that.
+      if (told.current && !hasEdits(card.id)) tell.current(false);
     },
     [],
   );
@@ -810,16 +813,20 @@ function sendLabel(card: SendCard, count: number, started: boolean): string {
 export function FoldedLine({
   card,
   now,
+  place,
   styles,
   onOpen,
 }: {
   card: SendCard;
   now: number;
+  /** Changes when the lines move. One can come up where his finger was when he tapped Send. */
+  place: string;
   styles: CardStyles;
   onOpen: () => void;
 }) {
+  const { finger, guard } = useRest(place);
   return (
-    <Pressable accessibilityRole="button" onPress={onOpen} style={styles.line} testID="send-card-line">
+    <Pressable accessibilityRole="button" {...finger} onPress={guard(onOpen)} style={styles.line} testID="send-card-line">
       {card.state === "sending" ? <ActivityIndicator size="small" color={styles.muted.color} /> : <AppIcon card={card} size={20} styles={styles} />}
       <Text numberOfLines={2} style={styles.lineText}>
         {lineText(card, now)}
