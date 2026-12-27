@@ -4,17 +4,21 @@ import Download from "lucide-react-native/icons/download";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { getFileNameFromPath } from "@/attachments/utils";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useFileHandle, useFileHandleSnapshot } from "@/file-panels/file";
 import { FilePanelLoading } from "@/file-panels/loading";
 import { FilePanelPicker, useFilePanelChoice } from "@/file-panels";
 import { FilePanelView } from "@/file-panels/view";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
+import { FileHandOff } from "@/downloads/file-hand-off";
+import { canOpenWith } from "@/downloads/open-with";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { SendToButton } from "@/send-to/send-to-button";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useHostCopy } from "@/offline-files/host-copy";
+import { useDeviceCopy } from "@/offline-files/use-device-copy";
 import { useOfflineFiles, type OfflineFile } from "@/offline-files/store";
 import { useHostRuntimeConnectionStatus, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { getComponentMountKey } from "@/panels/panel-instance-attributes";
@@ -59,7 +63,7 @@ export function FilePane({
   });
   const handleDownload = useCallback(() => {
     if (target) {
-      downloadFile({ fileName: path.split(/[\\/]/).pop() ?? path, path: target.path });
+      downloadFile({ fileName: fileNameOf(path), path: target.path });
     }
   }, [downloadFile, path, target]);
   const absolutePath = useMemo(
@@ -84,6 +88,7 @@ export function FilePane({
     offlineCopy,
   });
   const snapshot = useFileHandleSnapshot(handle);
+  const getDeviceCopy = useDeviceCopy({ serverId, path: absolutePath, entry: offlineCopy });
   const targetKey = target ? `${target.cwd}:${target.path}` : null;
   const { panel, oversized, choice } = useFilePanelChoice({
     serverId,
@@ -103,7 +108,8 @@ export function FilePane({
     [location.lineEnd, location.lineStart, path],
   );
 
-  const offlineBar = <OfflineCopyBarFor entry={offlineCopy} />;
+  const handsOff = canOpenWith && snapshot.status === "ready" && !panel;
+  const offlineBar = <OfflineCopyBarFor entry={offlineCopy} actions={!handsOff} />;
   let body;
   if (hostCopy === "tooLarge") {
     body = (
@@ -147,6 +153,7 @@ export function FilePane({
             : t("panels.file.binaryPreviewUnavailable")}
         </Text>
         <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
+        <FileHandOff fileName={fileNameOf(path)} getFile={getDeviceCopy} />
         <Button variant="outline" leftIcon={Download} onPress={handleDownload}>
           {t("workspace.fileActions.download")}
         </Button>
@@ -180,6 +187,10 @@ export function FilePane({
   );
 }
 
+function fileNameOf(path: string): string {
+  return getFileNameFromPath(path) ?? path;
+}
+
 /**
  * With the host offline, a saved copy stands in for the file: this device's own, else the one
  * another host keeps.
@@ -211,8 +222,8 @@ function useOfflineStandIn(input: {
   return { offlineCopy, hostCopy };
 }
 
-function OfflineCopyBarFor({ entry }: { entry: OfflineFile | null }) {
-  return entry ? <OfflineCopyBar entry={entry} /> : null;
+function OfflineCopyBarFor({ entry, actions }: { entry: OfflineFile | null; actions: boolean }) {
+  return entry ? <OfflineCopyBar entry={entry} actions={actions} /> : null;
 }
 
 /**
@@ -240,7 +251,9 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
     lineNavigation: null,
   });
   const params = useMemo(() => ({ path: entry.path }), [entry.path]);
+  const getEntry = useCallback(() => Promise.resolve(entry), [entry]);
 
+  const handsOff = canOpenWith && snapshot.status === "ready" && !panel;
   let body;
   if (!handle || snapshot.status === "loading") {
     body = <FilePanelLoading />;
@@ -259,6 +272,7 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
       <View style={styles.centerState}>
         <Text style={styles.mutedText}>{t("panels.file.binaryPreviewUnavailable")}</Text>
         <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
+        <FileHandOff fileName={fileNameOf(entry.path)} getFile={getEntry} />
       </View>
     );
   } else {
@@ -280,7 +294,7 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
   }
   return (
     <View style={styles.container} testID="saved-file-pane">
-      <OfflineCopyBar entry={entry} />
+      <OfflineCopyBar entry={entry} actions={!handsOff} />
       {body}
     </View>
   );

@@ -6,12 +6,13 @@ Code: `packages/app/src/offline-files/`.
 
 ## Where copies come from
 
-| Source                             | How                                                                   | Pinned |
-| ---------------------------------- | --------------------------------------------------------------------- | ------ |
-| Opening a file in the file pane    | `withSavedCopy` (`session.ts`) keeps the bytes the panel already read | no     |
-| Auto-save of files a chat mentions | `use-auto-save.ts`, off by default on web, Wi-Fi gate                 | no     |
-| Save offline, Download             | `addSavedFile` (`saver.ts`)                                           | yes    |
-| Tap on a file another device sent  | `addSavedFile({ sent: true })`, from `send-to/send-to-host.tsx`       | yes    |
+| Source                                                       | How                                                                   | Pinned |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- | ------ |
+| Opening a file in the file pane                              | `withSavedCopy` (`session.ts`) keeps the bytes the panel already read | no     |
+| Auto-save of files a chat mentions                           | `use-auto-save.ts`, off by default on web, Wi-Fi gate                 | no     |
+| Save offline, Download                                       | `addSavedFile` (`saver.ts`)                                           | yes    |
+| Open with, Share, Install on a file that is only on the host | `addSavedFile({ pinned: false })`, from `use-device-copy.ts`          | no     |
+| Tap on a file another device sent                            | `addSavedFile({ sent: true })`, from `send-to/send-to-host.tsx`       | yes    |
 
 Anything the user saves on purpose goes through `addSavedFile({ serverId, path, workspaceRoot?, sent?, onProgress? })`. It reads the file from that host's live session and fails with the "host disconnected" message when the host is not connected. Do not write to the store directly from a new feature. `sent` marks a file another device sent here, for the Saved screen's "Sent to me" chip; a copy marked once stays marked when it is saved again. Copies saved before the mark existed never show under "Sent to me".
 
@@ -27,13 +28,13 @@ Anything the user saves on purpose goes through `addSavedFile({ serverId, path, 
 
 A WebSocket cannot be paused, so there is no network backpressure: if the disk is slower than the link, frames queue in the client until the writer catches up. In the browser, an IndexedDB blob write is not an option for big files: Chromium kept about the whole file in its browser process for 10 to 20 seconds, measured with a plain script that writes 38 blobs of 8 MB. The private file system stayed flat in the same script. Measure memory when you change this path (see Checking it again). The legacy daemon without the binary channel sends the file in one JSON message and the sink gets it in one write.
 
-Do not read a saved file with `readAttachmentBytes` on a path a big file can reach. It base64-encodes the whole file. The offline copy bar's Share and `createOfflineFileSession.read()` still do this, so Share on a file over roughly 100 MB can run out of memory.
+Do not read a saved file with `readAttachmentBytes` on a path a big file can reach. It base64-encodes the whole file. Share, Open with and Install copy the file on phones instead (`downloads/saved-content.ts`). `createOfflineFileSession.read()` still reads it whole.
 
 None of these ask. Where a Download goes outside Paseo is a separate choice: [downloads.md](downloads.md). There is no Files app or Finder folder; Share on the offline copy bar hands a copy to other apps.
 
 ## Limits and pinning
 
-The limits in Settings → Files (keep for N days, total MB, largest file MB) apply to unpinned copies. Pinned copies never age out, and the total cap counts them first, so over the cap the oldest unpinned copies go. A pinned copy has its own fixed cap, `PINNED_FILE_MAX_MB` (500 MB), instead of the largest-file setting, so a file saved on purpose works up to 500 MB. A pinned file over 500 MB, or one that does not fit in the total cap, is refused with a message that names the limit. The total defaults to 2 GB. A stored 500 MB (the old default, written to storage like every default, so it cannot be told from a choice) moves to 2 GB once, through the `offline-total-2gb` entry in `hooks/use-settings/migrations.ts`; any other stored value stays, and picking 500 MB afterwards sticks. Saving an unchanged pinned copy again keeps it pinned; opening it only touches its timestamp.
+The limits in Settings → Files (keep for N days, total MB, largest file MB) apply to unpinned copies. Pinned copies never age out, and the total cap counts them first, so over the cap the oldest unpinned copies go. A copy the user asked for has its own fixed cap, `ASKED_FILE_MAX_MB` (500 MB), instead of the largest-file setting, so a file saved on purpose works up to 500 MB. A pinned file over 500 MB, or one that does not fit in the total cap, is refused with a message that names the limit. The total defaults to 2 GB. A stored 500 MB (the old default, written to storage like every default, so it cannot be told from a choice) moves to 2 GB once, through the `offline-total-2gb` entry in `hooks/use-settings/migrations.ts`; any other stored value stays, and picking 500 MB afterwards sticks. Saving an unchanged pinned copy again keeps it pinned; opening it only touches its timestamp.
 
 ## The Saved screen
 

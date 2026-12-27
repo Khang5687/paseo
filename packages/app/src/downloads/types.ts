@@ -1,3 +1,5 @@
+import type { OpenWithFile } from "./open-with";
+
 /** How the owner wants downloads delivered; read from settings when a download starts. */
 export interface SavePreferences {
   /** Ask where each file goes (the setting is on by default). Off saves to the device's default place. */
@@ -20,12 +22,20 @@ export interface SaveRequest {
   content: DownloadContent;
   fileName: string;
   mimeType: string | null;
+  /** The file's size as the sender gave it, checked before the file goes on; `null` when unknown. */
+  byteLength: number | null;
   preferences: SavePreferences;
 }
 
 export type SaveOutcome =
   /** The file is in a folder. `where` names it for the toast; `revealPath` lets desktop show it. */
-  | { kind: "saved"; where: string; revealPath: string | null }
+  | {
+      kind: "saved";
+      where: string;
+      revealPath: string | null;
+      /** Android: the saved file itself, for another app to open. */
+      openWith?: OpenWithFile;
+    }
   /** The share sheet or the browser took over; Paseo cannot tell where the file went. */
   | { kind: "handedOff" }
   | { kind: "cancelled" };
