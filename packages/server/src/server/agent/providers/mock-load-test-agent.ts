@@ -956,6 +956,7 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly streamingAssistantResponse: string | null;
   private readonly streamingAssistantIntervalMs: number;
   private readonly rewindError: string | null;
+  private limitedTries = 0;
   private remainingPromptRejections: number;
   private remainingSteerFailures: number;
   private readonly compactions: MockCompaction[];
@@ -1036,6 +1037,10 @@ export class MockLoadTestAgentSession implements AgentSession {
     if (this.activeTurn) {
       throw new Error("Mock load-test provider already has an active turn");
     }
+    const words = promptToText(prompt);
+    if (words.includes("LIMIT") && !(words.includes("MIDWAY") && this.limitedTries++ < 1)) {
+      throw new Error("You have reached your usage limit. It resets at 3 PM.");
+    }
     if (this.remainingPromptRejections > 0) {
       this.remainingPromptRejections -= 1;
       throw new Error("Requested mock prompt rejection");
@@ -1078,7 +1083,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     const heldToolCallMs = parseHeldToolCallMs(prompt);
     const backgroundShellMs = parseBackgroundShellMs(prompt);
     const scheduleTurn = () => {
-      if (shouldEmitTurnFailure(prompt)) {
+      if (shouldEmitTurnFailure(prompt) || promptToText(prompt).includes("MIDWAY")) {
         this.scheduleFailedTurn(turn);
       } else if (promptToText(prompt) === "Stream separate Thinking paragraphs.") {
         this.emitTurnStarted(turn);
@@ -1416,7 +1421,7 @@ export class MockLoadTestAgentSession implements AgentSession {
         type: "turn_failed",
         provider: this.provider,
         turnId: turn.turnId,
-        error: "Requested mock provider failure",
+        error: "The connection to the provider was lost",
       });
       turn.resolve({
         sessionId: this.id,
