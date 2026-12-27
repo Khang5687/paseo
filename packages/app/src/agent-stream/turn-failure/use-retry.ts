@@ -15,7 +15,7 @@ import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { useToast } from "@/contexts/toast-context";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { useSessionStore } from "@/stores/session-store";
+import { useSessionStore, useSessionStreamStore } from "@/stores/session-store";
 import type { StreamItem, UserMessageItem } from "@/types/stream";
 import { findRetryMessage, sendFromQueue } from "./retry";
 
@@ -80,7 +80,7 @@ export function useTurnRetry(target: RetryTarget): {
   const { t } = useTranslation();
   const toast = useToast();
   const [isSending, setIsSending] = useState(false);
-  const message = useSessionStore((state) => {
+  const message = useSessionStreamStore((state) => {
     const session = state.sessions[serverId];
     return findRetryMessage({
       tail: session?.agentStreamTail.get(agentId) ?? NO_ITEMS,

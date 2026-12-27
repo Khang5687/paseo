@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import type { Agent, SessionState } from "@/stores/session-store";
+import type { Agent, SessionState, SessionStateWithoutStream } from "@/stores/session-store";
 import type { CompactionItem, StreamItem } from "@/types/stream";
 import { formatTokenCount } from "@/usage-store/model";
 import { formatDuration } from "@/utils/time";
@@ -15,7 +15,7 @@ export type CompactionPhase =
 export type CompactingAgent = Pick<Agent, "compactingSince" | "status" | "pausedAt">;
 
 export function selectCompactingAgent(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): CompactingAgent | undefined {
   return session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
