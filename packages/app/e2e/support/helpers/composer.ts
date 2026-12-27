@@ -397,10 +397,8 @@ export async function holdSendButton(page: Page, label: string): Promise<void> {
   await page.mouse.up();
 }
 
-export async function expectQueuedMessageButton(page: Page): Promise<void> {
-  await expect(page.getByRole("button", { name: "Send queued message now" })).toBeVisible({
-    timeout: 10_000,
-  });
+export async function expectQueuePill(page: Page): Promise<void> {
+  await expect(page.getByTestId("composer-queue-pill")).toBeVisible({ timeout: 10_000 });
 }
 
 /** The composer's Stop button. Queued rows also have a Cancel button, so match the whole name. */

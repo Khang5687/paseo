@@ -49,6 +49,8 @@ export interface ComposerPillRow {
   width: number | null;
   /** How wide its pills are together, gaps included; null until they are measured. */
   pillsWidth: number | null;
+  /** Scrolls the row back to its first pills, for a pill that says what he has just done. */
+  showStart: () => void;
 }
 
 /** The row of pills above the message box; null for a pill that stands anywhere else. */
