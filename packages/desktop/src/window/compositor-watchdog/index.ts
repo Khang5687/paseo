@@ -165,8 +165,10 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
         stalledChecks = 0;
         return;
       }
-      if (powerMonitor.getSystemIdleTime() >= AWAY_AFTER_SECONDS) awaitInput();
       lastProbeAt = Date.now();
+      if (powerMonitor.getSystemIdleTime() >= AWAY_AFTER_SECONDS) awaitInput();
+      // Back, through input this window did not get: another app, or a web page in the window.
+      else if (awaitingInput) noteReturn();
       // Set before the answer, which a hung renderer never gives.
       scheduleProbe(
         lastProbeAt < watchCloselyUntil ? CLOSE_PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS,
@@ -177,7 +179,10 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
 
   // Probes keep their distance, so that a burst of events cannot count as a sustained stall.
   const probeSoon = () => {
-    if (canBeSeen()) scheduleProbe(Math.max(0, lastProbeAt + CLOSE_PROBE_INTERVAL_MS - Date.now()));
+    if (!canBeSeen()) return;
+    const waitMs = lastProbeAt + CLOSE_PROBE_INTERVAL_MS - Date.now();
+    // The clock can be set back in between.
+    scheduleProbe(Math.min(CLOSE_PROBE_INTERVAL_MS, Math.max(0, waitMs)));
   };
   const watchClosely = () => {
     watchCloselyUntil = Date.now() + CLOSE_WATCH_MS;
@@ -185,14 +190,19 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   };
 
   // Listening all the time would run this process for every mouse move.
-  const handleInputAfterAway = () => {
+  const noteReturn = () => {
     awaitingInput = false;
-    watchClosely();
+    win.webContents.off("input-event", handleInputAfterAway);
+    watchCloselyUntil = Date.now() + CLOSE_WATCH_MS;
+  };
+  const handleInputAfterAway = () => {
+    noteReturn();
+    probeSoon();
   };
   const awaitInput = () => {
     if (awaitingInput) return;
     awaitingInput = true;
-    win.webContents.once("input-event", handleInputAfterAway);
+    win.webContents.on("input-event", handleInputAfterAway);
   };
 
   const handleScreenLocked = () => {
@@ -210,8 +220,9 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   screen.on("display-added", watchClosely);
   screen.on("display-removed", watchClosely);
   screen.on("display-metrics-changed", watchClosely);
-  win.on("show", probeSoon);
-  win.on("restore", probeSoon);
+  // macOS also sends "show" for a window that was covered, as it is while the display sleeps.
+  win.on("show", watchClosely);
+  win.on("restore", watchClosely);
   win.on("focus", probeSoon);
   watchClosely();
 

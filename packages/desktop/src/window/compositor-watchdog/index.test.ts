@@ -58,6 +58,7 @@ describe("compositor-watchdog", () => {
     let idleSeconds: number;
     let isVisible: boolean;
     let drawsFrames: boolean;
+    let visibilityState: string;
     let probes: number;
     let win: EventEmitter;
     let contents: EventEmitter;
@@ -71,6 +72,7 @@ describe("compositor-watchdog", () => {
       idleSeconds = 0;
       isVisible = true;
       drawsFrames = true;
+      visibilityState = "visible";
       probes = 0;
       electron.powerMonitor = Object.assign(new EventEmitter(), {
         getSystemIdleTime: () => idleSeconds,
@@ -79,7 +81,7 @@ describe("compositor-watchdog", () => {
       contents = Object.assign(new EventEmitter(), {
         executeJavaScript: async () => {
           probes += 1;
-          return { producedFrame: drawsFrames, visibilityState: "visible" };
+          return { producedFrame: drawsFrames, visibilityState };
         },
       });
       win = Object.assign(new EventEmitter(), {
@@ -144,6 +146,37 @@ describe("compositor-watchdog", () => {
       contents.emit("input-event");
       await vi.advanceTimersByTimeAsync(6_000);
       expect(restartGpu).toHaveBeenCalledTimes(1);
+    });
+
+    it("repairs a freeze when the page still counts as hidden as the window comes back", async () => {
+      await settle();
+      drawsFrames = false;
+      visibilityState = "hidden";
+      win.emit("show");
+      await vi.advanceTimersByTimeAsync(500);
+      visibilityState = "visible";
+      await vi.advanceTimersByTimeAsync(7_500);
+      expect(restartGpu).toHaveBeenCalledTimes(1);
+    });
+
+    it("watches closely after a return whose input went elsewhere", async () => {
+      await settle();
+      idleSeconds = 60;
+      await vi.advanceTimersByTimeAsync(30_000);
+      idleSeconds = 0;
+      await vi.advanceTimersByTimeAsync(30_000);
+      probes = 0;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(probes).toBe(5);
+      expect(contents.listenerCount("input-event")).toBe(0);
+    });
+
+    it("goes on after the clock is set back", async () => {
+      await settle();
+      vi.setSystemTime(Date.now() - 60 * 60_000);
+      win.emit("focus");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(probes).toBe(1);
     });
 
     it("repairs a freeze that nothing announced", async () => {
