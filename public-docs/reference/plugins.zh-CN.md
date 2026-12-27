@@ -2763,9 +2763,10 @@ export default function contribute(client: PluginClientContext) {
 | `isOpen`           | 你的卡片占有该位置。                                                       |
 | `open()`           | 占用该位置，即使另一张卡片正打开。仅在用户自己点按时调用。                 |
 | `wantsOpen(wants)` | 请求该位置，或撤回请求。位置空出时，最先请求的卡片会打开。它从不关闭卡片。 |
-| `close()`          | 让出该位置并撤回请求。下一张请求过的卡片随后打开。                         |
+| `fold()`           | 用户点按折叠卡片时调用。让该位置空着并撤回请求；其他请求保留。             |
+| `close()`          | 卡片处理完毕时调用。让出该位置并撤回请求。下一张请求过的卡片随后打开。     |
 
-应用运行期间，Paseo 按 Agent 记住打开的卡片和各个请求。请在 effect 中调用 `wantsOpen`；用户关闭过的卡片请传 `false`，否则下次绘制该标签页时它会再次打开。更早的应用没有这四项，请先检查 `typeof wantsOpen === "function"`，没有时按原来的方式绘制卡片。
+应用运行期间，Paseo 按 Agent 记住打开的卡片和各个请求。请在 effect 中调用 `wantsOpen`；用户折叠过的卡片请传 `false`，否则下次绘制该标签页时它会再次请求。重复调用 `wantsOpen(true)` 不起作用；有新内容需要重新请求时，请先传 `false` 再传 `true`。更早的应用没有这五项，请先检查 `typeof wantsOpen === "function"`，没有时按原来的方式绘制卡片。
 
 所有固定卡片合计最多占用标题栏与底部边缘之间空间的 60%；键盘打开时按键盘上方的空间计算。超出的内容会被裁掉，因此请为根元素设置 `flexShrink: 1, minHeight: 0`，把长内容放进 `style={{ flexGrow: 0, flexShrink: 1 }}` 的 `ScrollView`，并把按钮放在它外面。宿主不添加间距：请自行设置下边距，并在无需显示时返回 `null`。Composer 全屏时，以及在 `<AgentChat />` 嵌入视图、草稿和已归档的对话中，不显示卡片。
 
@@ -4120,6 +4121,8 @@ Composer 上方的轨道与 Tasks、Subagents 并列显示胶囊，无论是否�
 ### 声明式 Composer 胶囊 {#declarative-composer-pills}
 
 `client.addComposerPillItem({ id, title, Component })` 会为插件所在主机上每个可见的 Agent 标签页挂载 `Component`，并返回一个清理函数。当胶囊由响应式插件状态或按 Agent 查询驱动时使用此方法，无需预先为每个 Agent 注册。
+
+当胶囊可能包含等待用户处理的内容（例如审批或失败）时，请传入 `asksUser: true`。它会显示在这一行的开头，与待答问题相邻，并且无论内容如何都保持该位置。其他胶囊排在队列和正在运行的工作之后。旧版应用会忽略此字段。
 
 `Component` 接收 `PluginComposerPillItemProps`：
 

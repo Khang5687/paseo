@@ -167,6 +167,20 @@ describe("the one place for an open card", () => {
     expect(shown()).toBe("");
   });
 
+  it("leaves the place empty when he folds a card, until another one asks anew", () => {
+    const { shown, tell } = twoCards({ send: true, post: true });
+    expect(shown()).toBe("send");
+    tell("send", (card) => card.fold());
+    expect(shown()).toBe("");
+    tell("post", (card) => card.wantsOpen(true));
+    expect(shown()).toBe("");
+    tell("post", (card) => {
+      card.wantsOpen(false);
+      card.wantsOpen(true);
+    });
+    expect(shown()).toBe("post");
+  });
+
   it("shows the card he opened when he comes back to the chat", () => {
     const { shown, tell, plugins, chat } = twoCards({ send: true, post: true });
     expect(shown()).toBe("send");

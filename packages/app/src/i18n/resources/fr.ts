@@ -3488,6 +3488,8 @@ export const fr: TranslationResources = {
   questions: {
     pill_one: "{{count}} question ouverte",
     pill_other: "{{count}} questions ouvertes",
+    pillShort_one: "{{count}} question",
+    pillShort_other: "{{count}} questions",
     panelTitle: "Questions ouvertes",
     goWithPick: "Prendre la suggestion",
     myPick: "Ma suggestion :",

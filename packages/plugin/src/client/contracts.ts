@@ -186,6 +186,12 @@ export interface PluginComposerPillItemContribution<Text extends PluginText = st
   id: string;
   /** Default accessible label and compact sheet title for ComposerPill. */
   title: Text;
+  /**
+   * The pill can hold something that waits for the user, such as an approval or a failure. It then
+   * stands at the start of the row, beside open questions. It keeps that place whatever it says, so
+   * it never moves under the user's finger.
+   */
+  asksUser?: boolean;
   Component: ComponentType<PluginComposerPillItemProps>;
 }
 
@@ -705,10 +711,12 @@ export interface PluginComposerCardPlace {
   open(): void;
   /**
    * Asks for the place, or takes the ask back. The first card that asked opens when the place is
-   * free. An open card stays open until `close()`.
+   * free. An open card stays open until `fold()` or `close()`.
    */
   wantsOpen(wants: boolean): void;
-  /** Leaves the place, and takes the ask back. */
+  /** For the user's tap to fold it: leaves the place empty, and takes the ask back. */
+  fold(): void;
+  /** For a card that is done: leaves the place to the next that asked, and takes the ask back. */
   close(): void;
 }
 

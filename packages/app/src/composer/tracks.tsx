@@ -52,6 +52,7 @@ import {
   COMPOSER_PILL_CLEARANCE,
   ComposerPillRowContext,
   useComposerPillBody,
+  useSharesPillRow,
   type ComposerPillRow,
 } from "./pill-styles";
 import { usePillRowStart } from "./pill-row-start";
@@ -370,7 +371,7 @@ function ComposerTrackPillTrigger({
   const row = useContext(ComposerPillRowContext);
   const rowWidth = row?.width ?? windowWidth - 2 * BAR_INSET;
   const isAlone = row?.hasOnePill ?? false;
-  const sharesRow = isCompact && row !== null && !isAlone;
+  const sharesRow = useSharesPillRow();
   const [ownWidth, setOwnWidth] = useState<number | null>(null);
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => setOwnWidth(event.nativeEvent.layout.width),

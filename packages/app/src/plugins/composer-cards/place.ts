@@ -35,6 +35,11 @@ export function cardPlace(chat: string, card: string): Omit<PluginComposerCardPl
         if (!wants) return { ...place, asked: place.asked.filter((other) => other !== card) };
         return { open: place.open ?? card, asked: [...place.asked, card] };
       }),
+    fold: () =>
+      change(chat, (place) => {
+        const left = without(place, (other) => other === card);
+        return left === place || place.open !== card ? left : { ...left, open: null };
+      }),
     close: () => change(chat, (place) => without(place, (other) => other === card)),
   };
 }

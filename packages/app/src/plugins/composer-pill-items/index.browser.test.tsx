@@ -186,7 +186,12 @@ describe("PluginComposerPillItems & ComposerPill", () => {
             <Text>Switch</Text>
           </Pressable>
           <View testID="track-row" style={rowStyle}>
-            <PluginComposerPillItems serverId="host-a" workspaceId="ws-1" agentId={agentId} />
+            <PluginComposerPillItems
+              holds="rest"
+              serverId="host-a"
+              workspaceId="ws-1"
+              agentId={agentId}
+            />
           </View>
         </>
       );
@@ -232,7 +237,12 @@ describe("PluginComposerPillItems & ComposerPill", () => {
 
     const container = mount(
       <View testID="track-row" style={rowStyle}>
-        <PluginComposerPillItems serverId="host-a" workspaceId="ws-1" agentId="agent-1" />
+        <PluginComposerPillItems
+          holds="rest"
+          serverId="host-a"
+          workspaceId="ws-1"
+          agentId="agent-1"
+        />
       </View>,
       toast,
     );
@@ -271,7 +281,12 @@ describe("PluginComposerPillItems & ComposerPill", () => {
     const { toast, errors } = makeToast();
 
     const container = mount(
-      <PluginComposerPillItems serverId="host-a" workspaceId="ws-1" agentId="agent-1" />,
+      <PluginComposerPillItems
+        holds="rest"
+        serverId="host-a"
+        workspaceId="ws-1"
+        agentId="agent-1"
+      />,
       toast,
     );
     const pill = container.querySelector(
@@ -359,7 +374,12 @@ describe("PluginComposerPillItems & ComposerPill", () => {
 
     const container = mount(
       <View style={anchoredWrapperStyle}>
-        <PluginComposerPillItems serverId="host-a" workspaceId="ws-1" agentId="agent-1" />
+        <PluginComposerPillItems
+          holds="rest"
+          serverId="host-a"
+          workspaceId="ws-1"
+          agentId="agent-1"
+        />
       </View>,
       toast,
     );
@@ -416,7 +436,12 @@ describe("PluginComposerPillItems & ComposerPill", () => {
     const { toast } = makeToast();
 
     const container = mount(
-      <PluginComposerPillItems serverId="host-a" workspaceId="ws-1" agentId="agent-1" />,
+      <PluginComposerPillItems
+        holds="rest"
+        serverId="host-a"
+        workspaceId="ws-1"
+        agentId="agent-1"
+      />,
       toast,
     );
     const pill = container.querySelector(
@@ -454,7 +479,12 @@ describe("PluginComposerPillItems & ComposerPill", () => {
     const { toast, errors } = makeToast();
 
     const container = mount(
-      <PluginComposerPillItems serverId="host-a" workspaceId="ws-1" agentId="agent-1" />,
+      <PluginComposerPillItems
+        holds="rest"
+        serverId="host-a"
+        workspaceId="ws-1"
+        agentId="agent-1"
+      />,
       toast,
     );
     const disabledPill = container.querySelector(
@@ -496,6 +526,7 @@ describe("PluginComposerPillItems & ComposerPill", () => {
       return (
         <View ref={fallbackAnchorRef} testID="fallback-anchor" style={anchoredWrapperStyle}>
           <PluginComposerPillItems
+            holds="rest"
             serverId="host-a"
             workspaceId="ws-1"
             agentId="agent-1"
@@ -558,7 +589,12 @@ describe("PluginComposerPillItems & ComposerPill", () => {
 
     const container = mount(
       <View style={anchoredWrapperStyle}>
-        <PluginComposerPillItems serverId="host-a" workspaceId="ws-1" agentId="agent-1" />
+        <PluginComposerPillItems
+          holds="rest"
+          serverId="host-a"
+          workspaceId="ws-1"
+          agentId="agent-1"
+        />
       </View>,
       toast,
     );

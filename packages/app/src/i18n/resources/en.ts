@@ -3415,6 +3415,8 @@ export const en = {
   questions: {
     pill_one: "{{count}} open question",
     pill_other: "{{count}} open questions",
+    pillShort_one: "{{count}} question",
+    pillShort_other: "{{count}} questions",
     panelTitle: "Open questions",
     goWithPick: "Go with pick",
     myPick: "My pick:",
