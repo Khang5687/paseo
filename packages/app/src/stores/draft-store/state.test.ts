@@ -103,6 +103,22 @@ describe("draft-store lifecycle", () => {
     });
   });
 
+  it("keeps an emptying the host has not heard of for seven days, not for ever", () => {
+    const emptied: DraftRecord = {
+      input: { text: "", attachments: [] },
+      lifecycle: "sent",
+      updatedAt: 0,
+      version: 3,
+    };
+    // The host has the first version of one of them; the other was never synced.
+    const drafts = { unheard: { ...emptied, syncedVersion: 1 }, local: emptied };
+    const keptAfter = (ms: number) =>
+      Object.keys(pruneFinalizedDraftRecords({ drafts, nowMs: ms }));
+
+    expect(keptAfter(6 * 60 * 1000)).toEqual(["unheard"]);
+    expect(keptAfter(7 * 24 * 60 * 60 * 1000)).toEqual([]);
+  });
+
   it("keeps words typed in one window when the send from another window ends later", () => {
     const written = editDraftRecordText(undefined, "sent from the other window", 1);
     const emptied = editDraftRecordText(written, "", 2);

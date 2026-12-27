@@ -9,7 +9,10 @@ import { z } from "zod";
 
 export const DRAFT_STORE_VERSION = 5;
 export const FINALIZED_DRAFT_TTL_MS = 5 * 60 * 1000;
-/** How long an emptied draft waits for a host that has not heard of it. Past that its chat is gone. */
+/**
+ * How long an emptied draft waits for a host that has not heard of it. A limit, so records of chats
+ * that are gone do not pile up; a chat still there after it gets its old words back once.
+ */
 const UNHEARD_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface LegacyDraftImage {

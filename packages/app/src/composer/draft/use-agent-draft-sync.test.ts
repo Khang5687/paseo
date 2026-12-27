@@ -3,7 +3,12 @@ import type { AgentDraft, SessionOutboundMessage } from "@getpaseo/protocol/mess
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDraftStore } from "@/stores/draft-store";
-import { AgentDraftSyncController, type AgentDraftSyncClient } from "./agent-draft-sync";
+import {
+  AgentDraftSyncController,
+  createDraftBase,
+  type AgentDraftSyncClient,
+  type DraftBase,
+} from "./agent-draft-sync";
 import { createDraftStoreLocal } from "./use-agent-draft-sync";
 
 vi.hoisted(() => {
@@ -184,11 +189,12 @@ describe("agent draft sync over the draft store", () => {
       uploadFile: async () => ({ file: null, error: "unused" }),
     };
     const draftKey = "draft-offline-send";
-    const openChat = () => {
+    const openChat = (memory?: DraftBase) => {
+      const local = createDraftStoreLocal(draftKey, () => undefined);
       const controller = new AgentDraftSyncController({
         agentId: AGENT_ID,
         client,
-        local: createDraftStoreLocal(draftKey, () => undefined),
+        local: memory ? { ...local, base: memory } : local,
         media: {
           readImageBytes: async () => new Uint8Array(),
           saveImage: async () => {
@@ -218,7 +224,8 @@ describe("agent draft sync over the draft store", () => {
     await vi.advanceTimersByTimeAsync(1_000);
 
     isOffline = false;
-    const reopened = openChat();
+    // As after a restart: what the sync knew of this draft is gone with the app.
+    const reopened = openChat(createDraftBase());
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(useDraftStore.getState().getDraftInput(draftKey)).toBeUndefined();
