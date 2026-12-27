@@ -321,6 +321,9 @@ export const en = {
       waitingPill_other: "{{count}} queued",
       notes: "Notes for the agent",
       notesHeader: "Notes for the agent · {{count}}",
+      clearNotes: "Clear notes",
+      clearNotesMessage:
+        "The notes waiting for this agent will be removed. Your own messages stay.",
       notesPill_one: "{{count}} note",
       notesPill_other: "{{count}} notes",
       updateFailed: "Unable to update queue",

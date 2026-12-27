@@ -13,7 +13,7 @@ import {
   seedAgentWithOpenTurn,
   type AgentWithOpenTurn,
 } from "../support/helpers/composer-queue";
-import { openAgentRoute } from "../support/helpers/mock-agent";
+import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
 // Fork: the pill, reorder, pause/resume and clear on upstream's daemon queue, at phone width
 // and by tapping only; then the drag grip's hover rule at desktop width.
@@ -143,6 +143,41 @@ test.describe("Queue controls on a phone", () => {
         await expectQueueEmpty(page);
         await expectHostQueue(agent, { held: false, texts: [] });
       });
+    } finally {
+      await agent.cleanup();
+    }
+  });
+});
+
+test.describe("The last message on a phone", () => {
+  test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
+
+  test("a double tap on Send now does not reach the Stop button behind the sheet", async ({
+    page,
+  }) => {
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "queue-last-",
+      title: "Last message",
+      model: "one-minute-stream",
+      initialPrompt: "Keep running.",
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expect(page.getByTestId("turn-working-indicator")).toBeVisible({ timeout: 30_000 });
+      await agent.client.sendAgentMessage(agent.agentId, "Only one", {
+        activeTurnBehavior: "queue",
+      });
+      await openQueue(page);
+      const sendNow = page.getByRole("button", { name: "Send queued message now" });
+      const { x, y, width, height } = (await sendNow.boundingBox())!;
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      await expectQueueEmpty(page);
+      await expect(page.getByTestId("user-message").filter({ hasText: "Only one" })).toBeVisible();
+      await expect(page.getByTestId("turn-working-indicator")).toBeVisible();
+      expect((await agent.client.fetchAgent({ agentId: agent.agentId }))?.agent.status).toBe(
+        "running",
+      );
     } finally {
       await agent.cleanup();
     }

@@ -15,6 +15,8 @@ export interface QueueMessageBox {
   onRestore: (message: RestoredQueuedMessage) => void;
   onAlreadySending: () => void;
   onError: (error: unknown) => void;
+  /** The open list went away by itself, with the last message in it. */
+  onListLeft: () => void;
 }
 
 const QueueMessageBoxContext = createContext<RefObject<QueueMessageBox | null> | null>(null);

@@ -335,6 +335,8 @@ export const ar: TranslationResources = {
       waitingPill_other: "في الانتظار: {{count}}",
       notes: "ملاحظات للوكيل",
       notesHeader: "ملاحظات للوكيل · {{count}}",
+      clearNotes: "مسح الملاحظات",
+      clearNotesMessage: "ستتم إزالة الملاحظات المنتظرة لهذا الوكيل. ستبقى رسائلك.",
       notesPill_one: "الملاحظات: {{count}}",
       notesPill_zero: "الملاحظات: {{count}}",
       notesPill_two: "الملاحظات: {{count}}",

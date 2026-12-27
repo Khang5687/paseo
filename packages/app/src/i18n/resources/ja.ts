@@ -324,6 +324,9 @@ export const ja: TranslationResources = {
       waitingPill_other: "待機中 {{count}} 件",
       notes: "エージェントへのメモ",
       notesHeader: "エージェントへのメモ · {{count}}",
+      clearNotes: "メモを消去",
+      clearNotesMessage:
+        "このエージェント宛ての待機中のメモが削除されます。自分のメッセージは残ります。",
       notesPill_one: "メモ {{count}} 件",
       notesPill_other: "メモ {{count}} 件",
       updateFailed: "キューを更新できません",

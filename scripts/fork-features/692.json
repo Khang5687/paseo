@@ -2,6 +2,8 @@
   "pr": 692,
   "title": "feat(app): the message queue is one pill above the message box",
   "tests": [
+    "packages/app/src/composer/input/send-tap-guard.test.ts",
+    "packages/app/src/components/draggable-list.web.browser.test.tsx",
     "packages/app/src/composer/queue/pill.browser.test.tsx",
     "packages/app/src/composer/queue/view.test.ts",
     "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx"
@@ -12,7 +14,9 @@
     "packages/app/e2e/browser/code-run.spec.ts",
     "packages/app/e2e/browser/composer-controls-and-diff.spec.ts",
     "packages/app/e2e/browser/composer.spec.ts",
+    "packages/app/e2e/browser/plugin-composer-and-chat.spec.ts",
     "packages/app/e2e/browser/provider-switching.spec.ts",
-    "packages/app/e2e/browser/queue-controls.spec.ts"
+    "packages/app/e2e/browser/queue-controls.spec.ts",
+    "packages/app/e2e/browser/settings.spec.ts"
   ]
 }

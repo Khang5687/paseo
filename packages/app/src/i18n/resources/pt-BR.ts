@@ -324,6 +324,9 @@ export const ptBR: TranslationResources = {
       waitingPill_other: "{{count}} na fila",
       notes: "Notas para o agente",
       notesHeader: "Notas para o agente · {{count}}",
+      clearNotes: "Limpar notas",
+      clearNotesMessage:
+        "As notas em espera para este agente serão removidas. Suas mensagens permanecem.",
       notesPill_one: "{{count}} nota",
       notesPill_other: "{{count}} notas",
       updateFailed: "Não foi possível atualizar a fila",

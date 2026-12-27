@@ -19,7 +19,7 @@ export function useSettledNotes<Note extends { id: string }>(
   );
   useEffect(() => {
     const seen = seenAt.current;
-    const now = Date.now();
+    const now = performance.now();
     const present = new Set(notes.map((note) => note.id));
     for (const id of seen.keys()) if (!present.has(id)) seen.delete(id);
     for (const id of present) {
@@ -28,7 +28,7 @@ export function useSettledNotes<Note extends { id: string }>(
     if (isLoaded) wasLoaded.current = true;
 
     const settle = () => {
-      const time = Date.now();
+      const time = performance.now();
       const next = [...seen].filter(([, at]) => time - at >= NOTE_SETTLE_MS).map(([id]) => id);
       setSettledIds((current) =>
         next.length === current.size && next.every((id) => current.has(id))

@@ -13,7 +13,7 @@ import { act } from "react";
 import { View } from "react-native";
 import type * as KeyboardControllerModule from "react-native-keyboard-controller";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import type * as AgentQueueModule from "@/agent-queue";
 import type { AgentQueueModel, AgentQueueSnapshot } from "@/agent-queue";
 import { ComposerStatusLine } from "@/composer/status-line";
@@ -131,12 +131,14 @@ const finishNotice = (index: number) =>
   });
 
 const restored = vi.fn();
+const listLeft = vi.fn();
 const MESSAGE_BOX = {
   onRestore: restored,
   onAlreadySending: () => {},
   onError: (error: unknown) => {
     throw error;
   },
+  onListLeft: listLeft,
 };
 const OTHER_PILL = [{ bucket: "running" as const, text: "a pill that takes its room" }];
 const BOX_STYLE = { height: 120 };
@@ -183,6 +185,7 @@ beforeEach(() => {
 afterEach(() => {
   unmountFromApp();
   restored.mockClear();
+  listLeft.mockClear();
   useSessionStore.getState().clearSession(SERVER_ID);
 });
 
@@ -278,7 +281,7 @@ test("rule: however much waits, one line stands above the message box, with only
 test("a note that goes out within a second never shows; one that stays does", async () => {
   await screenOf(360, 792);
   await showChat([]);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   onTestFinished(() => void vi.useRealTimers());
   const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
   for (let index = 0; index < 4; index += 1) {
@@ -302,6 +305,135 @@ test("the sheet lists his messages first and the notes apart, with Send now and 
   await press("composer-queue-menu-note-0");
   const items = page.getByRole("menuitem").elements();
   expect(items.map((item) => item.textContent)).toEqual(["Cancel queued message"]);
+  // The page has taken the list's place, so it says which note it is about.
+  expect(items[0]!.parentElement!.textContent).toContain("From the post card: 0");
+});
+
+test("clearing the notes leaves a message he queued meanwhile, and only a paused queue has Resume", async () => {
+  await screenOf(360, 792);
+  await showChat([scriptNote(0), finishNotice(1)]);
+  await press("composer-queue-notes-pill");
+  expect(find("composer-queue-pause-toggle")).toBeNull();
+  const confirm = vi.spyOn(window, "confirm").mockImplementation(() => {
+    host.hold([...host.getQueue().items, message(2)]);
+    return true;
+  });
+  onTestFinished(() => confirm.mockRestore());
+  await press("composer-queue-clear");
+  await expect.poll(pillText).toBe("Next: Message 2");
+  expect(host.getQueue().items.map(({ id }) => id)).toEqual(["message-2"]);
+
+  await hold([scriptNote(0)], { held: true });
+  await expect.poll(notesPillText, { timeout: 3_000 }).toBe("1 note");
+  await press("composer-queue-notes-pill");
+  expect(find("composer-queue-pause-toggle")?.getAttribute("aria-label")).toBe("Resume queue");
+});
+
+/** Moves a row by its grip, on the keyboard. */
+async function moveByKeys(index: number, ...keys: string[]) {
+  find(`composer-queue-drag-message-${index}`)!.focus();
+  for (const key of keys) {
+    // A pick-up listens for the next key a moment later, and a move is measured.
+    await act(async () => {
+      await userEvent.keyboard(key);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+  }
+}
+
+test("Clear takes his messages and leaves the agent its notes", async () => {
+  await screenOf(360, 792);
+  await showChat([message(0), scriptNote(1), message(2), finishNotice(3)]);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  onTestFinished(() => confirm.mockRestore());
+  await press("composer-queue-pill");
+  await press("composer-queue-clear");
+  await expect.poll(() => host.getQueue().items.map(({ id }) => id)).toEqual(["note-1", "note-3"]);
+});
+
+test("on a keyboard the grip moves a row in the open list, and Escape drops the move, not the list", async () => {
+  await screenOf(1280, 800);
+  await showChat(messages(3));
+  await press("composer-queue-pill");
+  await moveByKeys(0, " ", "{ArrowDown}", "{Escape}");
+  expect(find("composer-queue-panel")).not.toBeNull();
+  expect(rowTexts()).toEqual(["Message 0", "Message 1", "Message 2"]);
+
+  await moveByKeys(0, " ", "{ArrowDown}", " ");
+  await expect
+    .poll(() => host.getQueue().items.map(({ text }) => text))
+    .toEqual(["Message 1", "Message 0", "Message 2"]);
+
+  await act(async () => userEvent.keyboard("{Escape}"));
+  await expect.poll(() => find("composer-queue-panel")).toBeNull();
+});
+
+test("a drop lands where he put it when a message goes out during the drag", async () => {
+  await screenOf(1280, 800);
+  await showChat(messages(4));
+  await press("composer-queue-pill");
+  await moveByKeys(3, " ", "{ArrowUp}");
+  await hold(host.getQueue().items.slice(1));
+  await act(async () => userEvent.keyboard(" "));
+  await expect
+    .poll(() => host.getQueue().items.map(({ text }) => text))
+    .toEqual(["Message 1", "Message 3", "Message 2"]);
+});
+
+test("the message box hears of a list that goes under his finger", async () => {
+  await screenOf(360, 792);
+  await showChat(messages(1));
+  await press("composer-queue-pill");
+  await act(async () => buttons("send now")[0]!.click());
+  expect(host.taken).toEqual(["message-0"]);
+  expect(find("composer-queue-panel")).toBeNull();
+  expect(listLeft).toHaveBeenCalledTimes(1);
+
+  // The next message has its pill, not an open list.
+  await hold([message(1)]);
+  expect(pillText()).toBe("Next: Message 1");
+  expect(find("composer-queue-panel")).toBeNull();
+});
+
+test("a message's page acts at once, also when another message has just left", async () => {
+  await screenOf(360, 792);
+  await showChat([message(0), message(1), finishNotice(2), finishNotice(3)]);
+  await press("composer-queue-pill");
+  const choose = async (name: string) =>
+    act(async () => (page.getByRole("menuitem", { name }).element() as HTMLElement).click());
+  await press("composer-queue-menu-message-0");
+  await hold([message(0), message(1), finishNotice(3)]);
+  await choose("Cancel queued message");
+  expect(host.taken).toEqual(["message-0"]);
+
+  await press("composer-queue-menu-message-1");
+  await hold([message(1)]);
+  await choose("Edit queued message");
+  await expect.poll(() => restored.mock.calls.length).toBe(1);
+});
+
+test("on a wide window a row's page goes when there is nowhere left to move", async () => {
+  await screenOf(1280, 800);
+  await showChat(messages(2));
+  await press("composer-queue-pill");
+  await press("composer-queue-menu-message-1");
+  await expect
+    .poll(() => page.getByRole("menuitem", { name: "Move up" }).elements())
+    .toHaveLength(1);
+  await hold([message(1)]);
+  await expect.poll(() => page.getByRole("menuitem").elements()).toHaveLength(0);
+  expect(rowTexts()).toEqual(["Message 1"]);
+  expect(document.querySelectorAll('[data-menu-surface="true"]')).toHaveLength(1);
+});
+
+test("a queue that cannot be read says so in red", async () => {
+  await screenOf(360, 792);
+  await showChat([]);
+  expect(pillText()).toBeNull();
+  await hold([], { status: "error" });
+  expect(pillText()).toBe("Couldn't load the queue");
+  await press("composer-queue-pill");
+  expect(find("composer-queue-panel")?.textContent).toContain("Retry");
 });
 
 test("moving a message from its menu keeps the notes where they are", async () => {
@@ -332,6 +464,8 @@ test("Edit closes the sheet and hands the words to the message box", async () =>
   expect(restored).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(restored.mock.calls[0])).toContain("Message 1");
   expect(pillText()).toBe("Next: Message 0");
+  // He closed it, so a press on the message box is his own.
+  expect(listLeft).not.toHaveBeenCalled();
 });
 
 test("rule: tapping Send now more than once in a hurry sends one message", async () => {

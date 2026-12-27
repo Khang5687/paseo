@@ -323,6 +323,8 @@ export const zhCN: TranslationResources = {
       waitingPill_other: "{{count}} 条排队中",
       notes: "给智能体的备注",
       notesHeader: "给智能体的备注 · {{count}}",
+      clearNotes: "清除备注",
+      clearNotesMessage: "将移除等待发给此智能体的备注。你自己的消息会保留。",
       notesPill_one: "{{count}} 条备注",
       notesPill_other: "{{count}} 条备注",
       updateFailed: "无法更新队列",

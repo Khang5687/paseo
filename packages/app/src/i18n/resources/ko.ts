@@ -323,6 +323,8 @@ export const ko: TranslationResources = {
       waitingPill_other: "{{count}}개 대기 중",
       notes: "에이전트용 메모",
       notesHeader: "에이전트용 메모 · {{count}}",
+      clearNotes: "메모 지우기",
+      clearNotesMessage: "이 에이전트의 대기 중인 메모가 삭제됩니다. 내 메시지는 그대로 남습니다.",
       notesPill_one: "메모 {{count}}개",
       notesPill_other: "메모 {{count}}개",
       updateFailed: "대기열을 업데이트할 수 없습니다",

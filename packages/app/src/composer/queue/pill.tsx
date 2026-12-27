@@ -3,8 +3,10 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ReactElement,
   type RefObject,
 } from "react";
@@ -96,7 +98,6 @@ function AvailableQueuePill({
     notes,
     canMove: canControl && rows.length > 1,
     sendBehavior,
-    allowsPress,
   });
 
   const isPaused = queue.held;
@@ -110,15 +111,25 @@ function AvailableQueuePill({
           held={isPaused}
           isCompact={isCompact}
           allowsPress={allowsPress}
+          rows={rows}
+          notes={notes}
         />
       ) : null,
-    [allowsPress, box, hasControls, isCompact, isPaused, model],
+    [allowsPress, box, hasControls, isCompact, isPaused, model, notes, rows],
   );
   const hasFailed = queue.status === "error";
   const isShown =
     holds === "messages"
       ? rows.length > 0 || (hasFailed && notes.length === 0)
       : rows.length === 0 && settledNotes.length > 0;
+  const [isOpen, setIsOpen] = useState(false);
+  const hasLeftOpen = isOpen && !isShown;
+  // A second tap on Send now would press what the sheet covered, such as Stop.
+  useLayoutEffect(() => {
+    if (!hasLeftOpen) return;
+    box.current?.onListLeft();
+    setIsOpen(false);
+  }, [box, hasLeftOpen]);
   if (!isShown) return null;
 
   let icon = holds === "notes" ? notesIcon : queuedIcon;
@@ -154,6 +165,8 @@ function AvailableQueuePill({
       panelTrailing={controls}
       testID={holds === "messages" ? "composer-queue-pill" : "composer-queue-notes-pill"}
       pages={pages}
+      open={isOpen}
+      onOpenChange={setIsOpen}
       ownScroll
     >
       <ComposerQueueTrack
@@ -246,13 +259,18 @@ function QueueControls({
   held,
   isCompact,
   allowsPress,
+  rows,
+  notes,
 }: {
   box: RefObject<QueueMessageBox | null>;
   model: AgentQueueModel;
   held: boolean;
   isCompact: boolean;
   allowsPress: () => boolean;
+  rows: readonly QueueRowView[];
+  notes: readonly QueueRowView[];
 }): ReactElement {
+  const hasOnlyNotes = rows.length === 0;
   const { t } = useTranslation();
   const iconSize = paneContentToolbarIconSize(isCompact);
   const handleTogglePaused = useCallback(() => {
@@ -260,34 +278,51 @@ function QueueControls({
     model.setPaused(!held).catch(box.current?.onError);
   }, [allowsPress, box, held, model]);
   const handleClear = useCallback(() => {
-    if (!allowsPress()) return;
+    const messageBox = box.current;
+    if (!allowsPress() || !messageBox) return;
     void (async () => {
       const confirmed = await confirmDialog({
-        title: t("composer.queue.clearTitle"),
-        message: t("composer.queue.clearMessage"),
+        title: hasOnlyNotes ? t("composer.queue.clearNotes") : t("composer.queue.clearTitle"),
+        message: hasOnlyNotes
+          ? t("composer.queue.clearNotesMessage")
+          : t("composer.queue.clearMessage"),
         confirmLabel: t("composer.queue.clearConfirm"),
         destructive: true,
       });
-      if (confirmed) await model.clear();
-    })().catch(box.current?.onError);
-  }, [allowsPress, box, model, t]);
+      if (!confirmed) return;
+      if (notes.length === 0) {
+        await model.clear();
+        return;
+      }
+      // The host's clear takes the whole queue. Clear takes what the list's title counts: with his
+      // messages the agent keeps its notes, and with the notes he keeps a message he queued since.
+      // A row that went out meanwhile is no longer there to take away.
+      await Promise.all(
+        (hasOnlyNotes ? notes : rows)
+          .filter((row) => !row.disabled)
+          .map((row) => model.withdraw(row.id, { optimistic: true })),
+      );
+    })().catch(messageBox.onError);
+  }, [allowsPress, box, hasOnlyNotes, model, notes, rows, t]);
   return (
     <>
+      {hasOnlyNotes && !held ? null : (
+        <ToolbarButton
+          label={held ? t("composer.queue.resume") : t("composer.queue.pause")}
+          tooltipSide="top"
+          compact={isCompact}
+          onPress={handleTogglePaused}
+          testID="composer-queue-pause-toggle"
+        >
+          {held ? (
+            <ThemedPlay size={iconSize} uniProps={mutedIconColorMapping} />
+          ) : (
+            <ThemedPause size={iconSize} uniProps={mutedIconColorMapping} />
+          )}
+        </ToolbarButton>
+      )}
       <ToolbarButton
-        label={held ? t("composer.queue.resume") : t("composer.queue.pause")}
-        tooltipSide="top"
-        compact={isCompact}
-        onPress={handleTogglePaused}
-        testID="composer-queue-pause-toggle"
-      >
-        {held ? (
-          <ThemedPlay size={iconSize} uniProps={mutedIconColorMapping} />
-        ) : (
-          <ThemedPause size={iconSize} uniProps={mutedIconColorMapping} />
-        )}
-      </ToolbarButton>
-      <ToolbarButton
-        label={t("composer.queue.clear")}
+        label={hasOnlyNotes ? t("composer.queue.clearNotes") : t("composer.queue.clear")}
         tooltipSide="top"
         compact={isCompact}
         onPress={handleClear}
