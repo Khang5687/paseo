@@ -2176,7 +2176,7 @@ async function readySession(variant) {
   if (process.env.LABEL.includes("oldtaps")) {
     for (let time = 0; time < 3; time += 1)
       await attempt(variant, "old-taps", () => oldTaps(chats.slice(5 + 3 * time, 8 + 3 * time), time === 1));
-    return client.close();
+    if (!process.env.LABEL.includes("racetaps")) return client.close();
   }
   const targets = chats.slice(5, 11);
   // Saved on the phone, as after a day of use.
