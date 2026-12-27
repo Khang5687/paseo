@@ -342,8 +342,11 @@ interface Dependencies {
   subscribe?: (listener: (recipientId: string) => void) => () => void;
   /** The recipient accepted a person's or an agent's prompt. Daemon notices do not count. */
   onPrompt?: (recipientId: string) => boolean;
-  /** Notify before a recipient's turn is stopped with no prompt replacing it. */
-  onStop?: (listener: (recipientId: string) => void) => () => void;
+  /**
+   * Notify before a recipient's turn is stopped with no prompt replacing it, or, with the `error`,
+   * fails because its account's usage is used up.
+   */
+  onStop?: (listener: (recipientId: string, error?: string) => void) => () => void;
   /** Give up a turn that has not started yet. */
   cancelStart?: (recipientId: string) => Promise<void>;
   /** Notify whenever a recipient no longer has a ready follow-up so a pending turn claim can release. */
@@ -2021,9 +2024,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     if (inboxes.get(recipientId)?.phase === "waiting" && !isRunning(recipientId))
       attempt(recipientId);
   });
-  const unsubscribeStop = dependencies.onStop?.((recipientId) => {
+  const unsubscribeStop = dependencies.onStop?.((recipientId, error) => {
     const inbox = inboxes.get(recipientId);
-    if (inbox) hold(recipientId, inbox);
+    // Nothing waits: the error is in the chat, and the next message may try.
+    if (!inbox || (error && !inbox.messages.length)) return;
+    hold(recipientId, inbox, error?.slice(0, MAX_HELD_REASON));
   });
 
   async function drain(): Promise<void> {
