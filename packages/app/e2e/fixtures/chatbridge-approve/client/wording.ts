@@ -185,3 +185,7 @@ export const sentenceIn = (card: SendCard): string | null => {
 /** Blanks in his words that the agent never asked for. It fills none of them. */
 export const strangeBlanks = (card: SendCard, text: string): string[] =>
   card.job && !card.job.done ? blanksOf([text]).filter((name) => !card.job?.blanks.includes(name)) : [];
+
+/** It did not go out, or nobody knows, or it came back to him with a reason. */
+export const isTrouble = ({ state, error }: SendCard): boolean =>
+  state === "failed" || state === "unknown" || (state === "waiting" && error !== null);

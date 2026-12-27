@@ -1316,3 +1316,30 @@ test("taps that go on and on send one message only", async ({ page }) => {
     expect((await sent()).filter(({ text }) => text === "The first one.")).toHaveLength(1);
   });
 });
+
+test("an older send that comes back does not take the open card's place", async ({ page }) => {
+  await withCard(page, "Two asks", async (agent) => {
+    const card = page.getByTestId("send-card");
+    const main = card.getByTestId("send-card-main");
+    const older = await askLater(agent.agentId);
+    await expect(card).toContainText("Jordan Lee");
+    await main.click();
+    await askLater(agent.agentId, { chat_name: "Bill Turner" });
+    await expect(card).toContainText("Bill Turner");
+    await main.click();
+    await ask(agent.agentId, { chat_name: "Mai", text: "Is the gate open?" });
+    await expect(card).toContainText("Is the gate open?");
+    await fill(older.id, { values: {}, files: [], refused: "the numbers do not add up" });
+    await expect(pillOf(page)).toContainText("Not sent", { timeout: 30_000 });
+    await expect(card).toContainText("Is the gate open?");
+    // A list that opens knows no cards at first, and must not forget which one stood open.
+    await page.getByRole("button", { name: /Shows the messages of this chat/ }).click();
+    await expect(page.getByTestId("work-row").first()).toBeVisible();
+    await page.waitForTimeout(1000);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("work-list")).toHaveCount(0);
+    await page.waitForTimeout(25_000);
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText("Is the gate open?");
+  });
+});
