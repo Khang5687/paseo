@@ -33,7 +33,32 @@ const event = {
   stopPropagation() {},
   isDefaultPrevented: () => false,
 };
+const written = [];
+globalThis.__lab = (what, value) => written.push([Date.now(), what, value]);
 const commands = {
+  written: () => written.splice(0),
+  /** Where the button with this label is, in dp: the box with a size that comes last. */
+  labelled: async ({ label }) => {
+    const wanted = new RegExp(label);
+    const views = [];
+    inTree((fiber) => {
+      const says = fiber.tag === 5 && fiber.memoizedProps?.accessibilityLabel;
+      if (says && wanted.test(says)) views.push({ fiber, says });
+      return false;
+    });
+    const boxes = await Promise.all(
+      views.map(
+        ({ fiber, says }) =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve(null), 2000);
+            globalThis.nativeFabricUIManager.measureInWindow(fiber.stateNode.node, (...box) =>
+              resolve({ says, box }),
+            );
+          }),
+      ),
+    );
+    return boxes.findLast((b) => b?.box[3] > 0) ?? null;
+  },
   addHost: ({ serverId, endpoint }) =>
     require("./runtime/host-runtime")
       .getHostRuntimeStore()
@@ -65,7 +90,6 @@ const commands = {
       height: Math.round(view[3]),
     };
   },
-  skin: ({ skin }) => globalThis.__labSkin(skin),
   settings: ({ updates }) => require("./hooks/use-settings").persistAppSettings(updates).then(() => null),
   go: (args) => {
     require("./stores/navigation-active-workspace-store").navigateToWorkspace(args);

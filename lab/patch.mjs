@@ -1,0 +1,25 @@
+// Lab only. The app writes down what its message box and Send do, with the time. Run at the repo's root.
+import { readFileSync, writeFileSync } from "node:fs";
+function patch(file, ...pairs) {
+  let code = readFileSync(file, "utf8");
+  for (const [from, to] of pairs) {
+    if (code.split(from).length !== 2) throw new Error(`${file}: not once: ${from}`);
+    code = code.replace(from, () => to);
+  }
+  writeFileSync(file, code);
+}
+const log = (what, value) => `globalThis.__lab?.(${JSON.stringify(what)}, ${value});`;
+patch(
+  "packages/app/src/components/ui/text-input/text-input.native.tsx",
+  ["        // Soft and hardware keyboards type", `        ${log("change", "nextText")}\n        // Soft and hardware keyboards type`],
+  ["          textRef.current = nextText;\n          bumpTextRevision();\n          if", `          textRef.current = nextText;\n          ${log("replace", "nextText")}\n          bumpTextRevision();\n          if`],
+  ["          textRef.current = \"\";\n", `          textRef.current = "";\n          ${log("reset", '""')}\n`],
+);
+patch("packages/app/src/composer/input/input.tsx", [
+  "      sendTapGuard?.sent();\n",
+  `      ${log("send", 'textInputRef.current?.getText() ?? ""')}\n      sendTapGuard?.sent();\n`,
+]);
+patch("packages/app/src/composer/input/use-send-tap-guard.ts", [
+  "      if (guard.allowsPress()) press();",
+  `      ${log("other button", "guard.allowsPress()")}\n      if (guard.allowsPress()) press();`,
+]);

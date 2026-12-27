@@ -1,4 +1,4 @@
-// Lab only. One chat per text size, each with a command that waits on him. Writes /tmp/world.json.
+// Lab only. Per variant a chat whose agent answers fast, and one whose agent works ten seconds. Writes /tmp/world.json.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -22,38 +22,10 @@ async function connect(left = 60) {
   }
 }
 const client = await connect();
-// The script of the owner's film: about thirty lines in bursts, then a prompt that waits.
-writeFileSync(
-  "/tmp/clean-up.sh",
-  `echo "1. Test branches on this machine"
-for i in $(seq 1 12); do echo "test/commit-time-$i: already gone"; sleep 0.15; done
-echo "2. Test branches on GitHub"
-for i in $(seq 1 5); do echo "error: failed to push some refs to"; echo "'https://github.com/example/app-$i.git'"; sleep 0.3; done
-echo "3. Nine private test repos on GitHub"
-echo
-echo "! First copy your one-time code: AB12-CD34"
-echo -n "Press Enter to open https://github.com/login/device in your browser... "
-while read -r answer; do
-  for i in $(seq 1 6); do echo "more $i $answer"; sleep 0.4; done
-done
-`,
-);
-const reply = `Background: 6 subagents running; full report when done.
-
-C51: Cleans up after our tests: old test branches and nine private test projects on your GitHub (replaces C50; GitHub asks you twice in the browser)
-\`\`\`bash
-bash /tmp/clean-up.sh
-\`\`\`
-
-Goal: **Phone feels good**, waits on you, 3 of 5 done.
-
-Left to do:
-- You: run C51, then I check **the disk**
-`;
 const chats = {};
 const agents = {};
 const names = process.argv.slice(3);
-for (const title of names.flatMap((name) => [`Manager ${name} 15`, `Manager ${name} 18`])) {
+for (const title of names.flatMap((name) => [`${name} quiet`, `${name} busy`])) {
   const dir = `/tmp/lab-projects/${title.toLowerCase().replaceAll(" ", "-")}`;
   mkdirSync(dir, { recursive: true });
   writeFileSync(`${dir}/README.md`, "# Paseo\n");
@@ -67,12 +39,11 @@ for (const title of names.flatMap((name) => [`Manager ${name} 15`, `Manager ${na
     title,
     agent: {
       provider: "mock",
-      model: "e2e-fast-stream",
+      model: title.endsWith("busy") ? "ten-second-stream" : "e2e-fast-stream",
       modeId: "load-test",
       cwd: dir,
       title,
       initialPrompt: "Start.",
-      featureValues: { mockAssistantResponses: [reply] },
     },
   });
   if (made.error || !made.agent) throw new Error(JSON.stringify(made).slice(0, 500));

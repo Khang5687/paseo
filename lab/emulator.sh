@@ -17,7 +17,9 @@ adb wait-for-device
 # Gboard takes its languages from the phone's, so this must come before its first start.
 adb shell 'setprop persist.sys.locale vi-VN; setprop sys.boot_completed 0; stop; sleep 3; start'
 booted || exit 1
-sleep 15
+adb shell settings put global hide_error_dialogs 1
+sleep 40
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null
 adb shell settings put global package_verifier_enable 0
 adb shell svc power stayon true
 adb shell wm dismiss-keyguard
