@@ -1329,7 +1329,7 @@ test("an older send that comes back does not take the open card's place", async 
     await main.click();
     await ask(agent.agentId, { chat_name: "Mai", text: "Is the gate open?" });
     await expect(card).toContainText("Is the gate open?");
-    await fill(older.id, { values: {}, files: [], refused: "the numbers do not add up" });
+    await fill(older.id, { refused: "the numbers do not add up" });
     await expect(pillOf(page)).toContainText("Not sent", { timeout: 30_000 });
     await expect(card).toContainText("Is the gate open?");
     // A list that opens knows no cards at first, and must not forget which one stood open.
