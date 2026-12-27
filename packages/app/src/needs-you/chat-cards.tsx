@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { buildAnswerMessage, buildCopyAnswersText } from "@/questions/answer-message";
+import { hostReadsGoWithPick } from "@/questions/host-reads-go-with-pick";
 import { AllPicksButton } from "@/questions/all-picks-button";
 import { listPicksToTake } from "@/questions/take-picks";
 import { AnswersFooter } from "@/questions/answers-footer";
@@ -210,8 +211,10 @@ function copyAnswersText(chats: readonly NeedsYouChat[], answerFor: AnswerFor): 
     chats.map((chat) => ({
       title: chatHeading(chat),
       messages: chat.questionGroups.map((group) =>
-        buildAnswerMessage(group.questions, (question) =>
-          answerFor(chat.serverId, group.agentId, question),
+        buildAnswerMessage(
+          group.questions,
+          (question) => answerFor(chat.serverId, group.agentId, question),
+          hostReadsGoWithPick(chat.serverId),
         ),
       ),
     })),

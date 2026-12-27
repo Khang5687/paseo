@@ -13,6 +13,7 @@ import {
   questionAnswerScopeKey,
   useQuestionAnswerStore,
 } from "./answer-store";
+import { hostReadsGoWithPick } from "./host-reads-go-with-pick";
 
 /**
  * Send one agent the answered cards among its open questions, as one message with one line per
@@ -29,7 +30,11 @@ export async function sendQuestionAnswers(input: {
   activeTurnBehavior: ActiveTurnBehavior;
 }): Promise<ComposerSendOutcome | null> {
   const { serverId, agentId, activeTurnBehavior } = input;
-  const message = buildAnswerMessage(input.questions, input.answerFor);
+  const message = buildAnswerMessage(
+    input.questions,
+    input.answerFor,
+    hostReadsGoWithPick(serverId),
+  );
   if (!message) return null;
   const readLocal = () =>
     useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(serverId, agentId)] ?? {};

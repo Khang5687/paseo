@@ -121,7 +121,7 @@ function finish(how: "Set" | "Enter") {
 function sent() {
   const answers =
     useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(SERVER_ID, AGENT_ID)];
-  return buildAnswerMessage([QUESTION], ({ id }) => answers?.[id])?.text ?? null;
+  return buildAnswerMessage([QUESTION], ({ id }) => answers?.[id], true)?.text ?? null;
 }
 
 function unmountCard() {
@@ -382,7 +382,7 @@ describe("BoardQuestionCard", () => {
     await vi.waitFor(() => expect(container?.textContent).toContain("My pick:Blue"));
     act(() => find("board-question-Q1-pick")?.click());
     expect(find("board-question-Q1-answered")?.textContent).toContain("Agent's pick: Blue");
-    expect(sent()).toBe('Q1 (Button color) yes: the agent\'s pick "Blue"');
+    expect(sent()).toBe('Q1 (Button color) go with the agent\'s pick "Blue"');
   });
 
   it("shows the pick's own words, not only whose they are, on a phone", async () => {

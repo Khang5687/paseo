@@ -49,6 +49,8 @@ export interface AnswerMessage {
 export function buildAnswerMessage(
   questions: readonly AgentOpenQuestion[],
   answerFor: (question: AgentOpenQuestion) => AgentQuestionAnswer | undefined,
+  /** `features.questionGoWithPick` of the host that takes the message. */
+  goWithPick: boolean,
 ): AnswerMessage | null {
   const lines: string[] = [];
   const files: AgentQuestionAnswerFile[] = [];
@@ -56,7 +58,7 @@ export function buildAnswerMessage(
   for (const question of questions) {
     const answer = answerFor(question);
     if (!answer || !isQuestionAnswered(answer)) continue;
-    lines.push(formatAnswerLine(question, answer));
+    lines.push(formatAnswerLine(question, answer, goWithPick));
     files.push(...(answer.files ?? []));
     questionIds.push(question.id);
   }

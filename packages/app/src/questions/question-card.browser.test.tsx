@@ -93,7 +93,7 @@ function Cards() {
 /** The words Send would take now. It stays on the screen when the cards leave. */
 function SendLine() {
   const { questions, answers } = useOpenQuestionAnswers(serverId, agentId);
-  const message = buildAnswerMessage(questions, (question) => answers.get(question.id));
+  const message = buildAnswerMessage(questions, (question) => answers.get(question.id), true);
   return <div data-testid="send">{message?.text ?? ""}</div>;
 }
 
@@ -409,7 +409,7 @@ describe("whose words a pick is", () => {
         expect(folded).toContain(`· ${testI18n.t("questions.agentPick", { pick: said })}`);
         expect(folded).not.toContain(mine);
         // The agent reads English, whatever language he reads.
-        expect(sendLine()).toBe(`Q1 (Theme) yes: the agent's pick "${said}"`);
+        expect(sendLine()).toBe(`Q1 (Theme) go with the agent's pick "${said}"`);
       }),
       { numRuns: 40 },
     );
