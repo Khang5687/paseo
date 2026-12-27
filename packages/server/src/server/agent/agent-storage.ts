@@ -789,9 +789,12 @@ export class AgentStorage {
     // editing its record from editing the stored one. A record no read could parse, say from a
     // provider's stray value, is kept as written rather than failing the write.
     const copy: StoredAgentRecord = JSON.parse(encodeAgentRecord(record));
-    const next = STORED_AGENT_SCHEMA.safeParse(copy).data ?? copy;
+    const parsed = STORED_AGENT_SCHEMA.safeParse(copy).data;
+    const next = parsed ?? copy;
     if (!table.writeIfChanged(next)) return;
-    this.cacheRecord(next);
+    // Later reads of an archived record come from the database and skip one they cannot parse.
+    if (parsed || !next.archivedAt) this.cacheRecord(next);
+    else this.evictRecord(next.id);
     this.indexHidden(next);
     this.emitRecordChange({ previous, next });
   }

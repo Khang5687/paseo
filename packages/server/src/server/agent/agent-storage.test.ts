@@ -242,6 +242,13 @@ describe("AgentStorage", () => {
       limit: 10,
     });
     expect(rows.map((row) => row.id).sort()).toEqual(["good", "unknown-value"]);
+
+    const unreadable = { ...storedRecord("written-later"), workspaceId: "one", archivedAt };
+    Reflect.set(unreadable, "attentionReason", "new_reason");
+    await damaged.upsert(unreadable);
+    expect((await damaged.listRows({ includeArchived: true })).map((row) => row.id)).toEqual([
+      "good",
+    ]);
   });
 
   test("record changes report the stored and the removed record once the cache holds them", async () => {
