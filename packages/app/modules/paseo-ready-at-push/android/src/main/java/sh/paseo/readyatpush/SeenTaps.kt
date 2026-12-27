@@ -12,6 +12,8 @@ import android.util.Log
  */
 internal object SeenTaps {
   private const val KEY = "seenTaps"
+  /** The tap that made the activity. It can come back after any number of later taps, so it has its own place. */
+  private const val MADE_BY = "madeBy"
   private const val MOST = 20
   private const val MESSAGE_ID = "google.message_id"
 
@@ -20,15 +22,19 @@ internal object SeenTaps {
   /** Call before Expo reads the intent of a new activity. */
   fun takeOldTapOut(activity: Activity) = safely {
     val intent = activity.intent
-    if (isTap(intent) && !isNew(activity, intent)) intent.removeExtra(MESSAGE_ID)
+    val id = intent?.getStringExtra(MESSAGE_ID) ?: return@safely
+    val preferences = ReadyAtPush.preferences(activity)
+    val isNew = remember(activity, id)
+    if (!isNew || id == preferences.getString(MADE_BY, null)) intent.removeExtra(MESSAGE_ID)
+    preferences.edit().putString(MADE_BY, id).apply()
   }
 
   fun add(context: Context, intent: Intent) = safely {
-    if (isTap(intent)) isNew(context, intent)
+    intent.getStringExtra(MESSAGE_ID)?.let { remember(context, it) }
   }
 
-  private fun isNew(context: Context, intent: Intent): Boolean {
-    val id = intent.getStringExtra(MESSAGE_ID) ?: return true
+  /** False: it was here before. */
+  private fun remember(context: Context, id: String): Boolean {
     val preferences = ReadyAtPush.preferences(context)
     val seen = preferences.getString(KEY, null).orEmpty().lines().filter { it.isNotEmpty() }
     if (id in seen) return false
