@@ -341,7 +341,7 @@ for (const variant of variants) {
     await sleep(3000);
     await film("h-post-card", async () => {
       await say("h1-open");
-      await tap("send-card-edit");
+      await tap("post-card-edit");
       await say("h2-edit");
       await type(" Typed.");
       await tap("edit-view-Done");
