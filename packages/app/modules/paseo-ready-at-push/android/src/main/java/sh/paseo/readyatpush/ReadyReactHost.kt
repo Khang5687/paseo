@@ -2,6 +2,7 @@ package sh.paseo.readyatpush
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +25,12 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
 
   @Volatile
   private var built: Built? = null
+
+  /** Notes how he opened the app, until that is known. */
+  private var noteOpening: ((Intent?) -> Unit)? = null
+
+  /** The intent the activity got after it was made. */
+  private var newIntent: Intent? = null
 
   /** Tells the host again that the activity on the screen is there. */
   private var resumeAgain: (() -> Unit)? = null
@@ -72,18 +79,37 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
     val isFirst = !hadWindow
     built = null
     hadWindow = true
-    if (isFirst) ReadyAtPush.windowOpens(context, given?.chat)
+    if (isFirst) {
+      ReadyJob.windowOpened()
+      noteOpening = { ReadyAtPush.opened(context, it, given?.chat) }
+    }
     if (given == null || moduleName != MAIN) return host.createSurface(context, moduleName, initialProps)
     given.surface.attachView(ReactSurfaceView(context, given.surface))
     return given.surface
   }
 
+  override fun onNewIntent(intent: Intent) {
+    newIntent = intent
+    host.onNewIntent(intent)
+  }
+
+  /**
+   * An app that Android ended keeps its place in the list of apps. A tap then makes the activity again
+   * with the intent it had, often that of the icon, and brings its own as a new one before the resume.
+   */
+  private fun windowIsThere(activity: Activity?) {
+    noteOpening?.invoke(newIntent ?: activity?.intent)
+    noteOpening = null
+  }
+
   override fun onHostResume(activity: Activity?, defaultBackButtonImpl: DefaultHardwareBackBtnHandler?) {
+    windowIsThere(activity)
     resumeAgain = { host.onHostResume(activity, defaultBackButtonImpl) }
     host.onHostResume(activity, defaultBackButtonImpl)
   }
 
   override fun onHostResume(activity: Activity?) {
+    windowIsThere(activity)
     resumeAgain = { host.onHostResume(activity) }
     host.onHostResume(activity)
   }

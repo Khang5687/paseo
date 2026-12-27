@@ -1,6 +1,5 @@
 package sh.paseo.readyatpush
 
-import android.app.Activity
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
@@ -38,6 +37,7 @@ internal object ReadyAtPush {
   private const val PREFERENCES = "paseo-ready-at-push"
   private const val ENABLED = "enabled"
   private const val LAST_AT = "lastAt"
+  private const val LAST_TAP = "lastTap"
   private const val EXTRA_MESSAGE_ID = "google.message_id"
   private const val JOB_BUILD = 73421
   const val JOB_LET_GO = 73422
@@ -101,24 +101,29 @@ internal object ReadyAtPush {
   }
 
   /** Never in the way of the window. */
-  fun windowOpens(context: Context, built: Chat?) {
+  fun opened(context: Context, intent: Intent?, built: Chat?) {
     try {
-      noteOpening(context, built)
+      noteOpening(context, intent, built)
     } catch (error: Exception) {
       Log.w(TAG, "Could not note how the app was opened", error)
     }
-    ReadyJob.windowOpened()
   }
 
-  private fun noteOpening(context: Context, built: Chat?) {
-    val intent = (context as? Activity)?.intent
-    val isAgain = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
-    val isTap = !isAgain && intent?.hasExtra(EXTRA_MESSAGE_ID) == true
-    val tapped = if (isTap) Chat.of(intent?.getStringExtra("body"))?.chat else null
+  private fun noteOpening(context: Context, intent: Intent?, built: Chat?) {
+    val tap = intent?.getStringExtra(EXTRA_MESSAGE_ID)?.takeIf { isNewTap(context, it) }
+    val tapped = tap?.let { Chat.of(intent.getStringExtra("body"))?.chat }
     val how = { asked: Chat? ->
-      if (!isTap) "icon" else if (tapped != null && tapped == asked) "same" else "other"
+      if (tap == null) "icon" else if (tapped != null && tapped == asked) "same" else "other"
     }
     opening = how(built)
     ReadyLog.opened(context, built != null, how)
+  }
+
+  /** Android gives an activity it makes again its first intent once more, also when that was a tap. */
+  private fun isNewTap(context: Context, id: String): Boolean {
+    val preferences = preferences(context)
+    if (preferences.getString(LAST_TAP, null) == id) return false
+    preferences.edit().putString(LAST_TAP, id).apply()
+    return true
   }
 }
