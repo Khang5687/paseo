@@ -1,0 +1,232 @@
+// Lab only. phone.mjs <out> <rounds> <variant...>: processor time of the Android app per minute while nobody touches it.
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { WebSocketServer } from "ws";
+
+const { DaemonClient } = await import("../../client/dist/daemon-client.js");
+const [out, rounds, ...variants] = process.argv.slice(2);
+const APP = "sh.paseo.debug";
+const MINUTE = 60_000;
+const { serverId, made, streams } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
+const home = made[3];
+const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
+const shell = (command) => adb("shell", command);
+
+const server = new WebSocketServer({ port: 6900, host: "127.0.0.1" });
+let phone = null;
+let onHello = () => {};
+const answers = new Map();
+server.on("connection", (socket) => {
+  phone = socket;
+  socket.on("message", (data) => {
+    const message = JSON.parse(String(data));
+    if (message.hello) return onHello(true);
+    const answer = answers.get(message.id);
+    answers.delete(message.id);
+    if (message.error) answer?.reject(new Error(message.error));
+    else answer?.resolve(message.value);
+  });
+});
+let nextId = 1;
+const ask = (name, args) =>
+  new Promise((resolve, reject) => {
+    const id = nextId++;
+    answers.set(id, { resolve, reject });
+    phone.send(JSON.stringify({ id, name, args }));
+    setTimeout(() => answers.delete(id) && reject(new Error(`${name}: no answer`)), 60_000);
+  });
+
+/** Per thread of the app: processor ms, and how often it slept and was woken. */
+function threads() {
+  const pid = shell(`pidof ${APP} || true`).trim();
+  const used = { at: performance.now(), cpu: {}, wakes: {} };
+  if (!pid) return used;
+  const text = shell(
+    `cd /proc/${pid}/task; for t in *; do cat $t/stat; grep ^voluntary $t/status; done 2>/dev/null || true`,
+  );
+  let name = "";
+  for (const line of text.split("\n")) {
+    const stat = /^(\d+) \((.*)\) (.*)$/.exec(line);
+    if (stat) {
+      const fields = stat[3].split(" ");
+      name = stat[1] === pid ? "main" : stat[2].replace(/[\d-]+$/, "");
+      used.cpu[name] = (used.cpu[name] ?? 0) + (Number(fields[11]) + Number(fields[12])) * 10;
+      continue;
+    }
+    const woken = /^voluntary_ctxt_switches:\s+(\d+)/.exec(line);
+    if (woken) used.wakes[name] = (used.wakes[name] ?? 0) + Number(woken[1]);
+  }
+  return used;
+}
+const sum = (table) => Object.values(table).reduce((all, value) => all + value, 0);
+const results = [];
+const save = () => writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 1));
+const isRecording = (variant) => variant.startsWith("rec");
+async function minute(variant, part) {
+  // A paused app may not answer, so its two minutes away are recorded as one.
+  const records = isRecording(variant) && !part.startsWith("away");
+  if (records) await ask("start");
+  shell(`dumpsys gfxinfo ${APP} reset > /dev/null`);
+  const before = threads();
+  await sleep(MINUTE);
+  const after = threads();
+  const minutes = (after.at - before.at) / MINUTE;
+  const since = (kind) =>
+    Object.fromEntries(
+      Object.entries(after[kind])
+        .map(([name, value]) => [name, Math.round((value - (before[kind][name] ?? 0)) / minutes)])
+        .filter(([, value]) => value > 0)
+        .sort((a, b) => b[1] - a[1]),
+    );
+  const row = {
+    variant,
+    part,
+    cpu: since("cpu"),
+    wakes: since("wakes"),
+    drawn: Number(/Total frames rendered: (\d+)/.exec(shell(`dumpsys gfxinfo ${APP}`))?.[1] ?? 0),
+  };
+  if (records) row.record = await ask("stop");
+  results.push(row);
+  console.log(
+    `${variant}, ${part}: ${sum(row.cpu)} ms, ${sum(row.wakes)} wakes, ${row.drawn} pictures`,
+    JSON.stringify(row.cpu),
+  );
+  save();
+}
+const open = () => shell(`am start -n ${APP}/.MainActivity > /dev/null`);
+const away = () => shell("input keyevent HOME");
+const phoneClock = () => Number(shell("date +%s%3N"));
+
+async function session(variant, client) {
+  const go = ({ workspaceId }) => ask("go", { serverId, workspaceId });
+  const write = (chats) =>
+    Promise.all(
+      chats.map(({ agentId }) => client.sendAgentMessage(agentId, "Keep going until I stop you.")),
+    );
+  const stop = (chats) =>
+    Promise.all(chats.map(({ agentId }) => client.cancelAgent(agentId).catch(() => {})));
+
+  shell(`pm uninstall ${APP} || true`);
+  adb("install", "-g", `/tmp/apk/${variant}.apk`);
+  adb("reverse", "tcp:6900", "tcp:6900");
+  adb("reverse", "tcp:6812", "tcp:6812");
+  const hello = new Promise((resolve) => {
+    onHello = resolve;
+  });
+  open();
+  if (!(await Promise.race([hello, sleep(90_000)]))) throw new Error("the app never said hello");
+  await sleep(4000);
+  await ask("addHost", { serverId, endpoint: "localhost:6812" });
+  await sleep(8000);
+  // A few chats he has read, then the one he stays in.
+  for (const chat of [made[7], made[11], streams[1], streams[2], streams[0], home]) {
+    await go(chat);
+    await sleep(5000);
+  }
+  await sleep(20_000);
+  writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  await minute(variant, "in front, idle");
+
+  const others = [streams[1], streams[2]];
+  await write(others);
+  await sleep(5000);
+  await minute(variant, "in front, 2 write elsewhere");
+  if (isRecording(variant)) await ask("start");
+  away();
+  await minute(variant, "away, minute 1, 2 write");
+  await minute(variant, "away, minute 2, 2 write");
+  await stop(others);
+  if (isRecording(variant)) {
+    open();
+    await sleep(3000);
+    results.push({ variant, part: "away for both minutes and 3 s back", record: await ask("stop") });
+    away();
+    await sleep(1000);
+  }
+  open();
+  await sleep(6000);
+  away();
+  await minute(variant, "away, minute 1, nobody writes");
+  await minute(variant, "away, minute 2, nobody writes");
+
+  // Coming back: how long until the words of meanwhile stand there.
+  for (let time = 0; time < 8; time += 1) {
+    open();
+    await sleep(5000);
+    away();
+    await sleep(time % 2 ? 3000 : 16_000);
+    const words = `NEWS${Date.now()}`;
+    await client.sendAgentMessage(home.agentId, `${words}: emit 1 coalesced agent stream updates`);
+    await client.waitForFinish(home.agentId, 60_000);
+    await sleep(500);
+    const at = phoneClock();
+    open();
+    const seen = await ask("shown", { words });
+    const part = time % 2 ? "back after 3 s" : "back after 16 s";
+    results.push({ variant, part, ms: seen && seen - at });
+    console.log(`${variant}, ${part}: ${seen && seen - at} ms`);
+  }
+  await sleep(4000);
+  await go(streams[0]);
+  await sleep(4000);
+  await write([streams[0]]);
+  await sleep(5000);
+  await minute(variant, "in front, the open chat writes");
+  await stop([streams[0]]);
+}
+
+const client = new DaemonClient({
+  url: "ws://127.0.0.1:6812/ws",
+  clientId: "idle-lab",
+  clientType: "cli",
+  appVersion: "0.99.0",
+});
+await client.connect();
+for (let round = 0; round < Number(rounds); round += 1) {
+  for (const variant of round % 2 ? variants.toReversed() : variants) {
+    if (round > 0 && isRecording(variant)) continue;
+    await session(variant, client).catch((error) =>
+      console.log(variant, "SESSION FAILED", error.stack),
+    );
+    save();
+  }
+}
+
+const median = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
+const lines = [
+  "Processor ms per minute of the Android app on the emulator (60000 = one core fully busy).",
+  "",
+  "| part | build | n | all | JS thread | main thread | drawing | wakes/min | pictures |",
+  "|---|---|---|---|---|---|---|---|---|",
+];
+const measured = results.filter((row) => row.cpu);
+for (const part of new Set(measured.map((row) => row.part)))
+  for (const variant of variants) {
+    const rows = measured.filter((row) => row.part === part && row.variant === variant);
+    if (rows.length === 0) continue;
+    const of = (read) => median(rows.map((row) => read(row) ?? 0));
+    const cells = [
+      of((row) => sum(row.cpu)),
+      of((row) => row.cpu.mqt_v_js ?? row.cpu.mqt_js),
+      of((row) => row.cpu.main),
+      of((row) => row.cpu.RenderThread),
+      of((row) => sum(row.wakes)),
+      of((row) => row.drawn),
+    ];
+    lines.push(`| ${part} | ${variant} | ${rows.length} | ${cells.join(" | ")} |`);
+  }
+lines.push("", "| coming back | build | n | median ms | slowest |", "|---|---|---|---|---|");
+for (const part of ["back after 3 s", "back after 16 s"])
+  for (const variant of variants) {
+    const times = results
+      .filter((row) => row.part === part && row.variant === variant)
+      .map((row) => row.ms ?? 40_000);
+    if (times.length > 0)
+      lines.push(
+        `| ${part} | ${variant} | ${times.length} | ${median(times)} | ${Math.max(...times)} |`,
+      );
+  }
+writeFileSync(`${out}/table.md`, `${lines.join("\n")}\n`);
+console.log(lines.join("\n"));
+process.exit(0);

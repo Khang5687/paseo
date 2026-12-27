@@ -109,6 +109,10 @@ function makeProject(name) {
   git("init", "-q", "-b", "main");
   git("add", ".");
   git("commit", "-qm", "init");
+  // Without a remote the host has no count of changed lines, and a real project has one.
+  git("init", "-q", "--bare", `${dir}/.git/lab-origin`);
+  git("remote", "add", "origin", `${dir}/.git/lab-origin`);
+  git("push", "-q", "-u", "origin", "main");
   write((line, i) => (i % 5 < 2 ? line.replace("old", "new") : line));
   return dir;
 }
@@ -174,7 +178,9 @@ for (let first = 0; first < CHATS; first += 4) {
         const n = first + offset;
         const project = n % PROJECTS.length;
         const title = `${TITLES[n % TITLES.length]} ${n}`;
-        const replies = [n % 20 === 7 ? report(n) + question(n) : report(n)];
+        // Lab only: a last reply of several screens, so the list has to scroll to its end.
+        const text = report(n).repeat(process.env.LABEL?.includes("tall") ? 5 : 1);
+        const replies = [n % 20 === 7 ? text + question(n) : text];
         const { agentId, workspaceId } = await chat({ dir: dirs[project], title, replies });
         return { n, project: PROJECTS[project], title, agentId, workspaceId };
       }),
@@ -194,8 +200,9 @@ if (!hadLong) {
 await client.waitForFinish(big.agentId, 60_000);
 
 const streaming = [];
+const streams = [];
 for (let n = 0; n < 6; n += 1) {
-  const { agentId } = await chat({
+  const { agentId, workspaceId } = await chat({
     dir: dirs[n + 1],
     title: `Streams ${n}`,
     model: "thirty-minute-stream",
@@ -203,11 +210,12 @@ for (let n = 0; n < 6; n += 1) {
   });
   await client.waitForFinish(agentId, 60_000);
   streaming.push(agentId);
+  streams.push({ agentId, workspaceId });
 }
 
 const serverId = client.getLastServerInfoMessage()?.serverId;
 if (!serverId) throw new Error("the daemon did not say its server id");
-writeFileSync(args.world, JSON.stringify({ serverId, made, big, streaming }, null, 1));
+writeFileSync(args.world, JSON.stringify({ serverId, made, big, streaming, streams }, null, 1));
 console.log(`${made.length} chats, one long chat and ${streaming.length} streams on ${serverId}`);
 await client.close();
 process.exit(0);
