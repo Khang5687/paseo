@@ -7,8 +7,8 @@ const IndependentScrollGestureContext = createContext<ReturnType<typeof Gesture.
   null,
 );
 
-/** Points the finger goes down before the drag is ours; an iPhone starts a scroll at about ten. */
-const DRAG_DOWN_START = 8;
+/** Points the finger goes before the drag is ours; an iPhone starts a scroll at about ten. */
+const DRAG_START = 8;
 
 /** The native scroll gesture of the enclosing boundary, for gestures that must not cancel it. */
 export function useIndependentScrollGesture(): ReturnType<typeof Gesture.Native> | null {
@@ -24,8 +24,10 @@ export function useIndependentScrollGesture(): ReturnType<typeof Gesture.Native>
  * moves the sheet. Without it, an Android scroll that waits to intercept loses a slanted drag: the
  * sheet's pan counts the distance in every direction, the scroll view only up and down.
  *
- * On an iPhone the scroll view gives up a drag down at its first line, so waiting for the scroll is
- * not enough there. The sheet waits for a drag down of our own instead, which does nothing else.
+ * On an iPhone the scroll view gives a drag past its first or last line away, so waiting for the
+ * scroll is not enough there. The sheet waits for a drag of our own instead, which does nothing
+ * else. It takes both directions: a drag up at the last line would go to the sheet's own scroll,
+ * which cancels ours, and a finger that then turns around would move the sheet.
  */
 export function IndependentScrollBoundary({
   children,
@@ -50,9 +52,8 @@ export function IndependentScrollBoundary({
   );
   const gesture = useMemo(() => {
     if (!holdsWithDrag) return nativeScrollGesture.withRef(heldBy);
-    // It does not give up on a drag up: a finger that turns around would then move the sheet.
-    const dragDown = Gesture.Pan().activeOffsetY(DRAG_DOWN_START).withRef(heldBy);
-    return Gesture.Simultaneous(nativeScrollGesture, dragDown);
+    const drag = Gesture.Pan().activeOffsetY([-DRAG_START, DRAG_START]).withRef(heldBy);
+    return Gesture.Simultaneous(nativeScrollGesture, drag);
   }, [holdsWithDrag, nativeScrollGesture]);
   useEffect(() => (waits ? attachToSheet(heldBy) : undefined), [attachToSheet, waits]);
 
