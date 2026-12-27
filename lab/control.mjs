@@ -714,6 +714,47 @@ async function varied(variant) {
     });
     mode("");
     await step("kept-back", () => download("kept-back", "report.docx"));
+    await step("kept-hang-create", async () => {
+      shell(`rm -rf /sdcard/Download/Paseo ${WORK}/*; mkdir -p /sdcard/Documents/Work`);
+      const press = async (file) => {
+        await openFromChat(file);
+        const [x, y, w, h] = (await ask("texts")).find((text) => text.words === "Download").box;
+        shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+        await sleep(4000);
+      };
+      const disk = () => shell(`find ${WORK} /sdcard/Download/Paseo /sdcard/Documents/Work -type f -exec stat -c '%s %n' {} + || true`).trim().replace(/\n/g, " | ");
+      mode("hang-create");
+      await press("report.docx");
+      console.log(at("hang-create"), "first", JSON.stringify((await words()).filter((text) => /Saved to|could not|%|Starting/i.test(text))), disk());
+      // The same app goes on: another folder, another file.
+      shell("input keyevent 4");
+      await sleep(1500);
+      await pick("hang-create", PLACES.documents);
+      await press("one-kb.docx");
+      picture(at("hang-create-second"));
+      console.log(at("hang-create"), "second", JSON.stringify((await words()).filter((text) => /Saved to|could not|%|Starting/i.test(text))), disk());
+      mode("");
+      await sleep(5000);
+      console.log(at("hang-create"), "after it answered", disk());
+      await clean();
+      await pick("again", ["Show roots", "Cloud plus", "Work"]);
+    });
+    mode("");
+    for (const size of [15, 18]) {
+      for (const language of ["en", "vi", "ru", "fr", "ar"]) {
+        await step(`note-${size}-${language}`, async () => {
+          await ask("settings", { updates: { uiBaseFontSize: size, contentFontSize: size } });
+          await openFromChat("report.docx");
+          await ask("settings", { updates: { language } });
+          await sleep(1000);
+          await ask("folderNote", { fileName: "report.docx", folderProblem: "silent" });
+          await sleep(1200);
+          picture(at(`note-${size}-${language}`));
+        });
+        await ask("settings", { updates: { language: "en" } });
+      }
+    }
+    await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
     await step("removed", async () => {
       adb("uninstall", "lab.cloud");
       await download("removed", "report.docx");

@@ -143,6 +143,15 @@ const commands = {
     useDownloadStore.setState({ downloads: new Map([["lab", download]]), activeDownloadId: "lab" });
     return null;
   },
+  folderNote: ({ fileName, folderProblem }) => {
+    const { useDownloadStore } = require("./stores/download-store");
+    const download = {
+      id: "lab", serverId: "x", scopeId: "x", fileName, status: "complete", startedAt: Date.now(),
+      savedTo: "Downloads/Paseo", folderProblem, openWith: { uri: "content://x/y", mimeType: null },
+    };
+    useDownloadStore.setState({ downloads: new Map([["lab", download]]), activeDownloadId: "lab" });
+    return null;
+  },
   /** The slowest "Copy" while a 300 MB file is being saved to Downloads. */
   copyDuringSave: async () => {
     const { File, Paths } = require("expo-file-system");

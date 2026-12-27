@@ -123,6 +123,8 @@ public class CloudProvider extends DocumentsProvider {
 
   @Override
   public String createDocument(String parent, String mime, String name) throws FileNotFoundException {
+    if (mode().equals("hang-create")) Log.i("LabCloud", "hanging on a new " + name);
+    while (mode().equals("hang-create")) android.os.SystemClock.sleep(200);
     if (mode().equals("refuse")) {
       Log.i("LabCloud", "refused " + name);
       throw new FileNotFoundException("offline: " + name);
