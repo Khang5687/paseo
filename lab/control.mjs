@@ -270,6 +270,55 @@ async function quickHello(title, key, onGlass) {
   if (left) await clear();
 }
 
+/**
+ * Two messages on the slow line, only with places and waits known before, since Android's own list
+ * of the screen waits until nothing moves, and "Sending…" moves.
+ */
+async function quickPair(title, key, first, second, name) {
+  const one = await type(first);
+  await sleep(late * 3 + 1500);
+  const before = await received(title);
+  await ask("written");
+  const start = Date.now();
+  touch([{ at: sendAt, down: 0, up: 50 }, { at: sendAt, down: 100, up: 150 }, { at: boxAt, down: 700, up: 750 }]);
+  for (let i = 0; i < 30 && !keyboardUp(); i += 1) await sleep(50);
+  await sleep(500);
+  if (name) picture(`${name}-2-first-on-its-way`);
+  const log = await ask("written");
+  touch(keysAt(second, 90));
+  let word = "";
+  for (let i = 0, still = 0; i < 40 && still < 3; i += 1) {
+    await sleep(60);
+    const news = await ask("written");
+    log.push(...news);
+    const typed = news.findLast(([, what]) => what === "change");
+    if (typed) word = typed[2].trim().normalize();
+    still = typed || !word ? 0 : still + 1;
+  }
+  if (name) picture(`${name}-3-second-typed-first-on-its-way`);
+  const took = Date.now() - start;
+  touch([{ at: sendAt, down: 0, up: 50 }, { at: sendAt, down: 100, up: 150 }]);
+  await sleep(300);
+  const answered = (await received(title)).length - before.length;
+  if (name) picture(`${name}-4-second-sent`);
+  // Until both are there; the control leaves the second in its box.
+  let got = [];
+  for (let i = 0; i < 30 && got.length < 2; i += 1) {
+    await sleep(1000);
+    got = (await received(title)).slice(before.length);
+  }
+  await sleep(late * 2 + 1000);
+  got = (await received(title)).slice(before.length);
+  log.push(...(await ask("written")));
+  const left = shown();
+  console.log(`${key}, second Send after ${took} ms, host had ${answered}; "${one}" then "${word}": arrived ${JSON.stringify(got)}; box "${left}"; ${line(log)}`);
+  count(key, "pairs");
+  const fine = got.length === 2 && got[0] === one && got[1] === word && !left;
+  count(key, fine ? "both once, in order, box empty" : `arrived ${got.length}, box ${left ? "not empty" : "empty"}`);
+  check(`${key} ${first} ${second}`, fine);
+  if (left) await clear();
+}
+
 const isEnglish = !process.env.LAB.startsWith("vi");
 const pick = (vietnamese, english) => (isEnglish ? english : vietnamese).split(" ");
 const WORDS = pick(
@@ -342,6 +391,35 @@ for (const variant of variants) {
       console.log("send", JSON.stringify(sendAt), "box", boxAt.x, boxAt.y, "ime", shell("settings get secure default_input_method").trim());
       await clear();
     });
+    if (process.env.LAB.endsWith("p")) {
+      const words = isEnglish ? "one two three four five six seven eight nine ten" : "mootj hai ba boons nawm saus bayr tams chins muwowif";
+      const list = words.split(" ");
+      late = 2000;
+      await sleep(3000);
+      for (let i = 0; i < 8; i += 1)
+        await step(`quick pair ${i}`, () => quickPair(quiet, `${variant} two messages, slow line`, list[i], list[i + 1], i === 0 ? variant : null));
+      await step("send button", async () => {
+        await type(list[4]);
+        await sleep(late * 3 + 1500);
+        picture(slug("5-typing"));
+        touch([{ at: sendAt, down: 0, up: 50 }]);
+        await sleep(1000);
+        picture(slug("6-on-its-way"));
+        await sleep(2600);
+        picture(slug("7-on-its-way-sending"));
+        await settle(quiet, true);
+      });
+      late = 0;
+      await sleep(6000);
+      await go(busy);
+      await step("working button", async () => {
+        await type(list[5]);
+        touch([{ at: await button(SEND), down: 0, up: 50 }]);
+        await sleep(2500);
+        picture(slug("8-agent-working"));
+      });
+      continue;
+    }
     for (const [i, letters] of WORDS.entries())
       await step(`double ${letters}`, () => doubleTap(quiet, `${variant} normal line`, letters, GAPS[i % 10]));
     for (const [i, letters] of (isEnglish ? ["good morning", "see you", "thank you"] : ["xin chaof", "caarm own", "hen gawpj"]).entries())
