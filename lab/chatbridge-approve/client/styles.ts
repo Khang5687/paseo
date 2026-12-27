@@ -64,7 +64,7 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     head: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: PAD, paddingRight: 2, paddingTop: 4 },
     headAlone: { paddingRight: PAD },
     // Over the head: a card that folds with a pull shows where to take it.
-    grip: { position: "absolute", top: 5, alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: c.border },
+    grip: { display: compact ? "flex" : "none", position: "absolute", top: 5, left: "50%", marginLeft: -18, width: 36, height: 4, borderRadius: 2, backgroundColor: c.border },
     // With the keyboard up every line counts: the name and what it is stand in one.
     headSlim: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36, paddingLeft: PAD, paddingRight: 2, paddingTop: 6 },
     headSlimText: { flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: small + 1 },

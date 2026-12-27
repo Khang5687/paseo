@@ -31,6 +31,8 @@ interface EditViewProps {
   onDone: () => void;
   /** Null: closing the keyboard is no answer to this one. */
   onLeave?: (() => void) | null;
+  /** The cursor and the keyboard come with it. Not when he only comes back to a half written one. */
+  autoFocus?: boolean;
   done?: string;
   blocked?: boolean;
   compact: boolean;
@@ -47,6 +49,7 @@ export function EditView({
   onRemove = null,
   onDone,
   onLeave = onDone,
+  autoFocus = true,
   done = "Done",
   blocked = false,
   compact,
@@ -68,7 +71,7 @@ export function EditView({
     <View style={styles.editor} testID="edit-view">
       <TextInput
         accessibilityLabel={label}
-        autoFocus
+        autoFocus={autoFocus}
         multiline
         onBlur={Platform.OS === "web" ? undefined : () => onLeave?.()}
         onChangeText={onChange}

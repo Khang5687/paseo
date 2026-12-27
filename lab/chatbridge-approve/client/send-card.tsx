@@ -465,7 +465,7 @@ function Head({
           {chatTitle(card)}
         </Text>
         <Text numberOfLines={2} style={styles.small}>
-          {`${appName(card)} · ${summary(card, off, now)}${changed ? " · changed" : ""}`}
+          {`${appName(card)} · ${summary(card, off, changed ? "changed" : shortAge(card.askedAt, now))}`}
         </Text>
       </Pressable>
       {onFold ? (
@@ -484,11 +484,12 @@ function Head({
 }
 
 /** "2 messages · 4 h", short enough for one line on a phone. */
-function summary(card: SendCard, off: number, now: number): string {
+/** What it holds, and one word more: a phone has one line here. */
+function summary(card: SendCard, off: number, last: string): string {
   const count = card.messages.length;
   const files = card.messages.reduce((sum, m) => sum + m.attachments.length, 0) - off;
   const what = count > 1 ? `${count} messages · ` : files > 0 ? `${plural(files, "file")} · ` : "";
-  return what + shortAge(card.askedAt, now);
+  return what + last;
 }
 
 function Details({ card, now, styles, onPage }: { card: SendCard; now: number; styles: CardStyles; onPage: (() => void) | null }) {

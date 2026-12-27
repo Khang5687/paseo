@@ -71,11 +71,12 @@ const box = async (testID, nth = 0) => {
   throw new Error(`nothing called ${testID}`);
 };
 /** A finger, not a call into the app. */
-async function tap(testID, nth) {
+/** `left`: that far from its left side, not its middle. */
+async function tap(testID, nth, left) {
   const [x, y, w, h] = await box(testID, nth);
   // In the message box the words are at the top and the buttons below them.
   const down = testID === "message-input-root" ? 24 : Math.min(h / 2, 60);
-  shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + down) * DP)}`);
+  shell(`input tap ${Math.round((x + (left ?? w / 2)) * DP)} ${Math.round((y + down) * DP)}`);
   await sleep(1500);
 }
 // FILMS of the send card, by finger.
@@ -98,8 +99,9 @@ const PDF = file("price-list-december.pdf", 284_000, 1);
 const NOTES = file("packing-notes.md", "# Packing notes\n\nOne.\n");
 const SHEET = file("a-very-long-file-name-that-nobody-should-ever-give-to-a-real-invoice-2026.xlsx", 1_900_000, 2);
 const LONG = Array.from({ length: 20 }, (_, i) => `${i + 1}. The crates left the dock this morning.`).join("\n");
-const askSend = (messages, over = {}) =>
-  post("/send", {
+const ids = [];
+const askSend = async (messages, over = {}) => {
+  const made = await post("/send", {
     v: 4,
     platform: "wa",
     ref: "15551234567@s.whatsapp.net",
@@ -112,6 +114,9 @@ const askSend = (messages, over = {}) =>
     messages: messages.map((m) => ({ images: [], files: [], later: [], ...m })),
     ...over,
   });
+  ids.push(made.id);
+  return made;
+};
 const keyboardUp = () => shell("dumpsys input_method").includes("mInputShown=true");
 const keyboardTop = () => {
   const frames = shell("dumpsys window InputMethod | grep -oE 'touchableRegion=SkRegion\\([^)]*\\)' || true").trim().split("\n")[0];
@@ -188,6 +193,8 @@ for (const variant of variants) {
     await press("plugin-execution-approval-allow").catch((error) => console.log(String(error).slice(0, 200)));
     await sleep(3000);
 
+    // What the variant before this one left.
+    for (const id of ids.splice(0)) await post("/withdraw", { profile: "personal", id }).catch(() => {});
     const oneFile = [{ text: "Hi Jordan, the new price list for December is here.", files: [PDF] }];
     await askSend(oneFile);
     await waitFor("send-card");
@@ -276,7 +283,7 @@ for (const variant of variants) {
       await tap("message-input-root");
       await type("MyDraft");
       await say("d1-message-box");
-      await tap("send-card-edit");
+      await tap("send-card-edit", 0, 40);
       await say("d2-now-the-card");
       await type(" Typed.");
       await say("d3-typed");
@@ -291,6 +298,7 @@ for (const variant of variants) {
     await ask("go", { serverId, workspaceId: chats.Questions });
     await sleep(5000);
     await film("e-question", async () => {
+      await tap("open-questions-pill");
       await say("e1-question");
       await tap("open-question-Q901-text");
       await type("Green please");
