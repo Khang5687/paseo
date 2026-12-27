@@ -1250,6 +1250,8 @@ async function session(variant, count) {
           await sleep(500);
           const { agentId } = byWorkspace.get(workspaceId);
           const body = JSON.stringify({ serverId, workspaceId, agentId, reason: "finished" });
+          const traceEnd = isTraced ? traced() : null;
+          if (traceEnd) await sleep(1500);
           const used = threads();
           shell(
             `am start -n ${APP}/.MainActivity --es google.message_id lab-${Date.now()} --es body '${body}'`,
@@ -1260,7 +1262,8 @@ async function session(variant, count) {
             Object.entries(after).map(([name, ms]) => [name, ms - (used[name] ?? 0)]).filter(([, ms]) => ms > 20),
           );
           const { zero, steps: android } = startSteps(`${APP}/.MainActivity`);
-          record(variant, part, { ...sample, tapAt: zero - sample.startedAt, android, cpu });
+          const trace = traceEnd ? await traceEnd() : undefined;
+          record(variant, part, { ...sample, tapAt: zero - sample.startedAt, android, cpu, trace });
         };
         const ways = {
           list: async (part, id, count) => {
@@ -1276,6 +1279,7 @@ async function session(variant, count) {
         for (const count of [false, true])
           for (const id of targets.slice(0, count ? 1 : 4))
             for (const [way, open] of Object.entries(ways)) {
+              if (isTraced && (count || !["tap-front", "tap-3s"].includes(way))) continue;
               await ask("go", { serverId, workspaceId: home.workspaceId });
               await sleep(4000);
               const part = `way-${way}${count ? "-count" : ""}`;
