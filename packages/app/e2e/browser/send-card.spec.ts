@@ -125,8 +125,8 @@ function askBody(agentId: string | null, over: object) {
   };
 }
 
-/** This chat's sends in the line above the message box. */
-const pillOf = (page: Page) => page.getByRole("button", { name: /(Shows|Opens) the messages? of this chat/ });
+/** This chat's sends in the line above the message box; what waits for him stands first. */
+const pillOf = (page: Page) => page.getByRole("button", { name: /(Shows|Opens) the messages? of this chat/ }).first();
 
 /** Opens the list behind the pill, and there the row with this text as a card. */
 async function openRow(page: Page, text = "") {
