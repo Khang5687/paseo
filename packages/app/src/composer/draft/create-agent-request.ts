@@ -7,11 +7,13 @@ import {
   type InlineAttachmentRef,
 } from "@getpaseo/protocol/messages";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { z } from "zod";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import { draftCreationKey } from "@/composer/draft/creation-key";
+import { readValidatedJson } from "@/storage/validated-storage";
 
 export interface WorkspaceDraftAgentRequest {
   workspaceId: string;
@@ -22,13 +24,17 @@ export interface WorkspaceDraftAgentRequest {
   attachments?: CreateAgentRequestMessage["attachments"];
 }
 
-/** A draft's pictures as the host got them, each by its id on this device. */
-const DraftUploadsSchema = z.array(z.tuple([z.string(), UploadedFileAttachmentSchema]));
+/** What the box does not hold of a draft's request: the prompt as sent, and the uploads' names. */
+const SentDraftSchema = z.object({
+  prompt: z.string().optional(),
+  /** Each picture as the host got it, by its id on this device. */
+  uploads: z.array(z.tuple([z.string(), UploadedFileAttachmentSchema])),
+});
 
 /**
  * The draft tab's request. An app killed before the chat was made sends the same one again, and
  * its creation key makes the host answer with the first chat. The key covers the whole request, so
- * the device keeps the names of the uploaded pictures until then: new uploads would make a new one.
+ * the device keeps until then what a second send would make differently.
  */
 export async function requestDraftTabAgent(
   client: DaemonClient,
@@ -43,19 +49,23 @@ export async function requestDraftTabAgent(
     attachmentRefs?: InlineAttachmentRef[];
   },
 ): Promise<AgentSnapshotPayload> {
-  const uploadsKey = `paseo-draft-uploads:${input.draftId}`;
-  const saved = await AsyncStorage.getItem(uploadsKey);
-  const uploads = new Map(saved ? DraftUploadsSchema.parse(JSON.parse(saved)) : []);
+  const sentKey = `paseo-sent-draft:${input.draftId}`;
+  const sent = await readValidatedJson(AsyncStorage, sentKey, SentDraftSchema);
+  const uploads = new Map(sent?.uploads);
   const imagePayload = await prepareImageAttachmentsForSend({
     client,
     images: input.images,
     uploads,
   });
+  // Only memory knows that words were dictated, so the same words go out again as they first did.
+  const typed = input.request.initialPrompt;
+  const prompt = sent?.prompt && unwrapSpokenInput(sent.prompt) === typed ? sent.prompt : typed;
   // Saved before the request leaves: the app may be killed at any moment after that.
-  if (uploads.size > 0) await AsyncStorage.setItem(uploadsKey, JSON.stringify([...uploads]));
+  await AsyncStorage.setItem(sentKey, JSON.stringify({ prompt, uploads: [...uploads] }));
   const mergedAttachments = [...input.attachments, ...(imagePayload.attachments ?? [])];
   const request = {
     ...input.request,
+    initialPrompt: prompt,
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
     attachmentRefs: remapImageRefsToUploadedAttachments(input.attachmentRefs, {
@@ -68,7 +78,7 @@ export async function requestDraftTabAgent(
     ...request,
     idempotencyKey: draftCreationKey(input.draftId, request),
   });
-  await AsyncStorage.removeItem(uploadsKey);
+  await AsyncStorage.removeItem(sentKey);
   return agent;
 }
 

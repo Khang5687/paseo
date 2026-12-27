@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, AttachmentStore } from "@/attachments/types";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
+import { agentMessageText } from "@/composer/spoken-text";
 import { requestDraftTabAgent, requestWorkspaceDraftAgent } from "./create-agent-request";
 
 /** What the device keeps; an app that is killed and opened again reads the same. */
@@ -102,16 +103,19 @@ describe("requestDraftTabAgent", () => {
     byteSize: 1,
     createdAt: 1,
   });
-  const send = (client: DaemonClient) =>
+  const send = (
+    client: DaemonClient,
+    { prompt = "Look at these two photos", images = [photo("img1"), photo("img2")] } = {},
+  ) =>
     requestDraftTabAgent(client, {
       draftId: "draft",
       request: {
         config: { provider: "claude", cwd: "/repo" },
         workspaceId: "ws-1",
-        initialPrompt: "Look at these two photos",
+        initialPrompt: prompt,
         clientMessageId: "draft:initial-message",
       },
-      images: [photo("img1"), photo("img2")],
+      images,
       attachments: [],
     });
 
@@ -129,7 +133,37 @@ describe("requestDraftTabAgent", () => {
     expect(host.chats.size).toBe(1);
     expect(host.uploads).toEqual(["img1.jpg", "img2.jpg"]);
     // Nothing is left on the device once the chat is made.
-    expect([...device.keys()].filter((key) => key.includes("upload"))).toEqual([]);
+    expect([...device.keys()].filter((key) => key.includes("draft"))).toEqual([]);
+  });
+
+  it("lands in the first chat when dictated words are sent again from the box", async () => {
+    const host = createHost();
+    const words = "Fix the login page";
+
+    host.link.isLost = true;
+    await expect(
+      send(host.client, { prompt: agentMessageText(words, true), images: [] }),
+    ).rejects.toThrow("closed");
+    host.link.isLost = false;
+
+    // The app that opens again does not know the words were dictated.
+    await expect(send(host.client, { prompt: words, images: [] })).resolves.toEqual({
+      id: "chat_1",
+    });
+    expect(host.chats.size).toBe(1);
+  });
+
+  it("still sends a draft when what the device saved for it is damaged", async () => {
+    __setAttachmentStoreForTests(
+      createFakeStore({ img1: new Uint8Array([1]), img2: new Uint8Array([2]) }),
+    );
+    const host = createHost();
+    host.link.isLost = true;
+    await expect(send(host.client)).rejects.toThrow("closed");
+    host.link.isLost = false;
+    for (const key of device.keys()) if (key.includes("draft")) device.set(key, '[["img1"');
+
+    await expect(send(host.client)).resolves.toEqual({ id: "chat_2" });
   });
 });
 
