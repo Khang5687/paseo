@@ -402,6 +402,7 @@ export const ru: TranslationResources = {
     sendingPhotos_other: "Отправка фото {{current}} из {{count}}…",
     sendingPhotos_few: "Отправка фото {{current}} из {{count}}…",
     sendingPhotos_many: "Отправка фото {{current}} из {{count}}…",
+    comesBackToEmptyBox: "«{{message}}» вернётся сюда, когда это поле опустеет.",
     messageDeclinesRequest: "Отправка сообщения отклонит запрос выше.",
     sendInBackground: {
       notice_one: "Отправка {{count}} фото в {{chat}}",

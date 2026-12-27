@@ -133,6 +133,7 @@ import {
   resolvePromptResetKey,
   shouldResetPromptInput,
   resolveMessageInputEnterAction,
+  resolveCaretBelow,
   resolveRetainedSelection,
   resolveSendNowBehavior,
   resolveShouldSubmitOnEnter,
@@ -247,7 +248,7 @@ export interface MessageInputProps {
   /** Optional handler used when submit button is in loading state. */
   onSubmitLoadingPress?: () => void;
   /** Told when the Send button sends, so what takes its place can ignore the rest of that press. */
-  sendTapGuard?: Pick<SendTapHandlers, "sent" | "sentByLongPress">;
+  sendTapGuard?: SendTapHandlers;
   /** Intercept key press events before default handling. Return true to prevent default. */
   onKeyPress?: (event: ComposerKeyPressEvent) => boolean;
   /** Reports selection updates from user input and programmatic replacements. */
@@ -1653,7 +1654,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       if (resetInput) {
         textInputRef.current?.reset();
       } else if (textReplacement.kind === "replace") {
-        textInputRef.current?.replaceText(textReplacement.text);
+        const caret = resolveCaretBelow(textReplacement, oldEnd, live);
+        if (caret) selectionRef.current = caret;
+        textInputRef.current?.replaceText(textReplacement.text, caret);
       }
       if (textReplacement.kind !== "replace") {
         // The editor holds this text with a fresh history, from its keys or the reset above.
@@ -2021,10 +2024,14 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       handleAlternateSendAction();
     }, [alternateSendAction, handleAlternateSendAction, sendTapGuard]);
 
-    // The button only. Enter leaves no finger over the button that takes the place of Send.
-    const handleSendPress = useCallback(() => {
-      sendTapGuard?.sent();
-      handleDefaultSendAction();
+    // The button only. Enter leaves no finger over the button that takes the place of Send. The
+    // second tap of a double tap sends nothing either, whatever a keyboard put back in the box.
+    const handleSendPress = useMemo(() => {
+      if (!sendTapGuard) return handleDefaultSendAction;
+      return sendTapGuard.guardPress(() => {
+        sendTapGuard.sent();
+        handleDefaultSendAction();
+      });
     }, [handleDefaultSendAction, sendTapGuard]);
 
     const handlePaste = useComposerPaste({

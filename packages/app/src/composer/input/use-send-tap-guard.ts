@@ -7,7 +7,7 @@ export interface SendTapHandlers {
   sent: () => void;
   /** The Send button sent on a long press, with the finger still down. */
   sentByLongPress: () => void;
-  /** `press`, for a button that takes the place of Send: it ignores a press that belongs to Send. */
+  /** `press`, for Send and the buttons that take its place: a press of the same tap does nothing. */
   guardPress: (press: () => void) => () => void;
 }
 

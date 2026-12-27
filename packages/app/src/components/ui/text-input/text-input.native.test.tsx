@@ -1,4 +1,15 @@
 // @vitest-environment jsdom
+import {
+  array,
+  assert as assertProperty,
+  constant,
+  constantFrom,
+  nat,
+  oneof,
+  property,
+  record,
+  stringMatching,
+} from "fast-check";
 import React, { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,12 +35,17 @@ vi.mock("@gorhom/bottom-sheet", async () => {
   };
 });
 
+const lastPasteInputProps = vi.hoisted(() => ({
+  current: null as Record<string, unknown> | null,
+}));
+
 vi.mock("@mattermost/react-native-paste-input", async () => {
   const ReactModule = await import("react");
   return {
-    default: ReactModule.forwardRef<HTMLInputElement, Record<string, unknown>>((props, ref) =>
-      ReactModule.createElement("input", { ...props, ref }),
-    ),
+    default: ReactModule.forwardRef<HTMLInputElement, Record<string, unknown>>((props, ref) => {
+      lastPasteInputProps.current = props;
+      return ReactModule.createElement("input", { ...props, ref });
+    }),
   };
 });
 
@@ -67,6 +83,55 @@ function createHandleRecorder() {
 }
 
 const attachNoContentDrag = () => () => {};
+
+const editorRef = createRef<EditingTextInputHandle>();
+let changes: string[] = [];
+function keepChange(text: string) {
+  changes.push(text);
+}
+/** The change listener of the native input that is there now. */
+const listener = () => lastPasteInputProps.current?.onChangeText as (text: string) => void;
+
+/** What a soft keyboard may still do to the last word when Send is pressed. */
+const letter = constantFrom(..."aeioubtnâáảơđ");
+const lastChange = oneof(
+  letter.map((added) => (sent: string) => sent + added),
+  record({ at: nat(), letter }).map((mark) => (sent: string) => {
+    const index = mark.at % sent.length;
+    return sent.slice(0, index) + mark.letter + sent.slice(index + 1);
+  }),
+  constant((sent: string) => sent.slice(0, -1)),
+);
+
+function sendWithLateChange(message: { sent: string; lastChange: (sent: string) => string }) {
+  const late = message.lastChange(message.sent);
+  act(() => listener()(message.sent));
+  const oldListener = listener();
+  act(() => {
+    editorRef.current?.reset();
+    changes = [];
+    oldListener(late);
+    expect(editorRef.current?.getText()).toBe("");
+  });
+  // The old input is gone, and only now its event arrives.
+  act(() => oldListener(late));
+  expect(editorRef.current?.getText()).toBe("");
+  expect(changes).toEqual([]);
+}
+
+/** A new letter stays, before and after the new input is there. */
+function typeRightAfterSend(next: string) {
+  act(() => listener()("before"));
+  const oldListener = listener();
+  act(() => {
+    editorRef.current?.reset();
+    oldListener(next);
+  });
+  expect(editorRef.current?.getText()).toBe(next);
+  act(() => listener()(`${next}x`));
+  expect(editorRef.current?.getText()).toBe(`${next}x`);
+  act(() => editorRef.current?.reset());
+}
 
 describe("EditingTextInputNative", () => {
   it("uses the bottom-sheet input only inside a bottom sheet", () => {
@@ -151,6 +216,24 @@ describe("EditingTextInputNative", () => {
 
     expect(container?.querySelector("input")).not.toBe(grownInput);
     expect(handleRef.current).toBe(handle);
+  });
+
+  it("rule: the keyboard's last change to words that were just sent does not bring them back", () => {
+    act(() =>
+      root?.render(
+        <EditingTextInput ref={editorRef} onChangeText={keepChange} onPasteImages={noop} />,
+      ),
+    );
+    const messages = array(
+      record({ sent: stringMatching(/^[a-z]{2,12}( [a-z]{1,8}){0,3}$/), lastChange }),
+      { minLength: 1, maxLength: 3 },
+    );
+    assertProperty(
+      property(messages, stringMatching(/^[A-Z]$/), (sentMessages, next) => {
+        sentMessages.forEach(sendWithLateChange);
+        typeRightAfterSend(next);
+      }),
+    );
   });
 
   it("restores focus after replacing a reset native input", () => {
