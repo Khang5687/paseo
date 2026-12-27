@@ -57,6 +57,7 @@ const TURNS = Number(process.env.PASEO_BATTERY_TURNS ?? 10);
 const READ_CHATS = 5;
 const SWITCHES = 12;
 const PROFILE_MS = 10_000;
+const START_SETTLE_MS = 60_000;
 const HISTORY_MODEL = "ten-second-stream";
 // 25 tokens a second, about what a working agent writes.
 const WRITING_MODEL = "thirty-minute-stream";
@@ -451,7 +452,12 @@ async function measureBuild(input: {
       await page.waitForTimeout(5_000);
       await page.screenshot({ path: path.join(OUT, `${build.name}.png`) });
     });
-    await delay(5_000);
+    // GitHub's Macs ask for less motion, and then nothing turns beside a chat that runs.
+    await app.page.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    // The end of the start would count as the idle window's work.
+    await delay(START_SETTLE_MS);
 
     const cases: Launch["cases"] = {};
     for (const item of CASES) {

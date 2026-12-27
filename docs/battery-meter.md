@@ -35,4 +35,6 @@ Do nothing else on that machine meanwhile. The spec's header lists the settings.
 
 - The spec talks to Electron through DevTools itself. Playwright turns focus emulation on, and with it a hidden window still counts as visible to the page.
 - React DevTools costs more than most cases, so the meter starts the app with `PASEO_REACT_DEVTOOLS=0`.
+- GitHub's Macs ask for reduced motion, which stops the running indicators. The meter overrides that in the page.
+- An app that has just started works on for most of a minute. The first case waits for the end of it.
 - The profile and the trace are recorded after the timed window.
