@@ -402,7 +402,11 @@ for (const variant of variants) {
       console.log(variant, "open after:", await names());
     });
     mode("ok");
+    // The newer one is taken back, so the older one that failed comes up. Only he can put that away.
     for (const id of ids.splice(0)) await post("/withdraw", { v: 2, profile: "personal", id });
+    await expectWords(/Not sent\. WhatsApp said no/);
+    await sleep(1800);
+    await tap("send-card-quiet");
     await gone("send-card");
     await sleep(1500);
 
