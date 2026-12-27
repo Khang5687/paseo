@@ -113,7 +113,7 @@ jobs:
               find "$app/Contents/Resources" -maxdepth 2 | head -12
               cp js/index.bundle "$app/Contents/Resources/index.bundle"
               ditto js/assets "$app/Contents/Resources/assets"
-              node "$GITHUB_WORKSPACE/scripts/gpui.mjs" apply-macos-info-plist --adhoc-resign "$app"
+              codesign --force --sign - --options runtime --entitlements "$GITHUB_WORKSPACE/packages/app/gpui/desktop/entitlements.mac.adhoc.plist" "$app"
             done
             node "$GITHUB_WORKSPACE/packages/app/gpui/verify-macos-package.mjs" "$GPUI_APP"
           fi
