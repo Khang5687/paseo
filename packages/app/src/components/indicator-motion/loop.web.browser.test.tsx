@@ -209,6 +209,30 @@ it("keeps a loop running while its element passes outside the box it moves in", 
   expect(loops.map((loop) => loop.playState)).toEqual(["paused", "paused"]);
 });
 
+it("keeps a loop running in a wrapper that has no box of its own", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const wrapper = document.createElement("div");
+  wrapper.style.display = "contents";
+  document.body.appendChild(wrapper);
+  root = createRoot(wrapper);
+  act(() => root!.render(<Indicators />));
+
+  await letLoopsLook();
+  const loops = wrapper.getAnimations({ subtree: true });
+  expect(loops.map((loop) => loop.playState)).toEqual(["running", "running"]);
+});
+
+it.each(["block", "none"])("stops looking with its last loop, in display: %s", async (display) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  mountIndicators();
+  (document.body.firstElementChild as HTMLElement).style.display = display;
+  await letLoopsLook();
+
+  act(() => root!.unmount());
+  root = null;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("runs every loop again when one more appears where it shows", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { ring } = mountIndicators();

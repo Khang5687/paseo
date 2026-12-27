@@ -31,7 +31,7 @@ function currentStepStartMs(): number {
 }
 
 interface MountedLoop {
-  box: Element;
+  element: HTMLElement;
   run(): void;
   pause(): void;
 }
@@ -41,6 +41,19 @@ const mountedLoops = new Set<MountedLoop>();
 let resting = false;
 let lookTimer: ReturnType<typeof setTimeout> | null = null;
 let looker: IntersectionObserver | null = null;
+
+/**
+ * The box an animated element moves in: the first ancestor that stands still, because an element can
+ * leave its box and come back. One with `display: contents` has no box, and would never count as
+ * being on screen.
+ */
+function findStillBox(element: HTMLElement): Element {
+  let box = element.parentElement;
+  while (box && (box.getAnimations().length > 0 || getComputedStyle(box).display === "contents")) {
+    box = box.parentElement;
+  }
+  return box ?? document.documentElement;
+}
 
 /**
  * Pauses every loop while none of them is on screen: scrolled away, or in something that is not
@@ -62,7 +75,7 @@ function look(): void {
     }
   });
   looker = observer;
-  for (const loop of mountedLoops) observer.observe(loop.box);
+  for (const loop of mountedLoops) observer.observe(findStillBox(loop.element));
 }
 
 function stopLooking(): void {
@@ -95,13 +108,6 @@ function mountLoop(loop: MountedLoop): () => void {
   };
 }
 
-/** The box an animated element moves in. The element itself can leave its box and come back. */
-function findStillBox(element: HTMLElement): Element {
-  let box = element.parentElement;
-  while (box && box.getAnimations().length > 0) box = box.parentElement;
-  return box ?? document.documentElement;
-}
-
 /**
  * Repeats `loop` on the element the returned ref is attached to, for as long as `loop` is given.
  *
@@ -126,7 +132,7 @@ export function useIndicatorLoop(loop: IndicatorLoop | null): RefObject<View | n
       iterations: Number.POSITIVE_INFINITY,
     });
     const unmountLoop = mountLoop({
-      box: findStillBox(element),
+      element,
       run() {
         // An explicit start also keeps loops that start in the same commit exactly together.
         animation.startTime = loop.phase === "shared" ? STEP_GRID_ORIGIN_MS : currentStepStartMs();
