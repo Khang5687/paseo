@@ -518,7 +518,7 @@ for (const variant of variants) {
       for (const [i, after] of [0, 100, 150, 200, 250, 300, 400, 500, 600, 800].entries())
         await step(`new chat ${after}`, () => newChat(variant, i, words[i % 4], after));
       await go(quiet);
-      for (const [how, waitsFor] of [["home", [60, 200, 350]], ["screen off", [100, 250, 400]], ["killed", [300, 400, 450, 500, 550, 600, 650, 700, 800, 900, 1000, 1200]]])
+      for (const [how, waitsFor] of [["home", [60, 200, 350]], ["screen off", [100, 250, 400]], ["killed", [250, 300, 350, 400, 425, 450, 475, 500, 525, 550, 575, 600, 625, 650, 675, 700, 750, 800, 900, 1000]]])
         for (const [i, after] of waitsFor.entries())
           await step(`${how} ${after}`, () => gone(quiet, `${variant} Send, then ${how}`, words[i % 4], how, after));
       continue;
