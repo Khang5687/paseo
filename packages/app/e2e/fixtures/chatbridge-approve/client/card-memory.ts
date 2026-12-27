@@ -52,6 +52,18 @@ export function useChanges(id: string): Changes {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** He has words or files here that the host does not know. */
+export const hasEdits = (id: string): boolean => {
+  const { draft, changes } = memory.get(id) ?? {};
+  return draft !== undefined || (changes?.size ?? 0) > 0;
+};
+
+/** What he types. The last key can come after Cancel, and must not bring the edit back. */
+export function changeDraft(id: string, next: Partial<Edit>): void {
+  const draft = memory.get(id)?.draft;
+  if (draft) change(id, { draft: { ...draft, ...next } });
+}
+
 export const setDraft = (id: string, draft: Draft | undefined): void => change(id, { draft });
 
 /** Keeps his words as a change. Once the edit ended, a late call does nothing. */
@@ -75,6 +87,9 @@ export function removeMessage(id: string, { index, text, without }: Draft): void
   change(id, { removed: new Map(memory.get(id)?.removed).set(index, { text, without }), draft: undefined });
   setChange(id, index, null);
 }
+
+/** The words of a message he removed, as he left them. */
+export const removedText = (id: string, index: number): string | undefined => memory.get(id)?.removed?.get(index)?.text;
 
 /** Puts it back as it was when he removed it. */
 export function putMessageBack(id: string, index: number, asked: string): void {

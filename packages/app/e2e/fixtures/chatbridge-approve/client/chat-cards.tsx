@@ -41,15 +41,16 @@ export function ChatCards({ agentId, theme, layout, openScreen }: PluginChatFoot
   // Whole lines only: one cut in half, or none at all, is one he misses.
   const room = full && layout.compact ? 2 : 3;
   const short = allLines || lines.length <= room ? lines : lines.slice(0, room - 1);
+  const place = [full?.id, ...short.map(({ id }) => id)].join(" ");
   const draw = (openFile: OpenFile) => (
     <View style={styles.stack}>
       {lines.length > 0 ? (
-        <ScrollView nestedScrollEnabled style={styles.lines} contentContainerStyle={styles.linesContent}>
+        <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={styles.lines} contentContainerStyle={styles.linesContent}>
           {short.map((card) =>
             card.state === "sent" ? (
               <DoneLine key={card.id} card={card} now={now} styles={styles} />
             ) : (
-              <FoldedLine key={card.id} card={card} now={now} styles={styles} onOpen={() => open(keyOf(card))} />
+              <FoldedLine key={card.id} card={card} now={now} place={place} styles={styles} onOpen={() => open(keyOf(card))} />
             ),
           )}
           {short.length < lines.length ? (
