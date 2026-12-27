@@ -321,6 +321,8 @@ export const fr: TranslationResources = {
       reorder: "Faire glisser pour réorganiser",
       nextPill: "Suivant : {{words}}",
       pausedPill: "En pause · {{count}}",
+      notSentPill: "Non envoyé · {{count}}",
+      notSent: "Envoi impossible : {{reason}}",
       waitingPill_one: "{{count}} en attente",
       waitingPill_other: "{{count}} en attente",
       notes: "Notes pour l’agent",

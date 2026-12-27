@@ -327,6 +327,8 @@ export const ar: TranslationResources = {
       reorder: "اسحب لإعادة الترتيب",
       nextPill: "التالي: {{words}}",
       pausedPill: "متوقف مؤقتًا · {{count}}",
+      notSentPill: "لم يُرسل · {{count}}",
+      notSent: "تعذّر الإرسال: {{reason}}",
       waitingPill_one: "في الانتظار: {{count}}",
       waitingPill_zero: "في الانتظار: {{count}}",
       waitingPill_two: "في الانتظار: {{count}}",

@@ -259,6 +259,7 @@ test("dispatch failures hold queued batches instead of discarding them and recov
   expect(errors).toEqual([failed]);
   expect(await delivery.list("parent")).toMatchObject({
     held: true,
+    heldReason: "provider rejected",
     items: [{ id: "bad", state: "queued", held: true }],
   });
 
@@ -271,6 +272,7 @@ test("dispatch failures hold queued batches instead of discarding them and recov
     expect(next.dispatched).resolves.toBe("steered"),
   ]);
   expect(sent).toEqual([["bad", "next"]]);
+  expect(await delivery.list("parent")).toEqual({ held: false, items: [] });
   await delivery.close();
 });
 

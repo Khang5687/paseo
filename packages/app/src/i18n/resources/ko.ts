@@ -319,6 +319,8 @@ export const ko: TranslationResources = {
       reorder: "드래그하여 순서 변경",
       nextPill: "다음: {{words}}",
       pausedPill: "일시중지됨 · {{count}}",
+      notSentPill: "전송 안 됨 · {{count}}",
+      notSent: "보내지 못했습니다: {{reason}}",
       waitingPill_one: "{{count}}개 대기 중",
       waitingPill_other: "{{count}}개 대기 중",
       notes: "에이전트용 메모",

@@ -320,6 +320,8 @@ export const ptBR: TranslationResources = {
       reorder: "Arraste para reordenar",
       nextPill: "Próxima: {{words}}",
       pausedPill: "Pausada · {{count}}",
+      notSentPill: "Não enviado · {{count}}",
+      notSent: "Não foi possível enviar: {{reason}}",
       waitingPill_one: "{{count}} na fila",
       waitingPill_other: "{{count}} na fila",
       notes: "Notas para o agente",

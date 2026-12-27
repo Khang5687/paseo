@@ -3239,7 +3239,7 @@ const AgentQueueSyncSchemas = defineSyncCollectionSchemas({
   resource: AgentQueueCollection,
   args: z.object({ agentId: z.string() }),
   item: QueuedAgentMessagePayloadSchema,
-  meta: z.object({ held: z.boolean() }),
+  meta: z.object({ held: z.boolean(), heldReason: z.string().optional() }),
 });
 
 export const AgentQueueSyncRequestMessageSchema = AgentQueueSyncSchemas.request;

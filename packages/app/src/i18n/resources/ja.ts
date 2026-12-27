@@ -320,6 +320,8 @@ export const ja: TranslationResources = {
       reorder: "ドラッグして並べ替え",
       nextPill: "次: {{words}}",
       pausedPill: "一時停止中 · {{count}}",
+      notSentPill: "未送信 · {{count}}",
+      notSent: "送信できませんでした: {{reason}}",
       waitingPill_one: "待機中 {{count}} 件",
       waitingPill_other: "待機中 {{count}} 件",
       notes: "エージェントへのメモ",

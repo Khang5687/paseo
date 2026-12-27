@@ -1,6 +1,6 @@
 import { OWNER_RELAY_SENDER } from "@getpaseo/protocol/agent-message";
 import type { QueuedAgentMessagePayload, QueuedMessageSender } from "@getpaseo/protocol/messages";
-import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
+import { AgentQueueCollection, type AgentQueueMeta } from "@getpaseo/protocol/sync/resources";
 import type {
   AgentMessageDelivery,
   PersistedQueuedMessage,
@@ -10,7 +10,7 @@ import { createMemoryCollectionBackend, type MemoryCollectionBackend } from "../
 export type AgentQueueBackend = MemoryCollectionBackend<
   { agentId: string },
   QueuedAgentMessagePayload,
-  { held: boolean }
+  AgentQueueMeta
 >;
 
 function toQueuedMessageSender(source: PersistedQueuedMessage["source"]): QueuedMessageSender {
@@ -74,8 +74,8 @@ export function createAgentQueueBackend(options: {
   return createMemoryCollectionBackend({
     resource: AgentQueueCollection,
     read: async ({ agentId }) => {
-      const { held, items } = await agentMessages.list(agentId);
-      return { items: items.map(toQueuedAgentMessagePayload), meta: { held } };
+      const { items, ...meta } = await agentMessages.list(agentId);
+      return { items: items.map(toQueuedAgentMessagePayload), meta };
     },
     onChange: (notify) => agentMessages.onChange((agentId) => notify({ agentId })),
     onError: options.onError,

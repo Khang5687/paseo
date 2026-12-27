@@ -317,6 +317,8 @@ export const en = {
       reorder: "Drag to reorder",
       nextPill: "Next: {{words}}",
       pausedPill: "Paused · {{count}}",
+      notSentPill: "Not sent · {{count}}",
+      notSent: "Could not send: {{reason}}",
       waitingPill_one: "{{count}} queued",
       waitingPill_other: "{{count}} queued",
       notes: "Notes for the agent",

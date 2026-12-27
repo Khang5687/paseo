@@ -319,6 +319,8 @@ export const zhCN: TranslationResources = {
       reorder: "拖动以重新排序",
       nextPill: "下一条：{{words}}",
       pausedPill: "已暂停 · {{count}}",
+      notSentPill: "未发送 · {{count}}",
+      notSent: "无法发送：{{reason}}",
       waitingPill_one: "{{count}} 条排队中",
       waitingPill_other: "{{count}} 条排队中",
       notes: "给智能体的备注",
