@@ -1,12 +1,12 @@
 import type { AgentTodoRunResult } from "@getpaseo/protocol/messages";
 import { todoRunMessage, type TodoRunMessage } from "@getpaseo/protocol/owner-todo-commands";
 import { hostSupportsFeature } from "@/runtime/host-features";
-import { useSessionStore, type SessionState } from "@/stores/session-store";
+import { useSessionStore, type SessionStateWithoutStream } from "@/stores/session-store";
 
 const NO_RESULTS: readonly AgentTodoRunResult[] = [];
 
 function waitingOn(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): readonly AgentTodoRunResult[] {
   if (!hostSupportsFeature(session?.serverInfo, "runResultChips")) return NO_RESULTS;

@@ -32,7 +32,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useSettings } from "@/hooks/use-settings";
 import { useHostFeatureAvailability } from "@/runtime/host-features";
-import { useSessionStore } from "@/stores/session-store";
+import { useSessionStore, useSessionStreamStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import { useQueueMessageBox, type QueueMessageBox } from "./message-box";
@@ -205,7 +205,7 @@ function useQueueView({
       ? state.sessions[serverId]?.observedDeliveredQueueIds.get(agentId)
       : undefined,
   );
-  const waitsForCompaction = useSessionStore((state) =>
+  const waitsForCompaction = useSessionStreamStore((state) =>
     selectQueueWaitsForCompaction(state.sessions[serverId], agentId, sendBehavior === "queue"),
   );
   const cwd = useSessionStore((state) => {

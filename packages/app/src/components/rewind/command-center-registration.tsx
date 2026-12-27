@@ -8,7 +8,11 @@ import { useCommandCenterActions } from "@/command-center/provider";
 import { hasActiveMessageSubmission } from "@/composer/submission/model";
 import { useToast } from "@/contexts/toast-context";
 import type { AgentScreenReadySyncState } from "@/hooks/use-agent-screen-state-machine";
-import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
+import {
+  selectAgentTimelineState,
+  useSessionStore,
+  useSessionStreamStore,
+} from "@/stores/session-store";
 import { useRewindAgentMutation } from "./use-rewind-agent-mutation";
 import {
   getRewindCommandItems,
@@ -33,7 +37,7 @@ export function RewindCommandCenterRegistration({
   const toast = useToast();
   const canSelectLatestMessage = enabled && timelineSync?.status === "idle";
   const client = useSessionStore((state) => state.sessions[serverId]?.client);
-  const message = useSessionStore((state) => {
+  const message = useSessionStreamStore((state) => {
     const session = state.sessions[serverId];
     if (
       !canSelectLatestMessage ||
