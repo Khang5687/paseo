@@ -84,6 +84,9 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     fadeBottom: { bottom: MORE, transform: [{ scaleY: -1 }] },
     fadeStrip: { flex: 1, backgroundColor: c.surface1 },
     moreRow: { position: "absolute", left: 0, right: 0, bottom: 0, height: MORE, alignItems: "center", backgroundColor: c.surface1 },
+    // Hardly two lines of room: a whole row for the pill would leave none to read, or to tap for an edit.
+    moreRowLow: { alignItems: "flex-end", paddingRight: PAD, backgroundColor: "transparent" },
+    fadeBottomLow: { bottom: 0, height: FADE / 2 },
     moreTouch: { position: "absolute", bottom: 0, minHeight: 44, minWidth: 120, alignItems: "center", justifyContent: "flex-end" },
     more: {
       flexDirection: "row",
@@ -97,6 +100,7 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
       borderColor: c.border,
       backgroundColor: c.surface2,
     },
+    moreTouchLow: { right: PAD, minWidth: 0 },
     moreText: { color: c.foreground, fontSize: small, fontWeight: "500" },
     // The row is the touch area; the bubble in it is a little lower, so two rows look 7 apart.
     bubbleRow: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingVertical: 3, maxWidth: "100%" },

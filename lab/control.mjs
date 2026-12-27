@@ -100,6 +100,7 @@ const NOTES = file("packing-notes.md", "# Packing notes\n\nOne.\n");
 const SHEET = file("a-very-long-file-name-that-nobody-should-ever-give-to-a-real-invoice-2026.xlsx", 1_900_000, 2);
 const LONG = Array.from({ length: 20 }, (_, i) => `${i + 1}. The crates left the dock this morning.`).join("\n");
 const ids = [];
+let manager = "Manager";
 const askSend = async (messages, over = {}) => {
   const made = await post("/send", {
     v: 4,
@@ -108,7 +109,7 @@ const askSend = async (messages, over = {}) => {
     chat_id: "15551234567@s.whatsapp.net",
     chat_name: "Jordan Lee",
     profile: "personal",
-    agent_id: agents.Manager,
+    agent_id: agents[manager],
     at: null,
     job: null,
     messages: messages.map((m) => ({ images: [], files: [], later: [], ...m })),
@@ -131,6 +132,7 @@ const PARTS =
 
 let failed = false;
 for (const variant of variants) {
+  manager = variant === "new" ? "Manager new" : "Manager";
   let started = 0;
   const say = async (name) => {
     const at = started ? `${((Date.now() - started) / 1000).toFixed(1)}s` : "";
@@ -177,7 +179,7 @@ for (const variant of variants) {
     await box(testID);
     await sleep(1500);
   };
-  const inBoxes = async () => (await ask("texts")).map(({ words }) => words).filter((words) => /MyDraft|Typed/.test(words));
+  const inBoxes = async () => (await ask("texts")).map(({ words }) => words).filter((words) => /MyDraft|Typed|Green/.test(words));
   try {
     shell(`pm uninstall ${APP} || true`);
     adb("install", "-g", `/tmp/apk/${variant}.apk`);
@@ -188,8 +190,9 @@ for (const variant of variants) {
     await launch();
     await ask("addHost", { serverId, endpoint: "localhost:6812" });
     await sleep(6000);
-    await ask("go", { serverId, workspaceId: chats.Manager });
+    await ask("go", { serverId, workspaceId: chats[manager] });
     await sleep(4000);
+    await ask("skin", { skin: "bright" });
     await press("plugin-execution-approval-allow").catch((error) => console.log(String(error).slice(0, 200)));
     await sleep(3000);
 
@@ -303,8 +306,11 @@ for (const variant of variants) {
       await tap("open-question-Q901-text");
       await type("Green please");
       await say("e2-question-typed");
+      console.log(variant, "in the boxes:", JSON.stringify(await inBoxes()));
       await back();
       await say("e3-question-closed");
+      await back();
+      await sleep(1000);
     });
     await film("f-run-card", async () => {
       await tap("code-block-run");
@@ -319,7 +325,7 @@ for (const variant of variants) {
 
     await ask("setting", { uiBaseFontSize: 18 });
     await launch();
-    await ask("go", { serverId, workspaceId: chats.Manager });
+    await ask("go", { serverId, workspaceId: chats[manager] });
     await sleep(5000);
     if (!(await has("send-card"))) await tap("send-card-line");
     await waitFor("send-card");

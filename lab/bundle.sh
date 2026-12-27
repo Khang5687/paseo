@@ -9,6 +9,8 @@ for pair in $VARIANTS; do
   git switch --quiet --detach --force "${pair#*=}"
   NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
   cp /tmp/lab/driver.js packages/app/src/lab-driver.js
+  cp /tmp/lab/lab-skin.ts packages/app/src/skins/lab-skin.ts
+  bash /tmp/lab/skin-on.sh
   sed -i '0,/install-early";/s//install-early";\nimport ".\/src\/lab-driver";/' packages/app/index.ts
   grep -n 'lab-driver' packages/app/index.ts
   dir=/tmp/bundle/$name

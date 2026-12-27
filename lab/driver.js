@@ -45,6 +45,7 @@ const commands = {
   route: ({ path }) => {
     require("expo-router").router.navigate(path);
   },
+  skin: ({ skin }) => globalThis.__labSkin(skin),
   setting: async (values) => {
     const storage = require("@react-native-async-storage/async-storage").default;
     const key = "@paseo:app-settings";
