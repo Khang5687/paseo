@@ -2184,6 +2184,44 @@ async function readySession(variant) {
     await ask("go", { serverId, workspaceId: chat.workspaceId });
     await sleep(3500);
   }
+  const [first, second] = targets;
+  const quietly = (name, run) => attempt(variant, name, run);
+  // The old screen is let go and a new one built, and he opens the app in that moment.
+  const race = (wait) =>
+    quietly("race", async () => {
+      await close();
+      willBeThere();
+      await push(first);
+      await sleep(22_000);
+      forward(11);
+      const words = await newMessage(second);
+      willBeThere();
+      shell("logcat -c");
+      const opened = adbAnyway(
+        "shell",
+        // Firebase's first words when a push is there.
+        `timeout 15 logcat -m 1 -e "analytics library is missing"; sleep ${wait}; am start -n ${APP}/.MainActivity ${tap(second).extras}`,
+      );
+      await sleep(500);
+      await push(second, "permission", 100);
+      await opened;
+      await Promise.race([isThere, sleep(8000)]);
+      const expect = { ...deck(second.workspaceId), agentId: second.agentId, words, wanted: ["shown", "words"] };
+      const found = await Promise.race([ask("expect", expect), sleep(25_000)]);
+      const { zero, steps } = startSteps(`${APP}/.MainActivity`);
+      for (const [name, at] of Object.entries(found ?? {})) steps[name] = Math.round(at - zero);
+      picture(`race-${wait}-${Date.now()}`);
+      // The picture when the words are in the tree is too early for a slow machine.
+      await sleep(6000);
+      const { front } = await Promise.race([ask("front", {}), sleep(5000).then(() => ({ front: "no answer" }))]);
+      const opened = Object.entries({ first, second, home }).find(([, chat]) => front.includes(chat.workspaceId))?.[0] ?? front;
+      picture(`race-${wait}-${Date.now()}`);
+      record(variant, "race", { steps, wait, opened, isThere: Boolean(found), work: work().at(-1) });
+    });
+  if (process.env.LABEL.includes("racetaps")) {
+    for (const wait of [0, 0, 0, 0.05, 0.05, 0.1, 0.1, 0.15, 0.2, 0.3]) await race(wait);
+    return client.close();
+  }
   for (const chat of targets)
     await attempt(variant, "later", () => later("later", chat, true));
   for (const [index, chat] of targets.entries())
@@ -2197,8 +2235,6 @@ async function readySession(variant) {
     });
   if (!isNew) return client.close();
 
-  const [first, second] = targets;
-  const quietly = (name, run) => attempt(variant, name, run);
   const letGoNow = () =>
     shell(`svc power stayon false; input keyevent SLEEP; sleep 2; cmd jobscheduler run -f ${APP} 73422 2>&1 || true; svc power stayon true`);
   await quietly("icon", async () => {
@@ -2284,33 +2320,7 @@ async function readySession(variant) {
     await sleep(22_000);
     await open("icon-again", first, null, icon, { process }, true);
   });
-  // The old screen is let go and a new one built, and he opens the app in that moment.
-  for (const wait of [0, 0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.45])
-    await quietly("race", async () => {
-      await close();
-      willBeThere();
-      await push(first);
-      await sleep(22_000);
-      forward(11);
-      const words = await newMessage(second);
-      willBeThere();
-      shell("logcat -c");
-      const opened = adbAnyway(
-        "shell",
-        // Firebase's first words when a push is there.
-        `timeout 15 logcat -m 1 -e "analytics library is missing"; sleep ${wait}; am start -n ${APP}/.MainActivity ${tap(second).extras}`,
-      );
-      await sleep(500);
-      await push(second, "permission", 100);
-      await opened;
-      await Promise.race([isThere, sleep(8000)]);
-      const expect = { ...deck(second.workspaceId), agentId: second.agentId, words, wanted: ["shown", "words"] };
-      const found = await Promise.race([ask("expect", expect), sleep(25_000)]);
-      const { zero, steps } = startSteps(`${APP}/.MainActivity`);
-      for (const [name, at] of Object.entries(found ?? {})) steps[name] = Math.round(at - zero);
-      picture(`race-${wait}-${Date.now()}`);
-      record(variant, "race", { steps, wait, isThere: Boolean(found), work: work().at(-1) });
-    });
+  for (const wait of [0, 0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.45]) await race(wait);
   // The switch as he sees it.
   await quietly("switch", async () => {
     await launch();
