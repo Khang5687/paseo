@@ -1239,6 +1239,52 @@ async function session(variant, count) {
       }
       await ask("go", { serverId, workspaceId: home.workspaceId });
       await sleep(3000);
+      if (process.env.LABEL.includes("paths")) {
+        // The same chat with nothing new, by every way in: is it the way or the time in the background?
+        const byTap = async (part, workspaceId, away, count) => {
+          if (away) shell("input keyevent HOME");
+          shell("logcat -c");
+          await sleep(away || 500);
+          const seen = ask("measure", { until: deck(workspaceId), count });
+          seen.catch(() => {});
+          await sleep(500);
+          const { agentId } = byWorkspace.get(workspaceId);
+          const body = JSON.stringify({ serverId, workspaceId, agentId, reason: "finished" });
+          const used = threads();
+          shell(
+            `am start -n ${APP}/.MainActivity --es google.message_id lab-${Date.now()} --es body '${body}'`,
+          );
+          const sample = await seen;
+          const after = threads();
+          const cpu = Object.fromEntries(
+            Object.entries(after).map(([name, ms]) => [name, ms - (used[name] ?? 0)]).filter(([, ms]) => ms > 20),
+          );
+          const { zero, steps: android } = startSteps(`${APP}/.MainActivity`);
+          record(variant, part, { ...sample, tapAt: zero - sample.startedAt, android, cpu });
+        };
+        const ways = {
+          list: async (part, id, count) => {
+            await drawer();
+            await measured(variant, part, { ...opening(id), until: deck(id), count });
+          },
+          go: (part, id, count) =>
+            measured(variant, part, { go: { serverId, workspaceId: id }, until: deck(id), count }),
+          "tap-front": (part, id, count) => byTap(part, id, 0, count),
+          "tap-3s": (part, id, count) => byTap(part, id, 3000, count),
+          "tap-60s": (part, id, count) => byTap(part, id, 60_000, count),
+        };
+        for (const count of [false, true])
+          for (const id of targets.slice(0, count ? 1 : 4))
+            for (const [way, open] of Object.entries(ways)) {
+              await ask("go", { serverId, workspaceId: home.workspaceId });
+              await sleep(4000);
+              const part = `way-${way}${count ? "-count" : ""}`;
+              await attempt(variant, part, () => open(part, id, count));
+              await sleep(3000);
+            }
+        await client.close();
+        return;
+      }
       // "tapsafter": only the tap in the list right after a message.
       const isOnly = process.env.LABEL.includes("tapsafter");
       await road("news-back-soon", 0, isOnly ? targets.slice(0, 4).concat(targets.slice(0, 4)) : targets.slice(0, 4));
