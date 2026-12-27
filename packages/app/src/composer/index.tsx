@@ -2048,8 +2048,7 @@ function ComposerContentImpl({
           console.error("[AgentInput] Failed to send message:", error);
         },
         failedToSendMessage: t("composer.errors.failedToSend"),
-      });
-      endKeeping?.();
+      }).finally(() => endKeeping?.());
       completeSubmit({
         result,
         outgoingAttachments,

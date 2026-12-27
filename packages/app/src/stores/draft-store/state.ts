@@ -251,11 +251,16 @@ export function collectReferencedAttachmentIdsFromState(state: DraftStoreState):
 export function pruneFinalizedDraftRecords(input: {
   drafts: Record<string, DraftRecord>;
   nowMs: number;
+  isKept?: (draftKey: string) => boolean;
 }): Record<string, DraftRecord> {
   let changed = false;
   const next: Record<string, DraftRecord> = {};
   for (const [draftKey, record] of Object.entries(input.drafts)) {
-    if (record.lifecycle !== "active" && input.nowMs - record.updatedAt >= FINALIZED_DRAFT_TTL_MS) {
+    if (
+      record.lifecycle !== "active" &&
+      input.nowMs - record.updatedAt >= FINALIZED_DRAFT_TTL_MS &&
+      !input.isKept?.(draftKey)
+    ) {
       changed = true;
       continue;
     }

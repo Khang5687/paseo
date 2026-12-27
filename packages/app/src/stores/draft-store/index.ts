@@ -151,16 +151,20 @@ export function keepDraftOnDevice(draftKey: string): () => void {
   store.flushDraftText(draftKey);
   const draft = store.getDraftInput(draftKey);
   if (!draft) return () => {};
+  // His last letters may still wait for their write.
+  saveDraftsNow();
   unsentDrafts.set(draftKey, draft);
   return () => {
     if (unsentDrafts.get(draftKey) !== draft) return;
     unsentDrafts.delete(draftKey);
-    queueMicrotask(() => {
-      // Asks for a write.
-      useDraftStore.setState({});
-      void flushDraftPersistStorage();
-    });
+    queueMicrotask(saveDraftsNow);
   };
+}
+
+function saveDraftsNow(): void {
+  // Every change of the store asks for a write.
+  useDraftStore.setState({});
+  void flushDraftPersistStorage();
 }
 
 function withUnsentDrafts(drafts: Record<string, DraftRecord>): Record<string, DraftRecord> {
@@ -168,11 +172,13 @@ function withUnsentDrafts(drafts: Record<string, DraftRecord>): Record<string, D
   const saved = { ...drafts };
   for (const [draftKey, unsent] of unsentDrafts) {
     const record = drafts[draftKey];
+    if (!record) continue;
     saved[draftKey] = {
       input: joinDrafts(unsent, toDraftInputIfReady(record) ?? { text: "", attachments: [] }),
       lifecycle: "active",
-      updatedAt: record?.updatedAt ?? Date.now(),
-      version: record?.version ?? 1,
+      // Another window reads this too, and must take the real record over it later.
+      updatedAt: record.updatedAt - 1,
+      version: record.version,
     };
   }
   return saved;
@@ -239,7 +245,11 @@ async function runAttachmentGc(): Promise<void> {
   const nowMs = Date.now();
 
   useDraftStore.setState((state) => {
-    const prunedDrafts = pruneFinalizedDraftRecords({ drafts: state.drafts, nowMs });
+    const prunedDrafts = pruneFinalizedDraftRecords({
+      drafts: state.drafts,
+      nowMs,
+      isKept: (draftKey) => unsentDrafts.has(draftKey),
+    });
     if (prunedDrafts === state.drafts) {
       return state;
     }

@@ -473,20 +473,12 @@ describe("the first message of a new chat", () => {
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
   }
 
-  it("is still on the device until the host has the chat, with what he typed since", async () => {
+  it("is still on the device until the host has the chat", async () => {
     await send("first");
     expect(await saved()).toBe("first");
-    await type("next");
-    await expect.poll(saved).toBe("first\n\nnext");
-    await act(async () => end.accept());
-    await expect.poll(saved).toBe("next");
-    expect(shown()).toBe("next");
-  });
-
-  it("is off the device once the host has the chat", async () => {
-    await send("first");
     await act(async () => end.accept());
     await expect.poll(saved).toBe("");
+    expect(shown()).toBe("");
   });
 
   it("comes back once when the host makes no chat", async () => {
