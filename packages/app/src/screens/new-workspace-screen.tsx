@@ -19,7 +19,6 @@ import type { TFunction } from "i18next";
 import { Text, View } from "react-native";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { StyleSheet } from "react-native-unistyles";
-import { createNameId } from "mnemonic-id";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Composer } from "@/composer";
 import { ComposerDock } from "@/composer/dock";
@@ -154,6 +153,7 @@ import {
   type SentChat,
   type WorkspaceCreationResult,
 } from "./new-workspace/create-workspace";
+import { useCreationIdentity } from "./new-workspace/use-creation-identity";
 import {
   useExistingWorktrees,
   useProjectWorktrees,
@@ -1014,10 +1014,7 @@ export function NewWorkspaceScreen({
   const hostProjectsLoaded = useSessionStore(
     (state) => state.sessions[selectedServerId]?.hasHydratedWorkspaces ?? false,
   );
-  const [creationIdentity] = useState(() => ({
-    draftId: draftId ?? generateDraftId(),
-    worktreeSlug: createNameId(),
-  }));
+  const { identity: creationIdentity, renew: renewCreationIdentity } = useCreationIdentity(draftId);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const composerError = useMemo(
     () => (errorMessage ? { message: errorMessage, dismiss: () => setErrorMessage(null) } : null),
@@ -1428,7 +1425,10 @@ export function NewWorkspaceScreen({
         attachments: input.attachments,
         agent: input.agent,
         onEvent: input.onEvent,
-        onRefused: input.sentChat?.forget,
+        onRefused: async () => {
+          await input.sentChat?.forget();
+          renewCreationIdentity();
+        },
         mergeWorkspaces,
         serverId: selectedServerId,
         resolveClient: withConnectedClient,
@@ -1490,6 +1490,7 @@ export function NewWorkspaceScreen({
       creationIdentity,
       creationResult,
       effectiveIsolation,
+      renewCreationIdentity,
       launchTarget,
       mergeWorkspaces,
       projectChoice.kind,
