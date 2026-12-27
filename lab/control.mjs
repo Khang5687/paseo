@@ -331,6 +331,13 @@ for (const variant of variants) {
       await tap("send-card-main");
       await expectWords(/Not sent\. WhatsApp said no/);
       await say("s6-failure-opens");
+      await tap("send-card-fold");
+      await gone("send-card");
+      await openFromPill("message");
+      await tap("send-card-main");
+      await sleep(3500);
+      await expectWords(/Not sent\. WhatsApp said no/);
+      await say("s6b-fails-again-and-opens-again");
       mode("ok");
       await tap("send-card-main");
       await sleep(2500);

@@ -20,7 +20,7 @@ export function useChatPosts(agentId: string) {
     full,
     /** Those the pill stands for. */
     rest: useIsCovered(agentId) ? mine : mine.filter((card) => card !== full),
-    needs: mine.filter(needsHim).map(({ id, state }) => `${id} ${state}`),
+    needs: mine.filter(needsHim).map(keyOf),
     foldAll: () => show(null),
     open: (card: PostCard) => {
       show(keyOf(card));
@@ -29,9 +29,9 @@ export function useChatPosts(agentId: string) {
   };
 }
 
-/** A failure, or a yes that ran out, shows in full, also after he folded the ask. */
+/** Each failure, or yes that ran out, shows in full, also after he folded the ask or the failure before. */
 function keyOf(card: PostCard): string {
-  const { id, state, error } = card;
-  if (state === "waiting") return error ? `${id} again` : id;
-  return needsHim(card) && state !== "copied" ? `${id} ${state}` : id;
+  const { id, state, stateAt, error } = card;
+  const isPlain = state === "waiting" ? !error : state === "copied" || !needsHim(card);
+  return isPlain ? id : `${id} ${state} ${stateAt}`;
 }
