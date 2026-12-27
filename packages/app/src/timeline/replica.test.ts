@@ -3340,6 +3340,8 @@ describe("timeline memory lifetime", () => {
       say(host.owner, OTHER, "answer", 2);
       host.owner.applyStreamEvent(OTHER, {
         event: { type: "turn_completed", provider: "codex" },
+        seq: undefined,
+        epoch: undefined,
         timestamp: new Date("2026-08-26T10:02:00.000Z"),
       });
       expect(liveText(OTHER)).toBe(`history of ${OTHER}|answer`);
