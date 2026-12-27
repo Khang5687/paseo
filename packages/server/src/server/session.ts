@@ -221,6 +221,7 @@ import {
   detachAgentCommand,
   updateAgentCommand,
 } from "./agent/lifecycle-command.js";
+import { inChatOrder, requestsAhead } from "./agent/chat-order.js";
 import {
   AgentProjector,
   dedupeSlashCommands,
@@ -233,7 +234,6 @@ import {
 } from "./agent/agent-timeline-content.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
-import { inChatOrder, requestsAhead } from "./agent/chat-order.js";
 import {
   buildAgentPrompt,
   carriesPictures,
@@ -12151,7 +12151,6 @@ export class Session {
           attachments: msg.attachments,
           logger: this.sessionLogger,
         });
-      letOthersPass();
       this.sessionLogger.trace(
         {
           agentId,
@@ -12161,6 +12160,7 @@ export class Session {
         },
         "agent.session.send_agent_message",
       );
+      letOthersPass();
       const requested = msg.activeTurnBehavior;
       const request = {
         prompt,
