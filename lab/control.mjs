@@ -91,7 +91,19 @@ async function middle() {
 /** A slow finger over the output. The sheet springs back, so its place is read all the way. */
 async function drag(name, dy, dx = 0) {
   const [x, y] = await middle();
-  const from = Math.round(y - dy / 2);
+  return moved(name, "pan", x, Math.round(y - dy / 2), dx, dy, 1500);
+}
+/** One touch: 40 up, then 120 down, in steps of 5 points. */
+async function turn(name) {
+  const [x, y] = await middle();
+  const from = Math.round(y - 20);
+  const ys = [0];
+  for (let up = 5; up <= 40; up += 5) ys.push(-up);
+  for (let down = -35; down <= 80; down += 5) ys.push(down);
+  const samples = ys.map((dy, i) => ({ offsetMs: i * 50, point: { x, y: from + dy } }));
+  return moved(name, "path", JSON.stringify({ durationMs: samples.at(-1).offsetMs, samples }));
+}
+async function moved(name, ...gesture) {
   const start = await where(`${name} start`);
   let most = start;
   let running = true;
@@ -103,7 +115,7 @@ async function drag(name, dy, dx = 0) {
       await sleep(60);
     }
   })();
-  await handLater("gesture", "pan", x, from, dx, dy, 1500);
+  await handLater("gesture", ...gesture);
   running = false;
   await watch;
   await sleep(1200);
@@ -153,6 +165,9 @@ async function sheet(s) {
   const first = await where(s("02-prompt"));
   check(s("a run opens at its newest line"), atEnd(first));
 
+  const turned = await turn(s("03-turn-at-end"));
+  check(s("the sheet stays when the finger turns around at the last line"), stays(turned.held, first));
+  await flick(s("03-end-again"), -120);
   const back = await drag(s("03-down"), 110);
   check(s("a drag down shows older lines"), back.held.out.offset < back.held.out.range - 60);
   check(s("the sheet stays while he drags down"), stays(back.held, first));
@@ -166,6 +181,9 @@ async function sheet(s) {
   const up = await drag(s("06-up"), -110);
   check(s("a drag up scrolls"), up.held.out.offset > 60);
   check(s("the sheet stays while he drags up"), stays(up.held, first));
+  const across = await drag(s("06-slanted-up"), -70, 70);
+  check(s("a slanted drag up scrolls"), across.after.out.offset > up.after.out.offset + 30);
+  check(s("the sheet stays with a slanted drag up"), stays(across.held, first));
   await flick(s("07-flick-to-end"), -120);
   const end = await flick(s("07-flick-to-end-again"), -120);
   check(s("flicks reach the last line"), atEnd(end));
