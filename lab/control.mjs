@@ -608,6 +608,12 @@ async function pinch(variant) {
     await clean();
     await openFromChat("hundred-pages.pdf");
     await sleep(2500);
+    // A finger that rests a second before it drags.
+    shell("input motionevent DOWN 540 1600; sleep 1; for y in 1500 1400 1300 1200 1100 1000; do input motionevent MOVE 540 $y; done; input motionevent UP 540 1000");
+    await sleep(1000);
+    picture(at("0-held-then-dragged"));
+    shell("input swipe 540 1000 540 1800 400");
+    await sleep(2500);
     fingers(pinchPath(640, 1500, 1300, 1300), { down: true, up: true });
     await sleep(1500);
     picture(at("1-opened"));
@@ -730,9 +736,10 @@ for (const variant of variants) {
           console.log("copy during a save", JSON.stringify(await ask("copyDuringSave").catch((error) => error.message)));
           shell("rm -rf /sdcard/Download/Paseo/*");
           await pinch(variant);
-          await bigScreens(variant);
         }
         await pdfs(variant, link);
+        // Last: on its side the PDF moves to a tab, which stays open.
+        if (link === "direct") await bigScreens(variant);
         continue;
       }
       if (LAB.startsWith("s")) {
