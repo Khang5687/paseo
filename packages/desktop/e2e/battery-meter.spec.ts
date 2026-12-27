@@ -347,12 +347,14 @@ async function launch(build: Build, url: string): Promise<DesktopApp> {
     async drive(work) {
       const browser = await chromium.connectOverCDP(`http://127.0.0.1:${pagePort}`);
       try {
-        const driven = browser
-          .contexts()
-          .flatMap((context) => context.pages())
-          .find((candidate) => candidate.url().startsWith(url));
-        if (!driven) throw new Error("Playwright sees no app window");
-        return await work(driven);
+        const findWindow = () =>
+          browser
+            .contexts()
+            .flatMap((context) => context.pages())
+            .find((candidate) => candidate.url().startsWith(url));
+        // Playwright can report a page a moment after it connected.
+        await expect.poll(findWindow, { timeout: 30_000 }).toBeDefined();
+        return await work(findWindow()!);
       } finally {
         await browser.close();
       }
@@ -399,6 +401,15 @@ async function recordProfile(page: DevTools, name: string): Promise<void> {
   const { profile } = await page.send("Profiler.stop");
   await page.send("Profiler.disable");
   await writeFile(`${file}.cpuprofile`, JSON.stringify(profile));
+  // What moves by itself decides how often the window is drawn with nothing else going on.
+  const moving = await page.evaluate(`document.getAnimations().map((animation) => ({
+    state: animation.playState,
+    timing: animation.effect?.getComputedTiming(),
+    keyframes: animation.effect?.getKeyframes(),
+    element: animation.effect?.target?.closest("[data-testid]")?.dataset.testid,
+    shown: animation.effect?.target?.checkVisibility({ visibilityProperty: true }),
+  }))`);
+  await writeFile(`${file}.animations.json`, JSON.stringify(moving, null, 2));
 
   const events: unknown[] = [];
   page.on("Tracing.dataCollected", (params) => {
@@ -408,7 +419,12 @@ async function recordProfile(page: DevTools, name: string): Promise<void> {
   await page.send("Tracing.start", {
     transferMode: "ReportEvents",
     traceConfig: {
-      includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "cc"],
+      includedCategories: [
+        "devtools.timeline",
+        "disabled-by-default-devtools.timeline",
+        "disabled-by-default-devtools.timeline.stack",
+        "cc",
+      ],
       excludedCategories: ["*"],
     },
   });
