@@ -191,6 +191,13 @@ function projectInitial(displayName: string): string {
 // Desktop: a vertical rail of project icons left of the sidebar
 // ---------------------------------------------------------------------------
 
+/** The room the rail takes from the sidebar's own column, 0 where it does not show. */
+const SidebarProjectRailWidthContext = createContext(0);
+
+export function useSidebarProjectRailWidth(): number {
+  return useContext(SidebarProjectRailWidthContext);
+}
+
 /**
  * The desktop sidebar body: the rail on the left, the sidebar's own column beside it. Off on the
  * phone, which has the chip row instead; the wrapper stays so the column keeps its place in the
@@ -203,10 +210,14 @@ export function SidebarProjectRailLayout({
   enabled?: boolean;
   children: ReactNode;
 }) {
+  const { allProjects } = useSidebarDisplayModel();
+  const railWidth = enabled && shouldShowProjectStrip(allProjects.length) ? RAIL_WIDTH : 0;
   return (
     <View style={styles.railLayout}>
       {enabled ? <SidebarProjectRail /> : null}
-      <View style={styles.railLayoutMain}>{children}</View>
+      <SidebarProjectRailWidthContext value={railWidth}>
+        <View style={styles.railLayoutMain}>{children}</View>
+      </SidebarProjectRailWidthContext>
     </View>
   );
 }

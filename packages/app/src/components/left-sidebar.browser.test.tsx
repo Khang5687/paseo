@@ -16,6 +16,7 @@ import {
   PointerCapabilitiesProvider,
   type PointerCapabilitiesSource,
 } from "@/hooks/pointer-capabilities";
+import { APP_SETTINGS_QUERY_KEY, DEFAULT_APP_SETTINGS } from "@/hooks/use-settings/storage";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { installTestPlugins } from "@/plugins/testing";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -51,6 +52,17 @@ const WORKSPACE: WorkspaceDescriptor = {
   diffStat: null,
   scripts: [],
   heartbeatCount: 0,
+};
+
+/** Two projects bring in the project rail, which takes its room from the sidebar's own column. */
+const SECOND_PROJECT: WorkspaceDescriptor = {
+  ...WORKSPACE,
+  id: "ws-other",
+  projectId: "row-inset-other",
+  projectDisplayName: "Fretz",
+  projectRootPath: "/repo/fretz",
+  workspaceDirectory: "/repo/fretz",
+  name: "Other workspace",
 };
 
 const HOST: HostProfile = {
@@ -101,6 +113,9 @@ async function mountSidebar(input: {
   intent: ShellIntent;
   pointer?: PointerCapabilitiesSource;
   safeArea?: EdgeInsets;
+  /** Fork: the wide sidebar has Notes, Spend and Agent usage above its list, until he hides them. */
+  hideShortcuts?: boolean;
+  projectRail?: boolean;
 }) {
   const { width, height } = input.viewport;
   await page.viewport(width, height);
@@ -111,10 +126,17 @@ async function mountSidebar(input: {
   document.body.appendChild(container);
   const root = createRoot(container);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (input.hideShortcuts) {
+    queryClient.setQueryData(APP_SETTINGS_QUERY_KEY, {
+      ...DEFAULT_APP_SETTINGS,
+      sidebarNavItems: ["notes", "spend", "agent-usage"].map((key) => ({ key, visible: false })),
+    });
+  }
 
   const restoreHosts = getHostRuntimeStore().seedLoadedHostsForTests([HOST]);
   useSessionStore.getState().initializeSession(SERVER_ID, null, 1);
-  seedSessionWorkspaces(SERVER_ID, new Map([[WORKSPACE_ID, WORKSPACE]]));
+  const workspaces = input.projectRail ? [WORKSPACE, SECOND_PROJECT] : [WORKSPACE];
+  seedSessionWorkspaces(SERVER_ID, new Map(workspaces.map((item) => [item.id, item])));
   useSessionStore.getState().setHasHydratedWorkspaces(SERVER_ID, true);
   const fixture = (
     <LeadingShellFixture
@@ -140,7 +162,7 @@ async function mountSidebar(input: {
     restoreHosts();
   });
 
-  await expect.poll(() => container.querySelector(ROW)?.getAttribute("aria-selected")).toBe("true");
+  await expect.poll(() => container.querySelector(ROW)?.getAttribute("aria-current")).toBe("page");
   return container;
 }
 
@@ -186,6 +208,8 @@ describe("LeftSidebar footer glyph rails", () => {
       await expect
         .poll(() => container.querySelector('[data-testid="sidebar-settings"]'))
         .not.toBeNull();
+      // Fork: Board, not Settings, ends the line, at every width.
+      expect(container.querySelector('[data-testid="sidebar-board"]')).not.toBeNull();
 
       const hasOverflow =
         container.querySelector('[data-testid="sidebar-footer-overflow"]') !== null;
@@ -194,7 +218,7 @@ describe("LeftSidebar footer glyph rails", () => {
       const topLeading = glyphCenterX(container, '[data-testid="menu-button"]');
       const topTrailing = glyphCenterX(container, '[data-testid="sidebar-global-new-workspace"]');
       const footerLeading = glyphCenterX(container, '[data-testid="sidebar-add-project"]');
-      const footerTrailing = glyphCenterX(container, '[data-testid="sidebar-settings"]');
+      const footerTrailing = glyphCenterX(container, '[data-testid="sidebar-board"]');
 
       expect(footerLeading).toBeCloseTo(topLeading, 1);
       expect(footerTrailing).toBeCloseTo(topTrailing, 1);
@@ -234,7 +258,7 @@ describe("LeftSidebar footer glyph rails", () => {
     const topLeading = glyphCenterX(container, '[data-testid="menu-button"]');
     const topTrailing = glyphCenterX(container, '[data-testid="sidebar-global-new-workspace"]');
     const footerLeading = glyphCenterX(container, '[data-testid="sidebar-add-project"]');
-    const footerTrailing = glyphCenterX(container, '[data-testid="sidebar-settings"]');
+    const footerTrailing = glyphCenterX(container, '[data-testid="sidebar-board"]');
 
     expect(footerLeading).toBeCloseTo(topLeading, 1);
     expect(footerTrailing).toBeCloseTo(topTrailing, 1);
@@ -246,6 +270,68 @@ describe("LeftSidebar footer glyph rails", () => {
       await expect.element(page.getByRole("menuitem", { name: `Plugin ${id}` })).toBeVisible();
     }
   });
+});
+
+describe("LeftSidebar footer fit", () => {
+  const WIDTHS = [200, 212, 224, 232, 240, 260, 280, 300, 320, 340, 360, 380, 400, 420];
+
+  it.each([
+    { input: "touch", pointer: TOUCH, projectRail: true },
+    { input: "touch", pointer: TOUCH, projectRail: false },
+    { input: "mouse", pointer: POINTER, projectRail: true },
+    { input: "mouse", pointer: POINTER, projectRail: false },
+  ])(
+    "keeps every footer button inside the sidebar ($input, project rail: $projectRail)",
+    async ({ pointer, projectRail }) => {
+      for (const width of WIDTHS) {
+        const container = await mountSidebar({
+          viewport: { width: 1180, height: 820 },
+          intent: { ...INTENT, leadingPreferredWidth: width },
+          pointer,
+          projectRail,
+        });
+        const box = (testID: string) =>
+          container.querySelector(`[data-testid="${testID}"]`)?.getBoundingClientRect();
+        const at = `at ${width} pt`;
+
+        const rail = box("sidebar-project-rail");
+        expect(rail !== undefined, at).toBe(projectRail);
+        const sidebar = box("agent-list-panel")!;
+        expect(sidebar.width, at).toBeCloseTo(width, 1);
+        const left = rail?.right ?? sidebar.left;
+        const right = box("dock-divider-right")!.left;
+
+        const line = container.querySelector('[data-testid="sidebar-footer-bottom-line"]')!;
+        const buttons = [
+          ...line.querySelectorAll('[role="button"], [data-testid$="-capsule"]'),
+        ].map((el) => el.getBoundingClientRect());
+        for (const button of buttons) {
+          expect(button.left, at).toBeGreaterThanOrEqual(left - 0.5);
+          expect(button.right, at).toBeLessThanOrEqual(right + 0.5);
+        }
+        // Nothing is squeezed either: each button keeps its whole box, clear of its neighbour.
+        const capsules = [...line.querySelectorAll('[data-testid$="-capsule"]')].map((el) =>
+          el.getBoundingClientRect(),
+        );
+        if (capsules.length === 2) {
+          expect(capsules[1].left - capsules[0].right, at).toBeGreaterThanOrEqual(
+            FLOATING_GAP - 0.5,
+          );
+        }
+        for (const testID of ["sidebar-settings", "sidebar-board"]) {
+          expect(box(testID)?.width, `${testID} ${at}`).toBeGreaterThanOrEqual(
+            pointer === TOUCH ? FLOATING_CAPSULE_PITCH : 28,
+          );
+        }
+        const everythingFits = box("sidebar-plugins") !== undefined;
+        if (!everythingFits) expect(box("sidebar-footer-overflow"), at).toBeDefined();
+
+        for (const unmount of mounted.splice(0)) unmount();
+        useSessionStore.setState({ sessions: {} });
+      }
+    },
+    30_000,
+  );
 });
 
 describe("LeftSidebar selected row inset", () => {
@@ -280,6 +366,21 @@ describe("LeftSidebar selected row inset", () => {
 });
 
 describe("LeftSidebar wide touch capsules", () => {
+  /** Fork: under 1050pt a touch screen never docks the list; it slides over the chat instead. */
+  const mountOpenOverChat = (input: {
+    viewport: { width: number; height: number };
+    width: number;
+    hideShortcuts?: boolean;
+  }) => {
+    usePanelStore.getState().showMobileAgentList();
+    return mountSidebar({
+      viewport: input.viewport,
+      intent: { ...INTENT, leadingPreferredWidth: input.width, activeOverlay: "leading" },
+      pointer: TOUCH,
+      safeArea: DUO_INSETS,
+      hideShortcuts: input.hideShortcuts,
+    });
+  };
   const rect = (container: HTMLElement, testID: string) => {
     const el = container.querySelector<HTMLElement>(`[data-testid="${testID}"]`);
     if (!el) throw new Error(`Missing [data-testid="${testID}"]`);
@@ -305,11 +406,10 @@ describe("LeftSidebar wide touch capsules", () => {
   };
 
   it("renders 48pt top pills with 12pt clearance and two 48pt footer capsules on unfolded Duo portrait", async () => {
-    const container = await mountSidebar({
+    const container = await mountOpenOverChat({
       viewport: { width: 669, height: 951 },
-      intent: { ...INTENT, leadingPreferredWidth: 268 },
-      pointer: TOUCH,
-      safeArea: DUO_INSETS,
+      width: 268,
+      hideShortcuts: true,
     });
 
     await expect
@@ -318,6 +418,7 @@ describe("LeftSidebar wide touch capsules", () => {
 
     const sidebar = rect(container, "agent-list-panel");
     const line = rect(container, "dock-divider-right");
+    expect(sidebar.width).toBeCloseTo(268, 1);
     const topChrome = rect(container, "sidebar-top-chrome");
     const menuPill = rect(container, "sidebar-top-menu-pill");
     const topActions = rect(container, "sidebar-top-actions-capsule");
@@ -343,8 +444,9 @@ describe("LeftSidebar wide touch capsules", () => {
     expect(line.left - trailingCapsule.right).toBeCloseTo(FLOATING_RAIL, 1);
     expect(trailingCapsule.left - leadingCapsule.right).toBeGreaterThanOrEqual(FLOATING_GAP - 0.5);
 
-    // At 268pt (267pt inner) with Usage row shown: Add project, Hosts, Schedules, Caret, Settings inline.
     expect(container.querySelector('[data-testid="sidebar-top-scrim"]')).toBeNull();
+    // At 268pt (267pt inner) with Usage row shown: Add project, Hosts, Caret, Settings, Board
+    // inline. Board always keeps its place, so Schedules waits behind the caret.
     expect(
       container.querySelector(
         '[data-testid="sidebar-footer-leading-capsule"] [data-testid="sidebar-add-project"]',
@@ -355,11 +457,7 @@ describe("LeftSidebar wide touch capsules", () => {
         '[data-testid="sidebar-footer-leading-capsule"] [data-testid="sidebar-hosts-trigger"]',
       ),
     ).not.toBeNull();
-    expect(
-      container.querySelector(
-        '[data-testid="sidebar-footer-leading-capsule"] [data-testid="sidebar-schedules"]',
-      ),
-    ).not.toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-schedules"]')).toBeNull();
     expect(container.querySelector('[data-testid="sidebar-archived"]')).toBeNull();
     expect(
       container.querySelector(
@@ -371,25 +469,29 @@ describe("LeftSidebar wide touch capsules", () => {
         '[data-testid="sidebar-footer-trailing-capsule"] [data-testid="sidebar-settings"]',
       ),
     ).not.toBeNull();
+    expect(
+      container.querySelector(
+        '[data-testid="sidebar-footer-trailing-capsule"] [data-testid="sidebar-board"]',
+      ),
+    ).not.toBeNull();
   });
 
-  it("moves Archived inline at Duo landscape (318.67pt) and overflows plugin icons into the menu", async () => {
+  it("moves Schedules inline at Duo landscape (318.67pt) and overflows plugin icons into the menu", async () => {
     installBellPlugin("wide-touch-footer-plugins");
 
-    const container = await mountSidebar({
+    const container = await mountOpenOverChat({
       viewport: { width: 951, height: 669 },
-      intent: { ...INTENT, leadingPreferredWidth: 318.67 },
-      pointer: TOUCH,
-      safeArea: DUO_INSETS,
+      width: 318.67,
     });
 
     await expect
       .poll(() =>
         container.querySelector(
-          '[data-testid="sidebar-footer-leading-capsule"] [data-testid="sidebar-archived"]',
+          '[data-testid="sidebar-footer-leading-capsule"] [data-testid="sidebar-schedules"]',
         ),
       )
       .not.toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-archived"]')).toBeNull();
     expect(container.querySelector('[data-testid="sidebar-plugins"]')).toBeNull();
 
     await page.getByTestId("sidebar-footer-overflow").click();

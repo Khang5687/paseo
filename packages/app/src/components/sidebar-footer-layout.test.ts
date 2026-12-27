@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  resolveSidebarFooterIconLine,
   resolveSidebarFooterLayout,
   resolveSidebarFooterMetrics,
   resolveSidebarFooterPadding,
@@ -395,6 +396,50 @@ describe("wide touch two-capsule sidebar footer layout", () => {
     "splits %dpt row across two 48pt capsules preserving KEEP_ORDER and plugin overflow",
     (rowWidth, plugins, inline, overflow) => {
       expect(capsuleLayout(rowWidth, plugins)).toEqual({ inline, overflow });
+    },
+  );
+});
+
+describe("sidebar footer icon line", () => {
+  const RAIL = 52;
+  const PLUGINS = ["plugin:a:inbox", "plugin:b:env"] as const;
+
+  it.each([
+    { style: "pill", sizing: "touch", bareRowPadding: TOUCH_PADDING },
+    { style: "bare-icon", sizing: "touch", bareRowPadding: TOUCH_PADDING },
+    { style: "bare-icon", sizing: "pointer", bareRowPadding: POINTER_PADDING },
+  ] as const)(
+    "fits its row and keeps Settings and the caret at every width ($style, $sizing)",
+    ({ style, sizing, bareRowPadding }) => {
+      const pitch = resolveSidebarFooterMetrics({
+        toolbarStyle: style,
+        sizing,
+        bareRowPadding,
+      }).controlSize;
+      for (let rowWidth = MIN_SIDEBAR_WIDTH - 1 - RAIL; rowWidth <= 420; rowWidth += 1) {
+        for (const pluginActions of [[], PLUGINS]) {
+          const line = resolveSidebarFooterIconLine({
+            rowWidth,
+            toolbarStyle: style,
+            sizing,
+            bareRowPadding,
+            actions: SIDEBAR_FOOTER_ACTIONS,
+            pluginActions,
+          });
+          const caret = line.overflow.length > 0 ? 1 : 0;
+          const buttons = line.inline.length + caret + 1;
+          let clusters = 0;
+          if (style === "pill") {
+            clusters = line.hasLeadingCluster ? WIDE_TOUCH_FOOTER_CLUSTER_OVERHEAD : 8;
+          }
+          const painted = buttons * pitch + clusters + 2 * line.rowPadding;
+          expect(painted, `row ${rowWidth}`).toBeLessThanOrEqual(rowWidth + 0.5);
+          expect(line.inline, `row ${rowWidth}`).toContain("settings");
+          expect(line.inline.length + line.overflow.length).toBe(
+            SIDEBAR_FOOTER_ACTIONS.length + pluginActions.length,
+          );
+        }
+      }
     },
   );
 });

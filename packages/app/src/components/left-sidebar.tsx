@@ -57,8 +57,7 @@ import {
 } from "@/components/sidebar/sidebar-footer-overflow-menu";
 import {
   isSidebarFooterAction,
-  resolveSidebarFooterLayout,
-  resolveSidebarFooterMetrics,
+  resolveSidebarFooterIconLine,
   resolveSidebarFooterPadding,
   sidebarFooterActions,
   type SidebarFooterAction,
@@ -153,7 +152,11 @@ import { SidebarAgentListSkeleton } from "./sidebar-agent-list-skeleton";
 import { SidebarCalloutSlot } from "./sidebar-callout-slot";
 import { ForkUpdateSidebarSlot } from "@/fork-updates/sidebar-slot";
 import { PhoneSidebarChrome, type PhoneMoreActions } from "./sidebar/phone";
-import { SidebarProjectChipRow, SidebarProjectRailLayout } from "./sidebar/project-strip";
+import {
+  SidebarProjectChipRow,
+  SidebarProjectRailLayout,
+  useSidebarProjectRailWidth,
+} from "./sidebar/project-strip";
 import { ProjectChangeIconSheetHost } from "./project-change-icon-sheet";
 import { NextWaitingButton } from "./sidebar/next-waiting-button";
 
@@ -870,10 +873,13 @@ function SidebarFooterLineFrame({
   isPill,
   insetBottom,
   iconLineRef,
+  sideRail,
   children,
 }: {
   isPill: boolean;
   insetBottom: boolean;
+  /** The space beside the capsules, less than their usual rail in a very narrow row. */
+  sideRail: number;
   iconLineRef: React.RefObject<View | null>;
   children: ReactNode;
 }) {
@@ -882,6 +888,7 @@ function SidebarFooterLineFrame({
         styles.sidebarFooter,
         styles.sidebarFooterPill,
         insetBottom ? styles.sidebarFooterPillInsetBottom : styles.sidebarFooterPillFlushBottom,
+        { paddingLeft: sideRail, paddingRight: sideRail },
       ]
     : styles.sidebarFooter;
   const line = (
@@ -953,15 +960,13 @@ export function SidebarFooter({
   const footerActions = sidebarFooterActions({
     usageItemShown: footerItems.some((item) => item.kind === "builtin" && item.id === "usage"),
   });
-  const footerMetrics = resolveSidebarFooterMetrics({
+  // Fork: the project rail runs beside the footer, so the icon line has only what the rail leaves.
+  const rowWidth = Math.max(0, geometry.footerRowWidth - useSidebarProjectRailWidth());
+  const layout = resolveSidebarFooterIconLine({
+    rowWidth,
     toolbarStyle,
     sizing: geometry.footerSizing,
     bareRowPadding: footerPadding.rowPadding,
-  });
-  const layout = resolveSidebarFooterLayout({
-    // Board always keeps its place at the line's end (owner Q579), so the others share one slot less.
-    rowWidth: geometry.footerRowWidth - footerMetrics.controlSize,
-    ...footerMetrics,
     actions: footerActions,
     pluginActions: iconKeys,
   });
@@ -991,66 +996,70 @@ export function SidebarFooter({
   // highlighted.
   const iconLineContent = (
     <>
-      <SidebarFooterCluster isPill={isPill} testID="sidebar-footer-leading-capsule">
-        {isInline("add-project") ? (
-          <FooterIconButton
-            onPress={handleOpenProject}
-            testID="sidebar-add-project"
-            label={labels.addProject}
-            icon="add-project"
-            shortcutKeys={newAgentKeys}
-          />
-        ) : null}
-        {isInline("usage") ? <SidebarUsageIcon label={labels.usage} /> : null}
-        {isInline("hosts") ? (
-          <SidebarFooterHostPicker
-            label={labels.hosts}
-            onAddHost={handleAddHost}
-            onManageHosts={handleManageHosts}
-            onOpenHostSettings={handleOpenHostSettings}
-          />
-        ) : null}
-        {isInline("schedules") ? (
-          <FooterIconButton
-            onPress={handleSchedules}
-            testID="sidebar-schedules"
-            label={labels.schedules}
-            icon={builtinSidebarNavIcon("schedules")}
-            active={schedulesOpen}
-          />
-        ) : null}
-        {isInline("archived") ? (
-          <FooterIconButton
-            onPress={handleArchived}
-            testID="sidebar-archived"
-            label={labels.archived}
-            icon="archive"
-            active={archivedOpen}
-          />
-        ) : null}
-        {isInline("plugins") ? (
-          <FooterIconButton
-            onPress={handlePlugins}
-            testID="sidebar-plugins"
-            label={labels.plugins}
-            icon="plugins"
-            active={pluginsOpen}
-          />
-        ) : null}
-        {iconItems.map((item) =>
-          inline.includes(item.key) ? (
-            <PluginSidebarItem
-              key={item.key}
-              group={item.group}
-              section="footer"
-              presentation="icon"
-              fallbackAnchorRef={iconLineRef}
-              onBeforeNavigate={onBeforeNavigate}
+      {layout.hasLeadingCluster ? (
+        <SidebarFooterCluster isPill={isPill} testID="sidebar-footer-leading-capsule">
+          {isInline("add-project") ? (
+            <FooterIconButton
+              onPress={handleOpenProject}
+              testID="sidebar-add-project"
+              label={labels.addProject}
+              icon="add-project"
+              shortcutKeys={newAgentKeys}
             />
-          ) : null,
-        )}
-      </SidebarFooterCluster>
-      <View style={isPill ? styles.footerSpacerPill : styles.footerSpacer} />
+          ) : null}
+          {isInline("usage") ? <SidebarUsageIcon label={labels.usage} /> : null}
+          {isInline("hosts") ? (
+            <SidebarFooterHostPicker
+              label={labels.hosts}
+              onAddHost={handleAddHost}
+              onManageHosts={handleManageHosts}
+              onOpenHostSettings={handleOpenHostSettings}
+            />
+          ) : null}
+          {isInline("schedules") ? (
+            <FooterIconButton
+              onPress={handleSchedules}
+              testID="sidebar-schedules"
+              label={labels.schedules}
+              icon={builtinSidebarNavIcon("schedules")}
+              active={schedulesOpen}
+            />
+          ) : null}
+          {isInline("archived") ? (
+            <FooterIconButton
+              onPress={handleArchived}
+              testID="sidebar-archived"
+              label={labels.archived}
+              icon="archive"
+              active={archivedOpen}
+            />
+          ) : null}
+          {isInline("plugins") ? (
+            <FooterIconButton
+              onPress={handlePlugins}
+              testID="sidebar-plugins"
+              label={labels.plugins}
+              icon="plugins"
+              active={pluginsOpen}
+            />
+          ) : null}
+          {iconItems.map((item) =>
+            inline.includes(item.key) ? (
+              <PluginSidebarItem
+                key={item.key}
+                group={item.group}
+                section="footer"
+                presentation="icon"
+                fallbackAnchorRef={iconLineRef}
+                onBeforeNavigate={onBeforeNavigate}
+              />
+            ) : null,
+          )}
+        </SidebarFooterCluster>
+      ) : null}
+      <View
+        style={isPill && layout.hasLeadingCluster ? styles.footerSpacerPill : styles.footerSpacer}
+      />
       <SidebarFooterCluster isPill={isPill} testID="sidebar-footer-trailing-capsule">
         {isInline("help") ? <SidebarHelpMenu /> : null}
         {overflowEntries.length > 0 ? (
@@ -1077,7 +1086,7 @@ export function SidebarFooter({
             shortcutKeys={settingsKeys}
           />
         ) : null}
-        {geometry.footerRowWidth > 0 ? (
+        {rowWidth > 0 ? (
           <FooterIconButton
             onPress={openBoard}
             testID="sidebar-board"
@@ -1100,6 +1109,7 @@ export function SidebarFooter({
           isPill={isPill}
           insetBottom={geometry.insets.bottom > 0}
           iconLineRef={iconLineRef}
+          sideRail={layout.rowPadding}
         >
           {iconLineContent}
         </SidebarFooterLineFrame>
@@ -1316,8 +1326,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   sidebarFooterPill: {
     minHeight: FLOATING_CONTROL_SIZE + theme.spacing[1.5] + theme.spacing[1],
-    paddingLeft: FLOATING_RAIL,
-    paddingRight: FLOATING_RAIL,
     paddingTop: theme.spacing[1.5],
   },
   sidebarFooterPillInsetBottom: {
