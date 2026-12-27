@@ -40,7 +40,7 @@ import {
 import { paneContentToolbarIconSize, ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { isNative } from "@/constants/platform";
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import type { SendBehavior } from "@/composer/input/state";
 import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { useSessionStore } from "@/stores/session-store";
@@ -391,7 +391,8 @@ const QueueRow = memo(function QueueRow({
   const [hasFocus, setHasFocus] = useState(false);
   const handleFocus = useCallback(() => setHasFocus(true), []);
   const handleBlur = useCallback(() => setHasFocus(false), []);
-  const gripVisible = isHovered || hasFocus || dragging || isNative || isCompact;
+  const revealsWithoutHover = useRevealsWithoutHover();
+  const gripVisible = isHovered || hasFocus || dragging || revealsWithoutHover;
 
   return (
     <View
