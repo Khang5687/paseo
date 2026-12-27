@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import photon from "@silvia-odwyer/photon-node";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { readImageDimensions } from "./image-dimensions.js";
 import { MAX_IMAGE_DIMENSION } from "./preprocess-image.js";
 
@@ -265,7 +265,7 @@ describe("resolveAgentPrompt uploaded images", () => {
     };
 
     const picture = send("picture", [{ data, mimeType: "image/png" }]);
-    await vi.waitFor(async () => expect(await readdir(join(home, "uploads"))).toHaveLength(2));
+    await expect.poll(() => readdir(join(home, "uploads")), { timeout: 10_000 }).toHaveLength(2);
     await new Promise((resolve) => setTimeout(resolve, 20));
     await Promise.all([picture, send("text")]);
 

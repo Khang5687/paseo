@@ -1,0 +1,8 @@
+{
+  "pr": 717,
+  "title": "fix(server): make big pictures smaller off the daemon's main thread",
+  "tests": [
+    "packages/server/src/server/agent/preprocess-image.test.ts",
+    "packages/server/src/server/agent/prompt-attachments.test.ts"
+  ]
+}
