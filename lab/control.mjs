@@ -217,6 +217,26 @@ for (const variant of variants) {
       await waitFor(id.includes("Opens the") ? (kind === "post" ? "post-card" : "send-card") : "work-row");
       return id;
     };
+    /** Whether the sheet is as high as its rows, each time. */
+    const openManyTimes = async (kind, says) => {
+      const low = [];
+      for (let n = 1; n <= 20; n += 1) {
+        const { box: [x, y, w, h] } = await pillBox(kind, says);
+        shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+        await box("work-row");
+        await sleep(900);
+        const rows = await ask("boxes", { pattern: "^work-row$" });
+        const last = rows.at(-1).box;
+        if (last[1] + last[3] > 792) {
+          low.push(`${n}: ${last.join(" ")}`);
+          picture(`${variant}-low-${kind}-${n}`);
+        }
+        shell("input keyevent 4");
+        await gone("work-list");
+        await sleep(400);
+      }
+      console.log(variant, "LISTS too low,", kind, low.length, "of 20", low.join(" | "));
+    };
     /** Through the list, or at once when the pill stands for one. */
     const openFromPill = async (kind) => {
       if ((await tapPill(kind)).includes("Shows the")) await tap("work-row-open", 0);
@@ -272,6 +292,10 @@ for (const variant of variants) {
       await say("p2-three-wait-for-the-agent");
       await tapPill("post");
       await say("p3-list");
+      shell("input keyevent 4");
+      await gone("work-list");
+      await openManyTimes("post", "Agent posts");
+      await tapPill("post", "Agent posts");
       await tap("work-row-action", 0);
       await waitFor("post-card");
       await say("p4-cancelled-is-open-again");
@@ -324,6 +348,7 @@ for (const variant of variants) {
       await say("s4-list");
       shell("input keyevent 4");
       await gone("work-list");
+      await openManyTimes("message", "to send");
       await sleep(16_000);
       await say("s5-first-is-out");
       mode("blocked");
@@ -343,6 +368,7 @@ for (const variant of variants) {
       await sleep(2500);
       await say("s7-sent");
     });
+    mode("ok");
     for (const id of ids.splice(0)) await post("/withdraw", { profile: "personal", id }).catch(() => {});
     await gone("send-card");
 
