@@ -107,21 +107,23 @@ export const forgetEdits = (id: string): void =>
 export const keepOpen = (id: string): void => change(id, { folded: false });
 
 /**
- * Which one of a chat's open cards shows in full: the one he opened, else the oldest he never folded. A `quiet` one
- * shows only when he opened it. `key` tells the times apart that one card asks for him.
+ * Which one of a chat's open cards shows in full: the one he opened, else the one he types in, else the oldest he never
+ * folded. A `quiet` one shows only when he opened it. `key` tells the times apart that one card asks for him.
  */
-export function useOpenCard(cards: readonly { key: string; quiet: boolean }[]): {
+export function useOpenCard(cards: readonly { key: string; id: string; quiet: boolean }[]): {
   openKey: string | null;
   /** He opened it, as opposed to one that opens by itself. */
   opened: boolean;
   open(key: string | null): void;
 } {
   const folded = (key: string) => memory.get(key)?.folded;
-  const read = () =>
-    (cards.find(({ key }) => folded(key) === false) ?? cards.find(({ key, quiet }) => !quiet && folded(key) === undefined))?.key ??
-    null;
+  const read = () => {
+    const turns = cards.filter(({ key, quiet }) => !quiet && folded(key) === undefined);
+    const chosen = cards.find(({ key }) => folded(key) === false) ?? turns.find(({ id }) => memory.get(id)?.draft) ?? turns[0];
+    return chosen?.key ?? null;
+  };
   const openKey = useSyncExternalStore(subscribe, read, read);
-  // Read on its own: his tap on the line of the card whose turn it is changes only this.
+  // Read on its own: his tap on the row of the card whose turn it is changes only this.
   const isOpened = () => openKey !== null && folded(openKey) === false;
   return {
     openKey,

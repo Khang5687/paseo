@@ -62,8 +62,8 @@ export function WorkList({ title, children, styles }: { title: string | null; ch
 }
 
 export interface WorkRowProps {
-  /** Changes when a tap on the row would mean something else. */
-  row: string;
+  /** The whole list, in its order and states: when it changes, another row may stand under his finger. */
+  rows: string;
   icon: string;
   tone: "good" | "bad" | "busy" | "quiet";
   text: string;
@@ -77,9 +77,8 @@ export interface WorkRowProps {
   styles: CardStyles;
 }
 
-export function WorkRow({ row, icon, tone, text, about, hint, onPress, action, busy, styles }: WorkRowProps) {
-  // A row leaves and the next one moves up under his finger.
-  const { resting, finger, guard } = useRest(row, true);
+export function WorkRow({ rows, icon, tone, text, about, hint, onPress, action, busy, styles }: WorkRowProps) {
+  const { resting, finger, guard } = useRest(rows, true);
   return (
     <View style={styles.workRow} {...finger} testID="work-row">
       <Pressable accessibilityRole="button" accessibilityHint={hint} disabled={onPress === null || resting} onPress={guard(() => onPress?.())} style={styles.workRowPress} testID="work-row-open">
