@@ -1020,6 +1020,7 @@ describe("web virtualizer reconcile stability", () => {
     expect(timeline.distanceFromEnd()).toBeLessThanOrEqual(1);
   });
 
+<<<<<<< 86ff2cd7dd7c58a4ec29344336da619f638b1659
   it("can go to a message at the moment it says it is shown", async () => {
     const rows = Array.from({ length: 20 }, (_, index) => row(index));
     const timeline = mountTimeline(rows, {
@@ -1228,6 +1229,36 @@ describe("web virtualizer reconcile stability", () => {
     });
   });
 
+=======
+  it("follows a growing reply without asking for a frame of its own", async () => {
+    let setFooterHeight: ((height: number) => void) | null = null;
+    function GrowingReply() {
+      const [height, setHeight] = React.useState(40);
+      setFooterHeight = setHeight;
+      const boxStyle = React.useMemo(() => ({ height }), [height]);
+      return <div style={boxStyle} />;
+    }
+    const timeline = mountTimeline(
+      Array.from({ length: 12 }, (_, index) => row(index, 40)),
+      { viewportHeight: 200, pluginFooters: <GrowingReply /> },
+    );
+    await timeline.settle(8);
+
+    const requestFrame = vi.spyOn(window, "requestAnimationFrame");
+    try {
+      for (const height of [60, 80, 100, 120]) {
+        act(() => setFooterHeight?.(height));
+        // Not on a frame: that would be one of the requests counted here.
+        await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+        expect(timeline.distanceFromEnd()).toBeLessThanOrEqual(1);
+      }
+      expect(requestFrame).not.toHaveBeenCalled();
+    } finally {
+      requestFrame.mockRestore();
+    }
+  });
+
+>>>>>>> perf/app-follow-bottom
   it("projects cleanly to bottom when historyMounted shrinks in a >100 row virtualized timeline", async () => {
     const virtualized = Array.from({ length: 110 }, (_, index) => row(index, 40));
     const mounted = Array.from({ length: 14 }, (_, index) => assistantRow(110 + index, 80));
