@@ -1088,6 +1088,7 @@ describe("dispatchComposerAgentMessage", () => {
           entries.push(entry);
           return delivery;
         },
+        whenEarlierSendsEnd: async () => true,
       };
     }
 

@@ -1252,6 +1252,83 @@ test.describe("Agent message submission", () => {
     }
   });
 
+  test("a second message shows at once and leaves after the first is answered", async ({
+    page,
+  }, testInfo) => {
+    const gate = await gateNextAgentMessage(page);
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: `quick-second-send-${testInfo.workerIndex}-`,
+      title: "Quick second send",
+      model: "ten-second-stream",
+    });
+    const row = (text: string) => page.getByTestId("user-message").filter({ hasText: text });
+    try {
+      await openAgentRoute(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
+      await expectAgentIdle(page);
+      await submitMessage(page, "Typed first.");
+      await gate.waitForRequest();
+      await submitMessage(page, "Typed second.");
+      await expect(row("Typed second.")).toBeVisible();
+      await expectComposerText(page, "");
+      // The slow line says so under both.
+      await expect(row("Typed first.").getByTestId("message-sending")).toHaveText("Sending…");
+      await expect(row("Typed second.").getByTestId("message-sending")).toHaveText("Sending…");
+      expect(gate.requestCount()).toBe(1);
+
+      gate.accept();
+      expect((await gate.waitForRequest(2)).text).toBe("Typed second.");
+      gate.accept(1);
+      await expect(page.getByTestId("message-sending")).toHaveCount(0, { timeout: 30_000 });
+      await expect(row("Typed first.")).toHaveCount(1);
+      await expect(row("Typed second.")).toHaveCount(1);
+      const texts = await page.getByTestId("user-message").allTextContents();
+      expect(texts.findIndex((text) => text.includes("Typed first."))).toBeLessThan(
+        texts.findIndex((text) => text.includes("Typed second.")),
+      );
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
+  test("on a phone a refused message comes back with the one sent after it", async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 360, height: 792 });
+    const gate = await gateNextAgentMessage(page);
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: `refused-with-second-${testInfo.workerIndex}-`,
+      title: "Refused with a second",
+      model: "ten-second-stream",
+      featureValues: { mockPromptRejections: 1 },
+    });
+    const sendByTap = async (text: string) => {
+      await fillComposerDraft(page, text);
+      await page.getByRole("button", { name: /^Send (message|and steer)$/ }).click();
+      await expectComposerText(page, "");
+    };
+    try {
+      await openAgentRoute(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
+      await expectAgentIdle(page);
+      await sendByTap("Typed first.");
+      await gate.waitForRequest();
+      await sendByTap("Typed second.");
+      gate.accept();
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
+      ).toBeVisible();
+      await expectComposerText(page, "Typed first.\n\nTyped second.");
+      expect(gate.requestCount()).toBe(1);
+
+      await page.getByTestId("composer-retry-send").click();
+      expect((await gate.waitForRequest(2)).text).toBe("Typed first.\n\nTyped second.");
+      gate.accept(1);
+      await expect(page.getByTestId("composer-error")).toHaveCount(0);
+      await expectComposerText(page, "");
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
   test("restores an ambiguous Steer failure without retrying or interrupting", async ({
     page,
   }, testInfo) => {

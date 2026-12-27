@@ -184,12 +184,21 @@ import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
 import { useIsTypingInChatFind } from "@/agent-stream/chat-find/typing";
 import { ComposerRecall } from "@/composer/recall";
+import { joinDrafts } from "@/composer/draft/join-drafts";
 import { ReturnedWords } from "@/composer/draft/returned-words";
 import {
   createMessageDeliveryCheck,
   getResendClient,
 } from "@/composer/submission/host-delivery-check";
-import { createComposerOutbox, type OutboxEntry } from "@/composer/outbox";
+import {
+  createComposerOutbox,
+  handBackWords,
+  whenEarlierSendsEnd,
+  type OutboxEntry,
+  type SendingBox,
+} from "@/composer/outbox";
+import { readBoxContent } from "@/composer/outbox/hand-back";
+import { selectIsSending, selectReturnedEntries, useOutboxStore } from "@/composer/outbox/store";
 import { useChatOutbox } from "@/composer/outbox/use-chat-outbox";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import {
@@ -1100,8 +1109,10 @@ function ComposerContentImpl({
   // Finished runs that wait on the chat are something to send. A provider switch takes them along,
   // but an older host would send it empty, so with one staged the message needs words.
   const hasWaitingRuns = useWaitingRunResults(serverId, agentId).length > 0;
+  // A message on its way takes them along, so nothing is left for an empty one.
+  const isSending = useOutboxStore((state) => selectIsSending(state, { serverId, agentId }));
   const sendsRunsAlone =
-    useHostFeature(serverId, "runResultAdd") && hasWaitingRuns && !stagedSwitch;
+    useHostFeature(serverId, "runResultAdd") && hasWaitingRuns && !stagedSwitch && !isSending;
   const allowEmptySubmit = ownerAllowsEmptySubmit || sendsRunsAlone;
   const { entries: providerSnapshotEntries } = useProvidersSnapshot(serverId, { cwd });
   const stagedProviderLabel = stagedSwitch
@@ -1334,6 +1345,18 @@ function ComposerContentImpl({
     [boundInput, onReturnDraft],
   );
 
+  /** A message comes back on its own, so he may be typing the next one at that moment. */
+  const returnUnsent = useCallback(
+    (returned: DraftInput & { spoken: boolean }) => {
+      const input = boundInput();
+      const held = input?.getText().trim() ?? "";
+      returnToDraft(returned);
+      if (!input) return;
+      returnedWords.cameBack({ words: returned.text, held, shown: textSource.getSnapshot() });
+    },
+    [boundInput, returnToDraft, returnedWords, textSource],
+  );
+
   const insertUserInput = useCallback(
     (text: string) => {
       const input = boundInput();
@@ -1440,7 +1463,25 @@ function ComposerContentImpl({
       resetSuppression();
       setSendError(null);
       setIsProcessing(true);
-      void onClientSlashCommand(command, args)
+      const runCommand = async () => {
+        // A side question stands apart; the others end or copy the chat, so they come after what
+        // he sent before. One of those that came back needs him first.
+        if (command.kind !== "side-topic") {
+          const ended = await whenEarlierSendsEnd(serverId, agentId);
+          const cameBack = selectReturnedEntries(useOutboxStore.getState(), { serverId, agentId });
+          if (!ended || cameBack.some((entry) => !entry.questionIds)) {
+            handBackWords({
+              serverId,
+              agentId,
+              text: `/${command.name} ${args}`.trim(),
+              failure: ended ? "" : t("codeRun.hostOffline"),
+            });
+            return;
+          }
+        }
+        await onClientSlashCommand(command, args);
+      };
+      void runCommand()
         .catch((error) => {
           console.error("[Composer] Failed to run client slash command:", error);
           setSendError(error instanceof Error ? error.message : String(error));
@@ -1451,6 +1492,7 @@ function ComposerContentImpl({
       return true;
     },
     [
+      agentId,
       blurOnSubmit,
       clearDraft,
       handlesClientCommands,
@@ -1458,8 +1500,10 @@ function ComposerContentImpl({
       resetSuppression,
       setSelectedAttachments,
       replaceUserInput,
+      serverId,
       setIsProcessing,
       setSendError,
+      t,
     ],
   );
 
@@ -1540,6 +1584,7 @@ function ComposerContentImpl({
         attachments: ComposerAttachment[],
         activeTurnBehavior: "interrupt" | "steer",
         spoken: boolean,
+        letGo: () => void,
       ) => Promise<void>)
     | null
   >(null);
@@ -1668,13 +1713,35 @@ function ComposerContentImpl({
     onFocusInput?.(focusInput);
   }, [focusInput, onFocusInput]);
 
+  // The error line shows only in the chat it belongs to, and he may be reading another one by now.
+  const reportFailureOffScreen = useCallback(() => {
+    if (!isAgentChat || (boundInput() !== null && isInputLive())) return;
+    const chat =
+      useSessionStore.getState().sessions[serverId]?.agents?.get(agentId)?.title ??
+      t("composer.sendInBackground.untitledChat");
+    toastErrorRef.current(t("composer.errors.sendFailedInOtherChat", { chat }));
+  }, [agentId, boundInput, isAgentChat, isInputLive, serverId, t]);
+
+  /** The box as the to-send list sees it, for one send. */
+  const createSendingBox = useCallback(
+    (letGo: () => void): SendingBox => ({
+      onListed: letGo,
+      onReturned: (error) => {
+        console.error("[Composer] Failed to send message:", error);
+        reportFailureOffScreen();
+      },
+    }),
+    [reportFailureOffScreen],
+  );
+
   const sendNowBehavior = resolveSendNowBehavior(appSettings);
   const submitMessage = useCallback(
     async (
       text: string,
       submitAttachments: ComposerAttachment[],
       activeTurnBehavior: ActiveTurnBehavior = sendNowBehavior,
-      spoken = false,
+      spoken: boolean,
+      letGo: () => void,
     ) => {
       onMessageSent?.();
       // A parent-managed submit (new chat, new workspace, terminal launch) gets the words as
@@ -1693,6 +1760,7 @@ function ComposerContentImpl({
         submitAttachments,
         activeTurnBehavior,
         spoken,
+        letGo,
       );
     },
     [sendNowBehavior, cwd, onMessageSent, t],
@@ -1710,6 +1778,7 @@ function ComposerContentImpl({
       sendAttachments: ComposerAttachment[],
       activeTurnBehavior: "interrupt" | "steer",
       spoken: boolean,
+      letGo: () => void,
     ) => {
       const { currentProvider, currentModel, stagedProviderSwitch } = captureComposerTarget(
         serverId,
@@ -1732,7 +1801,7 @@ function ComposerContentImpl({
           submission: createMessageSubmissionWriter(serverId),
           checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
           resendClient: () => getResendClient(serverId),
-          outbox: createComposerOutbox(serverId, targetAgentId),
+          outbox: createComposerOutbox(serverId, targetAgentId, createSendingBox(letGo)),
           currentProvider,
           currentModel,
           stagedProviderSwitch: stagedProviderSwitch?.snapshot,
@@ -1770,7 +1839,14 @@ function ComposerContentImpl({
       }
       onAttentionPromptSend?.();
     };
-  }, [client, onAttentionPromptSend, serverId, setSendError, supportsForgeSearch]);
+  }, [
+    client,
+    createSendingBox,
+    onAttentionPromptSend,
+    serverId,
+    setSendError,
+    supportsForgeSearch,
+  ]);
 
   useLayoutEffect(() => {
     onSubmitMessageRef.current = onSubmitMessage;
@@ -1822,6 +1898,7 @@ function ComposerContentImpl({
       spoken: boolean,
       activeTurnBehavior: ActiveTurnBehavior | undefined,
       ahead: readonly string[] | null,
+      letGo: () => void,
     ) => {
       const targetAgentId = agentIdRef.current;
       const { stagedProviderSwitch: sent } = captureComposerTarget(serverId, targetAgentId);
@@ -1839,7 +1916,7 @@ function ComposerContentImpl({
         stagedProviderSwitch: sent?.snapshot,
         checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
         resendClient: () => getResendClient(serverId),
-        outbox: createComposerOutbox(serverId, targetAgentId),
+        outbox: createComposerOutbox(serverId, targetAgentId, createSendingBox(letGo)),
         waitForAgentArchiveSettled: () =>
           getHostRuntimeStore().whenAgentArchiveSettled(serverId, targetAgentId),
         // The host owns the switch now. A choice made since then stays staged.
@@ -1853,17 +1930,8 @@ function ComposerContentImpl({
         (error) => console.warn("[Composer] Failed to move the edited message back", error),
       );
     },
-    [canMoveQueued, client, serverId, supportsForgeSearch],
+    [canMoveQueued, client, createSendingBox, serverId, supportsForgeSearch],
   );
-
-  // The error line shows only in the chat it belongs to, and he may be reading another one by now.
-  const reportFailureOffScreen = useCallback(() => {
-    if (!isAgentChat || (boundInput() !== null && isInputLive())) return;
-    const chat =
-      useSessionStore.getState().sessions[serverId]?.agents?.get(agentId)?.title ??
-      t("composer.sendInBackground.untitledChat");
-    toastErrorRef.current(t("composer.errors.sendFailedInOtherChat", { chat }));
-  }, [agentId, boundInput, isAgentChat, isInputLive, serverId, t]);
 
   const sendMessageWithContent = useCallback(
     async (
@@ -1891,7 +1959,7 @@ function ComposerContentImpl({
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
-        queueMessage: async ({ message: queuedText, attachments: queuedAttachments }) => {
+        queueMessage: async ({ message: queuedText, attachments: queuedAttachments, letGo }) => {
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(queuedAttachments);
           }
@@ -1901,13 +1969,14 @@ function ComposerContentImpl({
             spoken,
             waitsForCompaction ? activeTurnBehavior : undefined,
             editedMessageAhead,
+            letGo,
           );
         },
-        submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
+        submitMessage: async ({ message: submitText, attachments: submitAttachments, letGo }) => {
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          await submitMessage(submitText, submitAttachments, activeTurnBehavior, spoken);
+          await submitMessage(submitText, submitAttachments, activeTurnBehavior, spoken, letGo);
         },
         clearDraft,
         getDraftRevision,
@@ -1917,18 +1986,10 @@ function ComposerContentImpl({
         },
         // Sending the words again still says they were spoken.
         returnToInput: (returned) => {
-          const input = boundInput();
-          const held = input?.getText().trim() ?? "";
-          returnToDraft({
+          returnUnsent({
             text: returned.message,
             attachments: composerWorkspaceAttachment.userAttachmentsOnly(returned.attachments),
             spoken,
-          });
-          if (!input) return;
-          returnedWords.cameBack({
-            words: returned.message,
-            held,
-            shown: textSource.getSnapshot(),
           });
         },
         setSendError: (message) => {
@@ -1970,11 +2031,8 @@ function ComposerContentImpl({
       supportsQueue,
       setSelectedAttachments,
       replaceUserInput,
-      returnToDraft,
+      returnUnsent,
       reportFailureOffScreen,
-      returnedWords,
-      boundInput,
-      textSource,
       setEditedMessageAhead,
       setIsProcessing,
       serverId,
@@ -2782,21 +2840,33 @@ function ComposerContentImpl({
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
   const submitLoadingPressHandler = isAgentRunning ? handleStopPress : undefined;
-  const restoreOutboxEntry = useCallback(
-    (entry: OutboxEntry) => {
+  const restoreOutboxEntries = useCallback(
+    (entries: OutboxEntry[]) => {
       // Answers are still on their question cards, and those are back.
-      if (!entry.questionIds) returnToDraft(entry);
-      retryableSendErrorRef.current = entry.questionIds ? null : entry.failure;
-      setSendError(entry.failure || null);
+      const words = entries.filter((entry) => !entry.questionIds);
+      if (words.length > 0) {
+        const joined = words.reduce<DraftInput>(joinDrafts, { text: "", attachments: [] });
+        returnUnsent({ ...joined, spoken: words.some((entry) => entry.spoken) });
+      }
+      // The one the host refused says why; those behind it only came along.
+      const refused = entries.find((entry) => entry.failure);
+      retryableSendErrorRef.current = refused?.questionIds ? null : (refused?.failure ?? null);
+      setSendError(refused?.failure || null);
     },
-    [returnToDraft, setSendError],
+    [returnUnsent, setSendError],
   );
-  const sendingPhotos = useChatOutbox({
+  const hasAttachments = attachments.length > 0;
+  const readBox = () => readBoxContent(textSource.getSnapshot(), hasAttachments);
+  const { sendingPhotos, held } = useChatOutbox({
     serverId,
     agentId,
     canRestore: isAgentChat && !isProcessing,
-    restore: restoreOutboxEntry,
+    box: useSyncExternalStore(textSource.subscribe, readBox, readBox),
+    restore: restoreOutboxEntries,
   });
+  const heldText = held
+    ? t("composer.comesBackToEmptyBox", { message: held.text.trim().slice(0, 40) })
+    : null;
   const sendingPhotosText = sendingPhotos
     ? t("composer.sendingPhotos", { count: sendingPhotos.total, current: sendingPhotos.current })
     : null;
@@ -2808,16 +2878,18 @@ function ComposerContentImpl({
     () => externalError ?? (sendError ? { message: sendError, dismiss: dismissSendError } : null),
     [dismissSendError, externalError, sendError],
   );
-  const displayError = commandError?.message ?? failedStartupSettings?.errorMessage;
+  const displayError =
+    commandError?.message ?? failedStartupSettings?.errorMessage ?? (held?.failure || undefined);
   const canRetrySend =
     !externalError && sendError !== null && sendError === retryableSendErrorRef.current;
   const sendErrorNode = useMemo(() => {
+    const progress = heldText ?? sendingPhotosText;
     if (!displayError) {
-      return sendingPhotosText ? (
+      return progress ? (
         <Alert
           variant="info"
           size="sm"
-          description={sendingPhotosText}
+          description={progress}
           testID="composer-send-progress"
           role="status"
         />
@@ -2827,7 +2899,7 @@ function ComposerContentImpl({
       <Alert
         variant="error"
         size="sm"
-        description={displayError}
+        description={heldText ? `${displayError}\n${heldText}` : displayError}
         onDismiss={commandError?.dismiss}
         testID="composer-error"
       >
@@ -2877,6 +2949,7 @@ function ComposerContentImpl({
     handleDismissFailedStartupSettings,
     handleRetryFailedStartupSettings,
     handleRetrySend,
+    heldText,
     sendingPhotosText,
     t,
   ]);

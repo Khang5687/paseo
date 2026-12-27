@@ -45,8 +45,11 @@ export interface OutboxEntry {
   questionIds?: string[];
 }
 
-/** How a send ends: `waiting` when the host is away and the message goes out by itself later. */
-export type OutboxSendResult = "delivered" | "queued" | "waiting";
+/**
+ * How a send ends: `waiting` when the host is away and the message goes out by itself later,
+ * `returned` when the list hands it back to the chat's message box.
+ */
+export type OutboxSendResult = "delivered" | "queued" | "waiting" | "returned";
 
 export const OutboxEntrySchema = z.strictObject({
   id: z.string(),

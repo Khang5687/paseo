@@ -393,6 +393,7 @@ export const ko: TranslationResources = {
     },
     sendingPhotos_one: "사진 {{count}}장 보내는 중…",
     sendingPhotos_other: "사진 {{count}}장 중 {{current}}번째 보내는 중…",
+    comesBackToEmptyBox: "이 입력창이 비면 “{{message}}”이(가) 여기로 돌아옵니다.",
     messageDeclinesRequest: "메시지를 보내면 위의 요청이 거부됩니다.",
     sendInBackground: {
       notice_one: "{{chat}}에 사진 {{count}}장 보내는 중",
