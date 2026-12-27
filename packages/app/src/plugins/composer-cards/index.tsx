@@ -67,7 +67,12 @@ function ComposerCard({
   workspaceId: string;
   agentId: string;
 }) {
-  const place = useMemo(() => cardPlace(chat, id), [chat, id]);
+  const hasFailed = useRef(false);
+  const place = useMemo(() => {
+    const own = cardPlace(chat, id);
+    // A crashed card has nothing to open, so it leaves the card he has open alone.
+    return { ...own, open: () => (hasFailed.current ? undefined : own.open()) };
+  }, [chat, id]);
   const placeState = useCardPlace(chat, id);
   const isTyping = useIsTyping({ serverId: plugin.serverId, agentId, field: "messageBox" });
   // On a phone a card that comes up takes the chat from under his typing. Its plugin's pill says
@@ -77,10 +82,9 @@ function ComposerCard({
     isTyping &&
     plugin.composerPillItems.some(({ asksUser }) => asksUser === true);
   const isOpen = placeState === "shown" || (placeState === "next" && !waits);
-  const hasFailed = useRef(false);
   useLayoutEffect(() => {
     if (!isOpen) return;
-    // Its pill can still ask for the place, and there is nothing to draw there.
+    // It can still ask for the place, and there is nothing to draw there.
     if (hasFailed.current) place.close();
     else cardIsShown(chat, id);
   }, [chat, id, isOpen, place]);

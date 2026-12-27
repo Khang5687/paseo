@@ -246,10 +246,14 @@ it("says that a plugin's card crashed, and why in the list", async () => {
   await rowOf(1280, false);
   expect(find("plugin-card-failed")).toBeNull();
   const chat = `${HOST}:${AGENT}`;
-  await act(async () => cardFailed({ chat, id: "posts/card", plugin: "posts", error: "boom" }));
+  await act(async () => {
+    cardFailed({ chat, id: "posts/card", plugin: "posts", error: "first try" });
+    cardFailed({ chat, id: "posts/card", plugin: "posts", error: "boom" });
+  });
   expect(find("plugin-card-failed")?.textContent).toBe("Plugin card failed");
   await press("plugin-card-failed");
   await expect.poll(() => document.body.textContent).toContain("posts: boom");
+  expect(document.body.textContent).not.toContain("first try");
   await act(async () => forgetCardFailure(chat, "posts/card"));
   expect(find("plugin-card-failed")).toBeNull();
 });
