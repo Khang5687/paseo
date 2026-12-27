@@ -31,7 +31,12 @@ async function observeQueue(
 test("shows the queue the host holds and follows its changes", async () => {
   const held = { held: true, items: [queuedItem("a", { held: true })] };
   const { daemon, model, rowIds } = await observeQueue(held);
-  expect(model.getSnapshot()).toEqual({ status: "ready", ...held, busy: new Set() });
+  expect(model.getSnapshot()).toEqual({
+    status: "ready",
+    ...held,
+    heldReason: null,
+    busy: new Set(),
+  });
   expect(model.getSnapshot()).toBe(model.getSnapshot());
 
   await daemon.publish("agent", queueOf("b"));
@@ -228,6 +233,20 @@ test("a refused move puts the row back", async () => {
 });
 
 // Fork: pause and resume.
+test("keeps the host's reason for a failed start until he resumes the queue", async () => {
+  const { daemon, model } = await observeQueue({
+    held: true,
+    heldReason: "usage limit reached",
+    items: [queuedItem("a", { held: true })],
+  });
+  expect(model.getSnapshot().heldReason).toBe("usage limit reached");
+  daemon.holdCommands();
+  const resuming = model.setPaused(false);
+  expect(model.getSnapshot()).toMatchObject({ held: false, heldReason: null });
+  daemon.releaseCommands();
+  await resuming;
+});
+
 test("pause shows the queue held at once, and resume releases it", async () => {
   const { daemon, model } = await observeQueue();
 

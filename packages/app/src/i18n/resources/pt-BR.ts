@@ -320,6 +320,8 @@ export const ptBR: TranslationResources = {
       reorder: "Arraste para reordenar",
       nextPill: "Próxima: {{words}}",
       pausedPill: "Pausada · {{count}}",
+      notSentPill: "Não enviado · {{count}}",
+      notSent: "Não foi possível enviar: {{reason}}",
       waitingPill_one: "{{count}} na fila",
       waitingPill_other: "{{count}} na fila",
       notes: "Notas para o agente",
@@ -4590,6 +4592,11 @@ export const ptBR: TranslationResources = {
         label: "Ocultar prévias de notificações",
         description: "Enviar alertas push genéricos sem texto de mensagens ou comandos",
         info: "Notificações push móveis passam sem criptografia pelos servidores da Expo e do Google ou da Apple. Ative esta opção para manter código, prompts, caminhos e detalhes de plugins no seu dispositivo.",
+      },
+      readyAtPush: {
+        label: "Preparar o chat quando chegar uma notificação",
+        description:
+          "Para uma pergunta, uma permissão ou uma falha, com o app fechado, no máximo uma vez a cada 10 minutos. O chat então abre mais rápido.",
       },
       events: {
         title: "Eventos",

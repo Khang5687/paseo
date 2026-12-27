@@ -321,6 +321,8 @@ export const fr: TranslationResources = {
       reorder: "Faire glisser pour réorganiser",
       nextPill: "Suivant : {{words}}",
       pausedPill: "En pause · {{count}}",
+      notSentPill: "Non envoyé · {{count}}",
+      notSent: "Envoi impossible : {{reason}}",
       waitingPill_one: "{{count}} en attente",
       waitingPill_other: "{{count}} en attente",
       notes: "Notes pour l’agent",
@@ -4693,6 +4695,11 @@ export const fr: TranslationResources = {
         label: "Masquer les aperçus des notifications",
         description: "Envoyer des alertes push génériques sans texte de message ni commande",
         info: "Les notifications push mobiles transitent sans chiffrement par les serveurs d’Expo et de Google ou d’Apple. Activez cette option pour garder le code, les prompts, les chemins et les détails des plugins sur votre appareil.",
+      },
+      readyAtPush: {
+        label: "Préparer le chat à l’arrivée d’une notification",
+        description:
+          "Pour une question, une autorisation ou un échec, quand l’application est fermée, au plus une fois toutes les 10 minutes. Le chat s’ouvre alors plus vite.",
       },
       events: {
         title: "Événements",

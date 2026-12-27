@@ -327,6 +327,8 @@ export const ar: TranslationResources = {
       reorder: "اسحب لإعادة الترتيب",
       nextPill: "التالي: {{words}}",
       pausedPill: "متوقف مؤقتًا · {{count}}",
+      notSentPill: "لم يُرسل · {{count}}",
+      notSent: "تعذّر الإرسال: {{reason}}",
       waitingPill_one: "في الانتظار: {{count}}",
       waitingPill_zero: "في الانتظار: {{count}}",
       waitingPill_two: "في الانتظار: {{count}}",
@@ -4766,6 +4768,11 @@ export const ar: TranslationResources = {
         label: "إخفاء معاينات الإشعارات",
         description: "إرسال تنبيهات فورية عامة بدون نصوص الرسائل أو الأوامر",
         info: "تمر إشعارات الجوال الفورية عبر خوادم Expo وGoogle أو Apple دون تشفير. فعّل هذا الخيار لإبقاء الشيفرة والأوامر والمسارات وتفاصيل الإضافات على جهازك.",
+      },
+      readyAtPush: {
+        label: "تجهيز المحادثة عند وصول إشعار",
+        description:
+          "عند وجود سؤال أو طلب إذن أو خطأ، والتطبيق مغلق، مرة واحدة على الأكثر كل 10 دقائق. بعدها تُفتح المحادثة أسرع.",
       },
       events: {
         title: "الأحداث",

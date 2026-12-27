@@ -324,6 +324,8 @@ export const ru: TranslationResources = {
       reorder: "Перетащите, чтобы изменить порядок",
       nextPill: "Далее: {{words}}",
       pausedPill: "Пауза · {{count}}",
+      notSentPill: "Не отправлено · {{count}}",
+      notSent: "Не удалось отправить: {{reason}}",
       waitingPill_one: "В очереди: {{count}}",
       waitingPill_few: "В очереди: {{count}}",
       waitingPill_many: "В очереди: {{count}}",
@@ -4738,6 +4740,11 @@ export const ru: TranslationResources = {
         label: "Скрывать предпросмотр уведомлений",
         description: "Отправлять общие push-уведомления без текста сообщений и команд",
         info: "Мобильные push-уведомления проходят через серверы Expo и Google или Apple без шифрования. Включите этот параметр, чтобы код, промпты, пути и данные плагинов оставались на устройстве.",
+      },
+      readyAtPush: {
+        label: "Готовить чат, когда приходит уведомление",
+        description:
+          "Для вопроса, разрешения или сбоя, когда приложение закрыто, не чаще одного раза в 10 минут. Тогда чат открывается быстрее.",
       },
       events: {
         title: "События",

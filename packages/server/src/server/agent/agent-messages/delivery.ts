@@ -15,6 +15,8 @@ import {
   SYSTEM_PLUGIN_CALLER,
   type DaemonCaller,
 } from "../../authorization/index.js";
+import { getErrorMessage } from "@getpaseo/protocol/error-utils";
+import type { AgentQueueMeta } from "@getpaseo/protocol/sync/resources";
 import { randomUUID } from "node:crypto";
 import type { UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-types";
 import type {
@@ -64,6 +66,8 @@ const MAX_COLLECTING_MS = 10_000;
 /** A steer the running turn refused is offered again after this long, then at doubling intervals. */
 const STEER_RETRY_MS = 5000;
 const MAX_STEER_RETRY_MS = 60_000;
+/** A provider can put a whole page in its error. */
+const MAX_HELD_REASON = 500;
 /** Bound how long an urgent enqueue awaits its immediate dispatch attempt before returning queued. */
 const IMMEDIATE_DISPATCH_TIMEOUT_MS = 5_000;
 /** A steer or interrupt that started no turn on an idle recipient after this long is reported. */
@@ -213,6 +217,8 @@ interface Inbox {
     | "collecting" // The quiet window is open.
     | "waiting" // The window closed; released as soon as the recipient is idle.
     | "held"; // A Stop held it; released with the recipient's next prompt.
+  /** The error, when a failed start holds the queue. Not saved: after a restart it only waits. */
+  heldReason: string | null;
   /** Restored at startup, and the recipient's interrupted turn has not been resumed yet. */
   restoring: boolean;
   /** The quiet window while collecting, the busy retry while waiting. */
@@ -408,8 +414,11 @@ export interface AgentMessageDelivery {
     direct: DirectPrompt,
     send: (joined: JoinedPrompt) => Promise<Result>,
   ): Promise<DirectSendResult<Result>>;
-  /** The saved queue in delivery order. `held`: it waits for the recipient's next prompt. */
-  list(recipientId: string): Promise<{ held: boolean; items: PersistedQueuedMessage[] }>;
+  /**
+   * The saved queue in delivery order. `held`: it waits for the recipient's next prompt.
+   * `heldReason`: the error, when a failed start holds it.
+   */
+  list(recipientId: string): Promise<AgentQueueMeta & { items: PersistedQueuedMessage[] }>;
   /** Settles with the delivery of a message still in the queue. Undefined once it has left. */
   dispatchOf(recipientId: string, messageId: string): Promise<unknown> | undefined;
   /** Take one message back, unless a dispatch already has it. */
@@ -1117,6 +1126,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     completion: CompletionContext,
   ): Promise<void> {
     if (!messages.length) return;
+    const inbox = inboxes.get(recipientId);
+    // Sending works again, so a later hold is not about the old error.
+    if (inbox) inbox.heldReason = null;
     const ids = idsOf(messages);
     const completionEntries: Array<{
       key: string;
@@ -1361,7 +1373,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const inbox = inboxes.get(recipientId);
     // The hold voids the steps of the steers and interrupts that wait behind this one, too.
     const notStarted = new Set([...messages, ...(inbox?.messages.filter(isUrgent) ?? [])]);
-    if (inbox) hold(recipientId, inbox);
+    if (inbox) hold(recipientId, inbox, getErrorMessage(error).slice(0, MAX_HELD_REASON));
     report(error, recipientId, request.messageIds);
     reportNotStarted(recipientId, [...notStarted], error);
     return "done";
@@ -1635,6 +1647,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     return {
       messages: [],
       phase: "waiting",
+      heldReason: null,
       restoring: false,
       cancelTimer: () => {},
       cancelCap: null,
@@ -1819,11 +1832,12 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
    * The stopped recipient stays stopped. Its queue, steers and interrupts included, waits until
    * a later prompt reopens it or a queued item is promoted.
    */
-  function hold(recipientId: string, inbox: Inbox): void {
+  function hold(recipientId: string, inbox: Inbox, reason: string | null = null): void {
     inbox.cancelTimer();
     clearCap(inbox);
     clearSteerRetry(inbox);
     inbox.phase = "held";
+    inbox.heldReason = reason;
     inbox.stops++;
     noteDeferred(recipientId, inbox.messages, "the queue is on hold");
     for (const message of inbox.messages) {
@@ -1856,7 +1870,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   /** Without a message admitted since the Stop, the queue is held again. */
   function holdIfNothingReopensIt(recipientId: string): void {
     const inbox = inboxes.get(recipientId);
-    if (inbox?.messages.every((message) => message.held)) hold(recipientId, inbox);
+    if (inbox?.messages.every((message) => message.held))
+      hold(recipientId, inbox, inbox.heldReason);
   }
 
   /** Settle the dispatches a crash or shutdown interrupted, from what the history shows. */
@@ -2347,7 +2362,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       const items = (await store.listByRecipient(recipientId)).filter(
         (item) => !stale?.has(item.id),
       );
-      return { held: isHeld(recipientId), items };
+      const inbox = inboxes.get(recipientId);
+      const held = inbox?.phase === "held";
+      return { held, ...(held && inbox.heldReason ? { heldReason: inbox.heldReason } : {}), items };
     },
     dispatchOf(recipientId, messageId) {
       return inboxes.get(recipientId)?.messages.find((message) => message.id === messageId)?.receipt

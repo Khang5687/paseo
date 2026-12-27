@@ -51,6 +51,8 @@ A tap on a link in an agent reply opens this device's saved copy when one exists
 
 The rule is "saved after the message", not "same name". A build reuses one file name for every build (`paseo-fork-main.apk`), so an older copy under that name is an earlier build and must not open for a newer link. The reply time comes from the daemon's clock and the save time from the device's, so a device clock running behind can miss a copy saved seconds after the reply; the tap then downloads as before. User messages have no reply time and keep the old tap.
 
+A link that names a line (`src/router.go:46`) opens the host's file while the host is connected, even with a saved copy: the lines may have moved since. With the host away the saved copy opens at that line. A file that is gone from a connected host says so; a long-press still offers the saved copy.
+
 On a phone, a long-press on such a link offers Open saved copy, Download again (a new download for a web link, Save offline for a host file) and Copy link. Web and desktop add no menu: the browser's own menu covers a web link, and the file menu's Save offline covers a host file.
 
 ## The Saved file view has no workspace

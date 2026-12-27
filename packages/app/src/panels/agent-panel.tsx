@@ -1,5 +1,5 @@
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { ComposerCardsAboveContext, ComposerStatusLine } from "@/composer/status-line";
+import { ComposerStatusLine } from "@/composer/status-line";
 import { ComposerTrackBar } from "@/composer/tracks";
 import { useNativeSplashHold } from "@/native-splash";
 import {
@@ -20,7 +20,6 @@ import React, {
   memo,
   type ReactNode,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -58,7 +57,6 @@ import {
 import {
   resolveComposerTrackControlClearance,
   resolveComposerTrackTailClearance,
-  COMPOSER_PILL_CLEARANCE,
 } from "@/composer/pill-styles";
 import { getActiveMessageSubmissions } from "@/composer/submission/model";
 import {
@@ -1383,16 +1381,6 @@ function useDraftHistoryControl({
   return { control, isLate };
 }
 
-/** Stands over the chat's empty margin, so the chat does not move for it; a card has that place. */
-function LateDraftHistory({ children }: { children: ReactNode }) {
-  if (useContext(ComposerCardsAboveContext)) return children;
-  return (
-    <View style={styles.lateDraftHistory}>
-      <View style={styles.lateDraftHistoryPill}>{children}</View>
-    </View>
-  );
-}
-
 // oxlint-disable-next-line complexity
 const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   conversationKey,
@@ -1512,24 +1500,21 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     draft: rawAgentInputDraft,
     toast: toastApi,
   });
-  // On the phone the tracks and the draft history share one line on the composer's top edge
-  // instead of floating over the transcript in two rows.
+  // The tracks and the draft history share one row: on the phone a line on the composer's top edge,
+  // on a wide window the row that floats over the transcript.
   const tracksInStatusLine = useIsCompactFormFactor() && hasAgentComposer && showsTrack;
   const composerTopAccessory = useMemo(() => {
-    if (tracksInStatusLine) {
-      return (
-        <AgentStatusLine
-          serverId={serverId}
-          agentId={agentId}
-          trailing={draftHistoryControl}
-          isTrailingLate={isDraftHistoryLate}
-        >
-          <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
-        </AgentStatusLine>
-      );
-    }
-    if (!isDraftHistoryLate) return draftHistoryControl;
-    return <LateDraftHistory>{draftHistoryControl}</LateDraftHistory>;
+    if (!tracksInStatusLine) return null;
+    return (
+      <AgentStatusLine
+        serverId={serverId}
+        agentId={agentId}
+        trailing={draftHistoryControl}
+        isTrailingLate={isDraftHistoryLate}
+      >
+        <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
+      </AgentStatusLine>
+    );
   }, [
     agentId,
     draftHistoryControl,
@@ -1690,7 +1675,11 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         </RenderProfile>
       ) : null}
       {showsTrack && !draft && !tracksInStatusLine ? (
-        <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
+        <AgentTracks
+          agentId={agentId}
+          parentAgentId={parentPillAgentId}
+          trailing={draftHistoryControl}
+        />
       ) : null}
     </View>
   );
@@ -2782,17 +2771,6 @@ const animatedStaticStyles = RNStyleSheet.create({
 });
 
 const styles = StyleSheet.create((theme) => ({
-  // Takes no room: the negative margin gives the composer's gap back, and the pill stands above
-  // it, at the far end of the row the tracks float in.
-  lateDraftHistory: {
-    height: 0,
-    marginBottom: -theme.spacing[3],
-    alignItems: "flex-end",
-    justifyContent: "flex-end",
-  },
-  lateDraftHistoryPill: {
-    marginBottom: COMPOSER_PILL_CLEARANCE.wide,
-  },
   root: {
     flex: 1,
     backgroundColor: theme.colors.canvas,

@@ -1412,6 +1412,7 @@ test("rule: taking a queued message back to edit keeps the words he was typing",
     getSnapshot: () => ({
       status: "ready",
       held: false,
+      heldReason: null,
       items: [queued],
       busy: new Set(),
     }),
@@ -1472,7 +1473,7 @@ function hostQueue() {
     Object.assign(client, { sync });
   }
   heldQueue.current = {
-    getSnapshot: () => ({ status: "ready", held: false, items, busy: new Set() }),
+    getSnapshot: () => ({ status: "ready", held: false, heldReason: null, items, busy: new Set() }),
     withdraw: async (messageId) => {
       const item = items.find(({ id }) => id === messageId)!;
       items = items.filter((other) => other !== item);
@@ -1817,8 +1818,10 @@ test.each([390, 1180])(
 
     await filmOpening(B, host.answer);
     const [atNextVisit] = await filmOpening(A, host.answer);
-    // From then on it has a row of its own.
-    expect(ends[0]! - atNextVisit!).toBeGreaterThanOrEqual(32);
+    // From then on a phone's line has room of its own; the wide row floats and takes none.
+    const room = ends[0]! - atNextVisit!;
+    if (width === 390) expect(room).toBeGreaterThanOrEqual(32);
+    else expect(room).toBe(0);
   },
 );
 

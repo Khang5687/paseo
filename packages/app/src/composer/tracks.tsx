@@ -82,9 +82,12 @@ const waitingIconMapping = (theme: Theme) => ({
 export function ComposerTrackBar({
   children,
   trackViewportRef,
+  trailing = null,
 }: {
   children: ReactNode;
   trackViewportRef?: RefObject<View | null>;
+  /** Stands at the far end. The pills end before it, so none lies under it. */
+  trailing?: ReactNode;
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
   const scrollGesture = usePanelAwareHorizontalScrollGesture();
@@ -118,6 +121,7 @@ export function ComposerTrackBar({
     () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth, showStart }),
     [addPill, hasOnePill, pillsWidth, rowWidth, showStart],
   );
+  const pills = <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>;
   return (
     <View
       style={
@@ -126,40 +130,38 @@ export function ComposerTrackBar({
       dataSet={statusLine ? undefined : CHAT_COLUMN_RAIL_DATASET}
       pointerEvents="box-none"
     >
-      <View
-        ref={trackViewportRef}
-        style={styles.trackViewport}
-        pointerEvents="box-none"
-        onLayout={handleRowLayout}
-      >
-        <HorizontalScrollFade hidden={scrollBoundary.hidden} style={styles.trackScroller}>
-          {(fade) => (
-            <GestureDetector gesture={scrollGesture}>
-              <Animated.ScrollView
-                {...fade.props}
-                {...touch}
-                ref={scrollRef}
-                testID="composer-track-scroll"
-                style={[styles.trackScroller, fade.style]}
-                horizontal
-                keyboardShouldPersistTaps="handled"
-                showsHorizontalScrollIndicator={false}
-                onLayout={scrollBoundary.onLayout}
-                onContentSizeChange={scrollBoundary.onContentSizeChange}
-                onScroll={scrollBoundary.onScroll}
-                scrollEventThrottle={16}
-              >
-                <View
-                  style={styles.track}
-                  pointerEvents="box-none"
-                  onLayout={isCompact ? handlePillsLayout : undefined}
+      <View ref={trackViewportRef} style={styles.trackViewport} pointerEvents="box-none">
+        <View style={styles.trackRoom} pointerEvents="box-none" onLayout={handleRowLayout}>
+          <HorizontalScrollFade hidden={scrollBoundary.hidden} style={styles.trackScroller}>
+            {(fade) => (
+              <GestureDetector gesture={scrollGesture}>
+                <Animated.ScrollView
+                  {...fade.props}
+                  {...touch}
+                  ref={scrollRef}
+                  testID="composer-track-scroll"
+                  style={[styles.trackScroller, fade.style]}
+                  horizontal
+                  keyboardShouldPersistTaps="handled"
+                  showsHorizontalScrollIndicator={false}
+                  onLayout={scrollBoundary.onLayout}
+                  onContentSizeChange={scrollBoundary.onContentSizeChange}
+                  onScroll={scrollBoundary.onScroll}
+                  scrollEventThrottle={16}
                 >
-                  <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>
-                </View>
-              </Animated.ScrollView>
-            </GestureDetector>
-          )}
-        </HorizontalScrollFade>
+                  <View
+                    style={styles.track}
+                    pointerEvents="box-none"
+                    onLayout={isCompact ? handlePillsLayout : undefined}
+                  >
+                    {pills}
+                  </View>
+                </Animated.ScrollView>
+              </GestureDetector>
+            )}
+          </HorizontalScrollFade>
+        </View>
+        {trailing}
       </View>
     </View>
   );
@@ -726,12 +728,16 @@ const styles = StyleSheet.create((theme) => {
       minWidth: 0,
     },
     trackViewport: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
       width: "100%",
       maxWidth: theme.contentMaxWidth,
       minWidth: 0,
       flexGrow: 0,
       flexShrink: 1,
     },
+    trackRoom: { flex: 1, minWidth: 0 },
     // Only as wide as its pills, so the rest of the row passes touches to the transcript. The
     // scroller can't use box-none for that: Android's horizontal ScrollView won't scroll with it.
     trackScroller: {

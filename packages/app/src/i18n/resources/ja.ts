@@ -320,6 +320,8 @@ export const ja: TranslationResources = {
       reorder: "ドラッグして並べ替え",
       nextPill: "次: {{words}}",
       pausedPill: "一時停止中 · {{count}}",
+      notSentPill: "未送信 · {{count}}",
+      notSent: "送信できませんでした: {{reason}}",
       waitingPill_one: "待機中 {{count}} 件",
       waitingPill_other: "待機中 {{count}} 件",
       notes: "エージェントへのメモ",
@@ -4580,6 +4582,11 @@ export const ja: TranslationResources = {
         label: "通知のプレビューを非表示",
         description: "メッセージやコマンドを含まない汎用プッシュ通知を送信します",
         info: "モバイルのプッシュ通知は、Expo および Google または Apple のプッシュサーバーを暗号化なしで経由します。コード、プロンプト、パス、プラグインの詳細をデバイス外に出さない場合は有効にしてください。",
+      },
+      readyAtPush: {
+        label: "通知が届いたらチャットを準備する",
+        description:
+          "質問、許可、エラーの通知で、アプリが閉じているとき、最大で10分に1回だけ行います。チャットがより速く開きます。",
       },
       events: {
         title: "イベント",

@@ -228,7 +228,15 @@ function OfflineCopyBarFor({ entry, actions }: { entry: OfflineFile | null; acti
  * A saved copy on its own, outside any workspace: the Saved screen's file view. It always reads
  * this device's copy, so it opens with every host asleep. The caller provides the pane context.
  */
-export function SavedFilePane({ entry }: { entry: OfflineFile }) {
+export function SavedFilePane({
+  entry,
+  lineStart,
+  lineEnd,
+}: {
+  entry: OfflineFile;
+  lineStart?: number;
+  lineEnd?: number;
+}) {
   const { t } = useTranslation();
   const target = useMemo(() => resolveFilePreviewReadTarget({ path: entry.path }), [entry.path]);
   const handle = useFileHandle({
@@ -246,9 +254,13 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
     path: entry.path,
     fileKind: snapshot.status === "ready" ? snapshot.kind : null,
     presentable: true,
-    lineNavigation: null,
+    // One screen shows one line; another link opens another screen.
+    lineNavigation: lineStart ? 0 : null,
   });
-  const params = useMemo(() => ({ path: entry.path }), [entry.path]);
+  const params = useMemo(
+    () => ({ path: entry.path, lineStart, lineEnd }),
+    [entry.path, lineEnd, lineStart],
+  );
   const getEntry = useCallback(() => Promise.resolve(entry), [entry]);
   const download = useDownloadSaved(entry);
 

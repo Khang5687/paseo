@@ -26,7 +26,8 @@ import { NOTE_SETTLE_MS } from "./settled-notes";
 
 /** The queue as the host holds it: a message he takes back is gone at once. */
 const host = vi.hoisted(() => {
-  let queue: AgentQueueSnapshot = { status: "ready", held: false, items: [], busy: new Set() };
+  const NOTHING_HELD = { status: "ready", held: false, heldReason: null } as const;
+  let queue: AgentQueueSnapshot = { ...NOTHING_HELD, items: [], busy: new Set() };
   const listeners = new Set<() => void>();
   return {
     taken: [] as string[],
@@ -36,7 +37,7 @@ const host = vi.hoisted(() => {
       return () => void listeners.delete(listener);
     },
     hold(items: readonly PaseoAgentQueueItem[], rest: Partial<AgentQueueSnapshot> = {}) {
-      queue = { status: "ready", held: false, busy: new Set(), ...rest, items };
+      queue = { ...NOTHING_HELD, busy: new Set(), ...rest, items };
       for (const listener of listeners) listener();
     },
   };
@@ -344,6 +345,21 @@ test("clearing the notes leaves a message he queued meanwhile, and only a paused
   await expect.poll(notesPillText, { timeout: 3_000 }).toBe("1 note");
   await press("composer-queue-notes-pill");
   expect(find("composer-queue-pause-toggle")?.getAttribute("aria-label")).toBe("Resume queue");
+});
+
+test("messages that could not go out say so, and why in the list", async () => {
+  await screenOf(360, 792);
+  await showChat(messages(3), 1);
+  await expect.poll(pillText).toBe("3 queued");
+  await hold(messages(3), { held: true, heldReason: "usage limit reached" });
+  expect(pillText()).toBe("Not sent · 3");
+  await press("composer-queue-pill");
+  expect(find("composer-queue-panel")?.textContent).toContain(
+    "Could not send: usage limit reached",
+  );
+  expect(find("composer-queue-pause-toggle")?.getAttribute("aria-label")).toBe("Resume queue");
+  await hold(messages(3));
+  expect(pillText()).toBe("3 queued");
 });
 
 /** Moves a row by its grip, on the keyboard. */

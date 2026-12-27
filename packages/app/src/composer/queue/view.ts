@@ -105,12 +105,14 @@ export interface QueuePillText {
 /** The queue in one line: the words of the message that goes next, or how many wait. */
 export function queuePillText(
   rows: readonly QueueRowView[],
-  held: boolean,
+  { held, heldReason }: Pick<AgentQueueSnapshot, "held" | "heldReason">,
   t: TFunction,
 ): QueuePillText {
   const count = rows.length;
   if (held) {
-    const text = t("composer.queue.pausedPill", { count });
+    const text = heldReason
+      ? t("composer.queue.notSentPill", { count })
+      : t("composer.queue.pausedPill", { count });
     return { text, shared: text };
   }
   const waiting = t("composer.queue.waitingPill", { count });
@@ -121,9 +123,10 @@ export function queuePillText(
 }
 
 function presentNotice(
-  { held }: AgentQueueSnapshot,
+  { held, heldReason }: AgentQueueSnapshot,
   { t, waitsForCompaction }: PresentQueueContext,
 ): string | null {
+  if (held && heldReason) return t("composer.queue.notSent", { reason: heldReason });
   if (held) return t("composer.queue.paused");
   return waitsForCompaction ? t("composer.queue.compacting") : null;
 }

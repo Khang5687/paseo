@@ -320,6 +320,8 @@ export const vi: TranslationResources = {
       reorder: "Kéo để sắp xếp lại",
       nextPill: "Tiếp theo: {{words}}",
       pausedPill: "Tạm dừng · {{count}}",
+      notSentPill: "Chưa gửi · {{count}}",
+      notSent: "Không gửi được: {{reason}}",
       waitingPill_one: "{{count}} đang chờ",
       waitingPill_other: "{{count}} đang chờ",
       notes: "Ghi chú cho agent",
@@ -4610,6 +4612,11 @@ export const vi: TranslationResources = {
         label: "Ẩn nội dung xem trước của thông báo",
         description: "Gửi thông báo push chung chung, không kèm nội dung tin nhắn hay lệnh",
         info: "Thông báo push trên điện thoại đi qua máy chủ push của Expo và Google hoặc Apple mà không được mã hóa. Bật mục này để giữ mã, prompt, đường dẫn và chi tiết plugin trên thiết bị của bạn.",
+      },
+      readyAtPush: {
+        label: "Chuẩn bị sẵn đoạn chat khi có thông báo",
+        description:
+          "Khi có câu hỏi, yêu cầu quyền hoặc lỗi, lúc ứng dụng đang đóng, nhiều nhất 10 phút một lần. Đoạn chat sẽ mở nhanh hơn.",
       },
       events: {
         title: "Sự kiện",

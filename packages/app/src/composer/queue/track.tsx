@@ -22,6 +22,7 @@ import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Paperclip from "lucide-react-native/icons/paperclip";
 import Pause from "lucide-react-native/icons/pause";
 import Pencil from "lucide-react-native/icons/pencil";
+import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import X from "lucide-react-native/icons/x";
 import type { AgentQueueModel } from "@/agent-queue";
 import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
@@ -60,6 +61,8 @@ const ThemedHourglass = withUnistyles(Hourglass);
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedPause = withUnistyles(Pause);
+const ThemedTriangleAlert = withUnistyles(TriangleAlert);
+const dangerIconColorMapping = (theme: Theme) => ({ color: theme.colors.statusDanger });
 const ThemedPencil = withUnistyles(Pencil);
 const ThemedX = withUnistyles(X);
 const moveToTopIcon = <ThemedArrowUpToLine size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
@@ -164,6 +167,7 @@ function useQueueRowActions(
 export function ComposerQueueTrack({
   view,
   held,
+  wasRefused,
   hasFailed,
   canMove,
   allowsPress,
@@ -171,6 +175,8 @@ export function ComposerQueueTrack({
 }: QueueTarget & {
   view: QueueView;
   held: boolean;
+  /** A failed start holds the queue, and the notice says why. */
+  wasRefused: boolean;
   hasFailed: boolean;
   canMove: boolean;
   /**
@@ -183,6 +189,12 @@ export function ComposerQueueTrack({
   const { selectItem } = useMenuContext("ComposerQueueTrack");
   const { model } = target;
   const { rows, notes, notice } = view;
+  let noticeIcon = <ThemedHourglass size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />;
+  if (wasRefused) {
+    noticeIcon = <ThemedTriangleAlert size={ICON_SIZE.xs} uniProps={dangerIconColorMapping} />;
+  } else if (held) {
+    noticeIcon = <ThemedPause size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />;
+  }
   const actions = useQueueRowActions(target, rows);
   const { onEdit, onCancel, onSendNow, onMove } = actions;
   const handleCancel = useCallback(
@@ -256,13 +268,7 @@ export function ComposerQueueTrack({
       ) : null}
       {notice ? (
         <View style={styles.status}>
-          <LineIcon>
-            {held ? (
-              <ThemedPause size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-            ) : (
-              <ThemedHourglass size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-            )}
-          </LineIcon>
+          <LineIcon>{noticeIcon}</LineIcon>
           <Text style={styles.muted}>{notice}</Text>
         </View>
       ) : null}
