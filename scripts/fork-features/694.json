@@ -9,6 +9,7 @@
     "packages/app/src/composer/outbox/hand-back.test.ts",
     "packages/app/src/composer/outbox/outbox.test.ts",
     "packages/app/src/composer/provider-switch/provider-switch.test.ts",
+    "packages/app/src/composer/outbox/saved-list.native.test.ts",
     "packages/app/src/composer/quick-second-send.browser.test.tsx",
     "packages/app/src/composer/submit.test.ts",
     "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx"
