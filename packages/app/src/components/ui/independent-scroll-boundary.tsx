@@ -50,10 +50,8 @@ export function IndependentScrollBoundary({
   );
   const gesture = useMemo(() => {
     if (!holdsWithDrag) return nativeScrollGesture.withRef(heldBy);
-    const dragDown = Gesture.Pan()
-      .activeOffsetY(DRAG_DOWN_START)
-      .failOffsetY(-DRAG_DOWN_START)
-      .withRef(heldBy);
+    // It does not give up on a drag up: a finger that turns around would then move the sheet.
+    const dragDown = Gesture.Pan().activeOffsetY(DRAG_DOWN_START).withRef(heldBy);
     return Gesture.Simultaneous(nativeScrollGesture, dragDown);
   }, [holdsWithDrag, nativeScrollGesture]);
   useEffect(() => (waits ? attachToSheet(heldBy) : undefined), [attachToSheet, waits]);
