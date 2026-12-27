@@ -1336,7 +1336,8 @@ test("an older send that comes back does not take the open card's place", async 
     await page.getByRole("button", { name: /Shows the messages of this chat/ }).click();
     await expect(page.getByTestId("work-row").first()).toBeVisible();
     await page.waitForTimeout(1000);
-    await page.keyboard.press("Escape");
+    // Beside the sheet.
+    await page.mouse.click(180, 130);
     await expect(page.getByTestId("work-list")).toHaveCount(0);
     await page.waitForTimeout(25_000);
     await expect(card).toHaveCount(1);
