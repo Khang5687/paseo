@@ -411,10 +411,13 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     await page.getByTestId("edit-view-input").fill(LONG);
     await shoot(page, "edit-long-keyboard-phone", "edit-view-input");
     await expect(card.getByTestId("edit-view-Done")).toBeInViewport({ ratio: 1 });
-    await page.setViewportSize(SCREENS.mac);
-    await shoot(page, "edit-mac", "edit-view-input");
-    await page.setViewportSize(PHONE);
     await card.getByTestId("edit-view-Cancel").click();
+    // Another width draws the card anew, which ends an edit.
+    await page.setViewportSize(SCREENS.mac);
+    await card.getByTestId("send-card-edit").click();
+    await shoot(page, "edit-mac", "edit-view-input");
+    await card.getByTestId("edit-view-Cancel").click();
+    await page.setViewportSize(PHONE);
     const more: string[] = [];
     for (let n = 1; n <= 5; n += 1)
       more.push((await ask(agent.agentId, { text: `Number ${n}`, chat_name: `Friend ${n}` })).id);
@@ -497,6 +500,8 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     expect(await sent()).toEqual([]);
 
     await mode("blocked,ok");
+    // A tap right after the card came up counts for nothing.
+    await page.waitForTimeout(600);
     await main.click();
     await expect(card).toContainText("Not sent. WhatsApp said no");
     await expect(main).toHaveText("Try again");
@@ -766,7 +771,7 @@ test("Send from an app that reaches this machine through a second daemon", async
       await expect(card).toBeVisible({ timeout: 60_000 });
       await shoot(page, "second-daemon-1-card", "send-card-main");
       await card.getByTestId("send-card-edit").nth(2).click();
-      await card.getByTestId("send-card-extra").click();
+      await card.getByTestId("edit-view-Remove").click();
       await card.getByTestId("send-card-main").click();
       await expect(page.getByTestId("send-card-done")).toContainText(
         /Sent \d\d:\d\d to Jordan Lee: 2 messages/,
@@ -1020,7 +1025,8 @@ test("the edit view: its ways out, the blanks, and a pull that folds", async ({ 
     await askLater(agent.agentId, { chat_name: "Mai" });
     await expect(card).toContainText("Mai");
     await words.click();
-    await expect(card.getByTestId("edit-view-chip")).toHaveCount(3);
+    // Three parts the agent fills in, and the file it still makes.
+    await expect(card.getByTestId("edit-view-chip")).toHaveCount(4);
     await input.fill("The total is ");
     await expect(card.getByTestId("edit-view-insert")).toHaveCount(3);
     await card.getByTestId("edit-view-insert").filter({ hasText: "total" }).click();
@@ -1045,6 +1051,7 @@ test("the edit view: its ways out, the blanks, and a pull that folds", async ({ 
     await page.setViewportSize(PHONE_KEYBOARD);
     await shoot(page, "edit-7-remove-and-blanks-keyboard-phone", "edit-view-Remove");
     await page.setViewportSize(SCREENS.mac);
+    await words.first().click();
     await shoot(page, "edit-7-remove-and-blanks-mac", "edit-view-Remove");
   });
 });
