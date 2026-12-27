@@ -354,7 +354,7 @@ export interface HostRuntimeStartOptions {
   initialConnection?: AdoptedConnection;
 }
 
-const PROBE_TICK_MS = 2_000;
+const PROBE_RETRY_MS = 2_000;
 const PROBE_STEADY_MS = 10_000;
 const PROBE_MAX_BACKOFF_MS = 30_000;
 const PROBE_INACTIVE_WHILE_ONLINE_INITIAL_MS = 120_000;
@@ -702,7 +702,7 @@ function probeIntervalForConnection(
     return inactiveOnlineIntervalMs;
   }
   const age = now - firstSeenAt;
-  if (age < 10_000) return 2_000;
+  if (age < 10_000) return PROBE_RETRY_MS;
   if (age < 30_000) return 5_000;
   if (age < 60_000) return PROBE_STEADY_MS;
   return PROBE_MAX_BACKOFF_MS;
@@ -985,11 +985,12 @@ export class HostRuntimeController {
   private activeClient: DaemonClient | null = null;
   private unsubscribeClientStatus: (() => void) | null = null;
   private unsubscribeClientHandlers: (() => void) | null = null;
-  private probeIntervalHandle: ReturnType<typeof setInterval> | null = null;
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
   private autoProbe = true;
   // Backgrounded: the socket is closed and nothing probes until resume().
   private suspended = false;
+  private appVisible = true;
   private connectionFirstSeenAt = new Map<string, number>();
   private connectionLastProbedAt = new Map<string, number>();
   /** Per connection, how many of its last tries in a row ran out of time. */
@@ -1075,14 +1076,58 @@ export class HostRuntimeController {
       return;
     }
     this.autoProbe = options?.autoProbe !== false;
-    if (!this.suspended) this.startProbeInterval();
+    this.scheduleNextProbe();
   }
 
-  private startProbeInterval(): void {
-    if (!this.autoProbe || this.probeIntervalHandle) return;
-    this.probeIntervalHandle = setInterval(() => {
-      void this.runProbeCycleNow();
-    }, PROBE_TICK_MS);
+  /** One timer to the moment the next connection is due, so nothing wakes the app in between. */
+  private scheduleNextProbe(): void {
+    this.clearProbeTimer();
+    // The end of a round schedules the next one.
+    if (!this.started || !this.autoProbe || this.suspended || this.probeCycleInFlight) return;
+    const now = performance.now();
+    const waitMs = Math.min(
+      ...this.host.connections.map((connection) => this.msUntilProbe(connection, now)),
+    );
+    if (waitMs === Number.POSITIVE_INFINITY) return;
+    this.probeTimer = setTimeout(
+      () => {
+        this.probeTimer = null;
+        void this.runProbeCycleNow();
+      },
+      waitMs <= 0 ? PROBE_RETRY_MS : Math.ceil(waitMs),
+    );
+  }
+
+  private clearProbeTimer(): void {
+    if (!this.probeTimer) return;
+    clearTimeout(this.probeTimer);
+    this.probeTimer = null;
+  }
+
+  private msUntilProbe(connection: HostConnection, now: number): number {
+    if (this.refusedConnectionIds.has(connection.id)) return Number.POSITIVE_INFINITY;
+    const isOnline = this.snapshot.connectionStatus === "online";
+    const { activeConnectionId } = this.snapshot;
+    const isActiveOnline = isOnline && connection.id === activeConnectionId;
+    // A round on the connection in use only reads its last ping, for someone who looks. The
+    // client's own ping finds a dead link, and that brings the rounds back.
+    if (!this.appVisible && isActiveOnline) return Number.POSITIVE_INFINITY;
+    const lastProbed = this.connectionLastProbedAt.get(connection.id);
+    if (lastProbed === undefined) return 0;
+    const interval = probeIntervalForConnection(
+      this.connectionFirstSeenAt.get(connection.id) ?? now,
+      isActiveOnline,
+      isOnline && activeConnectionId !== null,
+      this.appVisible ? this.inactiveOnlineProbeIntervalMs() : PROBE_INACTIVE_WHILE_ONLINE_MAX_MS,
+      now,
+    );
+    return interval - (now - lastProbed);
+  }
+
+  setAppVisible(visible: boolean): void {
+    if (this.appVisible === visible) return;
+    this.appVisible = visible;
+    this.scheduleNextProbe();
   }
 
   async stop(): Promise<void> {
@@ -1092,10 +1137,7 @@ export class HostRuntimeController {
     this.probeRequestVersion += 1;
     this.started = false;
     this.suspended = false;
-    if (this.probeIntervalHandle) {
-      clearInterval(this.probeIntervalHandle);
-      this.probeIntervalHandle = null;
-    }
+    this.clearProbeTimer();
     if (this.unsubscribeClientStatus) {
       this.unsubscribeClientStatus();
       this.unsubscribeClientStatus = null;
@@ -1314,10 +1356,7 @@ export class HostRuntimeController {
     this.dropProbeCycle();
     // The first round after resume does not wait for the pause between tries, which grows to 30 s.
     if (this.snapshot.connectionStatus !== "online") this.connectionLastProbedAt.clear();
-    if (this.probeIntervalHandle) {
-      clearInterval(this.probeIntervalHandle);
-      this.probeIntervalHandle = null;
-    }
+    this.clearProbeTimer();
     this.activeClient?.suspend();
   }
 
@@ -1325,7 +1364,7 @@ export class HostRuntimeController {
   resume(): void {
     if (this.suspended) {
       this.suspended = false;
-      if (this.started) this.startProbeInterval();
+      this.scheduleNextProbe();
     }
     this.activeClient?.ensureConnected({ verify: true });
   }
@@ -1495,6 +1534,7 @@ export class HostRuntimeController {
     const cycle = this.runProbeCycle().finally(() => {
       if (this.probeCycleInFlight === cycle) {
         this.probeCycleInFlight = null;
+        this.scheduleNextProbe();
       }
     });
     this.probeCycleInFlight = cycle;
@@ -1518,27 +1558,8 @@ export class HostRuntimeController {
     const now = performance.now();
     const isOnline = this.snapshot.connectionStatus === "online";
     const activeConnectionId = this.snapshot.activeConnectionId;
-    const hasActiveOnlineConnection = isOnline && activeConnectionId !== null;
-
-    const inactiveOnlineIntervalMs = this.inactiveOnlineProbeIntervalMs();
     const connectionsToProbe = orderConnectionsForProbe(
-      this.host.connections.filter((connection) => {
-        if (this.refusedConnectionIds.has(connection.id)) return false;
-        const lastProbed = this.connectionLastProbedAt.get(connection.id);
-        if (lastProbed == null) {
-          return true;
-        }
-        const firstSeen = this.connectionFirstSeenAt.get(connection.id) ?? now;
-        const isActiveOnline = isOnline && connection.id === activeConnectionId;
-        const interval = probeIntervalForConnection(
-          firstSeen,
-          isActiveOnline,
-          hasActiveOnlineConnection,
-          inactiveOnlineIntervalMs,
-          now,
-        );
-        return now - lastProbed >= interval;
-      }),
+      this.host.connections.filter((connection) => this.msUntilProbe(connection, now) <= 0),
       this.host.preferredConnectionId,
     );
 
@@ -1939,7 +1960,9 @@ export class HostRuntimeController {
   }
 
   private resetInactiveOnlineProbeBackoff(): void {
+    if (this.inactiveOnlineProbeBackoffStep === 0) return;
     this.inactiveOnlineProbeBackoffStep = 0;
+    this.scheduleNextProbe();
   }
 
   private resetSwitchCandidate(): void {
@@ -2000,11 +2023,19 @@ export class HostRuntimeController {
     if (!hasChanged) {
       return;
     }
+    const previous = this.snapshot;
     this.snapshot = {
-      ...this.snapshot,
+      ...previous,
       ...preservedPatch,
       serverId: this.host.serverId,
     };
+    // Whether a connection is in use decides how often each one is tried.
+    if (
+      this.snapshot.connectionStatus !== previous.connectionStatus ||
+      this.snapshot.activeConnectionId !== previous.activeConnectionId
+    ) {
+      this.scheduleNextProbe();
+    }
     for (const listener of this.listeners) {
       listener();
     }
@@ -3597,6 +3628,7 @@ export class HostRuntimeStore {
             console.error("[HostRuntime] Failed to forget a saved password", error),
           ),
       });
+      controller.setAppVisible(this.appVisible);
       this.controllers.set(host.serverId, controller);
       useSessionStore.getState().initializeSession(host.serverId, null);
       this.startDirectory(host.serverId, controller);
@@ -3995,6 +4027,7 @@ export class HostRuntimeStore {
       this.agentArchiveReconciler.flush();
       void this.replicaCache.flush();
       this.scheduleSocketSuspend();
+      for (const controller of this.controllers.values()) controller.setAppVisible(false);
       return;
     }
 
@@ -4005,6 +4038,7 @@ export class HostRuntimeStore {
     // Foregrounding bypasses reconnect backoff, reopens suspended sockets, and verifies the
     // ones that stayed open.
     for (const controller of this.controllers.values()) {
+      controller.setAppVisible(true);
       controller.resume();
     }
   }

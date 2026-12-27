@@ -1,5 +1,5 @@
 import { array, assert as assertProperty, asyncProperty, boolean, integer } from "fast-check";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppStateStatus } from "react-native";
 import {
   bindHostRuntimeAppState,
@@ -1950,6 +1950,65 @@ describe("HostRuntimeController", () => {
     expect(controller.getSnapshot().client).toBe(activeClient);
     expect(activeClient.isDisposed()).toBe(false);
     await controller.stop();
+  });
+
+  describe("wakes of a connected host", () => {
+    beforeEach(useHostRuntimeClock);
+
+    async function startConnected() {
+      const latencies: Record<string, number | Error> = {
+        "direct:lan:6767": 10,
+        "relay:relay.paseo.sh:443": 60,
+      };
+      const clients: FakeDaemonClient[] = [];
+      const controller = new HostRuntimeController({
+        host: makeHost(),
+        deps: makeDeps(latencies, clients),
+      });
+      await controller.start();
+      expect(controller.getSnapshot().connectionStatus).toBe("online");
+      return { controller, clients, latencies };
+    }
+
+    it("sleeps until the next connection is due", async () => {
+      const { controller } = await startConnected();
+      const rounds = vi.spyOn(controller, "runProbeCycleNow");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(rounds).toHaveBeenCalledTimes(6);
+      await controller.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("changes nothing and hardly wakes while the app is hidden, and looks again on return", async () => {
+      const { controller } = await startConnected();
+      controller.setAppVisible(false);
+      const rounds = vi.spyOn(controller, "runProbeCycleNow");
+      const changed = vi.fn();
+      controller.subscribe(changed);
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(rounds).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+
+      controller.setAppVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(rounds).toHaveBeenCalled();
+      await controller.stop();
+    });
+
+    it("takes the other address within seconds when the link dies in a hidden app", async () => {
+      const { controller, latencies } = await startConnected();
+      controller.setAppVisible(false);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      const lost = controller.getSnapshot().client as unknown as FakeDaemonClient;
+      const lostConnectionId = controller.getSnapshot().activeConnectionId;
+      latencies[lostConnectionId!] = new Error("gone");
+      lost.setConnectionState({ status: "disconnected", reason: "transport error" });
+      await vi.advanceTimersByTimeAsync(4_000);
+
+      expect(controller.getSnapshot().connectionStatus).toBe("online");
+      expect(controller.getSnapshot().activeConnectionId).not.toBe(lostConnectionId);
+      await controller.stop();
+    });
   });
 
   it("rule: a host the app never reached is there at once when he asks for it, however long it was away", async () => {
