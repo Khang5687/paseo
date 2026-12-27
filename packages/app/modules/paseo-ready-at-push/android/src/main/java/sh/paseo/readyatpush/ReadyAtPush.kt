@@ -107,8 +107,11 @@ internal object ReadyAtPush {
     }
   }
 
+  /** A tap on a notification. An old one has lost its id by now: the module paseo-seen-taps. */
+  fun isTap(intent: Intent?) = intent?.hasExtra("google.message_id") == true
+
   private fun noteOpening(context: Context, intent: Intent?, built: Chat?) {
-    val isTap = SeenTaps.isTap(intent)
+    val isTap = isTap(intent)
     val tapped = if (isTap) Chat.of(intent?.getStringExtra("body"))?.chat else null
     val how = { asked: Chat? ->
       if (!isTap) "icon" else if (tapped != null && tapped == asked) "same" else "other"
