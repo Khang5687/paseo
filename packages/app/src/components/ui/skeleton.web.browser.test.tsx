@@ -1,9 +1,12 @@
 import React, { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { Animated } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { INDICATOR_STEP_MS } from "@/components/indicator-motion/steps";
 import { SidebarAgentListSkeleton } from "@/components/sidebar-agent-list-skeleton";
+import { RetainedPanelActivity } from "@/components/retained-panel";
 import { PrActivitySkeleton } from "@/git/pull-request-panel/activity-skeleton";
+import { SkeletonPulse, useSkeletonPulse } from "./skeleton.native";
 
 let root: Root | null = null;
 let commits = 0;
@@ -22,6 +25,7 @@ afterEach(() => {
   root = null;
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function waitNextIndicatorStep(): Promise<void> {
@@ -96,4 +100,36 @@ it("drives production skeletons on the compositor with shared phase and zero ext
   const commitsAfterMount = commits;
   await waitNextIndicatorStep();
   expect(commits).toBe(commitsAfterMount);
+});
+
+const NATIVE_SHAPE = { width: 40, height: 10 };
+
+function NativeSkeleton() {
+  return <SkeletonPulse pulse={useSkeletonPulse()} style={NATIVE_SHAPE} />;
+}
+
+it("on a phone, runs no loop in a closed drawer", () => {
+  // The native driver does not exist here, so count the loops it would be running.
+  let running = 0;
+  vi.spyOn(Animated, "loop").mockImplementation(() => ({
+    start: () => void (running += 1),
+    stop: () => void (running -= 1),
+    reset: () => {},
+  }));
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const show = (active: boolean) =>
+    act(() =>
+      root!.render(
+        <RetainedPanelActivity active={active}>
+          <NativeSkeleton />
+        </RetainedPanelActivity>,
+      ),
+    );
+
+  show(false);
+  expect(running).toBe(0);
+  show(true);
+  expect(running).toBe(1);
+  show(false);
+  expect(running).toBe(0);
 });

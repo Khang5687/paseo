@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Animated, type StyleProp, type ViewStyle } from "react-native";
+import { useIndicatorMotion } from "@/components/indicator-motion";
 
 /** Opaque handle shared by a skeleton's shapes so they animate in lockstep. */
 class SkeletonPulseHandle {
@@ -23,8 +24,11 @@ export function useSkeletonPulse(): SkeletonPulseHandle {
     handleRef.current = new SkeletonPulseHandle(new Animated.Value(0));
   }
   const handle = handleRef.current;
+  // A closed drawer keeps its skeleton mounted, and a loop nobody sees still draws every frame.
+  const isMoving = useIndicatorMotion() === "moving";
 
   useEffect(() => {
+    if (!isMoving) return;
     const value = SkeletonPulseHandle.valueOf(handle);
     const animation = Animated.loop(
       Animated.sequence([
@@ -33,8 +37,12 @@ export function useSkeletonPulse(): SkeletonPulseHandle {
       ]),
     );
     animation.start();
-    return () => animation.stop();
-  }, [handle]);
+    return () => {
+      animation.stop();
+      // Where the loop starts, so it does not jump when the panel is shown again.
+      value.setValue(0);
+    };
+  }, [handle, isMoving]);
 
   return handle;
 }
