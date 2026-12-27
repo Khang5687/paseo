@@ -9,7 +9,7 @@ import { photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { useToast } from "@/contexts/toast-context";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { useSessionStore } from "@/stores/session-store";
+import { useSessionStreamStore } from "@/stores/session-store";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { forgetShowMe, noteShowMeAsked } from "./session";
 
@@ -46,7 +46,7 @@ export async function askShowMe(input: {
 
 /** True when the agent has stopped and its last word is a reply, not your message or a tool. */
 function selectAgentDone(
-  state: ReturnType<typeof useSessionStore.getState>,
+  state: ReturnType<typeof useSessionStreamStore.getState>,
   serverId: string,
   agentId: string,
 ): boolean {
@@ -78,7 +78,7 @@ export function useShowMeMenuItem({
 }): AttachmentMenuItem | null {
   const { t } = useTranslation();
   const toast = useToast();
-  const done = useSessionStore((state) => selectAgentDone(state, serverId, agentId));
+  const done = useSessionStreamStore((state) => selectAgentDone(state, serverId, agentId));
   const shown = photoEditorAvailable && done;
   return useMemo(() => {
     if (!shown) return null;

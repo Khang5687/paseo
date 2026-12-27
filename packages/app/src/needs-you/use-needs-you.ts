@@ -10,7 +10,7 @@ import { hasUnsentAnswer } from "@/questions/answer-message";
 import { answerKey, useQuestionAnswerStore } from "@/questions/answer-store";
 import { useQuestionsOnTheWay } from "@/questions/on-the-way";
 import { useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
-import { useSessionStore, type SessionState } from "@/stores/session-store";
+import { useSessionStore, type SessionStateWithoutStream } from "@/stores/session-store";
 import {
   chatListState,
   countNeedsYouChats,
@@ -27,7 +27,7 @@ import {
 import { useAnswerFor } from "./send-every-chat";
 
 interface HostSessions {
-  sessions: Record<string, SessionState>;
+  sessions: Record<string, SessionStateWithoutStream>;
 }
 
 const selectHeldQuestionChats = ({ sessions }: HostSessions) => listHeldQuestionChats(sessions);

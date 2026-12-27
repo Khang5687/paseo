@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { UserMessageImageAttachment } from "@/types/stream";
-import { useSessionStore } from "@/stores/session-store";
+import { useSessionStreamStore } from "@/stores/session-store";
 import { parsePinStatuses, replyAfterItem, type PinStatus } from "./checklist";
 import { selectNumberedPhotos, useMarkupStore, type MarkedPhoto } from "./store";
 
@@ -48,7 +48,7 @@ function Checklist({
   photos: readonly MarkedPhoto[];
 }): ReactElement {
   const { t } = useTranslation();
-  const reply = useSessionStore((state) => {
+  const reply = useSessionStreamStore((state) => {
     const session = state.sessions[serverId];
     if (!session) return "";
     // Oldest first: the head holds the newest items, still being written.

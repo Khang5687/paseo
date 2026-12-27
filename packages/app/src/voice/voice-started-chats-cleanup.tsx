@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useVoiceOptional } from "@/contexts/voice-context";
-import { useSessionStore } from "@/stores/session-store";
+import { useSessionStore, useSessionStreamStore } from "@/stores/session-store";
 import {
   archiveVoiceStartedChat,
   judgeVoiceStartedChat,
@@ -27,7 +27,7 @@ function VoiceStartedChatWatcher({ chat }: { chat: VoiceStartedChat }) {
   const voice = useVoiceOptional();
   const isInVoice = voice?.isVoiceModeForAgent(serverId, agentId) ?? false;
   const agent = useSessionStore((state) => state.sessions[serverId]?.agents.get(agentId) ?? null);
-  const hasTimelineItems = useSessionStore((state) => {
+  const hasTimelineItems = useSessionStreamStore((state) => {
     const session = state.sessions[serverId];
     return (
       (session?.agentStreamTail.get(agentId)?.length ?? 0) > 0 ||
