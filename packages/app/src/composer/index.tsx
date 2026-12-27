@@ -1746,9 +1746,8 @@ function ComposerContentImpl({
       // typed plus the spoken mark: its text may also become a title, a branch or a command, so
       // only the parent knows which part reaches the agent.
       if (onSubmitMessageRef.current) {
-        const words = (await finalText) ?? text;
         await onSubmitMessageRef.current({
-          text: words,
+          text,
           attachments: submitAttachments,
           cwd,
           spoken,
@@ -2063,10 +2062,14 @@ function ComposerContentImpl({
     ],
   );
 
-  /** The name of a command says what to do with it, so a command waits for its last letter. */
-  const whenNamed = useCallback(
+  /**
+   * These stay in the box until their last letter is in: the name of a command says what to do with
+   * it, and the first message of a new chat is on no list that an app closed right now would keep.
+   */
+  const whenWhole = useCallback(
     (payload: MessagePayload, deliver: (payload: MessagePayload) => void) => {
-      if (!payload.finalText || !payload.text.startsWith("/")) {
+      const staysInBox = payload.text.startsWith("/") || onSubmitMessageRef.current;
+      if (!payload.finalText || !staysInBox) {
         deliver(payload);
         return;
       }
@@ -2106,8 +2109,8 @@ function ComposerContentImpl({
   );
 
   const handleSubmit = useCallback(
-    (payload: MessagePayload) => whenNamed(payload, submitPayload),
-    [submitPayload, whenNamed],
+    (payload: MessagePayload) => whenWhole(payload, submitPayload),
+    [submitPayload, whenWhole],
   );
 
   const handlePickImage = useCallback(async () => {
@@ -2416,8 +2419,8 @@ function ComposerContentImpl({
   );
 
   const handleQueue = useCallback(
-    (payload: MessagePayload) => whenNamed(payload, queuePayload),
-    [queuePayload, whenNamed],
+    (payload: MessagePayload) => whenWhole(payload, queuePayload),
+    [queuePayload, whenWhole],
   );
 
   // An open autocomplete owns the arrows; otherwise they may recall sent messages.

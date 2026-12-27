@@ -428,11 +428,9 @@ export async function dispatchComposerAgentMessage(
   });
   const clientMessageId = generateMessageId();
   const timestamp = new Date();
-  const shownText = (words: string) =>
-    agentMessageText(words, input.spoken) || appendTodoRunResults("", input.runResults ?? []);
   const userMessage = createSentUserMessage({
     clientMessageId,
-    text: shownText(input.text),
+    text: shownWords(input, input.text),
     attachments: input.attachments,
     attachmentSubmitFormat: input.attachmentSubmitFormat,
     timestamp,
@@ -445,7 +443,7 @@ export async function dispatchComposerAgentMessage(
   );
   const finalText = input.finalText?.then((words) => {
     if (words !== input.text) {
-      input.submission.changeText(input.agentId, clientMessageId, shownText(words));
+      input.submission.changeText(input.agentId, clientMessageId, shownWords(input, words));
     }
     return words;
   });
@@ -454,7 +452,7 @@ export async function dispatchComposerAgentMessage(
     const outboxEntry = buildOutboxEntry(input, {
       id: clientMessageId,
       text: input.text,
-      shownText: shownText(input.text),
+      shownText: shownWords(input, input.text),
       activeTurnBehavior: input.activeTurnBehavior ?? null,
     });
     if (outboxEntry && input.outbox) {
@@ -617,7 +615,8 @@ function buildOptimisticQueueItem(input: {
   };
 }
 
-function shownInQueue(
+/** A message in the chat or the queue. Run results sent with no words of his own show themselves. */
+function shownWords(
   input: Pick<DispatchComposerAgentMessageInput, "spoken" | "runResults">,
   words: string,
 ): string {
@@ -664,7 +663,7 @@ export async function enqueueComposerAgentMessage(
 ): Promise<string | null> {
   const activeTurnBehavior: AgentActiveTurnBehavior = input.activeTurnBehavior ?? "queue";
   const trimmed = input.text.trim();
-  const shownText = shownInQueue(input, trimmed);
+  const shownText = shownWords(input, trimmed);
   if (!shownText && input.attachments.length === 0) return null;
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
@@ -674,7 +673,7 @@ export async function enqueueComposerAgentMessage(
   const finalText = input.finalText?.then((words) => {
     if (words !== trimmed) {
       optimistic.rollback();
-      const text = shownInQueue(input, words);
+      const text = shownWords(input, words);
       optimistic = showInQueue(input, { messageId, text, wirePayload });
     }
     return words;

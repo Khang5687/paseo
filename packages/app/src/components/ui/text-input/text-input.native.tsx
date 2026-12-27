@@ -248,7 +248,8 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     const hearLastWords = useCallback(
       (text: string) => {
         leftBehindTextRef.current = text;
-        const next = lastWordsRef.current?.hear(text, changedAtRef.current) ?? "";
+        if (!lastWordsRef.current) return;
+        const next = lastWordsRef.current.hear(text, changedAtRef.current);
         if (next === carriedRef.current.text) return;
         replaceText(next, { start: next.length, end: next.length });
         carriedRef.current = { text: next, at: performance.now() };

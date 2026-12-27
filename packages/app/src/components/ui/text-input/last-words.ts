@@ -4,21 +4,26 @@ import { KeyboardController, KeyboardEvents } from "react-native-keyboard-contro
 /** For a keyboard that never says it closes. */
 const CLOSE_LIMIT_MS = 300;
 /**
- * A keyboard that stays open, or floats, gives no sign that its last letter is in. Letters that
- * reach the phone within this time belong to the message, later ones to the next: a finger needs
+ * Android's keyboard has its last letter in by then. On a keyboard that stays open, what reaches
+ * the phone within this time belongs to the message, and later letters to the next: a finger needs
  * longer from Send back to a key.
  */
-const NO_SIGN_MS = 150;
+const LAST_LETTER_MS = 150;
 /** For an input that never says its focus is gone. */
 const FOCUS_LIMIT_MS = 100;
+
+const isAndroid = () => Platform.OS === "android";
 
 /**
  * Listens to an input whose text is on its way, until the keyboard has handed over its last word.
  *
  * A keyboard is another program: a tap on Send can overtake the letter before it, and an input
  * that loses its focus hears nothing more. So the input keeps its focus while the keyboard is asked
- * to close. The keyboard takes its keys and that request in the order they came, so once it
- * closes, every letter from before the tap is in, and none from after it.
+ * to close. Up to Android 15 the keyboard takes its keys and that request in the order they came,
+ * so once it closes, every letter from before the tap is in. Android 16 starts to close it without
+ * asking it, so that sign alone is too early there, and `LAST_LETTER_MS` counts too.
+ *
+ * iOS settles its last word while the input lets go of its focus, so there it lets go at once.
  */
 export class LastWords {
   readonly heard: Promise<string>;
@@ -29,25 +34,30 @@ export class LastWords {
   private isOver = false;
   private resolve: (text: string) => void = () => {};
   private timer: ReturnType<typeof setTimeout>;
+  private readonly startedAt = performance.now();
   private readonly subscriptions: { remove(): void }[] = [];
 
   constructor(
     private text: string,
-    /** When his finger was on Send, on the clock of `performance.now()`. */
+    /** When his finger was on Send. Only Android has it on the clock of a change's time. */
     private readonly pressedAt: number,
     private readonly input: { blur(): void; giveFocusToNext(): void; onOver(): void },
   ) {
     this.heard = new Promise((resolve) => {
       this.resolve = resolve;
     });
-    this.timer = setTimeout(this.letGo, NO_SIGN_MS);
+    this.timer = setTimeout(this.letGo, isAndroid() ? LAST_LETTER_MS : 0);
     // Timers stand still while Android has the app in the background.
     this.subscriptions.push(AppState.addEventListener("change", this.end));
   }
 
   /** `reportedAt` is when the phone got this change. Returns what he has of his next message. */
   hear(text: string, reportedAt: number): string {
-    const isOfNext = !this.closesKeyboard && reportedAt - this.pressedAt > NO_SIGN_MS;
+    const isOfNext =
+      isAndroid() &&
+      this.isLeftBehind &&
+      !this.closesKeyboard &&
+      reportedAt - this.pressedAt > LAST_LETTER_MS;
     // A tone put on the last word late is no new letter.
     if (isOfNext && text.startsWith(this.text)) return text.slice(this.text.length);
     this.text = text;
@@ -57,13 +67,14 @@ export class LastWords {
   closeKeyboard(): void {
     if (this.closesKeyboard) return;
     this.closesKeyboard = true;
-    // iOS settles its word while the input lets go of its focus.
-    if (Platform.OS !== "android") {
+    if (!isAndroid()) {
       this.letGo();
       return;
     }
     if (!KeyboardController.isVisible()) return;
-    this.subscriptions.push(KeyboardEvents.addListener("keyboardWillHide", this.letGo));
+    const handleClosing = () =>
+      this.setTimer(this.letGo, this.startedAt + LAST_LETTER_MS - performance.now());
+    this.subscriptions.push(KeyboardEvents.addListener("keyboardWillHide", handleClosing));
     this.setTimer(this.letGo, CLOSE_LIMIT_MS);
     void KeyboardController.dismiss({ keepFocus: true });
   }

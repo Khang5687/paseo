@@ -147,9 +147,11 @@ describe("the last word of a message", () => {
     // The box is empty at the tap, and stays empty.
     expect(editor.current!.getText()).toBe("");
     expect(phone.inputs.filter((input) => !input.isHidden)).toHaveLength(1);
+    // Android 16 closes the keyboard before it has handed over its last letter.
+    await keyboardCloses();
     late.forEach(type);
     expect(sent).toEqual([]);
-    await keyboardCloses();
+    await wait(150);
     expect(sent).toEqual([whole]);
     expect(changes).toEqual([]);
     expect(editor.current!.getText()).toBe("");
@@ -210,6 +212,19 @@ describe("the last word of a message", () => {
     expect(editor.current!.getText()).toBe("");
     await wait(150);
     expect(sent).toEqual(["OK chậm"]);
+  });
+
+  it("on iOS all the old input says is of the queued message", async () => {
+    Object.assign(Platform, { OS: "ios" });
+    type("goin");
+    send({ closesKeyboard: false });
+    // The clock of a touch stands still while an iPhone sleeps, the clock of a change does not.
+    type("going", -3_600_000);
+    await wait(0);
+    expect(sent).toEqual(["going"]);
+    expect(editor.current!.getText()).toBe("");
+    type("n");
+    expect(editor.current!.getText()).toBe("n");
   });
 
   it("a keyboard that never says it closes holds a message no longer than 0.3 seconds", async () => {

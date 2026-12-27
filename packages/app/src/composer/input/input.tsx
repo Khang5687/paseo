@@ -1175,7 +1175,6 @@ interface QueueMessageContext {
   allowEmptySubmit: boolean;
   cwd: string;
   onQueue: ((payload: MessagePayload) => void) | undefined;
-  replaceText: (text: string) => void;
   returnToRestingSize: () => void;
   finishWord: () => Promise<string> | null;
 }
@@ -1193,7 +1192,6 @@ function queueMessageImpl(ctx: QueueMessageContext): void {
     cwd: ctx.cwd,
     spoken: ctx.spoken,
   });
-  ctx.replaceText("");
 }
 
 function computeIsRealtimeVoiceForAgent(
@@ -2007,7 +2005,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           allowEmptySubmit,
           cwd,
           onQueue,
-          replaceText,
           returnToRestingSize,
           finishWord,
         }),
@@ -2017,7 +2014,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         cwd,
         finishWord,
         onQueue,
-        replaceText,
         returnToRestingSize,
         spokenDrafts,
         voiceTargetKey,
@@ -2098,8 +2094,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       [onSelectionChangeCallback],
     );
 
-    const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
     const hasHardwareKeyboard = useHardwareKeyboardPresent();
+    const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
     const shouldSubmitOnEnter = resolveShouldSubmitOnEnter({
       supportsConfigurableComposerSendKeys,
       hasHardwareKeyboard,
