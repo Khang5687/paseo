@@ -2,6 +2,7 @@ import {
   AgentModeUnavailableError,
   AgentTurnBusyError,
   AgentTurnChangedError,
+  AgentTurnStartTimeoutError,
   isCommand,
   takeOverOnceAccepted,
   type PromptDispatchDisposition,
@@ -1376,7 +1377,26 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     if (inbox) hold(recipientId, inbox, getErrorMessage(error).slice(0, MAX_HELD_REASON));
     report(error, recipientId, request.messageIds);
     reportNotStarted(recipientId, [...notStarted], error);
+    if (error instanceof AgentTurnStartTimeoutError) {
+      void error.started.then(
+        () => settleLateStart(recipientId, messages, stopped),
+        () => undefined,
+      );
+    }
     return "done";
+  }
+
+  /** The turn started after the wait for it was over, so these are sent and may not go out again. */
+  async function settleLateStart(
+    recipientId: string,
+    messages: Admitted[],
+    stopped: () => boolean,
+  ): Promise<void> {
+    if (closed) return;
+    await complete(recipientId, messages.filter(isQueued), "turn_started", {
+      interruptedRunningTurn: false,
+    });
+    await reopenHeld(recipientId, stopped);
   }
 
   /** Dispatch one batch. A batch that finds the recipient stopped, or busy when idle-only, stays queued. */

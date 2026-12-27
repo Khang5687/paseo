@@ -37,6 +37,8 @@ export interface ProviderSwitchTurn {
   beforeDispatch?: () => Promise<void>;
   /** Claims the prompt when the target provider admits it. */
   admit?: () => boolean;
+  /** See {@link AgentPromptSubmissionOptions.fromQueue}. */
+  fromQueue?: boolean;
 }
 
 /**
@@ -67,6 +69,7 @@ export async function startProviderSwitchTurn(
           switchReservationToken,
           admit: turn.admit,
           caller: turn.caller,
+          fromQueue: turn.fromQueue,
           ...(turn.authorsByMessageId?.size ? { authorsByMessageId: turn.authorsByMessageId } : {}),
           runOptions: {
             clientMessageId: messageId,
@@ -97,6 +100,7 @@ type QueuedSwitchDispatch = Pick<
   | "activeTurnBehavior"
   | "clearPendingPermissions"
   | "unarchive"
+  | "fromQueue"
   | "logger"
 > & {
   providerSwitch: QueuedProviderSwitch;
@@ -128,6 +132,7 @@ export async function runQueuedProviderSwitch(
       messageId,
       interruptRunning: !queued.idleOnly,
       admit: queued.admit,
+      fromQueue: queued.fromQueue,
     });
   } catch (error) {
     if (error instanceof AgentAlreadyOnProviderError) {
