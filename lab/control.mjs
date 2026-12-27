@@ -522,6 +522,111 @@ async function straight(variant, link) {
 }
 
 /** PDFs inside the app: pages, scroll, zoom, a broken one. */
+/** Two fingers through the emulator's touch screen: each frame is the two points, in pixels. */
+function fingers(frames, { down = false, up = false } = {}) {
+  const device = shell("getevent -pl").split(/add device \d+: /).find((part) => part.includes("virtio_input_multi_touch_1\"")).split("\n")[0].trim();
+  const most = Number(shell(`getevent -lp ${device}`).match(/ABS_MT_POSITION_X .*max (\d+)/)[1]);
+  const lines = [];
+  const send = (type, code, value) => lines.push(`sendevent ${device} ${type} ${code} ${value}`);
+  frames.forEach((points, nth) => {
+    points.forEach(([x, y], slot) => {
+      send(3, 47, slot);
+      if (down && nth === 0) send(3, 57, 100 + slot);
+      send(3, 53, Math.round((x / 1080) * most));
+      send(3, 54, Math.round(((y + 12) / 2400) * most));
+      send(3, 58, 512);
+    });
+    if (down && nth === 0) send(1, 330, 1);
+    send(0, 0, 0);
+  });
+  if (up) {
+    for (const slot of [0, 1]) {
+      send(3, 47, slot);
+      send(3, 57, 4294967295);
+    }
+    send(1, 330, 0);
+    send(0, 0, 0);
+  }
+  writeFileSync("/tmp/fingers.sh", lines.join("\n"));
+  adb("push", "/tmp/fingers.sh", "/data/local/tmp/fingers.sh");
+  shell("sh /data/local/tmp/fingers.sh");
+}
+/** Fingers above each other, `gap` apart around a middle that wanders. */
+const pinchPath = (fromGap, toGap, fromY, toY, steps = 25) =>
+  Array.from({ length: steps + 1 }, (_, n) => {
+    const gap = fromGap + ((toGap - fromGap) * n) / steps;
+    const y = fromY + ((toY - fromY) * n) / steps;
+    return [[540, y - gap / 2], [540, y + gap / 2]];
+  });
+async function framesWhileStill() {
+  shell(`dumpsys gfxinfo ${APP} reset`);
+  await sleep(4000);
+  return Number(shell(`dumpsys gfxinfo ${APP}`).match(/Total frames rendered: (\d+)/)[1]);
+}
+/** Pages too big for 64 MB must come to rest: no new frames while nobody touches the screen. */
+async function bigScreens(variant) {
+  for (const [name, w, h, density, turn] of [["tall", 3168, 4400, 1200, false], ["side", 1440, 3168, 640, true]]) {
+    const at = (step) => `${variant}-big-${name}-${step}`;
+    try {
+      shell(`wm size ${w}x${h}`);
+      shell(`wm density ${density}`);
+      await clean();
+      await ask("route", { path: "/settings/chat" });
+      await sleep(5000);
+      console.log(at("settings page"), "frames in 4 s at rest", await framesWhileStill());
+      await clean();
+      await openFromChat("hundred-pages.pdf");
+      await sleep(5000);
+      if (turn) {
+        shell("settings put system accelerometer_rotation 0; settings put system user_rotation 1");
+        await sleep(8000);
+      }
+      const [wide, high] = turn ? [h, w] : [w, h];
+      console.log(at("open"), "frames in 4 s at rest", await framesWhileStill());
+      picture(at("open"));
+      for (let step = 1; step <= 4; step += 1) {
+        shell(`input swipe ${wide / 2} ${Math.round(high * 0.8)} ${wide / 2} ${Math.round(high * 0.5)} 900`);
+        await sleep(6000);
+        console.log(at(`step ${step}`), "frames in 4 s at rest", await framesWhileStill());
+        picture(at(`step-${step}`));
+      }
+      console.log(shell(`dumpsys meminfo ${APP} | grep -E 'TOTAL PSS|Graphics:|Native Heap:' | head -3`));
+    } catch (error) {
+      failed = true;
+      console.log(at("FAILED"), error.message);
+      picture(at("failed"));
+    }
+    shell("settings put system user_rotation 0");
+  }
+  shell("wm size 1080x2376");
+  shell("wm density 480");
+  await sleep(3000);
+}
+async function pinch(variant) {
+  const at = (step) => `${variant}-pinch-${step}`;
+  try {
+    await clean();
+    await openFromChat("hundred-pages.pdf");
+    await sleep(2500);
+    fingers(pinchPath(640, 1500, 1300, 1300), { down: true, up: true });
+    await sleep(1500);
+    picture(at("1-opened"));
+    // The middle wanders 300 down, then the fingers close with it still: the page must not jump.
+    fingers(pinchPath(1300, 700, 1200, 1500), { down: true });
+    await sleep(800);
+    picture(at("2-closing"));
+    fingers(pinchPath(700, 120, 1500, 1500));
+    await sleep(800);
+    picture(at("3-closed"));
+    fingers(pinchPath(120, 110, 1500, 1500, 3), { up: true });
+    await sleep(1500);
+    picture(at("4-lifted"));
+  } catch (error) {
+    failed = true;
+    console.log(at("FAILED"), error.message);
+    picture(at("failed"));
+  }
+}
 async function pdfs(variant, link) {
   const at = (step) => `${variant}-${link}-pdf-${step}`;
   const place = async () =>
@@ -621,6 +726,12 @@ for (const variant of variants) {
         continue;
       }
       if (LAB.startsWith("p")) {
+        if (link === "direct") {
+          console.log("copy during a save", JSON.stringify(await ask("copyDuringSave").catch((error) => error.message)));
+          shell("rm -rf /sdcard/Download/Paseo/*");
+          await pinch(variant);
+          await bigScreens(variant);
+        }
         await pdfs(variant, link);
         continue;
       }

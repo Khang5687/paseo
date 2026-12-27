@@ -143,6 +143,29 @@ const commands = {
     useDownloadStore.setState({ downloads: new Map([["lab", download]]), activeDownloadId: "lab" });
     return null;
   },
+  /** The slowest "Copy" while a 300 MB file is being saved to Downloads. */
+  copyDuringSave: async () => {
+    const { File, Paths } = require("expo-file-system");
+    const source = new File(Paths.cache, "lab-300.bin");
+    if (source.exists) source.delete();
+    source.create();
+    const block = new Uint8Array(1 << 20);
+    for (let left = 300; left > 0; left -= 1) source.write(block, { append: true });
+    let done = false;
+    const start = Date.now();
+    const save = require("../modules/paseo-files")
+      .paseoFiles.saveToDownloads(source.uri, source.size, "Paseo", "lab-300.bin", "application/octet-stream")
+      .then(String, String)
+      .finally(() => (done = true));
+    const waits = [];
+    while (!done) {
+      const from = Date.now();
+      await require("expo-clipboard").setStringAsync("lab");
+      waits.push(Date.now() - from);
+    }
+    source.delete();
+    return { result: await save, saveMs: Date.now() - start, copies: waits.length, slowestCopyMs: Math.max(...waits) };
+  },
   settings: ({ updates }) => require("./hooks/use-settings").persistAppSettings(updates).then(() => null),
   /** What the tap on "<file> is ready" does. */
   sentFile: (args) => require("./send-to/store").useSendToStore.getState().tap(args),
