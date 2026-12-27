@@ -12,12 +12,15 @@ const log = (what, value) => `globalThis.__lab?.(${JSON.stringify(what)}, ${valu
 patch(
   "packages/app/src/components/ui/text-input/text-input.native.tsx",
   ["        // Soft and hardware keyboards type", `        ${log("change", "nextText")}\n        // Soft and hardware keyboards type`],
-  ["          textRef.current = nextText;\n          bumpTextRevision();\n          if", `          textRef.current = nextText;\n          ${log("replace", "nextText")}\n          bumpTextRevision();\n          if`],
+  readFileSync("packages/app/src/components/ui/text-input/text-input.native.tsx", "utf8").includes("const replaceText = useCallback")
+    ? ["        textRef.current = nextText;\n        bumpTextRevision();\n        // The new", `        textRef.current = nextText;\n        ${log("replace", "nextText")}\n        bumpTextRevision();\n        // The new`]
+    : ["          textRef.current = nextText;\n          bumpTextRevision();\n          if", `          textRef.current = nextText;\n          ${log("replace", "nextText")}\n          bumpTextRevision();\n          if`],
   // The build with last-words.ts has a second way to empty the box.
   ...(readFileSync("packages/app/src/components/ui/text-input/text-input.native.tsx", "utf8").includes("leftBehindTextRef")
     ? [
         ["            textRef.current = \"\";\n", `            textRef.current = "";\n            ${log("reset", '""')}\n`],
-        ["      leftBehindTextRef.current = text;\n", `      leftBehindTextRef.current = text;\n      ${log("late", "text")}\n`],
+        ["        leftBehindTextRef.current = text;\n", `        leftBehindTextRef.current = text;\n        ${log("late", "text")}\n`],
+        ["        onBlur?.(event);\n", `        onBlur?.(event);\n        ${log("phone let go at", "Math.round(event.timeStamp - lastWordsRef.current?.pressedAt)")}\n`],
       ]
     : [["          textRef.current = \"\";\n", `          textRef.current = "";\n          ${log("reset", '""')}\n`]]),
 );
@@ -33,13 +36,17 @@ const box = "packages/app/src/components/ui/text-input/text-input.native.tsx";
 const drop = "            resetTextRef.current = nextText;\n";
 if (readFileSync(box, "utf8").includes(drop)) patch(box, [drop, `            ${log("dropped", "nextText")}\n${drop}`]);
 patch("packages/app/src/composer/input/use-send-tap-guard.ts", [
-  "      if (guard.allowsPress()) press();",
-  `      ${log("other button", "guard.allowsPress()")}\n      if (guard.allowsPress()) press();`,
+  "if (guard.allowsPress()) press",
+  `${log("other button", "guard.allowsPress()")}\n      if (guard.allowsPress()) press`,
 ]);
 const words = "packages/app/src/components/ui/text-input/last-words.ts";
 if (existsSync(words))
   patch(
     words,
     ["    this.isLettingGo = true;\n", `    this.isLettingGo = true;\n    ${log("letting go", '""')}\n`],
+    ["    this.timer = setTimeout(this.letGo, NO_SIGN_MS);\n", `    this.timer = setTimeout(this.letGo, NO_SIGN_MS);\n    ${log("app heard the press after", "Math.round(performance.now() - pressedAt)")}\n`],
+    ["    const isOfNext", `    ${log("phone got it at", "Math.round(reportedAt - this.pressedAt)")}\n    const isOfNext`],
+    [`"keyboardWillHide", this.letGo)`, `"keyboardWillHide", () => { ${log("will hide", "Math.round(performance.now() - this.pressedAt)")} this.letGo(); })`],
+    ["this.setTimer(this.letGo, CLOSE_LIMIT_MS)", `this.setTimer(() => { ${log("no sign", "Math.round(performance.now() - this.pressedAt)")} this.letGo(); }, CLOSE_LIMIT_MS)`],
     ["    this.isOver = true;\n", `    this.isOver = true;\n    ${log("heard", "this.text")}\n`],
   );

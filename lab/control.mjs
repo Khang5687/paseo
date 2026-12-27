@@ -478,7 +478,11 @@ for (const variant of variants) {
             const seen = shown().toLowerCase().trim();
             await clear();
             if (!seen) return console.log("glide", word, "gave nothing");
-            await wholeWord(quiet, `${variant} Send behind a glided word`, seen, () => glide(word, 20));
+            await wholeWord(quiet, `${variant} Send behind a glided word`, `ok ${seen}`, async () => {
+              press("ok ");
+              await sleep(900);
+              glide(word, 20);
+            });
           });
       late = 2000;
       await sleep(3000);
@@ -496,16 +500,19 @@ for (const variant of variants) {
             if (i === 0) picture(slug("queued"));
           }, { busy: true });
         });
-      for (let i = 0; i < 3; i += 1)
+      for (let i = 0; i < 5; i += 1)
         await step(`queued pair ${i}`, async () => {
           await host.sendAgentMessage(agents[busy], "work");
           await sleep(1500);
           await openKeyboard();
           await ask("written");
+          press("hi");
+          await sleep(1200);
+          // Send lifts at 30 ms, and the next message starts this long after.
+          const start = 30 + [90, 130, 180, 130, 180][i];
           touch([
-            ...keysAt("hi", 100),
-            { at: sendAt, down: 200, up: 230 },
-            ...keysAt("next", 90).map((key) => ({ ...key, down: key.down + 330, up: key.up + 330 })),
+            { at: sendAt, down: 0, up: 30 },
+            ...keysAt("next", 90).map((key) => ({ ...key, down: key.down + start, up: key.up + start })),
           ]);
           await sleep(2500);
           const left = shown().toLowerCase();
