@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { View } from "react-native";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { STATUS_RING_PERIOD_MS, STATUS_RING_STEPS } from "@/components/status-ring/geometry";
 import { type IndicatorLoop, useIndicatorLoop } from "./loop.web";
 import { INDICATOR_STEP_MS } from "./steps";
@@ -55,7 +55,16 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = "";
+  vi.useRealTimers();
 });
+
+/** Lets the loops look whether one of them is on screen, and waits for the answer. */
+async function letLoopsLook(): Promise<void> {
+  vi.advanceTimersByTime(3_000);
+  for (let frame = 0; frame < 3; frame += 1) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+}
 
 function mountIndicators(host: HTMLElement = document.body): {
   ring: Animation;
@@ -152,28 +161,37 @@ it.each([
       scroller.style.display = "block";
     },
   },
-])("holds a loop that is $way, and shows it in step when it is back", async ({ hide, show }) => {
-  const scroller = document.createElement("div");
-  scroller.style.cssText = "height: 100px; overflow: auto";
-  document.body.appendChild(scroller);
-  const { ring, shimmer } = mountIndicators(scroller);
-  const spacer = document.createElement("div");
-  spacer.style.height = "2000px";
-  scroller.appendChild(spacer);
-  const gridOrigin = Number(ring.startTime);
-  const states = () => [ring.playState, shimmer.playState];
+])(
+  "holds the loops while they are $way, and shows them in step after it",
+  async ({ hide, show }) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const scroller = document.createElement("div");
+    scroller.style.cssText = "height: 100px; overflow: auto";
+    document.body.appendChild(scroller);
+    const { ring, shimmer } = mountIndicators(scroller);
+    const spacer = document.createElement("div");
+    spacer.style.height = "2000px";
+    scroller.appendChild(spacer);
+    const gridOrigin = Number(ring.startTime);
+    const states = () => [ring.playState, shimmer.playState];
 
-  hide(scroller);
-  await expect.poll(states).toEqual(["paused", "paused"]);
+    await letLoopsLook();
+    expect(states()).toEqual(["running", "running"]);
+    hide(scroller);
+    await letLoopsLook();
+    expect(states()).toEqual(["paused", "paused"]);
 
-  show(scroller);
-  await expect.poll(states).toEqual(["running", "running"]);
-  expect(ring.startTime).toBe(gridOrigin);
-  const stepsSinceOrigin = (Number(shimmer.startTime) - gridOrigin) / INDICATOR_STEP_MS;
-  expect(stepsSinceOrigin).toBeCloseTo(Math.round(stepsSinceOrigin), 5);
-});
+    // At once, not at the next look.
+    show(scroller);
+    await expect.poll(states).toEqual(["running", "running"]);
+    expect(ring.startTime).toBe(gridOrigin);
+    const stepsSinceOrigin = (Number(shimmer.startTime) - gridOrigin) / INDICATOR_STEP_MS;
+    expect(stepsSinceOrigin).toBeCloseTo(Math.round(stepsSinceOrigin), 5);
+  },
+);
 
 it("keeps a loop running while its element passes outside the box it moves in", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const container = document.createElement("div");
   container.style.cssText = "position: relative; width: 50px; height: 20px; overflow: hidden";
   document.body.appendChild(container);
@@ -183,9 +201,28 @@ it("keeps a loop running while its element passes outside the box it moves in", 
   expect(loops).toHaveLength(2);
 
   // The shimmer starts 100 px left of the box, so neither element is in it now.
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await letLoopsLook();
   expect(loops.map((loop) => loop.playState)).toEqual(["running", "running"]);
 
   container.style.display = "none";
-  await expect.poll(() => loops.map((loop) => loop.playState)).toEqual(["paused", "paused"]);
+  await letLoopsLook();
+  expect(loops.map((loop) => loop.playState)).toEqual(["paused", "paused"]);
+});
+
+it("runs every loop again when one more appears where it shows", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { ring } = mountIndicators();
+  document.body.firstElementChild!.setAttribute("style", "display: none");
+  await letLoopsLook();
+  expect(ring.playState).toBe("paused");
+
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const second = createRoot(container);
+  act(() => second.render(<Indicators />));
+  await letLoopsLook();
+  expect(ring.playState).toBe("running");
+  act(() => second.unmount());
+  await letLoopsLook();
+  expect(ring.playState).toBe("paused");
 });

@@ -1,5 +1,6 @@
 {
   "pr": 725,
-  "title": "fix(app): running indicators stand still while they are off screen",
-  "tests": ["packages/app/src/components/indicator-motion/loop.web.browser.test.tsx"]
+  "title": "fix(app): running indicators stand still while none of them is on screen",
+  "tests": ["packages/app/src/components/indicator-motion/loop.web.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/running-indicators.spec.ts"]
 }

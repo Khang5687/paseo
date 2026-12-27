@@ -30,11 +30,76 @@ function currentStepStartMs(): number {
   return STEP_GRID_ORIGIN_MS + Math.floor(sinceOrigin / INDICATOR_STEP_MS) * INDICATOR_STEP_MS;
 }
 
+interface MountedLoop {
+  box: Element;
+  run(): void;
+  pause(): void;
+}
+
+const LOOK_INTERVAL_MS = 3_000;
+const mountedLoops = new Set<MountedLoop>();
+let resting = false;
+let lookTimer: ReturnType<typeof setTimeout> | null = null;
+let looker: IntersectionObserver | null = null;
+
+/**
+ * Pauses every loop while none of them is on screen: scrolled away, or in something that is not
+ * displayed. Chromium keeps ticking such a loop 60 times a second, at most of the cost of one that
+ * shows. One more loop beside a running one costs nothing, so they all run as soon as one shows.
+ *
+ * An observer may only stay while the loops are paused. While a `transform` loop runs, any
+ * IntersectionObserver in the document, and `content-visibility: auto`, makes Chromium run the main
+ * thread's whole frame for every step of it. So a look takes one answer and disconnects.
+ */
+function look(): void {
+  lookTimer = null;
+  const observer = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) {
+      runLoops();
+    } else if (!resting) {
+      resting = true;
+      for (const loop of mountedLoops) loop.pause();
+    }
+  });
+  looker = observer;
+  for (const loop of mountedLoops) observer.observe(loop.box);
+}
+
+function stopLooking(): void {
+  looker?.disconnect();
+  looker = null;
+  if (lookTimer !== null) clearTimeout(lookTimer);
+  lookTimer = null;
+}
+
+/** Runs the loops that rest, and looks again later. */
+function runLoops(): void {
+  stopLooking();
+  if (resting) {
+    resting = false;
+    for (const loop of mountedLoops) loop.run();
+  }
+  if (mountedLoops.size > 0) lookTimer = setTimeout(look, LOOK_INTERVAL_MS);
+}
+
+function mountLoop(loop: MountedLoop): () => void {
+  mountedLoops.add(loop);
+  loop.run();
+  // A look under way did not see this one.
+  if (looker || mountedLoops.size === 1) runLoops();
+  return () => {
+    mountedLoops.delete(loop);
+    if (mountedLoops.size > 0) return;
+    stopLooking();
+    resting = false;
+  };
+}
+
 /** The box an animated element moves in. The element itself can leave its box and come back. */
-function findStillBox(element: HTMLElement): Element | null {
+function findStillBox(element: HTMLElement): Element {
   let box = element.parentElement;
   while (box && box.getAnimations().length > 0) box = box.parentElement;
-  return box;
+  return box ?? document.documentElement;
 }
 
 /**
@@ -42,10 +107,6 @@ function findStillBox(element: HTMLElement): Element | null {
  *
  * The browser's animation engine runs it. A loop over `transform` or `opacity` is carried by the
  * compositor, so the page does no work per frame: no script, no style, no paint.
- *
- * It pauses while its box is not on screen, scrolled away or in something that is not displayed.
- * Chromium keeps ticking a running animation there: 60 times a second for one that is scrolled away,
- * and with the main thread for one that has no box at all.
  *
  * It is declared through the Web Animations API, not a CSS `@keyframes` rule, on purpose. A CSS
  * animation fires `animationiteration`, React listens for that event at the root, and a document
@@ -64,20 +125,16 @@ export function useIndicatorLoop(loop: IndicatorLoop | null): RefObject<View | n
       duration: loop.durationMs,
       iterations: Number.POSITIVE_INFINITY,
     });
-    const run = () => {
-      // An explicit start also keeps loops that start in the same commit exactly together.
-      animation.startTime = loop.phase === "shared" ? STEP_GRID_ORIGIN_MS : currentStepStartMs();
-    };
-    run();
-    const box = findStillBox(element);
-    if (!box) return () => animation.cancel();
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.at(-1)?.isIntersecting) animation.pause();
-      else if (animation.playState === "paused") run();
+    const unmountLoop = mountLoop({
+      box: findStillBox(element),
+      run() {
+        // An explicit start also keeps loops that start in the same commit exactly together.
+        animation.startTime = loop.phase === "shared" ? STEP_GRID_ORIGIN_MS : currentStepStartMs();
+      },
+      pause: () => animation.pause(),
     });
-    observer.observe(box);
     return () => {
-      observer.disconnect();
+      unmountLoop();
       animation.cancel();
     };
   }, [loop]);
