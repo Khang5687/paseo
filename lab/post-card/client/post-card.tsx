@@ -27,7 +27,7 @@ import {
   type Refusal,
 } from "../shared/post";
 import { Files, type OpenFile } from "./files";
-import { editKey, forget, isTyping, remember, useOlderWords, usePostMemory } from "./memory";
+import { editKey, forget, isTyping, remember, typingIn, useOlderWords, usePostMemory } from "./memory";
 import { makePostStyles, type PostStyles } from "./post-styles";
 import { ageText, cardTitle, clockText, noteText, problemText, shortAge, shortHost } from "./wording";
 import { PostText, Quote } from "./words";
@@ -75,21 +75,15 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
   const [details, setDetails] = useState(false);
 
   const close = () => remember(key, { typing: undefined });
-  // His words for the post stay in whatever way he leaves them. An empty box is no wish to post nothing.
-  const leaveEdit = useRef(() => {});
-  leaveEdit.current = () => {
-    if (typing?.what === "text") finishEdit(key, typing.text, card);
-    // Nothing asked yet, so the keyboard must not come up with the card next time.
-    else if (typing?.text.trim() === "") close();
-  };
   // Answered from another device while he typed: the edit must not wait for him out of sight.
   const orphan = !editable && kept.typing !== undefined;
   useEffect(() => {
     if (!orphan) return;
-    if (kept.typing?.what === "text") finishEdit(key, kept.typing.text, card);
+    if (kept.typing?.what === "text") leaveTyping(card);
     else close();
   }, [orphan]);
-  useEffect(() => () => leaveEdit.current(), []);
+  // Also when a new version comes: what he typed belongs to the text he saw.
+  useEffect(() => () => leaveTyping(card), [key]);
   const copyAndOpen = async () => {
     // One after the other: a page that opens takes the focus the clipboard needs. The answer leaves before the page
     // opens too, as the phone may freeze this app then.
@@ -115,9 +109,9 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
           onChange={(next) => isTyping(key) && remember(key, { typing: { ...typing, text: next } })}
           autoFocus={!wish || empty}
           onCancel={close}
-          onDone={wish ? () => answer("change", { wish: typing.text, text }) : () => leaveEdit.current()}
+          onDone={wish ? () => answer("change", { wish: typing.text, text }) : () => leaveTyping(card)}
           // A wish goes out with its button only, so closing the keyboard keeps it open.
-          onLeave={!wish ? () => leaveEdit.current() : empty ? close : null}
+          onLeave={!wish ? () => leaveTyping(card) : empty ? close : null}
           done={wish ? "Ask for it" : "Done"}
           blocked={busy || (empty && (wish || card.files.length === 0))}
           compact={compact}
@@ -198,6 +192,15 @@ function finishEdit(key: string, text: string, card: PostCard): void {
   if (!isTyping(key)) return;
   const empty = text.trim() === "" && card.files.length === 0;
   remember(key, { typing: undefined, ...(empty ? {} : { edit: text.trimEnd() === card.text.trimEnd() ? undefined : text }) });
+}
+
+/** His words for the post stay in whatever way he leaves them. */
+function leaveTyping(card: PostCard): void {
+  const key = editKey(card);
+  const typing = typingIn(key);
+  if (typing?.what === "text") finishEdit(key, typing.text, card);
+  // Nothing asked yet, so the keyboard must not come up with the card next time.
+  else if (typing?.text.trim() === "") remember(key, { typing: undefined });
 }
 
 /** The head while he types: one line, the rest of the room is for his words. */

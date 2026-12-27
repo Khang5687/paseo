@@ -1,13 +1,13 @@
 import type { PluginComposerPillItemProps, PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
 import { ComposerPill } from "@getpaseo/plugin/client/ui";
 import { isUnclear, type SendCard } from "../shared/approval";
+import { askAnew } from "./card-memory";
 import { useAnswer } from "./send-card";
 import { makeStyles, type CardStyles } from "./styles";
 import { useChatSends } from "./use-chat-sends";
-import { chatName, lineText, problemText } from "./wording";
+import { chatName, isTrouble, lineText, problemText } from "./wording";
 import { pillOf, shortWhen, useJustNow, WorkList, WorkRow } from "./work-list";
 
-const isTrouble = ({ state }: SendCard): boolean => state === "failed" || state === "unknown";
 const goesLater = ({ state }: SendCard): boolean => state === "scheduled" || state === "armed";
 const countsDown = ({ state }: SendCard): boolean => state === "holding";
 
@@ -16,7 +16,7 @@ export function WaitingSends({ agentId, openPopover }: PluginComposerPillItemPro
   const { rest, now, open } = useChatSends(agentId);
   const trouble = rest.filter(isTrouble);
   const counting = rest.filter(countsDown);
-  const waiting = rest.filter(({ state }) => state === "waiting");
+  const waiting = rest.filter((card) => card.state === "waiting" && !isTrouble(card));
   const unclear = trouble[0]?.messages.some(isUnclear) ?? false;
   const pill = pillOf([
     { count: trouble.length, one: unclear ? "Is it out?" : "Not sent", many: `${trouble.length} not sent`, icon: "TriangleAlert" },
@@ -80,7 +80,7 @@ const weight = (card: SendCard): number =>
   isTrouble(card) ? 0 : countsDown(card) ? 1 : card.state === "waiting" ? 2 : card.state === "sending" ? 3 : goesLater(card) ? 4 : 5;
 
 function SendRow({ card, rows, now, styles, onOpen }: { card: SendCard; rows: string; now: number; styles: CardStyles; onOpen: () => void }) {
-  const { answer, busy } = useAnswer(card, now, () => {});
+  const { answer, busy } = useAnswer(card, now, () => askAnew(card.id));
   const out = card.state === "sent";
   const canStop = goesLater(card) || countsDown(card);
   return (

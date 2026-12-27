@@ -375,6 +375,36 @@ for (const variant of variants) {
     for (const id of ids.splice(0)) await post("/withdraw", { profile: "personal", id }).catch(() => {});
     await gone("send-card");
 
+    await sleep(1500);
+    await film("w-another-chat-and-back", async () => {
+      mode("blocked,ok");
+      await askSend([{ text: "The older one." }], { chat_name: "Bill Turner", at: Date.now() / 1000 + 14 });
+      await waitFor("send-card");
+      await sleep(1800);
+      await tap("send-card-main");
+      await gone("send-card");
+      await askSend([{ text: "The newer one." }], { chat_name: "Mai" });
+      await waitFor("send-card");
+      await say("w1-newer-is-open");
+      await pillBox("message", "Not sent");
+      const names = async () => (await words()).filter((text) => /^The (older|newer) one/.test(text)).join(", ");
+      await say("w2-older-came-back");
+      console.log(variant, "open before:", await names());
+      await ask("go", { serverId, workspaceId: chats[poster] });
+      await sleep(4000);
+      await say("w3-other-chat");
+      await ask("go", { serverId, workspaceId: chats[manager] });
+      await waitFor("send-card");
+      await sleep(1500);
+      await say("w4-back");
+      await sleep(22_000);
+      await say("w5-one-tick-later");
+      console.log(variant, "open after:", await names());
+    });
+    mode("ok");
+    for (const id of ids.splice(0)) await post("/withdraw", { profile: "personal", id }).catch(() => {});
+    await gone("send-card");
+
     await askSend(oneFile, { at: Date.now() / 1000 + 6 * 3600 });
     await waitFor("send-card");
     await sleep(1500);

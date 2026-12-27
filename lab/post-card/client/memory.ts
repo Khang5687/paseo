@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { PostCard } from "../shared/post";
+import { chooseOpen, lastOpenIn, useKeepOpen } from "./copied/open-place";
 
 /** What the owner did to one card on this device. */
 interface PostMemory {
@@ -50,7 +51,9 @@ export function useOlderWords({ id, version }: PostCard): { words: string; drop(
   return { words, drop: () => forget(...Array.from({ length: version - 1 }, (_, older) => `${id}-${older + 1}`)) };
 }
 
-export const isTyping = (key: string): boolean => memory.get(key)?.typing !== undefined;
+export const typingIn = (key: string): PostMemory["typing"] => memory.get(key)?.typing;
+
+export const isTyping = (key: string): boolean => typingIn(key) !== undefined;
 
 export function remember(key: string, next: PostMemory): void {
   memory.set(key, { ...memory.get(key), ...next });
@@ -62,18 +65,15 @@ export function forget(...keys: string[]): void {
   for (const listener of listeners) listener();
 }
 
-/**
- * Which of a chat's cards shows in full: the one he opened, else the one he types in, else the oldest he never folded.
- * A `quiet` one shows only when he opened it. `key` tells the times apart that one card asks for him.
- */
-export function useOpenPost(cards: readonly { key: string; typingKey: string; quiet: boolean }[]) {
+/** Which of a chat's cards shows in full. */
+export function useOpenPost(chat: string, ready: boolean, cards: readonly { key: string; id: string; typingKey: string; quiet: boolean }[]) {
   const folded = (key: string) => memory.get(key)?.folded;
   const read = () => {
-    const turns = cards.filter(({ key, quiet }) => !quiet && folded(key) === undefined);
-    const chosen = cards.find(({ key }) => folded(key) === false) ?? turns.find(({ typingKey }) => isTyping(typingKey)) ?? turns[0];
-    return chosen?.key ?? null;
+    const candidates = cards.map((card) => ({ ...card, folded: folded(card.key), typed: isTyping(card.typingKey) }));
+    return chooseOpen(candidates, lastOpenIn(chat))?.key ?? null;
   };
   const openKey = useSyncExternalStore(subscribe, read, read);
+  useKeepOpen(chat, ready, cards.find(({ key }) => key === openKey)?.id);
   // Read on its own: his tap on the row of the card whose turn it is changes only this.
   const isOpened = () => openKey !== null && folded(openKey) === false;
   return {

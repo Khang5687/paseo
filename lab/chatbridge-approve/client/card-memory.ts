@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { chooseOpen, lastOpenIn, useKeepOpen } from "./open-place";
 
 /** One message he is typing in. */
 export interface Draft extends Edit {
@@ -103,14 +104,18 @@ export const isChange = ({ text, without }: Edit, asked: string): boolean => tex
 export const forgetEdits = (id: string): void =>
   change(id, { draft: undefined, changes: undefined, removed: undefined, folded: undefined });
 
+/** He took his yes back in the list, so it asks him again, though he folded it before. */
+export const askAnew = (id: string): void => change(id, { folded: undefined });
+
 /** He stopped its countdown, so he wants to see it, though he folded the same card before. */
 export const keepOpen = (id: string): void => change(id, { folded: false });
 
-/**
- * Which one of a chat's open cards shows in full: the one he opened, else the one he types in, else the oldest he never
- * folded. A `quiet` one shows only when he opened it. `key` tells the times apart that one card asks for him.
- */
-export function useOpenCard(cards: readonly { key: string; id: string; quiet: boolean }[]): {
+/** Which one of a chat's open cards shows in full. */
+export function useOpenCard(
+  chat: string,
+  ready: boolean,
+  cards: readonly { key: string; id: string; quiet: boolean }[],
+): {
   openKey: string | null;
   /** He opened it, as opposed to one that opens by itself. */
   opened: boolean;
@@ -118,11 +123,11 @@ export function useOpenCard(cards: readonly { key: string; id: string; quiet: bo
 } {
   const folded = (key: string) => memory.get(key)?.folded;
   const read = () => {
-    const turns = cards.filter(({ key, quiet }) => !quiet && folded(key) === undefined);
-    const chosen = cards.find(({ key }) => folded(key) === false) ?? turns.find(({ id }) => memory.get(id)?.draft) ?? turns[0];
-    return chosen?.key ?? null;
+    const candidates = cards.map((card) => ({ ...card, folded: folded(card.key), typed: memory.get(card.id)?.draft !== undefined }));
+    return chooseOpen(candidates, lastOpenIn(chat))?.key ?? null;
   };
   const openKey = useSyncExternalStore(subscribe, read, read);
+  useKeepOpen(chat, ready, cards.find(({ key }) => key === openKey)?.id);
   // Read on its own: his tap on the row of the card whose turn it is changes only this.
   const isOpened = () => openKey !== null && folded(openKey) === false;
   return {
