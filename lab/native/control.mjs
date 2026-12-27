@@ -2109,7 +2109,7 @@ async function readySession(variant) {
   };
   const forward = (minutes) => shell(`date @$(( $(date +%s) + ${minutes * 60} ))`);
   /** Real pushes, real taps on the notification, and the app from the list of apps. */
-  const oldTaps = async ([a, b, c]) => {
+  const oldTaps = async ([a, b, c], isLong) => {
     const dump = () => shell("uiautomator dump /sdcard/u.xml > /dev/null 2>&1; cat /sdcard/u.xml");
     const tapNotification = async (title) => {
       shell("cmd statusbar expand-notifications");
@@ -2150,6 +2150,11 @@ async function readySession(variant) {
     shell(`am stack remove ${task}; sleep 2; am kill ${APP}`);
     await sendPush(address, a, "finished", "Tap A");
     await step("old-tap-a", () => tapNotification("Tap A"));
+    // More taps than the app remembers, all in the window that tap A made.
+    for (let more = 0; isLong && more < 22; more += 1) {
+      shell(`am start -n ${APP}/.MainActivity ${tap(more % 2 ? a : c).extras}`);
+      await sleep(1200);
+    }
     await end();
     await sendPush(address, b, "finished", "Tap B");
     await step("old-tap-b", () => tapNotification("Tap B"));
@@ -2170,7 +2175,7 @@ async function readySession(variant) {
   };
   if (process.env.LABEL.includes("oldtaps")) {
     for (let time = 0; time < 3; time += 1)
-      await attempt(variant, "old-taps", () => oldTaps(chats.slice(5 + 3 * time, 8 + 3 * time)));
+      await attempt(variant, "old-taps", () => oldTaps(chats.slice(5 + 3 * time, 8 + 3 * time), time === 1));
     return client.close();
   }
   const targets = chats.slice(5, 11);
