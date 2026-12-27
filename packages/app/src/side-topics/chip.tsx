@@ -7,7 +7,7 @@ import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { pillStyles } from "@/components/ui/pill";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { usePillRowPress } from "@/composer/pill-row-taps";
-import { useComposerPillBody, useSharesPillRow } from "@/composer/pill-styles";
+import { useComposerPillLook, useSharesPillRow } from "@/composer/pill-styles";
 import { sideTopicsChip, type SideTopicsChip as SideTopicsChipState } from "./model";
 import { useAgentSideTopics, useHostSupportsSideTopics } from "./store";
 
@@ -55,7 +55,7 @@ function ChipPill({
   const [isHovered, setIsHovered] = useState(false);
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
-  const pillBody = useComposerPillBody();
+  const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
   const handlePress = usePillRowPress("side-topics", onPress);
   const bodyStyle = useMemo(
     () => [pillBody, isHovered && pillStyles.bodyActive],
@@ -74,9 +74,11 @@ function ChipPill({
       onHoverOut={handleHoverOut}
       style={bodyStyle}
       highlightStyle={pillStyles.bodyActive}
+      hitSlop={touchSlop.hitSlop}
     >
+      {touchSlop.area}
       <ThemedIcon size={14} uniProps={mutedIconColorMapping} />
-      <Text style={[pillStyles.label, isHovered && pillStyles.labelActive]}>
+      <Text style={[pillLabel, isHovered && pillStyles.labelActive]}>
         {sharesRow ? shortLabel : label}
       </Text>
       {chip.hasNew ? <View style={styles.dot} testID="btw-chip-dot" /> : null}

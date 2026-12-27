@@ -37,7 +37,7 @@ import {
   type IconButtonChromeState,
 } from "@/components/ui/icon-button-chrome";
 import { usePillRowPress, usePillRowTap } from "@/composer/pill-row-taps";
-import { useComposerPillBody } from "@/composer/pill-styles";
+import { useComposerPillLook } from "@/composer/pill-styles";
 import { Pill, PILL_ICON_SIZE, type PillProps } from "@/components/ui/pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
@@ -302,7 +302,7 @@ function ButtonControl({ view }: { view: ButtonView }) {
     [entry.key],
   );
   // Fork: inside the phone's status line a composer pill takes the line's form.
-  const pillBody = useComposerPillBody();
+  const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
   const composerPillStyle = useMemo(() => [pillBody, styles.composerPill], [pillBody]);
   const headerStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) =>
@@ -350,6 +350,8 @@ function ButtonControl({ view }: { view: ButtonView }) {
       label,
       trailing: pillChevron,
       style: composerPillStyle,
+      labelStyle: pillLabel,
+      touchSlop,
     };
     trigger = expanded ? (
       <ComposerMenuPill name={`button-${entry.key}`} {...pillProps} />

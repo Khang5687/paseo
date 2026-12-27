@@ -1,10 +1,16 @@
 import { createContext, useContext, useLayoutEffect } from "react";
 import { StyleSheet } from "react-native-unistyles";
 import { PILL_HEIGHT, pillStyles } from "@/components/ui/pill";
+import { useTouchSlop } from "@/components/ui/touch-slop";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import { SPACING } from "@/styles/theme";
 import type { PillRowTaps } from "./pill-row-taps";
-import { COMPOSER_STATUS_LINE_HEIGHT, useComposerStatusLine } from "./status-line";
+import {
+  COMPOSER_STATUS_LINE_HEIGHT,
+  COMPOSER_STATUS_LINE_SLOP,
+  useComposerStatusLine,
+} from "./status-line";
 
 export const COMPOSER_PILL_CLEARANCE = {
   compact: SPACING[2],
@@ -40,6 +46,10 @@ const statusLineStyles = StyleSheet.create((theme) => ({
     borderWidth: 0,
     backgroundColor: "transparent",
   },
+  labelOnPicture: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foreground,
+  },
 }));
 
 export interface ComposerPillRow {
@@ -73,8 +83,20 @@ export function useSharesPillRow(): boolean {
   return isCompact && row !== null && !row.hasOnePill;
 }
 
-/** The pill body for where the pill draws: the bordered pill, or its status-line form. */
-export function useComposerPillBody() {
+/**
+ * How the calling pill looks where it draws: the bordered pill, or its status-line form, which has
+ * no fill of its own. There its words stand on the background picture, and the picture is dimmed
+ * for text in the full text colour; muted words would reach only 3 to 1 (docs/skins.md).
+ */
+export function useComposerPillLook() {
   useCountedComposerPill();
-  return useComposerStatusLine() ? statusLineStyles.bodyLine : pillStyles.body;
+  const isInLine = useComposerStatusLine() !== null;
+  const hasArtBehind = useArtBehindContent();
+  const isOnPicture = isInLine && hasArtBehind;
+  return {
+    body: isInLine ? statusLineStyles.bodyLine : pillStyles.body,
+    label: isOnPicture ? statusLineStyles.labelOnPicture : pillStyles.label,
+    isOnPicture,
+    touchSlop: useTouchSlop(isInLine ? COMPOSER_STATUS_LINE_SLOP : null),
+  };
 }
