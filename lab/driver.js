@@ -175,6 +175,27 @@ const commands = {
     source.delete();
     return { result: await save, saveMs: Date.now() - start, copies: waits.length, slowestCopyMs: Math.max(...waits) };
   },
+  /** Two saves of one name to the picked folder at the same moment, again and again. */
+  twins: async ({ rounds }) => {
+    const { File, Paths } = require("expo-file-system");
+    const folder = (await require("./hooks/use-settings").getAppSettings()).downloadFolderUri;
+    const { paseoFiles } = require("../modules/paseo-files");
+    const refused = [];
+    for (let round = 1; round <= rounds; round += 1) {
+      const sources = ["a", "b"].map((which) => {
+        const source = new File(Paths.cache, `twin-${round}-${which}`);
+        if (source.exists) source.delete();
+        source.create();
+        source.write(`${round}${which}`.padEnd(3000, which));
+        return source;
+      });
+      await Promise.all(sources.map((source) =>
+        paseoFiles.saveToFolder(source.uri, source.size, folder, `twin-${round}.docx`, "application/octet-stream")
+          .catch((error) => refused.push(`${error.code} ${error.message}`.slice(0, 160)))));
+      for (const source of sources) source.delete();
+    }
+    return { folder, refused: refused.length, first: refused[0] };
+  },
   settings: ({ updates }) => require("./hooks/use-settings").persistAppSettings(updates).then(() => null),
   /** What the tap on "<file> is ready" does. */
   sentFile: (args) => require("./send-to/store").useSendToStore.getState().tap(args),

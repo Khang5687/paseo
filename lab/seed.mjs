@@ -45,6 +45,8 @@ writeFileSync(
   `${XML}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Every word of this letter came from the host.</w:t></w:r></w:p></w:body></w:document>`,
 );
 execFileSync("zip", ["-q", "-X", "-r", `${dir}/Thư gửi Ken (1).docx`, "."], { cwd: parts });
+mkdirSync(`${dir}/other`, { recursive: true });
+writeFileSync(`${dir}/other/report.docx`, randomBytes(400_000));
 writeFileSync(`${dir}/model.xyz`, randomBytes(5000));
 /** A plain PDF: big words to see the page, small ones to see how sharp a zoom is. */
 function pdf(pages) {
@@ -95,7 +97,7 @@ const git = (...rest) =>
 git("init", "-q", "-b", "main");
 git("add", "README.md");
 git("commit", "-qm", "init");
-const reply = ["The files are ready.", "`long.ts:300`", "`long.ts:20`", "`agent-lifecycle.md:751`", "`agent-lifecycle.md:400`", "`keyboard-shortcuts.md:139`", ...(process.env.LAB?.startsWith("vl") ? [] : [...OPENS, ...Object.keys(FILES)]).map((name) => `[${name}](<${dir}/${name}>)`)];
+const reply = ["The files are ready.", "`long.ts:300`", "`long.ts:20`", "`agent-lifecycle.md:751`", "`agent-lifecycle.md:400`", "`keyboard-shortcuts.md:139`", ...(process.env.LAB?.startsWith("vl") ? [] : [...OPENS, ...Object.keys(FILES)]).map((name) => `[${name}](<${dir}/${name}>)`), `[the other one](<${dir}/other/report.docx>)`];
 const made = await client.createWorkspace({
   source: { kind: "directory", path: dir },
   title: "Files",

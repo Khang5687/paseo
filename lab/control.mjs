@@ -689,6 +689,8 @@ async function varied(variant) {
     };
     shell("logcat -c");
     await step("kept-pick", async () => pick("plus", ["Show roots", "Cloud plus", "Work"]));
+    // "vft": only the files of one name; "vfn": all but the pictures of the note.
+    if (!LAB.startsWith("vft")) {
     await step("kept-ok", () => download("kept-ok", "report.docx"));
     for (const [name, size] of [["offline", 15], ["offline", 18], ["refuse", 15]]) {
       await step(`kept-${name}-${size}`, async () => {
@@ -713,6 +715,7 @@ async function varied(variant) {
     });
     mode("");
     await step("kept-back", () => download("kept-back", "report.docx"));
+    }
     await step("kept-hang-create", async () => {
       shell(`rm -rf /sdcard/Download/Paseo ${WORK}/*; mkdir -p /sdcard/Documents/Work`);
       const press = async (file) => {
@@ -735,11 +738,35 @@ async function varied(variant) {
       mode("");
       await sleep(5000);
       console.log(at("hang-create"), "after it answered", disk());
+      shell("rm -rf /sdcard/Documents/Work/*");
+      console.log(at("twins"), JSON.stringify(await ask("twins", { rounds: 60 })));
+      const twins = shell("find /sdcard/Documents/Work -type f -exec sha256sum {} +").trim().split("\n");
+      console.log(at("twins"), "120 saved,", twins.length, "files,", new Set(twins.map((row) => row.slice(0, 64))).size, "contents,",
+        twins.filter((row) => row.endsWith(".part")).length, "called .part; for example", twins.filter((row) => /twin-7[ .]/.test(row)).map((row) => row.slice(66)).join(" | "));
       await clean();
       await pick("again", ["Show roots", "Cloud plus", "Work"]);
     });
     mode("");
-    for (const size of [15, 18]) {
+    // The app itself: two downloads of one name wait in the folder and go on at the same moment.
+    await step("same-name", async () => {
+      shell(`rm -rf /sdcard/Download/Paseo ${WORK}/*`);
+      mode("hang-create");
+      for (const link of ["report.docx", "the other one"]) {
+        await openFromChat(link);
+        const [x, y, w, h] = (await ask("texts")).find((text) => text.words === "Download").box;
+        shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+        await sleep(4000);
+        shell("input keyevent 4");
+        await sleep(1500);
+      }
+      mode("");
+      await sleep(8000);
+      picture(at("same-name"));
+      for (const row of shell(`find ${WORK} /sdcard/Download/Paseo -type f -exec sha256sum {} + || true`).trim().split("\n").filter(Boolean))
+        console.log(at("same-name"), row.slice(66), { [sha(`${dir}/report.docx`)]: "the first", [sha(`${dir}/other/report.docx`)]: "the other" }[row.slice(0, 64)] ?? "OTHER BYTES");
+    });
+    if (LAB.startsWith("vft")) return console.log(shell("logcat -d -s LabCloud:I | cut -c34-").trim());
+    for (const size of LAB.startsWith("vfn") ? [] : [15, 18]) {
       for (const language of ["en", "vi", "ru", "fr", "ar"]) {
         await step(`note-${size}-${language}`, async () => {
           await ask("settings", { updates: { uiBaseFontSize: size, contentFontSize: size } });
