@@ -417,6 +417,16 @@ describe("resource ceilings", () => {
     expect(blockingMs).toBeLessThan(200);
   });
 
+  test("gives up on a picture that takes too long and goes on with the next one", async () => {
+    const images = [{ data: makePng(4864, 2524, "noise"), mimeType: "image/png" }];
+
+    const stuck = preprocessImages({ images, limits: { timeoutMs: 1 } });
+    const next = preprocessImages({ images });
+
+    await expect(stuck).rejects.toBeInstanceOf(ImageDecodeError);
+    expect(await next).toHaveLength(1);
+  });
+
   test("exposes a byte ceiling below the 5MB provider limit", () => {
     expect(MAX_IMAGE_BYTES).toBeLessThan(5 * 1024 * 1024);
   });

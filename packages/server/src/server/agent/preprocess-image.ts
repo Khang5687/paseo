@@ -17,6 +17,8 @@ export const MAX_IMAGE_BYTES = 4.5 * 1024 * 1024;
 export const MAX_SOURCE_PIXELS = 50_000_000;
 export const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 export const MAX_IMAGES_PER_PROMPT = 100;
+// The chat waits for its picture, so a thread that never answers must end. 48 MP takes 5 s.
+const CLAMP_TIMEOUT_MS = 60_000;
 
 const PASSTHROUGH_MIME_TYPES = new Set(["image/gif", "image/svg+xml"]);
 
@@ -28,6 +30,7 @@ export interface ImageAttachment {
 export interface ImageLimits {
   maxDimension?: number;
   maxBytes?: number;
+  timeoutMs?: number;
 }
 
 export interface ImageTooLargeErrorOptions {
@@ -132,7 +135,7 @@ function sourceExecArgv(): string[] {
  * Decoding and encoding a big picture takes about a second of computing, so it runs on a thread of
  * its own. The thread ends with the picture, which gives back up to 200 MB of WASM memory.
  */
-function clampOnThread(job: ClampImageJob): Promise<ClampedImage> {
+function clampOnThread(job: ClampImageJob, timeoutMs = CLAMP_TIMEOUT_MS): Promise<ClampedImage> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(CLAMP_ENTRY, {
       workerData: job,
@@ -140,7 +143,14 @@ function clampOnThread(job: ClampImageJob): Promise<ClampedImage> {
     });
     worker.once("message", resolve);
     worker.once("error", reject);
-    worker.once("exit", (code) => reject(new Error(`Image worker exited with ${code}`)));
+    const timer = setTimeout(() => {
+      reject(new Error(`Image worker took over ${timeoutMs} ms`));
+      void worker.terminate();
+    }, timeoutMs);
+    worker.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Image worker exited with ${code}`));
+    });
   });
 }
 
@@ -233,8 +243,9 @@ export async function preprocessImage(options: PreprocessImageOptions): Promise<
 
   let clamped: ClampedImage;
   try {
-    clamped = await clampOnThread({ input, maxDimension, maxBytes });
+    clamped = await clampOnThread({ input, maxDimension, maxBytes }, options.limits?.timeoutMs);
   } catch (cause) {
+    logger?.error({ err: cause, width, height }, "Image could not be clamped");
     throw new ImageDecodeError({ mimeType: effectiveMimeType, dimensions, cause });
   }
   if (!clamped.fits) {
@@ -268,11 +279,6 @@ export interface PreprocessImagesOptions {
 
 // One picture at a time, for memory.
 const inLine = pLimit(1);
-
-/** A prompt without pictures waits here, or it would overtake the picture sent just before it. */
-export function waitForPicturesAhead(): Promise<void> {
-  return inLine(() => {});
-}
 
 export async function preprocessImages(
   options: PreprocessImagesOptions,

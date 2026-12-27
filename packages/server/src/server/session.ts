@@ -233,8 +233,10 @@ import {
 } from "./agent/agent-timeline-content.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
+import { inChatOrder, requestsAhead } from "./agent/chat-order.js";
 import {
   buildAgentPrompt,
+  carriesPictures,
   resolveAgentPrompt,
   type ResolvedAgentPrompt,
   type WorkspaceNamingContext,
@@ -455,6 +457,29 @@ const LEGACY_PROVIDER_IDS = new Set(["claude", "codex", "opencode"]);
 const FULL_AGENT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MIN_VERSION_ALL_PROVIDERS = "0.1.45";
 const MIN_VERSION_EXPLICIT_WORKSPACE_RECOVERY = "0.1.105";
+/** The chats a request changes, apart from messages. Reads never wait for a picture. */
+function chatsToKeepInOrder(msg: SessionInboundMessage): string[] {
+  switch (msg.type) {
+    case "cancel_agent_request":
+    case "set_agent_mode_request":
+    case "set_agent_model_request":
+    case "set_agent_feature_request":
+    case "set_agent_thinking_request":
+    case "agent.config.apply.request":
+    case "agent_permission_response":
+    case "archive_agent_request":
+    case "delete_agent_request":
+    case "agent.rewind.request":
+    case "agent.queue.withdraw.request":
+    case "agent.queue.promote.request":
+      return [msg.agentId];
+    case "close_items_request":
+      return [...new Set(msg.agentIds)];
+    default:
+      return [];
+  }
+}
+
 function errorToFriendlyMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
@@ -3275,7 +3300,7 @@ export class Session {
       }
       try {
         if (isAuthenticationRequest(msg)) await this.authenticationSession.handle(msg, source);
-        else await this.dispatchInboundMessage(msg, source);
+        else await this.dispatchInChatOrder(msg, source);
       } catch (error) {
         if (error instanceof PluginAccessDeniedError) {
           this.emitAccessDenied({
@@ -3734,6 +3759,13 @@ export class Session {
       this.mcpServerSession?.dispatch(msg) ??
       this.accessSession?.dispatch(msg)
     );
+  }
+
+  /** A message takes its own place, where it knows when its pictures are ready. */
+  private dispatchInChatOrder(msg: SessionInboundMessage, source?: object): Promise<void> {
+    const agentIds = chatsToKeepInOrder(msg);
+    const dispatch = () => this.dispatchInboundMessage(msg, source);
+    return agentIds.reduce((run, agentId) => () => inChatOrder(agentId, run), dispatch)();
   }
 
   private async dispatchInboundMessage(msg: SessionInboundMessage, source?: object): Promise<void> {
@@ -4250,7 +4282,11 @@ export class Session {
       case "agent.rewind.request":
         return this.handleAgentRewindRequest(msg, source);
       case "agent.provider.switch.request":
-        return this.handleAgentProviderSwitchRequest(msg, source);
+        return inChatOrder(
+          msg.agentId,
+          (letOthersPass) => this.handleAgentProviderSwitchRequest(msg, letOthersPass, source),
+          { slow: carriesPictures(msg) },
+        );
       default:
         return undefined;
     }
@@ -4394,7 +4430,13 @@ export class Session {
       case "project.icon.set.request":
         return this.handleProjectIconSetRequest(msg);
       case "send_agent_message_request":
-        return this.handleSendAgentMessageRequest(msg);
+        return inChatOrder(
+          msg.agentId,
+          (letOthersPass) => this.handleSendAgentMessageRequest(msg, letOthersPass),
+          {
+            slow: carriesPictures(msg),
+          },
+        );
       case "wait_for_finish_request":
         return this.handleWaitForFinish(msg.agentId, msg.requestId, msg.timeoutMs);
       case "create_agent_request":
@@ -5963,6 +6005,7 @@ export class Session {
     runOptions?: AgentRunOptions,
     options?: { spokenInput?: boolean },
   ): Promise<{ ok: true } | { ok: false; error: string }> {
+    await requestsAhead(agentId);
     this.sessionLogger.info(
       {
         agentId,
@@ -11831,6 +11874,7 @@ export class Session {
 
   private async handleAgentProviderSwitchRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.provider.switch.request" }>,
+    letOthersPass: () => void,
     source?: object,
   ): Promise<void> {
     const resolved = await this.resolveAgentIdentifier(msg.agentId);
@@ -11860,6 +11904,7 @@ export class Session {
           attachments: msg.attachments,
           logger: this.sessionLogger,
         });
+      letOthersPass();
       const providerSwitch: QueuedProviderSwitch = {
         provider: msg.provider,
         model: msg.model,
@@ -12077,6 +12122,7 @@ export class Session {
 
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+    letOthersPass: () => void,
   ): Promise<void> {
     const resolved = await this.resolveAgentIdentifier(msg.agentId);
     if (!resolved.ok) {
@@ -12105,6 +12151,7 @@ export class Session {
           attachments: msg.attachments,
           logger: this.sessionLogger,
         });
+      letOthersPass();
       this.sessionLogger.trace(
         {
           agentId,
