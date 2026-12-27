@@ -787,9 +787,26 @@ subagents and stay in the subagents track.
 
 ## The queue track
 
-The queue track is the list above the composer of the messages the host holds for the open agent
-(`packages/app/src/composer/queue/`). One list covers every sender, in the order the host sends
-them: your queued prompts, agent messages, finish notifications, and change-request updates.
+The queue track shows the messages the host holds for the open agent
+(`packages/app/src/composer/queue/`). It is one pill in the row above the composer, however many
+wait; tap it for the list, in a sheet on a phone and a popover on a wide window. Nothing you need
+not act on takes room of its own above the message box, so do not add a second lane for the queue.
+
+- **Your messages** (what you typed, and what a hidden chat passed on for you) have a pill after
+  the open questions and waiting commands. One waiting message shows its words ("Next: ..."), more
+  show their number. A held queue says "Paused · N" there, so you see it without opening the list.
+- **Notes for the agent** are the rest: what scripts and plugins send in your name, agent
+  messages, finish notifications, change-request updates. They are a quiet group under your messages
+  in the list. Only while none of yours wait do they get a pill, the last in the row. The host
+  steers most notes within a second, so a note's pill waits that long
+  (`NOTE_SETTLE_MS`) and a passing note draws nothing.
+
+The host's queue holds both in one order, and `moveAgentQueueItem` counts in that order:
+`hostIndexFor` turns a place among your messages into one.
+
+The pill row stands inside the composer on a phone and beside it on a wide window. The composer
+offers its message box through `QueueMessageBoxProvider`, so Edit in the list reaches it. Whatever
+mounts `ComposerQueuePill` needs that provider around both.
 
 The host owns the [queue](#relationships). `packages/app/src/agent-queue/` reads it as the open
 agent's `agent.queue` synced collection through `packages/app/src/sync/`, subscribed while the
@@ -819,15 +836,22 @@ does not name Stop, because a refused turn start holds the queue too.
 
 A host with `server_info.features.agentQueueControls` (the fork's daemon) adds four controls:
 
-- **Reorder.** Drag a row by its grip, or use the row menu (Move to top, up, down; the touch
-  path). The host hands the seqs in use out again in the new order, so a later Send now still
+- **Reorder.** Drag a row by its grip, or use the row menu (Move to top, up, down; a page of the
+  same sheet on a phone). The host hands the seqs in use out again in the new order, so a later Send now still
   takes everything above the row. A `dispatching` row cannot move.
-- **Pause and Resume** in the `Queue · N` header. Pause is the same hold a Stop leaves, so the next
+- **Pause and Resume** in the list's title. Pause is the same hold a Stop leaves, so the next
   prompt you send still releases it; Resume releases it without one and saves that, so a restart
   does not hold it again.
-- **Clear** in the header asks first, then withdraws every row the host has not started sending.
-- **Collapse.** Past three rows the track shows the first two and a Show N more toggle. This one is
-  app-only.
+- **Clear** in the title asks first, then withdraws every row the host has not started sending.
+
+Queue a message while the row is swiped to its end and the row goes back to its start, where the pill
+is. It does not move under a finger, and while the keyboard moves it waits until that is done
+(`pill-row-start.ts`): Send closes the keyboard on a phone, so both start from one tap.
+
+To check it again: `packages/app/src/composer/queue/pill.browser.test.tsx` opens the list at a
+phone's and a computer's size, and `packages/app/e2e/browser/queue-controls.spec.ts` drives it on a
+real host. By hand, start a long turn, queue two messages and send a finish notice from another
+agent: you see one pill with "2 queued", and the notice under your messages in its list.
 
 A host without `server_info.features.agentMessageQueue` has no queue track. The composer offers no
 Queue action there, and a `queue` send behavior sends as `steer`, so it does not cut the running

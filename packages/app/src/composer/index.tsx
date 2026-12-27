@@ -231,7 +231,7 @@ import { useWaitingRunResults, waitingRunMessages } from "@/composer/run-results
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerPermissionNote } from "@/composer/permission-note";
 import { returnToPlaceInQueue } from "@/composer/queue/actions";
-import { ComposerQueueTrack } from "@/composer/queue/track";
+import { useOfferMessageBox } from "@/composer/queue/message-box";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
 import { ComposerCardCap, ComposerInputCap, useMeasureBelowCard } from "@/composer/dock";
 import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
@@ -1107,10 +1107,6 @@ function ComposerContentImpl({
   const stagedProviderLabel = stagedSwitch
     ? resolveProviderLabel(stagedSwitch.provider, providerSnapshotEntries)
     : null;
-  const providerLabel = useCallback(
-    (provider: string) => resolveProviderLabel(provider, providerSnapshotEntries),
-    [providerSnapshotEntries],
-  );
 
   useEffect(() => {
     if (
@@ -1797,8 +1793,7 @@ function ComposerContentImpl({
     return false;
   });
   // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
-  const queueAvailability = useHostFeatureAvailability(serverId, "agentMessageQueue");
-  const supportsQueue = queueAvailability === true;
+  const supportsQueue = useHostFeatureAvailability(serverId, "agentMessageQueue") === true;
   // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
   const canMoveQueued = useHostFeature(serverId, "agentQueueControls");
   const activeSendBehavior = resolveActiveSendBehavior(
@@ -2283,6 +2278,23 @@ function ComposerContentImpl({
       setSendError(resolveErrorMessage(error) ?? t("composer.errors.failedToSend"));
     },
     [setSendError, t],
+  );
+  // The pill row stands outside this composer on a wide screen, and the queue's list in a panel.
+  useOfferMessageBox(
+    useMemo(
+      () => ({
+        onMessageSent,
+        onRestore: handleRestoreQueuedMessage,
+        onAlreadySending: handleQueuedMessageAlreadySending,
+        onError: handleQueueError,
+      }),
+      [
+        handleQueueError,
+        handleQueuedMessageAlreadySending,
+        handleRestoreQueuedMessage,
+        onMessageSent,
+      ],
+    ),
   );
 
   const handleQueue = useCallback(
@@ -3043,18 +3055,6 @@ function ComposerContentImpl({
                 {topAccessory}
               </ComposerCardsAboveContext.Provider>
             )}
-            {!isFullscreen && hasAgent && queueAvailability !== false ? (
-              <ComposerQueueTrack
-                serverId={serverId}
-                agentId={agentId}
-                sendBehavior={appSettings.sendBehavior}
-                providerLabel={providerLabel}
-                onMessageSent={onMessageSent}
-                onRestore={handleRestoreQueuedMessage}
-                onAlreadySending={handleQueuedMessageAlreadySending}
-                onError={handleQueueError}
-              />
-            ) : null}
             {isFullscreen ? null : stagedSwitchBannerNode}
             {!isFullscreen && sendErrorNode}
             {!isFullscreen && activeSendBehavior !== "queue" ? (

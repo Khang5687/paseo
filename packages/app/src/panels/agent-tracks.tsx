@@ -9,6 +9,7 @@ import {
 } from "@/background-work";
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import { WorkspaceDiffStatPill } from "@/composer/diff-stat-pill";
+import { ComposerQueuePill } from "@/composer/queue/pill";
 import { AgentTaskList } from "@/composer/task-list";
 import { ComposerTrackBar } from "@/composer/tracks";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -196,6 +197,7 @@ export const AgentTracks = memo(function AgentTracks({
         <SideTopicsChip serverId={serverId} agentId={agentId} onPress={handleOpenSideTopics}>
           <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
           <WaitingCommandsTrack serverId={serverId} workspaceId={workspaceId} agentId={agentId} />
+          <ComposerQueuePill serverId={serverId} agentId={agentId} holds="messages" />
         </SideTopicsChip>
         <BackgroundWorkTrack
           model={backgroundModel}
@@ -238,6 +240,7 @@ export const AgentTracks = memo(function AgentTracks({
           workspaceId={workspaceId}
           onPress={handleOpenChanges}
         />
+        <ComposerQueuePill serverId={serverId} agentId={agentId} holds="notes" />
       </Fragment>
     </ComposerTrackBar>
   );

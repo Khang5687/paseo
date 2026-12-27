@@ -315,9 +315,14 @@ export const en = {
       moveUp: "Move up",
       moveDown: "Move down",
       reorder: "Drag to reorder",
-      show: "Show",
-      showMore: "Show {{count}} more",
-      showLess: "Show less",
+      nextPill: "Next: {{words}}",
+      pausedPill: "Paused · {{count}}",
+      waitingPill_one: "{{count}} queued",
+      waitingPill_other: "{{count}} queued",
+      notes: "Notes for the agent",
+      notesHeader: "Notes for the agent · {{count}}",
+      notesPill_one: "{{count}} note",
+      notesPill_other: "{{count}} notes",
       updateFailed: "Unable to update queue",
     },
     attachments: {
@@ -6214,7 +6219,8 @@ type DurationPluralKey = `${"days" | "hours" | "minutes"}_${PluralCategory}`;
 type AgoPluralKey = `${"daysAgo" | "hoursAgo" | "minutesAgo"}_${PluralCategory}`;
 type NoteMarkerPluralKey = `${"open" | "waiting" | "fired" | "resolved"}_${PluralCategory}`;
 type HeartbeatCountPluralKey = `heartbeatCount_${PluralCategory}`;
-type ComposerQueuePluralKey = `attachmentCount_${PluralCategory}`;
+type ComposerQueuePluralKey =
+  `${"attachmentCount" | "waitingPill" | "notesPill"}_${PluralCategory}`;
 type ComposerAttachmentsPluralKey = `kindImage_${PluralCategory}`;
 type ProjectConfirmationPluralKey =
   `${"workspaceCount" | "agentCount" | "runningAgentCount"}_${PluralCategory}`;
