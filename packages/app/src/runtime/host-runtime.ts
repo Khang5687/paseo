@@ -4040,6 +4040,14 @@ export class HostRuntimeStore {
     };
   }
 
+  /** Closes them without the usual delay, unless the app is on screen or someone holds them. */
+  closeSocketsNow(): void {
+    if (this.appVisible || this.socketHolds > 0) return;
+    if (this.suspendSocketsTimer) clearTimeout(this.suspendSocketsTimer);
+    this.suspendSocketsTimer = null;
+    for (const controller of this.controllers.values()) controller.suspend();
+  }
+
   runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {
     if (serverId) {
       return this.controllers.get(serverId)?.runProbeCycleNow(options) ?? Promise.resolve();

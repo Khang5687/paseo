@@ -4170,6 +4170,8 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(usageTaps): fork-only, taps on the Agent usage page (docs/usage-page.md). The app
         // sends taps only to the host whose store the page reads; without the store they drop.
         usageTaps: true,
+        // COMPAT(readyAtPushLog): fork-only, chats built at a push (docs/ready-at-push.md).
+        readyAtPushLog: true,
         // COMPAT(sidebarProjectOrder): added after v0.17.6, remove gate after 2027-12-01.
         sidebarProjectOrder: true,
         // COMPAT(sidebarWorkspaceOrder): added after v0.17.6, remove gate after 2027-12-01.

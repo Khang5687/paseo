@@ -14,6 +14,7 @@ const withPasteInput = require("./plugins/with-paste-input");
 const withAndroidScroll = require("./modules/paseo-scroll/app.plugin");
 const withAndroidDisplayMetrics = require("./modules/paseo-display-metrics/app.plugin");
 const withAndroidSavedState = require("./modules/paseo-saved-state/app.plugin");
+const withReadyAtPush = require("./modules/paseo-ready-at-push/app.plugin");
 const { getAppConfigVersion } = require("./native-release-version");
 
 function readTrimmedEnv(key) {
@@ -255,6 +256,7 @@ module.exports = ({ config } = {}) => {
       withAndroidScroll,
       withAndroidDisplayMetrics,
       withAndroidSavedState,
+      withReadyAtPush,
       withAndroidDisableViewPreallocation,
       withAndroidIgnoreBoldText,
       withAndroidStartLink,
