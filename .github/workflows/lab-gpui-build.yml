@@ -19,6 +19,11 @@ jobs:
   gpui:
     runs-on: macos-latest
     timeout-minutes: 110
+    # The app as the owner would get it, and the same app with the test driver in it.
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [app, driver]
     env:
       ONNXRUNTIME_NODE_INSTALL: skip
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
@@ -66,40 +71,39 @@ jobs:
             parts.join("    packaging: true,\n    features: process.env.LAB_GPUI_FEATURES,\n"),
           );
           JS
+      - name: Letters the bundle cannot hold
+        run: node lab/gpui/ascii.mjs
       - name: Build the app
+        env:
+          LAB_GPUI_FEATURES: ${{ matrix.kind == 'driver' && 'test-driver,visual-capture' || '' }}
         run: |
           cd packages/app/gpui
+          [[ -n "$LAB_GPUI_FEATURES" ]] || unset LAB_GPUI_FEATURES
           node node_modules/react-native/cli.js package-desktop \
             --target app --out "$GITHUB_WORKSPACE/.artifacts/gpui/macos/dist"
-      - name: Icon, Info.plist, ad-hoc signature, DMG, check
+      # Everything is saved before the check: a failed check must not cost the build.
+      - name: Icon, Info.plist, ad-hoc signature, DMG
         run: |
           app="$PWD/.artifacts/gpui/macos/dist/Paseo GPUI.app"
+          mkdir -p "$RUNNER_TEMP/out"
+          git rev-parse HEAD > "$RUNNER_TEMP/out/commit.txt"
           node scripts/gpui.mjs apply-macos-icon "$app"
           node scripts/gpui.mjs apply-macos-info-plist --adhoc-resign "$app"
-          node packages/app/gpui/verify-macos-package.mjs "$app"
-          node scripts/gpui.mjs package-macos-dmg "$app" "$RUNNER_TEMP/out"
-          du -sh "$app" "$app"/Contents/* "$RUNNER_TEMP/out"/* .artifacts/gpui/macos/target ~/.cargo
-          git rev-parse HEAD > "$RUNNER_TEMP/out/commit.txt"
+          node lab/gpui/ascii.mjs --count "$app/Contents/Resources/index.bundle"
+          du -sh "$app" "$app"/Contents/* .artifacts/gpui/macos/target ~/.cargo
+          if [[ "${{ matrix.kind }}" == driver ]]; then
+            ditto -c -k --keepParent "$app" "$RUNNER_TEMP/out/Paseo-GPUI-driver.zip"
+            tar -czf "$RUNNER_TEMP/out/driver-client.tgz" -C packages/app/gpui/node_modules/@react-native-gpui driver
+          else
+            node scripts/gpui.mjs package-macos-dmg "$app" "$RUNNER_TEMP/out"
+          fi
+          du -sh "$RUNNER_TEMP/out"/*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
         with:
-          name: gpui-app
+          name: ${{ matrix.kind == 'driver' && 'gpui-driver-app' || 'gpui-app' }}
           path: ${{ runner.temp }}/out
           retention-days: 14
-      - name: The same app with the test driver
-        env:
-          LAB_GPUI_FEATURES: test-driver,visual-capture
-        run: |
-          cd packages/app/gpui
-          node node_modules/react-native/cli.js package-desktop \
-            --target app --out "$GITHUB_WORKSPACE/.artifacts/gpui/macos/dist-driver"
-          cd "$GITHUB_WORKSPACE"
-          app="$PWD/.artifacts/gpui/macos/dist-driver/Paseo GPUI.app"
-          node scripts/gpui.mjs apply-macos-info-plist --adhoc-resign "$app"
-          mkdir -p "$RUNNER_TEMP/driver"
-          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/driver/Paseo-GPUI-driver.zip"
-          tar -czf "$RUNNER_TEMP/driver/driver-client.tgz" -C packages/app/gpui/node_modules/@react-native-gpui driver
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: gpui-driver-app
-          path: ${{ runner.temp }}/driver
-          retention-days: 14
+      - name: Check
+        if: matrix.kind == 'app'
+        run: node packages/app/gpui/verify-macos-package.mjs "$PWD/.artifacts/gpui/macos/dist/Paseo GPUI.app"
