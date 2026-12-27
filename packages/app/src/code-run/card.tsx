@@ -3,7 +3,6 @@ import {
   ScrollView,
   Text,
   View,
-  type NativeScrollEvent,
   type NativeSyntheticEvent,
   type TextInputKeyPressEventData,
 } from "react-native";
@@ -32,6 +31,7 @@ import { FormTextInput } from "@/components/ui/form-field";
 import { createControlGeometry } from "@/components/ui/control-geometry";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { IndependentScrollBoundary } from "@/components/ui/independent-scroll-boundary";
+import { useFollowOutput } from "@/components/ui/use-follow-output";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
@@ -87,8 +87,6 @@ import {
 
 const EMPTY_LINES: readonly string[] = [];
 const COPIED_RESET_MS = 1500;
-/** Within this distance of the end, new output keeps the view pinned to the bottom. */
-const PINNED_SLOP = 16;
 /** A press on Run waits this long for the host to say whether the command already runs. */
 const LOOKUP_TIMEOUT_MS = 3000;
 /** The answer box grows to this many lines, then scrolls. */
@@ -674,37 +672,10 @@ function RunOutput({
 }) {
   const { t } = useTranslation();
   const segments = useMemo(() => splitOutputLinks(lines.join("\n")), [lines]);
-  const scroll = useRef<ScrollView>(null);
-  const pinned = useRef(true);
-  const offset = useRef(0);
-  const nextFrame = useRef<number | undefined>(undefined);
+  const followOutput = useFollowOutput();
   const [copied, setCopied] = useState(false);
   const resetCopied = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(
-    () => () => {
-      clearTimeout(resetCopied.current);
-      if (nextFrame.current !== undefined) cancelAnimationFrame(nextFrame.current);
-    },
-    [],
-  );
-  const trackPinned = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    const atEnd = contentOffset.y + layoutMeasurement.height >= contentSize.height - PINNED_SLOP;
-    // Only a reader goes up. An event that is short of the end by itself is the output growing.
-    if (atEnd) pinned.current = true;
-    else if (contentOffset.y < offset.current) pinned.current = false;
-    offset.current = contentOffset.y;
-  }, []);
-  const followOutput = useCallback(() => {
-    const toEnd = () => {
-      if (pinned.current) scroll.current?.scrollToEnd({ animated: false });
-    };
-    toEnd();
-    // Android may run that before it gives the text its new height, and stop short of the end: at
-    // the first line when all the output came at once. By the next frame the height is there.
-    if (nextFrame.current !== undefined) cancelAnimationFrame(nextFrame.current);
-    nextFrame.current = requestAnimationFrame(toEnd);
-  }, []);
+  useEffect(() => () => clearTimeout(resetCopied.current), []);
   const copyOutput = useCallback(async () => {
     await Clipboard.setStringAsync(lines.join("\n"));
     setCopied(true);
@@ -718,15 +689,7 @@ function RunOutput({
     <View style={styles.outputBox}>
       {/* It scrolls inside a sheet and a page that scroll too: his finger on it moves only it. */}
       <IndependentScrollBoundary activateOnStart={false} holdsSheet>
-        <ScrollView
-          ref={scroll}
-          style={styles.outputScroll}
-          nestedScrollEnabled
-          onScroll={trackPinned}
-          // Above 16, Android drops the last event of a flick, which says he is at the end again.
-          scrollEventThrottle={16}
-          onContentSizeChange={followOutput}
-        >
+        <ScrollView {...followOutput} style={styles.outputScroll} nestedScrollEnabled>
           <Text style={styles.output} selectable testID="code-run-output">
             {lines.length > 0
               ? segments.map((segment) =>
