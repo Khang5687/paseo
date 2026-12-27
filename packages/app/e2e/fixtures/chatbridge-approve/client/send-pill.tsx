@@ -8,7 +8,8 @@ import { chatName, lineText, needsHim, problemText } from "./wording";
 import { pillOf, shortWhen, useJustNow, WorkList, WorkRow } from "./work-list";
 
 const isTrouble = ({ state }: SendCard): boolean => state === "failed" || state === "unknown";
-const goesLater = ({ state }: SendCard): boolean => state === "holding" || state === "scheduled" || state === "armed";
+const goesLater = ({ state }: SendCard): boolean => state === "scheduled" || state === "armed";
+const countsDown = ({ state }: SendCard): boolean => state === "holding";
 
 /** This chat's sends that are not open as a card, in the line above the message box. */
 export function SendPill({ agentId, openPopover }: PluginComposerPillItemProps) {
@@ -17,20 +18,22 @@ export function SendPill({ agentId, openPopover }: PluginComposerPillItemProps) 
   const fresh = useJustNow(lastOut?.stateAt ?? null, now);
   const inState = (is: (card: SendCard) => boolean) => rest.filter(is);
   const trouble = inState(isTrouble);
+  const counting = inState(countsDown);
   const waiting = inState(({ state }) => state === "waiting");
   const sending = inState(({ state }) => state === "sending");
   const later = inState(goesLater);
   const unclear = trouble[0]?.messages.some(isUnclear) ?? false;
+  const [only, ...others] = rest.filter(({ state }) => state !== "sent");
   const pill = pillOf([
     { count: trouble.length, one: unclear ? "Is it out?" : "Not sent", many: `${trouble.length} not sent`, icon: "TriangleAlert" },
+    { count: counting.length, one: counting[0] ? laterText(counting[0], now) : "", many: `${counting.length} go out soon`, icon: "Clock" },
     { count: waiting.length, one: "Send waits", many: `${waiting.length} to send`, icon: "Send" },
     { count: sending.length, one: "Sending…", many: `Sending ${sending.length}`, icon: "Send" },
     { count: later.length, one: later[0] ? laterText(later[0], now) : "", many: `${later.length} go out later`, icon: "Clock" },
-    { count: fresh && lastOut ? 1 : 0, one: `Sent to ${lastOut ? chatName(lastOut) : ""}`, many: "", icon: "Check" },
+    { count: fresh && lastOut && !only ? 1 : 0, one: `Sent to ${lastOut ? chatName(lastOut) : ""}`, many: "", icon: "Check" },
   ]);
   if (!pill) return null;
   // A list of one would be a tap for nothing.
-  const [only, ...others] = rest.filter(({ state }) => state !== "sent");
   if (only && others.length === 0 && needsHim(only)) {
     return <ComposerPill icon={pill.icon} label={pill.label} title={`${pill.label}. Opens the message of this chat.`} onPress={() => open(only)} />;
   }
@@ -43,12 +46,14 @@ const laterText = (card: SendCard, now: number): string =>
 function SendList({ agentId, theme, layout, close }: PluginComposerPillPopoverProps) {
   const { mine, now, open } = useChatSends(agentId);
   const styles = makeStyles(theme, layout.compact);
+  const rows = [...mine].sort((a, b) => weight(a) - weight(b));
   return (
     <WorkList title={layout.compact ? null : "Messages to send"} styles={styles}>
-      {[...mine].sort((a, b) => weight(a) - weight(b)).map((card) => (
+      {rows.map((card) => (
         <SendRow
           key={card.id}
           card={card}
+          rows={rows.map(({ id, state }) => `${id} ${state}`).join()}
           now={now}
           styles={styles}
           onOpen={() => {
@@ -63,21 +68,22 @@ function SendList({ agentId, theme, layout, close }: PluginComposerPillPopoverPr
 
 /** As the pill counts them. */
 const weight = (card: SendCard): number =>
-  isTrouble(card) ? 0 : card.state === "waiting" ? 1 : card.state === "sending" ? 2 : goesLater(card) ? 3 : 4;
+  isTrouble(card) ? 0 : countsDown(card) ? 1 : card.state === "waiting" ? 2 : card.state === "sending" ? 3 : goesLater(card) ? 4 : 5;
 
-function SendRow({ card, now, styles, onOpen }: { card: SendCard; now: number; styles: CardStyles; onOpen: () => void }) {
+function SendRow({ card, rows, now, styles, onOpen }: { card: SendCard; rows: string; now: number; styles: CardStyles; onOpen: () => void }) {
   const { answer, busy } = useAnswer(card, now, () => {});
   const out = card.state === "sent";
+  const canStop = goesLater(card) || countsDown(card);
   return (
     <WorkRow
-      row={`${card.id} ${card.state}`}
-      icon={out ? "Check" : problemText(card) ? "TriangleAlert" : goesLater(card) ? "Clock" : "Send"}
+      rows={rows}
+      icon={out ? "Check" : problemText(card) ? "TriangleAlert" : canStop ? "Clock" : "Send"}
       tone={out ? "good" : card.state === "sending" ? "busy" : isTrouble(card) ? "bad" : "quiet"}
       text={lineText(card, now)}
       about={aboutOf(card)}
       hint="Opens it as a card"
       onPress={out ? null : onOpen}
-      action={goesLater(card) ? { label: "Cancel", onPress: () => answer("stop") } : null}
+      action={canStop ? { label: "Cancel", onPress: () => answer("stop") } : null}
       busy={busy}
       styles={styles}
     />

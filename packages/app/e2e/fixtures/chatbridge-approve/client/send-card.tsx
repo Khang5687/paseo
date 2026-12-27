@@ -118,7 +118,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
     forgetEdits(card.id);
     setPanel(false);
     setOwnTerms(null);
-    // In the chat its line says so. Elsewhere the card leaves or moves, so say there that the tap counted.
+    // In the chat the pill says so. Elsewhere the card leaves or moves, so say there that the tap counted.
     const done = onFold === null || onPage === null ? doneText(card, action, extra, now) : null;
     if (done) toast.show(done);
   });

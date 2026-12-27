@@ -6,13 +6,13 @@ import { needsHim } from "./wording";
 
 /** The sends one chat asked for, and which one stands open. Its card and its pill read the same answer here. */
 export function useChatSends(agentId: string) {
-  const { cards, now, skew } = useCards();
+  const { cards, now, skew, ready } = useCards();
   const mine = cards.filter((card) => card.agentId === agentId);
   const {
     openKey,
     opened,
     open: openByKey,
-  } = useOpenCard(mine.filter((card) => card.state !== "sent").map((card) => ({ key: keyOf(card), quiet: !needsHim(card) })));
+  } = useOpenCard(mine.filter((card) => card.state !== "sent").map((card) => ({ key: keyOf(card), id: card.id, quiet: !needsHim(card) || leaves(card) })));
   const chosen = mine.find((card) => keyOf(card) === openKey);
   // His tap on Send is done with the card, so it folds at once. It keeps its turn: the next one must not come up
   // under his finger. Trouble opens it again.
@@ -21,11 +21,12 @@ export function useChatSends(agentId: string) {
     mine,
     now,
     skew,
+    ready,
     opened,
     full,
     /** Those the pill stands for. */
     rest: useIsCovered(agentId) ? mine : mine.filter((card) => card !== full),
-    needs: mine.filter(needsHim).map(({ id, state }) => `${id} ${state}`),
+    needs: mine.filter((card) => needsHim(card) && card.state !== "sending").map(({ id, state }) => `${id} ${state}`),
     foldAll: () => openByKey(null),
     open: (card: SendCard) => {
       openByKey(keyOf(card));
@@ -34,5 +35,8 @@ export function useChatSends(agentId: string) {
   };
 }
 
-/** The countdown shows in full, also after he folded the ask. */
-const keyOf = (card: SendCard): string => (card.state === "holding" ? `${card.id} holding` : card.id);
+/** On its way without a tap of his now, so it takes no other card's turn. */
+const leaves = ({ state, byItself }: SendCard): boolean => state === "sending" && byItself;
+
+/** The countdown and a failure show in full, also after he folded the ask. */
+const keyOf = ({ id, state }: SendCard): string => (state === "holding" || state === "failed" || state === "unknown" ? `${id} ${state}` : id);

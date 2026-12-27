@@ -11,6 +11,8 @@ export interface OpenPlace {
 
 /** Chats where he picked a card in the list, and the card did not take the place yet. */
 const picked = new Set<string>();
+/** Chats whose open card he picked himself. */
+const byHim = new Set<string>();
 /** Chats where another plugin's card has the place. */
 const covered = new Set<string>();
 /** What asked for the place before. A card that he folded away must not ask again when the chat is drawn anew. */
@@ -40,27 +42,40 @@ export const takePlace = (chat: string): void => mark(picked, chat, true);
 /** The pill counts the open card too while another plugin's card stands in its place. */
 export const useIsCovered = (chat: string): boolean => useMark(covered, chat);
 
-/**
- * Asks for the place while there is a card to show, and says whether this plugin has it. `needs` names each card that
- * needs him, and why: a new one asks anew, though he folded the place empty before.
- */
-export function useOpenPlace(chat: string, place: OpenPlace, hasCard: boolean, needs: readonly string[]): boolean {
+export interface Wanted {
+  /** The host told which cards there are. Until then an empty list says nothing. */
+  ready: boolean;
+  hasCard: boolean;
+  /** Each card that needs him, and why. A new one asks anew, though he folded the place empty before. */
+  needs: readonly string[];
+}
+
+/** Asks for the place while there is a card to show, and says whether this plugin has it, and by his own pick. */
+export function useOpenPlace(chat: string, place: OpenPlace, { ready, hasCard, needs }: Wanted): { isMine: boolean; isPicked: boolean } {
   const { isOpen = false, open, wantsOpen, close } = place;
-  const isPicked = useMark(picked, chat);
+  const isWaiting = useMark(picked, chat);
+  const isPicked = useMark(byHim, chat);
   const isCovered = wantsOpen !== undefined && hasCard && !isOpen;
   const allNeeds = needs.join("\n");
   useEffect(() => {
+    if (!ready) return;
     if (!hasCard) return close?.();
     const isNew = needs.filter((need) => !asked.has(need));
     for (const need of isNew) asked.add(need);
     if (isNew.length > 0) wantsOpen?.(false);
     wantsOpen?.(true);
-  }, [hasCard, allNeeds, wantsOpen, close]);
+  }, [ready, hasCard, allNeeds, wantsOpen, close]);
   useEffect(() => {
-    if (!isPicked) return;
+    mark(covered, chat, isCovered);
+    // It may come back by itself, and then he did not reach for it.
+    if (isCovered || !hasCard) mark(byHim, chat, false);
+  }, [chat, isCovered, hasCard]);
+  useEffect(() => {
+    if (!isWaiting) return;
     mark(picked, chat, false);
+    mark(byHim, chat, true);
     open?.();
-  }, [isPicked, chat, open]);
-  useEffect(() => mark(covered, chat, isCovered), [chat, isCovered]);
-  return !isCovered;
+  }, [isWaiting, chat, open]);
+  // The card is drawn before the effect above runs.
+  return { isMine: !isCovered, isPicked: isPicked || isWaiting };
 }
