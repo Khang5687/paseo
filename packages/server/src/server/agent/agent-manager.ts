@@ -259,6 +259,7 @@ import { isUsageUsedUp } from "@getpaseo/protocol/agent-error-reason";
 import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
 import { ChatPauses, type PausableChat, type PauseChange } from "./chat-pause.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
+import { noteWork } from "../stop-recorder.js";
 import { startStallTolerantTimer } from "../../utils/stall-tolerant-timer.js";
 import {
   buildSessionConfig,
@@ -11901,6 +11902,7 @@ export class AgentManager {
   }
 
   private dispatch(event: AgentManagerEvent): void {
+    const startedAt = performance.now();
     const targetAgentId = this.eventTargetAgentId(event);
     for (const subscriber of this.subscribers) {
       if (subscriber.agentId && targetAgentId !== null && subscriber.agentId !== targetAgentId) {
@@ -11916,6 +11918,7 @@ export class AgentManager {
       }
       subscriber.callback(event);
     }
+    noteWork("agentEvent", startedAt, event.type);
   }
 
   private eventBelongsToInternalAgent(event: AgentManagerEvent): boolean {

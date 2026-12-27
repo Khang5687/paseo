@@ -315,6 +315,7 @@ import {
   sendBoundedPhysicalFrameAndWait,
   sendBoundedPhysicalFrame,
 } from "./websocket/physical-socket.js";
+import { noteWork, startStopRecorder } from "./stop-recorder.js";
 import { isBackgroundBinaryFrame, isBackgroundMessage } from "./websocket/background-output.js";
 
 const WS_CLOSE_TRY_AGAIN_LATER = 1013;
@@ -1187,6 +1188,7 @@ export class VoiceAssistantWebSocketServer {
   private applicationSocketLeaseInterval: ReturnType<typeof setInterval> | null = null;
   private readonly applicationSocketLease = new ApplicationSocketLease<WebSocketLike>();
   private eventLoopDelayMonitor: ReturnType<typeof monitorEventLoopDelay> | null = null;
+  private stopRecording: (() => void) | null = null;
   private unsubscribeSpeechReadiness: (() => void) | null = null;
   private unsubscribeDaemonConfigChange: (() => void) | null = null;
   private unsubscribePasswordChange: (() => void) | null = null;
@@ -1740,6 +1742,7 @@ export class VoiceAssistantWebSocketServer {
     this.suspendGapDetector.start();
     this.eventLoopDelayMonitor = monitorEventLoopDelay({ resolution: 10 });
     this.eventLoopDelayMonitor.enable();
+    this.stopRecording = startStopRecorder(this.logger);
     const runtimeMetricsInterval = setInterval(() => {
       this.flushRuntimeMetrics();
     }, WS_RUNTIME_METRICS_FLUSH_MS);
@@ -2196,6 +2199,8 @@ export class VoiceAssistantWebSocketServer {
     this.flushRuntimeMetrics({ final: true });
     this.eventLoopDelayMonitor?.disable();
     this.eventLoopDelayMonitor = null;
+    this.stopRecording?.();
+    this.stopRecording = null;
 
     const uniqueConnections = this.snapshotSessionConnections();
 
@@ -2313,7 +2318,9 @@ export class VoiceAssistantWebSocketServer {
 
     let payload: string;
     try {
+      const startedAt = performance.now();
       payload = JSON.stringify(message);
+      noteWork("send", startedAt, message.type === "session" ? message.message.type : message.type);
     } catch (err) {
       this.logger.warn({ err }, "ws_serialize_failed");
       return null;
@@ -5855,7 +5862,10 @@ export class VoiceAssistantWebSocketServer {
 
     const startMs = this.monotonicNow();
     try {
-      await session.handleMessage(message.message, ws);
+      const startedAt = performance.now();
+      const handled = session.handleMessage(message.message, ws);
+      noteWork("request", startedAt, message.message.type);
+      await handled;
     } finally {
       this.activeInflightTrackers.delete(tracker);
       this.daemonInflightRequests = Math.max(0, this.daemonInflightRequests - 1);
