@@ -183,6 +183,8 @@ interface Admitted extends QueuedContent {
   retrySteer: boolean;
   /** True when an urgent non-replacing steer was refused with AgentTurnBusyError. */
   steerRefused: boolean;
+  /** Its turn did not start in time and still may. Settles, never rejects, once that is known. */
+  lateStart: Promise<void> | null;
   outOfBandDeclined: boolean;
   /** Its sender was told that it started no turn. Said once per message. */
   notStartedReported: boolean;
@@ -1377,11 +1379,18 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     if (inbox) hold(recipientId, inbox, getErrorMessage(error).slice(0, MAX_HELD_REASON));
     report(error, recipientId, request.messageIds);
     reportNotStarted(recipientId, [...notStarted], error);
-    if (error instanceof AgentTurnStartTimeoutError) {
-      void error.started.then(
-        () => settleLateStart(recipientId, messages, stopped),
-        () => undefined,
-      );
+    if (inbox && error instanceof AgentTurnStartTimeoutError) {
+      // The hold is this failure's own. Only a later Stop keeps the queue closed.
+      const stoppedSinceHold = watchForStop(inbox);
+      const lateStart = error.started
+        .then(
+          () => settleLateStart(recipientId, messages, stoppedSinceHold),
+          () => undefined,
+        )
+        .finally(() => {
+          for (const message of messages) message.lateStart = null;
+        });
+      for (const message of messages) message.lateStart = lateStart;
     }
     return "done";
   }
@@ -1412,6 +1421,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     },
   ): Promise<void> {
     for (;;) {
+      // Send now on a message whose own turn may still start: that turn has it, or it goes out.
+      await Promise.all(batch.map((message) => message.lateStart));
       const prepared = await prepare(recipientId, batch);
       if (!prepared.length || stopped() || closed) return;
       const dispatching = await markDispatching(recipientId, prepared);
@@ -1757,6 +1768,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       steerDeferred: false,
       retrySteer: false,
       steerRefused: false,
+      lateStart: null,
       outOfBandDeclined: false,
       notStartedReported: false,
       cancelNotStartedCheck: null,

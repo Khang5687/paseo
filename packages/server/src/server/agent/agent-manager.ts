@@ -1133,6 +1133,7 @@ function toProviderSteerOptions(options?: AgentPromptSteerOptions): AgentSteerOp
     authorsByMessageId: _authors,
     allowReplace: _allowReplace,
     caller: _caller,
+    fromQueue: _fromQueue,
     ...providerOptions
   } = options;
   return providerOptions;
@@ -8802,6 +8803,15 @@ export class AgentManager {
     return await this.timeline.lastAssistantMessage(scope, turnId);
   }
 
+  /** What the chat ends with, for who waited: the newest reply, or why the last message got none. */
+  private async readClosingMessage(agentId: string): Promise<string | null> {
+    const scope: TimelineScope = { agentId };
+    if (!(await this.timeline.describe(scope))) return null;
+    const last = await this.timeline.lastItem(scope);
+    if (last?.type === "notification" && last.level === "error") return last.message;
+    return await this.timeline.lastAssistantMessage(scope);
+  }
+
   /** The chat's newest reply, or null when a user message came after it (or it has none). */
   async getLastReplySinceUserMessage(agentId: string): Promise<string | null> {
     const scope: TimelineScope = { agentId };
@@ -8922,7 +8932,7 @@ export class AgentManager {
       return {
         status: snapshot.lifecycle,
         permission: immediatePermission,
-        lastMessage: await this.getLastAssistantMessage(agentId),
+        lastMessage: await this.readClosingMessage(agentId),
       };
     }
 
@@ -8933,14 +8943,14 @@ export class AgentManager {
       return {
         status: initialStatus,
         permission: null,
-        lastMessage: await this.getLastAssistantMessage(agentId),
+        lastMessage: await this.readClosingMessage(agentId),
       };
     }
     if (waitForActive && !initialBusy && !hasForegroundTurn) {
       return {
         status: initialStatus,
         permission: null,
-        lastMessage: await this.getLastAssistantMessage(agentId),
+        lastMessage: await this.readClosingMessage(agentId),
       };
     }
 
@@ -8999,7 +9009,7 @@ export class AgentManager {
         // The status is the one that finished the wait, not whatever arrives while the
         // last message is read.
         const status = currentStatus;
-        void this.getLastAssistantMessage(agentId)
+        void this.readClosingMessage(agentId)
           .then((lastMessage) => {
             resolvePromise({
               status,

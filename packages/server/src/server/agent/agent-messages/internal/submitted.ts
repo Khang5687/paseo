@@ -9,11 +9,9 @@ interface Candidate {
 
 /** The ids of the messages a recipient's history shows it already received. */
 export function findSubmitted(
-  recorded: readonly AgentTimelineItem[],
+  history: readonly AgentTimelineItem[],
   candidates: readonly Candidate[],
 ): Set<string> {
-  // The chat keeps a prompt the provider refused, but nobody received it.
-  const history = recorded.filter((item) => item.type !== "user_message" || !item.rejected);
   const projected = new Set(history.flatMap(projectedMessageIds));
   const submitted = new Set(
     candidates.filter(({ id }) => projected.has(id)).map((candidate) => candidate.id),

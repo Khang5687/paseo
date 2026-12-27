@@ -56,6 +56,7 @@ test("a refused queued message is in the chat only once it went out, and goes ou
   await expect.poll(() => provider.tries, WITHIN).toBe(1);
   await expect.poll(chat, WITHIN).not.toEqual([]);
   expect(await chat()).toEqual([expect.stringMatching(/^error: .*usage limit reached/)]);
+  expect((await client.waitForFinish(id)).lastMessage).toMatch(/usage limit reached/);
 
   // The end of the limit sends nothing by itself.
   provider.isLimited = false;
