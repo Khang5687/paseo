@@ -15,10 +15,15 @@ patch(
   ["          textRef.current = nextText;\n          bumpTextRevision();\n          if", `          textRef.current = nextText;\n          ${log("replace", "nextText")}\n          bumpTextRevision();\n          if`],
   ["          textRef.current = \"\";\n", `          textRef.current = "";\n          ${log("reset", '""')}\n`],
 );
-patch("packages/app/src/composer/input/input.tsx", [
-  "      sendTapGuard?.sent();\n",
-  `      ${log("send", 'textInputRef.current?.getText() ?? ""')}\n      sendTapGuard?.sent();\n`,
-]);
+const input = "packages/app/src/composer/input/input.tsx";
+// #685 writes the line a little differently.
+const sent = readFileSync(input, "utf8").includes("        sendTapGuard.sent();\n        handleDefault")
+  ? "        sendTapGuard.sent();\n        handleDefault"
+  : "      sendTapGuard?.sent();\n      handleDefault";
+patch(input, [sent, `      ${log("send", 'textInputRef.current?.getText() ?? ""')}\n${sent}`]);
+const box = "packages/app/src/components/ui/text-input/text-input.native.tsx";
+const drop = "            resetTextRef.current = nextText;\n";
+if (readFileSync(box, "utf8").includes(drop)) patch(box, [drop, `            ${log("dropped", "nextText")}\n${drop}`]);
 patch("packages/app/src/composer/input/use-send-tap-guard.ts", [
   "      if (guard.allowsPress()) press();",
   `      ${log("other button", "guard.allowsPress()")}\n      if (guard.allowsPress()) press();`,
