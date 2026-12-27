@@ -88,6 +88,7 @@ if (process.env.LABEL.includes("warm")) {
   ]);
 }
 if (process.env.LABEL.includes("marks")) {
+  const newIntent = "  override fun onNewIntent(intent: android.content.Intent) {\n";
   const [packageLine] = /^package .*$/m.exec(readFileSync(app, "utf8"));
   const ticks = readFileSync(new URL("LabTicks.kt", import.meta.url), "utf8");
   writeFileSync(app.replace("MainApplication.kt", "LabTicks.kt"), packageLine + ticks);
@@ -95,17 +96,16 @@ if (process.env.LABEL.includes("marks")) {
   edit(activity, [
     [
       activityClass,
-      `${activityClass}  override fun onNewIntent(intent: android.content.Intent) {
-    if (intent.hasExtra("google.message_id")) LabTicks.start(application as com.facebook.react.ReactApplication)
-    super.onNewIntent(intent)
-  }
-
-  override fun onResume() {
+      `${activityClass}  override fun onResume() {
     super.onResume()
     android.util.Log.i("SPEEDMARK", "resumed")
   }
 
 `,
+    ],
+    [
+      newIntent,
+      `${newIntent}    if (intent.hasExtra("google.message_id")) LabTicks.start(application as com.facebook.react.ReactApplication)\n`,
     ],
   ]);
 }
