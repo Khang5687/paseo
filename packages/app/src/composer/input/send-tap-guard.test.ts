@@ -61,3 +61,17 @@ test("a release that ends no long press of Send changes nothing", () => {
   guard.released();
   expect(guard.allowsPress()).toBe(true);
 });
+
+test("a tap meant for the list that covered the box presses neither Stop nor Send", () => {
+  let now = 1000;
+  const guard = new SendTapGuard(() => now);
+  guard.coverLeft();
+  now += 300;
+  expect([guard.allowsPress(), guard.allowsSend()]).toEqual([false, false]);
+  now += 300;
+  expect([guard.allowsPress(), guard.allowsSend()]).toEqual([true, true]);
+
+  // Send itself may be pressed again right after it sent.
+  guard.sent();
+  expect([guard.allowsPress(), guard.allowsSend()]).toEqual([false, true]);
+});

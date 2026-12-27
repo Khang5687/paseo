@@ -79,8 +79,6 @@ interface QueueTarget {
   model: AgentQueueModel;
   /** The user's send behavior setting. Send now interrupts only when it is `interrupt`; otherwise it steers. */
   sendBehavior: SendBehavior;
-  /** False for the moment after a row left, when the next one has slid under his finger. */
-  allowsPress: () => boolean;
 }
 
 interface QueueRowActions {
@@ -92,14 +90,14 @@ interface QueueRowActions {
 }
 
 function useQueueRowActions(
-  { box, serverId, agentId, model, sendBehavior, allowsPress }: QueueTarget,
+  { box, serverId, agentId, model, sendBehavior }: QueueTarget,
   rows: readonly QueueRowView[],
 ): QueueRowActions {
   const onEdit = useCallback(
     (messageId: string) => {
       // The words leave the host's queue, so there has to be a box that takes them.
       const messageBox = box.current;
-      if (!allowsPress() || !messageBox) return;
+      if (!messageBox) return;
       editQueuedMessage({
         model,
         messageId,
@@ -107,22 +105,22 @@ function useQueueRowActions(
         alreadySending: messageBox.onAlreadySending,
       }).catch(messageBox.onError);
     },
-    [allowsPress, box, model],
+    [box, model],
   );
   const onCancel = useCallback(
     (messageId: string) => {
       const messageBox = box.current;
-      if (!allowsPress() || !messageBox) return;
+      if (!messageBox) return;
       cancelQueuedMessage({ model, messageId, alreadySending: messageBox.onAlreadySending }).catch(
         messageBox.onError,
       );
     },
-    [allowsPress, box, model],
+    [box, model],
   );
   const onSendNow = useCallback(
     (messageId: string) => {
       const messageBox = box.current;
-      if (!allowsPress() || !messageBox) return;
+      if (!messageBox) return;
       const subscribeDelivered = (onDelivered: () => void) => {
         const before = useSessionStore
           .getState()
@@ -142,7 +140,7 @@ function useQueueRowActions(
         onMessageSent: messageBox.onMessageSent,
       }).catch(messageBox.onError);
     },
-    [agentId, allowsPress, box, model, sendBehavior, serverId],
+    [agentId, box, model, sendBehavior, serverId],
   );
   const onMove = useCallback(
     (messageId: string, toIndex: number) => {
@@ -165,19 +163,37 @@ export function ComposerQueueTrack({
   held,
   hasFailed,
   canMove,
+  allowsPress,
   ...target
 }: QueueTarget & {
   view: QueueView;
   held: boolean;
   hasFailed: boolean;
   canMove: boolean;
+  /**
+   * False for the moment after a row left, when the next one has slid under his finger. Only the
+   * buttons in the rows ask: a row's page names its one message and does not slide.
+   */
+  allowsPress: () => boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const { selectItem } = useMenuContext("ComposerQueueTrack");
-  const { model, allowsPress } = target;
+  const { model } = target;
   const { rows, notes, notice } = view;
   const actions = useQueueRowActions(target, rows);
   const { onEdit, onCancel, onSendNow, onMove } = actions;
+  const handleCancel = useCallback(
+    (messageId: string) => {
+      if (allowsPress()) onCancel(messageId);
+    },
+    [allowsPress, onCancel],
+  );
+  const handleSendNow = useCallback(
+    (messageId: string) => {
+      if (allowsPress()) onSendNow(messageId);
+    },
+    [allowsPress, onSendNow],
+  );
   // The words go to the message box, so the panel makes room for it first.
   const handleEdit = useCallback(
     (messageId: string) => {
@@ -187,10 +203,16 @@ export function ComposerQueueTrack({
   );
   const handleDragEnd = useCallback(
     (moved: QueueRowView[], movedId: string) => {
-      const toIndex = moved.findIndex((row) => row.id === movedId);
-      if (toIndex !== -1) onMove(movedId, toIndex);
+      const place = moved.findIndex((row) => row.id === movedId);
+      if (place === -1) return;
+      // A message may have gone out during the drag, so its place is before the row he put it at,
+      // in the list of now.
+      const following = new Set(moved.slice(place + 1).map((row) => row.id));
+      const others = rows.filter((row) => row.id !== movedId);
+      const next = others.findIndex((row) => following.has(row.id));
+      onMove(movedId, next === -1 ? others.length : next);
     },
-    [onMove],
+    [onMove, rows],
   );
   const renderDraggableRow = useCallback(
     ({ item, isActive }: DraggableRenderItemInfo<QueueRowView>) => (
@@ -200,11 +222,11 @@ export function ComposerQueueTrack({
         hasGripRail
         dragging={isActive}
         onEdit={handleEdit}
-        onCancel={onCancel}
-        onSendNow={onSendNow}
+        onCancel={handleCancel}
+        onSendNow={handleSendNow}
       />
     ),
-    [handleEdit, onCancel, onSendNow],
+    [handleCancel, handleEdit, handleSendNow],
   );
   const plainRow = (row: QueueRowView) => (
     <QueueRow
@@ -214,8 +236,8 @@ export function ComposerQueueTrack({
       hasGripRail={canMove}
       dragging={false}
       onEdit={handleEdit}
-      onCancel={onCancel}
-      onSendNow={onSendNow}
+      onCancel={handleCancel}
+      onSendNow={handleSendNow}
     />
   );
 
@@ -498,6 +520,8 @@ export function useQueueRowPages({
         />
       ),
     });
+    // On a wide screen the page only moves, so with nothing to move there is no page.
+    if (!isCompact && !canMove) return [];
     return [
       ...rows.map((row, index) => page(row, canMove ? index : null)),
       ...notes.map((row) => page(row, null)),

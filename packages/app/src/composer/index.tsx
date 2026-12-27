@@ -2279,6 +2279,7 @@ function ComposerContentImpl({
     },
     [setSendError, t],
   );
+  const sendTapGuard = useSendTapGuard();
   // The pill row stands outside this composer on a wide screen, and the queue's list in a panel.
   useOfferMessageBox(
     useMemo(
@@ -2287,12 +2288,14 @@ function ComposerContentImpl({
         onRestore: handleRestoreQueuedMessage,
         onAlreadySending: handleQueuedMessageAlreadySending,
         onError: handleQueueError,
+        onListLeft: sendTapGuard.coverLeft,
       }),
       [
         handleQueueError,
         handleQueuedMessageAlreadySending,
         handleRestoreQueuedMessage,
         onMessageSent,
+        sendTapGuard,
       ],
     ),
   );
@@ -2354,7 +2357,6 @@ function ComposerContentImpl({
     [voiceButtonDisabled],
   );
 
-  const sendTapGuard = useSendTapGuard();
   // The buttons only: Escape and the other keys stop at once.
   const handleStopPress = useMemo(
     () => sendTapGuard.guardPress(isConnected ? handleCancelAgent : sayHostAway),

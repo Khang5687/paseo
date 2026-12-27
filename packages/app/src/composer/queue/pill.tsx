@@ -3,8 +3,10 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ReactElement,
   type RefObject,
 } from "react";
@@ -96,7 +98,6 @@ function AvailableQueuePill({
     notes,
     canMove: canControl && rows.length > 1,
     sendBehavior,
-    allowsPress,
   });
 
   const isPaused = queue.held;
@@ -120,6 +121,14 @@ function AvailableQueuePill({
     holds === "messages"
       ? rows.length > 0 || (hasFailed && notes.length === 0)
       : rows.length === 0 && settledNotes.length > 0;
+  const [isOpen, setIsOpen] = useState(false);
+  const hasLeftOpen = isOpen && !isShown;
+  // A second tap on Send now would press what the sheet covered, such as Stop.
+  useLayoutEffect(() => {
+    if (!hasLeftOpen) return;
+    box.current?.onListLeft();
+    setIsOpen(false);
+  }, [box, hasLeftOpen]);
   if (!isShown) return null;
 
   let icon = holds === "notes" ? notesIcon : queuedIcon;
@@ -155,6 +164,8 @@ function AvailableQueuePill({
       panelTrailing={controls}
       testID={holds === "messages" ? "composer-queue-pill" : "composer-queue-notes-pill"}
       pages={pages}
+      open={isOpen}
+      onOpenChange={setIsOpen}
       ownScroll
     >
       <ComposerQueueTrack

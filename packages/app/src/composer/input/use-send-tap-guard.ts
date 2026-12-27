@@ -7,6 +7,9 @@ export interface SendTapHandlers {
   sent: () => void;
   /** The Send button sent on a long press, with the finger still down. */
   sentByLongPress: () => void;
+  /** What covered the message box went away under his finger. */
+  coverLeft: () => void;
+  allowsSend: () => boolean;
   /** `press`, for a button that takes the place of Send: it ignores a press that belongs to Send. */
   guardPress: (press: () => void) => () => void;
 }
@@ -33,6 +36,9 @@ export function useSendTapGuard(): SendTapHandlers {
     window.addEventListener("pointercancel", release, true);
   }, [guard]);
 
+  const coverLeft = useCallback(() => guard.coverLeft(), [guard]);
+  const allowsSend = useCallback(() => guard.allowsSend(), [guard]);
+
   const guardPress = useCallback(
     (press: () => void) => () => {
       if (guard.allowsPress()) press();
@@ -41,7 +47,7 @@ export function useSendTapGuard(): SendTapHandlers {
   );
 
   return useMemo(
-    () => ({ sent, sentByLongPress, guardPress }),
-    [guardPress, sent, sentByLongPress],
+    () => ({ sent, sentByLongPress, coverLeft, allowsSend, guardPress }),
+    [allowsSend, coverLeft, guardPress, sent, sentByLongPress],
   );
 }
