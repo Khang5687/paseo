@@ -545,19 +545,57 @@ test("a hidden terminal parses output in batches and shows all of it the moment 
 
     await vi.advanceTimersByTimeAsync(1_000);
     expect(writes).toEqual(["one\r\ntwo\r\nthree"]);
-    expect(frameRecorder.frames).toEqual([]);
+    // A panel being swiped into view shows this frame before it counts as presented.
+    expect(frameRecorder.frames).toHaveLength(1);
+    frameRecorder.frames[0]?.();
+    expect(painted).toEqual([["one", "two", "three", ""]]);
 
     drain.enqueueText("\r\nfour");
     drain.setPresented(true);
-    expect(painted).toEqual([["one", "two", "three", "four"]]);
+    expect(painted.at(-1)).toEqual(["one", "two", "three", "four"]);
 
     drain.enqueueText("!");
     await vi.advanceTimersByTimeAsync(10);
-    frameRecorder.frames[0]?.();
+    frameRecorder.frames[1]?.();
     expect(painted.at(-1)).toEqual(["one", "two", "three", "four!"]);
   } finally {
     drain.dispose();
     terminal.dispose();
+    vi.useRealTimers();
+  }
+});
+
+test("a terminal shown in the middle of a replay keeps parsing it over turns", async () => {
+  vi.useFakeTimers();
+  const frameRecorder = createFrameRecorder();
+  const replayed = "x".repeat(NATIVE_TERMINAL_PARSE_CHUNK_CHARS * 40);
+  let parsed = 0;
+  const drain = createNativeTerminalOutputDrain({
+    write: async (chunk) => {
+      parsed += chunk.length;
+    },
+    flushWrites: () => {},
+    reset: () => {},
+    restoreSize: () => {},
+    getViewportState: () => null,
+    onPaint: () => {},
+    scheduleFrame: frameRecorder.scheduleFrame,
+    cancelFrame: frameRecorder.cancelFrame,
+  });
+  try {
+    drain.setPresented(false);
+    drain.replay({ type: "begin", rows: 4, cols: 20 });
+    await vi.advanceTimersByTimeAsync(10);
+    drain.replay({ type: "data", data: new TextEncoder().encode(replayed) });
+
+    drain.setPresented(true);
+    expect(parsed).toBe(0);
+
+    drain.replay({ type: "end" });
+    await vi.runAllTimersAsync();
+    expect(parsed).toBe(replayed.length);
+  } finally {
+    drain.dispose();
     vi.useRealTimers();
   }
 });

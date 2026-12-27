@@ -17,7 +17,7 @@ export interface NativeTerminalOutputDrain {
   enqueueText(text: string): void;
   resize(): void;
   clear(): void;
-  /** A hidden terminal parses output in batches and paints nothing until it shows again. */
+  /** A hidden terminal parses and paints output in batches. */
   setPresented(presented: boolean): void;
   flush(): Promise<void>;
   dispose(): void;
@@ -85,7 +85,6 @@ export function createNativeTerminalOutputDrain(
   let paintFrame: number | null = null;
   let generation = 0;
   let presented = true;
-  let paintDeferred = false;
   let heldOutputTimer: ReturnType<typeof setTimeout> | null = null;
   const replayDecoder = new TextDecoder();
 
@@ -106,10 +105,6 @@ export function createNativeTerminalOutputDrain(
   }
 
   function requestPaint(): void {
-    if (!presented) {
-      paintDeferred = true;
-      return;
-    }
     if (disposed || paintFrame !== null) {
       return;
     }
@@ -136,17 +131,23 @@ export function createNativeTerminalOutputDrain(
   }
 
   // The frame that shows the terminal again must already hold its latest output, so this cannot
-  // wait for the scheduled drain. Whatever follows a reset or resize still goes through it.
+  // wait for the scheduled drain. Whatever follows a reset or resize still goes through it, and so
+  // does a replay: it can be all of the scrollback, and it is parsed at the size it was made for.
   function presentNow(): void {
+    if (replaying) {
+      scheduleDrain();
+      return;
+    }
+    let hasNews = draining || paintFrame !== null;
     for (let next = operations[0]; next?.type === "write"; next = operations[0]) {
       operations.shift();
       queuedChars -= next.text.length;
-      paintDeferred = true;
+      hasNews = true;
       void options.write(next.text);
     }
     options.flushWrites();
-    if (paintDeferred) {
-      paintDeferred = false;
+    if (hasNews) {
+      cancelPendingPaint();
       paint();
     }
     if (operations.length > 0) scheduleDrain();
@@ -268,13 +269,9 @@ export function createNativeTerminalOutputDrain(
     setPresented(next): void {
       if (disposed || presented === next) return;
       presented = next;
-      if (presented) {
-        clearHeldOutputTimer();
-        presentNow();
-      } else if (paintFrame !== null) {
-        cancelPendingPaint();
-        paintDeferred = true;
-      }
+      if (!presented) return;
+      clearHeldOutputTimer();
+      presentNow();
     },
 
     flush(): Promise<void> {

@@ -984,7 +984,7 @@ export class TerminalEmulatorRuntime {
       suppressInput: false,
       ...(input?.onCommitted ? { onCommitted: input.onCommitted } : {}),
     });
-    this.processOutputQueue();
+    this.releaseHeldOutput();
   }
 
   paste(text: string): void {
@@ -1017,7 +1017,7 @@ export class TerminalEmulatorRuntime {
       this.write({ data: event.data, suppressInput: true });
     } else {
       this.outputOperations.push({ type: "fit", data: EMPTY_TERMINAL_OUTPUT });
-      this.processOutputQueue();
+      this.releaseHeldOutput();
     }
   }
 
@@ -1035,7 +1035,7 @@ export class TerminalEmulatorRuntime {
       suppressInput: true,
       ...(input.onCommitted ? { onCommitted: input.onCommitted } : {}),
     });
-    this.processOutputQueue();
+    this.releaseHeldOutput();
   }
 
   private deferReplayResize(input?: TerminalResizeRequest): boolean {
