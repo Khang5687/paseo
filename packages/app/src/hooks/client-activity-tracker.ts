@@ -1,5 +1,7 @@
 /** While a terminal is on screen: the host clears its attention mark when it hears of a viewer. */
 export const TERMINAL_VIEW_HEARTBEAT_INTERVAL_MS = 15_000;
+/** The host forgets a device's push token after 48 hours without a heartbeat. */
+export const PUSH_LEASE_HEARTBEAT_INTERVAL_MS = 6 * 60 * 60_000;
 export const ACTIVITY_HEARTBEAT_THROTTLE_MS = 5_000;
 /**
  * The system reports idle time in whole seconds, so the moment worked out from two reports of the
@@ -46,7 +48,7 @@ export interface ClientActivityTracker {
 /**
  * Tells the host who is at this device. The host compares the time of the last activity with its own
  * clock, so an activity it already knows needs no repeating: a heartbeat goes out when something in
- * it changed, and an app nobody touches sends none.
+ * it changed, and an app nobody touches sends one every few hours.
  */
 export function createClientActivityTracker(
   input: ClientActivityTrackerInput,

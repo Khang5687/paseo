@@ -6,6 +6,7 @@ import { subscribeDesktopSystemIdle } from "@/desktop/electron/idle";
 import {
   type ClientActivityTracker,
   createClientActivityTracker,
+  PUSH_LEASE_HEARTBEAT_INTERVAL_MS,
   TERMINAL_VIEW_HEARTBEAT_INTERVAL_MS,
 } from "./client-activity-tracker";
 import { subscribeNativeUserActivity } from "./native-user-activity";
@@ -140,6 +141,11 @@ export function useClientActivity({
       }),
     [client, tracker],
   );
+
+  useEffect(() => {
+    const interval = setInterval(tracker.sendHeartbeat, PUSH_LEASE_HEARTBEAT_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [tracker]);
 
   useEffect(() => tracker.dispose, [tracker]);
 }
