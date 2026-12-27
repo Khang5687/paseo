@@ -411,10 +411,11 @@ export function ChangeLine({
 }) {
   return (
     <View style={styles.changed} testID={testID}>
+      {/* On the left: on the right a thumb that slips lands on Send. */}
+      <Link icon={icon} label={undo} onPress={onUndo} styles={styles} />
       <Text numberOfLines={1} style={styles.changedText}>
         {text}
       </Text>
-      <Link icon={icon} label={undo} onPress={onUndo} styles={styles} />
     </View>
   );
 }

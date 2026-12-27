@@ -1,0 +1,7 @@
+{
+  "id": "post-card",
+  "name": "Post card",
+  "description": "Shows every public post an agent wrote for you before it goes out",
+  "media": [],
+  "requirements": { "paseo": ">=0.17.5" }
+}

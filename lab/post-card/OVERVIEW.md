@@ -1,0 +1,54 @@
+# Post card (Paseo plugin)
+
+Shows the owner every public post an agent wrote for him before it goes out: who it answers and their words, his exact text, pictures and videos. He posts it, edits it, asks for other words, or says no. Above the message box of the chat that asked, and in Needs you. Owner decisions: `decisions/paseo.md` q673-post-card, `decisions/paseo-post-card.md` q674-who-posts. How agents use it: skill `post-card`. Plan and results: paseo repo `.agents/briefs/post-card.md`.
+
+## How a post goes
+
+`agent-home post` (`libexec/agent-home-post`) talks to this plugin on `127.0.0.1:47822` (`POST_CARD_PORT` in the daemon's environment changes it).
+
+| State | Means | Next |
+|---|---|---|
+| waiting | no yes. With a reason on it: a yes ran out | his tap |
+| changing | he asked for other words | the agent sends a new version |
+| planned | yes, not yet time | ready at its time; Cancel |
+| ready | the agent was told to post | `take`; Cancel; after 2 hours back to waiting |
+| posting | the agent has the text | `done` or `failed`; after 30 minutes unclear |
+| copied | he posts it himself | I posted it, or Not yet |
+| unclear | may be out | he says it is out, or posts again after a second yes. It stays so through a cancel or a restart, until the agent looked at the page |
+| failed | not out | Try again, or It is out |
+| posted | out. Other words on the page: the card stays and shows both | Close |
+
+- XDA: `take` hands the approved text to the agent once. Every other site: the button copies the text and opens the page, and only he says that it is out.
+- White space at the end of a text is dropped when the card is made, and from his own words too.
+- **A yes lives in memory only.** A restart turns planned and ready back into waiting, tells him and tells the agent "on hold". The Omen's Paseo restarts at 04:00 when a build waits, so a yes in the evening for the next day may need a second tap.
+- "posting" is on disk before the text leaves, so a crash can never look like "not posted".
+- Only the owner's Paseo app can answer (`server/copied/caller.ts`). A yes, a copy and an ask for a change name the exact version, state and try that was on the screen, taken when the finger goes down; the buttons sleep for a second after the card changed or moved. The other answers send nothing out and need no such check.
+- Stored in the plugin's data folder, one folder per post with its own copy of each file, 30 days after its end.
+
+## Look
+
+`client/copied/` and `server/copied/` hold files of the send card (chatbridge `paseo-plugin/`), because Paseo refuses an import from outside a plugin's folder. Change them there, then copy them here; `server/copied/copied.test.ts` fails while they differ. What only a post has is in `client/`.
+
+## Install
+
+```bash
+paseo plugin install ~/git/agent-home/paseo-plugins/post-card   # on each machine
+paseo plugin reload post-card                                   # after a change
+```
+
+Needs the fork's Paseo for the place above the message box and for Needs you. An older app shows the card at the end of the chat.
+
+## Check route
+
+- `npm install && npm test` here: the life of a post, and the real command against the real loopback server. No site is reachable from it.
+- `npm run typecheck` needs the fork's types: `npm pack` in the fork's `packages/plugin`, then `npm install --no-save <that .tgz>`.
+- Pictures: paseo repo, branch `check/post-card-pictures`, `packages/app/e2e/browser/post-card.spec.ts`, started with `gh workflow run fork-check.yml --ref check/post-card-pictures`.
+
+## Limits
+
+- An agent that is signed in on XDA could post there without this card. The skill forbids it; nothing here can stop it.
+- In Needs you a card of another plugin that leaves can move a post card up without the second of sleep.
+- The chat id on the loopback door is what the caller says it is, so another agent on this machine could take an approved text.
+- The read-back comes from the agent. It catches a wrong paste, not a lie.
+- The read-back may say "other words" for a good post: when the forum turns an address into a player, or for a link with other tags inside it. Then his card shows both texts and he closes it.
+- Whoever holds the Paseo daemon's credential can answer as the owner, as with the send card.

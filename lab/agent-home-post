@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""agent-home post <cmd>: shows the owner a public post before it goes out, on a card in Paseo.
+Skill: skills/post-card. The card: paseo-plugins/post-card (OVERVIEW.md). It never posts anything itself."""
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+URL = f"http://127.0.0.1:{os.environ.get('POST_CARD_PORT', '47822')}"
+AGENT = os.environ.get("PASEO_AGENT_ID") or None
+
+
+# What to do when Paseo does not answer, by what was asked. After a take the post may be out already.
+SILENT = {
+    "/take": "Do not post. First run: agent-home post show {id}",
+    "/done": "Your report was not saved. Do not post again. Run this again when Paseo is back",
+    "/failed": "Your report was not saved. Do not post again. Run this again when Paseo is back",
+    "/ask": "Nothing was posted. Show him the text in your reply as a numbered question instead (skill post-card)",
+}
+
+
+def call(route, **body):
+    data = json.dumps({"v": 1, "agent_id": AGENT, **body}).encode()
+    request = urllib.request.Request(URL + route, data, {"content-type": "application/json"})
+    # No proxy: this is loopback.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=60) as answer:
+            return json.load(answer)
+    except urllib.error.HTTPError as err:
+        sys.exit(f"agent-home post: {json.load(err)['error']}")
+    except OSError as err:
+        sys.exit(f"agent-home post: the post card does not answer on {URL} ({err}). "
+                 + SILENT.get(route, "Try again when Paseo is back").format(id=body.get("id")))
+
+
+def words(path):
+    """A text exactly as it is in the file, without the newline an editor puts at its end."""
+    try:
+        return Path(path).read_bytes().decode().removesuffix("\n")
+    except (OSError, UnicodeDecodeError) as err:
+        sys.exit(f"agent-home post: cannot read {path}: {err}")
+
+
+def seconds_of(path):
+    probe = shutil.which("ffprobe")
+    if not probe:
+        return None
+    out = subprocess.run([probe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                         capture_output=True, text=True).stdout.strip()
+    try:
+        return float(out)
+    except ValueError:
+        return None
+
+
+def files_of(args):
+    found = []
+    for kind in ("image", "video", "file"):
+        for name in getattr(args, kind):
+            path = os.path.abspath(name)
+            if not os.path.isfile(path):
+                sys.exit(f"agent-home post: no file {name}")
+            found.append({"kind": kind, "path": path, "seconds": seconds_of(path) if kind == "video" else None})
+    return found
+
+
+def moment(text):
+    """"+3h", "+90m", "14:30" (today) or "2026-12-28 09:10", in this machine's time."""
+    if text is None:
+        return None
+    now = datetime.datetime.now()
+    if ahead := re.fullmatch(r"\+(\d+)([hm])", text):
+        return time.time() + int(ahead[1]) * (3600 if ahead[2] == "h" else 60)
+    try:
+        if re.fullmatch(r"\d{1,2}:\d\d", text):
+            when = datetime.datetime.combine(now.date(), datetime.datetime.strptime(text, "%H:%M").time())
+        else:
+            when = datetime.datetime.strptime(text.replace("T", " "), "%Y-%m-%d %H:%M")
+    except ValueError:
+        sys.exit(f"agent-home post: --not-before {text}: use +3h, 14:30 or '2026-12-28 09:10'")
+    if when <= now:
+        sys.exit(f"agent-home post: --not-before {text} has passed. Leave it out, or give the date too")
+    if when > now + datetime.timedelta(days=7):
+        sys.exit("agent-home post: --not-before is more than a week away")
+    return when.timestamp()
+
+
+def ask(args):
+    text = words(args.text_file)
+    files = files_of(args)
+    if args.new_version_of:
+        fixed = [f"--{name.replace('_', '-')}" for name in ("site", "page", "where", "to", "their_words", "live_text")
+                 if getattr(args, name) is not None]
+        if fixed:
+            sys.exit(f"agent-home post: a new version keeps {', '.join(fixed)}. For another place, ask a new card")
+        post = call("/revise", id=args.new_version_of, text=text, title=args.title,
+                    files=files or ([] if args.no_files else None), not_before=moment(args.not_before))
+    else:
+        if not args.site or not args.page:
+            sys.exit("agent-home post: --site and --page are needed")
+        post = call("/ask", site=args.site.lower(), page=args.page, where=args.where, to=args.to, title=args.title,
+                    their_words=words(args.their_words) if args.their_words else None,
+                    live_text=words(args.live_text) if args.live_text else None,
+                    text=text, files=files, not_before=moment(args.not_before))
+    if post["state"] != "waiting":
+        sys.exit(f"SAME POST: post {post['id']} asks for exactly this already, and it is \"{MEANS.get(post['state'], post['state'])}\". "
+                 f"No new card. See: agent-home post show {post['id']}")
+    print(f"NOT POSTED: post {post['id']} (version {post['version']}) waits for the owner on its card.\n"
+          "Go on with other work. You hear his answer as a message in this chat; do not ask him in words as well.")
+
+
+def clock(seconds):
+    return datetime.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M")
+
+
+# What a state asks of the agent. The others say it themselves.
+MEANS = {
+    "ready": "approved, post it now",
+    "posting": "you have the text: say how it ended with done or failed",
+}
+
+
+def show(post):
+    print(f"{post['id']}  {MEANS.get(post['state'], post['state'])}  {post['site']}"
+          + (f", to {post['to']}" if post["to"] else "") + f"  asked {clock(post['asked_at'])}  {post['page']}")
+    for label, value in (("not before", post["not_before"] and clock(post["not_before"])), ("he asks", post["wish"]),
+                         ("problem", post["error"]), ("link", post["link"])):
+        if value:
+            print(f"  {label}: {value}")
+
+
+def listed(args):
+    posts = [p for p in call("/list")["posts"] if args.all or p["agent_id"] == AGENT]
+    if args.json:
+        return print(json.dumps(posts, ensure_ascii=False, indent=2))
+    for post in posts:
+        show(post)
+    if not posts:
+        print("no posts")
+
+
+def one(args):
+    post = next((p for p in call("/list")["posts"] if p["id"] == args.id), None)
+    if not post:
+        sys.exit(f"agent-home post: no post {args.id}")
+    show(post)
+    if post["text_before_edit"] is not None:
+        print(f"\nYou wrote:\n{post['text_before_edit']}\n\nThe owner's text:")
+    print(f"\n{post['text']}")
+    if post["on_page"] is not None:
+        print(f"\nOn the page:\n{post['on_page']}")
+
+
+def take(args):
+    out = Path(args.out)
+    try:
+        out.mkdir(parents=True)  # before the take, which works once
+    except OSError as err:
+        sys.exit(f"agent-home post: --out has to be a new folder: {err}")
+    try:
+        post = call("/take", id=args.id)
+    except SystemExit:
+        out.rmdir()
+        raise
+    # On the screen as well: when a copy below fails, the text must not be lost with the one take.
+    print(f"Post exactly this on {post['page']}, now, once:\n")
+    if post["title"] is not None:
+        print(f"Title: {post['title']}\n")
+    print(f"{post['text']}\n")
+    if post["title"] is not None:
+        (out / "title.txt").write_bytes(post["title"].encode())
+        print(out / "title.txt")
+    (out / "post.txt").write_bytes(post["text"].encode())
+    print(out / "post.txt")
+    for number, file in enumerate(post["take"], 1):
+        target = out / f"{number}-{file['name']}"
+        shutil.copyfile(file["path"], target)
+        print(target)
+    print(f"\nThen: agent-home post done {post['id']} --link <url> --read-back <file with the post's source from the page>\n"
+          f"It did not go out: agent-home post failed {post['id']} '<why>' (add --maybe-out when you cannot tell)")
+
+
+def done(args):
+    post = call("/done", id=args.id, link=args.link, on_page=words(args.read_back),
+                title_on_page=words(args.title_read_back) if args.title_read_back else None)
+    if post["on_page"] is not None:
+        sys.exit(f"OTHER WORDS: post {post['id']} is out, but the page does not show what he approved. His card shows "
+                 "both. Do not change the post by yourself: wait for him.")
+    print(f"post {post['id']} is out, with exactly his words. His card shows the link.")
+
+
+def failed(args):
+    post = call("/failed", id=args.id, why=args.why, maybe_out=args.maybe_out)
+    if post["state"] == "unclear":
+        return print(f"post {post['id']}: his card says that it may be out. Look at the page. It is there: agent-home post "
+                     f"done {post['id']}. You looked and it is not: agent-home post failed {post['id']} '<why>'.")
+    print(f"post {post['id']}: not posted. His card says why and has the button to try again. Wait for him.")
+
+
+def cancel(args):
+    call("/cancel", id=args.id)
+    print(f"post {args.id} is taken back. It will not go out.")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="agent-home post", description=__doc__.splitlines()[0])
+    cmds = parser.add_subparsers(required=True, metavar="command")
+
+    p = cmds.add_parser("ask", help="put a post on a card; returns at once")
+    p.set_defaults(run=ask)
+    p.add_argument("--site", help="xda, github, x, reddit, youtube, hn, linkedin, facebook, or the site's name")
+    p.add_argument("--page", help="the page it goes on, https")
+    p.add_argument("--where", help='the thread in a few words: "Throwback32 thread"')
+    p.add_argument("--to", help="the name of the person he answers")
+    p.add_argument("--their-words", metavar="FILE", help="what that person wrote, word for word")
+    p.add_argument("--live-text", metavar="FILE", help="for a change to his own live post: what it says now")
+    p.add_argument("--title", help="for a post with a title")
+    p.add_argument("--text-file", metavar="FILE", required=True, help="the text, exactly as it goes out")
+    for kind in ("image", "video", "file"):
+        p.add_argument(f"--{kind}", metavar="FILE", action="append", default=[], help="once per file")
+    p.add_argument("--not-before", metavar="TIME", help="xda only: +3h, 14:30 or '2026-12-28 09:10'")
+    p.add_argument("--new-version-of", metavar="ID", help="another text on the same card; it keeps the rest")
+    p.add_argument("--no-files", action="store_true", help="with --new-version-of: drop the old files")
+
+    p = cmds.add_parser("list", help="this chat's posts")
+    p.set_defaults(run=listed)
+    p.add_argument("--all", action="store_true", help="of every chat on this machine")
+    p.add_argument("--json", action="store_true")
+
+    p = cmds.add_parser("show", help="one post with its text")
+    p.set_defaults(run=one)
+    p.add_argument("id")
+
+    p = cmds.add_parser("take", help="after his yes: the text and files to post, once")
+    p.set_defaults(run=take)
+    p.add_argument("id")
+    p.add_argument("--out", metavar="DIR", required=True, help="a new folder")
+
+    p = cmds.add_parser("done", help="it is out")
+    p.set_defaults(run=done)
+    p.add_argument("id")
+    p.add_argument("--link", required=True, help="the post itself")
+    p.add_argument("--read-back", metavar="FILE", required=True, help="its text, copied back from the page")
+    p.add_argument("--title-read-back", metavar="FILE", help="for a post with a title: that too")
+
+    p = cmds.add_parser("failed", help="it did not go out")
+    p.set_defaults(run=failed)
+    p.add_argument("id")
+    p.add_argument("why")
+    p.add_argument("--maybe-out", action="store_true", help="you cannot tell")
+
+    p = cmds.add_parser("cancel", help="take your own ask back")
+    p.set_defaults(run=cancel)
+    p.add_argument("id")
+
+    args = parser.parse_args()
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()

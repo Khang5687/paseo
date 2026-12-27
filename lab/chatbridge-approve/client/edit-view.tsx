@@ -99,9 +99,8 @@ export function EditView({
       />
       {chips.length > 0 ? (
         <ScrollView
-          horizontal
+          nestedScrollEnabled
           keyboardShouldPersistTaps="always"
-          showsHorizontalScrollIndicator={false}
           style={styles.chips}
           contentContainerStyle={styles.chipsContent}
           testID="edit-view-chips"

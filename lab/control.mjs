@@ -323,6 +323,36 @@ for (const variant of variants) {
       await say("f3-run-closed");
     });
 
+    const poster = variant === "new" ? "Posts new" : "Posts";
+    const askPost = (name, words, ...more) => {
+      writeFileSync(`/tmp/${name}.txt`, words);
+      const args = ["/tmp/lab/agent-home-post", "ask", "--site", "xda", "--page", "https://xdaforums.com/t/throwback32.4799999/", "--where", "Throwback32 thread", "--text-file", `/tmp/${name}.txt`, ...more];
+      const env = { ...process.env, PASEO_AGENT_ID: agents[poster], POST_CARD_PORT: "47931" };
+      console.log(execFileSync("python3", args, { encoding: "utf8", env }).trim().slice(0, 200));
+    };
+    writeFileSync("/tmp/their.txt", "Does it run on the Note 8 too?");
+    askPost(`post-${variant}`, `Yes, it runs on the Note 8. I tested it there last week (${variant}).`, "--to", "yaros1av", "--their-words", "/tmp/their.txt");
+    await ask("go", { serverId, workspaceId: chats[poster] });
+    await waitFor("post-card");
+    await sleep(3000);
+    await film("h-post-card", async () => {
+      await say("h1-open");
+      await tap("send-card-edit");
+      await say("h2-edit");
+      await type(" Typed.");
+      await tap("edit-view-Done");
+      await say("h3-done");
+      await tap("send-card-extra");
+      await say("h4-wish");
+      await type("Say it shorter");
+      await say("h5-wish-typed");
+      await tap("edit-view-Cancel");
+      await say("h6-wish-cancelled");
+      await tap("send-card-main");
+      await sleep(1500);
+      await say("h7-posted");
+    });
+
     await ask("setting", { uiBaseFontSize: 18 });
     await launch();
     await ask("go", { serverId, workspaceId: chats[manager] });

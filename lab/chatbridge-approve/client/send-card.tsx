@@ -28,6 +28,7 @@ import {
   keepOpen,
   putMessageBack,
   removeMessage,
+  removedText,
   setChange,
   setDraft,
   useChanges,
@@ -194,7 +195,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
     <Animated.View style={[styles.card, pull.style]} testID="send-card">
       <Head
         card={card}
-        changed={!alone && changes.size > 0}
+        mark={alone ? null : changedText(changes)}
         off={[...changes.values()].reduce((sum, edit) => sum + (edit?.without.length ?? 0), 0)}
         now={now}
         styles={styles}
@@ -282,11 +283,6 @@ function chipsOf(card: SendCard, message: CardMessage, draft: Edit & { index: nu
   const blanks = card.job?.done ? [] : openBlanks(card, message);
   const setWithout = (next: number[]) => changeDraft(card.id, { without: next });
   return [
-    ...[...new Set(blanks)].map((name): EditChip =>
-      inText.includes(name)
-        ? { key: `blank ${name}`, icon: "Hourglass", label: name, look: "blank" }
-        : { key: `blank ${name}`, icon: "Plus", label: name, look: "off", insert: `{${name}}` },
-    ),
     ...message.attachments.map(({ index, name, kind }): EditChip => {
       const off = without.includes(index);
       return {
@@ -299,6 +295,11 @@ function chipsOf(card: SendCard, message: CardMessage, draft: Edit & { index: nu
           : { icon: "X", label: `Take ${name} off`, onPress: () => setWithout([...without, index]) },
       };
     }),
+    ...[...new Set(blanks)].map((name): EditChip =>
+      inText.includes(name)
+        ? { key: `blank ${name}`, icon: "Hourglass", label: name, look: "blank" }
+        : { key: `blank ${name}`, icon: "Plus", label: name, look: "off", insert: `{${name}}` },
+    ),
   ];
 }
 
@@ -429,9 +430,16 @@ function SlimHead({ card, number, styles, onFold }: { card: SendCard; number: nu
   );
 }
 
+/** One he took out by a slip of the thumb must not go unseen. */
+function changedText(changes: ReadonlyMap<number, Edit | null>): string | null {
+  const removed = [...changes.values()].filter((edit) => edit === null).length;
+  if (removed > 0) return `${removed} removed`;
+  return changes.size > 0 ? "changed" : null;
+}
+
 function Head({
   card,
-  changed,
+  mark,
   off,
   now,
   styles,
@@ -441,8 +449,8 @@ function Head({
   pull,
 }: {
   card: SendCard;
-  /** Some of it is his own now, maybe in a message out of sight. */
-  changed: boolean;
+  /** What he changed, maybe in a message out of sight. In the place of the age. */
+  mark: string | null;
   /** How many files he took off here. */
   off: number;
   now: number;
@@ -468,7 +476,7 @@ function Head({
           {chatTitle(card)}
         </Text>
         <Text numberOfLines={2} style={styles.small}>
-          {`${appName(card)} · ${summary(card, off, changed ? "changed" : shortAge(card.askedAt, now))}`}
+          {`${appName(card)} · ${summary(card, off, mark ?? shortAge(card.askedAt, now))}`}
         </Text>
       </Pressable>
       {onFold ? (
@@ -571,7 +579,7 @@ function Message({
 }) {
   const { index, attachments } = message;
   if (change === null) {
-    const what = message.text.trim() || (attachments[0]?.name ?? "");
+    const what = (removedText(card.id, index) ?? message.text).trim() || (attachments[0]?.name ?? "");
     return <ChangeLine text={`Removed: ${what}`} undo="Put back" onUndo={() => putMessageBack(card.id, index, message.text)} styles={styles} testID="send-card-removed" />;
   }
   const { text, without } = change ?? { text: message.text, without: [] };

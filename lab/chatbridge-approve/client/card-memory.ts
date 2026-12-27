@@ -88,6 +88,9 @@ export function removeMessage(id: string, { index, text, without }: Draft): void
   setChange(id, index, null);
 }
 
+/** The words of a message he removed, as he left them. */
+export const removedText = (id: string, index: number): string | undefined => memory.get(id)?.removed?.get(index)?.text;
+
 /** Puts it back as it was when he removed it. */
 export function putMessageBack(id: string, index: number, asked: string): void {
   const kept = memory.get(id)?.removed?.get(index);

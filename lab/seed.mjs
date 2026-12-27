@@ -47,6 +47,8 @@ const chats = {};
 await client.patchDaemonConfig({ pluginsEnabled: true });
 for (const plugin of process.argv.slice(3)) await client.installDirectoryPlugin(plugin);
 REPLIES["Manager new"] = REPLIES.Manager;
+REPLIES.Posts = ["I wrote the answer for the thread. It waits on the card below."];
+REPLIES["Posts new"] = REPLIES.Posts;
 for (const [title, lines] of Object.entries(REPLIES)) {
   const dir = `/tmp/lab-projects/${title.toLowerCase().replace(" ", "-")}`;
   mkdirSync(dir, { recursive: true });

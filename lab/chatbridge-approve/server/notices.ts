@@ -16,11 +16,17 @@ const chatOf = (r: SendRecord): string => (r.chatName === null ? r.chatId : JSON
 
 const editOf = (m: SendMessage): string => `You wrote:\n${m.originalText}\n\nWhat went out:\n${m.text}`;
 
+/** Files he took off, so the agent does not think they went out. */
+const leftOut = (m: SendMessage): string => {
+  const names = m.attachments.flatMap((a) => (a.off ? [a.name] : []));
+  return names.length > 0 ? `\nThe owner took off ${names.join(", ")}, so it did not go out.` : "";
+};
+
 /** How each message of a set ended, by its place in the ask. */
 function messageLines(r: SendRecord): string {
   const lines = r.messages.map((m) => {
     if (m.state === "removed") return `the owner removed it, so it was not sent. You wrote:\n${m.originalText ?? m.text}`;
-    if (m.state === "sent") return m.originalText === null ? "sent" : `sent, with the owner's text. ${editOf(m)}`;
+    if (m.state === "sent") return (m.originalText === null ? "sent" : `sent, with the owner's text. ${editOf(m)}`) + leftOut(m);
     if (m.msgIds.length > 0 && m.state === "unknown") {
       return `${m.msgIds.length} of ${m.parts} parts went out, in the order text, pictures, files. The next one may or may not have gone out: ${m.error}`;
     }
@@ -39,7 +45,7 @@ function setNoticeFor(r: SendRecord): string | null {
   const told = (text: string): string => `${what} ${text}${messageLines(r)}`;
   switch (r.state) {
     case "sent": {
-      const asWritten = r.messages.every((m) => m.state === "sent" && m.originalText === null);
+      const asWritten = r.messages.every((m) => m.state === "sent" && m.originalText === null && leftOut(m) === "");
       return r.byItself ? null : told(asWritten ? "were sent." : "are done. The owner changed them on the card.");
     }
     case "declined":
@@ -115,7 +121,7 @@ export function noticeFor(r: SendRecord): string | null {
   switch (r.state) {
     case "sent":
       // The agent heard of the yes, and of his words, when he gave it.
-      return r.byItself ? null : `${what} was sent.${edited}`;
+      return r.byItself ? null : `${what} was sent.${edited}${leftOut(message)}`;
     case "declined":
       return `${what} was NOT sent: the owner tapped "Don't send". Do not send it again unless he asks.`;
     case "failed":
