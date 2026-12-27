@@ -233,7 +233,7 @@ import { ComposerPermissionNote } from "@/composer/permission-note";
 import { returnToPlaceInQueue } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
-import { ComposerCardCap, ComposerInputCap, useMeasureBelowCard } from "@/composer/dock";
+import { ComposerCardCap, ComposerInputCap, useBelowCardProps } from "@/composer/dock";
 import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
@@ -2678,7 +2678,7 @@ function ComposerContentImpl({
     ],
     [isFullscreen, stepsAside],
   );
-  const measureBelowCard = useMeasureBelowCard();
+  const belowCard = useBelowCardProps();
   const inputAreaContentStyle = useMemo(
     () => [styles.inputAreaContent, isFullscreen && styles.fullscreenFill],
     [isFullscreen],
@@ -3036,7 +3036,8 @@ function ComposerContentImpl({
           )}
           <View
             style={inputAreaContentStyle}
-            onLayout={isFullscreen ? undefined : measureBelowCard}
+            onFocus={belowCard.onFocus}
+            onLayout={isFullscreen ? undefined : belowCard.onLayout}
           >
             {isFullscreen ? null : (
               <ComposerCardsAboveContext.Provider value={hasCardsAbove}>

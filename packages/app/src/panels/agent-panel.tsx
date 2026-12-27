@@ -2037,7 +2037,9 @@ function ChatSurface({
     <OverlayDismissalScope>
       <ChatColumnRailSurface serverId={serverId}>
         <FileDropZone style={styles.container} disabled={disabled}>
-          <ComposerDock fullscreen={fullscreen}>{children}</ComposerDock>
+          <ComposerDock fullscreen={fullscreen} coversForContent>
+            {children}
+          </ComposerDock>
         </FileDropZone>
       </ChatColumnRailSurface>
     </OverlayDismissalScope>
