@@ -147,7 +147,8 @@ test("his exact case: two notes, a question, a side topic", async ({ page }) => 
   }
 });
 
-for (const [screen, size] of Object.entries(SCREENS)) {
+for (const [screen, size] of Object.entries(SCREENS)) test.describe(screen, () => {
+  if (screen !== "mac") test.use({ isMobile: true, hasTouch: true });
   test(`the queue on ${screen}`, async ({ page }) => {
     const agent = await openChat(page, size);
     try {
@@ -163,7 +164,7 @@ for (const [screen, size] of Object.entries(SCREENS)) {
       await shoot(page, `11-${screen}-three`);
       await open(page);
       await expect(page.getByTestId("composer-queue-notes")).toBeVisible();
-      if (screen !== "phone") await page.getByRole("listitem").nth(1).hover();
+      if (screen === "mac") await page.getByRole("listitem").nth(1).hover();
       await shoot(page, `12-${screen}-open`);
       await page.getByTestId(/^composer-queue-menu-/).nth(1).click();
       await shoot(page, `13-${screen}-row-menu`);
@@ -202,4 +203,4 @@ for (const [screen, size] of Object.entries(SCREENS)) {
       await agent.cleanup();
     }
   });
-}
+});
