@@ -275,6 +275,7 @@ describe("buildBrowserKeyboardPolicy", () => {
       code: "KeyJ",
       control: false,
       key: "j",
+      repeat: false,
       meta: true,
       shift: false,
     });
@@ -292,6 +293,7 @@ describe("buildBrowserKeyboardPolicy", () => {
       code: "KeyJ",
       control: true,
       key: "j",
+      repeat: false,
       meta: false,
       shift: false,
     });

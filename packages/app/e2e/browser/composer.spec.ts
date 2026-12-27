@@ -1704,8 +1704,9 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
         ],
       },
     });
-    const prompt = `/compact Read @"${RELEASE_NOTES}" then /review it`;
-    const pillLabels = ["/compact", "release notes.md", "/review"];
+    // Fork: the mock agent really compacts on `/compact`, which leaves no answer to look at.
+    const prompt = `/handoff Read @"${RELEASE_NOTES}" then /review it`;
+    const pillLabels = ["/handoff", "release notes.md", "/review"];
     const message = page.getByTestId("user-message").first();
     try {
       await openAgentRoute(page, session);
@@ -1713,29 +1714,29 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
       await composerLocator(page).click();
 
       await test.step("file, command and skill pills insert source text and remove on Backspace", async () => {
-        await pickSuggestion(page, "/comp", "/compact");
-        await expectComposerText(page, "/compact ");
-        await expect(composerPill(page, "/compact")).toBeVisible();
+        await pickSuggestion(page, "/handof", "/handoff");
+        await expectComposerText(page, "/handoff ");
+        await expect(composerPill(page, "/handoff")).toBeVisible();
 
         await pickSuggestion(page, "Read @release", "release notes.md");
-        await expectComposerText(page, `/compact Read @"${RELEASE_NOTES}" `);
+        await expectComposerText(page, `/handoff Read @"${RELEASE_NOTES}" `);
         await expect(composerPill(page, "release notes.md")).toBeVisible();
 
         await page.keyboard.press("Backspace");
-        await expectComposerText(page, `/compact Read @"${RELEASE_NOTES}"`);
+        await expectComposerText(page, `/handoff Read @"${RELEASE_NOTES}"`);
         await page.keyboard.press("Backspace");
-        await expectComposerText(page, "/compact Read ");
+        await expectComposerText(page, "/handoff Read ");
         await expect(composerPill(page, "release notes.md")).toHaveCount(0);
 
         await pickSuggestion(page, "@release", "release notes.md");
-        await expectComposerText(page, `/compact Read @"${RELEASE_NOTES}" `);
+        await expectComposerText(page, `/handoff Read @"${RELEASE_NOTES}" `);
 
         await page.keyboard.type("then /rev", { delay: 40 });
         await expect(autocompletePopover(page).getByText("/review", { exact: true })).toBeVisible({
           timeout: 30_000,
         });
         await page.keyboard.press("Tab");
-        await expectComposerText(page, `/compact Read @"${RELEASE_NOTES}" then /review `);
+        await expectComposerText(page, `/handoff Read @"${RELEASE_NOTES}" then /review `);
         await expect(composerPill(page, "/review")).toBeVisible();
         await page.keyboard.type("it");
       });
@@ -1922,7 +1923,7 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
       await clickNewChat(page);
       await selectModel(page, "one-minute-stream");
       await composerLocator(page).click();
-      await pickSuggestion(page, "Read @release", RELEASE_NOTES);
+      await pickSuggestion(page, "Read @release", "release notes.md");
       await page.keyboard.type("then /rev", { delay: 40 });
       await expect(autocompletePopover(page).getByText("/review", { exact: true })).toBeVisible({
         timeout: 30_000,

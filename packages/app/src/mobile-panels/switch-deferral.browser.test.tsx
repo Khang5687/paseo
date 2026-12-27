@@ -393,6 +393,7 @@ describe("composer deferral during a workspace switch", () => {
                 isPaneFocused
                 textSource={EMPTY_TEXT_SOURCE}
                 onChangeText={NOOP}
+                onReplaceText={NOOP}
                 textReplacement={EMPTY_TEXT_REPLACEMENT}
                 attachments={EMPTY_ATTACHMENTS}
                 onChangeAttachments={NOOP}

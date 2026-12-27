@@ -1527,7 +1527,8 @@ describe("closed-tab recovery and archive undo toast", () => {
     );
 
     const closing = closeTabs(WORKSPACE_KEY, [startingTab], "others");
-    expect(dialog.prompts).toHaveLength(1);
+    // The question comes after unsaved edits of the tabs are saved.
+    await vi.waitFor(() => expect(dialog.prompts).toHaveLength(1));
 
     // Terminal finishes starting and becomes live before the user confirms.
     pendingIds.delete("trm_attachduring00");

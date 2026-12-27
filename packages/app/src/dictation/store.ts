@@ -187,7 +187,7 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
     });
   }
 
-  function createKeeper({ keep, agentId = null }: DictationTarget): DictationKeeper | undefined {
+  function createKeeper({ keep, agentId }: DictationTarget): DictationKeeper | undefined {
     const { keptDictations } = deps;
     if (!keep || !keptDictations) {
       return undefined;
@@ -195,7 +195,7 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
     const { key } = keep;
     return {
       save: (take) =>
-        void keptDictations.save({ ...take, key, agentId }).catch((error) => {
+        void keptDictations.save({ ...take, key, agentId: agentId ?? null }).catch((error) => {
           console.error("[dictation] Failed to keep the recording on the device", error);
         }),
       remove: () =>

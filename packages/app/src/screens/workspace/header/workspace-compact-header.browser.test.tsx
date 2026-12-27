@@ -533,6 +533,9 @@ it("keeps tab switcher and mobile menu content unmounted while closed across wor
           ...state.sessions,
           [WORKSPACE.serverId]: {
             ...state.sessions[WORKSPACE.serverId],
+            agents: new Map(),
+            threadAgents: new Map(),
+            workspaceAgentActivity: new Map(),
             workspaces: new Map([
               [
                 WORKSPACE.workspaceId,

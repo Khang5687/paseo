@@ -1862,8 +1862,16 @@ describe("HostRuntimeController", () => {
     const first = controller.getSnapshot().client as unknown as FakeDaemonClient;
     first.isUploading = true;
 
+    // The host has let this connection in: it takes the password at once, and the upload goes on.
     await controller.updateHost({ ...host, password: "new" });
+    expect(first.passwordChanges).toEqual(["new"]);
+    expect(first.isDisposed()).toBe(false);
+    expect(controller.getSnapshot().client).toBe(first);
 
+    // One that is still trying starts over with it.
+    first.setConnectionState({ status: "disconnected", reason: "Connection lost" });
+    expect(controller.getSnapshot().connectionStatus).not.toBe("online");
+    await controller.updateHost({ ...host, password: "newer" });
     expect(first.isDisposed()).toBe(true);
     expect(controller.getSnapshot().client).not.toBe(first);
     await controller.stop();

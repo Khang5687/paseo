@@ -429,7 +429,9 @@ describe("CommandCenterFullscreen inverted search", () => {
     return (
       <KeyboardShiftProvider>
         <CoreRegistriesProvider>
-          <CommandCenterProvider>{children}</CommandCenterProvider>
+          <ToastProvider>
+            <CommandCenterProvider>{children}</CommandCenterProvider>
+          </ToastProvider>
         </CoreRegistriesProvider>
       </KeyboardShiftProvider>
     );

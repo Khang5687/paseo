@@ -286,6 +286,7 @@ export function ComposerQueueTrack({
                 renderItem={renderDraggableRow}
                 onReorder={handleReorder}
                 handleOnly
+                keepsMoveOnDataChange
                 testID="composer-queue-list"
               />
             ) : (

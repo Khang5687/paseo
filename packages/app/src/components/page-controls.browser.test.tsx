@@ -10,6 +10,7 @@ import { seedHosts } from "@/test/seed-hosts";
 import { UsageStoreScreen } from "@/usage-store/usage-store-screen";
 
 function nothing() {}
+const INVITE_FLOW = { kind: "invite_someone" } as const;
 const COMPUTER = [
   {
     serverId: "srv",
@@ -37,7 +38,7 @@ const PAGES: Record<string, { page: ReactNode; control: string; from: number }> 
     from: 700,
   },
   "Pair or invite": {
-    page: <PairOrInviteModal serverId="srv" visible onClose={nothing} />,
+    page: <PairOrInviteModal serverId="srv" flow={INVITE_FLOW} onClose={nothing} />,
     control: "pair-or-invite-create",
     from: 700,
   },

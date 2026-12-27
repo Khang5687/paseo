@@ -919,7 +919,9 @@ test.describe("Composer queue", () => {
         await gate.drop();
         await page.reload();
         await gate.waitForBlockedConnection();
-        await expect(queuedRow(page, cachedPrompt)).toBeVisible({ timeout: 30_000 });
+        await expect(queuePill(page)).toBeVisible({ timeout: 30_000 });
+        await openQueue(page);
+        await expect(queuedRow(page, cachedPrompt)).toBeVisible();
         await expect(queuedRows(page)).toHaveCount(1);
       });
 

@@ -4124,7 +4124,7 @@ export const en = {
     showInSidebarHint: "Pinned windows show in the sidebar footer",
     runToRefresh: "Run {{command}} to refresh it.",
     signInAgain: "Sign in again.",
-    loginRejected: "Your login no longer works. {{remedy}}",
+    loginRejected: "Your sign-in no longer works. {{remedy}}",
     loginExpired: "Sign-in expired {{relativeTime}}. {{remedy}}",
     title: "Plan usage",
     refresh: "Refresh",

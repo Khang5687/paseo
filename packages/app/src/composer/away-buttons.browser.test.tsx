@@ -23,6 +23,7 @@ const firstRevision = () => 0;
 
 const NO_KEYBOARD = {
   shift: makeMutable(0),
+  rawHeight: makeMutable(0),
   layoutShift: makeMutable(0),
   isMoving: makeMutable(false),
   bottomInset: makeMutable(0),

@@ -552,7 +552,7 @@ it("resolves cached remote and local images synchronously on revisit while expir
   expect(new Set(observedHttps)).toEqual(new Set([observedHttps[0]]));
   revisitHttps.unmount();
 
-  // 2. Expired signed remote HTTPS URL: background revalidation failure restores alt text
+  // 2. Expired signed remote HTTPS URL: background revalidation failure names the picture
   // and evicts the URL so subsequent visits no longer seed it as decoded.
   const signedFirstClient = createQueryWrapper();
   const signedFirst = renderHook(
@@ -584,7 +584,9 @@ it("resolves cached remote and local images synchronously on revisit while expir
       ),
     { wrapper: signedExpiredClient.wrapper },
   );
-  await waitFor(() => expect(signedExpired.result.current.markdown).toBe("Signed"));
+  await waitFor(() =>
+    expect(signedExpired.result.current.markdown).toBe("Picture not found\\: Signed"),
+  );
   signedExpired.unmount();
 
   const signedAfterEvictClient = createQueryWrapper();
@@ -603,7 +605,9 @@ it("resolves cached remote and local images synchronously on revisit while expir
     { wrapper: signedAfterEvictClient.wrapper },
   );
   expect(observedAfterEvict[0]).toContain(PENDING_MARKDOWN_IMAGE);
-  await waitFor(() => expect(signedAfterEvict.result.current.markdown).toBe("Signed"));
+  await waitFor(() =>
+    expect(signedAfterEvict.result.current.markdown).toBe("Picture not found\\: Signed"),
+  );
   signedAfterEvict.unmount();
 
   // 3. Non-preDecoded local workspace image (non-raster header bytes).
@@ -657,7 +661,7 @@ it("resolves cached remote and local images synchronously on revisit while expir
       ),
     { wrapper: firstFailClient.wrapper },
   );
-  await waitFor(() => expect(firstFail.result.current.markdown).toBe("Retry"));
+  await waitFor(() => expect(firstFail.result.current.markdown).toBe("Picture not found\\: Retry"));
   firstFail.unmount();
 
   const secondFailClient = createQueryWrapper();

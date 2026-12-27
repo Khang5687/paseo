@@ -12,9 +12,9 @@ test.each([
   ],
   [
     { kind: "rejected", status: 403, refreshedBy: "codex" },
-    "Your login no longer works. Run codex to refresh it.",
+    "Your sign-in no longer works. Run codex to refresh it.",
   ],
-  [{ kind: "rejected", status: 401 }, "Your login no longer works. Sign in again."],
+  [{ kind: "rejected", status: 401 }, "Your sign-in no longer works. Sign in again."],
   [{ kind: "no_quota", detail: "No active coding plan" }, "No active coding plan"],
 ] as const)("problem %j", (problem, sentence) => {
   expect(usageCopy.problem(problem, new Date("2026-10-01T12:00:00Z"))).toBe(sentence);

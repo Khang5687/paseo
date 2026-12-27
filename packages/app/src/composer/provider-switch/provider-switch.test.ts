@@ -240,6 +240,7 @@ describe("app provider switching integration", () => {
       text: "Continue with Codex",
       messageId: expect.any(String),
       attachments: [],
+      attachmentRefs: [],
     };
 
     it("switches, settles the switch, then sends", async () => {

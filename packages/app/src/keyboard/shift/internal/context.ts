@@ -41,13 +41,12 @@ export interface KeyboardRawHeightState {
   readonly reserved: number;
 }
 
-const DEFAULT_RAW_HEIGHT_STATE: KeyboardRawHeightState = { target: 0, reserved: 0 };
+export const NO_RAW_KEYBOARD: KeyboardRawHeightState = { target: 0, reserved: 0 };
 
 /**
  * Raw keyboard height state updated at keyboard motion boundaries (never per frame).
  */
-export const KeyboardRawHeightContext =
-  createContext<KeyboardRawHeightState>(DEFAULT_RAW_HEIGHT_STATE);
+export const KeyboardRawHeightContext = createContext<KeyboardRawHeightState>(NO_RAW_KEYBOARD);
 
 /** Overrides the raw keyboard height state for subtrees under test. */
 export const KeyboardRawHeightProvider = KeyboardRawHeightContext.Provider;

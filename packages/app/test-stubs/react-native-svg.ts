@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, type CSSProperties, type ReactNode } from "react";
 
 const Stub = () => null;
 
@@ -10,7 +10,16 @@ interface SvgPresentationProps {
   strokeLinejoin?: "miter" | "round" | "bevel" | "inherit";
 }
 
+type SvgStyle = CSSProperties | null | undefined | readonly SvgStyle[];
+
+function flattenStyle(style: SvgStyle): CSSProperties | undefined {
+  if (!Array.isArray(style)) return (style as CSSProperties | null) ?? undefined;
+  return Object.assign({}, ...style.map(flattenStyle));
+}
+
+/** Takes `style` too: a drawing laid under a view with `absoluteFill` must not push it aside. */
 function Svg({
+  style,
   width,
   height,
   viewBox,
@@ -21,6 +30,7 @@ function Svg({
   strokeLinejoin,
   children,
 }: SvgPresentationProps & {
+  style?: SvgStyle;
   width?: number | string;
   height?: number | string;
   viewBox?: string;
@@ -28,7 +38,17 @@ function Svg({
 }) {
   return createElement(
     "svg",
-    { width, height, viewBox, fill, stroke, strokeWidth, strokeLinecap, strokeLinejoin },
+    {
+      style: flattenStyle(style),
+      width,
+      height,
+      viewBox,
+      fill,
+      stroke,
+      strokeWidth,
+      strokeLinecap,
+      strokeLinejoin,
+    },
     children,
   );
 }

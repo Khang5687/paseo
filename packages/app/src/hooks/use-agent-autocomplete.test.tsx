@@ -17,13 +17,21 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAgentAutocomplete } from "./use-agent-autocomplete";
 
-const host = vi.hoisted(() => ({
-  client: { listCommands: async (): Promise<unknown> => undefined },
-}));
+const host = vi.hoisted(() => {
+  const client = { listCommands: async (): Promise<unknown> => undefined };
+  const store = {
+    getClient: () => client,
+    getSnapshot: () => ({ client, connectionStatus: "online" }),
+  };
+  return { client, store };
+});
 
-vi.mock("@/runtime/host-runtime", () => ({
+vi.mock("@/runtime/host-runtime", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   useHostRuntimeClient: () => host.client,
   useHostRuntimeIsConnected: () => true,
+  useHostRuntimeConnectionStatus: () => "online",
+  useHostRuntimeStore: () => host.store,
 }));
 vi.mock("@/hooks/use-providers-snapshot", () => ({
   useProvidersSnapshot: () => ({ entries: undefined }),

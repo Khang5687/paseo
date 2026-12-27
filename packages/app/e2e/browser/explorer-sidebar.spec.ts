@@ -1034,7 +1034,7 @@ test("switching workspaces changes the chat and the Explorer in the same frame",
 // sidebar had no close button because the window controls own that corner.
 // The explorer is now one surface per layout, so a persisted `desktop.fileExplorerOpen`
 // flag must not resurrect it.
-test("exposes each tab row as a tab list and selects a tab with Space", async ({ page }) => {
+test("exposes each tab row as a tab list and selects a tab with Enter", async ({ page }) => {
   const workspace = await seedWorkspace({ repoPrefix: "explorer-sidebar-tablist-" });
 
   try {
@@ -1060,7 +1060,8 @@ test("exposes each tab row as a tab list and selects a tab with Space", async ({
     );
 
     await explorerTabs.getByRole("tab", { name: "Browse workspace files" }).focus();
-    await page.keyboard.press("Space");
+    // Space picks the tab up to move it.
+    await page.keyboard.press("Enter");
     await expect(explorerTabs.getByRole("tab", { selected: true })).toHaveAccessibleName(
       "Browse workspace files",
     );

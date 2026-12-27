@@ -152,7 +152,5 @@ it("rule: an address that does not answer is named with what to check, without t
 
 it("asks whether the computer is on when `omne` does not answer", async () => {
   failConnectionsWith("Transport closed (code 1006)");
-  expect(await readDirectAnswer("omne", 6829)).toBe(
-    `We failed to connect to omne:6829.\n${NO_ANSWER}`,
-  );
+  expect(await readDirectAnswer("omne", 6829)).toBe(`Couldn't connect to omne:6829.\n${NO_ANSWER}`);
 });

@@ -893,7 +893,7 @@ function summaryLabel(t: TFunction, siteId: SpeechSiteId, summary: SpeechSiteSum
         ? `${t("settings.voice.providers.mistral")} · ${t("settings.voice.openai.missingKey")}`
         : t("settings.voice.providers.mistral");
     case "voice":
-      return `${t("settings.voice.providers.voice")} · ${summaryLabel(t, summary.uses)}`;
+      return `${t("settings.voice.providers.voice")} · ${summaryLabel(t, siteId, summary.uses)}`;
     case "unknown":
       return t("settings.voice.unknownProvider", { provider: summary.provider });
   }

@@ -86,7 +86,7 @@ vi.mock("@/components/markdown/renderer", () => ({
 vi.mock("@/questions/send-answers", () => ({
   sendQuestionAnswers: vi.fn(() => Promise.resolve()),
 }));
-vi.mock("@/contexts/toast-context", () => ({ useToast: vi.fn() }));
+vi.mock("@/contexts/toast-context", () => ({ useToast: vi.fn(), useOptionalToast: () => null }));
 
 const SEND_ROW = ["open-questions-summary", "open-questions-copy", "open-questions-send"];
 /** What the composer under the pill takes from the window's foot. */

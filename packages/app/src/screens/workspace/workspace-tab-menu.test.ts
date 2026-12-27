@@ -238,6 +238,7 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCopyTerminalId,
       onReloadAgent: vi.fn(),
       onRenameTab,
+      closeArchivesChat: false,
       onCloseTab: vi.fn(),
       onCloseTabsBefore: vi.fn(),
       onCloseTabsAfter: vi.fn(),

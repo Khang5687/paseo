@@ -350,6 +350,7 @@ describe("workspace switch split leaks", () => {
           cwd="/workspace"
           client={null}
           defaultSendBehavior="interrupt"
+          alternateSendBehavior="queue"
           sendShortcut="enter"
           dictationTarget={DICTATION_TARGET}
           muteAudioWhileDictating={false}

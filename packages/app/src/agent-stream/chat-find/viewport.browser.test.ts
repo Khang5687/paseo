@@ -165,7 +165,7 @@ it("steps through the occurrences inside one pill and scrolls to it", async () =
 
   const found = await viewport(root, capture).reveal(
     "message-1",
-    "needle",
+    NEEDLE,
     1,
     new AbortController().signal,
   );
@@ -182,7 +182,7 @@ it("keeps a match that starts at a pill in its row when an earlier row unmounts"
   const root = promptTranscript('@"needle/a.ts"', '@"needle/b.ts" last');
   const capture: Capture = {};
 
-  await viewport(root, capture).reveal("message-1", "needle", 1, new AbortController().signal);
+  await viewport(root, capture).reveal("message-1", NEEDLE, 1, new AbortController().signal);
   root.firstElementChild?.remove();
 
   expect(capture.occurrence?.targetTop()).toBeTypeOf("number");
@@ -216,7 +216,8 @@ it("paints the highlight on a pill found by a directory its label leaves out", a
   const label = page.getByText("release notes.md", { exact: true }).element();
   expect(await magentaShare(label)).toBe(0);
 
-  await viewport(root, {}).reveal("message-1", "docs/release", 0, new AbortController().signal);
+  const directory = { ...NEEDLE, text: "docs/release" };
+  await viewport(root, {}).reveal("message-1", directory, 0, new AbortController().signal);
 
   // Most of the label, well beyond the antialiasing a stray glyph would leave.
   expect(await magentaShare(label)).toBeGreaterThan(0.5);

@@ -1066,12 +1066,13 @@ describe("showMatch", () => {
   const FADE = 48;
   const KEYBOARD = 150;
   const BAR = 60;
+  const CHAT_ROW_COUNT = 40;
   /** A chat under a floating header, with the find bar open: forty short rows if not told else. */
   async function openFind(tallRow?: number, first?: number[], instead?: StreamItem) {
     const strategy = createNativeStreamStrategy();
     const viewportRef = createRef<StreamViewportHandle | null>();
     const read: Array<string | null> = [];
-    let rows = makeRows(first?.length ?? SHORT_ROW_COUNT).map((row) =>
+    let rows = makeRows(first?.length ?? CHAT_ROW_COUNT).map((row) =>
       row.id === instead?.id ? instead : row,
     );
     const last = rows.length - 1;
@@ -1233,9 +1234,9 @@ describe("showMatch", () => {
   it("keeps the newest message above the find bar", async () => {
     const chat = await openFind();
     await chat.draw(KEYBOARD);
-    await chat.show(SHORT_ROW_COUNT - 1);
+    await chat.show(CHAT_ROW_COUNT - 1);
     await expect
-      .poll(() => (chat.top(SHORT_ROW_COUNT - 1) ?? 0) + SHORT_ROW_STYLE.height, settled)
+      .poll(() => (chat.top(CHAT_ROW_COUNT - 1) ?? 0) + SHORT_ROW_STYLE.height, settled)
       .toBe(VIEWPORT_HEIGHT - BAR);
   });
 
@@ -1507,7 +1508,7 @@ describe("showMatch", () => {
     };
     expect(await goesAtOnce(25)).toBe(true);
     await act(async () => chat.viewport().scrollToBottom());
-    await expect.poll(() => chat.top(SHORT_ROW_COUNT - 1), settled).not.toBeNull();
+    await expect.poll(() => chat.top(CHAT_ROW_COUNT - 1), settled).not.toBeNull();
     await waitForCommitsToStop();
     expect(await goesAtOnce(10)).toBe(false);
   });

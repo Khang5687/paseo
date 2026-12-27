@@ -597,11 +597,13 @@ describe("solveShellLayout", () => {
     );
     expect(unfoldedLandscape.contentArea).toEqual({ x: 0, width: 867 });
     expect(unfoldedLandscape.canDockSidebars).toBe(true);
-    expect(unfoldedLandscape.leading.placement).toBe("dock");
+    // Under 1050pt on touch the list slides over the chat, which keeps the whole content area.
+    expect(unfoldedLandscape.canDockLeading).toBe(false);
+    expect(unfoldedLandscape.leading.placement).toBe("overlay");
     expect(unfoldedLandscape.leading.width).toBe(320);
     expect(unfoldedLandscape.trailing.placement).toBe("hidden");
     expect(unfoldedLandscape.trailing.touchesVerticalBar).toBe(false);
-    expect(unfoldedLandscape.center.width).toBe(547);
+    expect(unfoldedLandscape.center.width).toBe(867);
     expect(unfoldedLandscape.center.chrome.headerHeight).toBe(26 + 58);
 
     // 3a. Unfolded landscape with docked Explorer: trailing dock touches the trailing vertical bar.
@@ -633,6 +635,7 @@ describe("solveShellLayout", () => {
       }),
       makeIntent({
         leadingWantedDocked: true,
+        trailingWantedOpen: true,
         touchPrimaryPointer: true,
       }),
     );
@@ -678,9 +681,9 @@ describe("solveShellLayout", () => {
     expect(desktopPointer.center.chrome.headerHeight).toBe(36);
     expect(unfoldedPortrait.contentArea).toEqual({ x: 0, width: 669 });
     expect(unfoldedPortrait.canDockSidebars).toBe(true);
-    expect(unfoldedPortrait.leading.placement).toBe("dock");
+    expect(unfoldedPortrait.leading.placement).toBe("overlay");
     expect(unfoldedPortrait.leading.width).toBe(269);
     expect(unfoldedPortrait.trailing.touchesVerticalBar).toBe(false);
-    expect(unfoldedPortrait.center.width).toBe(400);
+    expect(unfoldedPortrait.center.width).toBe(669);
   });
 });

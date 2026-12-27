@@ -87,20 +87,15 @@ describe("ProjectIconCache", () => {
     const none = { ...target, iconRevision: "automatic:none:v1" };
     const writer = new ProjectIconCache(storage);
     writer.setHosts([target.serverId]);
-    await writer.query(none, true, () => clientWith(null), true).queryFn();
+    await writer.query(none, true).read(clientWith(null));
     await writer.flush();
 
     const reader = new ProjectIconCache(storage);
     reader.setHosts([target.serverId]);
     await reader.restore();
-    const found = reader.query(
-      { ...target, iconRevision: "automatic:found" },
-      true,
-      () => clientWith(icon),
-      true,
-    );
+    const found = reader.query({ ...target, iconRevision: "automatic:found" }, true);
 
     expect(found).not.toHaveProperty("initialData");
-    await expect(found.queryFn()).resolves.toEqual(icon);
+    await expect(found.read(clientWith(icon))).resolves.toEqual(icon);
   });
 });

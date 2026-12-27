@@ -13,7 +13,7 @@ export function computed(color: string): string {
 }
 
 export function expectedTokenColors(kind: PromptToken["kind"]): { color: string; fill: string } {
-  if (kind === "file") {
+  if (kind === "file" || kind === "attachment") {
     return { color: computed("#111111"), fill: computed("rgba(0, 0, 0, 0.06)") };
   }
   return { color: computed("#20744A"), fill: computed("rgba(32, 116, 74, 0.12)") };
