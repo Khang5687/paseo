@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       matrix:
-        build: [{ name: before, sha: 104536abef9d9d872e23338a17798b973e92105c }, { name: after, sha: d845de204ec415d70c54b73247cf705d5c15e727 }]
+        build: [{ name: before, sha: d99f02779588bea70a4c7eb618494d7935b077ef }, { name: after, sha: c96976fcc2131f780704313a786553b149885d7e }]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
