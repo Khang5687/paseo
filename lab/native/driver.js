@@ -33,7 +33,11 @@ const hook = {
           .slice(0, 4),
       ]);
     }
-    if (armed) check(root);
+    if (armed) {
+      check(root);
+      // What the lab itself costs on this thread.
+      watched?.push([Math.round(lastCommit - trafficStart), performance.now() - lastCommit]);
+    }
     if (expected) lookForExpected();
   },
 };
@@ -382,6 +386,7 @@ setTimeout(() => {
 
 /** Ticks sent from a thread of Android's, whatever the app does: [when it was sent, how late it came]. */
 let ticks = null;
+let watched = null;
 require("react-native").DeviceEventEmitter.addListener("labTick", (at) => {
   ticks?.push([Math.round(at), Date.now() - at]);
 });
@@ -431,6 +436,7 @@ const commands = {
     const stopFrames = recordUiFrames();
     traffic = [];
     ticks = [];
+    watched = [];
     trafficStart = start;
     if (go) commands.go(go);
     else if (testID) press(testID);
@@ -451,6 +457,8 @@ const commands = {
     traffic = null;
     const beats = ticks.map(([at, late]) => [at - startedAt, late]);
     ticks = null;
+    const lab = watched;
+    watched = null;
     return {
       copyDrawn,
       startedAt,
@@ -463,6 +471,7 @@ const commands = {
       heaps,
       sent,
       beats,
+      lab,
       marks,
       panel: until.panelAt && until.panelAt - start,
       message: until.messageAt && until.messageAt - start,

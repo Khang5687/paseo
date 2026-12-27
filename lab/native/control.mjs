@@ -105,7 +105,7 @@ const results = [];
 const archivable = chats.slice(100, 180);
 function record(variant, part, sample) {
   results.push({ variant, part, ...sample });
-  const { react, sent, marks, uiFrames, modtimes, beats, waits, ...rest } = sample;
+  const { react, sent, marks, uiFrames, modtimes, beats, lab, waits, ...rest } = sample;
   console.log(
     variant,
     part,
@@ -1263,10 +1263,16 @@ async function session(variant, count) {
         seen.catch(() => {});
         await sleep(500);
         const body = JSON.stringify({ serverId, workspaceId, agentId, reason: "finished" });
-        shell(
-          `am start -n ${APP}/.MainActivity --es google.message_id lab-${Date.now()} --es body '${body}'`,
-        );
-        const sample = await seen;
+        let sample;
+        const tap = async () => {
+          shell(
+            `am start -n ${APP}/.MainActivity --es google.message_id lab-${Date.now()} --es body '${body}'`,
+          );
+          sample = await seen;
+        };
+        // "sampled": where the script's thread spends its time. Slower, so never for the times.
+        if (process.env.LABEL.includes("sampled")) await sampled(variant, `${part}-${Date.now()}`, tap);
+        else await tap();
         const { zero, steps: android } = startSteps(`${APP}/.MainActivity`);
         // Android's main thread, when something had to wait there: [when, how long].
         const waits = shell("logcat -d -s SPEEDUI:I")

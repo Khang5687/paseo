@@ -6,12 +6,6 @@ import android.os.Looper
 import android.util.Log
 import com.facebook.react.ReactApplication
 import com.facebook.react.modules.websocket.WebSocketModule
-import java.net.InetSocketAddress
-import java.net.Proxy
-import okhttp3.Call
-import okhttp3.EventListener
-import okhttp3.Protocol
-import okhttp3.Response
 
 /** Lab: who holds the link up after a tap. Android's own times of a socket, and a tick into JavaScript that never stops. */
 object LabTicks {
@@ -20,29 +14,15 @@ object LabTicks {
 
   private fun mark(name: String) = Log.i("SPEEDMARK", "ws-$name")
 
-  /** The lab's own socket goes to port 6900. */
-  private class Listener : EventListener() {
-    private var isOurs = false
-    override fun callStart(call: Call) {
-      isOurs = call.request().url.port != 6900
-      if (isOurs) mark("call")
-    }
-    override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
-      if (isOurs) mark("connect")
-    }
-    override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
-      if (isOurs) mark("connected")
-    }
-    override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: java.io.IOException) {
-      if (isOurs) mark("failed")
-    }
-    override fun responseHeadersEnd(call: Call, response: Response) {
-      if (isOurs) mark("answered")
-    }
-  }
-
+  /** The lab's own socket goes to port 6900. OkHttp turns event listeners off for a socket, so these are the two ends. */
   fun listen() = WebSocketModule.setCustomClientBuilder { builder ->
-    builder.eventListenerFactory { Listener() }
+    builder.addInterceptor { chain ->
+      val isOurs = chain.request().url.port != 6900
+      if (isOurs) mark("asked")
+      val answer = chain.proceed(chain.request())
+      if (isOurs) mark("answered")
+      answer
+    }
   }
 
   /** From the tap on: every 16 ms one event for JavaScript, the way a socket's come, and one turn of Android's main thread. */
