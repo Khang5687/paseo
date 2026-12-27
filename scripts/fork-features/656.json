@@ -1,0 +1,6 @@
+{
+  "pr": 656,
+  "title": "fix(ios): a growing code block draws only its last lines again",
+  "tests": [],
+  "untested": "iOS code; CI has no iOS unit tests. Timed and compared by picture in the iPhone simulator on GitHub"
+}

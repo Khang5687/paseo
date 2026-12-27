@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect } from "react";
 import { isNative } from "@/constants/platform";
+import { readyAtPush } from "@/ready-at-push";
 import { createNativeSplashController, type NativeSplashController } from "./internal/controller";
 import { launchSurface } from "./internal/launch-surface";
 
@@ -23,6 +24,12 @@ const launchEnd = new Promise<void>((resolve) => {
   endLaunch = resolve;
 });
 let releaseLaunch: (() => void) | null = null;
+let releaseOpening: (() => void) | null = null;
+
+/** Without a window, what waits for a screen counts from the window (docs/ready-at-push.md). */
+function afterWindow(callback: () => void, ms: number): void {
+  readyAtPush.whenOpen(() => void setTimeout(callback, ms));
+}
 
 /**
  * Call once at the JS entry. The launch surface (the native splash, or on Android the
@@ -45,13 +52,31 @@ export function keepNativeSplash(): void {
         requestAnimationFrame(() => callback());
       },
       startTimer: (callback, ms) => {
-        setTimeout(callback, ms);
+        afterWindow(callback, ms);
       },
     },
     { capMs: CAP_MS },
   );
   releaseLaunch = controller.hold();
-  setTimeout(letHostsIn, HOSTS_WAIT_CAP_MS);
+  if (readyAtPush.chat()) {
+    releaseOpening = controller.hold();
+    readyAtPush.onOpened((opening) => {
+      if (opening === "same") endOpeningHold();
+    });
+    // Nobody waits for the first screen, only for the end of the work.
+    letHostsIn();
+  } else {
+    setTimeout(letHostsIn, HOSTS_WAIT_CAP_MS);
+  }
+}
+
+/**
+ * The launch surface covers a chat that was built without a window until the page he opened is the
+ * one on the screen.
+ */
+export function endOpeningHold(): void {
+  releaseOpening?.();
+  releaseOpening = null;
 }
 
 /**

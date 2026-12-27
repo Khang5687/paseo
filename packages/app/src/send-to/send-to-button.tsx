@@ -8,16 +8,25 @@ import { useSendToAction } from "./use-send-to";
 export function SendToButton({
   serverId,
   absolutePath,
+  quiet = false,
 }: {
   serverId: string;
   absolutePath: string;
+  /** Small and without a border, beside a main action. */
+  quiet?: boolean;
 }): ReactElement | null {
   const { t } = useTranslation();
   const sendTo = useSendToAction(serverId);
   const handlePress = useCallback(() => sendTo?.(absolutePath), [absolutePath, sendTo]);
   if (!sendTo) return null;
   return (
-    <Button variant="outline" leftIcon={Send} onPress={handlePress} testID="send-to-button">
+    <Button
+      variant={quiet ? "ghost" : "outline"}
+      size={quiet ? "sm" : "md"}
+      leftIcon={Send}
+      onPress={handlePress}
+      testID="send-to-button"
+    >
       {t("sendTo.menuItem")}
     </Button>
   );

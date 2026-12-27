@@ -560,15 +560,15 @@ export function planNextBuild({ root, base, upstream, prs }) {
 }
 
 /**
- * Checks one commit on GitHub until there is an answer about its own files. Returns `{ code, output
- * }`: 0 passed, 1 a test failed, 3 not checked. A run that was stopped, or that broke before its
+ * Checks one commit on GitHub until there is an answer about its own files. `pickCommit` says which,
+ * as `{ sha, head, features }`; each start asks it, since hours can pass before a run that made way
+ * starts again. Returns `{ code, output }`: 0 passed, 1 a test failed, 3 not checked. A run that was stopped, or that broke before its
  * tests ended, says nothing about the files, so it is never a failure.
  */
 export async function checkCommit({
   repo,
   prs,
-  features,
-  head,
+  pickCommit,
   full = false,
   log,
   newLogDir,
@@ -583,6 +583,7 @@ export async function checkCommit({
   const turn = { repo, full, log, runGh: github, pause, wayFile };
   await letBuildPass(turn);
   for (;;) {
+    const { sha, head, features } = pickCommit();
     const time = new Date(now())
       .toISOString()
       .replace(/[:.]/g, "")
@@ -590,6 +591,7 @@ export async function checkCommit({
     const started = await startGithubCheck({
       ...start,
       ...turn,
+      sha,
       stamp: full ? `full-${time}` : `yield-pr-${prs.join("-")}-${time}`,
     });
     if (started.kind === "proven") {
@@ -663,7 +665,9 @@ async function main() {
     const { title, headRefOid } = JSON.parse(view.out);
     prs.push({ pr, title, head: headRefOid });
   }
-  git("fetch", "--quiet", "origin", "main", ...prs.map(({ pr }) => `refs/pull/${pr}/head`));
+  const fetchMain = () =>
+    git("fetch", "--quiet", "origin", "main", ...prs.map(({ pr }) => `refs/pull/${pr}/head`));
+  fetchMain();
   const merged = practiceMerge({ root, base: git("rev-parse", "origin/main"), prs });
   if (merged.conflict !== undefined) {
     process.stdout.write(`${merged.conflict}\n`);
@@ -675,20 +679,31 @@ async function main() {
   process.on("exit", () => cleanup());
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
 
-  const features = featuresOf({ root, sha: merged.sha, dir: newLogDir() });
+  const describe = (sha) => ({
+    sha,
+    head: git("log", "-1", "--format=%h %s", sha),
+    features: featuresOf({ root, sha, dir: newLogDir() }),
+  });
+  const newestMain = () => {
+    try {
+      fetchMain();
+    } catch (error) {
+      log(`checking the main this machine knows: ${error.message}`);
+    }
+    const commit = describe(git("rev-parse", "origin/main"));
+    // A full run starts no spec, so a feature with nothing else has no say in it.
+    const features = commit.features.flatMap(({ pr, title, tests, retired }) =>
+      tests.length > 0 ? [{ pr, title, tests, retired }] : [],
+    );
+    return { ...commit, features };
+  };
+  const withPrs = args.full ? null : describe(merged.sha);
   const { code, output } = await checkCommit({
     root,
     repo,
-    sha: merged.sha,
     prs: args.pr,
-    // A full run starts no spec, so a feature with nothing else has no say in it.
-    features: args.full
-      ? features.flatMap(({ pr, title, tests, retired }) =>
-          tests.length > 0 ? [{ pr, title, tests, retired }] : [],
-        )
-      : features,
+    pickCommit: () => withPrs ?? newestMain(),
     full: args.full,
-    head: git("log", "-1", "--format=%h %s", merged.sha),
     log,
     newLogDir,
     onStart: (handle) => (cleanup = handle.cleanup),
