@@ -1,16 +1,12 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  _electron,
-  expect,
-  test,
-  type CDPSession,
-  type ElectronApplication,
-  type Page,
-} from "@playwright/test";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium, expect, test, type Page } from "@playwright/test";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { hideDeveloperToasts } from "../../app/e2e/support/developer-ui.mjs";
 import { expectChatLoaded } from "../../app/e2e/support/helpers/agent-stream";
@@ -27,6 +23,8 @@ import {
   startStaticWebServer,
   type StaticWebServer,
 } from "../../app/e2e/support/static-web-server";
+import { killProcessTree } from "../../app/e2e/support/helpers/spawn-node";
+import { DevTools } from "./support/devtools";
 import { measureUse, type WindowUse } from "./support/processor-time";
 
 /*
@@ -257,32 +255,89 @@ async function timeSwitch(page: Page, chat: Chat): Promise<number> {
   );
 }
 
-async function launch(
-  build: Build,
-  url: string,
-): Promise<{ electron: ElectronApplication; page: Page; close(): Promise<void> }> {
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  if (!address || typeof address === "string") throw new Error("No free port");
+  return address.port;
+}
+
+interface DesktopApp {
+  pid: number;
+  main: DevTools;
+  page: DevTools;
+  /** Drives the page with Playwright and lets go of it, so that it is alone while measured. */
+  drive<T>(work: (page: Page) => Promise<T>): Promise<T>;
+  setHidden(hidden: boolean): Promise<void>;
+  close(): Promise<void>;
+}
+
+async function launch(build: Build, url: string): Promise<DesktopApp> {
   const paseoHome = process.env.E2E_PASEO_HOME;
   if (!paseoHome) throw new Error("E2E_PASEO_HOME is not set");
   const userData = await mkdtemp(path.join(tmpdir(), "battery-user-data-"));
-  const electron = await _electron.launch({
-    executablePath: createRequire(__filename)("electron") as unknown as string,
-    args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), path.resolve(build.main)],
-    env: {
-      ...(process.env as Record<string, string>),
-      PASEO_HOME: paseoHome,
-      PASEO_ELECTRON_USER_DATA_DIR: userData,
-      PASEO_DISABLE_SINGLE_INSTANCE_LOCK: "1",
-      EXPO_DEV_URL: url,
+  const pagePort = await freePort();
+  const mainPort = await freePort();
+  const child = spawn(
+    createRequire(__filename)("electron") as unknown as string,
+    [
+      ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+      `--inspect=127.0.0.1:${mainPort}`,
+      `--remote-debugging-port=${pagePort}`,
+      path.resolve(build.main),
+    ],
+    {
+      env: {
+        ...process.env,
+        PASEO_HOME: paseoHome,
+        PASEO_ELECTRON_USER_DATA_DIR: userData,
+        PASEO_DISABLE_SINGLE_INSTANCE_LOCK: "1",
+        EXPO_DEV_URL: url,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
     },
-    timeout: 120_000,
-  });
-  const page = await electron.firstWindow({ timeout: 120_000 });
-  await hideDeveloperToasts(page);
+  );
+  const log = createWriteStream(path.join(OUT, `${build.name}.log`), { flags: "a" });
+  child.stdout.pipe(log, { end: false });
+  child.stderr.pipe(log, { end: false });
+  if (child.pid === undefined) throw new Error("Electron did not start");
+  const main = await DevTools.connect(mainPort, () => true);
+  const page = await DevTools.connect(pagePort, (address) => address.startsWith(url));
+  const inWindow = (code: string) =>
+    main.evaluate(
+      `(() => { const [win] = process.mainModule.require("electron").BrowserWindow.getAllWindows(); ${code} })()`,
+    );
+  await inWindow("win.setContentSize(1440, 900);");
   return {
-    electron,
+    pid: child.pid,
+    main,
     page,
-    close: async () => {
-      await electron.close();
+    async drive(work) {
+      const browser = await chromium.connectOverCDP(`http://127.0.0.1:${pagePort}`);
+      try {
+        const driven = browser
+          .contexts()
+          .flatMap((context) => context.pages())
+          .find((candidate) => candidate.url().startsWith(url));
+        if (!driven) throw new Error("Playwright sees no app window");
+        return await work(driven);
+      } finally {
+        await browser.close();
+      }
+    },
+    async setHidden(hidden) {
+      await inWindow(hidden ? "win.hide();" : "win.show();");
+      await expect
+        .poll(() => page.evaluate("document.visibilityState"))
+        .toBe(hidden ? "hidden" : "visible");
+    },
+    async close() {
+      page.close();
+      main.close();
+      await killProcessTree(child);
+      log.end();
       await rm(userData, { recursive: true, force: true, maxRetries: 5 });
     },
   };
@@ -305,45 +360,31 @@ async function settleStartup(page: Page, scene: Scene): Promise<void> {
   }
 }
 
-async function setHidden(electron: ElectronApplication, page: Page, hidden: boolean) {
-  await electron.evaluate(({ BrowserWindow }, hide) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (hide) window.hide();
-      else window.show();
-    }
-  }, hidden);
-  await expect
-    .poll(() => page.evaluate(() => document.visibilityState))
-    .toBe(hidden ? "hidden" : "visible");
-}
-
 /** Where the time went, for reading by hand. It runs after the window, so it costs that nothing. */
-async function recordProfile(page: Page, session: CDPSession, name: string): Promise<void> {
+async function recordProfile(page: DevTools, name: string): Promise<void> {
   const file = path.join(OUT, name.replaceAll(/[^a-z0-9]+/gi, "-"));
-  await session.send("Profiler.enable");
-  await session.send("Profiler.start");
-  await page.waitForTimeout(PROFILE_MS);
-  const { profile } = await session.send("Profiler.stop");
-  await session.send("Profiler.disable");
+  await page.send("Profiler.enable");
+  await page.send("Profiler.start");
+  await delay(PROFILE_MS);
+  const { profile } = await page.send("Profiler.stop");
+  await page.send("Profiler.disable");
   await writeFile(`${file}.cpuprofile`, JSON.stringify(profile));
 
   const events: unknown[] = [];
-  const collect = ({ value }: { value: unknown[] }) => void events.push(...value);
-  session.on("Tracing.dataCollected", collect);
-  await session.send("Tracing.start", {
+  page.on("Tracing.dataCollected", (params) => {
+    events.push(...(params as { value: unknown[] }).value);
+  });
+  const complete = new Promise((resolve) => page.on("Tracing.tracingComplete", resolve));
+  await page.send("Tracing.start", {
     transferMode: "ReportEvents",
     traceConfig: {
       includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "cc"],
       excludedCategories: ["*"],
     },
   });
-  await page.waitForTimeout(PROFILE_MS);
-  const complete = new Promise<void>((resolve) => {
-    session.once("Tracing.tracingComplete", () => resolve());
-  });
-  await session.send("Tracing.end");
+  await delay(PROFILE_MS);
+  await page.send("Tracing.end");
   await complete;
-  session.off("Tracing.dataCollected", collect);
   await writeFile(`${file}.trace.json`, JSON.stringify({ traceEvents: events }));
 }
 
@@ -354,40 +395,47 @@ async function measureBuild(input: {
   profile: boolean;
 }): Promise<Launch> {
   const { build, url, scene, profile } = input;
-  const { electron, page, close } = await launch(build, url);
+  const app = await launch(build, url);
   try {
-    const session = await page.context().newCDPSession(page);
-    await settleStartup(page, scene);
-    for (const chat of [...scene.read, ...scene.writers, scene.open]) await openChat(page, chat);
-    await page.waitForTimeout(10_000);
-    await page.screenshot({ path: path.join(OUT, `${build.name}.png`) });
+    await app.drive(async (page) => {
+      await hideDeveloperToasts(page);
+      await settleStartup(page, scene);
+      for (const chat of [...scene.read, ...scene.writers, scene.open]) await openChat(page, chat);
+      await page.waitForTimeout(5_000);
+      await page.screenshot({ path: path.join(OUT, `${build.name}.png`) });
+    });
+    await delay(5_000);
 
     const cases: Launch["cases"] = {};
     for (const item of CASES) {
       const writers = item.writers(scene);
-      if (item.hidden) await setHidden(electron, page, true);
+      if (item.hidden) await app.setHidden(true);
       for (const { agentId } of writers) await scene.client.sendAgentMessage(agentId, "Write.");
       // Past the start of the turns, and past the seconds a hidden window takes to go quiet.
-      await page.waitForTimeout(5_000);
+      await delay(5_000);
       cases[item.name] = await measureUse({
-        electron,
-        session,
-        work: () => new Promise((resolve) => setTimeout(resolve, WINDOW_MS)),
+        electronPid: app.pid,
+        main: app.main,
+        page: app.page,
+        work: () => delay(WINDOW_MS),
       });
-      if (profile) await recordProfile(page, session, `${build.name} ${item.name}`);
+      if (profile) await recordProfile(app.page, `${build.name} ${item.name}`);
       for (const { agentId } of writers) await scene.client.cancelAgent(agentId);
-      if (item.hidden) await setHidden(electron, page, false);
-      await page.waitForTimeout(3_000);
+      if (item.hidden) await app.setHidden(false);
+      await delay(3_000);
     }
 
-    const switchMs: number[] = [];
-    for (let index = 0; index < SWITCHES; index += 1) {
-      switchMs.push(await timeSwitch(page, scene.read[index % 2]));
-      await page.waitForTimeout(500);
-    }
+    const switchMs = await app.drive(async (page) => {
+      const times: number[] = [];
+      for (let index = 0; index < SWITCHES; index += 1) {
+        times.push(await timeSwitch(page, scene.read[index % 2]));
+        await page.waitForTimeout(500);
+      }
+      return times;
+    });
     return { build: build.name, cases, switchMs };
   } finally {
-    await close();
+    await app.close();
   }
 }
 
@@ -475,6 +523,9 @@ function summarize(builds: Build[], launches: Launch[]): string {
   }
   return `${lines.join("\n")}\n`;
 }
+
+// Playwright's own recording would be part of what is measured.
+test.use({ trace: "off", screenshot: "off", video: "off" });
 
 const describe = RUN ? test.describe : test.describe.skip;
 

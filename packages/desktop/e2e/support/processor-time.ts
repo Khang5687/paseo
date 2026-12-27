@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import type { CDPSession, ElectronApplication } from "@playwright/test";
+import type { DevTools } from "./devtools";
 
 /** What one kind of process used over a window. */
 export interface ProcessUse {
@@ -108,46 +108,53 @@ function readHostProcesses(electronPid: number): Map<number, ProcessReading> {
   return readings;
 }
 
-async function readElectronProcesses(
-  electron: ElectronApplication,
-): Promise<Map<number, ProcessReading>> {
-  const metrics = await electron.evaluate(({ app }) =>
-    app.getAppMetrics().map((metric) => ({
-      pid: metric.pid,
-      type: metric.type,
-      name: metric.name ?? metric.serviceName ?? "",
-      cpuSeconds: metric.cpu.cumulativeCPUUsage ?? 0,
-      wakeupsPerSecond: metric.cpu.idleWakeupsPerSecond,
-      memoryMb: metric.memory.workingSetSize / 1024,
-    })),
+interface ElectronMetric {
+  pid: number;
+  type: string;
+  name?: string;
+  serviceName?: string;
+  cpu: { cumulativeCPUUsage?: number; idleWakeupsPerSecond: number };
+  memory: { workingSetSize: number };
+}
+
+async function readElectronProcesses(main: DevTools): Promise<Map<number, ProcessReading>> {
+  const metrics = await main.evaluate<ElectronMetric[]>(
+    `process.mainModule.require("electron").app.getAppMetrics()`,
   );
   return new Map(
-    metrics.map(({ pid, type, name, ...reading }) => {
+    metrics.map(({ pid, type, name, serviceName, cpu, memory }) => {
       const kinds: Record<string, string> = { Browser: "main", Tab: "renderer", GPU: "GPU" };
-      return [pid, { ...reading, kind: kinds[type] ?? `helper ${name || type}` }];
+      const reading = {
+        kind: kinds[type] ?? `helper ${name ?? serviceName ?? type}`,
+        cpuSeconds: cpu.cumulativeCPUUsage ?? 0,
+        wakeupsPerSecond: cpu.idleWakeupsPerSecond,
+        memoryMb: memory.workingSetSize / 1024,
+      };
+      return [pid, reading];
     }),
   );
 }
 
-async function readPage(session: CDPSession): Promise<Map<string, number>> {
-  const { metrics } = await session.send("Performance.getMetrics");
+async function readPage(page: DevTools): Promise<Map<string, number>> {
+  const { metrics } = await page.send<{ metrics: { name: string; value: number }[] }>(
+    "Performance.getMetrics",
+  );
   return new Map(metrics.map((metric) => [metric.name, metric.value]));
 }
 
 /** Runs `work` and says what every process of the app used meanwhile. */
 export async function measureUse(input: {
-  electron: ElectronApplication;
-  session: CDPSession;
+  electronPid: number;
+  main: DevTools;
+  page: DevTools;
   work: () => Promise<void>;
 }): Promise<WindowUse> {
-  const { electron, session, work } = input;
-  const electronPid = electron.process().pid;
-  if (electronPid === undefined) throw new Error("Electron has no pid");
-  await session.send("Performance.enable");
+  const { electronPid, main, work } = input;
+  await input.page.send("Performance.enable");
   const read = async () => {
-    const page = await readPage(session);
+    const page = await readPage(input.page);
     const host = readHostProcesses(electronPid);
-    const app = await readElectronProcesses(electron);
+    const app = await readElectronProcesses(main);
     return { page, processes: new Map([...host, ...app]), at: performance.now() };
   };
   const before = await read();
