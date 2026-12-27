@@ -184,7 +184,9 @@ async function openElectron() {
       }, prefix),
     click: async (rect) => page.mouse.click(rect.x + rect.w / 2, rect.y + rect.h / 2),
     press: (key) =>
-      page.keyboard.press(key === "cmd-," ? "Meta+Comma" : key.replace("cmd-", "Meta+")),
+      page.keyboard.press(
+        key.startsWith("cmd-") ? `Meta+${key.slice(4)}` : key[0].toUpperCase() + key.slice(1),
+      ),
     shot: (file) => page.screenshot({ path: file }),
     go: (to) => page.goto(new URL(to, page.url()).href, { waitUntil: "commit" }).then(() => true),
     tapId: (id, start) =>
@@ -482,7 +484,147 @@ async function measure() {
   await client.close();
 }
 
-const phases = { calibrate, measure };
+// ---- the owner's keyboard: macOS's own Vietnamese Telex, with real key presses -----------------
+const TELEX = "com.apple.inputmethod.VietnameseIM.VietnameseTelex";
+const press = (...args) => {
+  const text = execFileSync(process.env.KEYS, args, { encoding: "utf8" }).trim();
+  if (text) log(`  keys ${args.slice(0, 2).join(" ")}: ${text.replaceAll("\n", " / ")}`);
+};
+/** Telex as the owner types it, and what must come out. */
+const TELEX_LINES = [
+  ["slow", 140, "tieengs Vieetj raats hay", "tiếng Việt rất hay"],
+  ["marks-last", 90, "dduwowngf phoos nguwowif", "đường phố người"],
+  ["fast", 12, "chungs tooi ddang lamf vieecj", "chúng tôi đang làm việc"],
+];
+
+async function telex() {
+  const places = JSON.parse(readFileSync(path.join(out, "places.json"), "utf8"));
+  const client = await connect();
+  press("sources", "vietnam");
+  const shot = (name) => tell("shot", `telex-${name}.png`);
+  const lines = async (name, clear) => {
+    press("select", TELEX);
+    await sleep(1000);
+    for (const [label, gap, keys] of TELEX_LINES) {
+      // Once in the middle of a word, to see the word being built.
+      press("type", gap, keys.slice(0, 4));
+      await sleep(400);
+      await shot(`${name}-${label}-half`);
+      press("type", gap, keys.slice(4));
+      await sleep(700);
+      await shot(`${name}-${label}`);
+      await clear();
+    }
+    // Correcting inside a word: two letters away, then on.
+    press("type", 90, "tieengs");
+    press("press", "backspace", "backspace");
+    press("type", 90, "ngs");
+    await sleep(500);
+    await shot(`${name}-corrected`);
+    await clear();
+    // Arrow into a finished word and add a mark there.
+    press("type", 90, "viet nam ");
+    press("press", "left", "left", "left", "left", "left", "left");
+    press("type", 90, "e");
+    await sleep(500);
+    await shot(`${name}-inside`);
+    await clear();
+  };
+  const clear = async () => {
+    press("press", "cmd-a", "backspace");
+    await sleep(400);
+  };
+  // TextEdit first: it shows whether this Mac's Telex works at all.
+  try {
+    execFileSync("open", ["-a", "TextEdit"]);
+    await sleep(4000);
+    press("press", "cmd-n");
+    await sleep(2000);
+    await lines("textedit", clear);
+    execFileSync("pkill", ["-9", "-x", "TextEdit"]);
+  } catch (error) {
+    log(`telex textedit: ${error.message}`);
+  }
+  for (const name of ["electron", "gpui"]) {
+    const { app } = APPS[name];
+    const at = places[name];
+    if (!at) continue;
+    try {
+      await quit(APPS.electron.app);
+      await quit(APPS.gpui.app);
+      await tell("act", "open", "-n", "-a", app);
+      const win = await windowOf(app);
+      await sleep(12_000);
+      const click = (rect) =>
+        tell("act", "click", win.x + rect.x + rect.w / 2, win.y + rect.y + rect.h / 2);
+      await click(at.features);
+      await sleep(4000);
+      await click(at.composer);
+      await sleep(800);
+      await lines(name, clear);
+      // Enter right after the last letter: does the whole word go out?
+      press("type", 60, "xin chaof Vieetj");
+      press("press", "enter");
+      await sleep(2500);
+      await shot(`${name}-sent`);
+      const page = await client.fetchAgentTimeline(seed.chats.features.agentId, { limit: 10 });
+      const sent = page.entries.map((e) => e.item).filter((i) => i.type === "user_message");
+      log(`  telex ${name} sent: ${JSON.stringify(sent.at(-1)?.text)}`);
+      await client.cancelAgent(seed.chats.features.agentId).catch(() => {});
+      // The search box of the command center.
+      press("press", "cmd-k");
+      await sleep(1200);
+      press("type", 90, "tieengs Vieetj");
+      await sleep(700);
+      await shot(`${name}-palette`);
+      press("press", "escape", "escape");
+    } catch (error) {
+      log(`telex ${name}: ${error.stack}`);
+      await shot(`${name}-failed`);
+    }
+  }
+  press("select", "com.apple.keylayout.US");
+  await quit(APPS.electron.app);
+  await quit(APPS.gpui.app);
+  await client.close();
+}
+
+/** One minute each, with the background picture chosen in the pictures phase: does it cost more? */
+async function background() {
+  const places = JSON.parse(readFileSync(path.join(out, "places.json"), "utf8"));
+  const client = await connect();
+  const { agentId } = seed.chats.writerOpen;
+  const results = [];
+  for (const name of ["electron", "gpui", "gpui", "electron"]) {
+    const { app } = APPS[name];
+    const at = places[name];
+    if (!at) continue;
+    try {
+      await tell("act", "open", "-n", "-a", app);
+      const win = await windowOf(app);
+      await sleep(20_000);
+      const row = { app: name, idle: await processor(app, 40_000) };
+      const rect = at.writerOpen;
+      await tell("act", "click", win.x + rect.x + rect.w / 2, win.y + rect.y + rect.h / 2);
+      await sleep(3000);
+      await client.sendAgentMessage(agentId, "Write for a long time");
+      await sleep(5000);
+      await tell("act", "move", 5, 5);
+      row.openWriting = await processor(app, 60_000);
+      await tell("shot", `background-${results.length}-${name}.png`);
+      await client.cancelAgent(agentId).catch(() => {});
+      results.push(row);
+      log(`background ${JSON.stringify(row)}`);
+    } catch (error) {
+      log(`background ${name}: ${error.stack}`);
+    }
+    await quit(app);
+    writeFileSync(path.join(out, "background.json"), JSON.stringify(results));
+  }
+  await client.close();
+}
+
+const phases = { calibrate, measure, telex, background };
 if (existsSync(path.join(import.meta.dirname, "pictures.mjs"))) {
   phases.pictures = async () => {
     const { pictures } = await import("./pictures.mjs");

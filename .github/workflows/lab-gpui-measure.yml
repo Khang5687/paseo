@@ -34,6 +34,7 @@ jobs:
           {
             echo "OUT=$RUNNER_TEMP/out"
             echo "SCREEN=$RUNNER_TEMP/screen"
+            echo "KEYS=$RUNNER_TEMP/keys"
             echo "ELECTRON_APP=$RUNNER_TEMP/electron/Paseo.app"
             echo "GPUI_APP=$RUNNER_TEMP/gpui/Paseo GPUI.app"
             echo "GPUI_DRIVER_APP=$RUNNER_TEMP/driver/Paseo GPUI.app"
@@ -46,6 +47,8 @@ jobs:
           sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
           system_profiler SPDisplaysDataType
           swiftc -O lab/gpui/screen.swift -o "$SCREEN"
+          swiftc -O lab/gpui/keys.swift -o "$KEYS"
+          "$KEYS" sources vietnam; "$KEYS" current
           cd "$OUT"
           defaults write com.apple.dock autohide -bool true; killall Dock
           printf 'modes\nmode\t1920\t1080\ninfo\nshot\tdesk.png\nrun\t1500\t8000\t-\t0\t0\t1900\t1000\topen\t-a\tCalculator\n' | "$SCREEN" | cut -c1-2500
@@ -83,12 +86,17 @@ jobs:
           node lab/gpui/daemon.mjs "$RUNNER_TEMP/seed.json"
       - name: Where things are
         run: node lab/gpui/measure.mjs calibrate "$RUNNER_TEMP/seed.json" "$OUT"
-      - name: Pictures
-        if: env.PICTURES == '1'
-        run: node lab/gpui/measure.mjs pictures "$RUNNER_TEMP/seed.json" "$OUT"
+      - name: Vietnamese Telex
+        run: node lab/gpui/measure.mjs telex "$RUNNER_TEMP/seed.json" "$OUT"
       - name: Measure
         if: env.ROUNDS != '' && env.ROUNDS != '0'
         run: node lab/gpui/measure.mjs measure "$RUNNER_TEMP/seed.json" "$OUT" "$ROUNDS"
+      - name: Pictures
+        if: env.PICTURES == '1'
+        run: node lab/gpui/measure.mjs pictures "$RUNNER_TEMP/seed.json" "$OUT"
+      - name: With a background picture
+        if: env.PICTURES == '1' && env.ROUNDS != '' && env.ROUNDS != '0'
+        run: node lab/gpui/measure.mjs background "$RUNNER_TEMP/seed.json" "$OUT"
       - name: Logs
         if: always()
         run: |
