@@ -90,7 +90,7 @@ jobs:
           path: /tmp/out
           retention-days: 7
   native:
-    if: inputs.native != '' && inputs.native != 'ios' && inputs.native != 'proof'
+    if: inputs.native != '' && inputs.native != 'ios' && inputs.native != 'proof' && inputs.native != 'tc'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -201,6 +201,27 @@ jobs:
           name: proof
           path: /tmp/out
           retention-days: 14
+  tc:
+    if: inputs.native == 'tc'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - run: node scripts/fork-prepare.mjs
+      - run: npm run typecheck
   ios:
     if: inputs.native == 'ios'
     runs-on: xcode-27
