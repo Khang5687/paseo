@@ -8,6 +8,8 @@ import { WebSocketServer } from "ws";
 // "far": the host at a distance. now-150 stands for 150 ms there and back; the seed and the lab itself stay near.
 const isFar = process.env.LABEL.includes("far");
 let roundTrip = 0;
+/** Bytes a second from the phone, 0 for no limit. */
+let slowUp = 0;
 const carried = { up: 0, down: 0 };
 /** When each page of messages went to the phone. */
 const pages = [];
@@ -15,10 +17,13 @@ if (isFar)
   createServer((phone) => {
     const host = connect(6812, "127.0.0.1");
     const carry = (from, to, way) => {
+      let free = 0;
       from.on("data", (chunk) => {
         carried[way] += chunk.length;
         if (way === "down" && chunk.includes("fetch_agent_timeline_response")) pages.push(performance.now());
-        setTimeout(() => to.destroyed || to.write(chunk), roundTrip / 2);
+        const now = performance.now();
+        free = Math.max(free, now) + (way === "up" && slowUp ? (chunk.length / slowUp) * 1000 : 0);
+        setTimeout(() => to.destroyed || to.write(chunk), roundTrip / 2 + free - now);
       });
       from.on("close", () => setTimeout(() => to.destroy(), roundTrip / 2));
       from.on("error", () => to.destroy());
@@ -551,7 +556,7 @@ async function session(variant, count) {
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
   if (process.env.LABEL.includes("pushproof")) return proofSession(variant);
-  if (process.env.LABEL.includes("pushready")) return readySession(variant);
+  if (/pushready|pushalive/.test(process.env.LABEL)) return readySession(variant);
 
   if (process.env.LABEL.includes("methods")) {
     for (let time = 0; time < 4; time += 1)
@@ -2254,6 +2259,285 @@ async function readySession(variant) {
   }
   const [first, second] = targets;
   const quietly = (name, run) => attempt(variant, name, run);
+  /** The app is open in the background, a real push says that a chat needs him, and he taps it. "before" does no work. */
+  const alive = async () => {
+    const isWorking = variant.startsWith("after");
+    shell(`pm grant ${APP} android.permission.RECORD_AUDIO || true`);
+    const [a, b, c, d] = targets;
+    const fresh = chats.slice(14, 26);
+    let isAhead = false;
+    const notes = () =>
+      Number(shell(`dumpsys notification --noredact | grep -c "NotificationRecord.*pkg=${APP}" || true`));
+    /** In front on a chat, then left with his links closed ten seconds later. */
+    const leave = async (front = home, { away = 14_000, isClosed = true, isSamePause = false, before } = {}) => {
+      if (!pid()) {
+        await launch();
+        await sleep(8000);
+      }
+      shell(`cmd statusbar collapse; am start -n ${APP}/.MainActivity ${icon.extras}`);
+      await sleep(2500);
+      // Ten minutes are over, or the last work is in the future, which counts the same.
+      if (!isSamePause) {
+        forward(isAhead ? -11 : 11);
+        isAhead = !isAhead;
+      }
+      await ask("go", { serverId, workspaceId: front.workspaceId });
+      await sleep(4000);
+      await before?.();
+      shell("input keyevent HOME");
+      await sleep(away);
+      if (isClosed) await ask("closeLinks");
+      await sleep(1000);
+    };
+    /** Sends the push and waits until the phone shows it and, where work is due, until that has begun. */
+    const arrive = async (chat, reason = "question", isDue = isWorking) => {
+      const before = { notes: notes(), id: work().at(-1)?.id };
+      const start = performance.now();
+      const sent = await sendPush(address, chat, reason);
+      const facts = {};
+      while (performance.now() - start < 30_000) {
+        if (!facts.shownMs && notes() > before.notes) facts.shownMs = Math.round(performance.now() - start);
+        const entry = work().at(-1);
+        if (entry && entry.id !== before.id) facts.beganMs ??= Math.round(performance.now() - start);
+        if (facts.shownMs && (facts.beganMs || !isDue)) break;
+        await sleep(100);
+      }
+      facts.receipt = await sent.receipt().catch(() => null);
+      return facts;
+    };
+    const ended = async () => {
+      for (let time = 0; time < 100 && work().at(-1)?.outcome === "cut off"; time += 1) await sleep(250);
+    };
+    const listen = (chat, words) => {
+      const seen = ask("measure", { until: { ...deck(chat.workspaceId), ...(words ? { news: words } : {}) } });
+      seen.catch(() => {});
+      return seen;
+    };
+    const press = async (part, seen, { extras }, facts, film) => {
+      let over = null;
+      if (film) {
+        const filming = spawn("adb", ["shell", "screenrecord", "--time-limit", "8", "/sdcard/alive.mp4"]);
+        over = new Promise((resolve) => filming.on("exit", resolve));
+        await sleep(1200);
+      }
+      shell(`logcat -c; am start -n ${APP}/.MainActivity ${extras}`);
+      const sample = await seen;
+      const { zero, steps: android } = startSteps(`${APP}/.MainActivity`);
+      picture(part);
+      await sleep(3000);
+      if (film) {
+        await over;
+        adb("pull", "/sdcard/alive.mp4", `${out}/${variant}-${part}-${Date.now()}.mp4`);
+      }
+      record(variant, part, { ...sample, tapAt: zero - sample.startedAt, android, ...facts, work: work().at(-1) });
+    };
+    const tapped = (part, chat, { front, film, ...left } = {}) =>
+      quietly(part, async () => {
+        await leave(front, left);
+        const words = await newMessage(chat);
+        await sleep(3000);
+        const linkAtPush = await ask("link", { serverId });
+        const facts = await arrive(chat);
+        await ended();
+        await sleep(12_000);
+        const link = await ask("link", { serverId });
+        const seen = listen(chat, words);
+        await sleep(500);
+        await press(part, seen, tap(chat), { ...facts, linkAtPush, link, memory: memory() }, film);
+      });
+    // The twenty that count: a chat he had open before, his links closed as ten seconds after he left.
+    for (let time = 0; time < 10; time += 1) await tapped("alive-tap", targets[time % targets.length]);
+    await tapped("alive-film", a, { film: true });
+    // As Android leaves it: the clock of the app stands still, so its links may never have been closed.
+    for (const chat of [b, c, d]) await tapped("alive-still", chat, { away: 40_000, isClosed: false });
+    // A chat this phone never opened.
+    for (const chat of fresh.splice(0, 3)) await tapped("alive-new", chat);
+    // The chat that was on the screen when he left.
+    for (const chat of [a, b, c]) await tapped("alive-front", chat, { front: chat });
+    // The tap comes while the work runs.
+    for (const [index, wait] of [0, 150, 300, 500, 800, 1200].entries())
+      await quietly("alive-during", async () => {
+        const chat = targets[index];
+        await leave();
+        const words = await newMessage(chat);
+        await sleep(3000);
+        const seen = listen(chat, words);
+        const facts = await arrive(chat);
+        await sleep(isWorking ? wait : 500);
+        await press("alive-during", seen, tap(chat), { ...facts, wait });
+      });
+    if (!isWorking) return;
+
+    // He opens the app by its icon: his page, his draft and where his cursor stood stay.
+    await quietly("alive-icon", async () => {
+      const before = async () => {
+        shell("input tap 200 1130; sleep 2; input text half%sa%sthought; input keyevent DPAD_LEFT; sleep 1");
+        picture("alive-icon-before");
+      };
+      await leave(home, { before });
+      const words = await newMessage(a);
+      await sleep(3000);
+      const facts = await arrive(a);
+      await ended();
+      const { agent } = await client.fetchAgent({ agentId: a.agentId });
+      shell(`am start -n ${APP}/.MainActivity ${icon.extras}`);
+      await sleep(4000);
+      const { front } = await ask("front", {});
+      picture("alive-icon-after");
+      shell("input text X; sleep 1");
+      picture("alive-icon-typed");
+      record(variant, "alive-icon", {
+        ...facts,
+        words,
+        requiresAttention: agent.requiresAttention,
+        isHome: front.includes(home.workspaceId),
+        work: work().at(-1),
+      });
+      shell("input keycombination 113 29; input keyevent DEL");
+    });
+    // The link is open for the first chat while a second one asks: the host must still send that push.
+    for (let time = 0; time < 3; time += 1)
+      await quietly("alive-two", async () => {
+        const [one, two] = [targets[time], targets[time + 3]];
+        await leave(home, { away: 20_000 });
+        roundTrip = 1500;
+        try {
+          await newMessage(one);
+          await sleep(4000);
+          await arrive(one);
+          await sleep(1000);
+          const link = await ask("link", { serverId });
+          const was = notes();
+          const start = performance.now();
+          await newMessage(two);
+          const outcome = work().at(-1)?.outcome;
+          let secondMs = null;
+          while (!secondMs && performance.now() - start < 30_000)
+            if (notes() > was) secondMs = Math.round(performance.now() - start);
+            else await sleep(200);
+          await ended();
+          record(variant, "alive-two", { link, outcome, secondMs, work: work().at(-1) });
+        } finally {
+          roundTrip = 150;
+        }
+      });
+    await quietly("alive-photo", async () => {
+      const before = () => {
+        slowUp = 150_000;
+        return ask("sendPhoto", { serverId, bytes: 9_000_000 });
+      };
+      await leave(home, { away: 3000, isClosed: false, before });
+      await sleep(12_000);
+      const linkBefore = await ask("link", { serverId });
+      await newMessage(a);
+      const facts = await arrive(a);
+      await ended();
+      const during = await ask("photo", {});
+      await sleep(60_000);
+      record(variant, "alive-photo", {
+        ...facts,
+        linkBefore,
+        during,
+        photo: await ask("photo", {}),
+        work: work().at(-1),
+      });
+    });
+    slowUp = 0;
+    await quietly("alive-voice", async () => {
+      await leave(home, { before: () => ask("record", {}) });
+      const start = await ask("recorded", {});
+      await newMessage(b);
+      const facts = await arrive(b);
+      await ended();
+      const middle = await ask("recorded", {});
+      await sleep(5000);
+      const end = await ask("recorded", {});
+      await ask("recordEnd", {});
+      record(variant, "alive-voice", { ...facts, start, middle, end, work: work().at(-1) });
+    });
+    // No tap: the link goes again, and the chat still asks.
+    await quietly("alive-no-tap", async () => {
+      await leave();
+      await newMessage(c);
+      await sleep(3000);
+      const facts = await arrive(c);
+      await ended();
+      await sleep(3000);
+      const link = await ask("link", { serverId });
+      const { agent } = await client.fetchAgent({ agentId: c.agentId });
+      record(variant, "alive-no-tap", {
+        ...facts,
+        link,
+        requiresAttention: agent.requiresAttention,
+        work: work().at(-1),
+      });
+    });
+    const none = (name, prepare, reason, left) =>
+      quietly(name, async () => {
+        await leave(home, left);
+        prepare?.();
+        const lastBefore = work().at(-1)?.id;
+        const facts = await arrive(d, reason, false);
+        await sleep(6000);
+        const last = work().at(-1);
+        record(variant, name, { ...facts, didWork: last?.id !== lastBefore, last });
+      });
+    await none("alive-too-soon", null, "question", { isSamePause: true });
+    await none("alive-finished", null, "finished");
+    await none("alive-saver", () => shell("dumpsys battery unplug; cmd power set-mode 1"));
+    shell("cmd power set-mode 0; dumpsys battery reset");
+    await none("alive-off", null, "question", { before: () => ask("settings", { readyAtPush: false }) });
+    await ask("settings", { readyAtPush: true });
+    await none("alive-in-front", () => shell(`am start -n ${APP}/.MainActivity ${icon.extras}; sleep 2`));
+    // Deep sleep of the phone, and a host that is away.
+    const asleep = () =>
+      shell(
+        "svc power stayon false; input keyevent SLEEP; dumpsys battery unplug; dumpsys deviceidle force-idle",
+      );
+    const awake = () =>
+      shell(
+        "dumpsys deviceidle unforce; dumpsys battery reset; svc power stayon true; input keyevent WAKEUP; wm dismiss-keyguard",
+      );
+    const hostGone = () => adbAnyway("reverse", "--remove", "tcp:6812");
+    const hostBack = () => adb("reverse", "tcp:6812", hostPort);
+    for (const [name, on, off] of [
+      ["alive-doze", asleep, awake],
+      ["alive-host-away", hostGone, hostBack],
+    ])
+      await quietly(name, async () => {
+        await leave();
+        await newMessage(a);
+        await sleep(3000);
+        await on();
+        try {
+          const facts = await arrive(a);
+          await sleep(22_000);
+          record(variant, name, { ...facts, jobs: jobs(), work: work().at(-1) });
+        } finally {
+          off();
+        }
+      });
+    // The app after all that: a tap still works.
+    await tapped("alive-last", b);
+    // Closed at last, the push builds the screen as before.
+    await quietly("alive-then-closed", async () => {
+      await close();
+      const words = await newMessage(c);
+      willBeThere();
+      const { process } = await push(c, "question");
+      await sleep(22_000);
+      await open("alive-then-closed", c, words, tap(c), { process }, false);
+    });
+    try {
+      writeFileSync(`${out}/${variant}-log.jsonl`, readFileSync("/tmp/speed-home/ready-at-push.jsonl"));
+    } catch (error) {
+      console.log("no log on the host", error.message);
+    }
+  };
+  if (process.env.LABEL.includes("pushalive")) {
+    await alive();
+    return client.close();
+  }
   // The old screen is let go and a new one built, and he opens the app in that moment.
   const race = (wait) =>
     quietly("race", async () => {

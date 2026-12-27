@@ -801,6 +801,41 @@ commands.front = () => ({
     ) ?? "",
   ),
 });
+/** Its links to its hosts closed, as 10 s after he left it. */
+commands.closeLinks = () => hostRuntime().closeSocketsNow();
+commands.link = ({ serverId }) => hostRuntime().getClient(serverId)?.getConnectionState().status ?? "no client";
+let sending = null;
+/** A photo on its way, as the to-send list holds the link for it. */
+commands.sendPhoto = ({ serverId, bytes }) => {
+  const release = hostRuntime().holdSocketsOpen();
+  sending = { startedAt: Date.now() };
+  void hostRuntime()
+    .getClient(serverId)
+    .uploadFile({ fileName: "photo.jpg", mimeType: "image/jpeg", bytes: new Uint8Array(bytes) })
+    .then(
+      () => (sending.tookMs = Date.now() - sending.startedAt),
+      (error) => (sending.error = String(error)),
+    )
+    .finally(release);
+};
+commands.photo = () => sending;
+let recording = null;
+commands.record = async () => {
+  const { createAudioEngine } = require("./audio");
+  recording = { bytes: 0, stops: 0 };
+  recording.engine = createAudioEngine(
+    {
+      onCaptureData: (pcm) => (recording.bytes += pcm.length),
+      onVolumeLevel() {},
+      onInterruption: () => (recording.stops += 1),
+    },
+    { captureMode: "dictation" },
+  );
+  await recording.engine.initialize();
+  await recording.engine.startCapture();
+};
+commands.recorded = () => ({ bytes: recording.bytes, stops: recording.stops });
+commands.recordEnd = () => recording.engine.stopCapture();
 commands.path = (path) => require("expo-router").router.push(path);
 commands.settings = (updates) => require("./hooks/use-settings").persistAppSettings(updates);
 
