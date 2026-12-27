@@ -1067,6 +1067,11 @@ host lives in `packages/app/src/plugins/composer-cards/`; `PaneAgentComposer` pa
 composer as `pinnedCards`, so an `<AgentChat />` embed never draws one and a card that embeds a
 chat cannot nest itself.
 
+`place.ts` holds which card is open, by chat and outside React, so a tab he comes back to shows the
+card he left open. The place is an offer: a plugin that does not read `isOpen` draws as it always
+did. Folding leaves the place empty, so his tap to see the chat never brings up another card; a card that is done gives the place on. Nothing but `open()`, his own tap, takes the place from an open card, because he may be typing
+in it.
+
 `ComposerCardCap` (`packages/app/src/composer/dock/`) bounds the height. On native it follows the
 live keyboard, not the reserve a closed keyboard leaves in `ComposerCapacity.capacity`: a card has
 to grow back when the keyboard closes. The slot around the card and the message box drops that

@@ -1138,7 +1138,8 @@ test.describe("Composer queue", () => {
       // The reply pushes the message up as it streams, so the scroll position proves the landing.
       await expect(page.getByTestId("scroll-to-bottom-button")).toHaveCount(0);
       await expectNearBottom(page);
-      await cancelAgent(page);
+      // By key: the Stop button takes no press just after the list went from over it.
+      await composerLocator(page).press("Escape");
       await expectAgentIdle(page);
     } finally {
       await workspace.cleanup();

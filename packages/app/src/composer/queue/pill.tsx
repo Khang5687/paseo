@@ -290,12 +290,8 @@ function QueueControls({
         destructive: true,
       });
       if (!confirmed) return;
-      if (notes.length === 0) {
-        await model.clear();
-        return;
-      }
-      // The host's clear takes the whole queue. Clear takes what the list's title counts: with his
-      // messages the agent keeps its notes, and with the notes he keeps a message he queued since.
+      // The host's clear takes the whole queue. Clear takes the rows the list's title counted when he
+      // tapped: the agent keeps its notes, and he keeps a message he queued since.
       // A row that went out meanwhile is no longer there to take away.
       await Promise.all(
         (hasOnlyNotes ? notes : rows)

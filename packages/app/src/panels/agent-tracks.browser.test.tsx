@@ -1,0 +1,188 @@
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { Text } from "react-native";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import type * as AgentQueueModule from "@/agent-queue";
+import type { AgentQueueSnapshot } from "@/agent-queue";
+import { QueueMessageBoxProvider } from "@/composer/queue/message-box";
+import { ComposerStatusLine } from "@/composer/status-line";
+import type * as PluginsModule from "@/plugins";
+import { useSideTopicsStore } from "@/side-topics/store";
+import { useSessionStore, type Agent } from "@/stores/session-store";
+import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
+import { workspaceRef } from "@/workspace/ref";
+import { AgentTracks } from "./agent-tracks";
+import { PaneProvider, type PaneContextValue } from "./pane-context";
+
+const HOST = "host-tracks";
+const AGENT = "chat-1";
+
+vi.mock("@/agent-queue", async (importOriginal) => {
+  const queue = {
+    status: "ready",
+    held: false,
+    busy: new Set(),
+    items: ["user", "agent_notification"].map((kind, seq) => ({
+      id: kind,
+      seq,
+      enqueuedAt: "2026-12-01T00:00:00.000Z",
+      text: "Then the changelog.",
+      sender: { kind, agentId: "sub", title: "Sub", event: "finished" },
+      held: false,
+      state: "queued",
+    })),
+  } as unknown as AgentQueueSnapshot;
+  const model = { getSnapshot: () => queue };
+  return {
+    ...(await importOriginal<typeof AgentQueueModule>()),
+    useAgentQueue: () => ({ model, queue }),
+  };
+});
+vi.mock("@/plugins", async (importOriginal) => ({
+  ...(await importOriginal<typeof PluginsModule>()),
+  PluginComposerPillItems: ({ holds }: { holds: string }) => (
+    <Text testID={`plugin-${holds}`}>{holds}</Text>
+  ),
+}));
+// The real one needs the whole workspace screen, for the pages it opens.
+vi.mock("@/subagents/track", () => ({
+  SubagentsTrack: () => <Text testID="subagents">subagents</Text>,
+}));
+
+const PANE = {
+  workspace: workspaceRef(HOST, "workspace-1"),
+  tabId: "tab-1",
+  paneId: "pane-1",
+} as PaneContextValue;
+const TARGET = { kind: "agent", agentId: AGENT } as const;
+
+const QUESTION = {
+  id: "q1",
+  label: "Q1",
+  title: "Second post",
+  body: "",
+  pick: null,
+  askedAt: "2026-12-01T00:00:00.000Z",
+};
+const DAY = new Date("2026-12-01T00:00:00.000Z");
+const CHAT = {
+  serverId: HOST,
+  id: AGENT,
+  provider: "claude",
+  status: "running",
+  turn: { phase: "idle", cancellationRequestId: null },
+  createdAt: DAY,
+  updatedAt: DAY,
+  lastActivityAt: DAY,
+  lastUserMessageAt: null,
+  capabilities: {},
+  availableModes: [],
+  pendingPermissions: [],
+  title: "Posts",
+  cwd: "/repo",
+  workspaceId: "workspace-1",
+  parentAgentId: null,
+  labels: {},
+  openQuestions: [QUESTION],
+  backgroundWork: { count: 1, runningCount: 1 },
+} as unknown as Agent;
+
+const topics = (unread: boolean) =>
+  useSideTopicsStore.getState().setHost({
+    serverId: HOST,
+    status: "offline",
+    error: null,
+    topics: [
+      {
+        id: "topic",
+        agentId: AGENT,
+        title: "Why so slow",
+        status: "open",
+        copy: "live",
+        answering: false,
+        copyMadeAt: null,
+        sourceTurnsSince: 0,
+        unread,
+        movedToAgentId: null,
+        entries: [],
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
+  });
+
+beforeEach(() => {
+  const store = useSessionStore.getState();
+  store.initializeSession(HOST, {} as DaemonClient, 1);
+  store.updateSessionServerInfo(HOST, {
+    serverId: HOST,
+    hostname: "Host",
+    version: "0.23.0",
+    features: { sideTopics: true, agentMessageQueue: true, agentQueueControls: true },
+  });
+  store.setAgents(HOST, new Map([[AGENT, CHAT]]));
+});
+afterEach(() => {
+  unmountFromApp();
+  useSessionStore.getState().clearSession(HOST);
+});
+
+const PILLS = {
+  question: "open-questions-pill",
+  "plugin that asks": "plugin-asks",
+  queue: "composer-queue-pill",
+  work: "background-work",
+  subagents: "subagents",
+  "side topic": "btw-chip",
+  plugin: "plugin-rest",
+};
+
+async function rowOf(width: number, unread: boolean) {
+  await page.viewport(width, 792);
+  topics(unread);
+  await mountInApp(
+    <PaneProvider value={PANE} target={TARGET}>
+      <QueueMessageBoxProvider>
+        <ComposerStatusLine trailing={null}>
+          <AgentTracks agentId={AGENT} parentAgentId={null} />
+        </ComposerStatusLine>
+      </QueueMessageBoxProvider>
+    </PaneProvider>,
+  );
+  await expect.poll(() => find("composer-queue-pill")).not.toBeNull();
+  return Object.entries(PILLS)
+    .map(([name, testID]) => ({ name, left: find(testID)?.getBoundingClientRect().left ?? -1 }))
+    .sort((a, b) => a.left - b.left)
+    .map(({ name }) => name);
+}
+
+const ORDER = [
+  "question",
+  "plugin that asks",
+  "queue",
+  "work",
+  "subagents",
+  "side topic",
+  "plugin",
+];
+
+it("puts what waits for him first, then his queue, then what runs, then the rest", async () => {
+  for (const width of [360, 1280]) expect(await rowOf(width, false)).toEqual(ORDER);
+});
+
+it("puts a side topic first while its answer is unread", async () => {
+  expect(await rowOf(360, true)).toEqual([
+    "side topic",
+    ...ORDER.filter((n) => n !== "side topic"),
+  ]);
+});
+
+it("says it short on a phone, where the pills share the row, and in full on a wide window", async () => {
+  await rowOf(360, false);
+  await expect.poll(() => find("open-questions-pill")?.textContent).toBe("1 question");
+  expect(find("btw-chip")?.textContent).toBe("By the way · 1");
+  expect(find("btw-chip")?.getAttribute("aria-label")).toBe("By the way · 1 topic");
+  await rowOf(1280, false);
+  expect(find("open-questions-pill")?.textContent).toBe("1 open question · Q1");
+  expect(find("btw-chip")?.textContent).toBe("By the way · 1 topic");
+});

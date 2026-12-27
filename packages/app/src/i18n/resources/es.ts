@@ -3461,6 +3461,8 @@ export const es: TranslationResources = {
   questions: {
     pill_one: "{{count}} pregunta abierta",
     pill_other: "{{count}} preguntas abiertas",
+    pillShort_one: "{{count}} pregunta",
+    pillShort_other: "{{count}} preguntas",
     panelTitle: "Preguntas abiertas",
     goWithPick: "Usar la sugerencia",
     myPick: "Mi sugerencia:",

@@ -169,6 +169,8 @@ test.describe("The last message on a phone", () => {
       });
       await openQueue(page);
       const sendNow = page.getByRole("button", { name: "Send queued message now" });
+      // Waits until the sheet has stopped.
+      await sendNow.tap({ trial: true });
       const { x, y, width, height } = (await sendNow.boundingBox())!;
       await page.touchscreen.tap(x + width / 2, y + height / 2);
       await page.touchscreen.tap(x + width / 2, y + height / 2);

@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect } from "react";
 import { StyleSheet } from "react-native-unistyles";
 import { PILL_HEIGHT, pillStyles } from "@/components/ui/pill";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { SPACING } from "@/styles/theme";
 import { COMPOSER_STATUS_LINE_HEIGHT, useComposerStatusLine } from "./status-line";
 
@@ -60,6 +61,13 @@ export const ComposerPillRowContext = createContext<ComposerPillRow | null>(null
 export function useCountedComposerPill(): void {
   const addPill = useContext(ComposerPillRowContext)?.addPill;
   useLayoutEffect(() => addPill?.(), [addPill]);
+}
+
+/** Whether the calling pill has to leave room for others: on a phone they share one narrow row. */
+export function useSharesPillRow(): boolean {
+  const isCompact = useIsCompactFormFactor();
+  const row = useContext(ComposerPillRowContext);
+  return isCompact && row !== null && !row.hasOnePill;
 }
 
 /** The pill body for where the pill draws: the bordered pill, or its status-line form. */

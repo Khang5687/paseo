@@ -186,6 +186,12 @@ export interface PluginComposerPillItemContribution<Text extends PluginText = st
   id: string;
   /** Default accessible label and compact sheet title for ComposerPill. */
   title: Text;
+  /**
+   * The pill can hold something that waits for the user, such as an approval or a failure. It then
+   * stands at the start of the row, beside open questions. It keeps that place whatever it says, so
+   * it never moves under the user's finger.
+   */
+  asksUser?: boolean;
   Component: ComponentType<PluginComposerPillItemProps>;
 }
 
@@ -695,8 +701,27 @@ export interface PluginChatFooterItemContribution {
   Component: ComponentType<PluginChatFooterItemProps>;
 }
 
+/**
+ * The one place for an open card above a chat's message box, shared by all plugins. Draw the card
+ * in full only while `isOpen`. Older apps have none of these.
+ */
+export interface PluginComposerCardPlace {
+  isOpen: boolean;
+  /** For the user's own tap: takes the place, also from another card. */
+  open(): void;
+  /**
+   * Asks for the place, or takes the ask back. The first card that asked opens when the place is
+   * free. An open card stays open until `fold()` or `close()`.
+   */
+  wantsOpen(wants: boolean): void;
+  /** For the user's tap to fold it: leaves the place empty, and takes the ask back. */
+  fold(): void;
+  /** For a card that is done: leaves the place to the next that asked, and takes the ask back. */
+  close(): void;
+}
+
 /** A card pinned above the message box of an agent's tab. */
-export interface PluginComposerCardProps extends PluginHostProps {
+export interface PluginComposerCardProps extends PluginHostProps, PluginComposerCardPlace {
   workspaceId: string;
   agentId: string;
   openScreen(input: PluginOpenScreenInput): void;

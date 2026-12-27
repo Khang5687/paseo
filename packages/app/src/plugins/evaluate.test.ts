@@ -501,10 +501,14 @@ describe("evaluatePluginClientBundle", () => {
         const remove = plugin.addComposerPillItem({ id: "inbox", title: " Inbox ", Component: Item });
         remove();
         plugin.addComposerPillItem({ id: "inbox", title: " Inbox ", Component: Item });
+        plugin.addComposerPillItem({ id: "sends", title: "Sends", asksUser: true, Component: Item });
       `),
     );
-    expect(plugin.composerPillItems.map(({ id, title }) => ({ id, title }))).toEqual([
-      { id: "inbox", title: "Inbox" },
+    expect(
+      plugin.composerPillItems.map(({ id, title, asksUser }) => ({ id, title, asksUser })),
+    ).toEqual([
+      { id: "inbox", title: "Inbox", asksUser: false },
+      { id: "sends", title: "Sends", asksUser: true },
     ]);
 
     const item = (fields: string) =>
