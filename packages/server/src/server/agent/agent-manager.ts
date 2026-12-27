@@ -1081,6 +1081,8 @@ export interface AgentPromptSteerOptions extends AgentSteerOptions {
   allowReplace?: boolean;
   /** Initiating caller context for cross-account steer policy; stripped before provider `steer`. */
   caller?: DaemonCaller;
+  /** See {@link AgentPromptSubmissionOptions.fromQueue}. */
+  fromQueue?: boolean;
 }
 
 function stripSteerOptions(
