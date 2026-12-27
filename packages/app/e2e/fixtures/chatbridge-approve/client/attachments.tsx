@@ -17,21 +17,18 @@ interface AttachmentsProps {
   jobDone: boolean;
   /** The ones he took off, by `index`. */
   without?: readonly number[];
-  /** Set while he changes the message: takes a file off. */
-  onTakeOff?: (index: number) => void;
   openFile: OpenFile;
   styles: CardStyles;
   plan: PlanStyles;
 }
 
-export function Attachments({ cardId, message, jobDone, without = [], onTakeOff, openFile, styles, plan }: AttachmentsProps) {
+export function Attachments({ cardId, message, jobDone, without = [], openFile, styles, plan }: AttachmentsProps) {
   const shown = message.attachments.filter(({ index }) => !without.includes(index));
   return (
     <View style={styles.tiles}>
       {shown.map((file) => {
         const { index } = file;
         const props = { file, jobDone, openFile, styles, plan };
-        if (onTakeOff) return <FileTile key={index} {...props} onTakeOff={() => onTakeOff(index)} />;
         return file.kind === "image" ? (
           <PictureTile
             key={index}
@@ -91,11 +88,11 @@ function PictureTile({
   );
 }
 
-function FileTile({ file, jobDone, openFile, styles, plan, onTakeOff }: TileProps & { onTakeOff?: () => void }) {
+function FileTile({ file, jobDone, openFile, styles, plan }: TileProps) {
   const { path } = file;
   const comes = path === null && file.later;
   const still = jobDone ? "TriangleAlert" : "Hourglass";
-  const tile = (
+  return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Open file ${file.name}`}
@@ -115,14 +112,5 @@ function FileTile({ file, jobDone, openFile, styles, plan, onTakeOff }: TileProp
         {file.size === null ? null : <Text style={styles.small}>{sizeText(file.size)}</Text>}
       </View>
     </Pressable>
-  );
-  if (!onTakeOff) return tile;
-  return (
-    <View style={styles.tiles}>
-      {tile}
-      <Pressable accessibilityRole="button" accessibilityLabel={`Take ${file.name} off`} onPress={onTakeOff} style={plan.fileOff} testID="send-card-take-off">
-        <Icon name="X" size={18} color={styles.muted.color} />
-      </Pressable>
-    </View>
   );
 }

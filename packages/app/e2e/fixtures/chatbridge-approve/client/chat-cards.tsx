@@ -25,10 +25,13 @@ export function ChatCards({ agentId, theme, layout, openScreen }: PluginChatFoot
   const workspaceId = useAgent(agentId)?.workspaceId;
   const mine = cards.filter((card) => card.agentId === agentId);
   // What goes out by itself is one line until he opens it. The countdown shows in full, also after he folded the ask.
-  const { openKey, open } = useOpenCard(
+  const { openKey, opened, open } = useOpenCard(
     mine.filter((card) => card.state !== "sent").map((card) => ({ key: keyOf(card), quiet: !needsHim(card) })),
   );
-  const full = mine.find((card) => keyOf(card) === openKey);
+  const chosen = mine.find((card) => keyOf(card) === openKey);
+  // His tap on Send is done with the card, so it folds at once. It keeps its turn: the next one must not come up
+  // under his finger. Trouble opens it again.
+  const full = chosen?.state === "sending" && !opened ? undefined : chosen;
   const draft = useDraft(full?.id ?? "");
   const [allLines, setAllLines] = useState(false);
   if (mine.length === 0) return null;
@@ -69,6 +72,7 @@ export function ChatCards({ agentId, theme, layout, openScreen }: PluginChatFoot
           compact={layout.compact}
           openFile={openFile}
           onFold={() => open(null)}
+          opened={opened}
           onPage={() => openScreen({ screenId: SENDS_SCREEN })}
         />
       ) : null}

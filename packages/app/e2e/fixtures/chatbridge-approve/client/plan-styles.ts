@@ -67,9 +67,6 @@ export function makePlanStyles(theme: PluginTheme) {
     blank: { fontWeight: "600", backgroundColor: "rgba(255, 176, 0, 0.32)" },
     filled: { fontWeight: "600", backgroundColor: "rgba(20, 140, 255, 0.2)" },
     later: { borderStyle: "dashed", borderColor: c.foregroundMuted, backgroundColor: "transparent" },
-    // With the keyboard up there is little room: the files scroll, the words and the buttons stay.
-    editorFiles: { flexGrow: 0, flexShrink: 100, minHeight: 0, marginTop: 6 },
-    fileOff: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 
     screen: { flex: 1 },
     screenContent: { alignItems: "center", paddingHorizontal: 12, paddingTop: 12, paddingBottom: 40 },

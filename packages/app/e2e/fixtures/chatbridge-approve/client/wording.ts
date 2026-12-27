@@ -88,7 +88,7 @@ export function lineText(card: SendCard, now: number): string {
     case "scheduled":
       return `Goes out ${whenText(card.due ?? now, now)} to ${to}`;
     case "sending":
-      return `Sending to ${to}`;
+      return `Sending ${count > 1 ? `${Math.min(out + 1, count)} of ${count} ` : ""}to ${to}…`;
     case "failed":
       if (card.messages.some(isPartly)) return `Only part went out to ${to}`;
       if (out > 0) return `${out} of ${count} messages went out to ${to}`;

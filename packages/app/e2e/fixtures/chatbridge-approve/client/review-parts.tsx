@@ -1,7 +1,7 @@
 // The look of a card that holds words for the owner to check. Nothing here knows about chats or apps.
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { ActivityIndicator, Animated, Keyboard, PanResponder, Pressable, Text, View, type GestureResponderHandlers } from "react-native";
 import { FADE, MORE, type CardStyles } from "./styles";
 
 export interface Choice {
@@ -11,24 +11,32 @@ export interface Choice {
 
 /** Longer than the gap between two quick taps, and long enough to see that something changed. */
 const REST_MS = 1000;
+/** After he opened the card himself: the second half of a double tap still counts for nothing. */
+const OPENED_REST_MS = 400;
 
 /**
  * Buttons change under his finger: Done becomes Send, Send becomes "Yes, send", one card leaves and the next moves up.
  * So a row takes no press for a moment after `row` changed, and a press counts only for the row the finger went down on.
+ * `opened`: he just opened the card, so its first row looks awake and rests for less.
  */
-export function useRest(row: string) {
-  const [resting, setResting] = useState(true);
+export function useRest(row: string, opened = false) {
+  const first = useRef(opened);
+  const [resting, setResting] = useState(!opened);
   const awake = useRef(false);
   /** The row under the finger, "" while it rested. Null for a press without a finger, as from a screen reader. */
   const under = useRef<string | null>(null);
   // Before the new row is on the screen, so no press can come first.
   useLayoutEffect(() => {
     awake.current = false;
-    setResting(true);
-    const timer = setTimeout(() => {
-      awake.current = true;
-      setResting(false);
-    }, REST_MS);
+    setResting(!first.current);
+    const timer = setTimeout(
+      () => {
+        awake.current = true;
+        setResting(false);
+      },
+      first.current ? OPENED_REST_MS : REST_MS,
+    );
+    first.current = false;
     return () => clearTimeout(timer);
   }, [row]);
   const onDown = () => {
@@ -46,6 +54,41 @@ export function useRest(row: string) {
   };
 }
 
+/** Further than this, or a quick flick, and the card folds. */
+const FOLD_AFTER = 56;
+const FLICK = 0.5;
+
+/**
+ * The card goes down with his finger, and folds when he lets go far enough. Up it gives nothing. `top` is for the
+ * head of the card; `rest` for the part under it, where a list that still scrolls keeps the finger.
+ */
+export function usePullToFold(onFold: (() => void) | null) {
+  const y = useRef(new Animated.Value(0)).current;
+  const fold = useRef(onFold);
+  fold.current = onFold;
+  const scrolls = useRef(false);
+  const [top, rest] = useMemo(() => {
+    const handlers = (isFree: () => boolean): GestureResponderHandlers => {
+      const back = () => Animated.spring(y, { toValue: 0, useNativeDriver: false, bounciness: 0, speed: 24 }).start();
+      return PanResponder.create({
+        // In the way down to the buttons, or a tap that slips would press one.
+        onMoveShouldSetPanResponderCapture: (_event, { dx, dy }) => fold.current !== null && isFree() && dy > 8 && dy > 2 * Math.abs(dx),
+        onPanResponderGrant: () => y.stopAnimation(),
+        onPanResponderMove: (_event, { dy }) => y.setValue(Math.max(0, dy)),
+        onPanResponderRelease: (_event, { dy, vy }) => {
+          if (dy < FOLD_AFTER && !(vy > FLICK && dy > 0)) return back();
+          Keyboard.dismiss();
+          fold.current?.();
+        },
+        onPanResponderTerminate: back,
+      }).panHandlers;
+    };
+    return [handlers(() => true), handlers(() => !scrolls.current)];
+  }, [y]);
+  return { top, rest, scrolls, style: { transform: [{ translateY: y }] } };
+}
+export type Pull = ReturnType<typeof usePullToFold>;
+
 export function Buttons({
   acts,
   styles,
@@ -55,6 +98,7 @@ export function Buttons({
   extra = null,
   extraBlocked = false,
   main,
+  opened = false,
 }: {
   /** What the buttons act on, as far as their labels do not say it: the card's digest and its place. */
   acts: string;
@@ -68,8 +112,10 @@ export function Buttons({
   extraBlocked?: boolean;
   /** `stop` keeps it from going out, `plain` is no answer to tap by habit. Neither looks like Send. */
   main: Choice & { tone?: "stop" | "plain" };
+  /** The first buttons of a card that he just opened. */
+  opened?: boolean;
 }) {
-  const { resting, finger, guard } = useRest([acts, quiet?.label, extra?.label, main.label].join("\n"));
+  const { resting, finger, guard } = useRest([acts, quiet?.label, extra?.label, main.label].join("\n"), opened);
   const off = busy || resting;
   const look = [styles.main, main.tone === "stop" && styles.mainStop, main.tone === "plain" && styles.mainPlain, (off || blocked) && styles.faded];
   const guarded = ({ label, onPress }: Choice): Choice => ({ label, onPress: guard(onPress) });
@@ -101,11 +147,12 @@ function QuietButton({ choice, off, styles, testID }: { choice: Choice; off: boo
   );
 }
 
-export function BusyButton({ styles }: { styles: CardStyles }) {
+export function BusyButton({ label, styles }: { label: string; styles: CardStyles }) {
   return (
     <View style={styles.buttons}>
-      <View style={[styles.main, styles.faded]}>
-        <ActivityIndicator color={styles.mainText.color} />
+      <View style={[styles.main, styles.busy, styles.faded]}>
+        <ActivityIndicator size="small" color={styles.mainText.color} />
+        <Text style={styles.mainText}>{label}</Text>
       </View>
     </View>
   );
@@ -179,7 +226,7 @@ const BLANK = 8;
  * The bubbles, in the room there is. Both edges fade while something is behind them, and a pill says that there is
  * more below, or he would send what he never saw.
  */
-export function BubbleList({ items, styles }: { items: readonly { key: number; node: ReactNode }[]; styles: CardStyles }) {
+export function BubbleList({ items, pull, styles }: { items: readonly { key: number; node: ReactNode }[]; pull?: Pull; styles: CardStyles }) {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const [room, setRoom] = useState(0);
   const [length, setLength] = useState(0);
@@ -191,8 +238,9 @@ export function BubbleList({ items, styles }: { items: readonly { key: number; n
   const below = hidden(bottom) > 0 ? hidden(bottom - MORE) : 0;
   // No whole message, but the end of one: a file under a long text must not go out unseen.
   const more = below > 0 ? `${below} more` : room > 0 && length - bottom > BLANK ? "More" : null;
+  if (pull) pull.scrolls.current = length > room + 1;
   return (
-    <View style={styles.body}>
+    <View style={styles.body} {...pull?.rest}>
       <ScrollView
         ref={list}
         nestedScrollEnabled

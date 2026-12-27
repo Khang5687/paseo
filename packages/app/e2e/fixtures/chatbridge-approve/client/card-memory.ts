@@ -54,6 +54,14 @@ export function useChanges(id: string): Changes {
 
 export const setDraft = (id: string, draft: Draft | undefined): void => change(id, { draft });
 
+/** Keeps his words as a change. Once the edit ended, a late call does nothing. */
+export function endDraft(id: string, { index, text, without }: Draft, asked: string): void {
+  if (!memory.get(id)?.draft) return;
+  change(id, { draft: undefined });
+  const edit = { text: text.trimEnd(), without };
+  setChange(id, index, isChange(edit, asked) ? edit : undefined);
+}
+
 /** `edit` undefined takes his change back. */
 export function setChange(id: string, index: number, edit: Edit | null | undefined): void {
   const changes = new Map(memory.get(id)?.changes);
@@ -74,7 +82,7 @@ export function putMessageBack(id: string, index: number, asked: string): void {
   setChange(id, index, kept && isChange(kept, asked) ? kept : undefined);
 }
 
-export const isChange = ({ text, without }: Edit, asked: string): boolean => text !== asked || without.length > 0;
+export const isChange = ({ text, without }: Edit, asked: string): boolean => text.trimEnd() !== asked.trimEnd() || without.length > 0;
 
 /** His changes are on the host now. A card that he said yes to folds by itself. */
 export const forgetEdits = (id: string): void =>
@@ -89,14 +97,18 @@ export const keepOpen = (id: string): void => change(id, { folded: false });
  */
 export function useOpenCard(cards: readonly { key: string; quiet: boolean }[]): {
   openKey: string | null;
+  /** He opened it, as opposed to one that opens by itself. */
+  opened: boolean;
   open(key: string | null): void;
 } {
   const folded = (key: string) => memory.get(key)?.folded;
   const read = () =>
     (cards.find(({ key }) => folded(key) === false) ?? cards.find(({ key, quiet }) => !quiet && folded(key) === undefined))?.key ??
     null;
+  const openKey = useSyncExternalStore(subscribe, read, read);
   return {
-    openKey: useSyncExternalStore(subscribe, read, read),
+    openKey,
+    opened: openKey !== null && folded(openKey) === false,
     // Folding one folds all: another card must not jump into its place.
     open: (chosen) => cards.forEach(({ key }) => change(key, { folded: key !== chosen })),
   };

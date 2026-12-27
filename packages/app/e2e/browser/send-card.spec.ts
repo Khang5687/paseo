@@ -254,12 +254,16 @@ test("ask, fold, find it again, restart, edit, send, tell the agent", async ({
     expect(await sent()).toEqual([]);
 
     await card.getByTestId("send-card-edit").click();
-    const input = page.getByTestId("send-card-input");
+    const input = page.getByTestId("edit-view-input");
     await input.fill("Hi Jordan, crates left. See you Saturday!");
+    const finish = card.getByTestId("edit-view-Done");
     await page.setViewportSize(PHONE_KEYBOARD);
-    await shoot(page, "flow-5-edit-keyboard-phone", "send-card-input");
-    await expect(card.getByTestId("send-card-main")).toBeInViewport({ ratio: 1 });
+    await shoot(page, "flow-5-edit-keyboard-phone", "edit-view-input");
+    await expect(finish).toBeInViewport({ ratio: 1 });
+    await expect(card.getByText("packing-notes.md")).toBeInViewport({ ratio: 1 });
     await page.setViewportSize(PHONE);
+    await finish.click();
+    await expect(card.getByTestId("send-card-edited")).toContainText("Changed");
     await card.getByTestId("send-card-main").click();
     await expect(card).toContainText("Asked 2 days ago. Still send it?");
     await shoot(page, "flow-6-old-confirm-phone");
@@ -381,7 +385,9 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     await mode("slow");
     await ask(agent.agentId, { text: "One" });
     await main.click();
-    await expect(card.getByRole("progressbar")).toBeVisible();
+    // Folded at once, and it says so.
+    await expect(card).toHaveCount(0);
+    await expect(page.getByTestId("send-card-line")).toContainText("Sending to Jordan Lee");
     await shoot(page, "sending-phone");
     await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 40_000 });
 
@@ -400,15 +406,15 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     await expect(page.getByTestId("send-card-line")).toHaveCount(1);
     await shootEverywhere(page, "several", "send-card-line");
     await card.getByTestId("send-card-edit").click();
-    await shoot(page, "edit-phone", "send-card-input");
+    await shoot(page, "edit-phone", "edit-view-input");
     await page.setViewportSize(PHONE_KEYBOARD);
-    await page.getByTestId("send-card-input").fill(LONG);
-    await shoot(page, "edit-long-keyboard-phone", "send-card-input");
-    await expect(card.getByTestId("send-card-main")).toBeInViewport({ ratio: 1 });
+    await page.getByTestId("edit-view-input").fill(LONG);
+    await shoot(page, "edit-long-keyboard-phone", "edit-view-input");
+    await expect(card.getByTestId("edit-view-Done")).toBeInViewport({ ratio: 1 });
     await page.setViewportSize(SCREENS.mac);
-    await shoot(page, "edit-mac", "send-card-input");
+    await shoot(page, "edit-mac", "edit-view-input");
     await page.setViewportSize(PHONE);
-    await card.getByTestId("send-card-quiet").click();
+    await card.getByTestId("edit-view-Cancel").click();
     const more: string[] = [];
     for (let n = 1; n <= 5; n += 1)
       more.push((await ask(agent.agentId, { text: `Number ${n}`, chat_name: `Friend ${n}` })).id);
@@ -467,16 +473,16 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
 
     await card.getByTestId("send-card-edit").nth(1).click();
     await expect(card).toContainText("message 2 of 3");
-    await page.getByTestId("send-card-input").fill("Two are fragile. Please check them first.");
+    await page.getByTestId("edit-view-input").fill("Two are fragile. Please check them first.");
     await page.setViewportSize(PHONE_KEYBOARD);
-    await shoot(page, "set-edit-keyboard-phone", "send-card-input");
-    await expect(main).toBeInViewport({ ratio: 1 });
+    await shoot(page, "set-edit-keyboard-phone", "edit-view-input");
+    await expect(card.getByTestId("edit-view-Done")).toBeInViewport({ ratio: 1 });
     await page.setViewportSize(PHONE);
-    await main.click();
-    await expect(card.getByTestId("send-card-Undo edit")).toBeVisible();
+    await card.getByTestId("edit-view-Done").click();
+    await expect(card.getByTestId("send-card-Undo")).toBeVisible();
     const remove = async (nth: number) => {
       await card.getByTestId("send-card-edit").nth(nth).click();
-      await card.getByTestId("send-card-extra").click();
+      await card.getByTestId("edit-view-Remove").click();
     };
     for (let n = 0; n < 3; n += 1) await remove(0);
     await expect(main).toBeDisabled();
@@ -486,7 +492,7 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await expect(main).toHaveText("Send both");
     // Put back with his words, not the agent's.
     await expect(card).toContainText("Two are fragile. Please check them first.");
-    await expect(card.getByTestId("send-card-Undo edit")).toBeVisible();
+    await expect(card.getByTestId("send-card-Undo")).toBeVisible();
     await shootEverywhere(page, "set-changed", "send-card-removed");
     expect(await sent()).toEqual([]);
 
@@ -516,6 +522,10 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await askSet(agent.agentId, [{ text: "one" }, { text: "two" }, { text: "three" }]);
     await main.click();
     await expect.poll(out, { timeout: 30_000 }).toContain("one");
+    const underWay = page.getByTestId("send-card-line");
+    await expect(underWay).toContainText("Sending 2 of 3 to Jordan Lee", { timeout: 30_000 });
+    await shoot(page, "set-sending-line-phone", "send-card-line");
+    await underWay.click();
     await expect(card.getByTestId("send-card-mark").nth(1)).toContainText("Sending");
     await shoot(page, "set-sending-phone", "send-card-mark");
     await isolatedHost.restart();
@@ -687,10 +697,10 @@ test("on his phone: one, two, three and eight messages", async ({ page }) => {
     expect(await quiet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     await card.getByTestId("send-card-edit").first().click();
     await page.setViewportSize(PHONE_KEYBOARD);
-    await shoot(page, "phone-edit-text18", "send-card-input");
-    await expect(main).toBeInViewport({ ratio: 1 });
+    await shoot(page, "phone-edit-text18", "edit-view-input");
+    await expect(card.getByTestId("edit-view-Done")).toBeInViewport({ ratio: 1 });
     await page.setViewportSize(PHONE);
-    await card.getByTestId("send-card-quiet").click();
+    await card.getByTestId("edit-view-Cancel").click();
     await gone(two);
     await gone(await all(8, "phone-eight-text18"));
     await textSize(15);
@@ -913,11 +923,12 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await main.click();
     await line.click();
     await card.getByTestId("send-card-edit").first().click();
-    await page.getByTestId("send-card-input").fill("Jordan, {month} is ready: {total}.");
+    await page.getByTestId("edit-view-input").fill("Jordan, {month} is ready: {total}.");
     await fill(typing.id);
     await expect(card).toContainText("you were changing it when the job was done", { timeout: 30_000 });
-    await expect(page.getByTestId("send-card-input")).toHaveValue("Jordan, December is ready: 12.4M.");
-    await shoot(page, "job-9-typing-when-done-phone", "send-card-input");
+    await expect(page.getByTestId("edit-view-input")).toHaveValue("Jordan, December is ready: 12.4M.");
+    await shoot(page, "job-9-typing-when-done-phone", "edit-view-input");
+    await card.getByTestId("edit-view-Done").click();
     await main.click();
     await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 40_000 });
     expect((await sent()).at(-1).text).toBe("Jordan, December is ready: 12.4M.");
@@ -940,6 +951,101 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await expect(card.getByTestId("send-card-extra")).toBeDisabled();
     await shootEverywhere(page, "job-8-gaps", "send-card-problem");
     expect(await sent()).toHaveLength(3);
+  });
+});
+
+test("the edit view: its ways out, the blanks, and a pull that folds", async ({ page }) => {
+  await withCard(page, "Dock crates", async (agent) => {
+    const card = page.getByTestId("send-card");
+    const input = page.getByTestId("edit-view-input");
+    const line = page.getByTestId("send-card-line");
+    const words = card.getByTestId("send-card-edit");
+    const pdf = path.join(files, "price-list-december.pdf");
+    await ask(agent.agentId, { text: LONG, files: [pdf, path.join(files, "packing-notes.md")] });
+    await expect(card).toBeVisible();
+    // A card that opens takes no cursor, or the phone's keyboard would come up by itself.
+    await expect(input).toHaveCount(0);
+
+    await words.click();
+    await expect(input).toBeFocused();
+    await page.setViewportSize(PHONE_KEYBOARD);
+    await shoot(page, "edit-1-long-files-keyboard-phone", "edit-view-chips");
+    // Only the words scroll up and down.
+    const scrollers = await card.evaluate(
+      (el) => [...el.querySelectorAll("*")].filter((x) => x.scrollHeight > x.clientHeight + 1 && ["auto", "scroll"].includes(getComputedStyle(x).overflowY)).map((x) => x.getAttribute("data-testid") ?? x.tagName),
+    );
+    expect(scrollers).toEqual(["edit-view-input"]);
+    await expect(card.getByTestId("edit-view-chip").first()).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize(PHONE);
+
+    await input.fill("Not this.");
+    await card.getByTestId("edit-view-Cancel").click();
+    await expect(card.getByTestId("send-card-edited")).toHaveCount(0);
+    await expect(card).toContainText("the crates left the dock");
+
+    // Folded while he types: his words stay.
+    await words.click();
+    await input.fill("Short now.");
+    await card.getByTestId("send-card-fold").click();
+    await expect(card).toHaveCount(0);
+    await line.click();
+    await expect(input).toHaveCount(0);
+    await expect(card).toContainText("Short now.");
+    await expect(card.getByTestId("send-card-edited")).toBeInViewport({ ratio: 1 });
+    await shoot(page, "edit-2-changed-phone", "send-card-edited");
+    await card.getByTestId("send-card-Undo").click();
+    await expect(card.getByTestId("send-card-edited")).toHaveCount(0);
+
+    // A pull on its top. A short one springs back.
+    const pull = async (by: number) => {
+      const { x, y, width } = (await card.boundingBox())!;
+      await page.mouse.move(x + width / 3, y + 20);
+      await page.mouse.down();
+      await page.mouse.move(x + width / 3, y + 20 + by / 2, { steps: 6 });
+      await page.waitForTimeout(150);
+      await page.mouse.move(x + width / 3, y + 20 + by, { steps: 6 });
+      await page.waitForTimeout(150);
+      if (by > 60) await shoot(page, "edit-3-pulled-phone");
+      await page.mouse.up();
+      await page.waitForTimeout(600);
+    };
+    const top = (await card.boundingBox())!.y;
+    await pull(30);
+    expect((await card.boundingBox())!.y).toBeCloseTo(top, 0);
+    await pull(90);
+    await expect(card).toHaveCount(0);
+    await expect(line).toBeVisible();
+    expect(await sent()).toEqual([]);
+
+    await askLater(agent.agentId, { chat_name: "Mai" });
+    await expect(card).toContainText("Mai");
+    await words.click();
+    await expect(card.getByTestId("edit-view-chip")).toHaveCount(3);
+    await input.fill("The total is ");
+    await expect(card.getByTestId("edit-view-insert")).toHaveCount(3);
+    await card.getByTestId("edit-view-insert").filter({ hasText: "total" }).click();
+    await expect(input).toHaveValue("The total is {total}");
+    await page.setViewportSize(PHONE_KEYBOARD);
+    await shoot(page, "edit-4-blanks-keyboard-phone", "edit-view-insert");
+    await input.fill("The {sum} is in.");
+    await shoot(page, "edit-5-strange-blank-keyboard-phone", "edit-view-input");
+    await page.setViewportSize(PHONE);
+    await card.getByTestId("edit-view-Done").click();
+    await expect(card.getByTestId("send-card-main")).toBeDisabled();
+    await shoot(page, "edit-6-strange-blank-phone", "send-card-main");
+
+    await askSet(
+      agent.agentId,
+      [{ text: "Hi Mai, the report of {month} is ready. The total is {total}.", files: [pdf] }, { text: "See you Friday!" }],
+      { chat_name: "Bill", job: { sentence: null, wait: null } },
+    );
+    await card.getByTestId("send-card-fold").click();
+    await line.filter({ hasText: "Bill" }).click();
+    await words.first().click();
+    await page.setViewportSize(PHONE_KEYBOARD);
+    await shoot(page, "edit-7-remove-and-blanks-keyboard-phone", "edit-view-Remove");
+    await page.setViewportSize(SCREENS.mac);
+    await shoot(page, "edit-7-remove-and-blanks-mac", "edit-view-Remove");
   });
 });
 
@@ -983,17 +1089,21 @@ test("later: a time in one tap, change it, take a file off, and it goes out", as
     await expect(plan).toContainText("08:30");
     await shootEverywhere(page, "later-5-scheduled", "send-card-plan");
     await card.getByTestId("send-card-edit").first().click();
-    await page.getByTestId("send-card-input").fill("Hi Jordan, only the price list today.");
-    await card.getByTestId("send-card-take-off").first().click();
-    await expect(card.getByTestId("send-card-off")).toHaveCount(1);
-    await shoot(page, "later-6-edit-phone", "send-card-input");
+    await page.getByTestId("edit-view-input").fill("Hi Jordan, only the price list today.");
+    await card.getByTestId("edit-view-chip-X").first().click();
+    await expect(card.getByTestId("edit-view-chip-Undo2")).toHaveCount(1);
+    await shoot(page, "later-6-edit-phone", "edit-view-input");
     await page.setViewportSize(PHONE_KEYBOARD);
-    await shoot(page, "later-6-edit-keyboard-phone", "send-card-input");
-    await expect(main).toBeInViewport({ ratio: 1 });
-    const save = (await main.boundingBox())!;
-    const lowest = (await page.getByTestId("send-card-input").boundingBox())!;
+    await shoot(page, "later-6-edit-keyboard-phone", "edit-view-input");
+    const finish = card.getByTestId("edit-view-Done");
+    await expect(finish).toBeInViewport({ ratio: 1 });
+    const save = (await finish.boundingBox())!;
+    const lowest = (await page.getByTestId("edit-view-input").boundingBox())!;
     expect(lowest.y + lowest.height).toBeLessThanOrEqual(save.y);
     await page.setViewportSize(PHONE);
+    await finish.click();
+    await expect(card.getByTestId("send-card-edited")).toContainText("Changed, without packing-notes.md");
+    await shoot(page, "later-6-changed-phone", "send-card-edited");
     await main.click();
     await expect(line).toContainText("08:30");
     expect(await sent()).toEqual([]);

@@ -42,6 +42,9 @@ export function checkJob(req: SendRequest): void {
   }
 }
 
+/** Nobody sees white space at the end, so it is no part of a text: not on the card, not in his yes, not in the send. */
+const asShown = (text: string): string => text.trimEnd();
+
 const comesLater = (name: string): Attachment => ({
   kind: "file",
   name,
@@ -60,7 +63,8 @@ export function newRecord(id: string, req: SendRequest, stage: Stage, terms: Job
     ...asked,
     v: 3,
     id,
-    messages: messages.map(({ text, images, files, later }, message) => {
+    messages: messages.map(({ text: written, images, files, later }, message) => {
+      const text = asShown(written);
       const attachments = [
         ...images.map((path, index) => stage(message, index, "image", path)),
         ...files.map((path, index) => stage(message, images.length + index, "file", path)),
@@ -104,13 +108,14 @@ export function newRecord(id: string, req: SendRequest, stage: Stage, terms: Job
 
 /** Puts his edits into the record. A refusal leaves it half changed: the caller puts it back. */
 export function applyChanges(record: SendRecord, changes: readonly Change[]): Refusal | null {
-  for (const { index, text, without = [] } of changes) {
+  for (const { index, text: written, without = [] } of changes) {
     const message = record.messages[index];
     if (!message || !isUnsentMessage(message)) return "changed";
-    if (text === null) {
+    if (written === null) {
       message.state = "removed";
       continue;
     }
+    const text = asShown(written);
     for (const at of without) {
       const file = message.attachments[at];
       if (!file) return "changed";
