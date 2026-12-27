@@ -56,30 +56,6 @@ describe("useClientActivity on native", () => {
     });
   });
 
-  it("tells the host nothing while a push loads news and nobody looks", () => {
-    const appState = vi.spyOn(AppState, "currentState", "get").mockReturnValue("background");
-    const { client, heartbeats } = createConnectedClient();
-    let isUnattended = true;
-    const { rerender } = renderHook(
-      ({ focusedAgentId }) =>
-        useClientActivity({
-          client,
-          focusedAgentId,
-          focusedTerminalId: null,
-          isUnattended: () => isUnattended,
-        }),
-      { initialProps: { focusedAgentId: "agent-1" } },
-    );
-    rerender({ focusedAgentId: "agent-2" });
-    vi.advanceTimersByTime(READING_WITHOUT_NAVIGATING_MS);
-    expect(heartbeats).toEqual([]);
-
-    isUnattended = false;
-    rerender({ focusedAgentId: "agent-3" });
-    expect(heartbeats).toMatchObject([{ focusedAgentId: "agent-3" }]);
-    appState.mockRestore();
-  });
-
   it("stops reporting activity for a session after it unmounts", () => {
     const { client, heartbeats } = createConnectedClient();
     const { unmount } = renderHook(() =>
@@ -117,5 +93,29 @@ describe("useClientActivity on native", () => {
       deviceType: "mobile",
       focusedAgentId: "agent-1",
     });
+  });
+
+  it("tells the host nothing while a push loads news and nobody looks", () => {
+    const appState = vi.spyOn(AppState, "currentState", "get").mockReturnValue("background");
+    const { client, heartbeats } = createConnectedClient();
+    let isUnattended = true;
+    const { rerender } = renderHook(
+      ({ focusedAgentId }) =>
+        useClientActivity({
+          client,
+          focusedAgentId,
+          focusedTerminalId: null,
+          isUnattended: () => isUnattended,
+        }),
+      { initialProps: { focusedAgentId: "agent-1" } },
+    );
+    rerender({ focusedAgentId: "agent-2" });
+    vi.advanceTimersByTime(READING_WITHOUT_NAVIGATING_MS);
+    expect(heartbeats).toEqual([]);
+
+    isUnattended = false;
+    rerender({ focusedAgentId: "agent-3" });
+    expect(heartbeats).toMatchObject([{ focusedAgentId: "agent-3" }]);
+    appState.mockRestore();
   });
 });
