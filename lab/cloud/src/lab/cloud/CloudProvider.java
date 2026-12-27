@@ -77,9 +77,10 @@ public class CloudProvider extends DocumentsProvider {
     return file(id).isDirectory() ? Document.MIME_TYPE_DIR : type(id);
   }
 
-  /** What the test wrote in the file "mode": offline, hang, refuse, or nothing. */
+  /** What the test set: offline, hang, hang-create, refuse, or nothing. */
   private String mode() {
-    try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader(file("mode")))) {
+    try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(
+        Runtime.getRuntime().exec("getprop debug.lab.mode").getInputStream()))) {
       String mode = in.readLine();
       return mode == null ? "" : mode.trim();
     } catch (IOException error) {

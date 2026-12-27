@@ -653,9 +653,8 @@ async function varied(variant) {
   if (LAB.startsWith("vl")) return await lineLinks();
   if (LAB.startsWith("vf")) return await keptFolder();
   async function keptFolder() {
-    const MODE = "/data/data/lab.cloud/files/mode";
     const WORK = "/data/data/lab.cloud/files/plus/Work";
-    const mode = (name) => shell(name ? `echo ${name} > ${MODE} && chmod 666 ${MODE} && chcon --reference=/data/data/lab.cloud/files ${MODE}` : `rm -f ${MODE}`);
+    const mode = (name) => shell(`setprop debug.lab.mode "${name}"; getprop debug.lab.mode`);
     const pick = async (name, folder) => {
       await ask("route", { path: "/settings/chat" });
       await showFolder();
