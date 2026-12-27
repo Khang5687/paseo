@@ -2,6 +2,7 @@
   "pr": 685,
   "title": "fix(app): a quick second message is taken at once on a slow line",
   "tests": [
+    "packages/app/src/components/ui/text-input/text-input.native.test.tsx",
     "packages/app/src/composer/actions.test.ts",
     "packages/app/src/composer/outbox/hand-back.test.ts",
     "packages/app/src/composer/outbox/outbox.test.ts",

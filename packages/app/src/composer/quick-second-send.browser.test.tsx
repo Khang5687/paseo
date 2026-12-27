@@ -429,6 +429,25 @@ describe("a second message while the first is on its way", () => {
   });
 });
 
+it("the second tap of a double tap sends nothing, also when the keyboard put the words back", async () => {
+  await page.viewport(360, 792);
+  await openChat({ isPhone: true });
+  await type("only once");
+  const send = () =>
+    page
+      .getByRole("button", { name: "Send message" })
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  await act(async () => send());
+  await act(async () => draft.replaceText("only once"));
+  await act(async () => send());
+  await waitForSends(1);
+  sends[0]!.accept();
+  await settle();
+  expect(reached()).toEqual(["only once"]);
+  expect(shown()).toBe("only once");
+});
+
 it("a phone sends the second message with the button at once too", async () => {
   await page.viewport(360, 792);
   await openChat({ isPhone: true });
@@ -438,6 +457,8 @@ it("a phone sends the second message with the button at once too", async () => {
     await expect.poll(shown).toBe("");
   };
   await sendWithButton("first");
+  // Past the time of a double tap; no thumb types and sends a new message within it.
+  await new Promise((resolve) => setTimeout(resolve, 600));
   await sendWithButton("second");
   await waitForSends(1);
   sends[0]!.accept();
