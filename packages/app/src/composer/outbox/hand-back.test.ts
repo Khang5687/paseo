@@ -19,8 +19,14 @@ const entry = (text: string, index: number): OutboxEntry => ({
   failure: "",
 });
 
-const COMMANDS = ["/compact", "  /review the diff", "/plugin:run\nwords"];
-const WORDS = ["fix the test", "/home/me/file is empty", "a /compact inside", "/", "and / or"];
+const COMMANDS = ["/compact", "/", "  /review the diff", "/plugin:run\nwords"];
+const WORDS = [
+  "fix the test",
+  "/home/me/file is empty",
+  "a /compact inside",
+  "/ alone",
+  "and / or",
+];
 const content = (text: string) => readBoxContent(text, false);
 
 it("tells a command from words and from a path", () => {

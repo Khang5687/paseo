@@ -366,8 +366,10 @@ export function showLeftMessages(serverId: string, agentId: string): void {
   }
 }
 
-/** Puts words that never became a message on the way back to the chat's box. */
-export function handBackWords(words: Pick<OutboxEntry, "serverId" | "agentId" | "text">): void {
+/** Puts words that never became a message on the way back to the chat's box; `failure` says why. */
+export function handBackWords(
+  words: Pick<OutboxEntry, "serverId" | "agentId" | "text" | "failure">,
+): void {
   useOutboxStore.getState().put({
     ...words,
     id: generateMessageId(),
@@ -379,18 +381,20 @@ export function handBackWords(words: Pick<OutboxEntry, "serverId" | "agentId" | 
     sendStarted: false,
     since: null,
     createdAt: Date.now(),
-    failure: "",
   });
 }
 
-/** Waits until the messages from the chat's box that are on their way have come to an end. */
-export async function whenEarlierSendsEnd(serverId: string, agentId: string): Promise<void> {
+/**
+ * Waits until the messages from the chat's box that are on their way have come to an end. Resolves
+ * with false when the host goes away first: they still wait on the list then.
+ */
+export async function whenEarlierSendsEnd(serverId: string, agentId: string): Promise<boolean> {
   const place = takePlace(chatKeyOf({ serverId, agentId }), {
     createdAt: Date.now(),
     isFromBox: true,
   });
   try {
-    await myTurnWhileConnected(serverId, place);
+    return await myTurnWhileConnected(serverId, place);
   } finally {
     place.leave();
   }

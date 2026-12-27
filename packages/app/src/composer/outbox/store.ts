@@ -72,6 +72,17 @@ export function selectReturnedEntries(
     .sort((a, b) => a.createdAt - b.createdAt);
 }
 
+/** Whether a message of the chat has not reached its host yet. One that came back does not count. */
+export function selectIsSending(
+  state: Pick<OutboxState, "entries">,
+  chat: { serverId: string; agentId: string },
+): boolean {
+  return Object.values(state.entries).some(
+    (entry) =>
+      entry.failure === null && entry.serverId === chat.serverId && entry.agentId === chat.agentId,
+  );
+}
+
 /** One chat's newest entry whose photos are uploading now: "Sending 2 of 4 photos". */
 export function selectUploadingEntry(
   state: Pick<OutboxState, "entries" | "waiting">,

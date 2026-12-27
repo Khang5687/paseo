@@ -198,7 +198,7 @@ import {
   type SendingBox,
 } from "@/composer/outbox";
 import { readBoxContent } from "@/composer/outbox/hand-back";
-import { selectReturnedEntries, useOutboxStore } from "@/composer/outbox/store";
+import { selectIsSending, selectReturnedEntries, useOutboxStore } from "@/composer/outbox/store";
 import { useChatOutbox } from "@/composer/outbox/use-chat-outbox";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import {
@@ -1109,8 +1109,10 @@ function ComposerContentImpl({
   // Finished runs that wait on the chat are something to send. A provider switch takes them along,
   // but an older host would send it empty, so with one staged the message needs words.
   const hasWaitingRuns = useWaitingRunResults(serverId, agentId).length > 0;
+  // A message on its way takes them along, so nothing is left for an empty one.
+  const isSending = useOutboxStore((state) => selectIsSending(state, { serverId, agentId }));
   const sendsRunsAlone =
-    useHostFeature(serverId, "runResultAdd") && hasWaitingRuns && !stagedSwitch;
+    useHostFeature(serverId, "runResultAdd") && hasWaitingRuns && !stagedSwitch && !isSending;
   const allowEmptySubmit = ownerAllowsEmptySubmit || sendsRunsAlone;
   const { entries: providerSnapshotEntries } = useProvidersSnapshot(serverId, { cwd });
   const stagedProviderLabel = stagedSwitch
@@ -1465,10 +1467,15 @@ function ComposerContentImpl({
         // A side question stands apart; the others end or copy the chat, so they come after what
         // he sent before. One of those that came back needs him first.
         if (command.kind !== "side-topic") {
-          await whenEarlierSendsEnd(serverId, agentId);
+          const ended = await whenEarlierSendsEnd(serverId, agentId);
           const cameBack = selectReturnedEntries(useOutboxStore.getState(), { serverId, agentId });
-          if (cameBack.some((entry) => !entry.questionIds)) {
-            handBackWords({ serverId, agentId, text: `/${command.name} ${args}`.trim() });
+          if (!ended || cameBack.some((entry) => !entry.questionIds)) {
+            handBackWords({
+              serverId,
+              agentId,
+              text: `/${command.name} ${args}`.trim(),
+              failure: ended ? "" : t("codeRun.hostOffline"),
+            });
             return;
           }
         }
@@ -1496,6 +1503,7 @@ function ComposerContentImpl({
       serverId,
       setIsProcessing,
       setSendError,
+      t,
     ],
   );
 

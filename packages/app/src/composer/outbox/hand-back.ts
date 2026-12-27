@@ -3,8 +3,8 @@ import type { OutboxEntry } from "./model";
 /** What the message box holds now. */
 export type BoxContent = "nothing" | "command" | "words";
 
-/** `/compact`, `/plugin:name words`; not a path like `/home/me`. */
-const COMMAND = /^\s*\/[^\s/"']+(?:\s|$)/;
+/** `/compact`, `/plugin:name words`, and one he starts to type; not a path like `/home/me`. */
+const COMMAND = /^\s*\/(?:$|[^\s/"']+(?:\s|$))/;
 
 export function readBoxContent(text: string, hasAttachments: boolean): BoxContent {
   if (COMMAND.test(text)) return "command";

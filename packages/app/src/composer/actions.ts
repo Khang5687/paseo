@@ -316,7 +316,7 @@ export interface ComposerOutbox {
   since: OutboxEntry["since"];
   send: (entry: OutboxEntry) => Promise<OutboxSendResult>;
   /** A message the list cannot store waits here for the ones before it. */
-  whenEarlierSendsEnd: () => Promise<void>;
+  whenEarlierSendsEnd: () => Promise<boolean>;
 }
 
 /** `waiting`: the to-send list has it: it goes out once the host is back, or back to the box. */

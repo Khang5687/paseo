@@ -23,7 +23,10 @@ const FEATURES = {
   inlineAttachmentRefs: true,
   uploadedImageAttachments: true,
   agentMessageQueue: true,
+  runResultChips: true,
+  runResultAdd: true,
 };
+const FINISHED_RUN = { id: "run-1", label: "C1", exitCode: 0, lines: ["hello"], at: "2026-12-27" };
 
 const NO_KEYBOARD = {
   shift: makeMutable(0),
@@ -42,6 +45,7 @@ interface HeldSend {
 /** What reached the host, in order. The host answers when the test says so. */
 let sends: HeldSend[] = [];
 let commands: string[] = [];
+const connection = createHostConnection();
 let draft!: ReturnType<typeof useAgentInputDraft>;
 
 beforeAll(async () => {
@@ -51,7 +55,7 @@ beforeAll(async () => {
     createConnectedHostClient({
       serverId: HOST,
       features: FEATURES,
-      connection: createHostConnection(),
+      connection,
       answers: {
         sendAgentMessage: (_agentId, text, options) =>
           new Promise((resolve, reject) => {
@@ -101,13 +105,18 @@ async function runCommand(command: { name: string }) {
   commands.push(command.name);
 }
 
-async function openChat({ isWorking = false, isPhone = false } = {}): Promise<void> {
+async function openChat({
+  isWorking = false,
+  isPhone = false,
+  hasRun = false,
+} = {}): Promise<void> {
   const chat = makeChat({
     id: CHAT,
     serverId: HOST,
     ...workFields({ working: isWorking, jobs: 0, jobsReportedAs: "summary" }),
   });
-  useSessionStore.getState().setAgents(HOST, () => new Map([[CHAT, chat]]));
+  const runResults = hasRun ? [FINISHED_RUN] : undefined;
+  useSessionStore.getState().setAgents(HOST, () => new Map([[CHAT, { ...chat, runResults }]]));
   await mountInApp(
     <CommandCenterProvider>
       <KeyboardShiftContext.Provider value={NO_KEYBOARD}>
@@ -122,6 +131,7 @@ beforeEach(async () => {
   await page.viewport(1280, 800);
   sends = [];
   commands = [];
+  connection.reconnect();
   useOutboxStore.setState({ entries: {}, waiting: {}, unanswered: {} });
   useDraftStore.setState({ drafts: {}, textReplacementRequestByDraftKey: {} });
   const sessions = useSessionStore.getState();
@@ -336,6 +346,24 @@ describe("a second message while the first is on its way", () => {
     expect(commands).toEqual(["clear"]);
   });
 
+  it("the app's own command comes back when the line drops before it", async () => {
+    await openChat();
+    await enter("first");
+    await enter("/clear");
+    await waitForSends(1);
+    await act(async () => connection.disconnect());
+    await expect.poll(() => shown()).toBe("/clear");
+    expect(errorText()).toBe("Host offline. Reconnect to run this command.");
+    expect(listed()).toEqual([["first", null]]);
+    expect(commands).toEqual([]);
+
+    await act(async () => connection.reconnect());
+    sends[0]!.accept();
+    await expect.poll(listed).toEqual([]);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => commands).toEqual(["clear"]);
+  });
+
   it("comes back when he opens the chat again", async () => {
     await openChat();
     await enter("first");
@@ -365,6 +393,22 @@ describe("a second message while the first is on its way", () => {
     sends[0]!.accept();
     await settle();
     expect(reached()).toEqual(["only once"]);
+  });
+
+  it("a finished run on the chat goes with one message, not again with an empty one", async () => {
+    await openChat({ hasRun: true });
+    await type("only once");
+    await page.getByRole("button", { name: "Send message" }).dblClick();
+    input().focus();
+    await userEvent.keyboard("{Enter}");
+    await settle();
+    expect(reached()).toEqual(["only once"]);
+
+    sends[0]!.refuse("The disk is full");
+    await expect.poll(() => shown()).toBe("only once");
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}{Enter}");
+    await waitForSends(2);
+    expect(reached()[1]).toBe("");
   });
 
   it("each message keeps the way he sent it while the agent works", async () => {
