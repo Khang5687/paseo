@@ -344,6 +344,8 @@ interface Dependencies {
   onPrompt?: (recipientId: string) => boolean;
   /** Notify before a recipient's turn is stopped with no prompt replacing it. */
   onStop?: (listener: (recipientId: string) => void) => () => void;
+  /** Give up a turn that has not started yet. */
+  cancelStart?: (recipientId: string) => Promise<void>;
   /** Notify whenever a recipient no longer has a ready follow-up so a pending turn claim can release. */
   onFollowUpCleared?: (recipientId: string) => void;
   tryRunOutOfBand?(
@@ -855,6 +857,14 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     return () => inbox.stops !== seen;
   }
 
+  function urgencyOf(
+    messages: Admitted[],
+    activeTurnBehavior: QueuedMessageUrgency | undefined,
+  ): QueuedMessageUrgency {
+    if (activeTurnBehavior) return activeTurnBehavior;
+    return messages.some((message) => message.urgency === "interrupt") ? "interrupt" : "steer";
+  }
+
   function requestFor(
     recipientId: string,
     batch: Ready[],
@@ -867,9 +877,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   ): DispatchRequest {
     const { idleOnly, activeTurnBehavior, allowReplace = false } = options;
     const messages = messagesOf(batch);
-    const resolvedBehavior =
-      activeTurnBehavior ??
-      (messages.some((message) => message.urgency === "interrupt") ? "interrupt" : "steer");
+    const resolvedBehavior = urgencyOf(messages, activeTurnBehavior);
     return {
       recipientId,
       idleOnly,
@@ -1408,6 +1416,31 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     await reopenHeld(recipientId, stopped);
   }
 
+  /**
+   * A message whose own turn may still start goes out only once that turn did not. An interrupt
+   * gives that turn up, since it may hang. False when it could not, and the queue is held again.
+   */
+  async function settleLateStarts(
+    recipientId: string,
+    batch: Admitted[],
+    activeTurnBehavior: QueuedMessageUrgency | undefined,
+  ): Promise<boolean> {
+    const lateStarts = batch.flatMap(({ lateStart }) => lateStart ?? []);
+    if (!lateStarts.length) return true;
+    if (urgencyOf(batch, activeTurnBehavior) === "interrupt") {
+      try {
+        await dependencies.cancelStart?.(recipientId);
+      } catch (error) {
+        const inbox = inboxes.get(recipientId);
+        if (inbox) hold(recipientId, inbox, getErrorMessage(error).slice(0, MAX_HELD_REASON));
+        report(error, recipientId, idsOf(batch));
+        return false;
+      }
+    }
+    await Promise.all(lateStarts);
+    return true;
+  }
+
   /** Dispatch one batch. A batch that finds the recipient stopped, or busy when idle-only, stays queued. */
   async function deliver(
     recipientId: string,
@@ -1421,8 +1454,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     },
   ): Promise<void> {
     for (;;) {
-      // Send now on a message whose own turn may still start: that turn has it, or it goes out.
-      await Promise.all(batch.map((message) => message.lateStart));
+      if (!(await settleLateStarts(recipientId, batch, options.activeTurnBehavior))) return;
       const prepared = await prepare(recipientId, batch);
       if (!prepared.length || stopped() || closed) return;
       const dispatching = await markDispatching(recipientId, prepared);

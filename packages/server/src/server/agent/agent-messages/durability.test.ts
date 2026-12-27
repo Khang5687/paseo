@@ -66,6 +66,7 @@ interface DaemonOptions {
   refuseStart?: () => boolean;
   /** The provider takes the first prompt, but starts its turn only after the wait for it is over. */
   startsLate?: Promise<void>;
+  cancelStart?: () => Promise<void>;
   failClearRecipient?: () => boolean;
   history?: Record<string, AgentTimelineItem[]>;
   status?: Record<string, "active" | "archived" | "deleted">;
@@ -163,6 +164,7 @@ function openDaemon(paseoHome: string, options: DaemonOptions = {}) {
     onClearedMessageIdsPurged: (recipientId, ids) => {
       purgedClearedIds.push({ recipientId, ids });
     },
+    cancelStart: options.cancelStart,
     readHistory: async (recipientId) => options.history?.[recipientId] ?? [],
     dispatch: async (request) => {
       if (!request.admit()) throw new Error("The prompt was not admitted");
@@ -737,6 +739,24 @@ test("Send now on a message whose turn may still start sends it only when that t
     else reject(new Error("canceled"));
     await daemon.settle();
     expect(daemon.ids()).toEqual(startsAfterAll ? [["slow"]] : [["slow"], ["slow"]]);
+    expect(await daemon.saved("parent")).toEqual([]);
+    await daemon.delivery.close();
+  }
+});
+
+test("an interrupting Send now gives up a start that hangs, unless it came through first", async () => {
+  for (const startsFirst of [true, false]) {
+    const { promise: startsLate, resolve, reject } = Promise.withResolvers<void>();
+    const daemon = openDaemon(await createHome(), {
+      startsLate,
+      cancelStart: async () => (startsFirst ? resolve() : reject(new Error("canceled"))),
+    });
+    await queue(daemon.delivery, "slow", { activeTurnBehavior: "steer" });
+    await daemon.settle();
+
+    await daemon.delivery.promote("parent", "slow", "interrupt");
+    await daemon.settle();
+    expect(daemon.ids()).toEqual(startsFirst ? [["slow"]] : [["slow"], ["slow"]]);
     expect(await daemon.saved("parent")).toEqual([]);
     await daemon.delivery.close();
   }

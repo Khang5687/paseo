@@ -8213,6 +8213,16 @@ export class AgentManager {
     return cause === "stop" ? { status: "settled" } : { status: "not_running" };
   }
 
+  /** Cancels a run whose turn has not started yet, for the prompt that takes its place. */
+  async cancelStartingRun(agentId: string): Promise<void> {
+    await this.runForegroundMutation(agentId, async () => {
+      const run = this.runs.getPendingRun(agentId);
+      if (!run || run.start.status === "started") return;
+      const result = await this.cancelAgentRunNow({ agentId, cause: "replace" });
+      if (result.status === "refused") throw new AgentRunCancellationError(agentId, "replace");
+    });
+  }
+
   private async cancelAgentRunNow({
     agentId,
     cause,
@@ -8803,15 +8813,6 @@ export class AgentManager {
     return await this.timeline.lastAssistantMessage(scope, turnId);
   }
 
-  /** What the chat ends with, for who waited: the newest reply, or why the last message got none. */
-  private async readClosingMessage(agentId: string): Promise<string | null> {
-    const scope: TimelineScope = { agentId };
-    if (!(await this.timeline.describe(scope))) return null;
-    const last = await this.timeline.lastItem(scope);
-    if (last?.type === "notification" && last.level === "error") return last.message;
-    return await this.timeline.lastAssistantMessage(scope);
-  }
-
   /** The chat's newest reply, or null when a user message came after it (or it has none). */
   async getLastReplySinceUserMessage(agentId: string): Promise<string | null> {
     const scope: TimelineScope = { agentId };
@@ -8932,7 +8933,7 @@ export class AgentManager {
       return {
         status: snapshot.lifecycle,
         permission: immediatePermission,
-        lastMessage: await this.readClosingMessage(agentId),
+        lastMessage: await this.getLastAssistantMessage(agentId),
       };
     }
 
@@ -8943,14 +8944,14 @@ export class AgentManager {
       return {
         status: initialStatus,
         permission: null,
-        lastMessage: await this.readClosingMessage(agentId),
+        lastMessage: await this.getLastAssistantMessage(agentId),
       };
     }
     if (waitForActive && !initialBusy && !hasForegroundTurn) {
       return {
         status: initialStatus,
         permission: null,
-        lastMessage: await this.readClosingMessage(agentId),
+        lastMessage: await this.getLastAssistantMessage(agentId),
       };
     }
 
@@ -9009,7 +9010,7 @@ export class AgentManager {
         // The status is the one that finished the wait, not whatever arrives while the
         // last message is read.
         const status = currentStatus;
-        void this.readClosingMessage(agentId)
+        void this.getLastAssistantMessage(agentId)
           .then((lastMessage) => {
             resolvePromise({
               status,
