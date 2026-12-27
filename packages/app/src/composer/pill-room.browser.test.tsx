@@ -6,7 +6,7 @@ import {
   constantFrom,
   integer,
 } from "fast-check";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
@@ -359,4 +359,36 @@ it("a tap after a rest presses the pill that took the place", async () => {
   // The built-in pill has the same guard.
   await tapAt(...spot);
   expect(find("last")?.getAttribute("aria-expanded")).toBe("false");
+});
+
+/** A tap on "Again" takes the pill out and brings it back, as editing the queued message does. */
+function ReturningRow(): ReactElement {
+  const viewportRef = useRef<View | null>(null);
+  const [round, setRound] = useState(0);
+  const again = useCallback(() => setRound((count) => count + 1), []);
+  return (
+    <>
+      <Text testID="again" onPress={again}>
+        Again
+      </Text>
+      <ComposerTrackBar trackViewportRef={viewportRef}>
+        <ComposerTrackPill key={round} testID="last" segments={LAST} panelTitle="">
+          <Text>panel</Text>
+        </ComposerTrackPill>
+      </ComposerTrackBar>
+    </>
+  );
+}
+
+it("a pill that left the row and came back answers the next tap at once", async () => {
+  await mountInApp(<ReturningRow />);
+  await expect.poll(() => find("last")).not.toBeNull();
+  const spot = spotOf(find("last"));
+
+  await tapAt(...spot);
+  expect(find("last")?.getAttribute("aria-expanded")).toBe("true");
+  find("again")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await expect.poll(() => find("last")?.getAttribute("aria-expanded")).toBe("false");
+  await tapAt(...spot);
+  expect(find("last")?.getAttribute("aria-expanded")).toBe("true");
 });

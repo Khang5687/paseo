@@ -370,7 +370,7 @@ function ComposerTrackPillTrigger({
   // attribute is set by hand — the same workaround header toggles use.
   const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
   const pillBody = useComposerPillBody();
-  const allowsPress = usePillRowTap();
+  const allowsPress = usePillRowTap(testID);
   const isCompact = useIsCompactFormFactor();
   const { width: windowWidth } = useWindowDimensions();
   const row = useContext(ComposerPillRowContext);

@@ -116,8 +116,15 @@ function ButtonIcon({ view, icon }: { view: ButtonView; icon: PluginButtonIcon }
 }
 
 /** A composer pill that opens its button's menu or popover above it. */
-function ComposerMenuPill({ ref, onPress, disabled, accessibilityState, ...props }: PillProps) {
-  const allowsPress = usePillRowTap();
+function ComposerMenuPill({
+  name,
+  ref,
+  onPress,
+  disabled,
+  accessibilityState,
+  ...props
+}: PillProps & { name: string }) {
+  const allowsPress = usePillRowTap(name);
   const trigger = useMenuTrigger({ ref, disabled: Boolean(disabled), onPress, allowsPress });
   const state = useMemo(
     () => ({ ...accessibilityState, expanded: trigger.open }),
@@ -289,7 +296,7 @@ function ButtonControl({ view }: { view: ButtonView }) {
   if (composer) label = button.label ?? button.title;
   else if (props.layout.compact) label = undefined;
   const press = useCallback(() => pressButton(view, []), [view]);
-  const pressPill = usePillRowPress(press);
+  const pressPill = usePillRowPress(`button-${entry.key}`, press);
   const setOpen = useCallback(
     (open: boolean) => pluginButtonStore.setOpen(entry.key, open),
     [entry.key],
@@ -345,7 +352,7 @@ function ButtonControl({ view }: { view: ButtonView }) {
       style: composerPillStyle,
     };
     trigger = expanded ? (
-      <ComposerMenuPill {...pillProps} />
+      <ComposerMenuPill name={`button-${entry.key}`} {...pillProps} />
     ) : (
       <Pill {...pillProps} onPress={pressPill} />
     );

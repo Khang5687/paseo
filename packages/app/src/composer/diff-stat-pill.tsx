@@ -19,7 +19,7 @@ export function ComposerDiffStatPill({ additions, deletions, onPress }: Composer
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
   const pillBody = useComposerPillBody();
-  const handlePress = usePillRowPress(onPress);
+  const handlePress = usePillRowPress("diff-stat", onPress);
   const bodyStyle = useMemo(
     () => [pillBody, isHovered && pillStyles.bodyActive],
     [isHovered, pillBody],

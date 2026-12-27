@@ -1,4 +1,4 @@
-import { useCallback, useContext, useId } from "react";
+import { useCallback, useContext } from "react";
 import type { GestureResponderEvent } from "react-native";
 import { ComposerPillRowContext } from "./pill-styles";
 
@@ -16,40 +16,45 @@ const SAME_SPOT = 24;
  * tap must not get lost each time it does.
  */
 export class PillRowTaps {
-  private pillId: string | null = null;
+  private pill: string | null = null;
   private x = 0;
   private at = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  allows(pillId: string, x: number): boolean {
+  allows(pill: string, x: number): boolean {
     const at = this.now();
     const isSecondTap = at - this.at < PILL_TAP_MS && Math.abs(x - this.x) < SAME_SPOT;
     this.at = at;
     this.x = x;
-    if (isSecondTap && pillId !== this.pillId) return false;
-    this.pillId = pillId;
+    if (isSecondTap && pill !== this.pill) return false;
+    this.pill = pill;
     return true;
   }
 }
 
-/** Says whether a press on the calling pill is meant for it, in the row above the message box. */
-export function usePillRowTap(): (event: GestureResponderEvent) => boolean {
+/**
+ * Says whether a press on the pill is meant for it, in the row above the message box. `pill` names
+ * it also after it left the row and came back, as the queue's pill does while he edits a message.
+ */
+export function usePillRowTap(pill: string): (event: GestureResponderEvent) => boolean {
   const taps = useContext(ComposerPillRowContext)?.taps;
-  const pillId = useId();
   return useCallback(
     ({ nativeEvent: { pageX } }) => {
       // The keyboard and a screen reader press a pill, not a spot.
       if (!taps || !pageX) return true;
-      return taps.allows(pillId, pageX);
+      return taps.allows(pill, pageX);
     },
-    [pillId, taps],
+    [pill, taps],
   );
 }
 
 /** `press`, for a pill of the row above the message box: it ignores a tap meant for another pill. */
-export function usePillRowPress(press: () => void): (event: GestureResponderEvent) => void {
-  const allowsPress = usePillRowTap();
+export function usePillRowPress(
+  pill: string,
+  press: () => void,
+): (event: GestureResponderEvent) => void {
+  const allowsPress = usePillRowTap(pill);
   return useCallback(
     (event) => {
       if (allowsPress(event)) press();

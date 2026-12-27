@@ -35,7 +35,7 @@ export function ParentAgentPill({
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
   const pillBody = useComposerPillBody();
-  const handlePress = usePillRowPress(open);
+  const handlePress = usePillRowPress("parent-agent", open);
   const bodyStyle = useMemo(
     () => [pillBody, styles.body, isHovered && pillStyles.bodyActive],
     [isHovered, pillBody],

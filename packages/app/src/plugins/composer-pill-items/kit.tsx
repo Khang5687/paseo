@@ -1,5 +1,5 @@
 import type { ComposerPillProps } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Text, View, type GestureResponderEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -34,7 +34,8 @@ export function ComposerPill({ icon, label, title, disabled = false, onPress }: 
   const frame = useComposerPillItemFrame();
   const toast = useToast();
   const pillBody = useComposerPillBody();
-  const allowsPress = usePillRowTap();
+  const ownName = useId();
+  const allowsPress = usePillRowTap(frame?.testID ?? ownName);
   const pillStyle = useMemo(() => [pillBody, styles.pill], [pillBody]);
   const pillRef = useRef<View | null>(null);
   const mountedRef = useRef(true);

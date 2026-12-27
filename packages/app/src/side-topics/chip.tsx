@@ -56,7 +56,7 @@ function ChipPill({
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
   const pillBody = useComposerPillBody();
-  const handlePress = usePillRowPress(onPress);
+  const handlePress = usePillRowPress("side-topics", onPress);
   const bodyStyle = useMemo(
     () => [pillBody, isHovered && pillStyles.bodyActive],
     [isHovered, pillBody],
