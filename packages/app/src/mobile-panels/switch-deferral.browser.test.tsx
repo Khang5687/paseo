@@ -400,6 +400,7 @@ describe("composer deferral during a workspace switch", () => {
                 cwd={DIRECTORY}
                 getDraftRevision={ZERO_REVISION}
                 clearDraft={NOOP}
+                onReturnDraft={NOOP}
                 isCompactLayout
               />
             </KeyboardShiftProvider>
