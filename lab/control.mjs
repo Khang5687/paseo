@@ -651,6 +651,81 @@ async function varied(variant) {
   await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
   await ask("skin", { skin: "bright" });
   if (LAB.startsWith("vl")) return await lineLinks();
+  if (LAB.startsWith("vf")) return await keptFolder();
+  async function keptFolder() {
+    const MODE = "/data/data/lab.cloud/files/mode";
+    const WORK = "/data/data/lab.cloud/files/plus/Work";
+    const mode = (name) => shell(name ? `echo ${name} > ${MODE} && chmod 666 ${MODE} && chcon --reference=/data/data/lab.cloud/files ${MODE}` : `rm -f ${MODE}`);
+    const pick = async (name, folder) => {
+      await ask("route", { path: "/settings/chat" });
+      await showFolder();
+      shell("pm clear com.google.android.documentsui");
+      await tapText(/^(Change|Choose)$/);
+      await pickFolder(folder, at(`${name}-pick`));
+      await sleep(2000);
+    };
+    /** Taps Download and reports the note, where the file is, and what Settings shows after. */
+    const download = async (name, file, during = async () => {}) => {
+      shell(`rm -rf /sdcard/Download/Paseo ${WORK}/*`);
+      await clean();
+      await openFromChat(file);
+      const [x, y, w, h] = (await ask("texts")).find((text) => text.words === "Download").box;
+      shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+      const start = Date.now();
+      await during();
+      while (Date.now() - start < 60_000 && (await ask("boxes", { pattern: "^download-note$" })).length === 0) await sleep(150);
+      const ms = Date.now() - start;
+      picture(at(`${name}-note`));
+      const note = (await words()).filter((text) => /Saved to|could not|failed/i.test(text));
+      console.log(at(name), "note after", ms, "ms", JSON.stringify(note));
+      await sleep(2000);
+      for (const row of shell(`find ${WORK} /sdcard/Download/Paseo -type f -exec sha256sum {} + || true`).trim().split("\n").filter(Boolean))
+        console.log("  ", row.slice(66), row.slice(0, 64) === sha(`${dir}/${file}`) ? "same bytes" : "OTHER BYTES");
+      await clean();
+      await ask("route", { path: "/settings/chat" });
+      await showFolder();
+      picture(at(`${name}-settings`));
+      const all = await words();
+      console.log("   settings:", JSON.stringify(all.slice(all.indexOf("Save folder"), all.indexOf("Save folder") + 5)));
+    };
+    shell("logcat -c");
+    await step("kept-pick", async () => pick("plus", ["Show roots", "Cloud plus", "Work"]));
+    await step("kept-ok", () => download("kept-ok", "report.docx"));
+    for (const [name, size] of [["offline", 15], ["offline", 18], ["refuse", 15]]) {
+      await step(`kept-${name}-${size}`, async () => {
+        await ask("settings", { updates: { uiBaseFontSize: size, contentFontSize: size } });
+        mode(name);
+        await download(`kept-${name}-${size}`, "report.docx");
+      });
+      mode("");
+      await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
+    }
+    await step("kept-hang", async () => {
+      mode("hang");
+      await download("kept-hang", "report.docx", async () => {
+        // The app has to answer while the folder does not.
+        for (let left = 5; left > 0; left -= 1) {
+          const asked = Date.now();
+          await ask("boxes", { pattern: "^download-note$" });
+          console.log("   the app answered in", Date.now() - asked, "ms");
+          await sleep(1000);
+        }
+      });
+    });
+    mode("");
+    await step("kept-back", () => download("kept-back", "report.docx"));
+    await step("removed", async () => {
+      adb("uninstall", "lab.cloud");
+      await download("removed", "report.docx");
+    });
+    await step("deleted", async () => {
+      shell("mkdir -p /sdcard/Documents/Work");
+      await pick("deleted", PLACES.documents);
+      shell("rm -rf /sdcard/Documents/Work");
+      await download("deleted", "report.docx");
+    });
+    console.log(shell("logcat -d -s LabCloud:I | cut -c34-").trim());
+  }
   await step("password", async () => {
     await openFromChat("password.pdf");
     picture(at("password"));

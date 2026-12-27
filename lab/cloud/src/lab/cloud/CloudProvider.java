@@ -77,8 +77,21 @@ public class CloudProvider extends DocumentsProvider {
     return file(id).isDirectory() ? Document.MIME_TYPE_DIR : type(id);
   }
 
+  /** What the test wrote in the file "mode": offline, hang, refuse, or nothing. */
+  private String mode() {
+    try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader(file("mode")))) {
+      String mode = in.readLine();
+      return mode == null ? "" : mode.trim();
+    } catch (IOException error) {
+      return "";
+    }
+  }
+
   @Override
   public Cursor queryDocument(String id, String[] projection) throws FileNotFoundException {
+    if (mode().equals("offline")) throw new FileNotFoundException("offline: " + id);
+    if (mode().equals("hang")) Log.i("LabCloud", "hanging on " + id);
+    while (mode().equals("hang")) android.os.SystemClock.sleep(200);
     if (!file(id).exists()) throw new FileNotFoundException(id);
     MatrixCursor cursor = new MatrixCursor(projection == null ? DOCUMENT_COLUMNS : projection);
     add(cursor, id);
@@ -110,6 +123,10 @@ public class CloudProvider extends DocumentsProvider {
 
   @Override
   public String createDocument(String parent, String mime, String name) throws FileNotFoundException {
+    if (mode().equals("refuse")) {
+      Log.i("LabCloud", "refused " + name);
+      throw new FileNotFoundException("offline: " + name);
+    }
     String id = free(parent, name);
     try {
       file(id).createNewFile();
