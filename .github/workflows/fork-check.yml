@@ -90,7 +90,7 @@ jobs:
           path: /tmp/out
           retention-days: 7
   native:
-    if: inputs.native != '' && inputs.native != 'ios'
+    if: inputs.native != '' && inputs.native != 'ios' && inputs.native != 'proof'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -148,6 +148,57 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: native
+          path: /tmp/out
+          retention-days: 14
+  proof:
+    if: inputs.native == 'proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - run: cp -r lab /tmp/lab
+      - id: apk
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/apk
+          key: speed-lab-apk-proof-1
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: bash /tmp/lab/native/apk.sh
+        env:
+          VARIANTS: ${{ inputs.sha }}
+          LABEL: ${{ inputs.build }}
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/apk
+          key: speed-lab-apk-proof-1
+      - run: bash /tmp/lab/native/proof/bundle.sh
+        env:
+          VARIANTS: ${{ inputs.sha }}
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: bash /tmp/lab/native/proof/run.sh
+        env:
+          VARIANTS: ${{ inputs.sha }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof
           path: /tmp/out
           retention-days: 14
   ios:
