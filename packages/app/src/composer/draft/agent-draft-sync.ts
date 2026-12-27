@@ -536,8 +536,8 @@ export class AgentDraftSyncController {
       return true;
     }
     if (force) return false;
-    if (this.isSharedDraft(remoteKey) && this.hasUnsavedWords(local)) {
-      // Our own earlier push coming back after the user typed on.
+    if (this.isSharedDraft(remoteKey) && local && !local.synced) {
+      // Our own earlier push coming back after the user typed on, sent or emptied the box.
       this.seeRevision(remote.revision);
       this.schedulePush();
       return true;
