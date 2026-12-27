@@ -24,16 +24,14 @@ function composerInput(page: Page) {
 }
 
 /** The agent composer's text box, found by its role and accessible name. */
-/** The error banner above the composer in the visible pane; retained panes keep theirs hidden. */
+/** The error line above the composer in the visible pane; retained panes keep theirs hidden. */
 export function composerError(page: Page): Locator {
   return page.getByTestId("composer-error").filter({ visible: true });
 }
 
-/** The banner's close button, as opposed to a text "Dismiss" among its actions. */
+/** The close button of a send error; failed startup settings have their own. */
 export function composerErrorDismissButton(page: Page): Locator {
-  return composerError(page)
-    .getByRole("button", { name: "Dismiss", exact: true })
-    .and(page.getByTestId("composer-error-dismiss"));
+  return page.getByTestId("composer-error-dismiss").filter({ visible: true });
 }
 
 export async function dismissComposerError(page: Page): Promise<void> {

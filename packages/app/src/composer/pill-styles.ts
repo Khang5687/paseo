@@ -83,14 +83,18 @@ export function useSharesPillRow(): boolean {
   return isCompact && row !== null && !row.hasOnePill;
 }
 
-/**
- * How the calling pill looks where it draws: the bordered pill, or its status-line form, which has
- * no fill of its own. There its words stand on the background picture, and the picture is dimmed
- * for text in the full text colour; muted words would reach only 3 to 1 (docs/skins.md).
- */
+/** How the calling pill looks where it draws, which counts it in its row. */
 export function useComposerPillLook() {
   useCountedComposerPill();
-  const isInLine = useComposerStatusLine() !== null;
+  return usePillLook(useComposerStatusLine() !== null);
+}
+
+/**
+ * The bordered pill, or its status-line form, which has no fill of its own. There its words stand
+ * on the background picture, and the picture is dimmed for text in the full text colour; muted
+ * words would reach only 3 to 1 (docs/skins.md).
+ */
+export function usePillLook(isInLine: boolean) {
   const hasArtBehind = useArtBehindContent();
   const isOnPicture = isInLine && hasArtBehind;
   return {
