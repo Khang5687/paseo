@@ -33,6 +33,11 @@ const AUTO_DISMISS_DELAY = 3000;
 // Long enough to reach Open, Install or "Show in folder", or to read why a download failed.
 const ACTION_DISMISS_DELAY = 8000;
 
+const FOLDER_PROBLEM_NOTE = {
+  gone: "downloads.folderGone",
+  silent: "downloads.folderSilent",
+} as const;
+
 const ThemedCheck = withUnistyles(Check);
 const ThemedXCircle = withUnistyles(XCircle);
 const successIcon = (theme: Theme) => ({ color: theme.colors.primary });
@@ -43,8 +48,8 @@ function getNoteText(download: Download, t: TFunction): string {
     return `${download.fileName} · ${download.message ?? t("common.states.downloadFailed")}`;
   }
   if (download.saved) return t("downloads.savedNote", { fileName: download.fileName });
-  if (download.savedTo && download.folderGone) {
-    return t("downloads.folderGone", { where: download.savedTo });
+  if (download.savedTo && download.folderProblem) {
+    return t(FOLDER_PROBLEM_NOTE[download.folderProblem], { where: download.savedTo });
   }
   // A phone's note is one short line beside its button, so the place comes before the name.
   if (download.savedTo && download.openWith) {
@@ -55,6 +60,12 @@ function getNoteText(download: Download, t: TFunction): string {
       ? t("downloads.savedTo", { where: download.savedTo })
       : t("common.states.downloadComplete")
   }`;
+}
+
+/** The owner has to be able to read what went wrong. An error may be any text, so it has a limit. */
+function getNoteLines({ status, folderProblem }: Download): number | undefined {
+  if (status === "error") return 3;
+  return folderProblem ? undefined : 1;
 }
 
 function useActiveDownload(): Download | undefined {
@@ -237,6 +248,7 @@ function DownloadNoteRow({
   const { t } = useTranslation();
   const toast = useToast();
   const { id, saved, revealPath, fileName } = download;
+  const noteLines = getNoteLines(download);
   const savedFile = useSavedFile(saved);
   const shownByPaseo = useHasFilePanel(download.serverId, savedFile);
   const handOff = download.openWith;
@@ -285,17 +297,13 @@ function DownloadNoteRow({
       testID="download-note"
       accessibilityRole="alert"
     >
-      <View style={download.status === "error" ? styles.errorRow : styles.row}>
+      <View style={noteLines === 1 ? styles.row : styles.longRow}>
         {download.status === "error" ? (
           <ThemedXCircle size={14} uniProps={errorIcon} />
         ) : (
           <ThemedCheck size={14} uniProps={successIcon} />
         )}
-        <Text
-          style={styles.noteText}
-          numberOfLines={download.status === "error" ? 3 : 1}
-          testID="download-note-text"
-        >
+        <Text style={styles.noteText} numberOfLines={noteLines} testID="download-note-text">
           {getNoteText(download, t)}
         </Text>
         {opensElsewhere ? (
@@ -367,7 +375,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingLeft: theme.spacing[4],
     paddingRight: theme.spacing[2],
   },
-  errorRow: {
+  longRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],

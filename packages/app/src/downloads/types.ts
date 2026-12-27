@@ -1,5 +1,11 @@
 import type { OpenWithFile } from "./open-with";
 
+/**
+ * Android: why a file did not go to the folder the owner picked. "gone": deleted, or Paseo may no
+ * longer write there. "silent": it did not answer; it stays picked.
+ */
+export type FolderProblem = "gone" | "silent";
+
 /** How the owner wants downloads delivered; read from settings when a download starts. */
 export interface SavePreferences {
   /** Ask where each file goes (the setting is on by default). Off saves to the device's default place. */
@@ -37,8 +43,8 @@ export type SaveOutcome =
       revealPath: string | null;
       /** Android: the saved file itself, for another app to open. */
       openWith?: OpenWithFile;
-      /** The folder the owner picked is no longer there, so the file went to the default place. */
-      folderGone?: boolean;
+      /** The file went to the default place, and why. */
+      folderProblem?: FolderProblem;
     }
   /** The share sheet or the browser took over; Paseo cannot tell where the file went. */
   | { kind: "handedOff" }
