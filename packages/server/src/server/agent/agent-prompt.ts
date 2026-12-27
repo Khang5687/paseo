@@ -57,6 +57,18 @@ export class AgentModeUnavailableError extends Error {}
 /** The provider took a queued prompt and then refused to start a turn with it. */
 export class AgentTurnStartRejectedError extends Error {}
 
+/** The provider has not said whether it takes the turn. It still may. */
+export class AgentTurnStartTimeoutError extends Error {
+  constructor(
+    message: string,
+    /** Resolves when the turn starts after all. */
+    readonly started: Promise<void>,
+  ) {
+    super(message);
+    this.name = "AbortError";
+  }
+}
+
 export interface StartAgentRunOptions {
   idleOnly?: boolean;
   /** Skip plugin-reload lifecycle checks when caller already holds the agent lifecycle lock. */
@@ -77,6 +89,8 @@ export interface StartAgentRunOptions {
   caller?: DaemonCaller;
   /** Ask the provider to deny permissions blocking this steer. */
   clearPendingPermissions?: boolean;
+  /** See {@link AgentPromptSubmissionOptions.fromQueue}. */
+  fromQueue?: boolean;
   /** Exclusive switch reservation token handed off from `switchAgentProvider` into `streamAgent`. */
   switchReservationToken?: string;
 }
@@ -84,7 +98,7 @@ export interface StartAgentRunOptions {
 /** What the daemon records about a prompt's rows in the timeline; never forwarded to providers. */
 type TimelineMetadataOptions = Pick<
   StartAgentRunOptions,
-  "uploadedImages" | "uploadedImagesByMessageId" | "authorsByMessageId" | "caller"
+  "uploadedImages" | "uploadedImagesByMessageId" | "authorsByMessageId" | "caller" | "fromQueue"
 >;
 
 function toSubmissionOptions(
@@ -94,6 +108,7 @@ function toSubmissionOptions(
     uploadedImagesByMessageId,
     authorsByMessageId,
     caller,
+    fromQueue,
   }: TimelineMetadataOptions,
 ): AgentPromptSubmissionOptions | undefined {
   const hasImages = Boolean(uploadedImages && uploadedImages.length > 0);
@@ -101,7 +116,7 @@ function toSubmissionOptions(
     uploadedImagesByMessageId && uploadedImagesByMessageId.size > 0,
   );
   const hasAuthors = Boolean(authorsByMessageId && authorsByMessageId.size > 0);
-  if (!hasImages && !hasPerMessageImages && !hasAuthors && !caller) {
+  if (!hasImages && !hasPerMessageImages && !hasAuthors && !caller && !fromQueue) {
     return runOptions;
   }
   return {
@@ -110,6 +125,7 @@ function toSubmissionOptions(
     ...(hasPerMessageImages ? { uploadedImagesByMessageId } : {}),
     ...(hasAuthors ? { authorsByMessageId } : {}),
     ...(caller ? { caller } : {}),
+    ...(fromQueue ? { fromQueue } : {}),
   };
 }
 
@@ -452,6 +468,8 @@ export interface SendPromptToAgentParams {
   unarchive?: boolean;
   /** See {@link StartAgentRunOptions.clearPendingPermissions}. */
   clearPendingPermissions?: boolean;
+  /** See {@link AgentPromptSubmissionOptions.fromQueue}. */
+  fromQueue?: boolean;
   logger: Logger;
 }
 
@@ -532,7 +550,7 @@ export async function waitForAgentRunStartWithTimeout(
 
 /**
  * The start wait for a queued prompt. A refused start means the prompt was not delivered; a
- * timed out one stays an abort, since the provider may still run it.
+ * timed out one stays an abort that keeps the start, since the provider may still run it.
  */
 export async function waitForQueuedRunStart(
   agentManager: Pick<AgentManager, "getAgent">,
@@ -542,7 +560,8 @@ export async function waitForQueuedRunStart(
   try {
     await waitForAgentRunStartWithTimeout(agentManager, agentId, started);
   } catch (error) {
-    if (!(error instanceof Error) || error.name === "AbortError") throw error;
+    if (!(error instanceof Error)) throw error;
+    if (error.name === "AbortError") throw new AgentTurnStartTimeoutError(error.message, started);
     throw new AgentTurnStartRejectedError(error.message, { cause: error });
   }
 }
@@ -705,6 +724,7 @@ export async function sendPreparedPromptToAgent(
     uploadedImagesByMessageId: params.uploadedImagesByMessageId,
     authorsByMessageId: params.authorsByMessageId,
     caller: params.caller,
+    fromQueue: params.fromQueue,
   });
 }
 

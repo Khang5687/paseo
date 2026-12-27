@@ -277,6 +277,7 @@ describe("presentQueue", () => {
       {
         status: "ready",
         held: true,
+        heldReason: null,
         items: [
           item("a", { state: "dispatching", held: true }),
           item("b", { seq: 2, state: "queued", held: true }),
@@ -299,6 +300,7 @@ describe("presentQueue", () => {
       {
         status: "ready",
         held: true,
+        heldReason: null,
         items: [item("a", { state: "queued", held: true })],
         busy: new Set(),
       },

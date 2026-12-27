@@ -1405,6 +1405,7 @@ export class VoiceAssistantWebSocketServer {
           admit: batch.admit,
           clearPendingPermissions: batch.clearPendingPermissions,
           unarchive: batch.unarchive,
+          fromQueue: true,
           logger: this.logger,
         };
         const dispatch = await (

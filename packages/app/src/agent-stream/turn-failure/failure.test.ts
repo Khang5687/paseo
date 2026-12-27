@@ -13,7 +13,7 @@ import { expect, it } from "vitest";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { applyStreamEvent, type StreamItem } from "@/types/stream";
 import { readTurnFailure } from "@/types/turn-failure";
-import { findRetryMessage } from "./retry";
+import { findRetryMessage, sendFromQueue } from "./retry";
 
 type TimelineItem = Extract<AgentStreamEventPayload, { type: "timeline" }>["item"];
 
@@ -169,4 +169,25 @@ it("offers no retry for a turn another agent started", () => {
   expect(
     findRetryMessage({ tail: [answered!, fromAgent, failed], head: [], failureId: failure.id }),
   ).toBeNull();
+});
+
+it("tries a message that still waits in the queue again from there, never as a copy", async () => {
+  const results = [
+    { promoted: true } as const,
+    { promoted: false, reason: "already_dispatching" } as const,
+    { promoted: false, reason: "not_found" } as const,
+  ];
+  const promoted: string[] = [];
+  const client = {
+    promoteAgentQueueItem: async (_agentId: string, messageId: string) => {
+      promoted.push(messageId);
+      return results[promoted.length - 1]!;
+    },
+  };
+  const wasQueued: boolean[] = [];
+  for (const clientMessageId of ["waiting", "leaving", "sent", undefined]) {
+    wasQueued.push(await sendFromQueue(client, "agent", { clientMessageId }));
+  }
+  expect(wasQueued).toEqual([true, true, false, false]);
+  expect(promoted).toEqual(["waiting", "leaving", "sent"]);
 });

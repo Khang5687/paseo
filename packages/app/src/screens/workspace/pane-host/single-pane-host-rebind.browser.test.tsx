@@ -1412,6 +1412,7 @@ test("rule: taking a queued message back to edit keeps the words he was typing",
     getSnapshot: () => ({
       status: "ready",
       held: false,
+      heldReason: null,
       items: [queued],
       busy: new Set(),
     }),
@@ -1472,7 +1473,7 @@ function hostQueue() {
     Object.assign(client, { sync });
   }
   heldQueue.current = {
-    getSnapshot: () => ({ status: "ready", held: false, items, busy: new Set() }),
+    getSnapshot: () => ({ status: "ready", held: false, heldReason: null, items, busy: new Set() }),
     withdraw: async (messageId) => {
       const item = items.find(({ id }) => id === messageId)!;
       items = items.filter((other) => other !== item);

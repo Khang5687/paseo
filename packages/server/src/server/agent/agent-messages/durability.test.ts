@@ -22,7 +22,7 @@ import {
   type DaemonDatabase,
   type SchemaModule,
 } from "../../database/index.js";
-import { AgentTurnStartRejectedError } from "../agent-prompt.js";
+import { AgentTurnStartRejectedError, AgentTurnStartTimeoutError } from "../agent-prompt.js";
 import type { AgentPromptInput, AgentTimelineItem } from "../agent-sdk-types.js";
 import {
   agentMessageQueueSchema,
@@ -64,6 +64,8 @@ interface DaemonOptions {
   /** The provider takes the prompt and the daemon dies before hearing back. */
   neverAnswers?: boolean;
   refuseStart?: () => boolean;
+  /** The provider takes the first prompt, but starts its turn only after the wait for it is over. */
+  startsLate?: Promise<void>;
   failClearRecipient?: () => boolean;
   history?: Record<string, AgentTimelineItem[]>;
   status?: Record<string, "active" | "archived" | "deleted">;
@@ -172,6 +174,8 @@ function openDaemon(paseoHome: string, options: DaemonOptions = {}) {
         authors: request.authorsByMessageId,
       });
       dispatchTracker.record(request.messageIds);
+      if (options.startsLate && sent.length === 1)
+        throw new AgentTurnStartTimeoutError("no answer yet", options.startsLate);
       if (options.neverAnswers) await new Promise<never>(() => {});
       running = true;
       return "turn_started";
@@ -481,6 +485,33 @@ test("a person's lone prompt counts as received when the history ends with its e
   await restarted.delivery.close();
 });
 
+test("a prompt the history shows as refused is sent after a restart, not counted as received", async () => {
+  const home = await createHome();
+  const crashed = openDaemon(home, { neverAnswers: true });
+  await queue(crashed.delivery, "refused", { source: undefined, text: "Approve D4" });
+  await crashed.settle();
+
+  const restarted = openDaemon(home, {
+    history: {
+      parent: [
+        {
+          type: "user_message",
+          text: "Approve D4",
+          clientMessageId: "refused",
+          messageId: "refused",
+          rejected: true,
+        },
+      ],
+    },
+  });
+  await restarted.delivery.start();
+  await restarted.settle();
+  await restarted.tick();
+
+  expect(restarted.ids()).toEqual([["refused"]]);
+  await restarted.delivery.close();
+});
+
 test("a queued message survives a restart and waits for the recipient's restart resume", async () => {
   const home = await createHome();
   const first = openDaemon(home, { running: true });
@@ -693,6 +724,24 @@ test("a provider that refuses to start the turn leaves the queue held, not retri
   refuse = false;
   await daemon.delivery.promote("parent", "report", "steer");
   await expect(receipt.dispatched).resolves.toBe("turn_started");
+  await daemon.delivery.close();
+});
+
+test("a turn that starts after the wait for it was over takes its message out of the queue", async () => {
+  const { promise: startsLate, resolve: start } = Promise.withResolvers<void>();
+  const daemon = openDaemon(await createHome(), { startsLate });
+  await queue(daemon.delivery, "slow", { activeTurnBehavior: "steer" });
+  await daemon.settle();
+  expect(await daemon.saved("parent")).toEqual([{ id: "slow", state: "queued", held: true }]);
+
+  start();
+  await daemon.settle();
+  expect(await daemon.saved("parent")).toEqual([]);
+
+  await daemon.endTurn();
+  await queue(daemon.delivery, "next", { activeTurnBehavior: "steer" });
+  await daemon.settle();
+  expect(daemon.ids()).toEqual([["slow"], ["next"]]);
   await daemon.delivery.close();
 });
 

@@ -149,6 +149,36 @@ test.describe("Queue controls on a phone", () => {
   });
 });
 
+test.describe("A message the provider refused, on a phone", () => {
+  test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
+
+  test("is not in the chat while it waits, and once after Resume", async ({ page }) => {
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "queue-refused-",
+      title: "Refused message",
+      featureValues: { mockPromptRejections: 1 },
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      await agent.client.sendAgentMessage(agent.agentId, "Refused once", {
+        activeTurnBehavior: "queue",
+      });
+      const message = page.getByTestId("user-message").filter({ hasText: "Refused once" });
+      await expect(queuePill(page)).toHaveText("Not sent · 1", { timeout: 30_000 });
+      await expect(page.getByText(/could not go out: Requested mock prompt/)).toBeVisible();
+      await expect(message).toHaveCount(0);
+
+      await openQueue(page);
+      await page.getByTestId("composer-queue-pause-toggle").tap();
+      await expectQueueEmpty(page);
+      await expect(message).toHaveCount(1);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+});
+
 test.describe("The last message on a phone", () => {
   test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
 
