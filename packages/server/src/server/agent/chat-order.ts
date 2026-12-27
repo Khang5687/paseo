@@ -17,11 +17,11 @@ export function requestsAhead(agentId: string): Promise<void> | undefined {
  * After `letOthersPass`, new requests no longer wait for this one. Those that were waiting already
  * do, until it ends: a Stop finds nothing to stop before the turn has started.
  */
-export async function inChatOrder(
+export async function inChatOrder<T>(
   agentId: string,
-  action: (letOthersPass: () => void) => Promise<void>,
+  action: (letOthersPass: () => void) => Promise<T>,
   { slow = false } = {},
-): Promise<void> {
+): Promise<T> {
   const ahead = tails.get(agentId);
   if (!ahead && !slow) return action(() => {});
 
@@ -38,7 +38,7 @@ export async function inChatOrder(
   try {
     await ahead;
     if (!slow) letOthersPass();
-    await action(letOthersPass);
+    return await action(letOthersPass);
   } finally {
     letOthersPass();
     clearTimeout(timer);
