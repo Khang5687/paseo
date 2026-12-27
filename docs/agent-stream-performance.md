@@ -45,6 +45,7 @@ So arrival sets a _target_ and the reveal rate is derived from the backlog inste
   through that hook; the web viewport once skipped it and history hosts of a live tool group went
   stale. A new field on `StreamLayoutItem` must be added to `areLayoutItemsEquivalent`, or sharing
   silently stops.
+- **Following the bottom asks for no frame.** On web a change scrolls in the observer that reports it, before paint, and whatever moves the bottom again reports again. A second look in the next frame drew the window once more for every change.
 - **Streaming cost must not grow with revealed history.** Reading older messages must not
   make the next reply progressively more expensive to display. Reuse unchanged history work
   while text arrives, and release obsolete window caches as the reader reveals more history;
