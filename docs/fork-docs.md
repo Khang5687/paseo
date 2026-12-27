@@ -36,3 +36,4 @@ Docs about what only the fork has. Open one before you touch its feature. The do
 | [docs/sidebar-project-strip.md](sidebar-project-strip.md) | Project strip — desktop rail and compact chips, shared filter and order state, the waiting badge, where later features plug in |
 | [docs/terminal-drawer.md](terminal-drawer.md)             | Chat terminal drawer — host-owned terminal ownership, focus rule, phone sheet snaps and swipes, check route                    |
 | [docs/chat-outline.md](chat-outline.md)                   | Chat outline and Your messages: lines, the phone's handle, the list, when the index is asked for, check route                  |
+| [docs/ready-at-push.md](ready-at-push.md)                 | Ready at a push: Android builds the chat of a notification before the tap, what waits for the window, the log, check route     |
