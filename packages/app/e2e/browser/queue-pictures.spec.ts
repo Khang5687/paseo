@@ -183,10 +183,10 @@ for (const [screen, size] of Object.entries(SCREENS)) test.describe(`row ${scree
     const agent = await hisCase(page, size);
     try {
       await withInstalledDirectoryPlugins(
-        [plugin("sends", "Send", "Posting 3", true, false), plugin("usage", "Gauge", "42% used", false, false)],
+        [plugin("ready", "Megaphone", "1 post waits", true, false), plugin("sends", "Send", "Posting 3", false, false), plugin("usage", "Gauge", "42% used", false, false)],
         async () => {
           await page.reload();
-          await approveClientPluginsInUi(page, ["lab-sends", "lab-usage"]);
+          await approveClientPluginsInUi(page, ["lab-ready", "lab-sends", "lab-usage"]);
           await expect(page.getByText("Posting 3")).toBeVisible({ timeout: 30_000 });
           await page.waitForTimeout(1500);
           await order(page, screen);
