@@ -1,0 +1,5 @@
+{
+  "pr": 632,
+  "title": "fix(server): a person who comes through a connected host keeps their account",
+  "tests": ["packages/server/src/server/connected-hosts/link-account.test.ts"]
+}

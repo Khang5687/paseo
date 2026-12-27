@@ -1,4 +1,4 @@
-import type { CSSProperties, KeyboardEvent } from 'react';
+import type { ComponentProps, CSSProperties, KeyboardEvent } from 'react';
 import { extractNodeText, filenameFromUrl } from '../utils';
 import type { RendererProps, RendererMap } from '../types';
 import { toHeadingLevel } from '../styles';
@@ -197,21 +197,33 @@ function BlankLineRenderer({ node, style }: RendererProps) {
   );
 }
 
-function ImageRenderer({ node, styles, parentType, callbacks }: RendererProps) {
+function ImageRenderer({
+  node,
+  styles,
+  parentType,
+  callbacks,
+  capabilities,
+}: RendererProps) {
   const url = node.attributes?.url;
   if (!url) return null;
 
   const title = node.attributes?.title;
   const markdownAlt = extractNodeText(node).trim();
   const alt = markdownAlt || title || filenameFromUrl(url) || 'Image';
-  const imgStyle = node.attributes?.isInline
-    ? styles.inlineImage
-    : styles.image;
+  const isInline = Boolean(node.attributes?.isInline);
+  const imgStyle = isInline ? styles.inlineImage : styles.image;
+  const CustomImage = capabilities.renderers?.image;
+  const show = (imageProps: ComponentProps<'img'>) =>
+    CustomImage ? (
+      <CustomImage isInline={isInline} imageProps={imageProps} />
+    ) : (
+      <img {...imageProps} />
+    );
 
   const interactive =
     callbacks.onImagePress != null && parentType !== 'Link';
   if (!interactive) {
-    return <img src={url} alt={alt} title={title} style={imgStyle} />;
+    return show({ src: url, alt, title, style: imgStyle });
   }
 
   const press = () => callbacks.onImagePress?.({ url, altText: markdownAlt });
@@ -223,19 +235,17 @@ function ImageRenderer({ node, styles, parentType, callbacks }: RendererProps) {
     }
   };
 
-  return (
-    <img
-      src={url}
-      alt={alt}
-      title={title}
-      style={{ ...imgStyle, cursor: 'zoom-in' }}
-      role="button"
-      tabIndex={0}
-      aria-label={alt}
-      onClick={press}
-      onKeyDown={handleKeyDown}
-    />
-  );
+  return show({
+    'src': url,
+    alt,
+    title,
+    'style': { ...imgStyle, cursor: 'zoom-in' },
+    'role': 'button',
+    'tabIndex': 0,
+    'aria-label': alt,
+    'onClick': press,
+    'onKeyDown': handleKeyDown,
+  });
 }
 
 function LatexMathDisplayRenderer({

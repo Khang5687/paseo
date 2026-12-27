@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -385,6 +385,28 @@ async function waitForTimelineItem(
   throw new Error(`Timed out waiting for OMP timeline item: ${JSON.stringify(items)}`);
 }
 
+/** What the owner sees of an agent's compactions, in order, with what was said around them. */
+function outline(items: AgentTimelineItem[]): string[] {
+  return items.flatMap((item) => {
+    if (item.type === "compaction") return [item.outcome ?? item.status];
+    if (item.type === "error") return ["error"];
+    if (item.type === "user_message") return [`user: ${item.text.slice(-40)}`];
+    if (item.type !== "assistant_message") return [];
+    return item.text.trim() ? [`agent: ${item.text.trim()}`] : [];
+  });
+}
+
+/** Starts `/compact` and resolves once OMP works on it. */
+async function startCompacting(client: DaemonClient, agentId: string): Promise<void> {
+  const compacting = client.waitForAgentUpsert(
+    agentId,
+    (snapshot) => typeof snapshot.compactingSince === "string",
+    60_000,
+  );
+  await client.sendMessage(agentId, "/compact");
+  expect((await compacting).status).toBe("running");
+}
+
 async function contextWindowUsedTokens(client: DaemonClient, agentId: string) {
   const result = await client.fetchAgent(agentId);
   return result?.agent.lastUsage?.contextWindowUsedTokens;
@@ -560,6 +582,162 @@ describe("daemon E2E (real OMP)", () => {
             (snapshot.lastUsage?.contextWindowUsedTokens ?? Infinity) < (usedBefore ?? 0),
           60_000,
         );
+      } finally {
+        await closeHarness(harness);
+      }
+    },
+    TIMEOUT_MS,
+  );
+  test(
+    "messages wait for /compact, and Stop or Send now leaves the conversation whole",
+    async () => {
+      const harness = await createHarness();
+      const { client } = harness;
+      try {
+        const agent = await createAgent(harness, "message-while-compacting");
+        await promptAndFinish(harness, agent.id, "The code word is PELICAN. Reply exactly: ready");
+        await promptAndFinish(harness, agent.id, `${compactionFiller()}\n\nReply exactly: read`);
+        await promptAndFinish(harness, agent.id, "Reply exactly: before");
+        const answered = (text: string) =>
+          waitForTimelineItem(
+            client,
+            agent.id,
+            (item) => item.type === "assistant_message" && item.text.includes(text),
+          );
+
+        // Stop: nothing is compacted, and the waiting message stays.
+        await startCompacting(client, agent.id);
+        await client.sendAgentMessage(agent.id, "Reply exactly: WAITED", {
+          activeTurnBehavior: "steer",
+        });
+        await client.cancelAgent(agent.id);
+        await client.waitForFinish(agent.id, 60_000);
+        const stopped = await client.listAgentQueue(agent.id);
+        expect(stopped.held).toBe(true);
+        expect(stopped.items.map((item) => item.text)).toEqual(["Reply exactly: WAITED"]);
+        await client.promoteAgentQueueItem(agent.id, stopped.items[0]!.id, "steer");
+        await answered("WAITED");
+        await client.waitForFinish(agent.id, TIMEOUT_MS);
+
+        // Send now: the compaction gives way, and OMP still knows what was said before.
+        await startCompacting(client, agent.id);
+        await client.sendAgentMessage(agent.id, "Reply with the code word and the word NOW", {
+          activeTurnBehavior: "steer",
+        });
+        const waiting = await client.listAgentQueue(agent.id);
+        expect(waiting.items).toHaveLength(1);
+        await client.promoteAgentQueueItem(agent.id, waiting.items[0]!.id, "steer");
+        await answered("PELICAN");
+        await client.waitForFinish(agent.id, TIMEOUT_MS);
+
+        // Left alone, the message goes out by itself once the compaction is done.
+        await startCompacting(client, agent.id);
+        await client.sendAgentMessage(agent.id, "Reply with the code word and the word LATER", {
+          activeTurnBehavior: "interrupt",
+        });
+        await answered("LATER");
+        await client.waitForFinish(agent.id, TIMEOUT_MS);
+
+        const seen = outline(await timeline(client, agent.id));
+        expect(
+          seen.filter((line) => /^(loading|completed|canceled|failed|error)$/.test(line)),
+        ).toEqual(["loading", "canceled", "loading", "canceled", "loading", "completed"]);
+        expect(seen.at(-1)).toContain("PELICAN");
+        expect(await timeline(client, agent.id)).toContainEqual(
+          expect.objectContaining({
+            type: "compaction",
+            status: "completed",
+            preTokens: expect.any(Number),
+          }),
+        );
+      } finally {
+        await closeHarness(harness);
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "/compact in the middle of an answer lets the answer go on",
+    async () => {
+      const harness = await createHarness();
+      const { client } = harness;
+      try {
+        const agent = await createAgent(harness, "compact-mid-answer");
+        await promptAndFinish(harness, agent.id, `${compactionFiller()}\n\nReply exactly: read`);
+        await promptAndFinish(harness, agent.id, "Reply exactly: before");
+        await client.sendMessage(
+          agent.id,
+          "Run `sleep 20` in the shell, then reply exactly: SLEPT",
+        );
+        await waitForTimelineItem(
+          client,
+          agent.id,
+          (item) => item.type === "tool_call" && item.status === "running",
+        );
+
+        await client.sendAgentMessage(agent.id, "/compact", { activeTurnBehavior: "steer" });
+        await waitForTimelineItem(
+          client,
+          agent.id,
+          (item) => item.type === "compaction" && item.status === "completed",
+        );
+        expect((await client.fetchAgent(agent.id))?.agent.status).toBe("running");
+        await waitForTimelineItem(
+          client,
+          agent.id,
+          (item) => item.type === "assistant_message" && item.text.includes("SLEPT"),
+        );
+        await client.waitForFinish(agent.id, TIMEOUT_MS);
+
+        const items = await timeline(client, agent.id);
+        expect(items.flatMap((item) => (item.type === "compaction" ? [item.status] : []))).toEqual([
+          "loading",
+          "completed",
+        ]);
+        expect(latestTools(items).filter((item) => item.status === "running")).toEqual([]);
+      } finally {
+        await closeHarness(harness);
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "/compact snapcompact runs OMP's snapcompact mode",
+    async () => {
+      const harness = await createHarness();
+      try {
+        const agent = await createAgent(harness, "snapcompact");
+        await promptAndFinish(
+          harness,
+          agent.id,
+          `${compactionFiller(2500)}\n\nWhich tea is in record 00007? Reply with one word.`,
+        );
+        await promptAndFinish(harness, agent.id, "Reply exactly: after-filler");
+
+        await harness.client.sendMessage(agent.id, "/compact snapcompact");
+        await waitForTimelineItem(
+          harness.client,
+          agent.id,
+          (item) => item.type === "compaction" && item.status === "completed",
+        );
+        await harness.client.waitForFinish(agent.id, TIMEOUT_MS);
+
+        const items = await timeline(harness.client, agent.id);
+        expect(
+          items.filter(
+            (item) => item.type === "assistant_message" && item.text.startsWith("[Error]"),
+          ),
+        ).toEqual([]);
+        const sessionFile = (await harness.client.fetchAgent(agent.id))?.agent.persistence
+          ?.nativeHandle;
+        if (!sessionFile) throw new Error("OMP agent has no session file");
+        const compactions = readFileSync(sessionFile, "utf8")
+          .split("\n")
+          .filter((line) => line.includes('"type":"compaction"'))
+          .map((line) => JSON.parse(line) as { method?: string });
+        expect(compactions.map((entry) => entry.method)).toEqual(["snapcompact"]);
       } finally {
         await closeHarness(harness);
       }

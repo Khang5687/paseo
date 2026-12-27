@@ -20,6 +20,7 @@ import Animated, {
   type AnimatedStyle,
   type SharedValue,
 } from "react-native-reanimated";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { scheduleOnRN } from "react-native-worklets";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
@@ -560,7 +561,7 @@ const styles = StyleSheet.create((theme) => ({
   pillProjectName: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
     fontWeight: theme.fontWeight.medium,
     flexShrink: 1,
     minWidth: 0,

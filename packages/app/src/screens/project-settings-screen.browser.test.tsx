@@ -7,116 +7,29 @@ import { I18nextProvider } from "react-i18next";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { ToastProvider } from "@/contexts/toast-context";
-import { defaultHostAppearance } from "@/hosts/appearance";
 import { i18n } from "@/i18n/i18next";
-import { getHostRuntimeStore, type HostRuntimeController } from "@/runtime/host-runtime";
 import ProjectSettingsScreen from "@/screens/project-settings-screen";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/session-store";
 import { seedSessionWorkspaces } from "@/test/seed-session";
-import type { HostProfile } from "@/types/host-connection";
+import {
+  clearProjectSession,
+  createFakeClient,
+  PROJECT_ID,
+  REPO_ROOT,
+  SEEDED_PROJECT,
+  seedProjectSession,
+  SERVER_ID,
+} from "@/test/project-settings-host";
 
 beforeEach(() => {
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
 
-const SERVER_ID = "srv-project-settings";
-const PROJECT_ID = "prj-settings-1";
-const REPO_ROOT = "/repo/paseo";
 const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
-
-function makeHost(): HostProfile {
-  const now = "2026-12-10T00:00:00.000Z";
-  return {
-    serverId: SERVER_ID,
-    label: "Local",
-    appearance: defaultHostAppearance(),
-    lifecycle: {},
-    connections: [],
-    preferredConnectionId: null,
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-const SEEDED_PROJECT = {
-  projectId: PROJECT_ID,
-  projectKey: PROJECT_ID,
-  projectDisplayName: "paseo",
-  projectCustomName: null,
-  projectRootPath: REPO_ROOT,
-  projectKind: "git" as const,
-};
-
-function createFakeClient(options?: {
-  removeProjectImpl?: (projectId: string) => Promise<{ removedWorkspaceIds: string[] }>;
-}): {
-  client: DaemonClient;
-  removeProject: ReturnType<typeof vi.fn>;
-} {
-  const removeProject = vi.fn(
-    options?.removeProjectImpl ?? (async () => ({ removedWorkspaceIds: [] })),
-  );
-  const client = {
-    isConnected: true,
-    getLastServerInfoMessage: () => null,
-    supportsBackgroundWorkspaces: () => false,
-    on: () => () => {},
-    subscribeRawMessages: () => () => {},
-    observeEvents: () => ({ subscribe: () => () => {}, release: async () => {} }),
-    listLabels: async () => ({ labels: [] }),
-    listProjects: async () => ({ projects: [SEEDED_PROJECT] }),
-    listWorkspaces: async () => ({ workspaces: [] }),
-    fetchWorkspaces: async () => ({ workspaces: [] }),
-    fetchAgents: async () => ({ agents: [] }),
-    readProjectConfig: vi.fn(async () => ({
-      ok: true,
-      requestId: "req-1",
-      repoRoot: REPO_ROOT,
-      config: {},
-      revision: { mtimeMs: 1, size: 2 },
-    })),
-    writeProjectConfig: vi.fn(),
-    removeProject,
-  } as unknown as DaemonClient;
-  return { client, removeProject };
-}
-
-function seedProjectSession(input: {
-  client: DaemonClient;
-  projectRemoveSupported?: boolean;
-}): void {
-  const runtime = getHostRuntimeStore() as unknown as {
-    setHostsAndSync: (hosts: HostProfile[]) => void;
-    acceptProjectSnapshot: (serverId: string, project: typeof SEEDED_PROJECT) => void;
-    controllers: Map<string, HostRuntimeController>;
-  };
-  act(() => {
-    runtime.setHostsAndSync([makeHost()]);
-    const controller = runtime.controllers.get(SERVER_ID) as unknown as {
-      updateSnapshot: (patch: Record<string, unknown>) => void;
-    };
-    controller?.updateSnapshot({
-      connectionStatus: "online",
-      client: input.client,
-    });
-    useSessionStore.getState().initializeSession(SERVER_ID, input.client, 1);
-    useSessionStore.getState().updateSessionServerInfo(SERVER_ID, {
-      serverId: SERVER_ID,
-      hostname: "localhost",
-      version: "0.20.3",
-      features: {
-        projectRemove: input.projectRemoveSupported ?? true,
-      },
-    });
-    runtime.acceptProjectSnapshot(SERVER_ID, SEEDED_PROJECT);
-    seedSessionWorkspaces(SERVER_ID, new Map(), [SEEDED_PROJECT]);
-  });
-}
 
 const TEST_NAVIGATION = {
   isFocused: () => true,
@@ -162,13 +75,7 @@ afterEach(() => {
     act(() => entry.root.unmount());
     entry.container.remove();
   }
-  act(() => {
-    const runtime = getHostRuntimeStore() as unknown as {
-      setHostsAndSync: (hosts: HostProfile[]) => void;
-    };
-    runtime.setHostsAndSync([]);
-    useSessionStore.getState().clearSession(SERVER_ID);
-  });
+  clearProjectSession();
 });
 
 async function mountProjectSettings(options?: {

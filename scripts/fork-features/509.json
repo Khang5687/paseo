@@ -1,0 +1,6 @@
+{
+  "pr": 509,
+  "title": "fix(app): keep a Run card's top row apart on a narrow screen",
+  "tests": ["packages/app/src/code-run/card.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/code-run.spec.ts"]
+}

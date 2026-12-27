@@ -52,6 +52,7 @@ import type { MobilePanelSelection } from "@/stores/panel-store";
 import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/session-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
+import { useSidebarQuietFoldStore } from "@/stores/sidebar-quiet-fold-store";
 import { useSidebarViewStore, type SidebarGroupMode } from "@/stores/sidebar-view-store";
 import { seedRuntimeWorkspaces, seedSessionWorkspaces } from "@/test/seed-session";
 import { PENDING_VIEWED_TIMELINE } from "@/test/viewed-timeline";
@@ -250,6 +251,7 @@ afterEach(() => {
     for (const serverId of seededServerIds) useSessionStore.getState().clearSession(serverId);
     useSidebarOrderStore.setState({ projectOrder: [], pinnedWorkspaceOrder: [] });
     useSidebarViewStore.setState({ hostFilters: [], projectFilters: [], groupMode: "project" });
+    useSidebarQuietFoldStore.setState({ open: false });
     useSidebarSelectionStore.getState().exit();
   });
 });
@@ -507,6 +509,7 @@ describe("6-cell unified sidebar row and workspace switch regression", () => {
             events.push(`close:r${revision}`);
           },
           workspaceExists: (dest) => hasWorkspaceInHosts(fixture.hosts, dest),
+          isWorkspaceBuilt: () => false,
           navigateToWorkspace: (dest) => {
             events.push(`direct:${dest.serverId}:${dest.workspaceId}`);
           },
@@ -643,6 +646,9 @@ const UNAVAILABLE_SURFACE: ConversationSurface = {
   id: "unavailable-switch-test",
   composer: null,
   isActive: true,
+  readsAgent: true,
+  timelineOnly: false,
+  archivedNotice: null,
   claimFocus: () => {},
 };
 
@@ -1219,36 +1225,41 @@ describe("sidebar one-way decoupling (selection, visibility, and live entry isol
         `[data-testid="sidebar-workspace-row-${SERVER_A}:${id}"]`,
       )!;
 
-    await expect.poll(() => rowEl("ws-1").getAttribute("aria-selected")).toBe("true");
-    expect(rowEl("ws-2").getAttribute("aria-selected")).toBe("false");
-    expect(rowEl("ws-3").getAttribute("aria-selected")).toBe("false");
+    await expect.poll(() => rowEl("ws-1").getAttribute("aria-current")).toBe("page");
+    expect(rowEl("ws-2").getAttribute("aria-current")).toBeNull();
+    expect(rowEl("ws-3").getAttribute("aria-current")).toBeNull();
 
     // 1. Active visible switch ws-1 -> ws-2: 0 visualStore updates!
     harness.resetCounts();
     harness.setRoute(`/h/${SERVER_A}/workspace/ws-2`);
-    await expect.poll(() => rowEl("ws-2").getAttribute("aria-selected")).toBe("true");
-    expect(rowEl("ws-1").getAttribute("aria-selected")).toBe("false");
-    expect(rowEl("ws-3").getAttribute("aria-selected")).toBe("false");
+    await expect.poll(() => rowEl("ws-2").getAttribute("aria-current")).toBe("page");
+    expect(rowEl("ws-1").getAttribute("aria-current")).toBeNull();
+    expect(rowEl("ws-3").getAttribute("aria-current")).toBeNull();
     expect(harness.getVisualRenders()).toBe(0);
 
     // 2. Mobile drawer closes (active=false), then navigates ws-2 -> ws-3 offscreen.
     harness.setActive(false);
     harness.resetCounts();
     harness.setRoute(`/h/${SERVER_A}/workspace/ws-3`);
-    await expect.poll(() => rowEl("ws-3").getAttribute("aria-selected")).toBe("true");
-    expect(rowEl("ws-2").getAttribute("aria-selected")).toBe("false");
+    await expect.poll(() => rowEl("ws-3").getAttribute("aria-current")).toBe("page");
+    expect(rowEl("ws-2").getAttribute("aria-current")).toBeNull();
     expect(harness.getVisualRenders()).toBe(0);
 
     // 3. Reopening the drawer already shows ws-3 highlighted on frame 1 with 0 visual updates or list commits!
     harness.resetCounts();
     harness.setActive(true);
-    expect(rowEl("ws-3").getAttribute("aria-selected")).toBe("true");
-    expect(rowEl("ws-2").getAttribute("aria-selected")).toBe("false");
+    expect(rowEl("ws-3").getAttribute("aria-current")).toBe("page");
+    expect(rowEl("ws-2").getAttribute("aria-current")).toBeNull();
     expect(harness.getVisualRenders()).toBe(0);
     expect(harness.getListCommits()).toBe(0);
   });
 
   it("updates collapsed section peeks and promoted overflow leaders with 0 visualStore updates, including while active=false", async () => {
+    // Fork: the fixtures' activity is days old, so the collapsed project would fold into the quiet
+    // "More" row. Opening the fold keeps it listed; this test is about peeks, not the fold.
+    act(() => {
+      useSidebarQuietFoldStore.setState({ open: true });
+    });
     const collapsedProjectId = "prj-collapsed";
     const overflowWorkspaces = Array.from({ length: 9 }, (_, index) =>
       makeWorkspace({
@@ -1297,7 +1308,7 @@ describe("sidebar one-way decoupling (selection, visibility, and live entry isol
         `[data-testid="sidebar-project-show-more-${PROJECT_ID}"]`,
       );
 
-    await expect.poll(() => queryRow("w-1")?.getAttribute("aria-selected")).toBe("true");
+    await expect.poll(() => queryRow("w-1")?.getAttribute("aria-current")).toBe("page");
     expect(queryRow("w-8")).toBeNull();
     expect(queryRow("c-1")).toBeNull();
 
@@ -1305,26 +1316,26 @@ describe("sidebar one-way decoupling (selection, visibility, and live entry isol
     harness.setActive(false);
     harness.resetCounts();
     harness.setRoute(`/h/${SERVER_A}/workspace/c-1`);
-    await expect.poll(() => queryRow("c-1")?.getAttribute("aria-selected")).toBe("true");
+    await expect.poll(() => queryRow("c-1")?.getAttribute("aria-current")).toBe("page");
     expect(queryRow("c-2")).toBeNull();
     expect(harness.getVisualRenders()).toBe(0);
 
     // Switch inside collapsed project c-1 -> c-2 offscreen.
     harness.setRoute(`/h/${SERVER_A}/workspace/c-2`);
-    await expect.poll(() => queryRow("c-2")?.getAttribute("aria-selected")).toBe("true");
+    await expect.poll(() => queryRow("c-2")?.getAttribute("aria-current")).toBe("page");
     expect(queryRow("c-1")).toBeNull();
     expect(harness.getVisualRenders()).toBe(0);
 
     // Switch to promoted overflow row w-8 offscreen: c-2 unpeeks, w-8 promotes above Show more (1 hidden).
     harness.setRoute(`/h/${SERVER_A}/workspace/w-8`);
-    await expect.poll(() => queryRow("w-8")?.getAttribute("aria-selected")).toBe("true");
+    await expect.poll(() => queryRow("w-8")?.getAttribute("aria-current")).toBe("page");
     expect(queryRow("c-2")).toBeNull();
     expect(showMore()?.textContent).toContain("1");
     expect(harness.getVisualRenders()).toBe(0);
 
     // Reopen drawer: promoted overflow row is already mounted and highlighted on frame 1!
     harness.setActive(true);
-    expect(queryRow("w-8")?.getAttribute("aria-selected")).toBe("true");
+    expect(queryRow("w-8")?.getAttribute("aria-current")).toBe("page");
 
     // Leave overflow w-8 -> w-1: w-8 unpromotes, Show more returns to 2 hidden, 0 visualStore updates.
     harness.resetCounts();
@@ -1452,7 +1463,7 @@ describe("arrangement bucket transitions", () => {
     expect(scrollEl().scrollTop).toBeGreaterThan(0);
 
     // Switch project -> status: collapses Show more and resets scroll to 0.
-    act(() => useSidebarViewStore.getState().setGroupMode("status"));
+    act(() => void useSidebarViewStore.getState().setGroupMode("status"));
     await expect.poll(() => lastPinnedRow()).toBeNull();
     await expect.poll(() => scrollEl().scrollTop).toBe(0);
 
@@ -1463,13 +1474,78 @@ describe("arrangement bucket transitions", () => {
     const scrollBeforeNone = scrollEl().scrollTop;
     expect(scrollBeforeNone).toBeGreaterThan(0);
 
-    act(() => useSidebarViewStore.getState().setGroupMode("none"));
+    act(() => void useSidebarViewStore.getState().setGroupMode("none"));
     await expect.poll(() => lastPinnedRow()).not.toBeNull();
     expect(scrollEl().scrollTop).toBe(scrollBeforeNone);
 
     // Switch none -> project: collapses Show more and resets scroll to 0 again.
-    act(() => useSidebarViewStore.getState().setGroupMode("project"));
+    act(() => void useSidebarViewStore.getState().setGroupMode("project"));
     await expect.poll(() => lastPinnedRow()).toBeNull();
     await expect.poll(() => scrollEl().scrollTop).toBe(0);
+  });
+});
+
+describe("a long list", () => {
+  it("builds only the first screens at once, more at a scroll, and the rest once the app is up", async () => {
+    const idleSteps: IdleRequestCallback[] = [];
+    vi.stubGlobal("requestIdleCallback", (step: IdleRequestCallback) => idleSteps.push(step));
+    vi.stubGlobal("cancelIdleCallback", () => {});
+    const timeouts = vi.spyOn(window, "setTimeout");
+    const count = 200;
+    const container = await mountSidebarWithCommand({
+      compact: false,
+      hosts: [
+        {
+          serverId: SERVER_A,
+          label: "Host A",
+          workspaces: Array.from({ length: count }, (_, index) =>
+            makeWorkspace({ id: `ws-${index}`, name: `Chat ${index}` }),
+          ),
+        },
+      ],
+      groupMode: "none",
+      command: NOOP_SWITCH_COMMAND,
+      readyTestId: "sidebar-status-group-show-more-all",
+    });
+    const builtRows = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-testid^="sidebar-workspace-row-"]'),
+      );
+    const scrollEl = container.querySelector<HTMLElement>(
+      '[data-testid^="sidebar-"][data-testid$="-list-scroll"]',
+    )!;
+    act(() =>
+      container
+        .querySelector<HTMLElement>('[data-testid="sidebar-status-group-show-more-all"]')!
+        .click(),
+    );
+    const fullHeight = scrollEl.scrollHeight;
+    const first = builtRows();
+    expect(first.length).toBeLessThan(60);
+    expect(first.at(-1)!.getBoundingClientRect().bottom).toBeGreaterThan(
+      scrollEl.getBoundingClientRect().bottom,
+    );
+
+    // The rows a jump brings on screen are there before the next paint.
+    act(() => {
+      scrollEl.scrollTop = scrollEl.scrollHeight / 2;
+      scrollEl.dispatchEvent(new Event("scroll"));
+    });
+    const bottomEdge = scrollEl.getBoundingClientRect().bottom;
+    expect(builtRows().at(-1)!.getBoundingClientRect().bottom).toBeGreaterThan(bottomEdge);
+    expect(builtRows().length).toBeLessThan(count);
+    expect(scrollEl.scrollHeight).toBe(fullHeight);
+
+    // Nothing is built in between while the open chat still loads.
+    expect(idleSteps).toEqual([]);
+    const [startRest] = timeouts.mock.calls.find(([, delay]) => delay === 10_000)!;
+    (startRest as () => void)();
+    expect(idleSteps.length).toBe(1);
+    while (idleSteps.length > 0) {
+      const step = idleSteps.shift()!;
+      act(() => step({ didTimeout: false, timeRemaining: () => 10 }));
+    }
+    expect(builtRows().length).toBe(count);
+    expect(scrollEl.scrollHeight).toBe(fullHeight);
   });
 });

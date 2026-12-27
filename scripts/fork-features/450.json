@@ -1,0 +1,15 @@
+{
+  "pr": 450,
+  "title": "fix(server): a message the agent took is no longer shown as failed",
+  "tests": [
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/submit.test.ts",
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/plugin-provider.test.ts",
+    "packages/server/src/server/agent/providers/omp/agent.test.ts",
+    "packages/server/src/server/agent/providers/omp/protocol-session.test.ts",
+    "packages/server/src/server/agent/providers/pi/agent.test.ts",
+    "packages/server/src/server/agent/providers/pi/cli-runtime.test.ts",
+    "packages/server/src/server/message-receipts/index.test.ts"
+  ]
+}

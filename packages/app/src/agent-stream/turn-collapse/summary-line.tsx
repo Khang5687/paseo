@@ -1,4 +1,4 @@
-import { memo, useCallback } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import Summary from "lucide-react-native/icons/summary";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
@@ -18,7 +18,19 @@ export const TurnSummaryLine = memo(function TurnSummaryLine({
   onExpandedChange: (hostId: string, expanded: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const label = useOverviewSummaryLabel(item.tools) || t("turnSummary.details");
+  const { messageCount } = item;
+  const messages = useMemo(
+    () =>
+      messageCount === 0
+        ? []
+        : [
+            t(messageCount === 1 ? "turnSummary.messages.one" : "turnSummary.messages.other", {
+              count: messageCount,
+            }),
+          ],
+    [messageCount, t],
+  );
+  const label = useOverviewSummaryLabel(item.tools, messages) || t("turnSummary.details");
   const hold = useDisclosureHold();
   const toggle = useCallback(
     () => hold(() => onExpandedChange(item.hostId, !item.expanded)),

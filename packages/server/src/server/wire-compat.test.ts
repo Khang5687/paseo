@@ -165,6 +165,9 @@ class EmptyAgentStorage {
   async listByWorkspaces() {
     return [];
   }
+  async listRows() {
+    return [];
+  }
   async lastUserMessageAtByWorkspace() {
     return new Map<string, string>();
   }

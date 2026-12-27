@@ -33,6 +33,12 @@ import {
   startIsolatedHostDaemon,
 } from "../support/helpers/isolated-host-daemon";
 import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
+import {
+  expectNewWorkspaceDraft,
+  fillNewWorkspaceDraft,
+  openGlobalNewWorkspaceComposer,
+  openNewWorkspaceProjectPickerWithShortcut,
+} from "../support/helpers/new-workspace";
 import { expectOpenedProject } from "../support/helpers/project-picker-ui";
 import { connectSeedClient } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
@@ -258,6 +264,26 @@ test.describe("Add project sheet", () => {
       projectPath: projectPickerFixture.projectPath,
     });
     await expectProjectHasNoWorkspaces(projectId);
+  });
+
+  test("words typed in the New workspace form go to the project added from it", async ({
+    page,
+    projectPickerFixture,
+  }) => {
+    await gotoAppShell(page);
+    await openGlobalNewWorkspaceComposer(page);
+    await fillNewWorkspaceDraft(page, "words for the added project");
+    await openNewWorkspaceProjectPickerWithShortcut(page);
+    await page.getByTestId("new-workspace-project-picker-add-project").click();
+    await addProjectFlowInput(page).fill(projectPickerFixture.fuzzyQuery);
+    await expect(addProjectFlow(page)).toContainText(projectPickerFixture.projectName, {
+      timeout: 30_000,
+    });
+    await addProjectFlowSubmit(page).click();
+
+    const projectId = await expectOpenedProject(page, projectPickerFixture.projectName);
+    projectPickerFixture.rememberProjectId(projectId);
+    await expectNewWorkspaceDraft(page, "words for the added project");
   });
 
   test("keyboard navigation keeps the selected row inside the visible results", async ({

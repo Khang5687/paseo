@@ -1,0 +1,6 @@
+{
+  "pr": 296,
+  "title": "feat(app): list archived agents on an all-archived workspace's New tab screen",
+  "tests": [],
+  "retired": "upstream #13152 lists the latest archived agents under the launchers on every New tab screen"
+}

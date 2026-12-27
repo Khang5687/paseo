@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { useMeasuredWidth, type MeasuredWidthReader } from "@/hooks/use-measured-width";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import { MODAL_HANDOFF_MS } from "@/constants/modal-handoff";
 import type { ComboboxDesktopPlacement } from "@/components/ui/combobox";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { CHIP_HEIGHT } from "./chip";
@@ -122,6 +123,10 @@ function openAttachmentEntry(
     return;
   }
   beforeRun?.();
+  if (beforeRun && open.opensModal) {
+    setTimeout(open.run, MODAL_HANDOFF_MS);
+    return;
+  }
   open.run();
 }
 

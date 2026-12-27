@@ -9,6 +9,7 @@ interface FakeFinish {
 interface FakeStart {
   dictationId: string;
   format: string;
+  agentId?: string;
 }
 interface FakeChunk {
   dictationId: string;
@@ -42,8 +43,12 @@ class FakeDaemonClient {
     return this.rawMessageListeners.size;
   }
 
-  async startDictationStream(dictationId: string, format: string): Promise<void> {
-    this.starts.push({ dictationId, format });
+  async startDictationStream(
+    dictationId: string,
+    format: string,
+    options?: { agentId?: string },
+  ): Promise<void> {
+    this.starts.push({ dictationId, format, agentId: options?.agentId });
   }
 
   sendDictationStreamChunk(dictationId: string, seq: number, audio: string, format: string): void {
@@ -160,6 +165,32 @@ describe("DictationStreamSender", () => {
       [0, "seg0"],
       [1, "seg1"],
     ]);
+  });
+
+  it("replays restored segments from seq 0 under the chat's agent id, sending nothing before finish", async () => {
+    const client = new FakeDaemonClient();
+    const sender = new DictationStreamSender({
+      client,
+      format: "audio/pcm;rate=16000;bits=16",
+      agentId: "agent-1",
+      createDictationId: () => "d1",
+    });
+
+    sender.restoreSegments(["seg0", "seg1"]);
+    await tick();
+    expect(client.starts).toEqual([]);
+
+    const result = await sender.finish(sender.getFinalSeq());
+
+    expect(result.text).toBe("ok");
+    expect(client.starts).toEqual([
+      { dictationId: "d1", format: "audio/pcm;rate=16000;bits=16", agentId: "agent-1" },
+    ]);
+    expect(client.chunks.map((c) => [c.seq, c.audio])).toEqual([
+      [0, "seg0"],
+      [1, "seg1"],
+    ]);
+    expect(client.finishes).toEqual([{ dictationId: "d1", finalSeq: 1 }]);
   });
 
   it("finish flushes all queued segments and sends finish with finalSeq", async () => {

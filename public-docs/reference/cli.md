@@ -112,12 +112,16 @@ Alias: `paseo agent logs <id>`. Displays the curated timeline for an agent. `<id
 | `--tail <n>`      | Show the last `n` entries. Defaults to `10` in follow mode; omitted in one-shot mode returns full history. |
 | `--filter <type>` | Filter entries by `tools`, `text`, `errors`, `permissions`, or a timeline type substring.                  |
 | `--since <time>`  | Show entries at or after a timestamp (for example `2026-01-01T00:00:00Z`).                                 |
+| `--seq <n>`       | Print the timeline row containing seq `n` (from a Paseo debug reference) as JSON lines.                    |
+| `--epoch <epoch>` | With `--seq`: fail unless the timeline is still at this epoch.                                             |
+| `--context <k>`   | With `--seq`: also print `k` rows before and after the target.                                             |
 
 With `--json`, one-shot mode returns `{ agentId, items }` and follow mode streams NDJSON.
 
 ```bash
 paseo logs abc123 --tail 20
 paseo logs abc123 -f --filter tools
+paseo logs abc123 --seq 42 --epoch <epoch> --context 2
 ```
 
 :::
@@ -271,22 +275,27 @@ paseo workspace archive ws_123
 
 :::
 
-:::entry[`paseo project <create|ls|rename|delete>` — Manage projects {#paseo-project}]
+:::entry[`paseo project <create|ls|rename|delete|icon>` — Manage projects {#paseo-project}]
 Registers and manages project roots on the selected daemon.
 
-| Subcommand                                 | Flags and behavior                                                                                                                                                                                                   |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paseo project create [path]`              | Register a directory as a project. Defaults to the current directory (pass a daemon-local path when using `--host`).                                                                                                 |
-| `paseo project ls`                         | List projects known to the daemon.                                                                                                                                                                                   |
-| `paseo project rename <project-id> [name]` | Set a custom project display name, or pass `--reset` to revert to the directory name.                                                                                                                                |
-| `paseo project delete <project-id>`        | Archive active workspaces, dispose Paseo-managed worktrees, and remove the project without deleting the project directory. Exits `1` with `PROJECT_REMOVE_BLOCKED` on workspace warnings unless `--force` is passed. |
+| Subcommand                                 | Flags and behavior                                                                                                                                                                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `paseo project create [path]`              | Register a directory as a project. Defaults to the current directory (pass a daemon-local path when using `--host`).                                                                                                                 |
+| `paseo project ls`                         | List projects known to the daemon.                                                                                                                                                                                                   |
+| `paseo project rename <project-id> [name]` | Set a custom project display name, or pass `--reset` to revert to the directory name.                                                                                                                                                |
+| `paseo project delete <project-id>`        | Archive active workspaces, dispose Paseo-managed worktrees, and remove the project without deleting the project directory. Exits `1` with `PROJECT_REMOVE_BLOCKED` on workspace warnings unless `--force` is passed.                 |
+| `paseo project icon [file]`                | Set the project icon from a PNG, JPEG, GIF, WebP or ICO picture (square, up to 1024×1024 pixels and 512 KB), or pass `--automatic` to go back to the automatic icon. Same as Change icon in the app; adds no file to the repository. |
 
 ```bash
 paseo project create ~/dev/my-app
 paseo project ls
 paseo project rename prj_0123456789abcdef "My app"
 paseo project delete prj_0123456789abcdef --force
+paseo project icon ./logo.png
+paseo project icon --automatic --project prj_0123456789abcdef
 ```
+
+The project for `project icon` is the one that holds the current directory (or `--cwd`), including its worktrees; `--project <project-id>` names it by ID instead. With `--host` or `PASEO_HOST`, pass `--cwd` with a path on the daemon's machine, or `--project`; the picture is always read on the CLI machine.
 
 :::
 

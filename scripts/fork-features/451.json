@@ -1,0 +1,5 @@
+{
+  "pr": 451,
+  "title": "fix(omp): turn off OMP's shell trace so a chat no longer dies mid-turn",
+  "tests": ["packages/server/src/server/agent/providers/omp/cli-runtime.test.ts"]
+}

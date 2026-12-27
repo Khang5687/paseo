@@ -299,7 +299,7 @@ it("draws one frame below the expanded Read header", () => {
   expectSingleFrame(header);
 });
 
-it("keeps the inline error heading and message in the destructive color", () => {
+it("keeps the inline error heading and message in the red for words", () => {
   expandRow(() => (
     <ToolCall
       itemId="failed"
@@ -310,7 +310,7 @@ it("keeps the inline error heading and message in the destructive color", () => 
       isLastInSequence
     />
   ));
-  const expected = StyleSheet.create((theme) => ({ error: { color: theme.colors.destructive } }));
+  const expected = StyleSheet.create((theme) => ({ error: { color: theme.colors.statusDanger } }));
   const color = toCssColor(container, expected.error.color);
   expect(getComputedStyle(within(container).getByText("Error")).color).toBe(color);
   expect(getComputedStyle(within(container).getByText("Request failed")).color).toBe(color);

@@ -1,0 +1,8 @@
+{
+  "pr": 691,
+  "title": "feat(app): on a phone the keyboard covers the message box while you type in a card",
+  "tests": [
+    "packages/app/src/composer/dock/internal/capacity.test.ts",
+    "packages/app/src/composer/dock/keyboard-cover.native.browser.test.tsx"
+  ]
+}

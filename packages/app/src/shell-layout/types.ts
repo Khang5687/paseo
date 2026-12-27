@@ -122,6 +122,8 @@ export interface ShellLayout {
   readonly viewport: ViewportSnapshot;
   /** Viewport constraint (>= 600pt): sidebars can dock beside content. */
   readonly canDockSidebars: boolean;
+  /** Viewport constraint: false where the leading sidebar only ever slides over the content. */
+  readonly canDockLeading: boolean;
   readonly division: DesktopDivisionLayout | null;
   /** Effective overlay target reconciled synchronously against solved region placements. */
   readonly effectiveOverlay: ActiveShellOverlay;

@@ -34,7 +34,7 @@ export async function expectInlineWorkingIndicator(page: Page): Promise<void> {
 }
 
 export async function expectRunningAgentChrome(page: Page, title: string): Promise<void> {
-  const tab = page.getByRole("button", { name: title, exact: true });
+  const tab = page.getByRole("tab", { name: title, exact: true });
 
   await expect(tab).toBeVisible({ timeout: 30_000 });
   await expect(tab.getByRole("progressbar", { name: "Agent running" })).toBeVisible({
@@ -67,7 +67,7 @@ export async function expectVisibleAgentSurfacesIdle(page: Page): Promise<void> 
 }
 
 export async function expectAgentSurfacesIdle(page: Page, title: string): Promise<void> {
-  const tab = page.getByRole("button", { name: title, exact: true });
+  const tab = page.getByRole("tab", { name: title, exact: true });
 
   await expect(tab).toBeVisible({ timeout: 30_000 });
   await expect(tab.getByRole("progressbar", { name: "Agent running" })).toHaveCount(0);

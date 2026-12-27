@@ -1,15 +1,27 @@
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import {
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  option,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   buildDiffDocumentModel,
   captureScrollAnchor,
   FILE_HEADER_HEIGHT,
+  fileStatusLabel,
   graphemeBoundaries,
   measureFragments,
   resolveScrollAnchor,
   resolveRelayoutScrollTop,
+  resolveScrollTarget,
   shouldApplyRelayoutScroll,
 } from "./model";
+import { resolveVisibleFileSections } from "./header-layout";
+import { testDiffLabels } from "./testing";
 import type { BuildDiffDocumentModelInput, DiffCell, TextMeasurer } from "./types";
 
 const measurer: TextMeasurer = { measure: (text) => Array.from(text).length * 10 };
@@ -65,10 +77,109 @@ function input(overrides: Partial<BuildDiffDocumentModelInput> = {}): BuildDiffD
       statusWarning: "orange",
       syntax: {},
     },
-    labels: { binary: "Binary", tooLarge: "Too large" },
+    labels: testDiffLabels,
     ...overrides,
   };
 }
+
+it("rule: a changed file with no lines to show says why under its name", () => {
+  assertProperty(
+    property(
+      record({
+        path: constantFrom("src/a.ts", "img/logo.png", "run.sh"),
+        status: constantFrom("ok" as const, "binary" as const, "too_large" as const),
+        isNew: boolean(),
+        isDeleted: boolean(),
+        oldPath: option(constantFrom("src/old.ts"), { nil: undefined }),
+        hunks: constantFrom([], file().hunks),
+      }),
+      (changed) => {
+        const document = buildDiffDocumentModel(
+          input({ files: [{ ...changed, additions: 0, deletions: 0 }] }),
+        );
+        const rows = document.rows.filter((row) => row.kind === "status");
+        const hasLines = changed.status === "ok" && changed.hunks.length > 0;
+        expect(rows.map((row) => row.label.length > 0)).toEqual(hasLines ? [] : [true]);
+        const isPlainMove = changed.status === "ok" && !hasLines && changed.oldPath !== undefined;
+        if (isPlainMove) expect(rows[0]?.label).toContain(changed.oldPath);
+      },
+    ),
+  );
+});
+
+it("tells a picture, an empty new file and a new file mode apart", () => {
+  const label = (overrides: Partial<ParsedDiffFile>) =>
+    fileStatusLabel({ ...file(), hunks: [], ...overrides }, testDiffLabels);
+
+  expect(label({ path: "logo.png", status: "binary" })).toBe("Picture");
+  expect(label({ path: "data.bin", status: "binary" })).toBe("Binary");
+  expect(label({ isNew: true })).toBe("Empty");
+  expect(label({ isDeleted: true })).toBe("Deleted empty");
+  expect(label({ oldPath: "src/b.ts" })).toBe("Moved from: src/b.ts");
+  expect(label({})).toBe("No lines");
+});
+
+describe("files that are still arriving", () => {
+  const arriving = (path: string) => ({ ...file(path), hunks: [], isArriving: true as const });
+  const build = (files: BuildDiffDocumentModelInput["files"]) =>
+    buildDiffDocumentModel(input({ files }));
+
+  it("says a file is loading in place of its lines", () => {
+    const model = build([arriving("a.ts")]);
+    expect(model.rows).toMatchObject([{ kind: "status", label: "Loading" }]);
+  });
+
+  it("keeps the room its lines will need, so few files of a long list are on screen", () => {
+    const files = Array.from({ length: 30 }, (_, index) => {
+      const long = arriving(`${index}.ts`);
+      long.additions = 180;
+      long.deletions = 20;
+      return long;
+    });
+    const model = build(files);
+    const onScreen = resolveVisibleFileSections({
+      files: model.files,
+      scrollTop: 0,
+      viewportHeight: 800,
+      overscan: 1600,
+    });
+    expect(onScreen.files.length).toBeLessThan(3);
+
+    const split = buildDiffDocumentModel(input({ files, layout: "split" }));
+    expect(split.height).toBeLessThan(model.height);
+    expect(buildDiffDocumentModel(input({ files, reuseFrom: [model] })).height).toBe(model.height);
+  });
+
+  it("does not move the line being read when a file above it arrives", () => {
+    const before = build([arriving("a.ts"), file("b.ts")]);
+    const after = build([file("a.ts"), file("b.ts")]);
+    const readingTop = before.files[1]!.bodyTop + 4;
+    expect(resolveRelayoutScrollTop(before, after, readingTop)).toBe(after.files[1]!.bodyTop + 4);
+  });
+
+  it("holds a saved offset until every file above it is in", () => {
+    const whole = build([file("a.ts"), file("b.ts"), file("c.ts")]);
+    const offset = whole.files[1]!.bodyTop + 4;
+    const half = build([arriving("a.ts"), arriving("b.ts"), arriving("c.ts")]);
+    const enough = build([file("a.ts"), file("b.ts"), arriving("c.ts")]);
+    expect(resolveScrollTarget(half, { offset })).toBeNull();
+    expect(resolveScrollTarget(enough, { offset })).toEqual({ scrollTop: offset, isSettled: true });
+  });
+
+  it("follows a jumped-to file until nothing can push it away", () => {
+    const half = build([arriving("a.ts"), file("b.ts"), arriving("c.ts")]);
+    const whole = build([file("a.ts"), file("b.ts"), file("c.ts")]);
+    const target = { path: "b.ts" };
+    expect(resolveScrollTarget(half, target)).toEqual({
+      scrollTop: half.files[1]!.top,
+      isSettled: false,
+    });
+    expect(resolveScrollTarget(whole, target)).toEqual({
+      scrollTop: whole.files[1]!.top,
+      isSettled: true,
+    });
+  });
+});
 
 describe("diff document model", () => {
   it("preserves shaped wrap breaks when joining makes a longer prefix narrower", () => {
@@ -312,6 +423,13 @@ describe("diff document model", () => {
     expect(collapsed.files[0]?.bodyHeight).toBe(0);
     expect(collapsed.files[1]?.bodyHeight).toBeGreaterThan(0);
     expect(collapsed.height).toBeLessThan(expanded.height);
+  });
+
+  it("starts at the first line when the surface names the file itself", () => {
+    const withHeader = buildDiffDocumentModel(input({ files: [file("a.ts")] }));
+    const bare = buildDiffDocumentModel(input({ files: [file("a.ts")], hideFileHeaders: true }));
+    expect(bare.files[0]).toMatchObject({ headerHeight: 0, bodyTop: 0 });
+    expect(bare.height).toBe(withHeader.height - (withHeader.files[0]?.headerHeight ?? 0));
   });
 
   it("reuses unchanged file measurements when collapse state changes", () => {

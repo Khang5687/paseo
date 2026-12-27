@@ -62,7 +62,8 @@ export const sidebarGroupStyles = StyleSheet.create((theme) => {
     name: {
       color: theme.colors.foregroundMuted,
       fontSize: metrics.groupFontSize,
-      lineHeight: metrics.textLine,
+      // The row title's line: at bigger text the section title's cuts the tails of g and y.
+      lineHeight: metrics.titleLine,
       fontWeight: theme.fontWeight.medium,
       minWidth: 0,
       flexShrink: 1,

@@ -1,0 +1,73 @@
+diff --git a/node_modules/react-i18next/dist/es/useTranslation.js b/node_modules/react-i18next/dist/es/useTranslation.js
+index b419686..8b95102 100644
+--- a/node_modules/react-i18next/dist/es/useTranslation.js
++++ b/node_modules/react-i18next/dist/es/useTranslation.js
+@@ -17,7 +17,22 @@ const notReadySnapshot = {
+   ready: false
+ };
+ const dummySubscribe = () => () => {};
+-export const useTranslation = (ns, props = {}) => {
++// Paseo: both as in react-i18next 18. A new default on every call made every render subscribe
++// again, and every component copied the whole i18n instance.
++const noProps = {};
++const languageKey = i18n => `${i18n.language}|${i18n.resolvedLanguage}|${i18n.languages?.join(',')}`;
++let shared = null;
++const wrapI18n = original => {
++  const lang = languageKey(original);
++  if (shared?.original !== original || shared.lang !== lang) {
++    const wrapper = new Proxy(original, {
++      get: (target, prop) => prop === '__original' ? target : Reflect.get(target, prop)
++    });
++    shared = { original, lang, wrapper };
++  }
++  return shared.wrapper;
++};
++export const useTranslation = (ns, props = noProps) => {
+   const {
+     i18n: i18nFromProps
+   } = props;
+@@ -102,43 +117,8 @@ export const useTranslation = (ns, props = {}) => {
+     }
+   }, [i18n, props.lng, namespaces, ready, useSuspense, loadCount]);
+   const finalI18n = i18n || {};
+-  const wrapperRef = useRef(null);
+-  const wrapperLangRef = useRef();
+-  const createI18nWrapper = original => {
+-    const descriptors = Object.getOwnPropertyDescriptors(original);
+-    if (descriptors.__original) delete descriptors.__original;
+-    const wrapper = Object.create(Object.getPrototypeOf(original), descriptors);
+-    if (!Object.prototype.hasOwnProperty.call(wrapper, '__original')) {
+-      try {
+-        Object.defineProperty(wrapper, '__original', {
+-          value: original,
+-          writable: false,
+-          enumerable: false,
+-          configurable: false
+-        });
+-      } catch (_) {}
+-    }
+-    return wrapper;
+-  };
+   const ret = useMemo(() => {
+-    const original = finalI18n;
+-    const lang = original?.language;
+-    let i18nWrapper = original;
+-    if (original) {
+-      if (wrapperRef.current && wrapperRef.current.__original === original) {
+-        if (wrapperLangRef.current !== lang) {
+-          i18nWrapper = createI18nWrapper(original);
+-          wrapperRef.current = i18nWrapper;
+-          wrapperLangRef.current = lang;
+-        } else {
+-          i18nWrapper = wrapperRef.current;
+-        }
+-      } else {
+-        i18nWrapper = createI18nWrapper(original);
+-        wrapperRef.current = i18nWrapper;
+-        wrapperLangRef.current = lang;
+-      }
+-    }
++    const i18nWrapper = wrapI18n(finalI18n);
+     const effectiveT = !ready && !useSuspense ? (...args) => {
+       warnOnce(i18n, 'USE_T_BEFORE_READY', 'useTranslation: t was called before ready. When using useSuspense: false, make sure to check the ready flag before using t.');
+       return t(...args);

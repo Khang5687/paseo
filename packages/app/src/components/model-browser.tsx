@@ -889,13 +889,16 @@ export function ModelRow({
   onEditProfiles?: () => void;
 }) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const [isHovered, setIsHovered] = useState(false);
   const leadingSlot = useMemo(
     () => <ModelProviderGlyph provider={row.provider} serverId={serverId} size={ICON_SIZE.sm} />,
     [row.provider, serverId],
   );
 
-  const description = showProviderLabel ? buildProviderQualifiedDescription(row) : row.description;
+  // Beside the name a phone has room for a word or two of the description, which says nothing.
+  const ownDescription = isCompact ? undefined : row.description;
+  const description = showProviderLabel ? buildProviderQualifiedDescription(row) : ownDescription;
   const primary = profiledRows[profiledRows.length - 1];
 
   const handleCreateProfile = useCallback(() => {
@@ -1001,7 +1004,6 @@ export function ModelRow({
     [isActive],
   );
 
-  const isCompact = useIsCompactFormFactor();
   return (
     <View
       style={[styles.modelRowHoverBoundary, styles.browserModelRow]}
@@ -1461,6 +1463,11 @@ function IndependentModelList({
       activeModelIndex,
     }),
     hasHeader: Boolean(header),
+    // Pressing a row focuses it on pointer down, which activates it. Until the list has
+    // reported which rows are fully visible, a reveal would guess and center the row, moving
+    // it out from under the pointer before release, so the browser sends the click to the
+    // list and the press never selects. Wait for the visible rows instead.
+    waitForViewable: true,
     listKey: rows,
   });
 
@@ -1474,6 +1481,10 @@ function IndependentModelList({
         ListHeaderComponent={header}
         keyExtractor={getModelRowKey}
         onScrollToIndexFailed={reveal.onScrollToIndexFailed}
+        // Without getItemLayout the list only scrolls as far as it has measured, so revealing an
+        // unmeasured row (ArrowUp wrapping to the end of a long catalog) advances one render
+        // batch at a time. Every content growth must retry or the reveal stalls.
+        onContentSizeChange={reveal.onContentSizeChange}
         onViewableItemsChanged={reveal.onViewableItemsChanged}
         viewabilityConfig={reveal.viewabilityConfig}
         style={styles.virtualizedModelList}

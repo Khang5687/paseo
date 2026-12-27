@@ -126,6 +126,7 @@ test("sidebar switch records the destination commit, readiness and root renders 
     dismissKeyboard: () => advance(1),
     closeWorkspaceSidebar: () => {},
     workspaceExists: () => true,
+    isWorkspaceBuilt: () => false,
     navigateToWorkspace: () => {},
   });
   const render = (actualDuration: number, id = "App") =>

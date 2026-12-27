@@ -1,0 +1,8 @@
+{
+  "pr": 331,
+  "title": "fix(app): tag a dictated first message of a new chat as spoken",
+  "tests": [
+    "packages/app/src/composer/draft/create-flow.test.ts",
+    "packages/server/src/server/agent/prompt-attachments.test.ts"
+  ]
+}

@@ -14,6 +14,7 @@ const OVERRIDES = { prepare: () => noop, navigate: noop };
 
 /** Switches into `workspace` the way navigation does. Render the subject under `Provider`. */
 export function createSwitchDriver(workspace: WorkspaceRef) {
+  let destination = workspace;
   let controller: WorkspaceSwitchController | null = null;
   let waitForSwitch: (() => Promise<void>) | null = null;
   function Probe() {
@@ -34,11 +35,19 @@ export function createSwitchDriver(workspace: WorkspaceRef) {
         </WorkspaceSwitchProvider>
       );
     },
-    begin: () => act(async () => mounted().begin(workspace, noop)),
+    /** Goes to the driver's workspace, or to `to`. */
+    begin: (to = workspace) =>
+      act(async () => {
+        destination = to;
+        mounted().begin(to, noop);
+      }),
     /** The destination lays out and shows its chat, which ends the switch. */
     reveal: () =>
       act(async () => {
-        const opening = mounted().getOpeningDestination(workspace.serverId, workspace.workspaceId);
+        const opening = mounted().getOpeningDestination(
+          destination.serverId,
+          destination.workspaceId,
+        );
         if (!opening) throw new Error("no switch is in flight");
         opening.laidOut();
         opening.present({ kind: "fallthrough", view: "chat" });

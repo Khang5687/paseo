@@ -18,6 +18,7 @@ import {
 } from "../support/helpers/questions";
 import { openMobileAgentSidebar } from "../support/helpers/sidebar";
 import {
+  expectTimelineBackAtPrompt,
   expectTimelinePromptVisible,
   seedLongMockAgentTimeline,
 } from "../support/helpers/timeline-pagination";
@@ -218,6 +219,180 @@ test("a retained chat preserves an intentional reading position", async ({ page 
       .toBeLessThanOrEqual(24);
   } finally {
     await Promise.allSettled([longChat.cleanup(), otherWorkspace.cleanup()]);
+  }
+});
+
+test("the chat opens where he was reading after the app starts again", async ({ page }) => {
+  test.setTimeout(240_000);
+  const longChat = await seedLongMockAgentTimeline({ turns: 30 });
+
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentChat(page, longChat);
+    await expectTimelinePromptVisible(page, longChat.newestPrompt);
+    await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
+    const timeline = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
+    const readPrompt = await timeline.evaluate((root) => {
+      const top = root.getBoundingClientRect().top;
+      const messages = [...root.querySelectorAll('[data-testid="user-message"]')];
+      return messages.find((message) => message.getBoundingClientRect().top >= top)?.textContent;
+    });
+    expect(readPrompt).toBeTruthy();
+    // The place is kept a moment after the scroll rests.
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? ""))
+      .toContain(longChat.agentId);
+
+    await page.reload();
+
+    await expect(
+      timeline.getByTestId("user-message").filter({ hasText: readPrompt! }),
+    ).toBeInViewport({ timeout: 60_000 });
+    await expect
+      .poll(async () => (await readScrollMetrics(page)).distanceFromBottom)
+      .toBeGreaterThan(300);
+  } finally {
+    await longChat.cleanup();
+  }
+});
+
+const LONG_TEXT =
+  "This part explains one step of the plan in plain words, with a file and a reason. ";
+/** Answers get their height late: Markdown and math load, a code block is measured. */
+const LATE_PARTS = [
+  LONG_TEXT.repeat(18),
+  "$$\\int_0^1 \\frac{x^2 + 1}{\\sqrt{x}}\\,dx = \\sum_{k=0}^{n} \\binom{n}{k}$$",
+  `\`\`\`ts\n${"export const value = compute(1, 2, 3);\n".repeat(12)}\`\`\``,
+];
+
+async function seedLongAnswers(): Promise<MockAgentWorkspace> {
+  const answers = Array.from(
+    { length: 14 },
+    (_, index) =>
+      `Answer ${index + 1}.\n\n${LONG_TEXT.repeat(6)}\n\n${LATE_PARTS[index % LATE_PARTS.length]}`,
+  );
+  const agent = await seedMockAgentWorkspace({
+    repoPrefix: "scroll-return-long-answers-",
+    title: "Long answers",
+    initialPrompt: "Question 1",
+    featureValues: { mockAssistantResponses: answers },
+  });
+  await agent.client.waitForFinish(agent.agentId, 30_000);
+  for (let index = 2; index <= answers.length; index += 1) {
+    await agent.client.sendAgentMessage(agent.agentId, `Question ${index}`);
+    await agent.client.waitForFinish(agent.agentId, 30_000);
+  }
+  return agent;
+}
+
+/** The message at the top of the screen, and the one the device keeps as his place. */
+function readPlace(page: Page, agentId: string) {
+  return page.evaluate((id) => {
+    const scroll = [
+      ...document.querySelectorAll<HTMLElement>('[data-testid="agent-chat-scroll"]'),
+    ].find((element) => element.getClientRects().length > 0);
+    if (!scroll) return null;
+    const top = scroll.getBoundingClientRect().top;
+    const row = [...scroll.querySelectorAll<HTMLElement>("[data-message-id]")]
+      .map((element) => ({ element, box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.height > 0 && box.bottom - top > 12)
+      .sort((a, b) => a.box.top - b.box.top)[0];
+    const kept = JSON.parse(localStorage.getItem("chat-reading-places") ?? "{}");
+    const places: Record<string, { seq: number }> = kept.state?.places ?? {};
+    const entry = Object.entries(places).find(([key]) => key.includes(id));
+    return { messageId: row?.element.dataset.messageId, seq: entry?.[1].seq };
+  }, agentId);
+}
+
+async function expectPlace(
+  page: Page,
+  agentId: string,
+  place: Awaited<ReturnType<typeof readPlace>>,
+): Promise<void> {
+  await expect.poll(() => readPlace(page, agentId), { timeout: 60_000 }).toEqual(place);
+  // Rows that grow after the chat opened must not move him, and a wrong place must not be kept.
+  await page.waitForTimeout(2_500);
+  expect(await readPlace(page, agentId)).toEqual(place);
+}
+
+async function scrollToSomePlace(page: Page, agentId: string, deltaY: number) {
+  await scrollChatAwayFromBottom(page, { deltaY, minDistanceFromBottom: 300 });
+  await page.waitForTimeout(1_500);
+  const place = await readPlace(page, agentId);
+  expect(place?.messageId).toBeTruthy();
+  expect(place?.seq).toBeGreaterThan(0);
+  return place;
+}
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1440, height: 900 },
+]) {
+  test(`opened again and again at ${viewport.width} wide, he is where he was`, async ({ page }) => {
+    test.setTimeout(300_000);
+    const agent = await seedLongAnswers();
+
+    try {
+      await page.setViewportSize(viewport);
+      await openAgentChat(page, agent);
+      await expect(page.getByText("Answer 14.").first()).toBeVisible({ timeout: 30_000 });
+      await expectChatAtBottom(page);
+
+      for (const deltaY of [-700, -1_300, -1_600]) {
+        const place = await scrollToSomePlace(page, agent.agentId, deltaY);
+        for (let reload = 0; reload < 2; reload += 1) {
+          await page.reload();
+          await expectPlace(page, agent.agentId, place);
+        }
+      }
+    } finally {
+      await agent.cleanup();
+    }
+  });
+}
+
+test("half the window and back keeps the place", async ({ page }) => {
+  test.setTimeout(240_000);
+  const agent = await seedLongAnswers();
+
+  try {
+    await page.setViewportSize({ width: 1024, height: 844 });
+    await openAgentChat(page, agent);
+    await expect(page.getByText("Answer 14.").first()).toBeVisible({ timeout: 30_000 });
+    await expectChatAtBottom(page);
+    const place = await scrollToSomePlace(page, agent.agentId, -2_000);
+
+    for (const width of [507, 1024, 507, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expectPlace(page, agent.agentId, place);
+    }
+  } finally {
+    await agent.cleanup();
+  }
+});
+
+test("the chat opens where he was reading when the device does not have that place", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const longChat = await seedLongMockAgentTimeline({ turns: 30 });
+
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentChat(page, longChat);
+    await expectTimelinePromptVisible(page, longChat.newestPrompt);
+    await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
+    const readPlaces = () => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? "");
+    await expect.poll(readPlaces).toContain(longChat.agentId);
+    // A jump would leave its page on the device, so the place is written by hand: his message 5.
+    const places = (await readPlaces()).replace(/"seq":\d+/, '"seq":9');
+    await page.evaluate((value) => localStorage.setItem("chat-reading-places", value), places);
+
+    await page.reload();
+
+    await expectTimelineBackAtPrompt(page, longChat.prompts[4]);
+  } finally {
+    await longChat.cleanup();
   }
 });
 

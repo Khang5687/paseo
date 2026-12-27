@@ -9,30 +9,12 @@ export interface BulkClosableTabGroups {
   otherTabs: Array<{ tabId: string; target: WorkspaceTabDescriptor["target"] }>;
 }
 
-export interface BulkCloseConfirmationLabels {
-  all: (input: { agents: number; terminals: number; tabs: number }) => string;
-  agentsAndTerminals: (input: { agents: number; terminals: number }) => string;
-  terminalsAndTabs: (input: { terminals: number; tabs: number }) => string;
-  agentsAndTabs: (input: { agents: number; tabs: number }) => string;
-  terminals: (input: { terminals: number }) => string;
-  tabs: (input: { tabs: number }) => string;
-  agents: (input: { agents: number }) => string;
-}
+const BULK_COPY = "workspace.tabs.confirmations.bulk";
 
-export const DEFAULT_BULK_CLOSE_CONFIRMATION_LABELS: BulkCloseConfirmationLabels = {
-  all: ({ agents, terminals, tabs }) =>
-    `This will archive ${agents} agent(s), close ${terminals} terminal(s), and close ${tabs} tab(s). Any running process in a closed terminal will be stopped immediately.`,
-  agentsAndTerminals: ({ agents, terminals }) =>
-    `This will archive ${agents} agent(s) and close ${terminals} terminal(s). Any running process in a closed terminal will be stopped immediately.`,
-  terminalsAndTabs: ({ terminals, tabs }) =>
-    `This will close ${terminals} terminal(s) and close ${tabs} tab(s). Any running process in a closed terminal will be stopped immediately.`,
-  agentsAndTabs: ({ agents, tabs }) =>
-    `This will archive ${agents} agent(s) and close ${tabs} tab(s).`,
-  terminals: ({ terminals }) =>
-    `This will close ${terminals} terminal(s). Any running process in a closed terminal will be stopped immediately.`,
-  tabs: ({ tabs }) => `This will close ${tabs} tab(s).`,
-  agents: ({ agents }) => `This will archive ${agents} agent(s).`,
-};
+/** "1 agent", "2 agents". */
+function counted(noun: "agent" | "terminal" | "tab", count: number): string {
+  return i18n.t(`${BULK_COPY}.${noun}${count === 1 ? "One" : "Many"}`, { count });
+}
 
 interface CloseBulkWorkspaceTabsInput {
   client: Pick<DaemonClient, "closeItems"> | null;
@@ -76,44 +58,36 @@ export function classifyBulkClosableTabs(
   return groups;
 }
 
-export function buildBulkCloseConfirmationMessage(
-  input: BulkClosableTabGroups,
-  labels: BulkCloseConfirmationLabels = DEFAULT_BULK_CLOSE_CONFIRMATION_LABELS,
-): string {
+export function buildBulkCloseConfirmationMessage(input: BulkClosableTabGroups): string {
   const { archiveAgentTabs, layoutOnlyAgentTabs, terminalTabs, otherTabs } = input;
+  const agentCount = archiveAgentTabs.length;
+  const terminalCount = terminalTabs.length;
   const tabCount = layoutOnlyAgentTabs.length + otherTabs.length;
-  if (archiveAgentTabs.length > 0 && terminalTabs.length > 0 && tabCount > 0) {
-    return labels.all({
-      agents: archiveAgentTabs.length,
-      terminals: terminalTabs.length,
-      tabs: tabCount,
-    });
+  const agents = counted("agent", agentCount);
+  const terminals = counted("terminal", terminalCount);
+  const tabs = counted("tab", tabCount);
+  if (agentCount > 0 && terminalCount > 0 && tabCount > 0) {
+    return i18n.t(`${BULK_COPY}.all`, { agents, terminals, tabs });
   }
-  if (archiveAgentTabs.length > 0 && terminalTabs.length > 0) {
-    return labels.agentsAndTerminals({
-      agents: archiveAgentTabs.length,
-      terminals: terminalTabs.length,
-    });
+  if (agentCount > 0 && terminalCount > 0) {
+    return i18n.t(`${BULK_COPY}.agentsAndTerminals`, { agents, terminals });
   }
-  if (terminalTabs.length > 0 && tabCount > 0) {
-    return labels.terminalsAndTabs({
-      terminals: terminalTabs.length,
-      tabs: tabCount,
-    });
+  if (terminalCount > 0 && tabCount > 0) {
+    return i18n.t(`${BULK_COPY}.terminalsAndTabs`, { terminals, tabs });
   }
-  if (archiveAgentTabs.length > 0 && tabCount > 0) {
-    return labels.agentsAndTabs({
-      agents: archiveAgentTabs.length,
-      tabs: tabCount,
-    });
+  if (agentCount > 0 && tabCount > 0) {
+    return i18n.t(`${BULK_COPY}.agentsAndTabs`, { agents, tabs });
   }
-  if (terminalTabs.length > 0) {
-    return labels.terminals({ terminals: terminalTabs.length });
-  }
-  if (tabCount > 0) {
-    return labels.tabs({ tabs: tabCount });
-  }
-  return labels.agents({ agents: archiveAgentTabs.length });
+  if (terminalCount > 0) return i18n.t(`${BULK_COPY}.terminals`, { terminals });
+  if (tabCount > 0) return i18n.t(`${BULK_COPY}.tabs`, { tabs });
+  return i18n.t(`${BULK_COPY}.agents`, { agents });
+}
+
+/** Said when tabs in the batch hold drafts that closing throws away. */
+export function describeUnsavedTabs(count: number): string {
+  return i18n.t(`workspace.tabs.confirmations.bulkUnsaved${count === 1 ? "One" : "Many"}`, {
+    count,
+  });
 }
 
 export function closeBulkWorkspaceTabs(input: CloseBulkWorkspaceTabsInput): void {

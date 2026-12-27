@@ -17,9 +17,18 @@ interface DrainWaitResult {
   kind: "signaled" | "timed-out";
 }
 
+export interface DictationStreamStartOptions {
+  /** The chat the dictation is for, so the daemon files it in that chat's voice trace. */
+  agentId?: string;
+}
+
 export interface DictationStreamClient {
   readonly isConnected: boolean;
-  startDictationStream(dictationId: string, format: string): Promise<void>;
+  startDictationStream(
+    dictationId: string,
+    format: string,
+    options?: DictationStreamStartOptions,
+  ): Promise<void>;
   sendDictationStreamChunk(dictationId: string, seq: number, audio: string, format: string): void;
   finishDictationStream(
     dictationId: string,
@@ -32,6 +41,7 @@ export interface DictationStreamClient {
 export interface DictationStreamSenderParams {
   client: DictationStreamClient | null;
   format: string;
+  agentId?: string;
   createDictationId?: () => string;
 }
 
@@ -56,6 +66,7 @@ export class DictationStreamSender {
   private client: DictationStreamClient | null = null;
   private readonly format: string;
   private readonly createDictationId: () => string;
+  private agentId: string | undefined;
 
   private dictationId: string | null = null;
   private sendSeq = 0;
@@ -72,8 +83,14 @@ export class DictationStreamSender {
 
   constructor(params: DictationStreamSenderParams) {
     this.format = params.format;
+    this.agentId = params.agentId;
     this.createDictationId = params.createDictationId ?? generateMessageId;
     this.setClient(params.client);
+  }
+
+  /** Applies from the next stream start. */
+  setAgentId(agentId: string | undefined): void {
+    this.agentId = agentId;
   }
 
   setClient(client: DictationStreamClient | null): void {
@@ -119,6 +136,16 @@ export class DictationStreamSender {
 
   hasSegments(): boolean {
     return this.segments.length > 0;
+  }
+
+  getSegments(): readonly string[] {
+    return this.segments;
+  }
+
+  /** Replaces the buffer with audio from an earlier session, for `finish` to replay. Sends nothing. */
+  restoreSegments(segments: readonly string[]): void {
+    this.resetStreamForReplay();
+    this.segments = [...segments];
   }
 
   clearAll(): void {
@@ -207,7 +234,7 @@ export class DictationStreamSender {
     this.streamError = null;
 
     const start = (async () => {
-      await client.startDictationStream(dictationId, this.format);
+      await client.startDictationStream(dictationId, this.format, { agentId: this.agentId });
       if (this.startGeneration !== generation) {
         return;
       }

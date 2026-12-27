@@ -1,6 +1,10 @@
 import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
 import type { DaemonPermission } from "@getpaseo/protocol/daemon-permissions";
-import type { AgentAttachment, QueuedProviderSwitch } from "@getpaseo/protocol/messages";
+import type {
+  AgentAttachment,
+  InlineAttachmentRef,
+  QueuedProviderSwitch,
+} from "@getpaseo/protocol/messages";
 import type { PluginAccount, PluginCallOrigin } from "@getpaseo/plugin/server";
 import type { AgentPromptSource } from "./envelope.js";
 
@@ -97,6 +101,8 @@ export interface PersistedQueuedMessage {
   enqueuedAt: string;
   text: string;
   attachments: AgentAttachment[];
+  /** Fork: which of `attachments` each inline label such as `[File #1]` in the text means. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
   source: AgentPromptSource | null;
   /** Unified sender account (human or service), persisted in `author_json`. */
   author?: QueuedMessageSender;
@@ -142,6 +148,16 @@ export type WithdrawStoreResult =
   | { status: "not_found" }
   | { status: "already_dispatching" };
 
+/** Fork: the owner dragged a queued message to a new place in line. */
+export type MoveStoreResult =
+  | {
+      status: "moved";
+      /** Full recipient queue after the move, in ascending `seq` order. */
+      items: PersistedQueuedMessage[];
+    }
+  | { status: "not_found" }
+  | { status: "already_dispatching" };
+
 /**
  * Durable persistence boundary for per-recipient queued messages.
  * Implementations serialize mutations per recipient and own sequence assignment,
@@ -166,6 +182,11 @@ export interface AgentMessageQueueStore {
     urgency: QueuedMessageUrgency,
   ): Promise<PromoteStoreResult>;
   withdraw(recipientId: string, id: string): Promise<WithdrawStoreResult>;
+  /**
+   * Fork: put a queued message at `toIndex` of the recipient's queue (clamped). The items keep
+   * the seqs they had; only which item holds which seq changes.
+   */
+  move(recipientId: string, id: string, toIndex: number): Promise<MoveStoreResult>;
   remove(recipientId: string, ids: readonly string[]): Promise<void>;
   clearRecipient(recipientId: string): Promise<PersistedQueuedMessage[]>;
 }

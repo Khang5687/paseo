@@ -125,7 +125,9 @@ function classifyProbeError(error: unknown): boolean {
   const err = error as NodeJS.ErrnoException & {
     killed?: boolean;
   };
-  if (err.killed) {
+  // ETIMEDOUT: the process launcher got no answer in time. That says the host is busy, not that
+  // the executable is missing.
+  if (err.killed || err.code === "ETIMEDOUT") {
     return true;
   }
   if (typeof err.code === "number") {

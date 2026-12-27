@@ -1,9 +1,11 @@
 import * as Clipboard from "expo-clipboard";
 import { resolveTerminalProfileLaunch } from "@getpaseo/protocol/terminal-profiles";
+import { renameAgent } from "@/chat-menu/rename-chat";
 import { getIsElectron } from "@/constants/platform";
 import { createWorkspaceBrowser, getBrowserRecord } from "@/desktop/browser/store";
 import { queryClient } from "@/data/query-client";
 import { i18n } from "@/i18n/i18next";
+import { terminalTabLabel } from "@/panels/tab-labels";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import {
   buildTerminalsQueryKey,
@@ -158,7 +160,7 @@ const PRODUCTION_RENAMES: WorkspaceHostPort["renames"] = {
         buildTerminalsQueryKey(serverId, directory, workspaceId),
       );
       const terminal = payload?.terminals.find((entry) => entry.id === subject.terminalId);
-      return terminal?.title ?? terminal?.name ?? "";
+      return terminalTabLabel(terminal, "");
     }
     const agent = useSessionStore.getState().sessions[serverId]?.agents?.get(subject.agentId);
     return agent?.title ?? "";
@@ -173,9 +175,7 @@ const PRODUCTION_RENAMES: WorkspaceHostPort["renames"] = {
       refreshTerminalList({ serverId, workspaceId, directory });
       return;
     }
-    await client.updateAgent(subject.agentId, { name: title });
-    void queryClient.invalidateQueries({ queryKey: ["sidebarAgentsList", serverId] });
-    void queryClient.invalidateQueries({ queryKey: ["allAgents", serverId] });
+    await renameAgent({ client, queryClient, serverId, agentId: subject.agentId, name: title });
   },
 };
 

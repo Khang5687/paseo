@@ -1,0 +1,5 @@
+{
+  "pr": 648,
+  "title": "feat(fork): every unit and browser test of main runs once a week",
+  "tests": ["scripts/fork-check-github.test.mjs", "scripts/fork-lib.test.mjs"]
+}

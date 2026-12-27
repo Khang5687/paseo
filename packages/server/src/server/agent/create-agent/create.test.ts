@@ -555,7 +555,7 @@ test("session create records inline images on the first user message", async () 
         (item) => item.type === "user_message",
       );
       expect(firstMessage?.images).toMatchObject([
-        { fileName: "image.png", mimeType: "image/png" },
+        { fileName: "image-1.png", mimeType: "image/png" },
       ]);
     });
   } finally {

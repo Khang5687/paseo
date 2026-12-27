@@ -128,12 +128,22 @@ import {
 } from "./forge-web.js";
 import type { SshHostnameResolver } from "../utils/ssh-hostname.js";
 import { checkoutLiteFromGitSnapshot } from "./workspace-registry-model.js";
+import { noteWork } from "./stop-recorder.js";
 import { createWatcherLivenessCanary } from "./watcher-liveness-canary.js";
 
 const WORKSPACE_GIT_WATCH_DEBOUNCE_MS = 1_000;
 // A target outlives its last listener this long, so a reconnecting client reuses its snapshot
 // and watchers instead of re-reading every checkout.
 const WORKSPACE_GIT_RELEASE_GRACE_MS = 90_000;
+// Attaching a working-tree watch walks every folder of the checkout. A phone leaves and comes back
+// every few minutes, and a checkout is observed only while a chat in it works, so the watch stays
+// attached this long after its last user. Its events refresh nothing until somebody uses it again.
+// Windows closes it at once: an open watch can keep the folder from being deleted.
+const WORKING_TREE_WATCH_IDLE_MS = process.platform === "win32" ? 0 : 30 * 60_000;
+const MAX_IDLE_WORKING_TREE_WATCHES = 8;
+// Past this many changes, following an unused tree (a clone, an install, the removal of a
+// worktree) costs more than walking it again.
+const MAX_IDLE_WORKING_TREE_CHANGES = 1_000;
 export const BACKGROUND_GIT_FETCH_INTERVAL_MS = 180_000;
 export const BACKGROUND_GIT_FETCH_MAX_BACKOFF_MS = 3_600_000;
 const FETCH_METADATA_ECHO_TTL_MS = 5_000;
@@ -746,6 +756,7 @@ interface WorkspaceGitServiceDependencies {
   getWorkspaceGitSelfHealPhaseMs: typeof getWorkspaceGitObservationReensurePhaseMs;
   createWatcherLivenessCanary: typeof createWatcherLivenessCanary;
   workspaceFolderExists: (cwd: string) => Promise<boolean>;
+  readFolderIdentity: typeof readFolderIdentity;
   now: () => Date;
   monotonicNow: () => number;
   /** Uniform in [0, 1); spreads watcher recovery retries. */
@@ -761,6 +772,27 @@ interface WorkspaceGitServiceOptions {
   deps?: Partial<WorkspaceGitServiceDependencies>;
   /** How long a workspace target outlives its last listener; 0 releases it immediately. */
   releaseGraceMs?: number;
+  /** How long a working-tree watch outlives its last user; 0 closes it immediately. */
+  workingTreeWatchIdleMs?: number;
+}
+
+/**
+ * A watch hangs on the folder it was attached to. When that folder is deleted, moved away or
+ * swapped, the watch stays quiet and reports nothing, so whoever takes up an unused watch compares
+ * the folder at its path. Inode numbers are used again, hence the time of birth.
+ */
+async function readFolderIdentity(path: string): Promise<string | null> {
+  try {
+    const { dev, ino, birthtimeNs } = await stat(path, { bigint: true });
+    return `${dev}:${ino}:${birthtimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The system hands out no more file watches (inotify's limit for each user). */
+function isWatchLimitReached(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOSPC";
 }
 
 class WorkspaceGitServiceDisposedError extends Error {
@@ -954,6 +986,12 @@ interface WorkingTreeWatchTarget {
   fallbackPollQuietTickCount: number;
   recovery: WatchRecoveryState;
   listeners: Set<() => void>;
+  /** The folder the watch was attached to; see `readFolderIdentity`. */
+  folderIdentity: string | null;
+  /** Runs while somebody takes up an unused watch; the watch can be closed when it ends. */
+  folderCheck: Promise<void> | null;
+  /** Set while the watch is kept without a workspace or listener. */
+  idle: { timer: NodeJS.Timeout; changeCount: number } | null;
   closed: boolean;
 }
 
@@ -1039,6 +1077,7 @@ function buildDefaultWorkspaceGitServiceDeps(
     getWorkspaceGitSelfHealPhaseMs: getWorkspaceGitObservationReensurePhaseMs,
     createWatcherLivenessCanary,
     workspaceFolderExists,
+    readFolderIdentity,
     now: () => new Date(),
     monotonicNow: () => performance.now(),
     random: Math.random,
@@ -1096,6 +1135,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   private readonly paseoHome: string;
   private readonly worktreesRoot: string | undefined;
   private readonly releaseGraceMs: number;
+  private readonly workingTreeWatchIdleMs: number;
   private readonly fileObserver: FileObserver;
   private readonly deps: WorkspaceGitServiceDependencies;
   private readonly forgeResolver: ForgeResolver;
@@ -1170,6 +1210,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     this.paseoHome = options.paseoHome;
     this.worktreesRoot = options.worktreesRoot;
     this.releaseGraceMs = options.releaseGraceMs ?? WORKSPACE_GIT_RELEASE_GRACE_MS;
+    this.workingTreeWatchIdleMs = options.workingTreeWatchIdleMs ?? WORKING_TREE_WATCH_IDLE_MS;
     this.fileObserver = options.fileObserver ?? createFileObserver();
     this.deps = resolveWorkspaceGitServiceDeps({
       subscribe: this.fileObserver.subscribe.bind(this.fileObserver),
@@ -1823,6 +1864,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     cwd = resolve(cwd);
     const target = await this.ensureWorkingTreeWatchTarget(cwd);
     target.listeners.add(onChange);
+    this.endWorkingTreeWatchIdle(target);
 
     return {
       repoRoot: target.repoRoot,
@@ -2044,7 +2086,35 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     return entry;
   }
 
-  private ensureWorkingTreeWatchTarget(
+  private async ensureWorkingTreeWatchTarget(
+    cwd: string,
+    options?: { knownRepoRoot?: string | null },
+  ): Promise<WorkingTreeWatchTarget> {
+    const aliased = this.workingTreeWatchAliases.get(cwd);
+    if (aliased && aliased !== cwd && this.workingTreeWatchTargets.get(aliased)?.idle) {
+      // A folder inside that checkout can have become a checkout of its own while nobody looked.
+      this.workingTreeWatchAliases.delete(cwd);
+    }
+    const target = await this.findOrCreateWorkingTreeWatchTarget(cwd, options);
+    if (target.idle) {
+      // Before the wait, so that nothing closes the watch under the one who takes it up.
+      this.endWorkingTreeWatchIdle(target);
+      target.folderCheck = this.discardWorkingTreeWatchOfOtherFolder(target).finally(() => {
+        target.folderCheck = null;
+      });
+    }
+    await target.folderCheck;
+    return target.closed ? this.findOrCreateWorkingTreeWatchTarget(cwd, options) : target;
+  }
+
+  private async discardWorkingTreeWatchOfOtherFolder(
+    target: WorkingTreeWatchTarget,
+  ): Promise<void> {
+    const identity = await this.deps.readFolderIdentity(target.watchPath);
+    if (identity !== target.folderIdentity) this.discardWorkingTreeWatchTarget(target);
+  }
+
+  private findOrCreateWorkingTreeWatchTarget(
     cwd: string,
     options?: { knownRepoRoot?: string | null },
   ): Promise<WorkingTreeWatchTarget> {
@@ -2334,7 +2404,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     });
     const workingTreeTarget = await workingTreeTargetPromise;
     if (!this.isActiveObservedWorkspaceTarget(target)) {
-      queueMicrotask(() => this.closeWorkingTreeWatchTargetIfUnused(workingTreeTarget));
+      queueMicrotask(() => this.releaseWorkingTreeWatchTargetIfUnused(workingTreeTarget));
       return;
     }
     if (target.workingTreeWatchTarget !== workingTreeTarget) {
@@ -2344,6 +2414,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       target.workingTreeWatchTarget = workingTreeTarget;
     }
     workingTreeTarget.workspaceKeys.add(target.cwd);
+    this.endWorkingTreeWatchIdle(workingTreeTarget);
 
     if (!facts.isGit || !facts.absoluteGitDir) {
       target.observationSetupComplete = true;
@@ -2606,6 +2677,9 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         setupKey: `working-tree:${paths.identity}`,
       },
       listeners: new Set(),
+      folderIdentity: null,
+      folderCheck: null,
+      idle: null,
       closed: false,
     };
 
@@ -2781,6 +2855,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       }
     };
     try {
+      // Before the watch: a folder that is swapped in between then reads as another one.
+      target.folderIdentity = await this.deps.readFolderIdentity(target.watchPath);
       const admitted = await this.subscribeWhenAdmitted(
         { target, admit: options?.admit },
         target.watchPath,
@@ -2798,6 +2874,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
             }
             watcherError = error;
             this.watcherErrorCallbackCount += 1;
+            if (target.idle) {
+              // Nobody waits for this tree, so nobody pays for polling or recovery.
+              this.discardWorkingTreeWatchTarget(target);
+              return;
+            }
             retryAfterLimit = this.adoptChangesPrecisionAfterLimit(target, error);
             if (retryAfterLimit) {
               if (activeSubscription) {
@@ -2827,6 +2908,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
             events.some((event) => target.paths.matches(event.path));
           events = this.relevantWorkingTreeEvents(target, events);
           if (events.length === 0 && !burstDropped) return;
+          this.countIdleWorkingTreeChanges(target, burstDropped ? Infinity : events.length);
+          if (target.closed) return;
           const discovered = this.noteWorkingTreeDirectories(target, events) || burstDropped;
           if (events.some((event) => basename(event.path) === ".gitignore")) {
             void this.refreshWorkingTreeIgnoredDirectories(target);
@@ -2873,7 +2956,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       if (this.disposed || target.closed) {
         return false;
       }
-      if (retryAfterLimit || this.adoptChangesPrecisionAfterLimit(target, error)) {
+      if (retryAfterLimit || this.makeRoomAfterLimit(target, error)) {
         return this.startWorkingTreeSubscription(target, options);
       }
       if (watcherError) return false;
@@ -2897,6 +2980,14 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     target.subscription = null;
     await this.unsubscribeWatcherSubscription(subscription, target.watchPath);
     this.scheduleWorkingTreeWatchRecovery(target, 0);
+  }
+
+  /** Whether the target can be watched after all, in another way or in the place of unused ones. */
+  private makeRoomAfterLimit(target: WorkingTreeWatchTarget, error: unknown): boolean {
+    return (
+      this.adoptChangesPrecisionAfterLimit(target, error) ||
+      (isWatchLimitReached(error) && this.discardIdleWorkingTreeWatches())
+    );
   }
 
   /**
@@ -2960,7 +3051,10 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     }
     this.detachWorkspaceFromRepoTarget(target);
     target.repoGitRoot = null;
+    const workingTreeTarget = target.workingTreeWatchTarget;
     this.stopWorkspaceObservation(target);
+    // The folder that comes back is another one; its watch must not start from this one's.
+    if (workingTreeTarget?.idle) this.discardWorkingTreeWatchTarget(workingTreeTarget);
     target.observationSetupComplete = false;
     this.scheduleMissingFolderProbe(target);
     this.logger.warn(
@@ -5777,9 +5871,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     if (this.hasAnyWorkspaceListeners(target)) {
       this.updateForgePrStatusPollForTarget(target);
     }
+    const startedAt = performance.now();
     const fingerprint = JSON.stringify(snapshot);
     const fingerprintMatches = target.latestFingerprint === fingerprint;
     if (fingerprintMatches && !options?.forceEmit) {
+      noteWork("git", startedAt, "unchanged snapshot");
       return;
     }
     target.latestFingerprint = invalidatedInFlight ? null : fingerprint;
@@ -5799,6 +5895,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     for (const listener of Array.from(target.forgeListeners)) {
       listener(snapshot);
     }
+    noteWork("git", startedAt, "snapshot listeners");
   }
 
   private stopRepoFetchSchedule(target: RepoGitTarget): void {
@@ -6758,12 +6855,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     }
 
     target.listeners.delete(listener);
-    if (target.listeners.size > 0 || target.workspaceKeys.size > 0) {
-      return;
-    }
-
-    this.closeWorkingTreeWatchTarget(target);
-    this.workingTreeWatchTargets.delete(cwd);
+    this.releaseWorkingTreeWatchTargetIfUnused(target);
   }
 
   private removeWorkspaceWorkingTreeLink(
@@ -6771,26 +6863,72 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     workspaceKey: string,
   ): void {
     target.workspaceKeys.delete(workspaceKey);
-    if (target.workspaceKeys.size > 0 || target.listeners.size > 0) {
-      return;
-    }
-    this.closeWorkingTreeWatchTarget(target);
-    if (this.workingTreeWatchTargets.get(target.cwd) === target) {
-      this.workingTreeWatchTargets.delete(target.cwd);
-    }
+    this.releaseWorkingTreeWatchTargetIfUnused(target);
   }
 
-  private closeWorkingTreeWatchTargetIfUnused(target: WorkingTreeWatchTarget): void {
+  private releaseWorkingTreeWatchTargetIfUnused(target: WorkingTreeWatchTarget): void {
     if (
       target.closed ||
+      target.idle ||
       target.workspaceKeys.size > 0 ||
       target.listeners.size > 0 ||
       this.workingTreeWatchTargets.get(target.cwd) !== target
     ) {
       return;
     }
-    this.closeWorkingTreeWatchTarget(target);
+    if (!this.canKeepIdleWorkingTreeWatch(target)) {
+      this.discardWorkingTreeWatchTarget(target);
+      return;
+    }
+    const timer = setTimeout(
+      () => this.discardWorkingTreeWatchTarget(target),
+      this.workingTreeWatchIdleMs,
+    );
+    timer.unref?.();
+    target.idle = { timer, changeCount: 0 };
+    // Moved to the end, so the first idle target is the one unused for longest.
     this.workingTreeWatchTargets.delete(target.cwd);
+    this.workingTreeWatchTargets.set(target.cwd, target);
+    const idle = this.idleWorkingTreeWatches();
+    if (idle.length > MAX_IDLE_WORKING_TREE_WATCHES) this.discardWorkingTreeWatchTarget(idle[0]);
+  }
+
+  private idleWorkingTreeWatches(): WorkingTreeWatchTarget[] {
+    return [...this.workingTreeWatchTargets.values()].filter((target) => target.idle);
+  }
+
+  /** Gives their share of the system's watches back. Returns whether there were any. */
+  private discardIdleWorkingTreeWatches(): boolean {
+    const idle = this.idleWorkingTreeWatches();
+    for (const target of idle) this.discardWorkingTreeWatchTarget(target);
+    return idle.length > 0;
+  }
+
+  private canKeepIdleWorkingTreeWatch(target: WorkingTreeWatchTarget): boolean {
+    return (
+      this.workingTreeWatchIdleMs > 0 && target.subscription !== null && !target.fallbackPolling
+    );
+  }
+
+  private countIdleWorkingTreeChanges(target: WorkingTreeWatchTarget, count: number): void {
+    if (!target.idle) return;
+    target.idle.changeCount += count;
+    if (target.idle.changeCount > MAX_IDLE_WORKING_TREE_CHANGES) {
+      this.discardWorkingTreeWatchTarget(target);
+    }
+  }
+
+  private endWorkingTreeWatchIdle(target: WorkingTreeWatchTarget): void {
+    if (!target.idle) return;
+    clearTimeout(target.idle.timer);
+    target.idle = null;
+  }
+
+  private discardWorkingTreeWatchTarget(target: WorkingTreeWatchTarget): void {
+    this.closeWorkingTreeWatchTarget(target);
+    if (this.workingTreeWatchTargets.get(target.cwd) === target) {
+      this.workingTreeWatchTargets.delete(target.cwd);
+    }
   }
 
   private closeWorkspaceTarget(target: WorkspaceGitTarget): void {
@@ -6834,6 +6972,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
 
   private closeWorkingTreeWatchTarget(target: WorkingTreeWatchTarget): void {
     target.closed = true;
+    this.endWorkingTreeWatchIdle(target);
     for (const alias of target.aliases) {
       if (this.workingTreeWatchAliases.get(alias) === target.cwd) {
         this.workingTreeWatchAliases.delete(alias);

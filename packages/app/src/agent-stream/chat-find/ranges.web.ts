@@ -1,3 +1,5 @@
+import { findPattern, type FindOptions } from "@getpaseo/protocol/search/find-text";
+
 const BLOCKS = [
   ...["p", "pre", "li", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6"].flatMap((tag) => [
     tag,
@@ -21,8 +23,11 @@ export function findMessageMatches(
   root: HTMLElement | null,
   messageId: string,
   query: string,
+  options?: FindOptions,
 ): Range[] {
-  return findMessageRows(root, messageId).flatMap((row) => findRenderedMatches(row, query));
+  return findMessageRows(root, messageId).flatMap((row) =>
+    findRenderedMatches(row, query, options),
+  );
 }
 
 function renderedTextGroups(row: HTMLElement): Text[][] {
@@ -65,13 +70,13 @@ function renderedTextGroups(row: HTMLElement): Text[][] {
 }
 
 /** Local offsets belong to the DOM that supplied the text, never to a host parser. */
-export function findRenderedMatches(row: HTMLElement, query: string): Range[] {
-  if (!query.trim()) return [];
-  const pattern = query
-    .trim()
-    .split(/\s+/)
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("\\s+");
+export function findRenderedMatches(
+  row: HTMLElement,
+  query: string,
+  options?: FindOptions,
+): Range[] {
+  const pattern = findPattern(query, options);
+  if (!pattern) return [];
   const ranges: Range[] = [];
   for (const texts of renderedTextGroups(row)) {
     const points = texts.map((node) => ({ node, start: 0, end: 0 }));
@@ -81,7 +86,7 @@ export function findRenderedMatches(row: HTMLElement, query: string): Range[] {
       text += point.node.data;
       point.end = text.length;
     }
-    for (const match of text.matchAll(new RegExp(pattern, "giu"))) {
+    for (const match of text.matchAll(pattern)) {
       const start = points.find((point) => point.start <= match.index && point.end > match.index);
       const endOffset = match.index + match[0].length;
       const end = points.find((point) => point.start < endOffset && point.end >= endOffset);

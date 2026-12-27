@@ -1,0 +1,8 @@
+{
+  "pr": 305,
+  "title": "Add By the way side topics by voice",
+  "tests": [
+    "packages/server/src/server/session/voice/voice-side-topic.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts"
+  ]
+}

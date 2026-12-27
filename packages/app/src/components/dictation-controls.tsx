@@ -259,7 +259,7 @@ export function DictationOverlay({
           </Text>
         ) : null}
         {resultText ? (
-          <Text numberOfLines={isEmpty ? undefined : 2} style={overlayTranscriptTextStyle}>
+          <Text numberOfLines={isEmpty ? undefined : 3} style={overlayTranscriptTextStyle}>
             {resultText}
           </Text>
         ) : null}
@@ -389,7 +389,8 @@ const overlayStyles = StyleSheet.create((theme) => ({
     justifyContent: "space-between",
     paddingHorizontal: theme.spacing[4],
     paddingVertical: OVERLAY_VERTICAL_PADDING,
-    height: FOOTER_HEIGHT,
+    // Grows past the footer height when a failure reason needs two lines under the meter.
+    minHeight: FOOTER_HEIGHT,
   },
   emptyContainer: { height: "auto", minHeight: FOOTER_HEIGHT },
   cancelButton: {

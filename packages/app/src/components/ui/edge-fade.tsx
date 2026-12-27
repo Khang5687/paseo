@@ -4,13 +4,21 @@ import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from "reac
 import { withUnistyles } from "react-native-unistyles";
 import type { Theme } from "@/styles/theme";
 
-export type EdgeFadeBackdrop = "surface0" | "surfaceWorkspace" | "surface3" | "surfaceSidebar";
+export type EdgeFadeBackdrop =
+  | "surface0"
+  | "surfaceWorkspace"
+  | "surface3"
+  | "surfaceSidebar"
+  | "canvasSidebar";
 
 const backdropColorMappings: Record<EdgeFadeBackdrop, (theme: Theme) => { color: string }> = {
   surface3: (theme) => ({ color: theme.colors.surface3 }),
   surface0: (theme) => ({ color: theme.colors.surface0 }),
   surfaceWorkspace: (theme) => ({ color: theme.colors.surfaceWorkspace }),
   surfaceSidebar: (theme) => ({ color: theme.colors.surfaceSidebar }),
+  // The sidebar's page background: transparent while a skin shows behind the sidebar, so a fade
+  // over it draws nothing instead of an opaque band across the art.
+  canvasSidebar: (theme) => ({ color: theme.colors.canvasSidebar }),
 };
 
 interface EdgeFadeSvgProps {
@@ -23,7 +31,8 @@ interface EdgeFadeSvgProps {
 function EdgeFadeSvg({ gradientId, color, edge, solidFraction }: EdgeFadeSvgProps) {
   const fromTop = edge === "top";
   return (
-    <Svg width="100%" height="100%" preserveAspectRatio="none">
+    // A view box, as iOS keeps the old size of a rect in percent when he turns the device.
+    <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
       <Defs>
         <SvgLinearGradient
           id={gradientId}
@@ -40,7 +49,7 @@ function EdgeFadeSvg({ gradientId, color, edge, solidFraction }: EdgeFadeSvgProp
           <Stop offset={1} stopColor={color} stopOpacity={0} />
         </SvgLinearGradient>
       </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
+      <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradientId})`} />
     </Svg>
   );
 }

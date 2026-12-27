@@ -34,6 +34,8 @@ import type {
   DraggableRenderItemInfo,
 } from "./draggable-list.types";
 import { getDragActivationConstraints, useDragReorderState } from "./drag-reorder";
+import { useOverlayKeys } from "@/keyboard";
+import { useOverlayLayer } from "@/lib/overlay-root";
 
 export type { DraggableListHandleProps, DraggableListProps, DraggableRenderItemInfo };
 
@@ -45,6 +47,7 @@ const GRAB_CURSOR = { cursor: "grab" } as object;
 
 export function DraggableListHandle({
   accessibilityLabel,
+  wrapsControl = false,
   testID,
   style,
   children,
@@ -64,8 +67,8 @@ export function DraggableListHandle({
       {...attributes}
       {...handle?.listeners}
       ref={handle?.setActivatorNodeRef as unknown as Ref<View>}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityRole={wrapsControl ? undefined : "button"}
+      accessibilityLabel={wrapsControl ? undefined : accessibilityLabel}
       style={handleStyle}
       testID={testID}
     >
@@ -171,6 +174,9 @@ function SortableItemInner<T>({
   );
 }
 
+/** Leaves the key to dnd-kit, which listens on the document. */
+const leaveToDrag = () => false;
+
 const SortableItem = memo(SortableItemInner) as typeof SortableItemInner;
 
 export function DraggableList<T>({
@@ -198,6 +204,15 @@ export function DraggableList<T>({
     keyExtractor,
     onDragEnd,
     onDragBegin,
+  });
+  // Escape puts a moving row back. Without this the menu or sheet the list stands in takes the key
+  // first, and closes.
+  useOverlayKeys({
+    active: activeId !== null,
+    layer: useOverlayLayer("floating"),
+    keys: ["Escape"],
+    onKeyDown: leaveToDrag,
+    manageFocus: false,
   });
   const activationConstraints = getDragActivationConstraints(useDragHandle, DRAG_ACTIVATION_CONFIG);
 
@@ -227,7 +242,9 @@ export function DraggableList<T>({
   );
 
   return (
-    <View style={wrapperStyle}>
+    // A list that scrolls carries the testID on its ScrollView; one that does not, here, as native
+    // does in both cases.
+    <View style={wrapperStyle} testID={scrollEnabled ? undefined : testID}>
       {scrollEnabled ? (
         <ScrollView
           testID={testID}

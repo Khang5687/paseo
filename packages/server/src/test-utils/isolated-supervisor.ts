@@ -14,13 +14,15 @@ export interface IsolatedSupervisor {
 }
 
 // Launches the dev supervisor on its own home with network services off. No PASEO_ variable from
-// `env` reaches it.
+// `env` reaches it; a test names the ones it needs in `paseoEnv`.
 export function spawnIsolatedSupervisor({
   home,
   env = process.env,
+  paseoEnv = {},
 }: {
   home: string;
   env?: NodeJS.ProcessEnv;
+  paseoEnv?: Record<string, string>;
 }): IsolatedSupervisor {
   const supervisor = spawn(
     process.execPath,
@@ -39,6 +41,7 @@ export function spawnIsolatedSupervisor({
         PASEO_DICTATION_ENABLED: "0",
         PASEO_VOICE_MODE_ENABLED: "0",
         CI: "true",
+        ...paseoEnv,
       },
       stdio: ["ignore", "pipe", "pipe"],
     },

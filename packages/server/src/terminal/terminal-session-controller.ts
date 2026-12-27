@@ -9,6 +9,8 @@ import type {
   KillTerminalRequest,
   ListTerminalsRequest,
   RenameTerminalRequest,
+  SaveTerminalRunLogRequest,
+  SetTerminalOwnerRequest,
   SessionInboundMessage,
   SessionOutboundMessage,
   SubscribeTerminalRequest,
@@ -24,6 +26,8 @@ import {
   encodeTerminalStreamFrame,
   type TerminalStreamFrame,
 } from "@getpaseo/protocol/binary-frames/index";
+import { hostname } from "node:os";
+import { extractRunOutput, saveRunLog } from "./run-log.js";
 import { TerminalOutputCoalescer } from "./terminal-output-coalescer.js";
 import {
   MAX_CLIENT_BUFFERED_BYTES,
@@ -36,7 +40,6 @@ import {
 import type { TerminalReplayMetadata } from "./terminal-replay.js";
 import type { TerminalSession } from "./terminal.js";
 import type { TerminalManager, TerminalsChangedEvent } from "./terminal-manager.js";
-import { TerminalRenameUnsupportedError } from "./terminal-rename-error.js";
 import { applyTerminalSize } from "./terminal-size-ownership.js";
 import {
   applyTerminalPalette,
@@ -107,6 +110,8 @@ export interface TerminalSessionControllerOptions {
   // Bytes queued on the client transport but not yet sent, or null when the
   // transport exposes no backpressure signal (e.g. the multiplexed relay socket).
   getClientBufferedAmount?: (source: object) => number | null;
+  /** Where Run logs go (`terminal.run_log.save`); null turns the request down. */
+  runLogDir?: string | null;
 }
 
 interface TerminalWorkspaceRef {
@@ -129,7 +134,9 @@ type TerminalDispatchableMessage =
   | TerminalInput
   | KillTerminalRequest
   | CaptureTerminalRequest
-  | RenameTerminalRequest;
+  | RenameTerminalRequest
+  | SetTerminalOwnerRequest
+  | SaveTerminalRunLogRequest;
 
 const TERMINAL_MESSAGE_TYPES: ReadonlySet<TerminalDispatchableMessage["type"]> = new Set([
   "subscribe_terminals_request",
@@ -142,6 +149,8 @@ const TERMINAL_MESSAGE_TYPES: ReadonlySet<TerminalDispatchableMessage["type"]> =
   "kill_terminal_request",
   "capture_terminal_request",
   "terminal.rename.request",
+  "terminal.owner.set.request",
+  "terminal.run_log.save.request",
 ]);
 
 export class TerminalSessionController {
@@ -244,6 +253,10 @@ export class TerminalSessionController {
         return this.handleCaptureTerminalRequest(msg);
       case "terminal.rename.request":
         return this.handleRenameTerminalRequest(msg);
+      case "terminal.owner.set.request":
+        return this.handleSetTerminalOwnerRequest(msg);
+      case "terminal.run_log.save.request":
+        return this.handleSaveTerminalRunLogRequest(msg);
       default:
         return undefined;
     }
@@ -325,11 +338,15 @@ export class TerminalSessionController {
   private toTerminalInfo(terminal: TerminalSession) {
     const title = terminal.getTitle();
     const activity = terminal.getActivity();
+    const ownerAgentId = terminal.getOwnerAgentId();
+    const secretInput = terminal.isSecretInput?.() === true;
     return {
       id: terminal.id,
       name: terminal.name,
       workspaceId: terminal.workspaceId,
       ...(title ? { title } : {}),
+      ...(ownerAgentId ? { ownerAgentId } : {}),
+      ...(secretInput ? { secretInput } : {}),
       activity,
       createdAt: terminal.createdAt ?? null,
       isScript: this.options.isScriptTerminal?.(terminal) ?? false,
@@ -629,7 +646,9 @@ export class TerminalSessionController {
         defaultColors: msg.defaultColors,
         rows: msg.size?.rows,
         cols: msg.size?.cols,
+        ...(msg.ownerAgentId ? { ownerAgentId: msg.ownerAgentId } : {}),
       });
+      const ownerAgentId = session.getOwnerAgentId();
       if (msg.defaultColors && ownership.currentSource) {
         claimInitialTerminalPaletteOwner(session, ownership.currentSource);
       }
@@ -642,7 +661,10 @@ export class TerminalSessionController {
             cwd: session.cwd,
             workspaceId: session.workspaceId,
             ...(session.getTitle() ? { title: session.getTitle() } : {}),
+            ...(ownerAgentId ? { ownerAgentId } : {}),
             activity: session.getActivity(),
+            // The chat drawer sorts its tabs by this, so a new tab lands last right away.
+            ...(session.createdAt ? { createdAt: session.createdAt } : {}),
           },
           error: null,
           requestId: msg.requestId,
@@ -690,6 +712,44 @@ export class TerminalSessionController {
     );
   }
 
+  /** Saves one Run's whole output to a `.log` file on this host, for the agent to read. */
+  private async handleSaveTerminalRunLogRequest(msg: SaveTerminalRunLogRequest): Promise<void> {
+    const respond = (path: string | null, error: string | null): void => {
+      this.emit({
+        type: "terminal.run_log.save.response",
+        payload: { requestId: msg.requestId, path, host: hostname(), error },
+      });
+    };
+    const dir = this.options.runLogDir;
+    if (!this.terminalManager || !dir) {
+      respond(null, "Run logs are not available");
+      return;
+    }
+    if (!this.terminalManager.getTerminal(msg.terminalId)) {
+      respond(null, "Terminal not found");
+      return;
+    }
+    try {
+      const capture = await this.terminalManager.captureTerminal(msg.terminalId, {
+        stripAnsi: true,
+        joinWrapped: true,
+      });
+      const path = await saveRunLog({
+        dir,
+        name: msg.name,
+        nonce: msg.nonce,
+        lines: extractRunOutput(capture.lines, msg.nonce),
+      });
+      respond(path, null);
+    } catch (error) {
+      this.sessionLogger.warn(
+        { err: error, terminalId: msg.terminalId },
+        "Failed to save terminal run log",
+      );
+      respond(null, error instanceof Error ? error.message : String(error));
+    }
+  }
+
   private async handleRenameTerminalRequest(msg: RenameTerminalRequest): Promise<void> {
     const respond = (success: boolean, error: string | null): void => {
       this.emit({
@@ -720,13 +780,25 @@ export class TerminalSessionController {
         { err: error, terminalId: msg.terminalId },
         "Failed to rename terminal",
       );
-      respond(
-        false,
-        error instanceof TerminalRenameUnsupportedError
-          ? error.message
-          : "Unable to rename terminal",
-      );
+      respond(false, "Unable to rename terminal");
     }
+  }
+
+  private async handleSetTerminalOwnerRequest(msg: SetTerminalOwnerRequest): Promise<void> {
+    const respond = (success: boolean, error: string | null): void => {
+      this.emit({
+        type: "terminal.owner.set.response",
+        payload: { requestId: msg.requestId, success, error },
+      });
+    };
+
+    if (!this.terminalManager) {
+      respond(false, "Terminal manager not available");
+      return;
+    }
+    const ownerAgentId = msg.ownerAgentId?.trim() || null;
+    const updated = this.terminalManager.setTerminalOwner(msg.terminalId, ownerAgentId);
+    respond(updated, updated ? null : "Terminal not found");
   }
 
   private async handleSubscribeTerminalRequest(
@@ -903,6 +975,7 @@ export class TerminalSessionController {
         start: msg.start,
         end: msg.end,
         stripAnsi: msg.stripAnsi,
+        joinWrapped: msg.joinWrapped,
       });
       this.emit({
         type: "capture_terminal_response",
@@ -910,6 +983,7 @@ export class TerminalSessionController {
           terminalId: msg.terminalId,
           lines: capture.lines,
           totalLines: capture.totalLines,
+          ...(capture.secretInput === undefined ? {} : { secretInput: capture.secretInput }),
           requestId: msg.requestId,
         },
       });

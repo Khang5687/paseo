@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { NoProjectFolderIcon } from "@/components/icons/no-project-folder-icon";
 import GitBranch from "lucide-react-native/icons/git-branch";
 import GitPullRequest from "lucide-react-native/icons/git-pull-request";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Modal } from "@/components/ui/modal";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -595,7 +596,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
   },
   list: {
     paddingHorizontal: theme.spacing[2],
@@ -642,7 +643,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.normal,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
   },
   metaRow: {
     flexDirection: "row",
@@ -653,13 +654,13 @@ const styles = StyleSheet.create((theme) => ({
   metaText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     flexShrink: 0,
   },
   metaSeparator: {
     color: theme.colors.foregroundExtraMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     flexShrink: 0,
   },
   metaItem: {
@@ -672,7 +673,7 @@ const styles = StyleSheet.create((theme) => ({
   metaBranchText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     flexShrink: 1,
   },
   metaPrItem: {
@@ -684,7 +685,7 @@ const styles = StyleSheet.create((theme) => ({
   metaPrText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     flexShrink: 0,
   },
   trailingSlot: {
@@ -696,7 +697,7 @@ const styles = StyleSheet.create((theme) => ({
   timeText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
     fontVariant: ["tabular-nums"],
   },
   keycap: {
@@ -719,7 +720,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.normal,
-    lineHeight: 14,
+    lineHeight: textLine(theme, 14),
     fontVariant: ["tabular-nums"],
   },
   keycapTextSelected: {
@@ -771,11 +772,11 @@ const styles = StyleSheet.create((theme) => ({
   footerKeyText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 14,
+    lineHeight: textLine(theme, 14),
   },
   footerLabel: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 16,
+    lineHeight: textLine(theme, 16),
   },
 }));

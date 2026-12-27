@@ -1,11 +1,23 @@
 import type pino from "pino";
 import { Readable } from "node:stream";
 
-import type { SpeechStreamResult, TextToSpeechProvider } from "../../../speech-provider.js";
+import type {
+  SpeechStreamResult,
+  SpeechSynthesisOptions,
+  TextToSpeechProvider,
+} from "../../../speech-provider.js";
 import { chunkBuffer, float32ToPcm16le } from "../../../audio.js";
 import { assertSherpaModelFileExists, joinSherpaModelPath } from "../worker-paths.js";
 import { loadSherpaOnnxNode } from "./sherpa-onnx-node-loader.js";
 import { engineFiles, type LocalTtsModelId, type TtsEngine } from "./model-catalog.js";
+
+/**
+ * Half the cores, clamped to 2..6: the STT, VAD and agents share the host, so TTS never takes
+ * more than half. More threads cut Kokoro's first-sound time (~3.4 s at 2, ~2 s at 6, 12 cores).
+ */
+export function defaultTtsThreads(cores: number): number {
+  return Math.min(6, Math.max(2, Math.floor(cores / 2)));
+}
 
 export interface SherpaTtsConfig {
   modelId: LocalTtsModelId;
@@ -127,12 +139,19 @@ export class SherpaOnnxTTS implements TextToSpeechProvider {
       sherpa as unknown as { OfflineTts: new (config: unknown) => SherpaOfflineTtsNative }
     ).OfflineTts(offlineTtsConfig);
     this.logger.info(
-      { modelId: config.modelId, modelDir: config.modelDir },
+      {
+        modelId: config.modelId,
+        modelDir: config.modelDir,
+        numThreads: modelConfig.numThreads,
+      },
       "Sherpa offline TTS initialized",
     );
   }
 
-  async synthesizeSpeech(text: string): Promise<SpeechStreamResult> {
+  async synthesizeSpeech(
+    text: string,
+    options?: SpeechSynthesisOptions,
+  ): Promise<SpeechStreamResult> {
     const trimmed = text.trim();
     if (!trimmed) {
       throw new Error("Cannot synthesize empty text");
@@ -140,7 +159,9 @@ export class SherpaOnnxTTS implements TextToSpeechProvider {
 
     // The native handle is not reentrant. Keep prefetch off the worker event loop
     // while allowing only one generation at a time on this model.
-    const result = this.synthesisQueue.then(() => this.generateSpeech(trimmed));
+    const result = this.synthesisQueue.then(() =>
+      this.generateSpeech(trimmed, options?.speed ?? this.speed),
+    );
     this.synthesisQueue = result.then(
       () => undefined,
       () => undefined,
@@ -148,14 +169,14 @@ export class SherpaOnnxTTS implements TextToSpeechProvider {
     return result;
   }
 
-  private async generateSpeech(text: string): Promise<SpeechStreamResult> {
+  private async generateSpeech(text: string, speed: number): Promise<SpeechStreamResult> {
     if (this.closed) {
       throw new Error("TTS provider closed");
     }
     const audio = await this.tts.generateAsync({
       text,
       sid: this.speakerId,
-      speed: this.speed,
+      speed,
       // Electron rejects native external-backed typed arrays. Request a copied buffer
       // from sherpa itself instead of trying to clone after generate() returns.
       enableExternalBuffer: false,

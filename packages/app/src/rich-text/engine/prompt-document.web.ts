@@ -46,6 +46,7 @@ const TOKEN_KINDS: ReadonlySet<unknown> = new Set<PromptToken["kind"]>([
   "file",
   "command",
   "skill",
+  "attachment",
 ]);
 
 function isTokenKind(value: unknown): value is PromptToken["kind"] {

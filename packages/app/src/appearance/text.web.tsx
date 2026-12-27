@@ -6,6 +6,7 @@ import type { Theme } from "@/styles/theme";
 // resolves its style prop again without replacing the surrounding form or scroll view.
 function typographyChanges(theme: Theme) {
   void theme.fontSize;
+  void theme.contentLineRatio;
   return {};
 }
 

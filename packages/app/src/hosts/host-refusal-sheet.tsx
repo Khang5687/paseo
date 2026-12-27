@@ -54,7 +54,7 @@ import type { ShortcutKey } from "@/utils/format-shortcut";
 const FLEX_ONE_STYLE = { flex: 1 } as const;
 const NO_SHORTCUT: ShortcutKey[] = [];
 const ThemedAlertTriangle = withUnistyles(AlertTriangle, (theme) => ({
-  color: theme.colors.destructive,
+  color: theme.colors.statusDanger,
 }));
 
 function toRefusalSnapshotSummary(snapshot: ReturnType<typeof useHostRuntimeSnapshot>): {

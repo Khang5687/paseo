@@ -14,10 +14,10 @@ import {
   type GestureResponderEvent,
   type PointerEvent as RNPointerEvent,
 } from "react-native";
-import { useReducedMotion } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { hasFinePointer } from "@/hooks/pointer-capabilities";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useHoverSafeZone } from "@/hooks/use-hover-safe-zone";
 import { useWindowExit } from "@/hooks/use-window-exit";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";

@@ -62,6 +62,8 @@ You aren't expected to own every device. You are expected to say what you covere
 
 Install what you reasonably can. An iOS simulator and an Android emulator cover most of the gap on a single machine, see [development.md](development.md) and [android.md](android.md).
 
+Without a phone, look at the web app at 360×792, with Interface size 15 and Content size 16 in Settings > Appearance. That is a OnePlus 12 (1080×2376 at 3x) with the app's defaults for phones; the web's are 14 and 15. Then look once more with both at 18. At 390×844 and size 14 a card looked fine that did not fit on that phone. Tests that set their own size keep it.
+
 For the rules about which code runs where, read the platform gating section in [CLAUDE.md](../CLAUDE.md). The recurring traps have their own docs: [hover.md](hover.md), [unistyles.md](unistyles.md), [floating-panels.md](floating-panels.md), [mobile-panels.md](mobile-panels.md), [expo-router.md](expo-router.md).
 
 App and daemon versions also drift, in both directions. That has its own contract: [protocol-compatibility.md](protocol-compatibility.md).

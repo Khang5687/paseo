@@ -86,15 +86,14 @@ class ImageSpan internal constructor(
     sourceDrawable?.let { return it.intrinsicWidth to it.intrinsicHeight }
     val cached = ImageCache.getOriginal(imageUrl)
     if (cached != null) return cached.width to cached.height
-    if (measureOnly) {
-      measuredIntrinsicSize?.let { return it }
-      val scheme = Uri.parse(imageUrl).scheme?.lowercase()
-      if (scheme != "http" && scheme != "https") {
-        val bounds = LocalImageLoader.decodeBounds(context, imageUrl)
-        if (bounds != null) {
-          measuredIntrinsicSize = bounds
-          return bounds
-        }
+    // A local file says its size in its header, so its box is right before the pixels are there.
+    measuredIntrinsicSize?.let { return it }
+    val scheme = Uri.parse(imageUrl).scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") {
+      val bounds = LocalImageLoader.decodeBounds(context, imageUrl)
+      if (bounds != null) {
+        measuredIntrinsicSize = bounds
+        return bounds
       }
     }
     return 0 to 0

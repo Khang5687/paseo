@@ -1,3 +1,4 @@
+import { assert as assertProperty, oneof, property, string } from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   buildHostAgentDetailRoute,
@@ -16,6 +17,7 @@ import {
   isSettingsSectionSlug,
   normalizeHostSectionSlug,
   normalizeSettingsSectionSlug,
+  readWorkspaceLink,
   normalizeProjectSettingsRouteId,
   buildProviderSettingsRoute,
   parseHostAgentRouteFromPathname,
@@ -31,6 +33,30 @@ describe("parseHostAgentRouteFromPathname", () => {
       serverId: "local",
       agentId: "abc123",
     });
+  });
+});
+
+const linkEnds = oneof(
+  string({ minLength: 1, maxLength: 24 }),
+  string({ maxLength: 12 }).map((rest) => `b64_${rest}`),
+).filter((segment) => segment.trim().length > 0);
+
+it("rule: a broken chat link says so, and never leaves the page empty", () => {
+  assertProperty(
+    property(linkEnds, (segment) => {
+      const link = readWorkspaceLink(segment);
+      expect(link.kind).not.toBe("pending");
+      if (link.kind === "workspace") expect(link.workspaceId).not.toBe("");
+    }),
+  );
+});
+
+it("tells a broken workspace link from one that has not landed yet", () => {
+  expect(readWorkspaceLink("b64_!!!")).toEqual({ kind: "broken" });
+  expect(readWorkspaceLink("")).toEqual({ kind: "pending" });
+  expect(readWorkspaceLink("b64_L3RtcC9yZXBv")).toEqual({
+    kind: "workspace",
+    workspaceId: "/tmp/repo",
   });
 });
 

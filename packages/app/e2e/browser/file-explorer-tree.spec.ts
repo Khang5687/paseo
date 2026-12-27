@@ -661,9 +661,9 @@ test.describe("file explorer context actions", () => {
     await fileExplorerTree(page).getByText(fileName, { exact: true }).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Download", exact: true }).click();
 
-    await expect(
-      page.getByText("Failed to download file (HTTP 404).", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByTestId("download-note-text")).toHaveText(
+      `${fileName} · Could not download the file: it is not there any more.`,
+    );
     expect(page.url()).toBe(workspaceUrl);
 
     await writeFile(filePath, source);

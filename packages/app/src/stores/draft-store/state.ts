@@ -31,6 +31,11 @@ export interface DraftRecord {
   lifecycle: DraftLifecycleState;
   updatedAt: number;
   version: number;
+  /**
+   * The version that matches the daemon's copy of this draft (agent chat draft sync).
+   * Any later edit bumps `version`, so a mismatch means local edits the daemon has not seen.
+   */
+  syncedVersion?: number;
 }
 
 export function editDraftRecordText(
@@ -65,6 +70,7 @@ export const AttachmentMetadataSchema = z.strictObject({
   fileName: z.string().nullable().optional(),
   byteSize: z.number().nullable().optional(),
   createdAt: z.number(),
+  uploadId: z.string().optional(),
 }) satisfies z.ZodType<AttachmentMetadata>;
 export const LegacyDraftImageSchema: z.ZodType<LegacyDraftImage> = z.strictObject({
   uri: z.string(),
@@ -136,6 +142,7 @@ const DraftRecordSchema: z.ZodType<DraftRecord> = z.strictObject({
   lifecycle: z.enum(["active", "abandoned", "sent"]),
   updatedAt: z.number(),
   version: z.number().int().positive(),
+  syncedVersion: z.number().int().positive().optional(),
 });
 export const DraftStoreStateSchema: z.ZodType<DraftStoreState> = z.strictObject({
   drafts: z.record(z.string(), DraftRecordSchema),
@@ -163,6 +170,7 @@ export function normalizeAttachmentMetadata(image: AttachmentMetadata): Attachme
     ...(typeof image.byteSize === "number" || image.byteSize === null
       ? { byteSize: image.byteSize }
       : {}),
+    ...(image.uploadId ? { uploadId: image.uploadId } : {}),
   };
 }
 
@@ -243,11 +251,16 @@ export function collectReferencedAttachmentIdsFromState(state: DraftStoreState):
 export function pruneFinalizedDraftRecords(input: {
   drafts: Record<string, DraftRecord>;
   nowMs: number;
+  isKept?: (draftKey: string) => boolean;
 }): Record<string, DraftRecord> {
   let changed = false;
   const next: Record<string, DraftRecord> = {};
   for (const [draftKey, record] of Object.entries(input.drafts)) {
-    if (record.lifecycle !== "active" && input.nowMs - record.updatedAt >= FINALIZED_DRAFT_TTL_MS) {
+    if (
+      record.lifecycle !== "active" &&
+      input.nowMs - record.updatedAt >= FINALIZED_DRAFT_TTL_MS &&
+      !input.isKept?.(draftKey)
+    ) {
       changed = true;
       continue;
     }
@@ -265,11 +278,18 @@ export function applyClearDraftRecord(input: {
     return null;
   }
 
+  // A send empties the box first and marks the draft sent once the host has it. With the later
+  // time, that mark would beat words typed in another window or on another device meanwhile. After a
+  // long send it still needs a time the clean-up leaves alone, for the other window to hear of it.
+  const updatedAt =
+    input.record.lifecycle === "active"
+      ? input.nowMs
+      : Math.max(input.record.updatedAt, input.nowMs - FINALIZED_DRAFT_TTL_MS / 2);
   return {
     ...input.record,
     input: { text: "", attachments: [] },
     lifecycle: input.lifecycle,
-    updatedAt: input.nowMs,
+    updatedAt,
     version: input.record.version + 1,
   };
 }

@@ -11,6 +11,8 @@ export interface WorkspaceDraftTabSetup {
   thinkingOptionId: string | null;
   providerOptions: Record<string, unknown>;
   systemPrompt?: string | null;
+  /** Start the chat hidden from agents (docs/hidden-chats.md), also on a retry after a failed start. */
+  hiddenFromAgents?: boolean;
 }
 
 export interface WorkspaceWorkingDiffTabTarget {
@@ -40,9 +42,17 @@ export type PluginWorkspaceTabTarget =
 
 export type WorkspaceTabTarget =
   | { kind: "new_tab" }
-  | { kind: "draft"; draftId: string; setup?: WorkspaceDraftTabSetup }
+  | {
+      kind: "draft";
+      draftId: string;
+      setup?: WorkspaceDraftTabSetup;
+      /** Applied to the agent the draft creates on Send. */
+      labels?: Record<string, string>;
+    }
   | { kind: "agent"; agentId: string }
   | { kind: "provider_subagent"; parentAgentId: string; subagentId: string }
+  /** "By the way": the side topics of one chat (docs/by-the-way.md). */
+  | { kind: "btw"; agentId: string }
   | { kind: "terminal"; terminalId: string }
   | { kind: "browser"; browserId: string }
   | { kind: "changes_tree" }

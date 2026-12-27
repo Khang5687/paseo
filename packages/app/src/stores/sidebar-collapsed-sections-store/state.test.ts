@@ -10,6 +10,7 @@ import {
   toggleArchivedExpanded,
   togglePinnedCollapsed,
   toggleProjectCollapsed,
+  toggleThreadExpanded,
   toggleWorkspaceGroupCollapsed,
   toggleWorkspacesCollapsed,
 } from "@/stores/sidebar-collapsed-sections-store/state";
@@ -19,6 +20,7 @@ function emptyState(): CollapsedProjectsState {
     collapsedProjectKeys: new Set(),
     collapsedWorkspaceGroupKeys: new Set(),
     collapsedPinned: false,
+    expandedThreadKeys: new Set(),
     collapsedWorkspaces: false,
     collapsedPlugins: false,
     expandedArchived: false,
@@ -26,6 +28,19 @@ function emptyState(): CollapsedProjectsState {
 }
 
 describe("sidebar collapsed projects transitions", () => {
+  it("starts threads folded and remembers the ones the user unfolds", () => {
+    let state = toggleThreadExpanded(emptyState(), "srv:a");
+    state = toggleThreadExpanded(state, "srv:b");
+    state = toggleThreadExpanded(state, "srv:a");
+
+    expect(Array.from(state.expandedThreadKeys)).toEqual(["srv:b"]);
+    const restored = mergePersistedCollapsedProjects(
+      serializeCollapsedProjects(state),
+      emptyState(),
+    );
+    expect(Array.from(restored.expandedThreadKeys)).toEqual(["srv:b"]);
+  });
+
   it("tracks collapsed project keys as a Set", () => {
     let state = emptyState();
 
@@ -43,6 +58,7 @@ describe("sidebar collapsed projects transitions", () => {
       collapsedProjectKeys: new Set(["project-a", "project-b"]),
       collapsedWorkspaceGroupKeys: new Set(["running"]),
       collapsedPinned: true,
+      expandedThreadKeys: new Set(["srv:thread"]),
       collapsedWorkspaces: true,
       collapsedPlugins: false,
       expandedArchived: true,
@@ -52,6 +68,7 @@ describe("sidebar collapsed projects transitions", () => {
       collapsedProjectKeys: ["project-a", "project-b"],
       collapsedWorkspaceGroupKeys: ["running"],
       collapsedPinned: true,
+      expandedThreadKeys: ["srv:thread"],
       collapsedWorkspaces: true,
       collapsedPlugins: false,
       expandedArchived: true,

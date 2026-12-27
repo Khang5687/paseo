@@ -62,6 +62,7 @@ interface TestPaseoDaemonOptions {
   autoArchiveAfterMerge?: boolean;
   resumeOnStartup?: boolean;
   resumePrompt?: string;
+  messageSearchBackfill?: boolean;
   pluginsEnabled?: PaseoDaemonConfig["pluginsEnabled"];
   pluginRegistryUrl?: PaseoDaemonConfig["pluginRegistryUrl"];
   builtinPlugins?: BuiltinPluginLoader;
@@ -69,6 +70,8 @@ interface TestPaseoDaemonOptions {
   plugins?: PaseoDaemonConfig["plugins"];
   onLifecycleIntent?: PaseoDaemonConfig["onLifecycleIntent"];
   startOwnerListener?: PaseoDaemonDependencies["startOwnerListener"];
+  crashLoopWindowMs?: PaseoDaemonDependencies["crashLoopWindowMs"];
+  providerCheckMs?: PaseoDaemonDependencies["providerCheckMs"];
 }
 
 export interface TestPaseoDaemon {
@@ -126,6 +129,8 @@ export async function createTestPaseoDaemon(
       builtinPlugins: options.builtinPlugins ?? new BuiltinPluginLoader(undefined, []),
       lazyTerminalWorker: options.lazyTerminalWorker ?? true,
       startOwnerListener: options.startOwnerListener,
+      crashLoopWindowMs: options.crashLoopWindowMs,
+      providerCheckMs: options.providerCheckMs,
       serverFeatureOverrides: {
         daemonStatusRpc: options.daemonStatusRpcCapability,
         relayConfig: options.relayConfigCapability,
@@ -247,6 +252,7 @@ async function prepareTestDaemonConfig(
     autoArchiveAfterMerge: options.autoArchiveAfterMerge,
     resumeOnStartup: options.resumeOnStartup,
     resumePrompt: options.resumePrompt,
+    messageSearchBackfill: options.messageSearchBackfill,
     pluginsEnabled: options.pluginsEnabled,
     plugins: options.plugins,
     pluginRegistryUrl: options.pluginRegistryUrl,

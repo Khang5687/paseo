@@ -1,0 +1,5 @@
+{
+  "pr": 353,
+  "title": "test(server): keep chat search's old-chat reader out of the recovery smoke test",
+  "tests": ["packages/server/src/server/bootstrap.smoke.test.ts"]
+}

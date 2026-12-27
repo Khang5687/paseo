@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet } from "react-native-unistyles";
 import {
   pluginKnownReviewStatus,
@@ -147,7 +148,7 @@ const styles = StyleSheet.create((theme) => ({
   description: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 18,
+    lineHeight: textLine(theme, 18),
   },
   footer: {
     flexDirection: "row",

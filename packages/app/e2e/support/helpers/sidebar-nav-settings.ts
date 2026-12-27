@@ -11,6 +11,9 @@ const SHELL_ROW_TEST_IDS = {
   "new-workspace": "sidebar-global-new-workspace",
   search: "sidebar-search",
   schedules: "sidebar-schedules",
+  // Fork: rows above the list on wide.
+  notes: "sidebar-notes",
+  spend: "sidebar-spend",
 } as const;
 
 export type SidebarNavKey = keyof typeof SHELL_ROW_TEST_IDS;
@@ -37,6 +40,8 @@ function itemLabel(key: SidebarNavKey): string {
     "new-workspace": "New workspace",
     search: "Search",
     schedules: "Schedules",
+    notes: "Notes",
+    spend: "Spend",
   }[key];
 }
 
@@ -66,6 +71,24 @@ export async function seedSidebarFooterPreferences(
       localStorage.setItem(key, JSON.stringify({ ...settings, sidebarFooterItems }));
     },
     { key: APP_SETTINGS_KEY, sidebarFooterItems: preferences },
+  );
+}
+
+/**
+ * Seeds the wide shortcuts' style once (fork: icons by default); a reload keeps whatever the app
+ * wrote since. Specs that check full rows (order, trailing controls, scrolling) seed "list".
+ */
+export async function seedSidebarShortcutsStyle(
+  page: Page,
+  style: "icons" | "list",
+): Promise<void> {
+  await page.addInitScript(
+    ({ key, sidebarShortcutsStyle }) => {
+      const settings = JSON.parse(localStorage.getItem(key) ?? "{}");
+      if (settings.sidebarShortcutsStyle) return;
+      localStorage.setItem(key, JSON.stringify({ ...settings, sidebarShortcutsStyle }));
+    },
+    { key: APP_SETTINGS_KEY, sidebarShortcutsStyle: style },
   );
 }
 
@@ -227,11 +250,12 @@ const FOOTER_ICON_TEST_IDS = [
   "sidebar-plugins",
   "sidebar-help",
   "sidebar-settings",
+  "sidebar-board",
 ];
 
 /**
  * One line of icons inside the footer row: Add project, Usage (when the Usage item is off),
- * Hosts, Schedules, Archived, Plugins, Help, and Settings in order.
+ * Hosts, Schedules, Archived, Plugins, Help, Settings, and Board in order.
  */
 export async function expectFooterIconRow(
   page: Page,

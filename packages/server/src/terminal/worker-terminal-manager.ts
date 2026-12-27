@@ -1,4 +1,3 @@
-import { TerminalRenameUnsupportedError } from "./terminal-rename-error.js";
 import type { TerminalReplaySink, TerminalReplayMetadata } from "./terminal-replay.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,7 +17,10 @@ import type {
   TerminalSession,
 } from "./terminal.js";
 import { resolvePaseoCliExecutablePath } from "./paseo-cli-path.js";
-import type { CaptureTerminalLinesResult } from "./terminal-capture.js";
+import type {
+  CaptureTerminalLinesOptions,
+  CaptureTerminalLinesResult,
+} from "./terminal-capture.js";
 import { connectTerminalWorker, type TerminalWorkerConnection } from "./terminal-worker-client.js";
 import { launchTerminalWorker } from "./terminal-worker-launch.js";
 import { identifyTerminalWorker } from "./terminal-worker-ownership.js";
@@ -42,6 +44,7 @@ import {
 import { pruneTerminalWorkerRuntimes } from "./terminal-worker-runtime.js";
 import type {
   TerminalActivityListener,
+  TerminalCommandFinishedListener,
   TerminalActivityTransitionEvent,
   TerminalListItem,
   TerminalManager,
@@ -183,6 +186,7 @@ export function createWorkerTerminalManager(
   const pendingCreationsById = new Map<string, { session: TerminalSession | null }>();
   const terminalsChangedListeners = new Set<TerminalsChangedListener>();
   const terminalActivityListeners = new Set<TerminalActivityListener>();
+  const globalCommandFinishedListeners = new Set<TerminalCommandFinishedListener>();
   const terminalWorkspaceContributionChangedListeners =
     new Set<TerminalWorkspaceContributionChangedListener>();
   let workerDisconnected = false;
@@ -343,6 +347,9 @@ export function createWorkerTerminalManager(
           record.activityChangeListeners.delete(listener);
         };
       },
+      isSecretInput() {
+        return record.state.secretInput === true;
+      },
       getActivity(): TerminalActivity | null {
         return record.activity;
       },
@@ -375,6 +382,27 @@ export function createWorkerTerminalManager(
       },
       getTitle(): string | undefined {
         return record.info.title;
+      },
+      getOwnerAgentId(): string | null {
+        return record.state.ownerAgentId ?? null;
+      },
+      setOwnerAgentId(ownerAgentId: string | null): void {
+        const nextState = { ...record.state };
+        if (ownerAgentId) {
+          nextState.ownerAgentId = ownerAgentId;
+        } else {
+          delete nextState.ownerAgentId;
+        }
+        record.state = nextState;
+        sendBestEffortRequest({
+          type: "setTerminalOwner",
+          terminalId: record.info.id,
+          ownerAgentId,
+        });
+        emitTerminalsChanged({
+          cwd: record.info.cwd,
+          terminals: listTerminalItemsForCwd(record.info.cwd),
+        });
       },
       getExitInfo(): TerminalExitInfo | null {
         return record.exitInfo;
@@ -497,6 +525,13 @@ export function createWorkerTerminalManager(
     for (const listener of Array.from(record.commandFinishedListeners)) {
       listener(message.info);
     }
+    for (const listener of Array.from(globalCommandFinishedListeners)) {
+      try {
+        listener({ terminalId: record.info.id, exitCode: message.info.exitCode });
+      } catch {
+        // no-op
+      }
+    }
   }
 
   function handleTerminalActivityChangeEvent(
@@ -532,6 +567,26 @@ export function createWorkerTerminalManager(
         workspaceId: record.info.workspaceId,
       });
     }
+    emitTerminalsChanged({
+      cwd: record.info.cwd,
+      terminals: listTerminalItemsForCwd(record.info.cwd),
+    });
+  }
+
+  function handleTerminalSecretInputChangeEvent(
+    message: Extract<TerminalWorkerToParentMessage, { type: "terminalSecretInputChange" }>,
+  ): void {
+    const record = recordsById.get(message.terminalId);
+    if (!record) {
+      return;
+    }
+    const nextState = { ...record.state };
+    if (message.secretInput) {
+      nextState.secretInput = true;
+    } else {
+      delete nextState.secretInput;
+    }
+    record.state = nextState;
     emitTerminalsChanged({
       cwd: record.info.cwd,
       terminals: listTerminalItemsForCwd(record.info.cwd),
@@ -578,6 +633,11 @@ export function createWorkerTerminalManager(
 
       case "terminalActivityChange": {
         handleTerminalActivityChangeEvent(message);
+        return;
+      }
+
+      case "terminalSecretInputChange": {
+        handleTerminalSecretInputChangeEvent(message);
         return;
       }
     }
@@ -724,13 +784,6 @@ export function createWorkerTerminalManager(
     if (!recordsById.has(id)) return false;
     const manualTitle = title.trim();
     if (!manualTitle) return true;
-    // COMPAT(terminal-worker-title): added in protocol 8; remove once protocol 7 no longer drains.
-    // A v7 worker cannot retain manual titles or answer this request. Its other operations stay usable.
-    if (worker.protocolVersion < 8) {
-      throw new TerminalRenameUnsupportedError(
-        "This terminal was started by an older Paseo worker. Open a new terminal to rename it.",
-      );
-    }
     const renamed = await sendRequest({ type: "setTitle", terminalId: id, title: manualTitle });
     return renamed === true;
   }
@@ -900,6 +953,15 @@ export function createWorkerTerminalManager(
 
     setTerminalTitle,
 
+    setTerminalOwner(id: string, ownerAgentId: string | null): boolean {
+      const session = recordsById.get(id)?.session;
+      if (!session) {
+        return false;
+      }
+      session.setOwnerAgentId(ownerAgentId);
+      return true;
+    },
+
     async setTerminalActivity(id: string, state: TerminalActivityState): Promise<boolean> {
       const record = recordsById.get(id);
       if (!record) {
@@ -937,7 +999,7 @@ export function createWorkerTerminalManager(
 
     async captureTerminal(
       id: string,
-      options?: { start?: number; end?: number; stripAnsi?: boolean },
+      options?: CaptureTerminalLinesOptions,
     ): Promise<CaptureTerminalLinesResult> {
       return (await sendRequest({
         type: "captureTerminal",
@@ -945,6 +1007,7 @@ export function createWorkerTerminalManager(
         ...(options?.start === undefined ? {} : { start: options.start }),
         ...(options?.end === undefined ? {} : { end: options.end }),
         ...(options?.stripAnsi === undefined ? {} : { stripAnsi: options.stripAnsi }),
+        ...(options?.joinWrapped === undefined ? {} : { joinWrapped: options.joinWrapped }),
       })) as CaptureTerminalLinesResult;
     },
 
@@ -983,6 +1046,13 @@ export function createWorkerTerminalManager(
       terminalActivityListeners.add(listener);
       return () => {
         terminalActivityListeners.delete(listener);
+      };
+    },
+
+    subscribeTerminalCommandFinished(listener: TerminalCommandFinishedListener): () => void {
+      globalCommandFinishedListeners.add(listener);
+      return () => {
+        globalCommandFinishedListeners.delete(listener);
       };
     },
 

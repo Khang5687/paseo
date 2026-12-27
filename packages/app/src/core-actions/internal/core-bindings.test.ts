@@ -13,8 +13,10 @@ import { UNASSIGNED_COMBO, type ShortcutOverrides } from "@/keyboard/shortcut-ov
 import { formatShortcut } from "@/utils/format-shortcut";
 import { createRecordingCoreRegistries } from "../testing";
 import { buildShortcutSections, type ShortcutSection } from "./sections";
+import { resolveShortcutBadgeTarget } from "@/keyboard/shortcut-badges";
 import {
-  getWorkspaceIndexJumpModifierKey,
+  getIndexJumpBadgeGroups,
+  getIndexJumpBadgeModifiers,
   getWorkspaceSwitcherCycleKey,
   getWorkspaceSwitcherReleaseModifier,
 } from "./workspace-keys";
@@ -222,27 +224,78 @@ describe("keyboard-shortcuts", () => {
       action: "paseo/shortcuts-dialog.toggle",
     },
     {
-      name: "matches workspace index jump on web via Alt+digit",
+      name: "matches Ctrl+` to toggle the chat terminal drawer from the composer",
+      event: { key: "`", code: "Backquote", ctrlKey: true },
+      context: { focusScope: "message-input" },
+      action: "paseo/workspace.terminal.drawer.toggle",
+    },
+    {
+      name: "matches Ctrl+` in a focused terminal, so the same key hides the drawer",
+      event: { key: "`", code: "Backquote", ctrlKey: true },
+      context: { focusScope: "terminal" },
+      action: "paseo/workspace.terminal.drawer.toggle",
+    },
+    ...(["message-input", "editable", "other"] as const).flatMap((focusScope) => [
+      {
+        name: `matches Cmd+F to find in the chat on Apple devices (${focusScope})`,
+        event: { key: "f", code: "KeyF", metaKey: true },
+        context: { isMac: true, usesDesktopBindings: true, focusScope },
+        action: "paseo/agent.find",
+      },
+      {
+        name: `matches Ctrl+F to find in the chat elsewhere (${focusScope})`,
+        event: { key: "f", code: "KeyF", ctrlKey: true },
+        context: { isMac: false, usesDesktopBindings: true, focusScope },
+        action: "paseo/agent.find",
+      },
+    ]),
+    {
+      name: "matches project jump on web via Alt+digit",
       event: { key: "2", code: "Digit2", altKey: true },
       context: { usesDesktopBindings: false },
-      action: "paseo/workspace.navigate.index",
-
+      action: "paseo/sidebar.project.navigate.index",
       index: 2,
     },
     {
-      name: "matches workspace index jump on desktop via Mod+digit",
+      name: "matches project jump on mac desktop via Cmd+digit",
       event: { key: "2", code: "Digit2", metaKey: true },
       context: { isMac: true, usesDesktopBindings: true },
-      action: "paseo/workspace.navigate.index",
-
+      action: "paseo/sidebar.project.navigate.index",
       index: 2,
     },
     {
-      name: "matches tab index jump on mac desktop via Cmd+Alt+digit",
+      name: "matches project jump on non-mac desktop via Ctrl+digit",
+      event: { key: "2", code: "Digit2", ctrlKey: true },
+      context: { isMac: false, usesDesktopBindings: true },
+      action: "paseo/sidebar.project.navigate.index",
+      index: 2,
+    },
+    {
+      name: "matches workspace index jump on web via Ctrl+Alt+digit",
+      event: { key: "2", code: "Digit2", ctrlKey: true, altKey: true },
+      context: { usesDesktopBindings: false },
+      action: "paseo/workspace.navigate.index",
+      index: 2,
+    },
+    {
+      name: "matches workspace index jump on mac desktop via Cmd+Alt+digit",
       event: { key: "@", code: "Digit2", metaKey: true, altKey: true },
       context: { isMac: true, usesDesktopBindings: true },
+      action: "paseo/workspace.navigate.index",
+      index: 2,
+    },
+    {
+      name: "matches workspace index jump on non-mac desktop via Ctrl+Alt+digit",
+      event: { key: "2", code: "Digit2", ctrlKey: true, altKey: true },
+      context: { isMac: false, usesDesktopBindings: true },
+      action: "paseo/workspace.navigate.index",
+      index: 2,
+    },
+    {
+      name: "matches tab index jump on mac desktop via Ctrl+digit",
+      event: { key: "2", code: "Digit2", ctrlKey: true },
+      context: { isMac: true, usesDesktopBindings: true },
       action: "paseo/workspace.tab.navigate.index",
-
       index: 2,
     },
     {
@@ -250,7 +303,6 @@ describe("keyboard-shortcuts", () => {
       event: { key: "2", code: "Digit2", altKey: true },
       context: { isMac: false, usesDesktopBindings: true },
       action: "paseo/workspace.tab.navigate.index",
-
       index: 2,
     },
     {
@@ -258,7 +310,6 @@ describe("keyboard-shortcuts", () => {
       event: { key: "@", code: "Digit2", altKey: true, shiftKey: true },
       context: { usesDesktopBindings: false },
       action: "paseo/workspace.tab.navigate.index",
-
       index: 2,
     },
     {
@@ -518,6 +569,22 @@ describe("keyboard-shortcuts", () => {
     );
   });
 
+  it("leaves Ctrl+F to the text caret on a Mac", () => {
+    expectNoShortcutResolution({
+      event: { key: "f", code: "KeyF", ctrlKey: true },
+      context: { isMac: true, focusScope: "message-input" },
+    });
+  });
+
+  it.each(["terminal", "browser"] as const)("leaves Find to a focused %s", (focusScope) => {
+    for (const isMac of [true, false]) {
+      expectNoShortcutResolution({
+        event: { key: "f", code: "KeyF", metaKey: isMac, ctrlKey: !isMac },
+        context: { isMac, usesDesktopBindings: true, focusScope },
+      });
+    }
+  });
+
   it("leaves Escape to an editable field", () => {
     expectNoShortcutResolution({
       event: { key: "Escape", code: "Escape" },
@@ -600,6 +667,11 @@ describe("keyboard-shortcuts", () => {
       name: "keeps mac Option+digit available for international text input",
       event: { key: "@", code: "Digit2", altKey: true },
       context: { isMac: true, usesDesktopBindings: true, focusScope: "message-input" },
+    },
+    {
+      name: "leaves Windows AltGr+digit (reported as Ctrl+Alt) to text input",
+      event: { key: "{", code: "Digit7", ctrlKey: true, altKey: true },
+      context: { isMac: false, usesDesktopBindings: true, focusScope: "message-input" },
     },
     {
       name: "does not match Ctrl+K for command center on non-mac in terminal",
@@ -696,14 +768,14 @@ describe("keyboard-shortcuts", () => {
   // combo rather than the action, so it must not survive the rebind.
   describe("a rebound pane-focus shortcut", () => {
     const PANE_FOCUS_DOWN_BINDING = "workspace-pane-focus-down-cmd-shift-down";
-    // macOS emits U+2206 for Option+J; the stored combo comes from the code.
-    const altJ = { key: "\u2206", code: "KeyJ", altKey: true };
+    // macOS emits U+00A5 for Option+Y; the stored combo comes from the code.
+    const altY = { key: "\u00a5", code: "KeyY", altKey: true };
 
     it.each(["message-input", "editable"] as const)("fires with %s focused", (focusScope) => {
       const result = resolveShortcut({
-        event: altJ,
+        event: altY,
         context: { isMac: true, focusScope },
-        overrides: { [PANE_FOCUS_DOWN_BINDING]: "Alt+J" },
+        overrides: { [PANE_FOCUS_DOWN_BINDING]: "Alt+Y" },
       });
 
       expect(result.match?.action).toBe("paseo/workspace.pane.focus.down");
@@ -711,9 +783,9 @@ describe("keyboard-shortcuts", () => {
 
     it("still fires outside a text field", () => {
       const result = resolveShortcut({
-        event: altJ,
+        event: altY,
         context: { isMac: true, focusScope: "other" },
-        overrides: { [PANE_FOCUS_DOWN_BINDING]: "Alt+J" },
+        overrides: { [PANE_FOCUS_DOWN_BINDING]: "Alt+Y" },
       });
 
       expect(result.match?.action).toBe("paseo/workspace.pane.focus.down");
@@ -922,7 +994,8 @@ describe("shortcut sections", () => {
       expectedKeys: {
         "paseo/project.open": ["mod", "O"],
         "paseo/workspace.tab.menu.open": ["mod", "T"],
-        "paseo/workspace.navigate.index": ["alt", "1-9"],
+        "paseo/sidebar.project.navigate.index": ["alt", "1-9"],
+        "paseo/workspace.navigate.index": ["ctrl", "alt", "1-9"],
         "paseo/workspace.tab.navigate.index": ["alt", "shift", "1-9"],
         "paseo/workspace.tab.close-current": ["alt", "shift", "W"],
         "paseo/workspace.pane.split.right": ["mod", "\\"],
@@ -939,8 +1012,9 @@ describe("shortcut sections", () => {
         "paseo/project.open": ["mod", "O"],
         "paseo/workspace.new": ["mod", "N"],
         "paseo/workspace.tab.menu.open": ["mod", "T"],
-        "paseo/workspace.navigate.index": ["mod", "1-9"],
-        "paseo/workspace.tab.navigate.index": ["mod", "alt", "1-9"],
+        "paseo/sidebar.project.navigate.index": ["mod", "1-9"],
+        "paseo/workspace.navigate.index": ["mod", "alt", "1-9"],
+        "paseo/workspace.tab.navigate.index": ["ctrl", "1-9"],
         // Derived from `combo: "Cmd+W"`, so the token is `mod`. This binding is
         // mac-only and `formatShortcut` renders `mod` and `meta` both as ⌘.
         "paseo/workspace.tab.close-current": ["mod", "W"],
@@ -953,7 +1027,8 @@ describe("shortcut sections", () => {
       context: { isMac: false, usesDesktopBindings: true },
       expectedKeys: {
         // Formats as Ctrl+1-9, like the `mod` token it replaced.
-        "paseo/workspace.navigate.index": ["ctrl", "1-9"],
+        "paseo/sidebar.project.navigate.index": ["ctrl", "1-9"],
+        "paseo/workspace.navigate.index": ["ctrl", "alt", "1-9"],
         "paseo/workspace.tab.navigate.index": ["alt", "1-9"],
         "paseo/workspace.tab.close-current": ["ctrl", "W"],
       },
@@ -981,7 +1056,7 @@ describe("shortcut sections", () => {
   describe("rows derive their keys from the binding that fires", () => {
     const macDesktop = { isMac: true, usesDesktopBindings: true };
     const NEW_WORKSPACE_BINDING = "workspace-new-cmd-n-mac";
-    const MAC_INDEX_BINDING = "workspace-navigate-index-cmd-digit-mac";
+    const MAC_INDEX_BINDING = "workspace-navigate-index-cmd-alt-digit-mac";
     const PANE_FOCUS_LEFT_BINDING = "workspace-pane-focus-left-cmd-shift-left";
     const SHOW_SHORTCUTS_BINDING = "shortcuts-dialog-toggle-question-mark";
 
@@ -1038,7 +1113,7 @@ describe("shortcut sections", () => {
     });
 
     it("keeps the wildcard token on the index-jump row", () => {
-      expect(rowChord({}, "paseo/workspace.navigate.index")).toEqual([["mod", "1-9"]]);
+      expect(rowChord({}, "paseo/workspace.navigate.index")).toEqual([["mod", "alt", "1-9"]]);
     });
 
     it("keeps the bare ? on the show-shortcuts row rather than deriving Shift+?", () => {
@@ -1121,17 +1196,29 @@ describe("shortcut sections", () => {
   // A row edits one binding, so an action with two keys needs two rows or the
   // second key is invisible and cannot be rebound.
   it("lists a row for each binding of a core action with several, the first under the action id", () => {
-    const rows = sectionsFor({ isMac: true, usesDesktopBindings: true })
+    // The fork gave Ctrl+` to the chat terminal drawer, so no shipped core action has two keys
+    // on one platform any more; a second binding registered here stands in for one.
+    const core = createRecordingCoreRegistries();
+    core.keybindings.registerBinding({
+      id: "sidebar-toggle-right-extra",
+      actionId: "paseo/sidebar.toggle.right",
+      combo: "Cmd+Shift+Y",
+    });
+    const rows = buildShortcutSections({
+      bindings: core.keybindings.getBindings(),
+      platform: { isMac: true, usesDesktopBindings: true },
+      translate,
+    })
       .flatMap((section) => section.rows)
       .filter((row) => row.binding.actionId === "paseo/sidebar.toggle.right");
 
     expect(rows.map((row) => row.binding.id)).toEqual([
       "sidebar-toggle-right-cmd-e-mac",
-      "sidebar-toggle-right-ctrl-backquote",
+      "sidebar-toggle-right-extra",
     ]);
     expect(rows.map((row) => row.id)).toEqual([
       "paseo/sidebar.toggle.right",
-      "paseo/sidebar.toggle.right#sidebar-toggle-right-ctrl-backquote",
+      "paseo/sidebar.toggle.right#sidebar-toggle-right-extra",
     ]);
     expect(new Set(rows.map((row) => row.label)).size).toBe(1);
   });
@@ -1231,77 +1318,65 @@ describe("shortcut sections", () => {
   });
 });
 
-describe("getWorkspaceIndexJumpModifierKey", () => {
-  const MAC_INDEX_BINDING = "workspace-navigate-index-cmd-digit-mac";
+describe("number badge modifiers", () => {
+  const MAC_INDEX_BINDING = "workspace-navigate-index-cmd-alt-digit-mac";
+  const macDesktop = { isMac: true, usesDesktopBindings: true };
+  const none = { meta: false, ctrl: false, alt: false, shift: false };
 
-  it("uses Alt on web, regardless of OS", () => {
-    expect(
-      getWorkspaceIndexJumpModifierKey(
-        { isMac: true, usesDesktopBindings: false },
-        effectiveBindings(),
-      ),
-    ).toBe("Alt");
-    expect(
-      getWorkspaceIndexJumpModifierKey(
-        { isMac: false, usesDesktopBindings: false },
-        effectiveBindings(),
-      ),
-    ).toBe("Alt");
+  function heldBadgeTarget(
+    held: Partial<typeof none>,
+    platform: DisplayPlatform,
+    bindings = effectiveBindings(),
+  ) {
+    return resolveShortcutBadgeTarget(
+      { ...none, ...held },
+      getIndexJumpBadgeGroups(platform, bindings),
+    );
+  }
+
+  it("shows the project numbers for Cmd alone and the row numbers once Alt joins it on Mac", () => {
+    expect(heldBadgeTarget({ meta: true }, macDesktop)).toBe("project");
+    expect(heldBadgeTarget({ meta: true, alt: true }, macDesktop)).toBe("workspace");
+    expect(heldBadgeTarget({ alt: true }, macDesktop)).toBeNull();
+    expect(heldBadgeTarget({ meta: true, shift: true }, macDesktop)).toBeNull();
   });
 
-  it("uses Cmd (Meta) on desktop Mac, not Control or Alt", () => {
-    expect(
-      getWorkspaceIndexJumpModifierKey(
-        { isMac: true, usesDesktopBindings: true },
-        effectiveBindings(),
-      ),
-    ).toBe("Meta");
+  it("uses Ctrl where Mac uses Cmd on desktop non-Mac", () => {
+    const platform = { isMac: false, usesDesktopBindings: true };
+    expect(heldBadgeTarget({ ctrl: true }, platform)).toBe("project");
+    expect(heldBadgeTarget({ ctrl: true, alt: true }, platform)).toBe("workspace");
+    expect(heldBadgeTarget({ meta: true }, platform)).toBeNull();
   });
 
-  it("uses Ctrl on desktop non-Mac, not Meta or Alt", () => {
-    expect(
-      getWorkspaceIndexJumpModifierKey(
-        { isMac: false, usesDesktopBindings: true },
-        effectiveBindings(),
-      ),
-    ).toBe("Control");
+  it("uses Alt for projects and Ctrl+Alt for rows on web, regardless of OS", () => {
+    for (const isMac of [true, false]) {
+      const platform = { isMac, usesDesktopBindings: false };
+      expect(heldBadgeTarget({ alt: true }, platform)).toBe("project");
+      expect(heldBadgeTarget({ ctrl: true, alt: true }, platform)).toBe("workspace");
+    }
   });
 
-  it("derives the modifier from the effective binding, not the platform", () => {
-    const bindings = effectiveBindings({ [MAC_INDEX_BINDING]: "Alt+Digit" });
-    expect(
-      getWorkspaceIndexJumpModifierKey({ isMac: true, usesDesktopBindings: true }, bindings),
-    ).toBe("Alt");
+  it("derives the modifiers from the effective binding, not the platform", () => {
+    const bindings = effectiveBindings({ [MAC_INDEX_BINDING]: "Ctrl+Shift+Digit" });
+    expect(heldBadgeTarget({ ctrl: true, shift: true }, macDesktop, bindings)).toBe("workspace");
+    expect(heldBadgeTarget({ meta: true, alt: true }, macDesktop, bindings)).toBeNull();
   });
 
   it("suppresses the badges when the jump shortcut is unassigned", () => {
     const bindings = effectiveBindings({ [MAC_INDEX_BINDING]: UNASSIGNED_COMBO });
-    expect(
-      getWorkspaceIndexJumpModifierKey({ isMac: true, usesDesktopBindings: true }, bindings),
-    ).toBeNull();
+    expect(getIndexJumpBadgeModifiers("workspace", macDesktop, bindings)).toBeNull();
   });
 
   it("suppresses the badges when the jump shortcut is rebound to one concrete digit", () => {
     // Capture can only ever produce a concrete digit, never the 1-9 wildcard,
     // so the badges would advertise eight workspaces that no longer respond.
-    const bindings = effectiveBindings({ [MAC_INDEX_BINDING]: "Cmd+3" });
-    expect(
-      getWorkspaceIndexJumpModifierKey({ isMac: true, usesDesktopBindings: true }, bindings),
-    ).toBeNull();
+    const bindings = effectiveBindings({ [MAC_INDEX_BINDING]: "Cmd+Alt+3" });
+    expect(getIndexJumpBadgeModifiers("workspace", macDesktop, bindings)).toBeNull();
   });
 
   it("suppresses the badges for a multi-step chord", () => {
     const bindings = effectiveBindings({ [MAC_INDEX_BINDING]: "Cmd+K Cmd+Digit" });
-    expect(
-      getWorkspaceIndexJumpModifierKey({ isMac: true, usesDesktopBindings: true }, bindings),
-    ).toBeNull();
-  });
-
-  it("suppresses the badges when the combo needs a second modifier", () => {
-    const bindings = effectiveBindings({ [MAC_INDEX_BINDING]: "Cmd+Shift+Digit" });
-    expect(
-      getWorkspaceIndexJumpModifierKey({ isMac: true, usesDesktopBindings: true }, bindings),
-    ).toBeNull();
+    expect(getIndexJumpBadgeModifiers("workspace", macDesktop, bindings)).toBeNull();
   });
 });
 
@@ -1649,11 +1724,15 @@ function bindingWithId(id: string): EffectiveKeybinding {
 }
 
 describe("number-group shortcut capture", () => {
-  const tabBindingId = "workspace-tab-navigate-index-cmd-alt-digit-mac-desktop";
+  const tabBindingId = "workspace-tab-navigate-index-ctrl-digit-mac-desktop";
   const showShortcutsBindingId = "shortcuts-dialog-toggle-question-mark";
   it.each([
     { id: tabBindingId, action: "paseo/workspace.tab.navigate.index" },
-    { id: "workspace-navigate-index-cmd-digit-mac", action: "paseo/workspace.navigate.index" },
+    { id: "workspace-navigate-index-cmd-alt-digit-mac", action: "paseo/workspace.navigate.index" },
+    {
+      id: "sidebar-project-navigate-index-cmd-digit-mac",
+      action: "paseo/sidebar.project.navigate.index",
+    },
   ])("captures Ctrl+1 as the entire number group for $action", ({ id, action }) => {
     const combo = normalizeCapturedCombo(bindingWithId(id), "Ctrl+1");
     expect(combo).toBe("Ctrl+Digit");
@@ -1692,7 +1771,11 @@ describe("shortcut capture completion", () => {
   );
   it("covers both index actions", () => {
     expect(new Set(indexBindings.map((binding) => binding.actionId))).toEqual(
-      new Set(["paseo/workspace.navigate.index", "paseo/workspace.tab.navigate.index"]),
+      new Set([
+        "paseo/sidebar.project.navigate.index",
+        "paseo/workspace.navigate.index",
+        "paseo/workspace.tab.navigate.index",
+      ]),
     );
   });
   it.each(indexBindings)("requires a final 1–9 number for $id", (binding) => {
@@ -1710,6 +1793,17 @@ describe("shortcut capture completion", () => {
     expect(isCaptureComplete(showShortcuts, [])).toBe(false);
     expect(isCaptureComplete(showShortcuts, ["Ctrl+K"])).toBe(true);
     expect(isCaptureComplete(showShortcuts, ["Ctrl+0"])).toBe(true);
+  });
+});
+
+describe("jump keys", () => {
+  it("leaves Ctrl+J to the terminal, where it types a newline", () => {
+    const context = { isMac: false, usesDesktopBindings: true };
+    const event = { key: "j", code: "KeyJ", ctrlKey: true };
+    expect(resolveShortcut({ event, context }).match?.action).toBe("paseo/workspace.waiting.next");
+    expect(
+      resolveShortcut({ event, context: { ...context, focusScope: "terminal" } }).match,
+    ).toBeNull();
   });
 });
 
@@ -1905,5 +1999,49 @@ describe("tab recovery and terminal shortcuts", () => {
     const reopenRow = findRow(sections, "paseo/workspace.tab.reopen-closed");
     expect(reopenRow?.label).toBe("t:settings.shortcuts.help.reopenClosedTab");
     expect(reopenRow?.chord).toEqual([["mod", "shift", "T"]]);
+  });
+});
+
+describe("screenshot with plain background", () => {
+  const PLAIN_CAPTURE = "paseo/capture.plain-background";
+  const macDesktop = { isMac: true, usesDesktopBindings: true };
+  const cmdShift2 = { key: "@", code: "Digit2", metaKey: true, shiftKey: true };
+
+  it("runs on Cmd+Shift+2 in the Mac desktop app", () => {
+    expectShortcutResolution({ event: cmdShift2, context: macDesktop, action: PLAIN_CAPTURE });
+  });
+
+  it("has no key in a Mac browser or on Windows and Linux", () => {
+    expectNoShortcutResolution({ event: cmdShift2, context: { isMac: true } });
+    expectNoShortcutResolution({
+      event: { key: "@", code: "Digit2", ctrlKey: true, shiftKey: true },
+      context: { isMac: false, usesDesktopBindings: true },
+    });
+  });
+
+  it("moves to the key the user sets and leaves Cmd+Shift+2 free", () => {
+    const overrides = { "capture-plain-background-cmd-shift-2-mac": "Cmd+Alt+S" };
+
+    expect(
+      resolveShortcut({
+        event: { key: "s", code: "KeyS", metaKey: true, altKey: true },
+        context: macDesktop,
+        overrides,
+      }).match?.action,
+    ).toBe(PLAIN_CAPTURE);
+    expect(resolveShortcut({ event: cmdShift2, context: macDesktop, overrides }).match).toBeNull();
+    expect(findRow(sectionsFor(macDesktop, overrides), PLAIN_CAPTURE)?.chord).toEqual([
+      ["mod", "alt", "S"],
+    ]);
+  });
+
+  it("is listed in Settings with its note on the Mac desktop app only", () => {
+    const row = findRow(sectionsFor(macDesktop), PLAIN_CAPTURE);
+    expect(row?.label).toBe("t:settings.shortcuts.help.plainCapture");
+    expect(row?.note).toBe("t:settings.shortcuts.helpNotes.plainCapture");
+    expect(row?.chord).toEqual([["mod", "shift", "2"]]);
+    expect(findRow(sectionsFor({ isMac: true, usesDesktopBindings: false }), PLAIN_CAPTURE)).toBe(
+      null,
+    );
   });
 });

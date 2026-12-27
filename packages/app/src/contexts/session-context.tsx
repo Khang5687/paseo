@@ -7,7 +7,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useClientActivity } from "@/hooks/use-client-activity";
 import { useAppVisible } from "@/hooks/use-app-visible";
+import { readyAtPush, useIsGettingReady } from "@/ready-at-push";
 import { startPushNotifications } from "@/push-notifications";
+import { startFileDeviceRegistration } from "@/send-to/register";
+import { useSendToStore } from "@/send-to/store";
 import {
   createSetAgentInitializing,
   fetchWithAgentInitialization,
@@ -36,15 +39,24 @@ import {
   toDaemonServerInfo,
   useSessionStore,
 } from "@/stores/session-store";
+import { runAfterActiveSwitch } from "@/mobile-panels/switch-activity";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { sendOsNotification } from "@/utils/os-notifications";
+import { noteNotificationData } from "@/notes/notification";
 import { getIsAppVisible } from "@/utils/app-visibility";
+import { isVoiceActiveElsewhereError } from "@/voice/voice-start-error";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
 import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
 import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache";
 import { resyncProviderSubagents, useProviderSubagentStore } from "@/subagents/provider-store";
+import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { answerVoiceFindChatsRequest } from "@/voice/voice-host-chats";
+import { handleVoiceAttachMediaRequest } from "@/voice/voice-attach-media-request";
+import { useWakeWordSupported } from "@/voice/wake-word/use-wake-word-supported";
+import { buzzForVoiceAlert } from "@/voice/voice-alert-haptic";
+import { useDaemonConfig } from "@/hooks/use-daemon-config";
 
 // Re-export types from session-store and draft-store for backward compatibility
 export type { DraftInput } from "@/stores/draft-store";
@@ -138,6 +150,12 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     useHostFeature(serverId, "pluginNotifications") ||
     client.getLastServerInfoMessage()?.features?.pluginNotifications === true;
   const toast = useToast();
+  // "Hey Jarvis" settings live in the host's config; the detector runs on this device.
+  const supportsWakeWord = useWakeWordSupported(serverId);
+  const wakeWordConfig = useDaemonConfig(supportsWakeWord && voiceRuntime ? serverId : null).config
+    ?.features?.voiceMode;
+  const wakeWordEnabled = wakeWordConfig ? wakeWordConfig.wakeWord !== false : null;
+  const wakeWordThreshold = wakeWordConfig?.wakeWordThreshold;
 
   // Zustand store actions
   const setIsPlayingAudio = useSessionStore((state) => state.setIsPlayingAudio);
@@ -165,6 +183,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const audioOutputBuffersRef = useRef<Map<string, BufferedAudioChunk[]>>(new Map());
   const activeAudioGroupsRef = useRef<Set<string>>(new Set());
   const isAppVisible = useAppVisible();
+  const isGettingReady = useIsGettingReady();
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
@@ -177,8 +196,15 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   }, []);
 
   useEffect(() => {
-    viewedTimelineSyncRef.current?.setActive(isAppVisible);
-  }, [isAppVisible]);
+    viewedTimelineSyncRef.current?.setActive(isAppVisible || isGettingReady);
+  }, [isAppVisible, isGettingReady]);
+
+  // COMPAT(timelineStoredOnly): added after v0.22.4, remove gate after 2027-06-26.
+  const canReadAhead = useHostFeature(serverId, "timelineStoredOnly");
+  useEffect(() => {
+    if (!canReadAhead || !isConnected || !isAppVisible) return undefined;
+    return getHostRuntimeStore().readTimelinesAhead(serverId);
+  }, [canReadAhead, isAppVisible, isConnected, serverId]);
 
   // Client activity tracking (heartbeat, push token registration)
   useClientActivity({
@@ -214,11 +240,39 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   useEffect(() => {
     const unregister = voiceRuntime?.registerSession({
       serverId,
-      setVoiceMode: async (enabled, agentId) => {
+      setVoiceMode: async (enabled, agentId, arrival) => {
         if (!client) {
           throw new Error(t("common.errors.daemonUnavailable"));
         }
-        await client.setVoiceMode(enabled, agentId);
+        try {
+          const features = client.getLastServerInfoMessage()?.features;
+          // COMPAT(voiceNavigate): older hosts ignore it; with it, a spoken "go to" moves voice.
+          // COMPAT(voiceNavigateHosts): added after v0.18.1, remove gate after 2027-12-01.
+          // Without it the host only goes to its own chats and never asks for the others.
+          await client.setVoiceMode(enabled, agentId, {
+            navigation: features?.voiceNavigate === true,
+            navigationHosts: features?.voiceNavigateHosts === true,
+            stopListening: features?.voiceStopListening === true,
+            ...(features?.voiceNavigateHosts === true && arrival ? { arrival } : {}),
+            // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+            // Without it the host sends "attach a photo" to the agent as words.
+            attachMedia: features?.voiceAttachMedia === true,
+            // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
+            // Older hosts never sleep the mic, so there is nothing to show or wake.
+            micFlow: features?.voiceMicFlow === true,
+            // COMPAT(voiceLiveText): added after v0.18.1, remove gate after 2027-12-01.
+            liveText: features?.voiceLiveText === true,
+            // COMPAT(voiceAlerts): added after v0.18.1, remove gate after 2027-12-01.
+            alerts: features?.voiceAlerts === true,
+            // COMPAT(voiceWaitingOver): fork, remove gate after 2027-12-01.
+            waitingOver: features?.voiceWaitingOver === true,
+          });
+        } catch (error) {
+          if (isVoiceActiveElsewhereError(error)) {
+            throw new Error(t("composer.voice.activeOnAnotherDevice"), { cause: error });
+          }
+          throw error;
+        }
       },
       sendVoiceAudioChunk: async (audioData, mimeType) => {
         if (!client) {
@@ -238,12 +292,44 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         }
         await client.abortRequest();
       },
+      wake: async (source) => {
+        if (!client) {
+          throw new Error(t("common.errors.daemonUnavailable"));
+        }
+        if (client.getLastServerInfoMessage()?.features?.voiceMicFlow !== true) return;
+        await client.wakeVoice(source);
+      },
+      reportCapture: async (capture) => {
+        // COMPAT(voiceCaptureInfo): added after v0.18.1, remove gate after 2027-12-01.
+        if (!client || client.getLastServerInfoMessage()?.features?.voiceCaptureInfo !== true) {
+          return;
+        }
+        await client.reportVoiceCapture(capture);
+      },
+      reportWakeWordError: async (message) => {
+        // COMPAT(voiceWakeWordError): added after v0.18.1, remove gate after 2027-12-01.
+        if (!client || client.getLastServerInfoMessage()?.features?.voiceWakeWordError !== true) {
+          return;
+        }
+        await client.reportVoiceWakeWordError(message);
+      },
       setAssistantAudioPlaying: (isPlaying) => {
         setIsPlayingAudio(serverId, isPlaying);
       },
     });
     return () => unregister?.();
   }, [client, serverId, setIsPlayingAudio, t, voiceRuntime]);
+
+  useEffect(() => {
+    if (!voiceRuntime) return;
+    voiceRuntime.setWakeWordSettings(
+      serverId,
+      supportsWakeWord && wakeWordEnabled !== null && wakeWordThreshold !== undefined
+        ? { enabled: wakeWordEnabled, threshold: wakeWordThreshold }
+        : null,
+    );
+    return () => voiceRuntime.setWakeWordSettings(serverId, null);
+  }, [serverId, supportsWakeWord, voiceRuntime, wakeWordEnabled, wakeWordThreshold]);
 
   useEffect(() => {
     voiceRuntime?.updateSessionConnection(serverId, isConnected);
@@ -300,6 +386,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
       afterPaint: afterPaintScheduler,
+      whenRevealed: runAfterActiveSwitch,
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
       observe: (agentIds, cursors) => {
@@ -348,7 +435,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     });
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
-    sync.setActive(getIsAppVisible(appStateRef.current));
+    sync.setActive(getIsAppVisible(appStateRef.current) || readyAtPush.isGettingReady());
     // An online client replacement leaves isConnected unchanged, so seed each new owner.
     sync.setConnected(client.getConnectionState().status === "connected");
     const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>
@@ -365,9 +452,72 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
   }, [client, serverId, setInitializingAgents, setViewedTimelineSync, voiceRuntime]);
 
+  // Straight from the client: a sign-in draws the whole app again, and the question for the chat on
+  // screen would wait behind that.
+  useEffect(
+    () =>
+      client.subscribeConnectionStatus(({ status }) =>
+        viewedTimelineSyncRef.current?.setConnected(status === "connected"),
+      ),
+    [client],
+  );
+
+  // Fired notes ride their own feed: hosts that predate notes reject the unknown event name,
+  // which would break the main feed below.
+  const supportsNotes = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.notes === true,
+  );
   useEffect(() => {
-    viewedTimelineSyncRef.current?.setConnected(isConnected);
-  }, [isConnected]);
+    if (!supportsNotes) return;
+    const feed = client.observeEvents(["notes.fired"], { notifications: true });
+    const unsubscribe = feed.subscribe({
+      snapshot: () => {},
+      update: (message) => {
+        if (message.type !== "notes.fired") return;
+        const { note, title, body, shouldNotify } = message.payload;
+        if (!shouldNotify) return;
+        void sendOsNotification({ title, body, data: noteNotificationData(serverId, note) });
+      },
+    });
+    return () => {
+      unsubscribe();
+      void feed
+        .release()
+        .catch((error) => console.warn("[Session] Failed to release notes feed", error));
+    };
+  }, [client, serverId, supportsNotes]);
+
+  // Send to: tell the host what this device is called, and take the files it sends here. Hosts
+  // that predate it reject the unknown event name, so this feed is separate too.
+  const supportsSendToDevice = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.sendToDevice === true,
+  );
+  useEffect(() => {
+    if (!supportsSendToDevice) return;
+    const stopRegistration = startFileDeviceRegistration({ client, serverId });
+    const feed = client.observeEvents(["files.sent"], { notifications: true });
+    const unsubscribe = feed.subscribe({
+      snapshot: () => {},
+      update: (message) => {
+        if (message.type !== "files.sent") return;
+        const { path, title, body } = message.payload;
+        // A phone's own push shows no banner while the app is open, so the app says it. Desktop
+        // and web have no push; the OS notification is the note.
+        if (isNative) {
+          useSendToStore.getState().announce({ serverId, path, title });
+          return;
+        }
+        void sendOsNotification({ title, body, data: { serverId, sentFilePath: path } });
+      },
+    });
+    return () => {
+      stopRegistration();
+      unsubscribe();
+      void feed
+        .release()
+        .catch((error) => console.warn("[Session] Failed to release send-to feed", error));
+    };
+  }, [client, serverId, supportsSendToDevice]);
 
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {
@@ -547,6 +697,59 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       voiceRuntime?.onServerSpeechStateChanged(serverId, message.payload.isSpeaking);
     });
 
+    const unsubVoiceListenState = client.on("voice.listen_state", (message) => {
+      if (message.type !== "voice.listen_state") return;
+      voiceRuntime?.onListenStateChanged(serverId, message.payload);
+    });
+
+    const unsubVoiceLiveText = client.on("voice.live_text", (message) => {
+      if (message.type !== "voice.live_text") return;
+      voiceRuntime?.onLiveText(serverId, message.payload.text);
+    });
+
+    const unsubVoiceWaitingOver = client.on("voice.waiting_over", (message) => {
+      if (message.type !== "voice.waiting_over") return;
+      voiceRuntime?.onWaitingOver(serverId, message.payload.waiting);
+    });
+
+    const unsubVoiceAlert = client.on("voice.alert", (message) => {
+      if (message.type !== "voice.alert") return;
+      if (!voiceRuntime?.shouldPlayVoiceAudio(serverId)) return;
+      buzzForVoiceAlert(message.payload.kind);
+    });
+
+    // A spoken "go to <project> <chat>": open that chat and move voice there, on this host or
+    // on another one the app is connected to (`serverId`), which then says where voice is.
+    const unsubVoiceNavigate = client.on("voice.navigate", (message) => {
+      if (message.type !== "voice.navigate" || !voiceRuntime) return;
+      const { agentId, workspaceId, speech } = message.payload;
+      const targetServerId = message.payload.serverId ?? serverId;
+      navigateToAgent({ serverId: targetServerId, agentId, workspaceId });
+      voiceRuntime.startVoice(targetServerId, agentId, { arrivalSpeech: speech }).catch((error) => {
+        toast.error(toErrorMessage(error));
+      });
+    });
+
+    // A spoken "stop listening": end voice exactly like the End voice button. The agent's run goes on.
+    const unsubVoiceStop = client.on("voice.stop", (message) => {
+      if (message.type !== "voice.stop" || !voiceRuntime) return;
+      voiceRuntime.stopVoice().catch((error) => {
+        toast.error(toErrorMessage(error));
+      });
+    });
+
+    // The host with voice asks which of the app's other hosts has a spoken name or chat.
+    const unsubVoiceFindChats = client.on("voice.navigate.find_chats.request", (message) => {
+      if (message.type !== "voice.navigate.find_chats.request") return;
+      client.answerVoiceFindChats(answerVoiceFindChatsRequest(serverId, message.payload));
+    });
+
+    // A spoken "attach a photo": open the picker, upload what was picked, answer the host.
+    const unsubVoiceAttachMedia = client.on("voice.attach_media.request", (message) => {
+      if (message.type !== "voice.attach_media.request") return;
+      void handleVoiceAttachMediaRequest({ client, toast, requestId: message.payload.requestId });
+    });
+
     const unsubTerminalAttention = onFeed("terminal_attention_required", (message) => {
       if (message.type !== "terminal_attention_required") {
         return;
@@ -573,6 +776,14 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubActivity();
       unsubTranscription();
       unsubVoiceInputState();
+      unsubVoiceListenState();
+      unsubVoiceLiveText();
+      unsubVoiceWaitingOver();
+      unsubVoiceAlert();
+      unsubVoiceNavigate();
+      unsubVoiceFindChats();
+      unsubVoiceAttachMedia();
+      unsubVoiceStop();
       unsubTerminalAttention();
     };
   }, [

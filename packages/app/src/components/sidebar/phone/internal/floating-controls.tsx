@@ -1,3 +1,4 @@
+import Joystick from "lucide-react-native/icons/joystick";
 import Settings from "lucide-react-native/icons/settings";
 import { memo, useCallback, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -5,6 +6,7 @@ import { View, type ViewStyle } from "react-native";
 import Animated, { type AnimatedStyle } from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useOpenNewWorkspace } from "@/components/sidebar/sidebar-nav-rows";
+import { useOpenBoard } from "@/control-board/open";
 import type { SidebarListBottomInsets } from "@/components/sidebar/sidebar-list-scroll";
 import {
   FloatingBar,
@@ -24,8 +26,7 @@ import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import {
   builtinSidebarNavIcon,
   builtinSidebarNavLabelKey,
-  type PluginSidebarNavItem,
-  type SidebarPlace,
+  type SidebarArrangement,
 } from "@/sidebar-nav";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { FloatingPlusLauncher } from "./floating-plus-launcher";
@@ -43,10 +44,11 @@ export function phoneFloatingControlsInsets(bottomSafeArea: number): SidebarList
 
 const ThemedSearch = withUnistyles(builtinSidebarNavIcon("search"));
 const ThemedSettings = withUnistyles(Settings);
+const ThemedJoystick = withUnistyles(Joystick);
 
 /**
- * Search, Settings and More in a capsule on the left, New workspace as a plus button on the right, floating
- * over the list. Rows scroll behind all of it.
+ * Search, Settings, More and Board in a capsule on the left, New workspace as a plus button on the
+ * right, floating over the list. Rows scroll behind all of it.
  */
 export const PhoneFloatingControls = memo(function PhoneFloatingControls({
   more,
@@ -55,7 +57,7 @@ export const PhoneFloatingControls = memo(function PhoneFloatingControls({
   scrimOverhang,
 }: {
   /** The More sheet's place. */
-  more: SidebarPlace<PluginSidebarNavItem<"footer">>;
+  more: SidebarArrangement<"compact">["more"];
   actions: PhoneMoreActions;
   bottomSafeArea: number;
   /** How far the bottom scrim overhangs above the controls; defaults to `FloatingBar`'s overhang. */
@@ -65,6 +67,7 @@ export const PhoneFloatingControls = memo(function PhoneFloatingControls({
   const openNewWorkspace = useOpenNewWorkspace(actions.closeSidebar);
   const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
   const openSearch = useCallback(() => setCommandCenterOpen(true), [setCommandCenterOpen]);
+  const openBoard = useOpenBoard(actions.closeSidebar);
   const capsuleButtonStyle = useIconButtonChromeStyle({ size: "floating", compact: true });
   const capsuleHitSlop = iconButtonChromeHitSlop("floating");
   const glyphSize = useIconButtonChromeGlyphSize("floating", true);
@@ -105,6 +108,15 @@ export const PhoneFloatingControls = memo(function PhoneFloatingControls({
                 triggerHitSlop={capsuleHitSlop}
                 glyphSize={glyphSize}
               />
+              <ToolbarButton
+                size="floating"
+                compact
+                label={t("board.title")}
+                onPress={openBoard}
+                testID="sidebar-board"
+              >
+                <ThemedJoystick size={glyphSize} uniProps={foregroundIconColorMapping} />
+              </ToolbarButton>
             </FloatingCapsule>
           </Animated.View>
           <View style={styles.spacer} />
@@ -119,6 +131,7 @@ export const PhoneFloatingControls = memo(function PhoneFloatingControls({
       capsuleHitSlop,
       glyphSize,
       more,
+      openBoard,
       openSearch,
       scrimOverhang,
       t,

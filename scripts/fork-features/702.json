@@ -1,0 +1,5 @@
+{
+  "pr": 702,
+  "title": "fix(app): the output of a provider update keeps your place, and scrolls all the way",
+  "tests": ["packages/app/src/components/provider-installation-section.browser.test.tsx"]
+}

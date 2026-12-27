@@ -1,9 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import type { WorkspaceArchiveWarning } from "@getpaseo/protocol/messages";
+import type {
+  WorkspaceArchiveHandoverChoice,
+  WorkspaceArchiveWarning,
+  WorkspaceOpenWorkChat,
+} from "@getpaseo/protocol/messages";
 import { WorkspaceArchiveBlockedError } from "@/workspace/workspace-archive";
 import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/session-store";
 import type { ToastApi } from "@/components/toast-host";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type {
+  SaveBeforeArchiveAsk,
+  SaveBeforeArchiveChoice,
+} from "@/workspace/save-before-archive";
 import {
   archiveSelectedWorkspaces,
   type BulkArchiveClient,
@@ -40,6 +48,8 @@ function makeEntry(
     labels: [],
     scripts: [],
     hasRunningScripts: false,
+    nextRunAt: null,
+    waitingOnJob: null,
     archiveHasUncommittedChanges: null,
     archiveUnpushedCommitCount: null,
     ...overrides,
@@ -72,8 +82,14 @@ function undoBatchResult(
   };
 }
 
-function createFakeClient(): BulkArchiveClient {
+function createFakeClient(
+  openWork: Record<string, WorkspaceOpenWorkChat[]> = {},
+): BulkArchiveClient & { saved: string[]; handovers: WorkspaceArchiveHandoverChoice[] } {
+  const saved: string[] = [];
+  const handedOver: WorkspaceArchiveHandoverChoice[] = [];
   return {
+    saved,
+    handovers: handedOver,
     archiveWorkspace: async () => ({ error: null }),
     undoWorkspaceArchive: async () => {},
     inspectWorkspaceArchive: async () => {
@@ -85,8 +101,176 @@ function createFakeClient(): BulkArchiveClient {
         isDirty: false,
         aheadOfOrigin: 0,
       }) as Awaited<ReturnType<BulkArchiveClient["getCheckoutStatus"]>>,
+    getWorkspaceOpenWork: async (workspaceIds) =>
+      workspaceIds
+        .filter((workspaceId) => openWork[workspaceId])
+        .map((workspaceId) => ({ workspaceId, chats: openWork[workspaceId]! })),
+    saveAndArchiveWorkspaces: async (workspaceIds, handovers = []) => {
+      saved.push(...workspaceIds);
+      handedOver.push(...handovers);
+      return workspaceIds;
+    },
   };
 }
+
+const SAVE_DEPS_OFF = {
+  supportsSaveBeforeArchive: () => false,
+  askSaveBeforeArchive: vi.fn(),
+};
+
+function createSaveDeps(
+  client: BulkArchiveClient,
+  choice: SaveBeforeArchiveChoice | null,
+): BulkArchiveWorkspacesDeps & { archived: string[]; asked: SaveBeforeArchiveAsk[] } {
+  const archived: string[] = [];
+  const asked: SaveBeforeArchiveAsk[] = [];
+  return {
+    archived,
+    asked,
+    getClient: () => client,
+    supportsUndo: () => true,
+    supportsArchiveWarnings: () => false,
+    readWorktreeRisk: async () => ({ isDirty: false, aheadOfOrigin: 0 }),
+    confirmArchiveWarnings: vi.fn(async () => true),
+    archiveWithUndo: async (input) => {
+      archived.push(...input.entries.map((entry) => entry.workspace.workspaceId));
+      return undoBatchResult();
+    },
+    archiveWithoutUndo: async () => ({ status: "archived", directoryLeftBehind: null }),
+    hasActiveUndo: () => false,
+    purgeWorkspaceState: vi.fn(),
+    redirectActiveWorkspace: vi.fn(),
+    supportsSaveBeforeArchive: () => true,
+    askSaveBeforeArchive: async (ask) => {
+      asked.push(ask);
+      return choice;
+    },
+  };
+}
+
+const OPEN_CHAT: WorkspaceOpenWorkChat = {
+  agentId: "a1",
+  title: "Fork build",
+  items: ["You: install the Mac app (C4)"],
+};
+
+describe("archiveSelectedWorkspaces save before archive", () => {
+  const selection = () => [
+    makeEntry({ workspaceId: "w1", name: "Fork build" }),
+    makeEntry({ workspaceId: "w2", name: "Sidebar rail" }),
+    makeEntry({ workspaceId: "w3", name: "Upstream sync" }),
+  ];
+
+  it("asks once for all, saves the open ones and archives the clean one now", async () => {
+    const client = createFakeClient({ w1: [OPEN_CHAT], w3: [{ ...OPEN_CHAT, agentId: "a3" }] });
+    const deps = createSaveDeps(client, { handovers: [] });
+    const onArchiveStarted = vi.fn();
+
+    const ok = await archiveSelectedWorkspaces({
+      workspaces: selection(),
+      toast: createFakeToast().toast,
+      onArchiveStarted,
+      deps,
+    });
+
+    expect(ok).toBe(true);
+    expect(deps.asked).toEqual([
+      {
+        workspaces: [
+          { name: "Fork build", chats: [OPEN_CHAT] },
+          { name: "Upstream sync", chats: [{ ...OPEN_CHAT, agentId: "a3" }] },
+        ],
+        totalCount: 3,
+      },
+    ]);
+    expect(client.saved).toEqual(["w1", "w3"]);
+    expect(deps.archived).toEqual(["w2"]);
+    expect(onArchiveStarted).toHaveBeenCalledOnce();
+  });
+
+  it("Archive all now archives every selected workspace and saves none", async () => {
+    const client = createFakeClient({ w1: [OPEN_CHAT] });
+    const deps = createSaveDeps(client, "now");
+
+    const ok = await archiveSelectedWorkspaces({
+      workspaces: selection(),
+      toast: createFakeToast().toast,
+      onArchiveStarted: vi.fn(),
+      deps,
+    });
+
+    expect(ok).toBe(true);
+    expect(client.saved).toEqual([]);
+    expect(deps.archived).toEqual(["w1", "w2", "w3"]);
+  });
+
+  it("Cancel keeps every workspace and select mode", async () => {
+    const client = createFakeClient({ w1: [OPEN_CHAT] });
+    const deps = createSaveDeps(client, null);
+    const onArchiveStarted = vi.fn();
+
+    const ok = await archiveSelectedWorkspaces({
+      workspaces: selection(),
+      toast: createFakeToast().toast,
+      onArchiveStarted,
+      deps,
+    });
+
+    expect(ok).toBe(false);
+    expect(client.saved).toEqual([]);
+    expect(deps.archived).toEqual([]);
+    expect(onArchiveStarted).not.toHaveBeenCalled();
+  });
+
+  it("asks again after a failed handover and tells each host only about its own chats", async () => {
+    const first = createFakeClient({ w1: [OPEN_CHAT] });
+    const second = createFakeClient({ w2: [{ ...OPEN_CHAT, agentId: "a2" }] });
+    const deps = createSaveDeps(first, {
+      handovers: [
+        { agentId: "a1", to: "taker" },
+        { agentId: "a2", to: "fresh" },
+      ],
+    });
+    deps.getClient = (serverId) => (serverId === "srv-b" ? second : first);
+
+    const ok = await archiveSelectedWorkspaces({
+      workspaces: [
+        makeEntry({
+          workspaceId: "w1",
+          serverId: "srv-a",
+          archiveSaveStatus: "failed",
+          archiveHandoverDone: false,
+        }),
+        makeEntry({ workspaceId: "w2", serverId: "srv-b" }),
+      ],
+      toast: createFakeToast().toast,
+      onArchiveStarted: vi.fn(),
+      deps,
+    });
+
+    expect(ok).toBe(true);
+    expect(deps.asked).toHaveLength(1);
+    expect(first.handovers).toEqual([{ agentId: "a1", to: "taker" }]);
+    expect(second.handovers).toEqual([{ agentId: "a2", to: "fresh" }]);
+    expect(deps.archived).toEqual([]);
+  });
+
+  it("a workspace whose save failed is archived without asking again", async () => {
+    const client = createFakeClient({ w1: [OPEN_CHAT] });
+    const deps = createSaveDeps(client, { handovers: [] });
+
+    const ok = await archiveSelectedWorkspaces({
+      workspaces: [makeEntry({ workspaceId: "w1", archiveSaveStatus: "failed" })],
+      toast: createFakeToast().toast,
+      onArchiveStarted: vi.fn(),
+      deps,
+    });
+
+    expect(ok).toBe(true);
+    expect(deps.asked).toEqual([]);
+    expect(deps.archived).toEqual(["w1"]);
+  });
+});
 
 describe("archiveSelectedWorkspaces", () => {
   it("archives multiple workspaces with one undo batch and redirects active workspace first", async () => {
@@ -112,6 +296,7 @@ describe("archiveSelectedWorkspaces", () => {
       redirectActiveWorkspace: (workspace) => {
         order.push(`redirect:${workspace.workspaceId}`);
       },
+      ...SAVE_DEPS_OFF,
     };
 
     const ok = await archiveSelectedWorkspaces({
@@ -152,6 +337,7 @@ describe("archiveSelectedWorkspaces", () => {
         hasActiveUndo: () => false,
         purgeWorkspaceState: vi.fn(),
         redirectActiveWorkspace: vi.fn(),
+        ...SAVE_DEPS_OFF,
       },
     });
 
@@ -186,11 +372,12 @@ describe("archiveSelectedWorkspaces", () => {
         hasActiveUndo: () => false,
         purgeWorkspaceState: vi.fn(),
         redirectActiveWorkspace: vi.fn(),
+        ...SAVE_DEPS_OFF,
       },
     });
 
     expect(ok).toBe(false);
-    expect(errors).toEqual(["Host is not connected"]);
+    expect(errors).toEqual([expect.stringMatching(/ is not connected$/)]);
     expect(onArchiveStarted).not.toHaveBeenCalled();
   });
 
@@ -219,6 +406,7 @@ describe("archiveSelectedWorkspaces", () => {
         hasActiveUndo: () => false,
         purgeWorkspaceState: vi.fn(),
         redirectActiveWorkspace: vi.fn(),
+        ...SAVE_DEPS_OFF,
       },
     });
 
@@ -258,6 +446,7 @@ describe("archiveSelectedWorkspaces", () => {
         hasActiveUndo: () => false,
         purgeWorkspaceState: vi.fn(),
         redirectActiveWorkspace: vi.fn(),
+        ...SAVE_DEPS_OFF,
       },
     });
 
@@ -353,6 +542,7 @@ describe("archiveSelectedWorkspaces", () => {
           hasActiveUndo: () => false,
           purgeWorkspaceState: vi.fn(),
           redirectActiveWorkspace: vi.fn(),
+          ...SAVE_DEPS_OFF,
         },
       });
 
@@ -403,6 +593,7 @@ describe("archiveSelectedWorkspaces", () => {
         hasActiveUndo: () => true,
         purgeWorkspaceState: vi.fn(),
         redirectActiveWorkspace: vi.fn(),
+        ...SAVE_DEPS_OFF,
       },
     });
 
@@ -498,6 +689,7 @@ function inspectingDeps(input: {
     hasActiveUndo: () => false,
     purgeWorkspaceState: vi.fn(),
     redirectActiveWorkspace: vi.fn(),
+    ...SAVE_DEPS_OFF,
   };
 }
 

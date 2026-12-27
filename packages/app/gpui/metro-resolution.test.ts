@@ -309,12 +309,12 @@ const CASES = [
     web: path.join(APP_DIR, "src/components/file-drop/file-drop-zone.tsx"),
   },
   {
-    label: "read desktop file bytes",
+    label: "desktop upload source",
     origin: path.join(APP_DIR, "src/attachments/selected-file.ts"),
-    specifier: "./read-desktop-file-bytes",
-    gpui: path.join(APP_DIR, "src/attachments/read-desktop-file-bytes.gpui.ts"),
-    native: path.join(APP_DIR, "src/attachments/read-desktop-file-bytes.ts"),
-    web: path.join(APP_DIR, "src/attachments/read-desktop-file-bytes.ts"),
+    specifier: "./desktop-upload-source",
+    gpui: path.join(APP_DIR, "src/attachments/desktop-upload-source.gpui.ts"),
+    native: path.join(APP_DIR, "src/attachments/desktop-upload-source.ts"),
+    web: path.join(APP_DIR, "src/attachments/desktop-upload-source.ts"),
   },
   {
     label: "native end pin",

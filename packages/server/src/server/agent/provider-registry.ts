@@ -19,6 +19,7 @@ import type {
   ResolveAgentCreateConfigInput,
   ResolveAgentCreateConfigResult,
   ResolveAgentDefaultModeInput,
+  McpServerConfig,
 } from "./agent-sdk-types.js";
 import {
   isDefaultAgentCreateConfigUnattended,
@@ -97,6 +98,7 @@ export interface ProviderRuntimeConfig {
   enabled: boolean;
   derivedFromProviderId: string | null;
   providerOptions?: ProviderOptions;
+  mcpServers?: Record<string, McpServerConfig>;
   configurationError?: string;
   /** The saved instance configuration; changing it relaunches the provider. */
   instance?: ProviderInstanceOverride;
@@ -118,6 +120,8 @@ export interface ProviderDefinition extends AgentProviderDefinition {
    * unresolved extends targets in error state.
    */
   derivedFromProviderId: string | null;
+  /** MCP servers every agent of this provider launches with; an alias inherits its base's. */
+  mcpServers?: Record<string, McpServerConfig>;
   configurationError?: string;
   supportsLaunchWrap: boolean;
   /** Resolves how this instance launches and owns its secrets and files. */
@@ -209,6 +213,7 @@ interface ResolvedProvider {
   enabled: boolean;
   derivedFromProviderId: string | null;
   providerOptions?: ProviderOptions;
+  mcpServers?: Record<string, McpServerConfig>;
   configurationError?: string;
   instance?: ProviderInstanceOverride;
   instancePort?: ProviderInstancePort;
@@ -311,7 +316,7 @@ function toRuntimeSettings(override?: ProviderOverride): ProviderRuntimeSettings
   };
 }
 
-function mergeRuntimeSettings(
+export function mergeRuntimeSettings(
   base: ProviderRuntimeSettings | undefined,
   override: ProviderRuntimeSettings | undefined,
 ): ProviderRuntimeSettings | undefined {
@@ -567,6 +572,58 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
   } satisfies ForwardedAgentSession;
 }
 
+/** Native-session lifecycle methods exist only on providers that implement them. */
+function forwardNativeSessionOperations(
+  inner: AgentClient,
+  provider: AgentProvider,
+): Pick<
+  AgentClient,
+  "archiveNativeSession" | "unarchiveNativeSession" | "forkNativeSession" | "discardNativeFork"
+> {
+  const archiveNativeSession = inner.archiveNativeSession?.bind(inner);
+  const unarchiveNativeSession = inner.unarchiveNativeSession?.bind(inner);
+  const forkNativeSession = inner.forkNativeSession?.bind(inner);
+  const discardNativeFork = inner.discardNativeFork?.bind(inner);
+  return {
+    archiveNativeSession: archiveNativeSession
+      ? async (handle) => await archiveNativeSession({ ...handle, provider: inner.provider })
+      : undefined,
+    unarchiveNativeSession: unarchiveNativeSession
+      ? async (handle) => await unarchiveNativeSession({ ...handle, provider: inner.provider })
+      : undefined,
+    forkNativeSession: forkNativeSession
+      ? async (handle) => {
+          const fork = await forkNativeSession({ ...handle, provider: inner.provider });
+          return { ...fork, handle: { ...fork.handle, provider } };
+        }
+      : undefined,
+    discardNativeFork: discardNativeFork
+      ? async (handle) => await discardNativeFork({ ...handle, provider: inner.provider })
+      : undefined,
+  };
+}
+
+function wrapForkSession(
+  provider: AgentProvider,
+  inner: AgentClient,
+  configuredDefaults: () => ProviderOptions | undefined,
+): AgentClient["forkSession"] {
+  const forkSession = inner.forkSession?.bind(inner);
+  if (!forkSession) {
+    return undefined;
+  }
+  return async (handle, input) => {
+    const forked = await forkSession(
+      { ...handle, provider: inner.provider },
+      {
+        ...input,
+        providerOptions: mergeProviderOptions(configuredDefaults(), input.providerOptions),
+      },
+    );
+    return { ...forked, persistence: { ...forked.persistence, provider } };
+  };
+}
+
 function bindClientDirectMethods(inner: AgentClient) {
   return {
     shutdown: inner.shutdown?.bind(inner),
@@ -600,8 +657,6 @@ function wrapClientProvider(
   const importSession = inner.importSession?.bind(inner);
   const listCommands = inner.listCommands?.bind(inner);
   const listControls = inner.listControls?.bind(inner);
-  const archiveNativeSession = inner.archiveNativeSession?.bind(inner);
-  const unarchiveNativeSession = inner.unarchiveNativeSession?.bind(inner);
   const configuredModelIds = [...profileModels, ...additionalModels].map((model) => model.id);
   // Converted where it is used, so a malformed configured default fails the call that reads it
   // rather than the registry that holds every provider.
@@ -728,12 +783,8 @@ function wrapClientProvider(
           };
         }
       : undefined,
-    archiveNativeSession: archiveNativeSession
-      ? async (handle) => await archiveNativeSession({ ...handle, provider: inner.provider })
-      : undefined,
-    unarchiveNativeSession: unarchiveNativeSession
-      ? async (handle) => await unarchiveNativeSession({ ...handle, provider: inner.provider })
-      : undefined,
+    ...forwardNativeSessionOperations(inner, provider),
+    forkSession: wrapForkSession(provider, inner, configuredDefaults),
     isAvailable: (signal, options) => inner.isAvailable(signal, options),
     installation: inner.installation,
   };
@@ -839,6 +890,7 @@ function createRegistryEntry(
     enabled: resolved.enabled,
     derivedFromProviderId: resolved.derivedFromProviderId,
     providerOptions: resolved.providerOptions,
+    ...(resolved.mcpServers ? { mcpServers: resolved.mcpServers } : {}),
     ...(resolved.instance ? { instance: resolved.instance } : {}),
     ...(resolved.configurationError ? { configurationError: resolved.configurationError } : {}),
   };
@@ -852,6 +904,7 @@ function createRegistryEntry(
     configuration,
     enabled: resolved.enabled,
     derivedFromProviderId: resolved.derivedFromProviderId,
+    mcpServers: resolved.mcpServers,
     ...(resolved.configurationError ? { configurationError: resolved.configurationError } : {}),
     supportsLaunchWrap: resolved.contract.supportsLaunchWrap === true,
     launchRuntimeSettings: async () =>
@@ -1061,6 +1114,7 @@ function resolveRegisteredProvider(input: {
     enabled: override?.enabled ?? definition.enabledByDefault ?? true,
     derivedFromProviderId: null,
     providerOptions: configuredProviderOptions(override),
+    mcpServers: override?.mcpServers,
     ...resolveInstance({
       id: definition.id,
       baseProvider: definition.id,
@@ -1100,6 +1154,15 @@ function createCustomAcpClient(
     return new TraeACPAgentClient(acpOptions);
   }
   return new GenericACPAgentClient(acpOptions);
+}
+
+/** A derived provider's MCP servers: the base's, with the override's replacing same-named ones. */
+function mergeMcpServers(
+  base: ResolvedProvider["mcpServers"],
+  override: ProviderOverride["mcpServers"],
+): ResolvedProvider["mcpServers"] {
+  if (!base && !override) return undefined;
+  return { ...base, ...override };
 }
 
 function addDerivedProviders(
@@ -1145,6 +1208,7 @@ function addDerivedProviders(
         enabled: override.enabled !== false,
         derivedFromProviderId: null,
         providerOptions: configuredProviderOptions(override),
+        mcpServers: override.mcpServers,
         createBaseClient: (logger) => createCustomAcpClient(providerId, override, command, logger),
         contract: CUSTOM_ACP_PROVIDER_CONTRACT,
       });
@@ -1207,6 +1271,7 @@ function addDerivedProviders(
       label: override.label,
       extends: baseProviderId,
     };
+    const mcpServers = mergeMcpServers(baseResolved.mcpServers, override.mcpServers);
 
     resolvedProviders.set(providerId, {
       definition: createDerivedDefinition(providerId, baseResolved.definition, override),
@@ -1218,6 +1283,7 @@ function addDerivedProviders(
       enabled: override.enabled !== false,
       derivedFromProviderId: baseProviderId,
       providerOptions,
+      mcpServers,
       ...resolveInstance({
         id: providerId,
         baseProvider: baseProviderId,

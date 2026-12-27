@@ -13,6 +13,7 @@ import {
 } from "../../utils/checkout-git.js";
 import { lstat, readFile, readlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { compareTreePaths } from "@getpaseo/protocol/changed-files-order";
 import type { DiffEndpoint, DiffSubscribeRequest } from "@getpaseo/protocol/messages";
 import type { DiffEntry, DiffBody } from "@getpaseo/protocol/binary-frames/index";
 import { runGitCommand, type GitCommandOptions } from "../../utils/run-git-command.js";
@@ -57,6 +58,8 @@ export interface Comparison extends Pick<
   "baseSha" | "headSha" | "mergeBaseSha"
 > {
   files: ListedFile[];
+  /** `files` in the order a reader meets them, so what is on screen first is read and sent first. */
+  sendOrder: ListedFile[];
   metrics: { highlightCalls: number };
   close(): Promise<void>;
   selectBodies(paths: ReadonlySet<string>): void;
@@ -263,18 +266,20 @@ async function readComparisonList(
     ]);
   }
   const metrics = { highlightCalls: 0 };
-  const patches = new Patches(args, options, files);
+  const sendOrder = files.toSorted((a, b) => compareTreePaths(a.entry.path, b.entry.path));
+  const patches = new Patches(args, options, sendOrder);
   const sources = new HighlightSources({
     cwd,
     baseSha: comparisonBaseSha,
     headSha: compare.head.kind === "worktree" ? null : headSha,
-    files,
+    files: sendOrder,
   });
   return {
     baseSha,
     headSha,
     mergeBaseSha,
     files,
+    sendOrder,
     metrics,
     selectBodies: (paths) => patches.select(paths),
     hasInterpretationChanged: gitInputs.hasInterpretationChanged,

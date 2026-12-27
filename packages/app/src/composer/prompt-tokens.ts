@@ -1,3 +1,4 @@
+import { findInlineRefTokens } from "@/composer/attachments/inline-refs";
 import type { PromptSelection, PromptSnapshot, PromptToken, PromptTokenizer } from "@/rich-text";
 
 // The grammar of the pieces of a prompt that show as pills: file mentions, commands and skills.
@@ -111,6 +112,17 @@ function slashTokens(text: string, commands: CommandsByName): PromptToken[] {
   return tokens;
 }
 
+/** `[Image #N]` / `[File #N]` references to the draft's attachments (fork). */
+function attachmentTokens(text: string): PromptToken[] {
+  return findInlineRefTokens(text).map((token) => ({
+    kind: "attachment",
+    start: token.start,
+    end: token.end,
+    label: token.label,
+    title: token.label,
+  }));
+}
+
 function overlaps(token: PromptToken, others: readonly PromptToken[]): boolean {
   return others.some((other) => token.start < other.end && other.start < token.end);
 }
@@ -125,6 +137,8 @@ export function createPromptTokenizer(commands: PromptCommands): PromptTokenizer
     const files = fileMentionTokens(text);
     // A slash inside a quoted path is part of the path.
     const slashes = slashTokens(text, byName).filter((token) => !overlaps(token, files));
-    return [...files, ...slashes].sort((a, b) => a.start - b.start);
+    const named = [...files, ...slashes];
+    const attachments = attachmentTokens(text).filter((token) => !overlaps(token, named));
+    return [...named, ...attachments].sort((a, b) => a.start - b.start);
   };
 }

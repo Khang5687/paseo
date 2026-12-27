@@ -9,6 +9,7 @@ import { createTempDirSync } from "../../test-utils/temp-dir.js";
 import {
   createDaemonTestContext,
   createTempGithubRepoName,
+  mayCreateGithubRepos,
   type DaemonTestContext,
 } from "../test-utils/index.js";
 import {
@@ -58,7 +59,7 @@ function hasGitHubCliAuth(): boolean {
   }
 }
 
-const testWithGitHubCliAuth = hasGitHubCliAuth() ? test : test.skip;
+const testWithGitHubCliAuth = test.runIf(mayCreateGithubRepos() && hasGitHubCliAuth());
 
 function getGhLogin(): string {
   return execSync("gh api user --jq .login", { stdio: "pipe" }).toString().trim();
@@ -289,7 +290,7 @@ describe("daemon checkout ship loop", () => {
         expect(status.baseRef).toBe("main");
       }
 
-      // Advance local main, but leave the agent branch behind it.
+      // Advance main on origin, which the worktree starts and updates from.
       execSync("git checkout main", { cwd: repoDir, stdio: "pipe" });
       writeFileSync(path.join(repoDir, "base.txt"), "base update\n");
       execSync("git add base.txt", { cwd: repoDir, stdio: "pipe" });
@@ -297,6 +298,7 @@ describe("daemon checkout ship loop", () => {
         cwd: repoDir,
         stdio: "pipe",
       });
+      execSync("git push origin main", { cwd: repoDir, stdio: "pipe" });
       const baseCommit = execSync("git rev-parse HEAD", { cwd: repoDir, stdio: "pipe" })
         .toString()
         .trim();

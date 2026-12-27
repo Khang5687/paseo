@@ -1,0 +1,31 @@
+{
+  "pr": 526,
+  "title": "feat(app): show a compaction as one line and let messages wait for it",
+  "tests": [
+    "packages/app/src/agent-stream/compaction/model.test.ts",
+    "packages/app/src/agent-stream/layout.test.ts",
+    "packages/app/src/composer/queue/view.test.ts",
+    "packages/app/src/i18n/resources.test.ts",
+    "packages/app/src/runtime/replica-cache/index.test.ts",
+    "packages/app/src/timeline/session-stream-reducers.test.ts",
+    "packages/app/src/types/stream.test.ts",
+    "packages/client/src/daemon-client.test.ts",
+    "packages/server/src/server/agent/activity-curator.test.ts",
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/agent-messages/delivery.test.ts",
+    "packages/server/src/server/agent/providers/claude/agent.test.ts",
+    "packages/server/src/server/agent/providers/omp/agent.test.ts",
+    "packages/server/src/server/agent/providers/omp/cli-runtime.test.ts",
+    "packages/server/src/server/agent/providers/omp/commands.test.ts",
+    "packages/server/src/server/agent/providers/omp/event-mapper.test.ts",
+    "packages/server/src/server/agent/providers/pi/agent.test.ts",
+    "packages/server/src/server/agent/providers/pi/cli-runtime.test.ts",
+    "packages/server/src/server/agent/stored-record-restore.test.ts",
+    "packages/server/src/server/daemon-e2e/chat-hold.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/script-message.e2e.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/agent-compaction.spec.ts",
+    "packages/app/e2e/browser/queue-controls.spec.ts"
+  ]
+}

@@ -7,6 +7,8 @@ import {
   useMemo,
   useState,
 } from "react";
+import { useColorScheme } from "react-native";
+import { ReduceMotion, ReducedMotionConfig } from "react-native-reanimated";
 import { UnistylesRuntime } from "react-native-unistyles";
 import {
   DEFAULT_THEME_PREFERENCE,
@@ -25,8 +27,14 @@ import {
 } from "@/plugins/themes";
 import { useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
 import { PLUGIN_THEME_NAMES, PLUGIN_THEME_PREFERENCE, THEME_TO_UNISTYLES } from "@/styles/theme";
+import { useSkinSurfaces } from "@/skins/active";
+import { applySkinSurfaces } from "@/skins/apply-surfaces";
+import { resolveActiveScheme, SkinSchemeContext } from "@/skins/scheme";
 import { applyAppearance } from "./apply";
+import { setComfortParts } from "./comfort";
+import { resolveComfortParts } from "./comfort/settings";
 import { AppearanceSystemBars } from "./system-bars";
+import { WarmTintClock } from "./warm-tint";
 
 interface ContributedThemes {
   options: PluginThemeOption[];
@@ -37,11 +45,18 @@ interface ContributedThemes {
 interface ApplyThemeInput {
   preference: AppSettings["theme"];
   contributedTheme: PluginThemeOption | null;
+  /** Paint Nikus, cream on dark grey, over the chosen theme, which stays the setting. */
+  softenDark: boolean;
 }
 
 const ContributedThemesContext = createContext<ContributedThemes | null>(null);
 
-function applyTheme({ preference, contributedTheme }: ApplyThemeInput): void {
+function applyTheme({ preference, contributedTheme, softenDark }: ApplyThemeInput): void {
+  if (softenDark) {
+    UnistylesRuntime.setAdaptiveThemes(false);
+    UnistylesRuntime.setTheme(THEME_TO_UNISTYLES.nikus);
+    return;
+  }
   if (contributedTheme) {
     const themeName = PLUGIN_THEME_NAMES[contributedTheme.theme.colorScheme];
     UnistylesRuntime.updateTheme(themeName, () => contributedTheme.theme);
@@ -63,6 +78,7 @@ function applyTheme({ preference, contributedTheme }: ApplyThemeInput): void {
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const { settings, updateSettings, isLoading } = useAppSettings();
+  const systemScheme = useColorScheme();
   const [hasAppliedAppearance, setHasAppliedAppearance] = useState(false);
   const usesPluginTheme = settings.theme === PLUGIN_THEME_PREFERENCE;
   const storedSnapshot = usesPluginTheme ? settings.pluginThemeSnapshot : null;
@@ -99,6 +115,14 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     if (live) return live;
     return usesPluginTheme && snapshot ? pluginThemeOption(snapshot) : null;
   }, [live, snapshot, usesPluginTheme]);
+  const scheme = resolveActiveScheme({
+    preference: settings.theme,
+    contributedTheme: selected,
+    systemScheme,
+  });
+  const skinSurfaces = useSkinSurfaces(scheme);
+  const comfort = useMemo(() => resolveComfortParts(settings.comfort), [settings.comfort]);
+  const softenDark = comfort.softerDark && scheme === "dark";
 
   useEffect(() => {
     if (snapshot) rememberPluginThemeHost(snapshot);
@@ -109,10 +133,15 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     void updateSettings({ pluginThemeSnapshot: snapshot });
   }, [isLoading, snapshot, settings.pluginThemeSnapshot, updateSettings]);
 
+  // Before the effect that lets the screens mount, so their first render reads the right parts.
+  useEffect(() => {
+    if (!isLoading) setComfortParts(comfort);
+  }, [comfort, isLoading]);
+
   const contentMaxWidth = resolveContentMaxWidth(settings);
   useEffect(() => {
     if (isLoading) return;
-    applyTheme({ preference: settings.theme, contributedTheme: selected });
+    applyTheme({ preference: settings.theme, contributedTheme: selected, softenDark });
     applyAppearance({
       uiFontFamily: settings.uiFontFamily,
       monoFontFamily: settings.monoFontFamily,
@@ -121,11 +150,17 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       codeFontSize: settings.codeFontSize,
       contentMaxWidth,
       syntaxTheme: settings.syntaxTheme,
+      dotColors: settings.dotColors,
+      moreLineSpace: comfort.lineSpace,
+      biggerButtons: comfort.biggerButtons,
     });
     setHasAppliedAppearance(true);
   }, [
     isLoading,
     selected,
+    softenDark,
+    comfort.lineSpace,
+    comfort.biggerButtons,
     settings.theme,
     settings.uiFontFamily,
     settings.monoFontFamily,
@@ -134,6 +169,31 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     settings.codeFontSize,
     contentMaxWidth,
     settings.syntaxTheme,
+    settings.dotColors,
+  ]);
+
+  // The main effect above rewrites the plugin theme slot whenever any of its inputs change,
+  // discarding canvas patches. Skin surfaces derive from the base tokens, so re-apply them after
+  // every run of that effect and whenever the skin inputs change.
+  useEffect(() => {
+    if (isLoading) return;
+    applySkinSurfaces(skinSurfaces);
+  }, [
+    isLoading,
+    selected,
+    softenDark,
+    comfort.lineSpace,
+    comfort.biggerButtons,
+    settings.theme,
+    settings.uiFontFamily,
+    settings.monoFontFamily,
+    settings.uiBaseFontSize,
+    settings.contentFontSize,
+    settings.codeFontSize,
+    contentMaxWidth,
+    settings.syntaxTheme,
+    settings.dotColors,
+    skinSurfaces,
   ]);
 
   const select = useCallback(
@@ -155,8 +215,13 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
 
   return (
     <ContributedThemesContext.Provider value={value}>
-      <AppearanceSystemBars />
-      {children}
+      <SkinSchemeContext.Provider value={scheme}>
+        <AppearanceSystemBars />
+        {comfort.warmTint ? <WarmTintClock /> : null}
+        {/* Reaches every Reanimated animation; `useReducedMotion` covers the rest. */}
+        {comfort.lessMotion ? <ReducedMotionConfig mode={ReduceMotion.Always} /> : null}
+        {children}
+      </SkinSchemeContext.Provider>
     </ContributedThemesContext.Provider>
   );
 }

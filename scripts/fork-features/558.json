@@ -1,0 +1,5 @@
+{
+  "pr": 558,
+  "title": "test(desktop): wait for the swap script to tidy up before looking",
+  "tests": ["packages/desktop/src/features/fork-update.test.ts"]
+}

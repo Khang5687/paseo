@@ -2,7 +2,17 @@ import { execFileSync, execSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-export function hasGithubAuth(): boolean {
+/** Why a spec that needs a real GitHub repo was skipped. */
+export const GITHUB_REPOS_NOT_ASKED =
+  "Creates real GitHub repos: needs PASEO_TEST_GITHUB_REPOS=1 and gh auth login";
+
+/**
+ * Whether a spec may create repos on GitHub. They land on the account `gh` is logged in to, and stay
+ * there when its token may not delete repos, so a login alone never says yes: the person who runs the
+ * spec does. The server's `temp-github-repo.ts` reads the same variable.
+ */
+export function mayCreateGithubRepos(): boolean {
+  if (process.env.PASEO_TEST_GITHUB_REPOS !== "1") return false;
   try {
     execSync("gh auth status", { stdio: "ignore" });
     return true;
@@ -176,6 +186,7 @@ export async function createTempGithubRepo(options: {
   prs?: PrSpec[];
   issues?: IssueSpec[];
 }): Promise<GhRepoFixture> {
+  if (!mayCreateGithubRepos()) throw new Error(GITHUB_REPOS_NOT_ASKED);
   const { category, prs = [], issues = [] } = options;
   const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const repoName = `${TEMP_GITHUB_REPO_PREFIX}${category}-${uniqueSuffix}`;
