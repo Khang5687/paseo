@@ -1,0 +1,11 @@
+{
+  "pr": 724,
+  "title": "perf(app): a written reply wakes only the readers of chat content",
+  "tests": [
+    "packages/app/src/components/sidebar/workspaces/internal/switch-regression.browser.test.tsx",
+    "packages/app/src/stores/session-store.test.ts",
+    "packages/app/src/subagents/select.test.ts",
+    "packages/app/src/timeline/replica.test.ts",
+    "packages/app/src/timeline/session-stream-reducers.test.ts"
+  ]
+}

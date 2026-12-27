@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import type {
   CreateWorkspaceRequestOptions,
   DaemonClient,
@@ -8,12 +9,89 @@ import type {
   AgentSnapshotPayload,
   CreationSnapshot,
 } from "@getpaseo/protocol/messages";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import { z } from "zod";
+import { prepareImageAttachmentsForSend, type PreparedImagePayload } from "@/attachments/service";
+import type { AttachmentMetadata } from "@/attachments/types";
+import { promptAsSent, SentDraftSchema, warnUnsaved } from "@/composer/draft/create-agent-request";
 import { draftCreationKey } from "@/composer/draft/creation-key";
 import type { LaunchTarget } from "@/new-workspace-launch/target";
 import { getHostProjectId, type HostProjectListItem } from "@/projects/host-projects";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { normalizeWorkspaceDescriptor } from "@/stores/session-store";
+import { readValidatedJson } from "@/storage/validated-storage";
 import { startsNewBranch, type PickerCheckoutRequest } from "../new-workspace-picker-item";
+
+/** The ids the screen makes up for a creation. */
+export interface CreationIdentity {
+  draftId: string;
+  worktreeSlug: string;
+}
+
+/** A new workspace's first chat, ready to go out. */
+export interface SentChat {
+  /** The screen's own ids, or those an earlier send of this chat went out with. */
+  identity: CreationIdentity;
+  /** The first message as it goes out. */
+  prompt: string | undefined;
+  imagePayload: PreparedImagePayload;
+  /** Ends it, once the workspace has the chat or the host refused it: the next send is a new one. */
+  forget: () => Promise<void>;
+}
+
+const SentChatSchema = SentDraftSchema.extend({
+  draftId: z.string(),
+  worktreeSlug: z.string(),
+  sentAt: z.number(),
+});
+
+/** A send after a killed app comes within minutes. Past this, the same words are a new chat. */
+const SENT_CHAT_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * A new workspace's first chat as it goes out. An app killed before the chat was handed over sends
+ * the same one again, and its creation key makes the host answer with the first workspace. So until
+ * `forget`, the device keeps what a second send would make differently: the ids, the uploads' names
+ * and the dictation tag.
+ */
+export async function prepareNewWorkspaceChat(input: {
+  draftKey: string;
+  identity: CreationIdentity;
+  prompt: string | undefined;
+  images: AttachmentMetadata[];
+  resolveClient: () => DaemonClient;
+}): Promise<SentChat> {
+  const key = `paseo-sent-new-workspace:${input.draftKey}`;
+  const saved = await readValidatedJson(AsyncStorage, key, SentChatSchema).catch(() => null);
+  const sent = saved && Date.now() - saved.sentAt < SENT_CHAT_TTL_MS ? saved : null;
+  const identity: CreationIdentity = sent
+    ? { draftId: sent.draftId, worktreeSlug: sent.worktreeSlug }
+    : input.identity;
+  const uploads = new Map(sent?.uploads);
+  const imagePayload =
+    input.images.length > 0
+      ? await prepareImageAttachmentsForSend({
+          client: input.resolveClient(),
+          images: input.images,
+          uploads,
+        })
+      : {};
+  const prompt = promptAsSent(sent?.prompt, input.prompt);
+  // Saved before the request leaves. Typed words are in the box already, so they are not saved.
+  const value = JSON.stringify({
+    ...identity,
+    sentAt: Date.now(),
+    prompt: prompt && unwrapSpokenInput(prompt) !== null ? prompt : undefined,
+    uploads: [...uploads],
+  });
+  await AsyncStorage.setItem(key, value).catch(warnUnsaved);
+  return {
+    identity,
+    prompt,
+    imagePayload,
+    forget: () => AsyncStorage.removeItem(key).catch(warnUnsaved),
+  };
+}
 
 /** Where the new workspace is created. */
 export type NewWorkspacePlacement =
@@ -93,6 +171,8 @@ export async function createNewWorkspace(input: {
   withInitialAgent: boolean;
   agent?: CreateWorkspaceRequestOptions["agent"];
   onEvent?: (snapshot: CreationSnapshot) => void;
+  /** The host answered that it made no workspace. It answers the same key that way from then on. */
+  onRefused?: () => Promise<void>;
   prompt: string;
   attachments: AgentAttachment[];
   mergeWorkspaces: (
@@ -134,6 +214,7 @@ export async function createNewWorkspace(input: {
     onEvent: input.onEvent,
   });
   if (payload.error || !payload.workspace) {
+    if (!payload.workspace) await input.onRefused?.();
     throw new Error(payload.error ?? input.messages.createFailed);
   }
   const normalizedWorkspace = normalizeWorkspaceDescriptor(payload.workspace);

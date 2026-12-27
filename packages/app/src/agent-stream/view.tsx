@@ -53,7 +53,7 @@ import type { TurnPresentation } from "@/timeline/turn-liveness";
 import type { PendingPermission } from "@/types/shared";
 import type { AgentCapabilityFlags, AgentPermissionAction } from "@getpaseo/protocol/agent-types";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
-import { useSessionStore } from "@/stores/session-store";
+import { useSessionStore, useSessionStreamStore } from "@/stores/session-store";
 import { useRevealedText } from "@/hooks/use-revealed-text";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
 import type { WorkspaceRef } from "@/workspace/ref";
@@ -623,7 +623,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         selectCompactingAgent(state.sessions[resolvedServerId], agentId)?.compactingSince !==
         undefined,
     );
-    const sessionStreamHead = useSessionStore((state) =>
+    const sessionStreamHead = useSessionStreamStore((state) =>
       state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId),
     );
     const streamHead = providedStreamHead ?? sessionStreamHead;
@@ -632,7 +632,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (state) =>
         state.sessions[resolvedServerId]?.serverInfo?.features?.agentForkContextCursor === true,
     );
-    const timelineEpoch = useSessionStore(
+    const timelineEpoch = useSessionStreamStore(
       (state) => state.sessions[resolvedServerId]?.agentTimelineCursor.get(agentId)?.epoch ?? null,
     );
     const timelineRewindSeq = useSessionStore((state) => {
@@ -1024,7 +1024,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
     const setToolCallGroupExpanded = toolCallExpansion.setGroupExpanded;
 
-    const activeSegmentStartSeq = useSessionStore(
+    const activeSegmentStartSeq = useSessionStreamStore(
       (state) =>
         state.sessions[resolvedServerId]?.agentTimelineCursor.get(agentId)?.activeSegmentStartSeq ??
         0,

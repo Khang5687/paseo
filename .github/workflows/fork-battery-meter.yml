@@ -1,0 +1,168 @@
+# Fork-only (Khang5687/paseo); never upstreamed. What the desktop app costs in processor time
+# (packages/desktop/e2e/battery-meter.spec.ts), on a real Mac and on Linux.
+#
+# Push a commit to a branch `meter/<name>`: that commit is what is measured. A `Meter-Base: <sha>`
+# line in its message adds a second build, measured on the same machine in the same run. Both
+# commits must be fork main or hold it. The tables are in the run's summary; `report-*` holds the
+# numbers and one CPU profile and trace per case.
+name: Fork Battery Meter
+
+on:
+  push:
+    branches: ["meter/**"]
+
+permissions:
+  contents: read
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: plan
+        run: |
+          base="$(git log -1 --format='%(trailers:key=Meter-Base,valueonly)' | tr -d '[:space:]')"
+          after='{"name":"after","sha":"'"$GITHUB_SHA"'"}'
+          if [[ "$base" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "builds=[{\"name\":\"before\",\"sha\":\"$base\"},$after]" >> "$GITHUB_OUTPUT"
+          else
+            echo "builds=[$after]" >> "$GITHUB_OUTPUT"
+          fi
+
+  app:
+    needs: plan
+    name: app (${{ matrix.build.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        build: ${{ fromJSON(needs.plan.outputs.builds) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ matrix.build.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - &keys
+        name: Cache keys
+        id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      # The check (fork-check.yml) saves these; the paths must stay its paths.
+      - &modules
+        name: Restore node_modules
+        id: modules
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - &packages
+        name: Restore built packages
+        if: steps.modules.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules/.fork-packages-stamp
+            packages/*/dist
+            packages/expo-two-way-audio/build
+            packages/highlight/src/generated
+            packages/protocol/codegen/generated
+            packages/protocol/src/generated
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
+      - &prepare
+        name: Install and build what the caches did not bring
+        run: NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+      - name: Restore Metro cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /tmp/metro-cache
+          key: fork-check-metro-${{ github.run_id }}
+          restore-keys: fork-check-metro-
+      - name: Export the desktop's web app and main process
+        run: |
+          (cd packages/app && PASEO_WEB_PLATFORM=electron npx expo export --platform web --source-maps)
+          npm run build:main --workspace=@getpaseo/desktop
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-${{ matrix.build.name }}
+          path: |
+            packages/app/dist
+            packages/desktop/dist
+          retention-days: 7
+
+  meter:
+    needs: [plan, app]
+    name: meter (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - *keys
+      - *modules
+      - *packages
+      - name: Mac npm downloads
+        if: runner.os == 'macOS'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.npm
+          key: fork-battery-meter-npm-${{ steps.keys.outputs.install }}
+      - *prepare
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: ${{ runner.temp }}/apps
+      # A main.js looks for its files beside its own folder, so each build's goes where dist is.
+      - name: Place the builds
+        run: |
+          npx install-electron
+          builds='[]'
+          for name in $(jq -r '.[].name' <<< "$BUILDS"); do
+            mv "$RUNNER_TEMP/apps/app-$name/desktop/dist" "packages/desktop/dist-$name"
+            builds="$(jq -c --arg name "$name" --arg web "$RUNNER_TEMP/apps/app-$name/app/dist" \
+              --arg main "$PWD/packages/desktop/dist-$name/main.js" \
+              '. + [{name: $name, web: $web, main: $main}]' <<< "$builds")"
+          done
+          echo "PASEO_BATTERY_BUILDS=$builds" >> "$GITHUB_ENV"
+        env:
+          BUILDS: ${{ needs.plan.outputs.builds }}
+      - name: Measure
+        run: |
+          run=(npx playwright test --config=playwright.config.ts --project=desktop --retries=0 battery-meter)
+          cd packages/desktop
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update && sudo apt-get install -y xvfb xauth
+            xvfb-run -a --server-args="-screen 0 1440x900x24" "${run[@]}"
+          else
+            "${run[@]}"
+          fi
+        env:
+          PASEO_BATTERY_METER: "1"
+          PASEO_BATTERY_OUT: ${{ runner.temp }}/battery
+          # Only so the shared setup starts no Metro.
+          E2E_WEB_DIST_DIR: ${{ runner.temp }}/apps/app-after/app/dist
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## $RUNNER_OS"; cat "$RUNNER_TEMP/battery/report.md"; } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: report-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/battery
+            packages/desktop/test-results
+          retention-days: 30

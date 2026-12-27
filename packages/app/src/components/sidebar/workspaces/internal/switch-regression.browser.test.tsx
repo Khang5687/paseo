@@ -52,7 +52,12 @@ import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSidebarSelectionStore } from "@/sidebar-selection";
 import type { MobilePanelSelection } from "@/stores/panel-store";
-import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/session-store";
+import {
+  useSessionStore,
+  useSessionStreamStore,
+  type Agent,
+  type WorkspaceDescriptor,
+} from "@/stores/session-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useSidebarQuietFoldStore } from "@/stores/sidebar-quiet-fold-store";
@@ -737,7 +742,7 @@ function mountAgentPanelSwitch(target: ComponentProps<typeof AgentPanelContent>[
   };
 }
 
-function withCachedDirectoryUnread(state: ReturnType<typeof useSessionStore.getState>) {
+function withCachedDirectoryUnread(state: ReturnType<typeof useSessionStreamStore.getState>) {
   const session = { ...state.sessions[SERVER_A]!, hasRestoredCachedDirectory: false };
   return { sessions: { ...state.sessions, [SERVER_A]: session } };
 }

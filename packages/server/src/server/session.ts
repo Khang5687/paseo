@@ -264,6 +264,7 @@ import {
   unarchiveAgentCommand,
   updateAgentCommand,
 } from "./agent/lifecycle-command.js";
+import { inChatOrder, requestsAhead } from "./agent/chat-order.js";
 import {
   AgentProjector,
   dedupeSlashCommands,
@@ -280,6 +281,7 @@ import type { AskAgentThreads } from "./agent/ask-agent.js";
 import { forkAgent } from "./agent/fork-agent.js";
 import {
   buildAgentPrompt,
+  carriesPictures,
   resolveAgentPrompt,
   type ResolvedAgentPrompt,
   type WorkspaceNamingContext,
@@ -517,6 +519,42 @@ const LEGACY_PROVIDER_IDS = new Set(["claude", "codex", "opencode"]);
 const FULL_AGENT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MIN_VERSION_ALL_PROVIDERS = "0.1.45";
 const MIN_VERSION_EXPLICIT_WORKSPACE_RECOVERY = "0.1.105";
+interface SendAgentMessageOptions {
+  /** The message was spoken: the agent gets it in the spoken-input tag. */
+  spokenInput?: SpokenInputSource;
+  steer?: boolean;
+  attachmentRefs?: InlineAttachmentRef[];
+}
+
+type SendAgentMessageResult = { ok: true } | { ok: false; error: string };
+
+/** The chats a request changes, apart from messages. Reads never wait for a picture. */
+function chatsToKeepInOrder(msg: SessionInboundMessage): string[] {
+  switch (msg.type) {
+    case "cancel_agent_request":
+    case "set_agent_mode_request":
+    case "set_agent_model_request":
+    case "set_agent_feature_request":
+    case "set_agent_thinking_request":
+    case "agent.config.apply.request":
+    case "agent_permission_response":
+    case "archive_agent_request":
+    case "delete_agent_request":
+    case "agent.rewind.request":
+    case "agent.queue.withdraw.request":
+    case "agent.queue.promote.request":
+    // Fork: the owner's message lifts a pause, and a queued picture is not in the queue yet.
+    case "agent.queue.clear.request":
+    case "agent.queue.set_paused.request":
+    case "agent.pause.set.request":
+      return [msg.agentId];
+    case "close_items_request":
+      return [...new Set(msg.agentIds)];
+    default:
+      return [];
+  }
+}
+
 function errorToFriendlyMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
@@ -3702,7 +3740,7 @@ export class Session {
       }
       try {
         if (isAuthenticationRequest(msg)) await this.authenticationSession.handle(msg, source);
-        else await this.dispatchInboundMessage(msg, source);
+        else await this.dispatchInChatOrder(msg, source);
       } catch (error) {
         if (error instanceof PluginAccessDeniedError) {
           this.emitAccessDenied({
@@ -4173,6 +4211,13 @@ export class Session {
       this.mcpServerSession?.dispatch(msg) ??
       this.accessSession?.dispatch(msg)
     );
+  }
+
+  /** A message takes its own place, where it knows when its pictures are ready. */
+  private dispatchInChatOrder(msg: SessionInboundMessage, source?: object): Promise<void> {
+    const agentIds = chatsToKeepInOrder(msg);
+    const dispatch = () => this.dispatchInboundMessage(msg, source);
+    return agentIds.reduce((run, agentId) => () => inChatOrder(agentId, run), dispatch)();
   }
 
   private async dispatchInboundMessage(msg: SessionInboundMessage, source?: object): Promise<void> {
@@ -4713,7 +4758,11 @@ export class Session {
       case "agent.rewind.request":
         return this.handleAgentRewindRequest(msg, source);
       case "agent.provider.switch.request":
-        return this.handleAgentProviderSwitchRequest(msg, source);
+        return inChatOrder(
+          msg.agentId,
+          (letOthersPass) => this.handleAgentProviderSwitchRequest(msg, letOthersPass, source),
+          { slow: carriesPictures(msg) },
+        );
       default:
         return undefined;
     }
@@ -4913,7 +4962,13 @@ export class Session {
       case "project.icon.set.request":
         return this.handleProjectIconSetRequest(msg);
       case "send_agent_message_request":
-        return this.handleSendAgentMessageRequest(msg);
+        return inChatOrder(
+          msg.agentId,
+          (letOthersPass) => this.handleSendAgentMessageRequest(msg, letOthersPass),
+          {
+            slow: carriesPictures(msg),
+          },
+        );
       case "wait_for_finish_request":
         return this.handleWaitForFinish(msg.agentId, msg.requestId, msg.timeoutMs);
       case "create_agent_request":
@@ -6926,20 +6981,51 @@ export class Session {
   /**
    * Handle text message to agent (with optional image attachments)
    */
-  private async handleSendAgentMessage(
+  private handleSendAgentMessage(
     agentId: string,
     text: string,
     messageId?: string,
     images?: Array<{ data: string; mimeType: string }>,
     attachments?: AgentAttachment[],
     runOptions?: AgentRunOptions,
-    options?: {
-      /** The message was spoken: the agent gets it in the spoken-input tag. */
-      spokenInput?: SpokenInputSource;
-      steer?: boolean;
-      attachmentRefs?: InlineAttachmentRef[];
-    },
-  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    options?: SendAgentMessageOptions,
+  ): Promise<SendAgentMessageResult> {
+    return inChatOrder(
+      agentId,
+      (letOthersPass) =>
+        this.sendAgentMessageInOrder({
+          agentId,
+          text,
+          messageId,
+          images,
+          attachments,
+          runOptions,
+          options,
+          letOthersPass,
+        }),
+      { slow: carriesPictures({ images, attachments }) },
+    );
+  }
+
+  private async sendAgentMessageInOrder({
+    agentId,
+    text,
+    messageId,
+    images,
+    attachments,
+    runOptions,
+    options,
+    letOthersPass,
+  }: {
+    agentId: string;
+    text: string;
+    messageId?: string;
+    images?: Array<{ data: string; mimeType: string }>;
+    attachments?: AgentAttachment[];
+    runOptions?: AgentRunOptions;
+    options?: SendAgentMessageOptions;
+    letOthersPass: () => void;
+  }): Promise<SendAgentMessageResult> {
     this.sessionLogger.info(
       {
         agentId,
@@ -6967,6 +7053,7 @@ export class Session {
       attachmentRefs: options?.attachmentRefs,
       logger: this.sessionLogger,
     });
+    letOthersPass();
 
     try {
       await this.resumePausedForOwner(agentId);
@@ -11320,6 +11407,9 @@ export class Session {
           if (!existing) {
             throw new Error(`Workspace not found: ${request.workspaceId}`);
           }
+          // A message sent before this request would bring its chat back into the archive.
+          const chats = await this.agentStorage.listByWorkspace(existing.workspaceId);
+          await Promise.all(chats.map((chat) => requestsAhead(chat.id)));
           return this.createWorkspaceArchive().archive({
             scope: { kind: "workspace", workspaceId: existing.workspaceId },
             force: request.force,
@@ -13227,6 +13317,7 @@ export class Session {
 
   private async handleAgentProviderSwitchRequest(
     msg: AgentProviderSwitchRequest,
+    letOthersPass: () => void,
     source?: object,
   ): Promise<void> {
     type Outcome = Omit<
@@ -13252,7 +13343,11 @@ export class Session {
       const queued =
         msg.text === undefined
           ? await this.switchAgentProvider(agentId, msg)
-          : await this.switchAgentProviderAndSend(agentId, { ...msg, text: msg.text });
+          : await this.switchAgentProviderAndSend(
+              agentId,
+              { ...msg, text: msg.text },
+              letOthersPass,
+            );
       const agent = await this.getAgentPayloadById(agentId);
       respond(agentId, {
         accepted: true,
@@ -13302,6 +13397,7 @@ export class Session {
   private async switchAgentProviderAndSend(
     agentId: string,
     msg: AgentProviderSwitchRequest & { text: string },
+    letOthersPass: () => void,
   ): Promise<{ deliveryStatus: "queued"; messageId: string } | undefined> {
     const messageId = msg.messageId ?? uuidv4();
     const { prompt, uploadedImages, clientUploadedImages, attachments, attachmentRefs } =
@@ -13313,6 +13409,7 @@ export class Session {
         attachmentRefs: msg.attachmentRefs,
         logger: this.sessionLogger,
       });
+    letOthersPass();
     const providerSwitch: QueuedProviderSwitch = {
       provider: msg.provider,
       model: msg.model,
@@ -13548,6 +13645,7 @@ export class Session {
 
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+    letOthersPass: () => void,
   ): Promise<void> {
     const resolved = await this.resolveAgentIdentifier(msg.agentId);
     if (!resolved.ok) {
@@ -13590,6 +13688,7 @@ export class Session {
         },
         "agent.session.send_agent_message",
       );
+      letOthersPass();
       const requested = msg.activeTurnBehavior;
       const agentSource = await this.agentSourceOf(msg);
       // A script's message ends no pause, takes no run results and cuts no turn: like an

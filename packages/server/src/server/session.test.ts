@@ -11,6 +11,7 @@ import {
   createTestProjectConfigResources,
 } from "./test-utils/session-stubs.js";
 import { wrapSpokenInput, type SpokenInputSource } from "@getpaseo/protocol/voice/spoken-input";
+import photon from "@silvia-odwyer/photon-node";
 import { execSync } from "child_process";
 import {
   existsSync,
@@ -195,6 +196,51 @@ test("a spoken message steers a running turn and never replaces it", async () =>
   );
   expect(replaceAgentRun).not.toHaveBeenCalled();
   expect(cancelAgentRun).not.toHaveBeenCalled();
+});
+
+test("a Stop and the next sentence wait for a spoken message with a big picture", async () => {
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const events: string[] = [];
+  const session = createSessionForTest({
+    agentStorage: { get: vi.fn(async () => null) },
+    agentManager: {
+      getAgent: vi.fn(() => ({ id: agentId, provider: "codex", lifecycle: "running" })),
+      hasInFlightRun: vi.fn(() => true),
+      tryRunOutOfBand: vi.fn(async () => false),
+      reloadStalePluginSession: vi.fn(async () => {}),
+      waitForAgentClose: vi.fn(async () => {}),
+      ensureInteractiveSession: vi.fn(async () => ({ id: agentId })),
+      steerOrReplaceActiveTurn: vi.fn(async (...args: unknown[]) => {
+        events.push(JSON.stringify(args).includes("look at this") ? "picture" : "next sentence");
+        return { status: "steered" as const };
+      }),
+      cancelAgentRun: vi.fn(async () => {
+        events.push("stop");
+        return { status: "canceled" as const };
+      }),
+    },
+  });
+  const raster = new photon.PhotonImage(new Uint8Array(4000 * 3000 * 4), 4000, 3000);
+  const picture = Buffer.from(raster.get_bytes()).toString("base64");
+  raster.free();
+  const speak = (text: string, images?: Array<{ data: string; mimeType: string }>) =>
+    asSessionInternals(session).handleSendAgentMessage(
+      agentId,
+      text,
+      undefined,
+      images,
+      undefined,
+      undefined,
+      { spokenInput: "voice" },
+    );
+
+  await Promise.all([
+    speak("look at this", [{ data: picture, mimeType: "image/png" }]),
+    session.handleMessage({ type: "cancel_agent_request", agentId, requestId: "stop" }),
+    speak("and this"),
+  ]);
+
+  expect(events).toEqual(["picture", "stop", "next sentence"]);
 });
 
 // Dictation is cleaned in the message box before the owner sees it; what he then sends, typed or

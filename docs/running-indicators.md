@@ -24,3 +24,5 @@ Perpetual animations (loader, status ring, tool-call shimmer) run for entire age
 A fourth indicator runs for as long as an agent works: the blue dot of a working project on the project strip (`components/sidebar/status-blink`, see [sidebar-project-strip.md](sidebar-project-strip.md)). It takes 42 steps per 1400 ms (`BLINK_STEPS`) on the same 30 fps grid as the ring and the shimmer, so the three share frames.
 
 `resting` also covers the [Comfort switch](comfort.md): it asks for reduced motion as the system setting does.
+
+The words of a reply being written move on the same grid, for the same reason; see [chat-timeline.md](chat-timeline.md#in-the-fork).

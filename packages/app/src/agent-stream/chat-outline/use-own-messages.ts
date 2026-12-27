@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useStableEvent } from "@/hooks/use-stable-event";
-import { useSessionStore } from "@/stores/session-store";
+import { useSessionStreamStore } from "@/stores/session-store";
 import type { StreamItem } from "@/types/stream";
 import type { NearBottom } from "../near-bottom";
 import {
@@ -45,10 +45,10 @@ export interface OwnMessages {
  * stretch of the chat, and what lies between is not there.
  */
 function useLoadedStretch(serverId: string, agentId: string) {
-  const from = useSessionStore(
+  const from = useSessionStreamStore(
     (state) => state.sessions[serverId]?.agentTimelineCursor.get(agentId)?.startSeq ?? 0,
   );
-  const hasHoles = useSessionStore(
+  const hasHoles = useSessionStreamStore(
     (state) =>
       state.sessions[serverId]?.agentTimelineCursor.get(agentId)?.retainedRanges !== undefined,
   );

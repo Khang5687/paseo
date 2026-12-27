@@ -33,6 +33,7 @@ import {
   selectAgentTurnPresentation,
   selectLoadedTimelineEnd,
   useSessionStore,
+  useSessionStreamStore,
 } from "@/stores/session-store";
 import { useCreateFlowStore, type PendingCreateAttempt } from "@/stores/create-flow-store";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
@@ -1621,7 +1622,7 @@ describe("the turn footer changes together with its messages", () => {
     const commits: { footer: Footer; replies: string[] }[] = [
       { footer: footer(), replies: replies() },
     ];
-    const stop = useSessionStore.subscribe(() => {
+    const stop = useSessionStreamStore.subscribe(() => {
       commits.push({ footer: footer(), replies: replies() });
     });
     return { commits, stop };

@@ -16,6 +16,7 @@ import {
   type AgentTimelineCursorState,
   type AgentTimelineState,
   type SessionState,
+  type SessionStateWithoutStream,
 } from "@/stores/session-store";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { isDaemonConnectionLostError } from "@/utils/daemon-connection-error";
@@ -823,7 +824,8 @@ export function createViewedTimelineOwner(input: {
     }
   };
   // Archiving an agent or its workspace reaches this host as the agent leaving the active list.
-  let observedSession = useSessionStore.getState().sessions[input.serverId];
+  let observedSession: SessionStateWithoutStream | undefined =
+    useSessionStore.getState().sessions[input.serverId];
   const stopObservingArchive = useSessionStore.subscribe((state) => {
     const session = state.sessions[input.serverId];
     const changed =

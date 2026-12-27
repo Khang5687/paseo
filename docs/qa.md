@@ -17,7 +17,7 @@ Submit raw evidence another reader can inspect: pasted commands with output, tes
 
 The two UI failures that recur most often are **layout shift** (watch slow connections and first load, not only warm state) and **alignment** (align to glyphs, not touch targets). See [design.md](design.md).
 
-Check neighboring surfaces that share state with your change. What feels instant on desktop dev can be visibly slow on a phone, so submit before/after numbers for hot paths (terminal, message list, git polling). See [terminal.md](terminal.md) and [development.md](development.md).
+Check neighboring surfaces that share state with your change. What feels instant on desktop dev can be visibly slow on a phone, so submit before/after numbers for hot paths (terminal, message list, git polling). See [terminal.md](terminal.md) and [development.md](development.md). For processor time and battery of the desktop app, run the [battery meter](battery-meter.md).
 
 ## Platform matrix
 

@@ -25,15 +25,23 @@ export interface WorkspaceDraftAgentRequest {
 }
 
 /** What the box does not hold of a draft's request: the prompt as sent, and the uploads' names. */
-const SentDraftSchema = z.object({
+export const SentDraftSchema = z.object({
   prompt: z.string().optional(),
   /** Each picture as the host got it, by its id on this device. */
   uploads: z.array(z.tuple([z.string(), UploadedFileAttachmentSchema])),
 });
 
 /** The saved copy only serves a second send, so a device that refuses the write does not stop this one. */
-function warnUnsaved(error: unknown): void {
+export function warnUnsaved(error: unknown): void {
   console.warn("[DraftSend] Failed to save what a second send needs", error);
+}
+
+/** Only memory knows that words were dictated, so the same words go out again as they first did. */
+export function promptAsSent(
+  sent: string | undefined,
+  typed: string | undefined,
+): string | undefined {
+  return sent && unwrapSpokenInput(sent) === typed ? sent : typed;
 }
 
 /**
@@ -62,9 +70,7 @@ export async function requestDraftTabAgent(
     images: input.images,
     uploads,
   });
-  // Only memory knows that words were dictated, so the same words go out again as they first did.
-  const typed = input.request.initialPrompt;
-  const prompt = sent?.prompt && unwrapSpokenInput(sent.prompt) === typed ? sent.prompt : typed;
+  const prompt = promptAsSent(sent?.prompt, input.request.initialPrompt);
   // Saved before the request leaves: the app may be killed at any moment after that.
   if (uploads.size > 0 || (prompt && unwrapSpokenInput(prompt) !== null)) {
     const value = JSON.stringify({ prompt, uploads: [...uploads] });

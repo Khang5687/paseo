@@ -44,6 +44,12 @@ Providers deliver text in uneven lumps. A shorter daemon coalescing window only 
 
 Rows of a chat that is not on screen wait up to five seconds for each other. Every commit runs every selector in the app, whichever chat it is for, so a commit per frame for a chat nobody sees costs as much as one for the open chat. The owner in `viewed-timeline-sync.ts` commits the waiting rows in the layout effect that shows the chat and when the app comes back, so the first frame has the newest words. A chat in a hidden window counts as not on screen. Code that reads or adds to a chat's messages without showing it calls `flushStreamAgent` first.
 
+### Text that is being written
+
+- The reveal moves on the indicators' step grid ([running-indicators.md](running-indicators.md)), thirty times a second, from a timer. Each step costs a React commit, layout, paint and a drawn window; the ring beside the chat already draws the window on that grid, so the text shares its frames. Do not reveal from `requestAnimationFrame`: React commits after the callback, so every step draws the window twice.
+- Following the bottom asks for no frame. On web a change scrolls in the observer that reports it, before paint, and whatever moves the bottom again reports again. A second look in the next frame drew the window once more for every change.
+- A stream write reaches only the readers of stream content. Thousands of `useSessionStore` selectors are mounted, and a running agent writes about 16 times a second. So `useSessionStore` skips a write that changes only `agentStreamTail`, `agentStreamHead` or `agentTimelineCursor`, and its type leaves those fields out; read them through `useSessionStreamStore`, which hears every write. `getState()` is whole and current on both.
+
 ### Show less
 
 **Show less** is pressed at the end of the text, so `MessagePreview` passes `{ triggerEdge: "bottom" }` for it: the text shrinks above the trigger, and the rows below stay put.
