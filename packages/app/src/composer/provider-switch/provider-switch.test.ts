@@ -121,6 +121,7 @@ describe("app provider switching integration", () => {
     const switchAgentProvider = vi.fn().mockResolvedValue({ agent: agentSnapshot("codex") });
     const submission = {
       begin: vi.fn(),
+      changeText: vi.fn(),
       accept: vi.fn(),
       reject: vi.fn(),
     };

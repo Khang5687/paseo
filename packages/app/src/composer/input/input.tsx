@@ -16,7 +16,13 @@ import {
 } from "@/composer/editing-session";
 import { useComfortPart } from "@/appearance/comfort";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { View, Platform, Text, type LayoutChangeEvent } from "react-native";
+import {
+  View,
+  Platform,
+  Text,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+} from "react-native";
 import {
   useState,
   useRef,
@@ -964,8 +970,8 @@ function SendButtonTooltip({
   shouldShow: boolean;
   canPressLoadingButton: boolean;
   onSubmitLoadingPress: (() => void) | undefined;
-  onDefaultSendAction: () => void;
-  onLongPressSend: () => void;
+  onDefaultSendAction: (event: GestureResponderEvent) => void;
+  onLongPressSend: (event: GestureResponderEvent) => void;
   isSendButtonDisabled: boolean;
   submitAccessibilityLabel: string;
   submitAccessibilityHint: string | undefined;
@@ -1131,6 +1137,12 @@ interface SendMessageContext {
   activeTurnBehavior: ActiveTurnBehavior;
   onSubmit: (payload: MessagePayload) => void;
   returnToRestingSize: () => void;
+  finishWord: () => Promise<string> | null;
+}
+
+/** His last letter may be late, but a keyboard that took the whole text back is no message. */
+async function finalWords(heard: Promise<string>, atTap: string): Promise<string> {
+  return (await heard).trim() || atTap;
 }
 
 function sendMessageImpl(ctx: SendMessageContext): void {
@@ -1143,9 +1155,11 @@ function sendMessageImpl(ctx: SendMessageContext): void {
   ) {
     return;
   }
+  const heard = ctx.finishWord();
   ctx.returnToRestingSize();
   ctx.onSubmit({
     text: trimmed,
+    ...(heard ? { finalText: finalWords(heard, trimmed) } : {}),
     attachments: ctx.attachments,
     cwd: ctx.cwd,
     forceSend: ctx.isAgentRunning || undefined,
@@ -1161,17 +1175,23 @@ interface QueueMessageContext {
   allowEmptySubmit: boolean;
   cwd: string;
   onQueue: ((payload: MessagePayload) => void) | undefined;
-  replaceText: (text: string) => void;
   returnToRestingSize: () => void;
+  finishWord: () => Promise<string> | null;
 }
 
 function queueMessageImpl(ctx: QueueMessageContext): void {
   if (!ctx.onQueue) return;
   const trimmed = ctx.value.trim();
   if (!trimmed && ctx.attachments.length === 0 && !ctx.allowEmptySubmit) return;
+  const heard = ctx.finishWord();
   ctx.returnToRestingSize();
-  ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd, spoken: ctx.spoken });
-  ctx.replaceText("");
+  ctx.onQueue({
+    text: trimmed,
+    ...(heard ? { finalText: finalWords(heard, trimmed) } : {}),
+    attachments: ctx.attachments,
+    cwd: ctx.cwd,
+    spoken: ctx.spoken,
+  });
 }
 
 function computeIsRealtimeVoiceForAgent(
@@ -1926,6 +1946,18 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       voiceServerId,
     ]);
 
+    // Only a finger on Send can overtake the keyboard. Enter comes in order behind the letters.
+    const sendPressRef = useRef<GestureResponderEvent | null>(null);
+    const pressSend = useCallback((send: () => void, event: GestureResponderEvent) => {
+      sendPressRef.current = event;
+      send();
+      sendPressRef.current = null;
+    }, []);
+    const finishWord = useCallback(() => {
+      if (!sendPressRef.current) return null;
+      return textInputRef.current?.finishWord?.(sendPressRef.current.timeStamp) ?? null;
+    }, []);
+
     const handleSendMessage = useCallback(
       (activeTurnBehavior: ActiveTurnBehavior) => {
         const liveValue = textInputRef.current?.getText() ?? valueRef.current;
@@ -1945,12 +1977,14 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           activeTurnBehavior,
           onSubmit,
           returnToRestingSize,
+          finishWord,
         });
       },
       [
         allowEmptySubmit,
         attachments,
         cwd,
+        finishWord,
         onSubmit,
         isAgentRunning,
         hasExternalContent,
@@ -1971,15 +2005,15 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           allowEmptySubmit,
           cwd,
           onQueue,
-          replaceText,
           returnToRestingSize,
+          finishWord,
         }),
       [
         allowEmptySubmit,
         attachments,
         cwd,
+        finishWord,
         onQueue,
-        replaceText,
         returnToRestingSize,
         spokenDrafts,
         voiceTargetKey,
@@ -2018,26 +2052,28 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const alternateSendAction = resolveAlternateSendAction(sendActionContext);
 
-    const handleLongPressSend = useCallback(() => {
-      if (sendTapGuard?.allowsSend() === false) return;
-      if (alternateSendAction && supportsTouchHaptics) {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      }
-      sendTapGuard?.sentByLongPress();
-      handleAlternateSendAction();
-    }, [alternateSendAction, handleAlternateSendAction, sendTapGuard]);
+    const handleLongPressSend = useCallback(
+      (event: GestureResponderEvent) => {
+        if (sendTapGuard?.allowsSend() === false) return;
+        if (alternateSendAction && supportsTouchHaptics) {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        }
+        sendTapGuard?.sentByLongPress();
+        pressSend(handleAlternateSendAction, event);
+      },
+      [alternateSendAction, handleAlternateSendAction, pressSend, sendTapGuard],
+    );
 
     // The button only. Enter leaves no finger over the button that takes the place of Send.
     const handleSendPress = useMemo(() => {
-      if (!sendTapGuard) return handleDefaultSendAction;
-      const press = () => {
-        if (!sendTapGuard.allowsSend()) return;
-        sendTapGuard.sent();
-        handleDefaultSendAction();
+      const press = (event: GestureResponderEvent) => {
+        if (sendTapGuard?.allowsSend() === false) return;
+        sendTapGuard?.sent();
+        pressSend(handleDefaultSendAction, event);
       };
       // A phone's keyboard may put words back in the box between the two taps of a double tap.
-      return isNative ? sendTapGuard.guardPress(press) : press;
-    }, [handleDefaultSendAction, sendTapGuard]);
+      return isNative && sendTapGuard ? sendTapGuard.guardPress(press) : press;
+    }, [handleDefaultSendAction, pressSend, sendTapGuard]);
 
     const handlePaste = useComposerPaste({
       isConnected,

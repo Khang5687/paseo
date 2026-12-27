@@ -10,10 +10,12 @@ import {
 } from "@/composer/submission/host-delivery-check";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { describeSendError } from "@/composer/submit";
+import { isNative } from "@/constants/platform";
 import { getAppSettings } from "@/hooks/use-settings";
 import { clearQuestionAnswers, pushAnswersBeforeSend } from "@/questions/answer-store";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { flushDraftPersistStorage } from "@/stores/draft-store";
 import { useSessionStore } from "@/stores/session-store";
 import { generateMessageId } from "@/types/stream";
 import { deliverOutboxEntry, type OutboxClient, type OutboxDelivery } from "./deliver";
@@ -173,12 +175,22 @@ function keepRefused(send: RunningSend, error: unknown): void {
   if (!send.entry.questionIds) takeBackThoseBehind(send.entry);
 }
 
+/** The keyboard's last letter came after the list had the message. */
+function changeWords(send: RunningSend, text: string): void {
+  if (text === send.entry.text) return;
+  const { shownText: _shownText, ...entry } = send.entry;
+  send.entry = { ...entry, text };
+  const store = useOutboxStore.getState();
+  const saved = store.entries[entry.id];
+  if (saved) store.put({ ...send.entry, failure: saved.failure });
+}
+
 async function run(
   entry: OutboxEntry,
-  options: { isFromBox: boolean; onWaiting?: () => void },
+  options: { isFromBox: boolean; finalText?: Promise<string>; onWaiting?: () => void },
 ): Promise<OutboxDelivery> {
   const { id, serverId, agentId } = entry;
-  const { isFromBox, onWaiting } = options;
+  const { isFromBox, finalText, onWaiting } = options;
   const send: RunningSend = {
     entry,
     isFromBox,
@@ -191,7 +203,8 @@ async function run(
   running.set(id, send);
   refreshKeepAlive();
   try {
-    return await deliverOutboxEntry(entry, {
+    if (finalText) changeWords(send, await finalText);
+    return await deliverOutboxEntry(send.entry, {
       waitForClient: async () => {
         if (send.cancel.signal.aborted) return null;
         const current = connectedClient(serverId);
@@ -275,11 +288,14 @@ function isBehindWaitingMessage({ serverId, agentId }: OutboxEntry): boolean {
  * Sends a message through the to-send list: saved on the device first, sent once the host is
  * there, behind the chat's earlier ones, and tried again after a lost connection. Resolves like a
  * send, or as soon as the host turns out to be away; throws a real failure, for the sender keeps
- * the message. One from the `box` stays with the list instead, which hands it back.
+ * the message. One from the `box` stays with the list instead, which hands it back. `finalText`
+ * has the keyboard's last letter: the message leaves with it, and an app that is closed before it
+ * came still has the words he saw at Send.
  */
 export async function sendThroughOutbox(
   sent: OutboxEntry,
   box?: SendingBox,
+  finalText?: Promise<string>,
 ): Promise<OutboxSendResult> {
   // Messages that waited together arrive together: the second must not cut off the first.
   const entry: OutboxEntry =
@@ -287,12 +303,19 @@ export async function sendThroughOutbox(
       ? { ...sent, activeTurnBehavior: "steer" }
       : sent;
   useOutboxStore.getState().put(entry);
+  // The draft store waits between two writes: an app closed in that time would send this message
+  // and still have its words in the box.
+  if (isNative && box) void flushDraftPersistStorage();
   let handleWaiting = () => {};
   // Executor form: no shipped app code relies on Promise.withResolvers under Hermes.
   const hostIsAway = new Promise<"waiting">((resolve) => {
     handleWaiting = () => resolve("waiting");
   });
-  const delivery = run(entry, { isFromBox: box !== undefined, onWaiting: handleWaiting });
+  const delivery = run(entry, {
+    isFromBox: box !== undefined,
+    finalText,
+    onWaiting: handleWaiting,
+  });
   box?.onListed();
   let result: OutboxDelivery | "waiting";
   try {
@@ -409,7 +432,7 @@ export function createComposerOutbox(
   return {
     serverId,
     since: readDeliveryCursor(serverId, agentId),
-    send: (entry) => sendThroughOutbox(entry, box),
+    send: (entry, finalText) => sendThroughOutbox(entry, box, finalText),
     whenEarlierSendsEnd: () => whenEarlierSendsEnd(serverId, agentId),
   };
 }

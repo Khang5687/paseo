@@ -5,6 +5,7 @@ import { useSentMessageImagesStore } from "@/stores/sent-message-images-store";
 import { useMarkupStore } from "@/markup/store";
 import {
   appendSubmittedUserMessage,
+  changeSubmittedUserMessageText,
   removeSubmittedUserMessage,
   type UserMessageItem,
 } from "@/types/stream";
@@ -74,12 +75,33 @@ function removeUntrackedSubmission(
     );
 }
 
+function changeText(
+  serverId: string,
+  agentId: string,
+  clientMessageId: string,
+  text: string,
+): void {
+  const session = useSessionStore.getState().sessions[serverId];
+  if (!session) return;
+  const tail = session.agentStreamTail.get(agentId) ?? [];
+  const head = session.agentStreamHead.get(agentId) ?? [];
+  useSessionStore
+    .getState()
+    .setAgentStreamState(
+      serverId,
+      agentId,
+      changeSubmittedUserMessageText({ tail, head, clientMessageId, text }),
+    );
+}
+
 function createUntrackedMessageSubmissionWriter(serverId: string): MessageSubmissionWriter {
   return {
     begin: (agentId, message, options) => {
       recordSentMessageImages(serverId, agentId, message);
       appendUntrackedSubmission(serverId, agentId, message, options);
     },
+    changeText: (agentId, clientMessageId, text) =>
+      changeText(serverId, agentId, clientMessageId, text),
     accept: () => undefined,
     reject: (agentId, clientMessageId) => {
       forgetSentMessageImages(serverId, agentId, clientMessageId);
@@ -101,6 +123,8 @@ export function createMessageSubmissionWriter(serverId: string): MessageSubmissi
       recordSentMessageImages(serverId, agentId, message);
       useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message, options);
     },
+    changeText: (agentId, clientMessageId, text) =>
+      changeText(serverId, agentId, clientMessageId, text),
     accept: (agentId, clientMessageId) =>
       useSessionStore.getState().acceptAgentMessageSubmission(serverId, agentId, clientMessageId),
     reject: (agentId, clientMessageId) => {

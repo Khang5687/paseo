@@ -15,6 +15,11 @@ export interface MessagePayload {
    * chat, wrap it in the spoken-input tag so the agent knows words may be misheard.
    */
   spoken?: boolean;
+  /**
+   * The text once the phone's keyboard has handed over its last letter. The message shows at once;
+   * what goes to the host waits for this.
+   */
+  finalText?: Promise<string>;
 }
 
 /**

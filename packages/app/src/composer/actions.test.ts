@@ -38,6 +38,7 @@ import type {
 } from "@/attachments/types";
 import {
   appendSubmittedUserMessage,
+  changeSubmittedUserMessageText,
   removeSubmittedUserMessage,
   type StreamItem,
 } from "@/types/stream";
@@ -282,6 +283,11 @@ function createFakeStream(initialHead: Map<string, StreamItem[]> = new Map()): F
           clientMessageId: message.clientMessageId!,
         }),
       });
+    },
+    changeText: (agentId, clientMessageId, text) => {
+      const { tail, head, submissions } = readSubmission(fake, agentId);
+      const stream = changeSubmittedUserMessageText({ tail, head, clientMessageId, text });
+      writeSubmission(fake, agentId, { ...stream, submissions });
     },
     accept: (agentId, clientMessageId) => {
       const current = readSubmission(fake, agentId);
@@ -749,6 +755,7 @@ describe("dispatchComposerAgentMessage", () => {
     const client = createFakeSendClient({ rejection: transportError });
     const submission: MessageSubmissionWriter = {
       begin: () => {},
+      changeText: () => {},
       accept: () => {},
       reject: () => "unknown",
     };
@@ -770,6 +777,7 @@ describe("dispatchComposerAgentMessage", () => {
     const client = createFakeSendClient({ rejection: transportError });
     const submission: MessageSubmissionWriter = {
       begin: () => {},
+      changeText: () => {},
       accept: () => {},
       reject: () => "accepted",
     };
@@ -1077,6 +1085,34 @@ describe("dispatchComposerAgentMessage", () => {
     expect(userMessage.messageId).toBeUndefined();
   });
 
+  it("shows the words at once and sends them with the keyboard's last letter", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+    let hear!: (text: string) => void;
+    const shown = () =>
+      stream.tail.get("agent")?.map((item) => (item.kind === "user_message" ? item.text : item));
+
+    const sent = dispatchComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "Châ",
+      finalText: new Promise((resolve) => {
+        hear = resolve;
+      }),
+      attachments: [],
+      uploadImages: passthroughUploadImages,
+      submission: stream,
+    });
+    await Promise.resolve();
+    expect(shown()).toEqual(["Châ"]);
+    expect(client.calls).toEqual([]);
+
+    hear("Chậm");
+    await sent;
+    expect(shown()).toEqual(["Chậm"]);
+    expect(client.calls.map((call) => call.text)).toEqual(["Chậm"]);
+  });
+
   describe("with the phone's to-send list", () => {
     function outbox(delivery: OutboxSendResult = "delivered") {
       const entries: OutboxEntry[] = [];
@@ -1168,6 +1204,21 @@ describe("dispatchComposerAgentMessage", () => {
 
       expect(list.entries).toHaveLength(0);
       expect(client.calls).toHaveLength(1);
+    });
+
+    it("has the message on the list within the tap, while the chat still settles", async () => {
+      const list = outbox();
+      const sending = dispatchComposerAgentMessage({
+        client: createFakeSendClient(),
+        agentId: "agent",
+        text: "right after Send the app closes",
+        attachments: [],
+        submission: createFakeStream(),
+        outbox: list,
+        waitForAgentArchiveSettled: async () => {},
+      });
+      expect(list.entries).toHaveLength(1);
+      await sending;
     });
 
     it("queues a message with photos through the list with the queue behavior", async () => {
@@ -1549,6 +1600,7 @@ describe("enqueueComposerAgentMessage", () => {
       const uploadGate = new Promise<void>((resolve) => {
         releaseUpload = resolve;
       });
+      let hear!: (text: string) => void;
       let sentMessageId = "";
       let sendFailure: Error | null = null;
       const sendClient: Parameters<typeof enqueueComposerAgentMessage>[0]["client"] = {
@@ -1572,6 +1624,9 @@ describe("enqueueComposerAgentMessage", () => {
         client: sendClient,
         agentId: "agent",
         text: "follow up",
+        finalText: new Promise((resolve) => {
+          hear = resolve;
+        }),
         attachments: [{ kind: "image", metadata: imageWithId("img-1") }],
         uploadImages: async (images) => {
           await uploadGate;
@@ -1588,6 +1643,13 @@ describe("enqueueComposerAgentMessage", () => {
         attachments: [expect.objectContaining({ id: "img-1", role: "image" })],
       });
       expect(duringUpload.busy.has(duringUpload.items[1]!.id)).toBe(true);
+
+      hear("follow up!");
+      await daemon.settle();
+      expect(model.getSnapshot().items.map((item) => item.text)).toEqual([
+        "message existing",
+        "follow up!",
+      ]);
 
       releaseUpload();
       await pending;
