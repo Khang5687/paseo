@@ -14,6 +14,12 @@ export const picture = (name) =>
   );
 export const keyboardUp = () => shell("dumpsys input_method").includes("mInputShown=true");
 
+/** Where the word is that the keyboard still holds as unfinished, or null: Android's own answer. */
+export function unfinished() {
+  const found = [...shell("dumpsys input_method").matchAll(/mCursorCandStart=(-?\d+) mCursorCandEnd=(-?\d+)/g)];
+  return found.map(([, from, to]) => [Number(from), Number(to)]).find(([from, to]) => to > from) ?? null;
+}
+
 export function nodes(flags = "") {
   shell(`uiautomator dump ${flags} /sdcard/ui.xml > /dev/null 2>&1 || true`);
   const xml = shell("cat /sdcard/ui.xml");

@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { WebSocketServer } from "ws";
-import { OUT, adb, findGlass, keyboardUp, nodes, picture, press, readKeys, shell, sleep, touch } from "./phone.mjs";
+import { OUT, adb, findGlass, keyboardUp, nodes, picture, press, readKeys, shell, sleep, touch, unfinished } from "./phone.mjs";
 
 const variants = process.argv.slice(2);
 const APP = "sh.paseo.debug";
@@ -107,6 +107,7 @@ async function clear() {
   shell("input keycombination 113 29; input keyevent 67");
   await sleep(800);
 }
+let held = null;
 /** The word Gboard makes of the keys, as the app has it. */
 async function type(keysToPress) {
   await openKeyboard();
@@ -116,6 +117,7 @@ async function type(keysToPress) {
   const changes = (await ask("written")).filter(([, what]) => what === "change");
   const word = String(changes.at(-1)?.[2] ?? "").trim().normalize();
   if (!word) throw new Error(`typing ${keysToPress} gave nothing`);
+  held = unfinished();
   return word;
 }
 const line = (log) => {
@@ -138,11 +140,11 @@ async function doubleTap(title, key, letters, gap, slow = false) {
   const before = await received(title);
   const at = await button(SEND);
   if (gap === 40) picture(`${key.replaceAll(" ", "-")}-underlined-${gap}`);
-  const held = Math.min(gap / 2, 60);
+  const finger = Math.min(gap / 2, 60);
   const jitter = { x: at.x + 6, y: at.y - 5 };
   const times = touch([
-    { at, down: 0, up: held },
-    { at: jitter, down: gap, up: gap + held },
+    { at, down: 0, up: finger },
+    { at: jitter, down: gap, up: gap + finger },
   ]);
   if (slow) {
     await sleep(3600);
@@ -158,9 +160,10 @@ async function doubleTap(title, key, letters, gap, slow = false) {
   const left = shown();
   const pressedOther = log.filter(([, what, v]) => what === "other button" && v === true).length;
   console.log(
-    `${key} ${word} (${at.says}) real gap ${Math.round(times[2] - times[0])} ms, first held ${Math.round(times[1] - times[0])}; arrived ${times2}; box "${left}"; ${line(log)}`,
+    `${key} ${word} (${at.says}) unfinished ${JSON.stringify(held)} real gap ${Math.round(times[2] - times[0])} ms, first held ${Math.round(times[1] - times[0])}; arrived ${times2}; box "${left}"; ${line(log)}`,
   );
   count(key, "taps");
+  if (held) count(key, "word unfinished");
   count(key, `arrived ${times2}x`);
   if (others.length) count(key, `other text ${JSON.stringify(others)}`);
   if (left) count(key, "box not empty");

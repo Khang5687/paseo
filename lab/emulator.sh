@@ -32,3 +32,5 @@ adb push /tmp/taps /data/local/tmp/taps
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
   adb shell settings get global $scale
 done
+curl -sfL -o /tmp/heli.apk https://github.com/Helium314/HeliBoard/releases/download/v4.2/HeliBoard_4.2-release.apk
+ls -la /tmp/heli.apk
