@@ -1,3 +1,5 @@
+/** @vitest-environment jsdom */
+import { act, renderHook } from "@testing-library/react";
 import {
   array,
   assert as assertProperty,
@@ -9,7 +11,7 @@ import {
   tuple,
   uniqueArray,
 } from "fast-check";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
@@ -24,6 +26,7 @@ import {
   selectAgentTimelineState,
   toDaemonServerInfo,
   useSessionStore,
+  useSessionStreamStore,
   type Agent,
   type WorkspaceDescriptor,
 } from "./session-store";
@@ -148,6 +151,126 @@ function permutations<T>(values: readonly T[]): T[][] {
 function taskTexts(tasks: ReadonlyArray<{ text: string }>): string[] {
   return tasks.map((task) => task.text);
 }
+
+describe("who hears a write", () => {
+  const serverId = "test-server";
+  const agentId = "agent-1";
+  const cursor = (endSeq: number) => ({ epoch: "epoch-1", startSeq: 1, endSeq });
+  const reply = (text: string): StreamItem => ({
+    kind: "assistant_message",
+    id: "reply-1",
+    text,
+    timestamp: new Date(0),
+  });
+
+  function countNotifications() {
+    initializeTestSession();
+    const heard = { store: 0, stream: 0 };
+    onTestFinished(useSessionStore.subscribe(() => void (heard.store += 1)));
+    onTestFinished(useSessionStreamStore.subscribe(() => void (heard.stream += 1)));
+    return heard;
+  }
+
+  function countSelections() {
+    const selected = { store: 0, stream: 0 };
+    renderHook(() => {
+      useSessionStore(() => void (selected.store += 1));
+      useSessionStreamStore(() => void (selected.stream += 1));
+    });
+    return selected;
+  }
+
+  it("tells only stream readers about rows and the timeline cursor", () => {
+    const heard = countNotifications();
+    const store = useSessionStore.getState();
+
+    store.setAgentStreamState(serverId, agentId, { head: [reply("One")], cursor: cursor(1) });
+    store.setAgentStreamState(serverId, agentId, { tail: [reply("One")], head: [] });
+    store.setAgentStreamTail(serverId, new Map());
+    store.setAgentStreamHead(serverId, new Map([[agentId, [reply("Two")]]]));
+    store.clearAgentStreamHead(serverId, agentId);
+    store.setAgentTimelineCursor(serverId, new Map([[agentId, cursor(2)]]));
+
+    expect(heard).toEqual({ store: 0, stream: 6 });
+    const session = useSessionStore.getState().sessions[serverId];
+    expect(session?.agentTimelineCursor.get(agentId)?.endSeq).toBe(2);
+  });
+
+  it("tells everyone when the same write brings tasks, an acknowledged or a delivered message", () => {
+    const heard = countNotifications();
+    const store = useSessionStore.getState();
+
+    store.setAgentStreamState(serverId, agentId, {
+      head: [reply("One")],
+      taskSnapshot: [{ text: "Inspect", status: "pending", completed: false }],
+    });
+    expect(heard).toEqual({ store: 1, stream: 1 });
+
+    store.beginAgentMessageSubmission(serverId, agentId, {
+      kind: "user_message",
+      id: "client-1",
+      clientMessageId: "client-1",
+      text: "Go on",
+      timestamp: new Date(0),
+    });
+    expect(heard).toEqual({ store: 2, stream: 2 });
+
+    store.setAgentStreamState(serverId, agentId, {
+      head: [reply("Two")],
+      acknowledgedClientMessageIds: ["client-1"],
+    });
+    expect(heard).toEqual({ store: 3, stream: 3 });
+
+    store.setAgentStreamState(serverId, agentId, {
+      head: [reply("Three")],
+      deliveredQueueMessageIds: ["queued-1"],
+    });
+    expect(heard).toEqual({ store: 4, stream: 4 });
+  });
+
+  it("tells everyone when a session is added or removed", () => {
+    const heard = countNotifications();
+    const store = useSessionStore.getState();
+
+    store.initializeSession("other-server", null);
+    store.clearSession("other-server");
+
+    expect(heard).toEqual({ store: 2, stream: 2 });
+  });
+
+  it("runs a selector of the default hook only for the writes it may read", () => {
+    initializeTestSession();
+    const selected = countSelections();
+    const mounted = { ...selected };
+
+    act(() =>
+      useSessionStore.getState().setAgentStreamState(serverId, agentId, { head: [reply("One")] }),
+    );
+    expect(selected.store).toBe(mounted.store);
+    expect(selected.stream).toBeGreaterThan(mounted.stream);
+
+    act(() => useSessionStore.getState().setIsPlayingAudio(serverId, true));
+    expect(selected.store).toBeGreaterThan(mounted.store);
+  });
+
+  it("gives a listener the newest state when an earlier one wrote again", () => {
+    initializeTestSession();
+    const playing: boolean[] = [];
+    const isPlaying = (state: { sessions: Record<string, { isPlayingAudio: boolean }> }) =>
+      state.sessions[serverId]?.isPlayingAudio === true;
+    onTestFinished(
+      useSessionStore.subscribe((state) => {
+        if (isPlaying(state)) state.setIsPlayingAudio(serverId, false);
+      }),
+    );
+    onTestFinished(useSessionStore.subscribe(isPlaying, (value) => playing.push(value)));
+    onTestFinished(useSessionStore.subscribe((state) => void playing.push(isPlaying(state))));
+
+    useSessionStore.getState().setIsPlayingAudio(serverId, true);
+
+    expect(playing).toEqual([false, false]);
+  });
+});
 
 describe("agent task state", () => {
   it("notifies the task subscriber only when its task snapshot changes", () => {
@@ -507,7 +630,7 @@ describe("message submission ordering", () => {
   it("publishes the optimistic row and active presentation in one store notification", () => {
     initializeTestSession();
     const notifications: Array<{ hasOptimisticRow: boolean; isActive: boolean }> = [];
-    const unsubscribe = useSessionStore.subscribe((state) => {
+    const unsubscribe = useSessionStreamStore.subscribe((state) => {
       const session = state.sessions["test-server"];
       notifications.push({
         hasOptimisticRow:

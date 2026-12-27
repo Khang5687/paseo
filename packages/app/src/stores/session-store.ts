@@ -1,5 +1,5 @@
 import equal from "fast-deep-equal";
-import { create } from "zustand";
+import { create, useStore, type Mutate, type StoreApi } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
@@ -579,7 +579,7 @@ export type AgentTimelineState =
 
 /** The agent's cached history has been read, so a cold timeline now waits on the host. */
 export function hasRestoredCachedTimeline(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): boolean {
   return session?.agentCachedTimelineRestored.get(agentId) === true;
@@ -592,7 +592,7 @@ export interface AgentLoadingWait {
 }
 
 export function selectAgentLoadingWait(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): AgentLoadingWait {
   const hasAgent = Boolean(session?.agents.has(agentId) || session?.agentDetails.has(agentId));
@@ -651,13 +651,16 @@ export function selectAgentSentMessages(
   return messages;
 }
 
-function hostPromptedAt(session: SessionState | undefined, agentId: string): number | null {
+function hostPromptedAt(
+  session: SessionStateWithoutStream | undefined,
+  agentId: string,
+): number | null {
   const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
   return agent?.lastUserMessageAt?.getTime() ?? null;
 }
 
 export function selectAgentTurnPresentation(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): TurnPresentation {
   return resolveTurnPresentation(
@@ -673,7 +676,7 @@ export function selectAgentTurnPresentation(
 
 /** Turn state for the chat's own timeline. Every other surface reads the true status above. */
 export function selectAgentTimelineTurnPresentation(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): TurnPresentation {
   return resolveTimelineTurnPresentation(
@@ -685,7 +688,7 @@ export function selectAgentTimelineTurnPresentation(
 
 /** The unsettled turn a chat's messages carry: the one open right now, or the one it holds. */
 export function selectAgentUnsettledTurn(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): UnsettledTurn | undefined {
   const turn = session?.agents.get(agentId)?.turn ?? session?.agentDetails.get(agentId)?.turn;
@@ -896,9 +899,14 @@ export interface SessionState {
   fileExplorer: Map<string, AgentFileExplorerState>;
 }
 
+type StreamContentField = "agentStreamTail" | "agentStreamHead" | "agentTimelineCursor";
+
+/** What `useSessionStore` shows of a session: all but the fields whose writes it does not hear. */
+export type SessionStateWithoutStream = Omit<SessionState, StreamContentField>;
+
 // Global store state
-interface SessionStoreState {
-  sessions: Record<string, SessionState>;
+interface SessionStoreState<Session = SessionState> {
+  sessions: Record<string, Session>;
 
   // Agent activity timestamps (top-level, keyed by agentId to prevent cascade rerenders)
   agentLastActivity: Map<string, Date>;
@@ -1107,6 +1115,7 @@ interface SessionStoreActions {
 }
 
 type SessionStore = SessionStoreState & SessionStoreActions;
+type SessionStoreWithoutStream = SessionStoreState<SessionStateWithoutStream> & SessionStoreActions;
 
 const agentLastActivityCoalescer = createAgentLastActivityCoalescer();
 
@@ -1302,7 +1311,12 @@ function isSessionServerInfoUnchanged(input: {
   );
 }
 
-export const useSessionStore = create<SessionStore>()(
+/**
+ * The session store for readers of a chat's rows or timeline cursor (`agentStreamTail`,
+ * `agentStreamHead`, `agentTimelineCursor`). It hears every write, many a second while an agent
+ * answers. Everything else reads through `useSessionStore`.
+ */
+export const useSessionStreamStore = create<SessionStore>()(
   subscribeWithSelector((set, get) => {
     const commitActivityUpdates: AgentLastActivityCommitter = (updates) => {
       set((prev) => {
@@ -2702,6 +2716,93 @@ export const useSessionStore = create<SessionStore>()(
       },
     };
   }),
+);
+
+const STREAM_CONTENT_FIELDS: Record<StreamContentField, true> = {
+  agentStreamTail: true,
+  agentStreamHead: true,
+  agentTimelineCursor: true,
+};
+
+function sameFields<T extends object>(
+  next: T,
+  previous: T,
+  except: Partial<Record<keyof T, true>>,
+): boolean {
+  const fields = Object.keys(next) as (keyof T)[];
+  return (
+    fields.length === Object.keys(previous).length &&
+    fields.every((field) => next[field] === previous[field] || except[field] === true)
+  );
+}
+
+function changesOnlyStreamContent(next: SessionStore, previous: SessionStore): boolean {
+  if (!sameFields(next, previous, { sessions: true })) return false;
+  const serverIds = Object.keys(next.sessions);
+  return (
+    serverIds.length === Object.keys(previous.sessions).length &&
+    serverIds.every((serverId) => {
+      const session = next.sessions[serverId];
+      const before = previous.sessions[serverId];
+      if (session === before) return true;
+      return Boolean(before) && sameFields(session, before, STREAM_CONTENT_FIELDS);
+    })
+  );
+}
+
+const listenersWithoutStream = new Set<Parameters<StoreApi<SessionStore>["subscribe"]>[0]>();
+
+// The one place that decides, once per write, who hears it.
+useSessionStreamStore.subscribe((state, previous) => {
+  if (changesOnlyStreamContent(state, previous)) return;
+  for (const listener of listenersWithoutStream) {
+    // An earlier listener may have written again; as in zustand, the next one gets the newest state.
+    listener(useSessionStreamStore.getState(), previous);
+  }
+});
+
+const storeWithoutStream: StoreApi<SessionStore> = {
+  setState: useSessionStreamStore.setState,
+  getState: useSessionStreamStore.getState,
+  getInitialState: useSessionStreamStore.getInitialState,
+  subscribe: (listener) => {
+    listenersWithoutStream.add(listener);
+    return () => listenersWithoutStream.delete(listener);
+  },
+};
+// Gives this `subscribe` the `(selector, listener)` form too.
+subscribeWithSelector(storeWithoutStream.getState)(
+  storeWithoutStream.setState,
+  storeWithoutStream.getState,
+  storeWithoutStream,
+);
+
+type SubscribeWithoutStream = Mutate<
+  StoreApi<SessionStoreWithoutStream>,
+  [["zustand/subscribeWithSelector", never]]
+>["subscribe"];
+
+interface SessionStoreHook {
+  <Selected>(selector: (state: SessionStoreWithoutStream) => Selected): Selected;
+  setState: StoreApi<SessionStore>["setState"];
+  getInitialState: StoreApi<SessionStore>["getInitialState"];
+  /**
+   * The whole state, always current. The second signature is for types derived from `getState`
+   * (`ReturnType`, `useStoreWithEqualityFn`), which take the last one: they get what a subscriber
+   * may read.
+   */
+  getState: { (): SessionStore; (): SessionStoreWithoutStream };
+  subscribe: SubscribeWithoutStream;
+}
+
+/**
+ * The session store for everything but a chat's rows and timeline cursor. It does not hear a write
+ * that changes only those, and its type leaves them out: read them through `useSessionStreamStore`.
+ */
+export const useSessionStore: SessionStoreHook = Object.assign(
+  <Selected>(selector: (state: SessionStoreWithoutStream) => Selected): Selected =>
+    useStore(storeWithoutStream, selector),
+  storeWithoutStream,
 );
 
 export function useWorkspaceRestoreStatus(

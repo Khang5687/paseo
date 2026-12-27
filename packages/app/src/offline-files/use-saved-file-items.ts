@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useHosts } from "@/runtime/host-runtime";
-import { useSessionStore, type SessionState } from "@/stores/session-store";
+import { useSessionStore, type SessionStateWithoutStream } from "@/stores/session-store";
 import { describeSavedFiles, type SavedFileItem, type SavedProjectRoot } from "./saved-list";
 import type { OfflineFile } from "./store";
 
@@ -8,7 +8,7 @@ import type { OfflineFile } from "./store";
  * Every host's project folders as one string, `serverId\tpath\tname` per line. A string compares
  * by value, so the Saved list renders again only when a folder changes, not on every agent update.
  */
-function projectRootLines(sessions: Record<string, SessionState>): string {
+function projectRootLines(sessions: Record<string, SessionStateWithoutStream>): string {
   const lines: string[] = [];
   for (const [serverId, session] of Object.entries(sessions)) {
     for (const project of session.projects.values()) {

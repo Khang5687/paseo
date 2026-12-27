@@ -145,8 +145,9 @@ import {
   selectAgentTimelineState,
   selectAgentTimelineTurnPresentation,
   type Agent,
-  type SessionState,
+  type SessionStateWithoutStream,
   useSessionStore,
+  useSessionStreamStore,
 } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
@@ -410,7 +411,7 @@ function renderChatAgentNonReadyView(args: {
  * must not fall through to another record; undefined means no placement has arrived yet.
  */
 function selectAgentProjectPlacement(
-  state: { sessions: Record<string, SessionState> },
+  state: { sessions: Record<string, SessionStateWithoutStream> },
   serverId: string,
   agentId: string | null | undefined,
 ): Agent["projectPlacement"] {
@@ -981,7 +982,7 @@ function ChatAgentContent({
     (state) => state.sessions[serverId]?.historySyncGeneration ?? 0,
   );
   const { replicaTimelineStatus, hasOnlyUnsentRows, hasImmediatelyRevealableHistory } =
-    useSessionStore(
+    useSessionStreamStore(
       useShallow((state) => {
         if (!agentId) {
           return {
