@@ -196,9 +196,9 @@ every unarchived one. A query that includes archived records reads them from SQL
 an index. Do not load the whole table to find a few agents.
 
 Of an archived agent, memory holds an `AgentRow`: the few fields lists and searches filter, order
-and match by. The first list or search that includes archived agents reads the rows, and record
-writes keep them current. Filter on `listRows`, then read the records of the page. A field you
-filter or sort by belongs in `AgentRow`, in `toAgentRow` and in `ROW_JSON_PATHS`.
+and match by. The first list or search that includes archived agents decodes each record once, a
+few at a time, and record writes keep the rows current. A record this daemon cannot read has no row.
+Filter on `listRows`, then read the records of the page.
 
 Agent history reads agents in order from columns alone and reads a record only when it reaches the
 page, so filter and search it on columns. History ordered by title or status, `fetch_agents` and the

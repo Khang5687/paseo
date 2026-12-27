@@ -6,6 +6,8 @@ import { promises as fs } from "node:fs";
 import { Session as InspectorSession } from "node:inspector/promises";
 import type { HeapProfiler } from "node:inspector";
 
+import pino from "pino";
+
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { openDaemonDatabase, type DaemonDatabase } from "../database/index.js";
 import { interceptDatabase, queryPlan, type RecordedQuery } from "../test-utils/database.js";
@@ -180,6 +182,66 @@ describe("AgentStorage", () => {
     expect([...changed.keys()].sort()).toEqual(["active", "bare", "full", "ran-without-thinking"]);
     expect((await storage.listRows()).map((row) => row.id)).toEqual(["bare"]);
     expect(await rowsOf(openStorage())).toEqual(changed);
+  });
+
+  test("an agent archived or restored while rows are listed is in the list once", async () => {
+    const archivedAt = "2026-01-03T00:00:00.000Z";
+    const moving = { ...storedRecord("moving"), workspaceId: "one" };
+    await storage.upsert(moving);
+    for (let index = 0; index < 60; index++) {
+      await storage.upsert({ ...storedRecord(`old-${index}`), workspaceId: "one", archivedAt });
+    }
+    const options = { workspaceIds: ["one"], includeArchived: true };
+    for (let turns = 0; turns < 40; turns++) {
+      const lister = openStorage();
+      await lister.initialize();
+      // Every other pair of rounds lists while the archived records are still being read.
+      if (turns % 4 < 2) await lister.listRows(options);
+      const listing = lister.listRows(options);
+      for (let turn = 0; turn < turns / 4; turn++) await Promise.resolve();
+      await lister.upsert({ ...moving, archivedAt: turns % 2 === 0 ? archivedAt : null });
+      const ids = (await listing).map((row) => row.id);
+      expect(ids.filter((id) => id === "moving")).toEqual(["moving"]);
+      expect(ids).toHaveLength(61);
+    }
+  });
+
+  test("a damaged record is left out of rows, messages and ordered reads, and logged once", async () => {
+    const archivedAt = "2026-01-03T00:00:00.000Z";
+    const errors: string[] = [];
+    const database = openDatabase();
+    const writer = openStorage(database);
+    for (const id of ["good", "broken-json", "unknown-value"]) {
+      await writer.upsert({ ...storedRecord(id), workspaceId: "one", archivedAt });
+    }
+    database.write((sql) => {
+      sql.run("UPDATE agents SET record_json = '{\"id\":' WHERE id = 'broken-json'");
+      sql.run(
+        "UPDATE agents SET record_json = json_set(record_json, '$.attentionReason', 'new_reason') " +
+          "WHERE id = 'unknown-value'",
+      );
+    });
+    const damaged = new AgentStorage(
+      storagePath,
+      pino({}, { write: (line: string) => errors.push(JSON.parse(line).agentId) }),
+      { database },
+    );
+    for (let list = 0; list < 2; list++) {
+      const rows = await damaged.listRows({ includeArchived: true });
+      expect(rows.map((row) => row.id)).toEqual(["good"]);
+    }
+    expect(errors.sort()).toEqual(["broken-json", "unknown-value"]);
+    expect([...(await damaged.readSearchableMessages(["good", "broken-json"])).keys()]).toEqual([
+      "good",
+    ]);
+    const { rows } = await damaged.listOrdered({
+      key: "updated_at",
+      direction: "desc",
+      archived: "only",
+      excludeSubagents: true,
+      limit: 10,
+    });
+    expect(rows.map((row) => row.id).sort()).toEqual(["good", "unknown-value"]);
   });
 
   test("record changes report the stored and the removed record once the cache holds them", async () => {

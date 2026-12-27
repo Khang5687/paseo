@@ -172,6 +172,22 @@ describe("agent directory", () => {
     expect(agents).toEqual([]);
   });
 
+  test("history leaves out the child of a hidden parent in every order", async () => {
+    const directory = directoryWith(createAgentView(storage, "visible-parent"));
+    for (const key of ["title", "status_priority", "updated_at"] as const) {
+      const listed: string[] = [];
+      for await (const batch of directory.scan({
+        filter: { includeArchived: true, includeBackground: true, excludeSubagents: true },
+        sort: [{ key, direction: "desc" }],
+        cursor: null,
+        firstBatchSize: 10,
+      })) {
+        listed.push(...batch.map((agent) => agent.id));
+      }
+      expect({ key, listed }).toEqual({ key, listed: ["visible-parent"] });
+    }
+  });
+
   test("the owner lists every chat", async () => {
     const agents = await directoryWith({ hides: () => false }).list({ includeBackground: true });
     expect(agents).toHaveLength(5);

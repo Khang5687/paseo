@@ -157,6 +157,8 @@ class DirectoryCandidate implements OrderedAgent {
   constructor(
     private readonly source: AgentRow | AgentSnapshotPayload,
     private readonly project: (agentId: string) => AgentSnapshotPayload | null,
+    /** The stored labels, with a parent the caller may not see. */
+    private readonly storedLabels?: Record<string, string>,
   ) {}
   get id() {
     return this.source.id;
@@ -170,6 +172,11 @@ class DirectoryCandidate implements OrderedAgent {
   get facts(): ListedFacts {
     if (!("lastStatus" in this.source)) return this.source;
     return (this.rowFacts ??= rowFacts(this.source));
+  }
+  /** What a scan filters on: SQL reads the stored labels, so every order must. */
+  get listingState() {
+    const { status, archivedAt, labels } = this.facts;
+    return { status, archivedAt, labels: this.storedLabels ?? labels ?? {} };
   }
   get title() {
     return this.source.title;
@@ -676,7 +683,7 @@ export class AgentDirectory {
     const listing = { liveIds, providers, includeUnavailable: filter?.includeUnavailablePersisted };
     const stored = rows
       .filter((row) => matches(row) && this.listsStored(row, listing))
-      .map((row) => new DirectoryCandidate(withVisibleLinks(row, this.view), project));
+      .map((row) => new DirectoryCandidate(withVisibleLinks(row, this.view), project, row.labels));
     return [...(await this.liveCandidates(selectedLive, matches)), ...stored];
   }
 
@@ -740,7 +747,7 @@ export class AgentDirectory {
     // The database would match a hidden parent's link, which this caller must not see.
     if (filter.labels && visibleLabels(filter.labels, this.view) !== filter.labels) return;
     const listed = (agent: DirectoryCandidate) =>
-      agent.workspaceId !== undefined && matchesListingState(agent.facts, filter);
+      agent.workspaceId !== undefined && matchesListingState(agent.listingState, filter);
     const order = databaseOrder(sort);
     if (!order) {
       const candidates = await this.listCandidates({

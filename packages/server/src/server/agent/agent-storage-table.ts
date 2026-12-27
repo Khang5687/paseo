@@ -1,7 +1,6 @@
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { z } from "zod";
 
-import { toAgentRow, type AgentRow } from "./agent-row.js";
 import type { DaemonDatabase, SchemaModule, SqlValue, WriteSql } from "../database/index.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
 import type { DaemonAgentOwner } from "./agent-owner.js";
@@ -227,85 +226,9 @@ const LegacyImportSchema = z.object({
 
 export type AgentLegacyImport = z.infer<typeof LegacyImportSchema>;
 
-/** The fields of a row that are not columns, in the order `RowJson` names them. */
-const ROW_JSON_PATHS = [
-  "labels",
-  "requiresAttention",
-  "attentionReason",
-  "attentionTimestamp",
-  "pausedBy",
-  "config.model",
-  "config.thinkingOptionId",
-  "runtimeInfo.model",
-  "runtimeInfo.thinkingOptionId",
-]
-  .map((path) => `'$.${path}'`)
-  .join(", ");
-
-type RowJson = [
-  labels: Record<string, string> | null,
-  requiresAttention: boolean | null,
-  attentionReason: StoredAgentRecord["attentionReason"],
-  attentionTimestamp: string | null,
-  pausedBy: string | null,
-  configuredModel: string | null,
-  configuredThinkingOptionId: string | null,
-  model: string | null,
-  thinkingOptionId: string | null,
-];
-
-interface ArchivedRow {
-  id: string;
-  provider: string;
-  cwd: string;
-  workspace_id: string | null;
-  title: string | null;
-  last_status: StoredAgentRecord["lastStatus"];
-  internal: number;
-  background: number;
-  created_at: string;
-  updated_at: string;
-  last_activity_at: string | null;
-  last_user_message_at: string | null;
-  archived_at: string;
-  fields: string;
-  reports_thinking: number;
-}
-
-function archivedAgentRow(row: ArchivedRow): AgentRow {
-  const [
-    labels,
-    requiresAttention,
-    attentionReason,
-    attentionTimestamp,
-    pausedBy,
-    configuredModel,
-    configuredThinkingOptionId,
-    model,
-    thinkingOptionId,
-  ]: RowJson = JSON.parse(row.fields);
-  return toAgentRow({
-    id: row.id,
-    provider: row.provider,
-    cwd: row.cwd,
-    workspaceId: row.workspace_id ?? undefined,
-    title: row.title,
-    lastStatus: row.last_status,
-    internal: row.internal === 1,
-    background: row.background === 1,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    lastActivityAt: row.last_activity_at ?? undefined,
-    lastUserMessageAt: row.last_user_message_at,
-    archivedAt: row.archived_at,
-    labels: labels ?? {},
-    requiresAttention: requiresAttention ?? undefined,
-    attentionReason,
-    attentionTimestamp,
-    pausedBy: pausedBy ?? undefined,
-    config: { model: configuredModel, thinkingOptionId: configuredThinkingOptionId },
-    runtimeInfo: { model, ...(row.reports_thinking === 1 ? { thinkingOptionId } : {}) },
-  });
+/** Leaves out a damaged record. SQLite's JSON functions fail the whole query on one. */
+function ifReadable(condition: string): string {
+  return `CASE WHEN json_valid(record_json) THEN ${condition} ELSE 0 END`;
 }
 
 const HIDDEN_FIELD_JSON = '"hiddenFromAgents":true';
@@ -381,18 +304,20 @@ export class AgentStorageTable {
     return this.readRecords("SELECT id, record_json FROM agents WHERE archived_at IS NULL");
   }
 
-  /** Every archived agent, without decoding its record. SQLite picks the fields out of the JSON. */
-  readArchivedRows(): AgentRow[] {
+  readArchivedIds(): string[] {
     const rows = this.database.read((sql) =>
-      sql.all<ArchivedRow>(
-        "SELECT id, provider, cwd, workspace_id, title, last_status, internal, background, " +
-          "created_at, updated_at, last_activity_at, last_user_message_at, archived_at, " +
-          `json_extract(record_json, ${ROW_JSON_PATHS}) AS fields, ` +
-          "json_type(record_json, '$.runtimeInfo.thinkingOptionId') IS NOT NULL " +
-          "AS reports_thinking FROM agents WHERE archived_at IS NOT NULL",
-      ),
+      sql.all<{ id: string }>("SELECT id FROM agents WHERE archived_at IS NOT NULL"),
     );
-    return rows.map(archivedAgentRow);
+    return rows.map((row) => row.id);
+  }
+
+  /** Those of `agentIds` that are archived and that this daemon can read. */
+  readArchived(agentIds: readonly string[]): StoredAgentRecord[] {
+    return this.readRecords(
+      "SELECT id, record_json FROM agents " +
+        "WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NOT NULL",
+      JSON.stringify(agentIds),
+    );
   }
 
   readSearchableMessages(agentIds: readonly string[]): Map<string, AgentSearchMessages> {
@@ -400,7 +325,7 @@ export class AgentStorageTable {
       sql.all<AgentSearchMessages & { id: string }>(
         "SELECT id, json_extract(record_json, '$.firstUserMessage') AS firstUserMessage, " +
           "json_extract(record_json, '$.lastAssistantMessage') AS lastAssistantMessage " +
-          "FROM agents WHERE id IN (SELECT value FROM json_each(?))",
+          "FROM agents WHERE id IN (SELECT value FROM json_each(?)) AND json_valid(record_json)",
         JSON.stringify(agentIds),
       ),
     );
@@ -458,14 +383,18 @@ export class AgentStorageTable {
     }
     for (const [key, value] of Object.entries(query.labels ?? {})) {
       conditions.push(
-        "EXISTS (SELECT 1 FROM json_each(record_json, '$.labels') WHERE key = ? AND value = ?)",
+        ifReadable(
+          "EXISTS (SELECT 1 FROM json_each(record_json, '$.labels') WHERE key = ? AND value = ?)",
+        ),
       );
       params.push(key, value);
     }
     if (query.excludeSubagents) {
       conditions.push(
-        "NOT EXISTS (SELECT 1 FROM json_each(record_json, '$.labels') " +
-          "WHERE key = ? AND trim(value, ?) <> '')",
+        ifReadable(
+          "NOT EXISTS (SELECT 1 FROM json_each(record_json, '$.labels') " +
+            "WHERE key = ? AND trim(value, ?) <> '')",
+        ),
       );
       params.push(PARENT_AGENT_ID_LABEL, TRIMMED_BY_JS);
     }

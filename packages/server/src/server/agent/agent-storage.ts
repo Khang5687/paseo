@@ -1,3 +1,4 @@
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { z } from "zod";
 import type { Logger } from "pino";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
@@ -458,6 +459,9 @@ export interface AgentStorageOptions {
   database: DaemonDatabase;
 }
 
+/** Archived records decoded between two turns of the event loop. */
+const ROW_BATCH_SIZE = 50;
+
 /**
  * Agent records in SQLite. Unarchived records are held in memory. Of an archived one memory holds
  * its row, from the first list or search that includes it; the record is read when asked for.
@@ -469,8 +473,9 @@ export class AgentStorage {
   /** Unarchived records. */
   private readonly active = new Map<string, StoredAgentRecord>();
   private readonly activeIdsByWorkspace = new Map<string, Set<string>>();
-  /** Archived agents, once a list or search has asked for them. */
-  private archivedRows: Map<string, AgentRow> | null = null;
+  /** The archived agents this daemon can read, all of them once `archivedRowsLoad` is done. */
+  private readonly archivedRows = new Map<string, AgentRow>();
+  private archivedRowsLoad: Promise<void> | null = null;
   /** Fork (docs/hidden-chats.md): ids of records hidden from agents, archived ones included. */
   private readonly hiddenIds = new Set<string>();
   // COMPAT(forkQueueImport): queues fork daemons left on agent records, until imported.
@@ -535,15 +540,36 @@ export class AgentStorage {
     includeArchived?: boolean;
   }): Promise<AgentRow[]> {
     const table = await this.load();
+    if (options?.includeArchived) await this.loadArchivedRows(table);
+    // No await from here: an agent archived in between would be in both lists.
     const selected = options?.workspaceIds && new Set(options.workspaceIds);
-    const active = selected ? await this.listByWorkspaces(selected) : this.active.values();
+    const active = selected ? this.activeInWorkspaces(selected) : this.active.values();
     const rows = Array.from(active, toAgentRow);
     if (!options?.includeArchived) return rows;
-    this.archivedRows ??= new Map(table.readArchivedRows().map((row) => [row.id, row]));
     for (const row of this.archivedRows.values()) {
       if (!selected || selected.has(row.workspaceId ?? "")) rows.push(row);
     }
     return rows;
+  }
+
+  private loadArchivedRows(table: AgentStorageTable): Promise<void> {
+    // A failed load is retried by the next caller.
+    this.archivedRowsLoad ??= this.readArchivedRows(table).catch((error) => {
+      this.archivedRowsLoad = null;
+      throw error;
+    });
+    return this.archivedRowsLoad;
+  }
+
+  /** Decodes each archived record once, a few at a time. Writes in between keep their rows current. */
+  private async readArchivedRows(table: AgentStorageTable): Promise<void> {
+    const ids = table.readArchivedIds();
+    for (let start = 0; start < ids.length; start += ROW_BATCH_SIZE) {
+      await yieldToEventLoop();
+      for (const record of table.readArchived(ids.slice(start, start + ROW_BATCH_SIZE))) {
+        this.archivedRows.set(record.id, toAgentRow(record));
+      }
+    }
   }
 
   /** Read synchronously, for a caller that already listed the agent. */
@@ -588,7 +614,11 @@ export class AgentStorage {
     const table = await this.load();
     const selected = Array.from(new Set(workspaceIds));
     if (options?.includeArchived) return this.preferCached(table.readByWorkspaces(selected));
-    return selected.flatMap((workspaceId) =>
+    return this.activeInWorkspaces(selected);
+  }
+
+  private activeInWorkspaces(workspaceIds: Iterable<string>): StoredAgentRecord[] {
+    return Array.from(workspaceIds).flatMap((workspaceId) =>
       Array.from(this.activeIdsByWorkspace.get(workspaceId) ?? [], (id) => this.active.get(id)!),
     );
   }
@@ -950,7 +980,7 @@ export class AgentStorage {
   private cacheRecord(record: StoredAgentRecord): void {
     this.evictRecord(record.id);
     if (record.archivedAt) {
-      this.archivedRows?.set(record.id, toAgentRow(record));
+      this.archivedRows.set(record.id, toAgentRow(record));
       return;
     }
     this.active.set(record.id, record);
@@ -963,7 +993,7 @@ export class AgentStorage {
   private evictRecord(agentId: string): void {
     const workspaceId = this.active.get(agentId)?.workspaceId;
     this.active.delete(agentId);
-    this.archivedRows?.delete(agentId);
+    this.archivedRows.delete(agentId);
     if (!workspaceId) return;
     const ids = this.activeIdsByWorkspace.get(workspaceId);
     ids?.delete(agentId);
