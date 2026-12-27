@@ -1469,6 +1469,12 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       updateScrollMetrics();
       evaluateHistoryStart();
     }
+    // Whatever moves the bottom again reports here again, so no frame is asked for to look once
+    // more: while a reply is written, that draws the window an extra time for every change.
+    const followContent = () => {
+      cancelPendingStickToBottom();
+      scrollMessagesToBottom("auto");
+    };
     const observer = new ResizeObserver(() => {
       flushSync(() => {
         measureVirtualizedRows();
@@ -1507,7 +1513,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       }
       // ResizeObserver runs before paint. Following in the next frame exposes
       // the newly grown row at the old offset for one painted frame.
-      forceStickToBottom();
+      followContent();
     });
     observer.observe(scrollContainer);
     if (contentNode) {
@@ -1517,7 +1523,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     // Observe those commits too, so the next frame sees the grown content at the
     // bottom instead of waiting for the resize notification after animation frames.
     const contentChanges = new MutationObserver(() => {
-      if (isActiveRef.current && followOutputRef.current) forceStickToBottom();
+      if (isActiveRef.current && followOutputRef.current) followContent();
     });
     if (contentNode)
       contentChanges.observe(contentNode, { childList: true, characterData: true, subtree: true });
@@ -1532,7 +1538,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     reportReadingPosition,
     scheduleHistoryStartPrependSettle,
     isHistoryStartSettling,
-    forceStickToBottom,
+    cancelPendingStickToBottom,
+    scrollMessagesToBottom,
     updateScrollMetrics,
     measureVirtualizedRows,
   ]);
