@@ -1,4 +1,5 @@
-import { INDICATOR_STEP_MS, STEP_GRID_ORIGIN_MS } from "@/components/indicator-motion/steps";
+import { STEP_GRID_ORIGIN_MS } from "@/components/indicator-motion/steps";
+const INDICATOR_STEP_MS = 1000 / 30;
 import { createMarkdownParser } from "@/utils/markdown-parser";
 
 /**

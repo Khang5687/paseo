@@ -6,7 +6,7 @@
  * counted from the same origin, so a ring and a shimmer on screen together still cost thirty frames
  * a second.
  */
-export const INDICATOR_STEP_MS = 1000 / 30;
+export const INDICATOR_STEP_MS = 1000 / 15;
 
 // Where the step grid starts on the document timeline. Browsers stamp a frame at a whole number of
 // microseconds, often coarsened to 5 or 100. Each loop works out a step boundary from its own

@@ -52,7 +52,7 @@ export const STATUS_WAITING_START_ANGLE = -90 - 360 / STATUS_WAITING_DASH_COUNT 
 // One period for every ring in the app. Each platform runs the rings off one clock that does not
 // depend on when a ring mounted, so a row that appears mid-flight lands in step with the rings
 // already turning.
-export const STATUS_RING_PERIOD_MS = 900;
+export const STATUS_RING_PERIOD_MS = 14 * (1000 / 15);
 
 // The quarter takes thirty positions a second, not one per display refresh: 27 per turn, on the
 // indicators' step grid. A window is redrawn every time the ring moves, so a ring that moves with
