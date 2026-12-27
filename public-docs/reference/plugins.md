@@ -5001,7 +5001,7 @@ The track above the composer shows pills alongside Tasks and Subagents and keeps
 
 `client.addComposerPillItem({ id, title, Component })` mounts `Component` for each visible agent tab on the plugin's host and returns a cleanup function. Use it when a pill derives from reactive plugin state or per-agent queries without registering per agent ahead of time.
 
-Pass `asksUser: true` when the pill can hold something that waits for the user, such as an approval or a failure. It then stands at the start of the row, beside open questions, and keeps that place whatever it says. Other pills follow the queue and the work that is running. Older apps ignore the field.
+Pass `asksUser: true` when the pill can hold something that waits for the user, such as an approval or a failure. It then stands at the start of the row, beside open questions, and keeps that place whatever it says. Other pills follow the queue and the work that is running. A plugin whose work first waits for the user and then runs by itself adds two pills: one with `asksUser: true` for what waits, one without for what is on its way. Each renders `null` while it has nothing. Older apps ignore the field.
 
 `Component` receives `PluginComposerPillItemProps`:
 

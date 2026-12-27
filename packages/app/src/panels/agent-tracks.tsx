@@ -1,6 +1,14 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { isAgentBusy, isAgentTurnRunning } from "@getpaseo/protocol/agent-state-bucket";
-import { Fragment, memo, useCallback, useMemo, useRef, type ReactElement } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import type { View } from "react-native";
 import {
   BackgroundWorkTrack,
@@ -51,9 +59,12 @@ import { openComposerChanges } from "@/workspace-tabs/open-supporting-view";
 export const AgentTracks = memo(function AgentTracks({
   agentId,
   parentAgentId,
+  trailing,
 }: {
   agentId: string;
   parentAgentId: string | null;
+  /** Stands at the far end of the row. */
+  trailing?: ReactNode;
 }): ReactElement {
   const { workspace, tabId } = usePaneContext();
   const { serverId, workspaceId } = workspace;
@@ -191,7 +202,7 @@ export const AgentTracks = memo(function AgentTracks({
   }, [agentId, serverId, tabId, workspaceId]);
 
   return (
-    <ComposerTrackBar trackViewportRef={trackViewportRef}>
+    <ComposerTrackBar trackViewportRef={trackViewportRef} trailing={trailing}>
       {/* Pills and the panels they open belong to one agent; only the bar is reused. */}
       <Fragment key={`${serverId}:${workspaceId}:${agentId}`}>
         {/* By who has to act: what waits for him, his own queue, what runs by itself, then the rest. */}

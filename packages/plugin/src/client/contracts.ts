@@ -189,7 +189,8 @@ export interface PluginComposerPillItemContribution<Text extends PluginText = st
   /**
    * The pill can hold something that waits for the user, such as an approval or a failure. It then
    * stands at the start of the row, beside open questions. It keeps that place whatever it says, so
-   * it never moves under the user's finger.
+   * it never moves under the user's finger. Work that is on its way by itself goes in a second pill
+   * without this, which stands after the user's queue.
    */
   asksUser?: boolean;
   Component: ComponentType<PluginComposerPillItemProps>;
