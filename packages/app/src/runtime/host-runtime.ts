@@ -986,6 +986,7 @@ export class HostRuntimeController {
   private unsubscribeClientStatus: (() => void) | null = null;
   private unsubscribeClientHandlers: (() => void) | null = null;
   private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  private probeTimerDueAt = 0;
   private started = false;
   private autoProbe = true;
   // Backgrounded: the socket is closed and nothing probes until resume().
@@ -1081,21 +1082,26 @@ export class HostRuntimeController {
 
   /** One timer to the moment the next connection is due, so nothing wakes the app in between. */
   private scheduleNextProbe(): void {
-    this.clearProbeTimer();
     // The end of a round schedules the next one.
-    if (!this.started || !this.autoProbe || this.suspended || this.probeCycleInFlight) return;
+    if (!this.started || !this.autoProbe || this.suspended || this.probeCycleInFlight) {
+      this.clearProbeTimer();
+      return;
+    }
     const now = performance.now();
-    const waitMs = Math.min(
+    const untilDueMs = Math.min(
       ...this.host.connections.map((connection) => this.msUntilProbe(connection, now)),
     );
+    const waitMs = untilDueMs <= 0 ? PROBE_RETRY_MS : Math.ceil(untilDueMs);
+    // A link that comes and goes gets here each time, and must not push a round back. One that
+    // finds nothing due any more costs a single wake.
+    if (this.probeTimer && this.probeTimerDueAt <= now + waitMs) return;
+    this.clearProbeTimer();
     if (waitMs === Number.POSITIVE_INFINITY) return;
-    this.probeTimer = setTimeout(
-      () => {
-        this.probeTimer = null;
-        void this.runProbeCycleNow();
-      },
-      waitMs <= 0 ? PROBE_RETRY_MS : Math.ceil(waitMs),
-    );
+    this.probeTimerDueAt = now + waitMs;
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null;
+      void this.runProbeCycleNow();
+    }, waitMs);
   }
 
   private clearProbeTimer(): void {
@@ -1110,8 +1116,10 @@ export class HostRuntimeController {
     const { activeConnectionId } = this.snapshot;
     const isActiveOnline = isOnline && connection.id === activeConnectionId;
     // A round on the connection in use only reads its last ping, for someone who looks. The
-    // client's own ping finds a dead link, and that brings the rounds back.
-    if (!this.appVisible && isActiveOnline) return Number.POSITIVE_INFINITY;
+    // client's own ping finds a dead link, and that brings the rounds back. A client closed by a
+    // dropped switch has no ping left.
+    const isLinkAlive = this.activeClient?.getConnectionState().status === "connected";
+    if (!this.appVisible && isActiveOnline && isLinkAlive) return Number.POSITIVE_INFINITY;
     const lastProbed = this.connectionLastProbedAt.get(connection.id);
     if (lastProbed === undefined) return 0;
     const interval = probeIntervalForConnection(
@@ -1127,6 +1135,7 @@ export class HostRuntimeController {
   setAppVisible(visible: boolean): void {
     if (this.appVisible === visible) return;
     this.appVisible = visible;
+    this.clearProbeTimer();
     this.scheduleNextProbe();
   }
 
@@ -1326,6 +1335,9 @@ export class HostRuntimeController {
     const previousHost = this.host;
     this.host = host;
     this.trackConnectionFirstSeen();
+    // The round this update dropped schedules nothing, and the switch below can wait for as long
+    // as its host is away.
+    this.scheduleNextProbe();
     if (adopted) {
       await this.switchToAdoptedClient(adopted);
     } else {
