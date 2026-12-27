@@ -3189,7 +3189,7 @@ export const en = {
     showInFolder: "Show in folder",
     showInFinder: "Show in Finder",
     folderGone: "Saved to {{where}}. The folder you picked is gone.",
-    folderSilent: "Saved to {{where}}. The folder you picked could not be reached.",
+    folderSilent: "Saved to {{where}}. Your folder could not be reached.",
     savedNote: "{{fileName}} saved",
     open: "Open",
     openWith: "Open with",

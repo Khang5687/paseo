@@ -62,6 +62,12 @@ function getNoteText(download: Download, t: TFunction): string {
   }`;
 }
 
+/** The owner has to be able to read what went wrong. An error may be any text, so it has a limit. */
+function getNoteLines({ status, folderProblem }: Download): number | undefined {
+  if (status === "error") return 3;
+  return folderProblem ? undefined : 1;
+}
+
 function useActiveDownload(): Download | undefined {
   return useDownloadStore((state) =>
     state.activeDownloadId ? state.downloads.get(state.activeDownloadId) : undefined,
@@ -242,8 +248,7 @@ function DownloadNoteRow({
   const { t } = useTranslation();
   const toast = useToast();
   const { id, saved, revealPath, fileName } = download;
-  // The owner has to be able to read all of what went wrong.
-  const long = download.status === "error" || download.folderProblem !== undefined;
+  const noteLines = getNoteLines(download);
   const savedFile = useSavedFile(saved);
   const shownByPaseo = useHasFilePanel(download.serverId, savedFile);
   const handOff = download.openWith;
@@ -292,13 +297,13 @@ function DownloadNoteRow({
       testID="download-note"
       accessibilityRole="alert"
     >
-      <View style={long ? styles.longRow : styles.row}>
+      <View style={noteLines === 1 ? styles.row : styles.longRow}>
         {download.status === "error" ? (
           <ThemedXCircle size={14} uniProps={errorIcon} />
         ) : (
           <ThemedCheck size={14} uniProps={successIcon} />
         )}
-        <Text style={styles.noteText} numberOfLines={long ? 3 : 1} testID="download-note-text">
+        <Text style={styles.noteText} numberOfLines={noteLines} testID="download-note-text">
           {getNoteText(download, t)}
         </Text>
         {opensElsewhere ? (

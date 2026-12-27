@@ -3242,7 +3242,7 @@ export const ru: TranslationResources = {
     showInFolder: "Показать в папке",
     showInFinder: "Показать в Finder",
     folderGone: "Сохранено в {{where}}. Выбранной папки больше нет.",
-    folderSilent: "Сохранено в {{where}}. Не удалось подключиться к выбранной папке.",
+    folderSilent: "Сохранено в {{where}}. Выбранная папка недоступна.",
     savedNote: "{{fileName}} сохранён",
     open: "Открыть",
     openWith: "Открыть с помощью",
