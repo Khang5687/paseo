@@ -14,15 +14,17 @@ import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
 
 /**
- * The work itself. Android keeps the phone awake for a job, so it ends as soon as the chat is built,
- * and after [MOST_MS] in any case. Then the app is a closed app in memory again: its engine stands
- * still until he opens it, and ten minutes later the screen is let go. While he uses the phone it
- * waits another ten minutes: the end of an engine and a tap at the same moment are best kept apart.
+ * The work itself. Android keeps the phone awake for a job, so it ends as soon as the chat is ready,
+ * and after [MOST_MS] in any case. An app that was closed is a closed app in memory again then: its
+ * engine stands still until he opens it, and ten minutes later the screen is let go. While he uses
+ * the phone it waits another ten minutes: the end of an engine and a tap at the same moment are best
+ * kept apart.
  */
 class ReadyJob : JobService() {
   private val main = Handler(Looper.getMainLooper())
   private var params: JobParameters? = null
-  private var work: ReadyLog.Work? = null
+  private var work: Work? = null
+  private var entry: ReadyLog.Entry? = null
   private val tooLong = Runnable { end("too long") }
 
   override fun onStartJob(params: JobParameters): Boolean {
@@ -34,12 +36,14 @@ class ReadyJob : JobService() {
       return false
     }
     val host = ReadyAtPush.hostOf(this)
-    val chat = ReadyAtPush.asked
-    if (host == null || chat == null || host.hadWindow) return false
+    val (work, chat) = ReadyAtPush.asked ?: return false
+    // He may have opened or left the app since the push.
+    if (host == null || host.workNow() != work) return false
     this.params = params
+    this.work = work
     running = this
     main.postDelayed(tooLong, MOST_MS)
-    buildOnceShown(host, chat, LOOKS)
+    startOnceShown(host, chat, LOOKS)
     return true
   }
 
@@ -48,46 +52,57 @@ class ReadyJob : JobService() {
    * work waits for it, so that it cannot be what makes it late. Without a notification there is
    * nothing to tap: he turned them off, or took this one away.
    */
-  private fun buildOnceShown(host: ReadyReactHost, chat: Chat, looks: Int) {
+  private fun startOnceShown(host: ReadyReactHost, chat: Chat, looks: Int) {
     if (running !== this) return
     val shown = getSystemService(NotificationManager::class.java).activeNotifications
     val isShown = shown.any { it.postTime >= ReadyAtPush.heardAt - ALREADY_MS }
-    if (isShown) buildSafely(host, chat)
-    else if (looks > 0) main.postDelayed({ buildOnceShown(host, chat, looks - 1) }, LOOK_AGAIN_MS)
+    if (isShown) startSafely(host, chat)
+    else if (looks > 0) main.postDelayed({ startOnceShown(host, chat, looks - 1) }, LOOK_AGAIN_MS)
     else end("no notification")
   }
 
-  private fun buildSafely(host: ReadyReactHost, chat: Chat) {
+  private fun startSafely(host: ReadyReactHost, chat: Chat) {
     try {
-      build(host, chat)
+      entry = ReadyLog.Entry(applicationContext, requireNotNull(work), chat)
+      if (work == Work.LOAD) startTask(requireNotNull(host.currentReactContext), chat)
+      else build(host, chat)
     } catch (error: Exception) {
       failed(error)
     }
   }
 
   private fun failed(error: Exception) {
-    Log.w(ReadyAtPush.TAG, "Could not build the chat", error)
+    Log.w(ReadyAtPush.TAG, "Could not get the chat ready", error)
     if (running === this) end("failed")
   }
 
   private fun build(host: ReadyReactHost, chat: Chat) {
-    work = ReadyLog.Work(applicationContext, chat)
     host.addReactInstanceEventListener(
       object : ReactInstanceEventListener {
         override fun onReactContextInitialized(context: ReactContext) {
           host.removeReactInstanceEventListener(this)
-          main.post { keepTimersOn(context) }
+          main.post { startTask(context, null) }
         }
       }
     )
     host.build(applicationContext, chat, ::failed)
   }
 
-  /** React Native stops JavaScript's timers without a window, except while a task runs. */
-  private fun keepTimersOn(context: ReactContext) {
+  /**
+   * React Native stops JavaScript's timers without a window, except while a task runs. An app that
+   * was open gets `chat` from it, a closed one asks for its chat at its start.
+   */
+  private fun startTask(context: ReactContext, chat: Chat?) {
     if (running !== this) return
+    val data = Arguments.createMap()
+    if (chat != null) {
+      val named = Arguments.createMap()
+      named.putString("serverId", chat.serverId)
+      named.putString("agentId", chat.agentId)
+      data.putMap("chat", named)
+    }
     HeadlessJsTaskContext.getInstance(context)
-      .startTask(HeadlessJsTaskConfig(TASK, Arguments.createMap(), MOST_MS, true))
+      .startTask(HeadlessJsTaskConfig(TASK, data, MOST_MS, true))
   }
 
   override fun onStopJob(params: JobParameters): Boolean {
@@ -100,8 +115,8 @@ class ReadyJob : JobService() {
     this.params = null
     if (running === this) running = null
     main.removeCallbacks(tooLong)
-    work?.ends(outcome)
-    if (outcome != OPENED) ReadyAtPush.letGoLater(this)
+    entry?.ends(outcome)
+    if (outcome != OPENED && work == Work.BUILD) ReadyAtPush.letGoLater(this)
     jobFinished(params, false)
   }
 

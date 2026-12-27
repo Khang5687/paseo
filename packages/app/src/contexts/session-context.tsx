@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useClientActivity } from "@/hooks/use-client-activity";
 import { useAppVisible } from "@/hooks/use-app-visible";
-import { readyAtPush, useIsGettingReady } from "@/ready-at-push";
+import { isGettingReady, isUnattended, useIsGettingReady } from "@/ready-at-push";
 import { startPushNotifications } from "@/push-notifications";
 import { startFileDeviceRegistration } from "@/send-to/register";
 import { useSendToStore } from "@/send-to/store";
@@ -183,7 +183,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const audioOutputBuffersRef = useRef<Map<string, BufferedAudioChunk[]>>(new Map());
   const activeAudioGroupsRef = useRef<Set<string>>(new Set());
   const isAppVisible = useAppVisible();
-  const isGettingReady = useIsGettingReady();
+  const isReadying = useIsGettingReady(serverId);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
@@ -196,8 +196,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   }, []);
 
   useEffect(() => {
-    viewedTimelineSyncRef.current?.setActive(isAppVisible || isGettingReady);
-  }, [isAppVisible, isGettingReady]);
+    viewedTimelineSyncRef.current?.setActive(isAppVisible || isReadying);
+  }, [isAppVisible, isReadying]);
 
   // COMPAT(timelineStoredOnly): added after v0.22.4, remove gate after 2027-06-26.
   const canReadAhead = useHostFeature(serverId, "timelineStoredOnly");
@@ -211,6 +211,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     client,
     focusedAgentId,
     focusedTerminalId,
+    isUnattended,
   });
   useEffect(
     () => startPushNotifications({ client, serverId, queryClient }),
@@ -437,7 +438,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     });
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
-    sync.setActive(getIsAppVisible(appStateRef.current) || readyAtPush.isGettingReady());
+    sync.setActive(getIsAppVisible(appStateRef.current) || isGettingReady(serverId));
     // An online client replacement leaves isConnected unchanged, so seed each new owner.
     sync.setConnected(client.getConnectionState().status === "connected");
     const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>

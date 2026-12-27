@@ -29,19 +29,19 @@ internal data class Chat(val serverId: String, val agentId: String) {
 }
 
 /**
- * Builds the screen of a chat when a push says that it needs him, while the app is closed. See
- * docs/ready-at-push.md.
+ * Gets a chat ready when a push says that it needs him, while the app is closed or in the
+ * background. See docs/ready-at-push.md.
  */
 internal object ReadyAtPush {
   const val TAG = "PaseoReadyAtPush"
   private const val PREFERENCES = "paseo-ready-at-push"
   private const val ENABLED = "enabled"
   private const val LAST_AT = "lastAt"
-  private const val JOB_BUILD = 73421
+  private const val JOB_WORK = 73421
   const val JOB_LET_GO = 73422
 
-  /** The chat the next job builds. */
-  var asked: Chat? = null
+  /** What the next job does, and for which chat. */
+  var asked: Pair<Work, Chat>? = null
     private set
 
   /** When the push for it came. */
@@ -70,13 +70,12 @@ internal object ReadyAtPush {
     if (!ReadyRules.isPauseOver(preferences.getLong(LAST_AT, 0), now)) return
     if (hasNoNetworkInBackground(context)) return
     val host = hostOf(context) ?: return
-    // Nothing built: something else runs in here without a window, such as photos being sent.
-    if (host.hadWindow || (host.currentReactContext != null && host.builtChat == null)) return
+    val work = host.workNow() ?: return
     preferences.edit().putLong(LAST_AT, now).apply()
-    asked = push.chat
+    asked = work to push.chat
     heardAt = now
     context.getSystemService(JobScheduler::class.java).cancel(JOB_LET_GO)
-    schedule(context, JOB_BUILD) {
+    schedule(context, JOB_WORK) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setExpedited(true) else setOverrideDeadline(0)
     }
   }
@@ -111,12 +110,28 @@ internal object ReadyAtPush {
   fun isTap(intent: Intent?) = intent?.hasExtra("google.message_id") == true
 
   private fun noteOpening(context: Context, intent: Intent?, built: Chat?) {
-    val isTap = isTap(intent)
-    val tapped = if (isTap) Chat.of(intent?.getStringExtra("body"))?.chat else null
-    val how = { asked: Chat? ->
-      if (!isTap) "icon" else if (tapped != null && tapped == asked) "same" else "other"
-    }
+    val how = howOpened(intent)
     opening = how(built)
     ReadyLog.opened(context, built != null, how)
+  }
+
+  /** `intent` is what brought him back to an app that was open: none for the icon. */
+  fun cameBack(context: Context, intent: Intent?) {
+    // Also a job that still waits for its notification.
+    ReadyJob.windowOpened()
+    if (!ReadyLog.awaitsReturn) return
+    try {
+      ReadyLog.opened(context, null, howOpened(intent))
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not note how the app was opened", error)
+    }
+  }
+
+  private fun howOpened(intent: Intent?): (Chat?) -> String {
+    val isTap = isTap(intent)
+    val tapped = if (isTap) Chat.of(intent?.getStringExtra("body"))?.chat else null
+    return { asked ->
+      if (!isTap) "icon" else if (tapped != null && tapped == asked) "same" else "other"
+    }
   }
 }
