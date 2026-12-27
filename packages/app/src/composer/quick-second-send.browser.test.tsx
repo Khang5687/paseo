@@ -291,9 +291,8 @@ describe("a second message while the first is on its way", () => {
     sends[0]!.refuse("The disk is full");
 
     await expect.poll(() => shown()).toBe("first");
-    expect(errorText()).toBe(
-      "The disk is full\n“/compact” comes back here once this box is empty.",
-    );
+    expect(errorText()).toBe("The disk is full");
+    expect(noteText()).toBe("“/compact” comes back here once this box is empty.");
     find("composer-retry-send")!.click();
     await waitForSends(2);
     // The first is on its way again, and the command waits in the empty box for his Enter.
@@ -316,9 +315,8 @@ describe("a second message while the first is on its way", () => {
     await waitForSends(1);
     sends[0]!.refuse("Nothing to compact");
 
-    await expect
-      .poll(errorText)
-      .toBe("Nothing to compact\n“/compact” comes back here once this box is empty.");
+    await expect.poll(errorText).toBe("Nothing to compact");
+    expect(noteText()).toBe("“/compact” comes back here once this box is empty.");
     await expect.poll(shown).toBe("next thing");
     expect(find("composer-retry-send")).toBeNull();
     await userEvent.keyboard("{Control>}a{/Control}{Backspace}");
@@ -342,7 +340,7 @@ describe("a second message while the first is on its way", () => {
     await waitForSends(2);
     sends[1]!.refuse("The disk is full");
     await expect.poll(() => shown()).toBe("second");
-    expect(errorText()).toContain("“/clear” comes back here once this box is empty.");
+    expect(noteText()).toBe("“/clear” comes back here once this box is empty.");
     expect(commands).toEqual(["clear"]);
   });
 

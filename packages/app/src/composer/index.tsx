@@ -244,7 +244,7 @@ import { useOfferMessageBox } from "@/composer/queue/message-box";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
 import { withoutRequestDetails } from "@/utils/error-messages";
 import { chatShowsRefusal } from "@/agent-stream/turn-failure/retry";
-import type { StreamItem } from "@/types/stream";
+import { generateMessageId, type StreamItem } from "@/types/stream";
 import { ComposerCardCap, ComposerInputCap, useBelowCardProps } from "@/composer/dock";
 import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
@@ -642,6 +642,14 @@ function resolveMessageInputPassthroughAction(
 export interface ComposerError {
   message: string;
   dismiss: () => void;
+}
+
+/** Why a send from the box failed. */
+interface SendFailure {
+  message: string;
+  /** The message it was, which the chat may show with the reason. */
+  messageId?: string | null;
+  canRetry?: boolean;
 }
 
 interface ComposerBaseProps {
@@ -1069,7 +1077,14 @@ function ComposerContentImpl({
   // keyed by this, and async work started for an earlier one must not reach the current one.
   const targetKey = buildComposerTargetKey(serverId, agentId);
   const isTargetShown = useCommittedKeyGuard(targetKey);
-  const [sendError, setSendError] = useKeyedState<string | null>(targetKey, null);
+  const [sendFailure, setSendFailure] = useKeyedState<SendFailure | null>(targetKey, null);
+  const setSendError = useCallback(
+    (message: string | null, send?: Omit<SendFailure, "message">) =>
+      setSendFailure(message ? { message, ...send } : null),
+    [setSendFailure],
+  );
+  /** The message of the last send the to-send list did not take. */
+  const directSendIdRef = useRef<string | null>(null);
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsAgentFork = useHostFeature(serverId, "agentFork");
@@ -1089,8 +1104,6 @@ function ComposerContentImpl({
   });
 
   const { settings: appSettings } = useAppSettings();
-  // The error of a send whose message came back to the composer; it offers Retry.
-  const retryableSendErrorRef = useRef<string | null>(null);
 
   const agentState = useSessionStore(useShallow(buildAgentStateSelector(serverId, agentId)));
   // A draft composer's key is not an agent id; the daemon only gets one for a real chat.
@@ -1787,9 +1800,12 @@ function ComposerContentImpl({
       if (stagedProviderSwitch) {
         beginStagedProviderSwitch(serverId, targetAgentId);
       }
+      const messageId = generateMessageId();
+      directSendIdRef.current = messageId;
       try {
         await dispatchComposerAgentMessage({
           client,
+          messageId,
           agentId: targetAgentId,
           text,
           spoken,
@@ -1941,6 +1957,7 @@ function ComposerContentImpl({
       spoken = false,
     ) => {
       setEditedMessageAhead(null);
+      directSendIdRef.current = null;
       // The host holds every message while the chat compacts, so it goes straight to the queue
       // instead of showing as a sent bubble first.
       const waitsForCompaction = isCompacting(
@@ -1992,8 +2009,7 @@ function ComposerContentImpl({
           });
         },
         setSendError: (message) => {
-          retryableSendErrorRef.current = message;
-          setSendError(message);
+          setSendError(message, { messageId: directSendIdRef.current, canRetry: true });
           if (message !== null) reportFailureOffScreen();
         },
         setIsProcessing,
@@ -2870,8 +2886,10 @@ function ComposerContentImpl({
       }
       // The one the host refused says why; those behind it only came along.
       const refused = entries.find((entry) => entry.failure);
-      retryableSendErrorRef.current = refused?.questionIds ? null : (refused?.failure ?? null);
-      setSendError(refused?.failure || null);
+      setSendError(refused?.failure || null, {
+        messageId: refused?.id,
+        canRetry: !refused?.questionIds,
+      });
     },
     [returnUnsent, setSendError],
   );
@@ -2892,38 +2910,35 @@ function ComposerContentImpl({
     : null;
   // The error stays until the send starts, which clears it.
   const handleRetrySend = useCallback(() => messageInputRef.current?.submit(), []);
-  const sendFailure = sendError ?? (held?.failure || null);
+  const refusedId = sendFailure?.messageId ?? (sendFailure ? null : held?.id);
   // The chat gives the reason of a refused send itself. The full-screen box covers the chat.
-  const isSendFailureInChat = useSessionStore((state) => {
-    if (!isAgentChat || isFullscreen || !sendFailure) return false;
+  const isFailureInChat = useSessionStore((state) => {
+    if (!isAgentChat || isFullscreen || !refusedId) return false;
     const session = state.sessions[serverId];
     return chatShowsRefusal({
       tail: session?.agentStreamTail.get(agentId) ?? EMPTY_STREAM_ITEMS,
       head: session?.agentStreamHead.get(agentId) ?? EMPTY_STREAM_ITEMS,
-      error: sendFailure,
+      messageId: refusedId,
     });
   });
-  const canRetrySend = sendError !== null && sendError === retryableSendErrorRef.current;
-  const noticeNode = useMemo(() => {
-    const progress = heldText ?? sendingPhotosText;
-    const withHeld = (error: string) => (heldText ? `${error}\n${heldText}` : error);
-    // The message and its buttons come from one source. A command error is shown first; dismissing
-    // it reveals any failed startup settings.
+  // The message and its buttons come from one source. A command error is shown first; dismissing
+  // it reveals any failed startup settings.
+  const errorNode = useMemo(() => {
     if (externalError) {
       return (
         <ComposerNotice
           kind="error"
-          text={withHeld(externalError.message)}
+          text={externalError.message}
           onDismiss={externalError.dismiss}
         />
       );
     }
-    if (sendError && !isSendFailureInChat) {
+    if (sendFailure && !isFailureInChat) {
       return (
         <ComposerNotice
           kind="error"
-          text={withHeld(withoutRequestDetails(sendError))}
-          onRetry={canRetrySend ? handleRetrySend : undefined}
+          text={withoutRequestDetails(sendFailure.message)}
+          onRetry={sendFailure.canRetry ? handleRetrySend : undefined}
           onDismiss={dismissSendError}
         />
       );
@@ -2932,7 +2947,7 @@ function ComposerContentImpl({
       return (
         <ComposerNotice
           kind="error"
-          text={withHeld(failedStartupSettings.errorMessage)}
+          text={failedStartupSettings.errorMessage}
           onRetry={handleRetryFailedStartupSettings}
           retryTestID="retry-failed-startup-settings"
           onDismiss={handleDismissFailedStartupSettings}
@@ -2940,24 +2955,32 @@ function ComposerContentImpl({
         />
       );
     }
-    if (sendFailure && !isSendFailureInChat) {
-      return <ComposerNotice kind="error" text={withHeld(withoutRequestDetails(sendFailure))} />;
+    if (held?.failure && !isFailureInChat) {
+      return <ComposerNotice kind="error" text={withoutRequestDetails(held.failure)} />;
     }
-    return progress ? <ComposerNotice kind="progress" text={progress} /> : null;
+    return null;
   }, [
-    canRetrySend,
     dismissSendError,
     externalError,
     failedStartupSettings,
     handleDismissFailedStartupSettings,
     handleRetryFailedStartupSettings,
     handleRetrySend,
-    heldText,
-    isSendFailureInChat,
-    sendError,
+    held,
+    isFailureInChat,
     sendFailure,
-    sendingPhotosText,
   ]);
+  // Nothing else says where a held command is, so it has a line of its own.
+  const progress = heldText ?? (errorNode ? null : sendingPhotosText);
+  const noticeNode = useMemo(
+    () => (
+      <>
+        {errorNode}
+        {progress ? <ComposerNotice kind="progress" text={progress} /> : null}
+      </>
+    ),
+    [errorNode, progress],
+  );
   const githubEmptyText = githubSearchResultsQuery.isFetching
     ? t("composer.github.searching")
     : t("composer.github.noResults");

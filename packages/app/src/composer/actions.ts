@@ -277,6 +277,8 @@ export interface DispatchComposerAgentMessageInput {
   /** Null while the app has no connection to the host; only the to-send list can wait for one. */
   client: ComposerSendClient | null;
   agentId: string;
+  /** The message's id, for a sender that has to find it in the chat again. */
+  messageId?: string;
   text: string;
   /** Some of the text came from the message box mic: the agent gets it in the spoken-input tag. */
   spoken?: boolean;
@@ -421,7 +423,7 @@ export async function dispatchComposerAgentMessage(
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
-  const clientMessageId = generateMessageId();
+  const clientMessageId = input.messageId ?? generateMessageId();
   const timestamp = new Date();
   const text = agentMessageText(input.text, input.spoken);
   const userMessage = createSentUserMessage({

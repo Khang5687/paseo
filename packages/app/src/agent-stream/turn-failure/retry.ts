@@ -36,22 +36,23 @@ export function findRetryMessage(input: {
   return null;
 }
 
-/** Whether the chat says under a message its sender got back why it was refused. */
+/** Whether the chat shows this message as given back to its sender, with the reason under it. */
 export function chatShowsRefusal(input: {
   tail: readonly StreamItem[];
   head: readonly StreamItem[];
-  error: string;
+  messageId: string;
 }): boolean {
-  let sawReason = false;
+  let hasReason = false;
   for (const items of [input.head, input.tail]) {
     for (let index = items.length - 1; index >= 0; index -= 1) {
       const item = items[index];
       if (item.kind === "user_message") {
-        if (sawReason && item.returned) return true;
-        sawReason = false;
-      } else if (item.kind === "assistant_message") {
-        const failure = readTurnFailure(item.text);
-        if (failure && input.error.includes(failure.reason)) sawReason = true;
+        if (item.clientMessageId === input.messageId || item.messageId === input.messageId) {
+          return hasReason && item.returned === true;
+        }
+        hasReason = false;
+      } else if (item.kind === "assistant_message" && readTurnFailure(item.text)) {
+        hasReason = true;
       }
     }
   }

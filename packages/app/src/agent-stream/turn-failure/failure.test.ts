@@ -178,27 +178,28 @@ it("offers no retry for a message its sender got back", () => {
   expect(chat.retryText(chat.failures()[0]!.id)).toBeNull();
 });
 
-it("knows a refusal the chat already gives the reason of", () => {
+it("knows a refused message the chat gives the reason of", () => {
   const chat = new Chat();
-  const shows = (error: string) => chatShowsRefusal({ tail: chat.tail, head: chat.head, error });
+  const shows = (messageId: string) =>
+    chatShowsRefusal({ tail: chat.tail, head: chat.head, messageId });
   const limit = "You've hit your usage limit";
 
   // A turn that started and failed did not give the message back.
   chat.item({ type: "user_message", text: "taken", messageId: "taken" });
   chat.failTurn(limit, null);
-  expect(shows(limit)).toBe(false);
+  expect(shows("taken")).toBe(false);
 
   chat.item({ type: "user_message", text: "mine", messageId: "mine", returned: true });
-  expect(shows(limit)).toBe(false);
+  expect(shows("mine")).toBe(false);
   chat.failTurn(limit, "code: 429");
-  expect(shows(limit)).toBe(true);
-  expect(shows(`${limit}\n\ncode: 429`)).toBe(true);
-  expect(shows("The file is too big")).toBe(false);
+  expect(shows("mine")).toBe(true);
+  // The next one failed before it reached the chat, with the same words or not.
+  expect(shows("not in the chat")).toBe(false);
 
   // It stays in the chat when others write below it.
   chat.item({ type: "user_message", text: "next", messageId: "next" });
   chat.item({ type: "assistant_message", text: "Done." });
-  expect(shows(limit)).toBe(true);
+  expect(shows("mine")).toBe(true);
 });
 
 it("tries a message that still waits in the queue again from there, never as a copy", async () => {
