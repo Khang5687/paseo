@@ -5,10 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
@@ -18,7 +21,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withTimeoutOrNull
 
 class PaseoFilesModule : Module() {
   private val context: Context
@@ -29,6 +34,11 @@ class PaseoFilesModule : Module() {
    * copy there would hold up all of them, the clipboard for one.
    */
   private val saves = CoroutineScope(Dispatchers.IO.limitedParallelism(1) + SupervisorJob())
+
+  /** Picked folders wait apart: one that never answers must not hold up saves to Downloads. */
+  private val folders = CoroutineScope(Dispatchers.IO + SupervisorJob())
+  private val folderSaves =
+    CoroutineScope(Dispatchers.IO.limitedParallelism(1) + SupervisorJob())
 
   override fun definition() = ModuleDefinition {
     Name("PaseoFiles")
@@ -62,19 +72,35 @@ class PaseoFilesModule : Module() {
       }
     }.runOnQueue(saves)
 
+    AsyncFunction("findFolder") Coroutine { folderUri: String ->
+      val tree = Uri.parse(folderUri)
+      if (!mayWrite(tree)) return@Coroutine GONE
+      val stop = CancellationSignal()
+      val answer = folders.async { isThere(folderIn(tree), stop) }
+      val there = withTimeoutOrNull(ANSWER_MS) { answer.await() }
+      if (there == null) stop.cancel()
+      when {
+        there == true -> THERE
+        there == false && isOnPhone(tree) -> GONE
+        else -> SILENT
+      }
+    }
+
     // A folder from Android's picker cannot hide a file, so what is not whole yet is called ".part".
     AsyncFunction("saveToFolder") { fileUri: String, size: Double, folderUri: String, name: String, mimeType: String ->
       val resolver = context.contentResolver
-      val tree = Uri.parse(folderUri)
-      val folderId =
-        if (DocumentsContract.isDocumentUri(context, tree)) DocumentsContract.getDocumentId(tree)
-        else DocumentsContract.getTreeDocumentId(tree)
-      val folder = DocumentsContract.buildDocumentUriUsingTree(tree, folderId)
+      val folder = folderIn(Uri.parse(folderUri))
       fun newDocument(type: String, called: String): Uri =
         DocumentsContract.createDocument(resolver, folder, type, called)
           ?: throw IOException("Android did not make the file in the folder")
 
-      val part = newDocument("application/octet-stream", "$name.part")
+      // An app may still list a folder it cannot reach. It refuses here, before any byte is written.
+      val part =
+        try {
+          newDocument("application/octet-stream", "$name.part")
+        } catch (error: Exception) {
+          throw CodedException(NO_ANSWER, "The folder takes no file", error)
+        }
       // Some places that are not on the phone cannot rename; there the file gets its name at once.
       val target =
         if (canRename(part)) part
@@ -91,9 +117,13 @@ class PaseoFilesModule : Module() {
         runCatching { DocumentsContract.deleteDocument(resolver, target) }
         throw error
       }
-    }.runOnQueue(saves)
+    }.runOnQueue(folderSaves)
 
-    OnDestroy { saves.cancel() }
+    OnDestroy {
+      saves.cancel()
+      folders.cancel()
+      folderSaves.cancel()
+    }
 
     // A chooser never goes straight to one app, unlike a plain ACTION_VIEW after "Always".
     AsyncFunction("chooseApp") { contentUri: String, mimeType: String ->
@@ -115,6 +145,36 @@ class PaseoFilesModule : Module() {
       OnViewDestroys { view: PdfView -> view.close() }
     }
   }
+
+  private fun folderIn(tree: Uri): Uri =
+    DocumentsContract.buildDocumentUriUsingTree(
+      tree,
+      if (DocumentsContract.isDocumentUri(context, tree)) DocumentsContract.getDocumentId(tree)
+      else DocumentsContract.getTreeDocumentId(tree),
+    )
+
+  /** Android drops the permission when the user takes it back or removes the app behind the folder. */
+  private fun mayWrite(tree: Uri): Boolean =
+    context.contentResolver.persistedUriPermissions.any {
+      it.isWritePermission &&
+        DocumentsContract.isTreeUri(it.uri) &&
+        it.uri.authority == tree.authority &&
+        DocumentsContract.getTreeDocumentId(it.uri) == DocumentsContract.getTreeDocumentId(tree)
+    }
+
+  /** A provider answers "not found" and "cannot reach it" alike: with nothing, or with an error. */
+  private fun isThere(folder: Uri, stop: CancellationSignal): Boolean =
+    runCatching {
+        context.contentResolver
+          .query(folder, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null, stop)
+          ?.use { it.moveToFirst() }
+      }
+      .getOrNull() ?: false
+
+  /** In the phone's own storage "not found" is the truth. An SD card or USB stick can come back. */
+  private fun isOnPhone(tree: Uri): Boolean =
+    tree.authority == "com.android.externalstorage.documents" &&
+      DocumentsContract.getTreeDocumentId(tree).substringBefore(':') in setOf("primary", "home")
 
   private fun copyWhole(fileUri: String, size: Long, target: Uri) {
     val resolver = context.contentResolver
@@ -154,5 +214,12 @@ class PaseoFilesModule : Module() {
   private companion object {
     const val COPY_BUFFER = 1 shl 18
     const val SCAN_SECONDS = 5L
+    const val ANSWER_MS = 10_000L
+    const val NO_ANSWER = "ERR_FOLDER_NO_ANSWER"
+
+    // What findFolder answers.
+    const val THERE = "there"
+    const val GONE = "gone"
+    const val SILENT = "silent"
   }
 }

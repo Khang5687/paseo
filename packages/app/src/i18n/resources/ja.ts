@@ -3198,6 +3198,7 @@ export const ja: TranslationResources = {
     showInFolder: "フォルダで表示",
     showInFinder: "Finder で表示",
     folderGone: "選んだフォルダがなくなっています。{{where}} に保存しました",
+    folderSilent: "選んだフォルダに接続できませんでした。{{where}} に保存しました",
     savedNote: "{{fileName}} を保存しました",
     open: "開く",
     openWith: "アプリで開く",

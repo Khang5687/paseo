@@ -140,6 +140,20 @@ describe("the phone's download strip", () => {
     expect(stripOwners()).toEqual(["header-chat"]);
   });
 
+  it("lets the owner read that his folder could not be reached, and where the file went", () => {
+    showDownload({ status: "complete", savedTo: "Downloads/Paseo", folderProblem: "silent" });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root?.render(<Header name="header-chat" active />));
+
+    const words = document.querySelector<HTMLElement>('[data-testid="download-note-text"]');
+    expect(words?.textContent).toBe(
+      "The folder you picked could not be reached. Saved to Downloads/Paseo",
+    );
+    expect(words && getComputedStyle(words).webkitLineClamp).toBe("3");
+  });
+
   it("lets the owner read why a download failed: up to three lines, for eight seconds", () => {
     vi.useFakeTimers();
     try {

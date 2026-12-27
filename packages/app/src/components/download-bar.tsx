@@ -33,6 +33,11 @@ const AUTO_DISMISS_DELAY = 3000;
 // Long enough to reach Open, Install or "Show in folder", or to read why a download failed.
 const ACTION_DISMISS_DELAY = 8000;
 
+const FOLDER_PROBLEM_NOTE = {
+  gone: "downloads.folderGone",
+  silent: "downloads.folderSilent",
+} as const;
+
 const ThemedCheck = withUnistyles(Check);
 const ThemedXCircle = withUnistyles(XCircle);
 const successIcon = (theme: Theme) => ({ color: theme.colors.primary });
@@ -43,8 +48,8 @@ function getNoteText(download: Download, t: TFunction): string {
     return `${download.fileName} · ${download.message ?? t("common.states.downloadFailed")}`;
   }
   if (download.saved) return t("downloads.savedNote", { fileName: download.fileName });
-  if (download.savedTo && download.folderGone) {
-    return t("downloads.folderGone", { where: download.savedTo });
+  if (download.savedTo && download.folderProblem) {
+    return t(FOLDER_PROBLEM_NOTE[download.folderProblem], { where: download.savedTo });
   }
   // A phone's note is one short line beside its button, so the place comes before the name.
   if (download.savedTo && download.openWith) {
@@ -293,7 +298,7 @@ function DownloadNoteRow({
         )}
         <Text
           style={styles.noteText}
-          numberOfLines={download.status === "error" ? 3 : 1}
+          numberOfLines={download.status === "error" || download.folderProblem ? 3 : 1}
           testID="download-note-text"
         >
           {getNoteText(download, t)}

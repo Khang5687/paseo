@@ -3185,6 +3185,7 @@ export const vi: TranslationResources = {
     showInFolder: "Hiện trong thư mục",
     showInFinder: "Hiện trong Finder",
     folderGone: "Thư mục bạn chọn không còn nữa. Đã lưu vào {{where}}",
+    folderSilent: "Không kết nối được với thư mục bạn chọn. Đã lưu vào {{where}}",
     savedNote: "Đã lưu {{fileName}}",
     open: "Mở",
     openWith: "Mở bằng",

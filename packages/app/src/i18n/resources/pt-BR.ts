@@ -3212,6 +3212,7 @@ export const ptBR: TranslationResources = {
     showInFolder: "Mostrar na pasta",
     showInFinder: "Mostrar no Finder",
     folderGone: "A pasta escolhida não existe mais. Salvo em {{where}}",
+    folderSilent: "Não foi possível acessar a pasta escolhida. Salvo em {{where}}",
     savedNote: "{{fileName}} salvo",
     open: "Abrir",
     openWith: "Abrir com",

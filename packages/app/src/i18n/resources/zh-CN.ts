@@ -3137,6 +3137,7 @@ export const zhCN: TranslationResources = {
     showInFolder: "在文件夹中显示",
     showInFinder: "在 Finder 中显示",
     folderGone: "你选择的文件夹已不存在。已保存到 {{where}}",
+    folderSilent: "无法连接到你选择的文件夹。已保存到 {{where}}",
     savedNote: "已保存 {{fileName}}",
     open: "打开",
     openWith: "打开方式",

@@ -3193,6 +3193,7 @@ export const ko: TranslationResources = {
     showInFolder: "폴더에서 보기",
     showInFinder: "Finder에서 보기",
     folderGone: "선택한 폴더가 없어졌습니다. {{where}}에 저장했습니다",
+    folderSilent: "선택한 폴더에 연결할 수 없습니다. {{where}}에 저장했습니다",
     savedNote: "{{fileName}} 저장됨",
     open: "열기",
     openWith: "다른 앱으로 열기",

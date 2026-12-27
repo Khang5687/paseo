@@ -3232,6 +3232,7 @@ export const es: TranslationResources = {
     showInFolder: "Mostrar en la carpeta",
     showInFinder: "Mostrar en Finder",
     folderGone: "La carpeta que elegiste ya no existe. Guardado en {{where}}",
+    folderSilent: "No se pudo acceder a la carpeta que elegiste. Guardado en {{where}}",
     savedNote: "{{fileName}} guardado",
     open: "Abrir",
     openWith: "Abrir con",

@@ -3216,6 +3216,7 @@ export const ar: TranslationResources = {
     showInFolder: "إظهار في المجلد",
     showInFinder: "إظهار في Finder",
     folderGone: "المجلد الذي اخترته لم يعد موجودًا. حُفظ الملف في {{where}}",
+    folderSilent: "تعذّر الوصول إلى المجلد الذي اخترته. حُفظ الملف في {{where}}",
     savedNote: "تم حفظ {{fileName}}",
     open: "فتح",
     openWith: "فتح باستخدام",

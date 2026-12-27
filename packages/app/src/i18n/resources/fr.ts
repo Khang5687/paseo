@@ -3251,6 +3251,7 @@ export const fr: TranslationResources = {
     showInFolder: "Afficher dans le dossier",
     showInFinder: "Afficher dans le Finder",
     folderGone: "Le dossier choisi n'existe plus. Enregistré dans {{where}}",
+    folderSilent: "Le dossier choisi est injoignable. Enregistré dans {{where}}",
     savedNote: "{{fileName}} enregistré",
     open: "Ouvrir",
     openWith: "Ouvrir avec",
