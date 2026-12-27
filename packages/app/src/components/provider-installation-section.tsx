@@ -84,7 +84,9 @@ export function ProviderInstallationSection({
             action={updating || installation?.canUpdate ? action : undefined}
           />
         ) : null}
-        {run ? <UpdateRunRow run={run} updateUrl={installation?.updateUrl} /> : null}
+        {run ? (
+          <UpdateRunRow key={updateRunKey(run)} run={run} updateUrl={installation?.updateUrl} />
+        ) : null}
       </SettingsCard>
     </SettingsSection>
   );
@@ -332,6 +334,11 @@ function readUpdateRun(action: ProviderUpdateAction): UpdateRun | null {
   if (action.startError) return { status: "refused", message: action.startError };
   if (!update || update.operation.status === "running") return null;
   return { status: update.operation.status, update };
+}
+
+/** A new update starts at its newest line, wherever he read in the one before. */
+function updateRunKey(run: UpdateRun): string {
+  return run.status === "refused" ? "refused" : run.update.operation.id;
 }
 
 function UpdateRunRow({ run, updateUrl }: { run: UpdateRun; updateUrl: string | undefined }) {

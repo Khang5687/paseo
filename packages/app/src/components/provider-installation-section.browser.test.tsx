@@ -322,10 +322,10 @@ describe("update action", () => {
 
   it("follows the output to its newest line, until he scrolls up to read", async () => {
     await page.viewport(360, 792);
-    const running = (last: number) =>
+    const running = (last: number, id = operation.id) =>
       action({
         current: {
-          operation: { ...operation, status: "running" },
+          operation: { ...operation, id, status: "running" },
           output: Array.from({ length: last }, (_, at) => ({
             type: "stdout" as const,
             text: `line ${at + 1}\n`,
@@ -385,6 +385,11 @@ describe("update action", () => {
     section.rerender(available, running(50));
     await scrollTo(scroller().scrollHeight);
     section.rerender(available, running(60));
+    await expect.poll(below).toBe(0);
+
+    // Another update began while this device was away: its output is new, so it opens at the end.
+    await scrollTo(60);
+    section.rerender(available, running(70, "op-2"));
     await expect.poll(below).toBe(0);
     early.mockRestore();
   });
