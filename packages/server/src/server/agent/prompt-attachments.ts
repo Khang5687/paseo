@@ -9,7 +9,7 @@ import type { Logger } from "pino";
 import { readUploadedImageFile, writeUploadedImage } from "../file-upload/index.js";
 import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-types.js";
 import { sniffRasterMimeType } from "./image-dimensions.js";
-import { preprocessImages } from "./preprocess-image.js";
+import { preprocessImages, waitForPicturesAhead } from "./preprocess-image.js";
 
 export { renderPromptAttachmentAsText };
 
@@ -132,6 +132,7 @@ export async function resolveAgentPrompt(input: {
       ? ((await preprocessImages({ images: uploadedPayloads, logger: input.logger })) ?? [])
       : [];
 
+  if (processedImages.length === 0) await waitForPicturesAhead();
   const savedInlineImageIds = new Set(savedInlineImages.map((image) => image.id));
   return {
     prompt: buildAgentPrompt(input.text, processedImages, remainingAttachments),

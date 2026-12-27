@@ -1,8 +1,17 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import photon from "@silvia-odwyer/photon-node";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readImageDimensions } from "./image-dimensions.js";
 import { MAX_IMAGE_DIMENSION } from "./preprocess-image.js";
 
@@ -242,6 +251,25 @@ describe("resolveAgentPrompt uploaded images", () => {
         path: imagePath,
       },
     ]);
+  });
+
+  it("keeps a message behind the big picture sent just before it", async () => {
+    const home = await makeHome();
+    const raster = new photon.PhotonImage(new Uint8Array(3000 * 2000 * 4), 3000, 2000);
+    const data = Buffer.from(raster.get_bytes()).toString("base64");
+    raster.free();
+    const order: string[] = [];
+    const send = async (text: string, images?: { data: string; mimeType: string }[]) => {
+      await resolveAgentPrompt({ paseoHome: home, text, images });
+      order.push(text);
+    };
+
+    const picture = send("picture", [{ data, mimeType: "image/png" }]);
+    await vi.waitFor(async () => expect(await readdir(join(home, "uploads"))).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.all([picture, send("text")]);
+
+    expect(order).toEqual(["picture", "text"]);
   });
 
   it("rejects path traversal, outside paths, prefix-collision paths, symlinks escaping uploads/, and directories", async () => {
