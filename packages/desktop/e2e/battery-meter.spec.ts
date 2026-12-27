@@ -294,6 +294,8 @@ async function launch(build: Build, url: string): Promise<DesktopApp> {
         PASEO_HOME: paseoHome,
         PASEO_ELECTRON_USER_DATA_DIR: userData,
         PASEO_DISABLE_SINGLE_INSTANCE_LOCK: "1",
+        // The extension follows every React commit, which the installed app does not pay for.
+        PASEO_REACT_DEVTOOLS: "0",
         EXPO_DEV_URL: url,
       },
       stdio: ["ignore", "pipe", "pipe"],
