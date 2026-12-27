@@ -26,6 +26,9 @@ adb shell wm dismiss-keyguard
 adb shell wm size 1080x2376
 adb shell wm density 480
 adb shell settings put secure show_ime_with_hard_keyboard 1
+adb shell settings put secure stylus_handwriting_enabled 0
+gcc -static -O2 -o /tmp/taps /tmp/lab/taps.c
+adb push /tmp/taps /data/local/tmp/taps
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
   adb shell settings get global $scale
 done

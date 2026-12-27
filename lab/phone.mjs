@@ -28,16 +28,6 @@ export function nodes(flags = "") {
   });
 }
 
-const TYPE = { SYN: 0, KEY: 1, ABS: 3 };
-const pack = (events) => {
-  const bytes = Buffer.alloc(24 * events.length);
-  events.forEach(([type, code, value], i) => {
-    bytes.writeUInt16LE(type, 24 * i + 16);
-    bytes.writeUInt16LE(code, 24 * i + 18);
-    bytes.writeInt32LE(value, 24 * i + 20);
-  });
-  return bytes;
-};
 let glass = null;
 let finger = 1;
 /** Finds the touch panel of the shown screen: the one that opens the keyboard on `field`. */
@@ -63,41 +53,18 @@ export async function findGlass(field) {
   throw new Error("no panel opened the keyboard");
 }
 /**
- * Taps written straight to the touch panel by one script on the phone, so the app gets them as
- * from a finger, also while it is busy. `down` and `up` are ms from the start. Returns the real
- * ms of each press and release.
+ * Taps written straight to the touch panel by one program on the phone (taps.c), so the app gets
+ * them as from a finger, also while it is busy. `down` and `up` are ms from the start. Returns
+ * the real ms of each press and release.
  */
 export function touch(taps) {
-  const lines = [];
-  let clock = 0;
-  const wait = (until) => {
-    // Starting `cat` and `sleep` takes some ms of its own.
-    const left = until - clock - 5;
-    if (left > 2) lines.push(`sleep ${(left / 1000).toFixed(3)}`);
-    clock = until;
-  };
-  taps.forEach(({ at, down, up }, i) => {
+  const steps = taps.flatMap(({ at, down, up }) => {
     // The 1080x2376 picture sits in the middle of the 1080x2400 panel.
     const x = Math.round((at.x / 1080) * glass.maxX);
     const y = Math.round(((at.y + 12) / 2400) * glass.maxY);
-    const dir = "/tmp/touch";
-    execFileSync("mkdir", ["-p", dir]);
-    writeFileSync(`${dir}/${i}d`, pack([
-      [TYPE.ABS, 47, 0], [TYPE.ABS, 57, finger++], [TYPE.ABS, 53, x], [TYPE.ABS, 54, y],
-      [TYPE.ABS, 58, 1024], [TYPE.KEY, 330, 1], [TYPE.SYN, 0, 0],
-    ]));
-    writeFileSync(`${dir}/${i}u`, pack([
-      [TYPE.ABS, 47, 0], [TYPE.ABS, 57, -1], [TYPE.KEY, 330, 0], [TYPE.SYN, 0, 0],
-    ]));
-    wait(down);
-    lines.push("echo $EPOCHREALTIME", `cat /data/local/tmp/touch/${i}d > ${glass.path}`);
-    wait(up);
-    lines.push("echo $EPOCHREALTIME", `cat /data/local/tmp/touch/${i}u > ${glass.path}`);
+    return [`${down},D,${x},${y},${finger++}`, `${up},U`];
   });
-  writeFileSync("/tmp/touch/run.sh", `${lines.join("\n")}\n`);
-  shell("mkdir -p /data/local/tmp/touch");
-  adb("push", "/tmp/touch/.", "/data/local/tmp/touch/");
-  return shell("sh /data/local/tmp/touch/run.sh").trim().split("\n").map((t) => Number(t) * 1000);
+  return shell(`/data/local/tmp/taps ${glass.path} ${steps.join(" ")}`).trim().split("\n").map(Number);
 }
 
 const row = (letters, first, last, y) =>

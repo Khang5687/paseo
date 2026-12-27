@@ -10,9 +10,11 @@ say("fields", fields());
 const field = fields()[0];
 await findGlass(field);
 await sleep(3000);
+say("tool", shell("dumpsys input | grep -i 'tooltype' | sort | uniq -c | head"));
 picture("p2-keyboard");
 readKeys();
 const text = () => fields().map((n) => n.text);
+await sleep(1000);
 for (const letters of ["vieejt", " ", "qwertyuiop", " ", "asdfghjkl", " ", "zxcvbnm"]) {
   say(`typed ${letters}`, press(letters).map((t, i, all) => Math.round(t - all[0])));
   await sleep(1200);
