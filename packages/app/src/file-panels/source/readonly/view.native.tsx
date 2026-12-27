@@ -32,6 +32,7 @@ import type { EditorVisualTheme } from "../editor/extensions.web";
 import { FilePanelLoading } from "../../loading";
 import type { SourcePresentation } from "./presentation";
 import { pickSourceLines } from "./code-note";
+import { createRowHeights, type RowHeights } from "./row-heights";
 import { buildSourceLines } from "./source-lines";
 
 interface FileSourceViewProps {
@@ -48,10 +49,13 @@ interface FileSourceViewProps {
 /** Lines past the opening line highlighted before the rest of a large file. */
 const FIRST_LINES = 200;
 const GUTTER_WIDTH = 56;
+/** A line that does not wrap, about. */
+const ROW_HEIGHT = 20;
 
 interface DrawnRows {
   /** Where each drawn line sits in the list's content, by line index. */
   boxes: Map<number, CodeRowBox>;
+  heights: RowHeights;
   onMeasured: (index: number) => void;
 }
 
@@ -73,6 +77,12 @@ export function FileSourceView({
   const listRef = useRef<FlatList<HighlightToken[]>>(null);
   const [lines, setLines] = useState<HighlightToken[][] | null>(null);
   const [rowBoxes] = useState(() => new Map<number, CodeRowBox>());
+  // With a guess for lines it has drawn, the list would shift them each time it drops some.
+  const [rowHeights] = useState(() => createRowHeights(ROW_HEIGHT));
+  const layoutOfLine = useCallback(
+    (_data: unknown, index: number) => rowHeights.layoutOf(index),
+    [rowHeights],
+  );
   const viewHeight = useRef(0);
   // The line to bring to the middle, until a finger scrolls.
   const landingIndex = useRef<number | null>(null);
@@ -85,7 +95,10 @@ export function FileSourceView({
     },
     [rowBoxes],
   );
-  const drawnRows = useMemo(() => ({ boxes: rowBoxes, onMeasured: land }), [land, rowBoxes]);
+  const drawnRows = useMemo(
+    () => ({ boxes: rowBoxes, heights: rowHeights, onMeasured: land }),
+    [land, rowBoxes, rowHeights],
+  );
   const stopLanding = useCallback(() => {
     landingIndex.current = null;
   }, []);
@@ -116,7 +129,7 @@ export function FileSourceView({
     const index = Math.min(location.lineStart - 1, lineCount - 1);
     landingIndex.current = index;
     // Lines wrap, so this lands near the line and draws it; `land` then goes to where it is, again
-    // each time lines drawn above move it.
+    // each time a line above it turns out taller or shorter.
     listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 });
     land(index);
   }, [land, lineCount, location.lineStart, navigationRevision]);
@@ -128,7 +141,7 @@ export function FileSourceView({
       keyExtractor={sourceLineKey}
       initialNumToRender={24}
       windowSize={9}
-      getItemLayout={sourceLineLayout}
+      getItemLayout={layoutOfLine}
       renderItem={renderSourceLine}
       CellRendererComponent={MeasuredSourceCell}
       onLayout={trackHeight}
@@ -193,7 +206,7 @@ function SourceCodeNote({
   );
 }
 
-/** A list cell that records where it sits, since a wrapped line is taller than `getItemLayout` says. */
+/** A list cell that records where it sits and how tall it is; a wrapped line is taller. */
 function MeasuredSourceCell({
   index,
   style,
@@ -205,12 +218,13 @@ function MeasuredSourceCell({
     (event: LayoutChangeEvent) => {
       const { y, height } = event.nativeEvent.layout;
       rows?.boxes.set(index, { top: y, height });
+      rows?.heights.set(index, height);
       onLayout?.(event);
       rows?.onMeasured(index);
     },
     [index, onLayout, rows],
   );
-  // The list stands in 20 px per line for rows it dropped, so a dropped row's box goes stale.
+  // A dropped row's box goes stale: lines above it may still be measured.
   useEffect(
     () => () => {
       rows?.boxes.delete(index);
@@ -264,10 +278,6 @@ function sameSourceLine(previous: SourceLineProps, next: SourceLineProps): boole
 
 function sourceLineKey(_tokens: HighlightToken[], index: number): string {
   return String(index);
-}
-
-function sourceLineLayout(_data: ArrayLike<HighlightToken[]> | null | undefined, index: number) {
-  return { length: 20, offset: index * 20, index };
 }
 
 const renderSourceLine: ListRenderItem<HighlightToken[]> = ({ item, index }) => (
