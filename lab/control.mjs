@@ -285,7 +285,8 @@ async function gone(title, key, letters, how, after) {
 async function newChat(variant, i, letters, after) {
   const title = `${variant} quiet`;
   const key = `${variant} new chat, Send, then killed`;
-  const target = { kind: "draft", draftId: `lab-draft-${i}` };
+  const setup = { provider: "mock", cwd: `/tmp/lab-projects/${variant}-quiet`, modeId: "load-test", model: "e2e-fast-stream", thinkingOptionId: null, providerOptions: {} };
+  const target = { kind: "draft", draftId: `lab-draft-${i}`, setup };
   const ids = async () => (await host.fetchAgents()).entries.map((entry) => entry.agent.id);
   const before = await ids();
   if (keyboardUp()) shell("input keyevent 4");
@@ -378,7 +379,7 @@ async function quickHello(title, key, onGlass) {
   const before = await received(title);
   if (onGlass) {
     await type("hi");
-    const keys = keysAt("hello", 30).map((k) => ({ ...k, down: k.down + 80, up: k.down + 100 }));
+    const keys = keysAt("hello", 30).map((k) => ({ ...k, down: k.down + 200, up: k.down + 220 }));
     touch([{ at: sendAt, down: 0, up: 40 }, ...keys]);
   } else shell("input keyevent --delay 30 36 37 66 36 33 40 40 43");
   await settle(title);
@@ -515,12 +516,11 @@ for (const variant of variants) {
     });
     if (process.env.LAB.endsWith("l")) {
       const words = isEnglish ? ["one", "two", "three", "four"] : ["mootj", "chaamj", "boons", "saus"];
-      for (const [i, after] of [0, 100, 150, 200, 250, 300, 400, 500, 600, 800].entries())
-        await step(`new chat ${after}`, () => newChat(variant, i, words[i % 4], after));
-      await go(quiet);
       for (const [how, waitsFor] of [["home", [60, 200, 350]], ["screen off", [100, 250, 400]], ["killed", [250, 300, 350, 400, 425, 450, 475, 500, 525, 550, 575, 600, 625, 650, 675, 700, 750, 800, 900, 1000]]])
         for (const [i, after] of waitsFor.entries())
           await step(`${how} ${after}`, () => gone(quiet, `${variant} Send, then ${how}`, words[i % 4], how, after));
+      for (const [i, after] of [0, 100, 150, 200, 250, 300, 400, 500, 600, 800].entries())
+        await step(`new chat ${after}`, () => newChat(variant, i, words[i % 4], after));
       continue;
     }
     if (process.env.LAB.endsWith("w")) {
@@ -596,7 +596,7 @@ for (const variant of variants) {
           press("hi");
           await sleep(1200);
           // Send lifts at 30 ms, and the next message starts this long after.
-          const start = 30 + [90, 130, 180, 130, 180][i];
+          const start = 30 + [150, 200, 250, 300, 200][i];
           touch([
             { at: sendAt, down: 0, up: 30 },
             ...keysAt("next", 90).map((key) => ({ ...key, down: key.down + start, up: key.up + start })),
