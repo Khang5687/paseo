@@ -1,0 +1,1 @@
+{ "id": "lab-slots", "name": "Lab slots", "requirements": { "paseo": ">=0.8.0" } }

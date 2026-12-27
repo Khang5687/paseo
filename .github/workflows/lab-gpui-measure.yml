@@ -77,7 +77,7 @@ jobs:
           npm run build:server
           # The home both apps look in by themselves; this machine is thrown away after the run.
           mkdir -p "$HOME/.paseo"
-          echo '{"version":1,"daemon":{"listen":"127.0.0.1:6767","relay":{"enabled":false},"mcp":{"enabled":false,"injectIntoAgents":false}}}' > "$HOME/.paseo/config.json"
+          jq -n --arg plugin "$PWD/lab/gpui/plugin" '{version:1,daemon:{listen:"127.0.0.1:6767",relay:{enabled:false},mcp:{enabled:false,injectIntoAgents:false}},pluginsEnabled:true,plugins:{"lab-slots":{source:"directory",path:$plugin,enabled:true}}}' > "$HOME/.paseo/config.json"
           PASEO_NODE_ENV=development nohup node packages/server/dist/scripts/supervisor-entrypoint.js > "$RUNNER_TEMP/daemon.log" 2>&1 &
           for _ in $(seq 60); do curl -sf http://127.0.0.1:6767/api/health && break; sleep 1; done
           node lab/gpui/daemon.mjs "$RUNNER_TEMP/seed.json"

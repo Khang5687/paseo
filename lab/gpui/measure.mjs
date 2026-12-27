@@ -137,7 +137,12 @@ async function openElectron() {
   const { chromium } = require("playwright");
   const { app } = APPS.electron;
   await tell(
-    ...["act", "open", "-n", "-a", app, "--env"],
+    "act",
+    "open",
+    "-n",
+    "-a",
+    app,
+    "--env",
     "PASEO_ELECTRON_FLAGS=--remote-debugging-address=127.0.0.1 --remote-debugging-port=9333",
   );
   let browser;
@@ -181,6 +186,36 @@ async function openElectron() {
     press: (key) =>
       page.keyboard.press(key === "cmd-," ? "Meta+Comma" : key.replace("cmd-", "Meta+")),
     shot: (file) => page.screenshot({ path: file }),
+    go: (to) => page.goto(new URL(to, page.url()).href, { waitUntil: "commit" }).then(() => true),
+    tapId: (id, start) =>
+      page
+        .locator(start ? `[data-testid^="${id}"]` : `[data-testid="${id}"]`)
+        .filter({ visible: true })
+        .first()
+        .click({ timeout: 4000 }),
+    tapText: (text) =>
+      page
+        .getByText(text, { exact: true })
+        .filter({ visible: true })
+        .last()
+        .click({ timeout: 4000 }),
+    type: async (text, here) => {
+      if (!here)
+        await page
+          .locator('[data-testid="message-input-root"] textarea')
+          .first()
+          .click({ timeout: 4000 });
+      await page.keyboard.type(text);
+    },
+    scroll: async (id, up) => {
+      const box = await page
+        .locator(`[data-testid="${id}"]`)
+        .filter({ visible: true })
+        .first()
+        .boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -up);
+    },
     texts: () => page.evaluate(() => document.body.innerText.slice(0, 6000)),
     close: async () => {
       await browser.close().catch(() => {});
@@ -212,14 +247,12 @@ async function openGpui() {
       (await nodes())
         .filter((n) => n.testID?.startsWith(prefix) && n.frame[2] && n.frame[3])
         .map((n) => ({
-          ...{
-            id: n.testID,
-            tag: n.tag,
-            x: n.frame[0],
-            y: n.frame[1],
-            w: n.frame[2],
-            h: n.frame[3],
-          },
+          id: n.testID,
+          tag: n.tag,
+          x: n.frame[0],
+          y: n.frame[1],
+          w: n.frame[2],
+          h: n.frame[3],
           text: flat(n)
             .map((c) => c.text)
             .filter(Boolean)
@@ -234,6 +267,34 @@ async function openGpui() {
     },
     press: (key) => client.press(key.replace("cmd-", "secondary-").toLowerCase()),
     shot: async (file) => writeFileSync(file, await client.screenshot()),
+    go: (to) => client.request("openUrl", { url: `paseo://${to}` }).then(() => true),
+    tapId: async (id, start) => {
+      const hit = (await client.query("testID", id, { exact: !start })).find((m) => m.visible);
+      if (!hit) throw new Error(`not there: ${id}`);
+      await client.click(hit.tag);
+    },
+    tapText: async (text) => {
+      const hits = await client.query("text", text, { exact: true });
+      const hit = hits.findLast((m) => m.visible);
+      if (!hit) throw new Error(`not there: ${text}`);
+      await client.click(hit.tag);
+    },
+    type: async (text, here) => {
+      let tag = here ? (await client.focusReadout()).focusedTag : null;
+      if (!tag) {
+        const box = (await nodes()).find((n) => n.testID === "message-input-root" && n.frame[2]);
+        tag = box && flat(box).find((n) => n.component === "TextInput")?.tag;
+      }
+      if (!tag) throw new Error("no text box");
+      if (!here) await client.click(tag);
+      await client.typeText(tag, text);
+    },
+    scroll: async (id, up) => {
+      const hit = (await client.query("testID", id, { exact: true })).find((m) => m.visible);
+      if (!hit) throw new Error(`not there: ${id}`);
+      await client.request("scroll", { tag: hit.tag, dx: 0, dy: up });
+    },
+    logs: () => client.request("logs", {}),
     texts: async () =>
       (await nodes())
         .map((n) => n.text)
@@ -333,7 +394,7 @@ async function measure() {
         await sleep(3000);
         const area = [at.window.x, at.window.y, at.window.w, at.window.h];
         log(`round ${round} ${name}: start`);
-        row.start = await tell("run", 4000, 40_000, pic("start"), ...area, "open", "-n", "-a", app);
+        row.start = await tell("run", 6000, 40_000, pic("start"), ...area, "open", "-n", "-a", app);
         const win = await windowOf(app);
         row.window = win;
         const point = (rect) => [win.x + rect.x + rect.w / 2, win.y + rect.y + rect.h / 2];
@@ -425,7 +486,7 @@ const phases = { calibrate, measure };
 if (existsSync(path.join(import.meta.dirname, "pictures.mjs"))) {
   phases.pictures = async () => {
     const { pictures } = await import("./pictures.mjs");
-    await pictures({ OPEN, seed, out, log, rectOf, rowId, sleep, tell, connect });
+    await pictures({ OPEN, seed, out, log, rowId, sleep, connect });
   };
 }
 try {
