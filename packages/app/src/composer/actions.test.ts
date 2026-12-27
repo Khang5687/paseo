@@ -38,6 +38,7 @@ import type {
 } from "@/attachments/types";
 import {
   appendSubmittedUserMessage,
+  changeSubmittedUserMessageText,
   removeSubmittedUserMessage,
   type StreamItem,
 } from "@/types/stream";
@@ -282,6 +283,11 @@ function createFakeStream(initialHead: Map<string, StreamItem[]> = new Map()): F
           clientMessageId: message.clientMessageId!,
         }),
       });
+    },
+    changeText: (agentId, clientMessageId, text) => {
+      const { tail, head, submissions } = readSubmission(fake, agentId);
+      const stream = changeSubmittedUserMessageText({ tail, head, clientMessageId, text });
+      writeSubmission(fake, agentId, { ...stream, submissions });
     },
     accept: (agentId, clientMessageId) => {
       const current = readSubmission(fake, agentId);
@@ -749,6 +755,7 @@ describe("dispatchComposerAgentMessage", () => {
     const client = createFakeSendClient({ rejection: transportError });
     const submission: MessageSubmissionWriter = {
       begin: () => {},
+      changeText: () => {},
       accept: () => {},
       reject: () => "unknown",
     };
@@ -770,6 +777,7 @@ describe("dispatchComposerAgentMessage", () => {
     const client = createFakeSendClient({ rejection: transportError });
     const submission: MessageSubmissionWriter = {
       begin: () => {},
+      changeText: () => {},
       accept: () => {},
       reject: () => "accepted",
     };
@@ -1075,6 +1083,34 @@ describe("dispatchComposerAgentMessage", () => {
     expect(userMessage.id).toBe(call.options.messageId);
     expect(userMessage.clientMessageId).toBe(call.options.messageId);
     expect(userMessage.messageId).toBeUndefined();
+  });
+
+  it("shows the words at once and sends them with the keyboard's last letter", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+    let hear!: (text: string) => void;
+    const shown = () =>
+      stream.tail.get("agent")?.map((item) => (item.kind === "user_message" ? item.text : item));
+
+    const sent = dispatchComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "Châ",
+      finalText: new Promise((resolve) => {
+        hear = resolve;
+      }),
+      attachments: [],
+      uploadImages: passthroughUploadImages,
+      submission: stream,
+    });
+    await Promise.resolve();
+    expect(shown()).toEqual(["Châ"]);
+    expect(client.calls).toEqual([]);
+
+    hear("Chậm");
+    await sent;
+    expect(shown()).toEqual(["Chậm"]);
+    expect(client.calls.map((call) => call.text)).toEqual(["Chậm"]);
   });
 
   describe("with the phone's to-send list", () => {
@@ -1549,6 +1585,7 @@ describe("enqueueComposerAgentMessage", () => {
       const uploadGate = new Promise<void>((resolve) => {
         releaseUpload = resolve;
       });
+      let hear!: (text: string) => void;
       let sentMessageId = "";
       let sendFailure: Error | null = null;
       const sendClient: Parameters<typeof enqueueComposerAgentMessage>[0]["client"] = {
@@ -1572,6 +1609,9 @@ describe("enqueueComposerAgentMessage", () => {
         client: sendClient,
         agentId: "agent",
         text: "follow up",
+        finalText: new Promise((resolve) => {
+          hear = resolve;
+        }),
         attachments: [{ kind: "image", metadata: imageWithId("img-1") }],
         uploadImages: async (images) => {
           await uploadGate;
@@ -1588,6 +1628,13 @@ describe("enqueueComposerAgentMessage", () => {
         attachments: [expect.objectContaining({ id: "img-1", role: "image" })],
       });
       expect(duringUpload.busy.has(duringUpload.items[1]!.id)).toBe(true);
+
+      hear("follow up!");
+      await daemon.settle();
+      expect(model.getSnapshot().items.map((item) => item.text)).toEqual([
+        "message existing",
+        "follow up!",
+      ]);
 
       releaseUpload();
       await pending;

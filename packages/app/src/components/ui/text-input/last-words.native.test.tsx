@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+import React, { act, createRef, forwardRef, useImperativeHandle } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { Platform } from "react-native";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EditingTextInput } from "./text-input.native";
+import type { EditingTextInputHandle } from "./types";
+
+interface FakeInput {
+  report: (text: string) => void;
+  isHidden: boolean;
+}
+
+/** A phone: one input has the focus, and only that one hears the keyboard, which is slow. */
+const phone = vi.hoisted(() => ({
+  inputs: [] as FakeInput[],
+  focused: null as FakeInput | null,
+  isKeyboardOpen: true,
+  closing: new Set<() => void>(),
+}));
+
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardController: {
+    isVisible: () => phone.isKeyboardOpen,
+    dismiss: async () => {},
+    setFocusTo: () => {},
+  },
+  KeyboardEvents: {
+    addListener: (_event: string, run: () => void) => {
+      phone.closing.add(run);
+      return { remove: () => phone.closing.delete(run) };
+    },
+  },
+}));
+
+vi.mock("@gorhom/bottom-sheet", () => ({ BottomSheetTextInput: () => null }));
+
+vi.mock("@mattermost/react-native-paste-input", () => ({
+  default: forwardRef(function NativeInput(
+    props: {
+      onChangeText: (text: string) => void;
+      onBlur: (event: null) => void;
+      autoFocus?: boolean;
+      accessibilityElementsHidden?: boolean;
+    },
+    ref,
+  ) {
+    const [self] = React.useState<FakeInput>(() => ({ report: () => {}, isHidden: false }));
+    const latest = React.useRef(props);
+    latest.current = props;
+    self.isHidden = props.accessibilityElementsHidden === true;
+    self.report = (text) => {
+      if (phone.focused === self) latest.current.onChangeText(text);
+    };
+    const reportBlur = React.useCallback(() => latest.current.onBlur(null), []);
+    const lose = () => {
+      if (phone.focused !== self) return;
+      phone.focused = null;
+      reportBlur();
+    };
+    useImperativeHandle(ref, () => ({
+      isFocused: () => phone.focused === self,
+      blur: lose,
+      clear: () => {},
+      focus: () => {
+        const last = phone.focused;
+        phone.focused = self;
+        if (last) blurs.get(last)?.();
+      },
+    }));
+    React.useEffect(() => {
+      phone.inputs.push(self);
+      blurs.set(self, reportBlur);
+      return () => {
+        phone.inputs.splice(phone.inputs.indexOf(self), 1);
+        if (phone.focused === self) phone.focused = null;
+      };
+    }, [reportBlur, self]);
+    return null;
+  }),
+}));
+const blurs = new Map<FakeInput, () => void>();
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const editor = createRef<EditingTextInputHandle>();
+let root: Root;
+let changes: string[];
+let sent: string[];
+const platform = Platform.OS;
+const keepChange = (text: string) => void changes.push(text);
+const noop = () => {};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  Object.assign(Platform, { OS: "android" });
+  phone.isKeyboardOpen = true;
+  changes = [];
+  sent = [];
+  root = createRoot(document.createElement("div"));
+  act(() =>
+    root.render(<EditingTextInput ref={editor} onChangeText={keepChange} onPasteImages={noop} />),
+  );
+  phone.focused = phone.inputs[0]!;
+});
+afterEach(() => {
+  act(() => root.unmount());
+  phone.closing.clear();
+  Object.assign(Platform, { OS: platform });
+  vi.useRealTimers();
+});
+
+const type = (text: string) => act(() => phone.focused!.report(text));
+/** What the composer does on Send: with or without closing the keyboard. */
+function send({ closesKeyboard }: { closesKeyboard: boolean }) {
+  act(() => {
+    void editor.current!.finishWord!()!.then((text) => sent.push(text));
+    if (closesKeyboard) editor.current!.blur();
+    editor.current!.reset();
+  });
+  changes = [];
+}
+const keyboardCloses = () => act(async () => [...phone.closing].forEach((run) => run()));
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+describe("the last word of a message", () => {
+  it.each([
+    { atTap: "Eigh", late: ["Eight"], whole: "Eight" },
+    { atTap: "Th", late: ["Thr", "Thre", "Three"], whole: "Three" },
+    { atTap: "Châm", late: ["Chậm"], whole: "Chậm" },
+    { atTap: "đươc", late: ["được"], whole: "được" },
+    {
+      atTap: "see",
+      late: ["see https://paseo.sh/docs/a/long/link"],
+      whole: "see https://paseo.sh/docs/a/long/link",
+    },
+    { atTap: "hi", late: [], whole: "hi" },
+  ])("$atTap goes out as $whole", async ({ atTap, late, whole }) => {
+    type(atTap);
+    send({ closesKeyboard: true });
+    // The box is empty at the tap, and stays empty.
+    expect(editor.current!.getText()).toBe("");
+    expect(phone.inputs.filter((input) => !input.isHidden)).toHaveLength(1);
+    late.forEach(type);
+    expect(sent).toEqual([]);
+    await keyboardCloses();
+    expect(sent).toEqual([whole]);
+    expect(changes).toEqual([]);
+    expect(editor.current!.getText()).toBe("");
+    expect(phone.inputs.map((input) => input.isHidden)).toEqual([false]);
+  });
+
+  it("the next message he starts at once keeps its first letter", async () => {
+    type("One");
+    send({ closesKeyboard: true });
+    const next = phone.inputs.find((input) => !input.isHidden)!;
+    await act(async () => editor.current!.focus());
+    expect(sent).toEqual(["One"]);
+    expect(phone.focused).toBe(next);
+    type("T");
+    expect(editor.current!.getText()).toBe("T");
+    await wait(1000);
+    expect(sent).toEqual(["One"]);
+    expect(editor.current!.getText()).toBe("T");
+  });
+
+  it("a queued message leaves the keyboard open and hands the focus on", async () => {
+    type("Thre");
+    send({ closesKeyboard: false });
+    type("Three");
+    await wait(80);
+    expect(sent).toEqual(["Three"]);
+    type("n");
+    expect(editor.current!.getText()).toBe("n");
+  });
+
+  it("a keyboard that never says it closes holds a message no longer than 0.3 seconds", async () => {
+    type("Eigh");
+    send({ closesKeyboard: true });
+    type("Eight");
+    await wait(300);
+    expect(sent).toEqual(["Eight"]);
+  });
+
+  it("nothing waits when the box has no focus", () => {
+    phone.focused = null;
+    expect(editor.current!.finishWord!()).toBeNull();
+  });
+});

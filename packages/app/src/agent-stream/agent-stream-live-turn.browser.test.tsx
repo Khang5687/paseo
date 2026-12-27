@@ -850,6 +850,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
         tail = next.tail;
         head = next.head;
       },
+      changeText: () => {},
       accept: () => {},
       reject: (_agentId, clientMessageId) => {
         const next = removeSubmittedUserMessage({ tail, head, clientMessageId });

@@ -1585,6 +1585,7 @@ function ComposerContentImpl({
         activeTurnBehavior: "interrupt" | "steer",
         spoken: boolean,
         letGo: () => void,
+        finalText: Promise<string> | undefined,
       ) => Promise<void>)
     | null
   >(null);
@@ -1742,13 +1743,20 @@ function ComposerContentImpl({
       activeTurnBehavior: ActiveTurnBehavior = sendNowBehavior,
       spoken: boolean,
       letGo: () => void,
+      finalText: Promise<string> | undefined,
     ) => {
       onMessageSent?.();
       // A parent-managed submit (new chat, new workspace, terminal launch) gets the words as
       // typed plus the spoken mark: its text may also become a title, a branch or a command, so
       // only the parent knows which part reaches the agent.
       if (onSubmitMessageRef.current) {
-        await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd, spoken });
+        const words = (await finalText) ?? text;
+        await onSubmitMessageRef.current({
+          text: words,
+          attachments: submitAttachments,
+          cwd,
+          spoken,
+        });
         return;
       }
       if (!sendAgentMessageRef.current) {
@@ -1761,6 +1769,7 @@ function ComposerContentImpl({
         activeTurnBehavior,
         spoken,
         letGo,
+        finalText,
       );
     },
     [sendNowBehavior, cwd, onMessageSent, t],
@@ -1779,6 +1788,7 @@ function ComposerContentImpl({
       activeTurnBehavior: "interrupt" | "steer",
       spoken: boolean,
       letGo: () => void,
+      finalText: Promise<string> | undefined,
     ) => {
       const { currentProvider, currentModel, stagedProviderSwitch } = captureComposerTarget(
         serverId,
@@ -1792,6 +1802,7 @@ function ComposerContentImpl({
           client,
           agentId: targetAgentId,
           text,
+          finalText,
           spoken,
           attachments: sendAttachments,
           attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
@@ -1899,6 +1910,7 @@ function ComposerContentImpl({
       activeTurnBehavior: ActiveTurnBehavior | undefined,
       ahead: readonly string[] | null,
       letGo: () => void,
+      finalText: Promise<string> | undefined,
     ) => {
       const targetAgentId = agentIdRef.current;
       const { stagedProviderSwitch: sent } = captureComposerTarget(serverId, targetAgentId);
@@ -1906,6 +1918,7 @@ function ComposerContentImpl({
         client,
         agentId: targetAgentId,
         text,
+        finalText,
         spoken,
         attachments: queuedAttachments,
         activeTurnBehavior,
@@ -1940,6 +1953,7 @@ function ComposerContentImpl({
       forceSend?: boolean,
       activeTurnBehavior?: ActiveTurnBehavior,
       spoken = false,
+      finalText?: Promise<string>,
     ) => {
       setEditedMessageAhead(null);
       // The host holds every message while the chat compacts, so it goes straight to the queue
@@ -1950,6 +1964,7 @@ function ComposerContentImpl({
       const mustQueue = (stagedSwitch && isAgentRunning) || waitsForCompaction;
       const result = await submitAgentInput({
         message: outgoingMessage,
+        finalMessage: finalText,
         attachments: outgoingAttachments,
         hasExternalContent,
         allowEmptySubmit,
@@ -1970,13 +1985,21 @@ function ComposerContentImpl({
             waitsForCompaction ? activeTurnBehavior : undefined,
             editedMessageAhead,
             letGo,
+            finalText,
           );
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments, letGo }) => {
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          await submitMessage(submitText, submitAttachments, activeTurnBehavior, spoken, letGo);
+          await submitMessage(
+            submitText,
+            submitAttachments,
+            activeTurnBehavior,
+            spoken,
+            letGo,
+            finalText,
+          );
         },
         clearDraft,
         getDraftRevision,
@@ -2045,7 +2068,20 @@ function ComposerContentImpl({
     ],
   );
 
-  const handleSubmit = useCallback(
+  /** The name of a command says what to do with it, so a command waits for its last letter. */
+  const whenNamed = useCallback(
+    (payload: MessagePayload, deliver: (payload: MessagePayload) => void) => {
+      if (!payload.finalText || !payload.text.startsWith("/")) {
+        deliver(payload);
+        return;
+      }
+      if (submitBehavior !== "preserve-and-lock") replaceUserInput("");
+      void payload.finalText.then((text) => deliver({ ...payload, text, finalText: undefined }));
+    },
+    [replaceUserInput, submitBehavior],
+  );
+
+  const submitPayload = useCallback(
     (payload: MessagePayload) => {
       const outgoingAttachments = applySendOriginalToImages(
         buildOutgoingAttachments(attachments),
@@ -2053,25 +2089,30 @@ function ComposerContentImpl({
       );
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
 
-      if (blurOnSubmit) {
-        messageInputRef.current?.blur();
-      }
       void sendMessageWithContent(
         payload.text,
         outgoingAttachments,
         payload.forceSend,
         payload.activeTurnBehavior,
         payload.spoken,
+        payload.finalText,
       );
     },
     [
       attachments,
-      blurOnSubmit,
       buildOutgoingAttachments,
       runComposerClientCommand,
       sendMessageWithContent,
       sendOriginalImages,
     ],
+  );
+
+  const handleSubmit = useCallback(
+    (payload: MessagePayload) => {
+      if (blurOnSubmit) messageInputRef.current?.blur();
+      whenNamed(payload, submitPayload);
+    },
+    [blurOnSubmit, submitPayload, whenNamed],
   );
 
   const handlePickImage = useCallback(async () => {
@@ -2343,7 +2384,7 @@ function ComposerContentImpl({
     [setSendError, t],
   );
 
-  const handleQueue = useCallback(
+  const queuePayload = useCallback(
     (payload: MessagePayload) => {
       const outgoingAttachments = buildOutgoingAttachments(attachments);
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
@@ -2353,9 +2394,15 @@ function ComposerContentImpl({
         undefined,
         undefined,
         payload.spoken,
+        payload.finalText,
       );
     },
     [attachments, buildOutgoingAttachments, runComposerClientCommand, sendMessageWithContent],
+  );
+
+  const handleQueue = useCallback(
+    (payload: MessagePayload) => whenNamed(payload, queuePayload),
+    [queuePayload, whenNamed],
   );
 
   // An open autocomplete owns the arrows; otherwise they may recall sent messages.

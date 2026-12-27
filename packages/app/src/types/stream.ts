@@ -341,6 +341,24 @@ export function appendSubmittedUserMessage(input: {
     : { tail: [...input.tail, ...appended], head: input.head };
 }
 
+/** The phone keyboard's last letter comes in just after the message is on screen. */
+export function changeSubmittedUserMessageText(input: {
+  tail: StreamItem[];
+  head: StreamItem[];
+  clientMessageId: string;
+  text: string;
+}): { tail: StreamItem[]; head: StreamItem[] } {
+  const isMessage = (item: StreamItem): item is UserMessageItem =>
+    item.kind === "user_message" &&
+    item.clientMessageId === input.clientMessageId &&
+    isUnreconciledLocalUserMessage(item);
+  const change = (items: StreamItem[]) =>
+    items.some(isMessage)
+      ? items.map((item) => (isMessage(item) ? { ...item, text: input.text } : item))
+      : items;
+  return { tail: change(input.tail), head: change(input.head) };
+}
+
 export function removeSubmittedUserMessage(input: {
   tail: StreamItem[];
   head: StreamItem[];

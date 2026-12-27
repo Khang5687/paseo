@@ -1130,6 +1130,12 @@ interface SendMessageContext {
   activeTurnBehavior: ActiveTurnBehavior;
   onSubmit: (payload: MessagePayload) => void;
   returnToRestingSize: () => void;
+  finishWord: () => Promise<string> | null;
+}
+
+/** His last letter may be late, but a keyboard that took the whole text back is no message. */
+async function finalWords(heard: Promise<string>, atTap: string): Promise<string> {
+  return (await heard).trim() || atTap;
 }
 
 function sendMessageImpl(ctx: SendMessageContext): void {
@@ -1142,9 +1148,11 @@ function sendMessageImpl(ctx: SendMessageContext): void {
   ) {
     return;
   }
+  const heard = ctx.finishWord();
   ctx.returnToRestingSize();
   ctx.onSubmit({
     text: trimmed,
+    ...(heard ? { finalText: finalWords(heard, trimmed) } : {}),
     attachments: ctx.attachments,
     cwd: ctx.cwd,
     forceSend: ctx.isAgentRunning || undefined,
@@ -1162,14 +1170,22 @@ interface QueueMessageContext {
   onQueue: ((payload: MessagePayload) => void) | undefined;
   replaceText: (text: string) => void;
   returnToRestingSize: () => void;
+  finishWord: () => Promise<string> | null;
 }
 
 function queueMessageImpl(ctx: QueueMessageContext): void {
   if (!ctx.onQueue) return;
   const trimmed = ctx.value.trim();
   if (!trimmed && ctx.attachments.length === 0 && !ctx.allowEmptySubmit) return;
+  const heard = ctx.finishWord();
   ctx.returnToRestingSize();
-  ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd, spoken: ctx.spoken });
+  ctx.onQueue({
+    text: trimmed,
+    ...(heard ? { finalText: finalWords(heard, trimmed) } : {}),
+    attachments: ctx.attachments,
+    cwd: ctx.cwd,
+    spoken: ctx.spoken,
+  });
   ctx.replaceText("");
 }
 
@@ -1924,6 +1940,13 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       voiceServerId,
     ]);
 
+    // Hardware keys come in order with the Enter behind them.
+    const hasHardwareKeyboard = useHardwareKeyboardPresent();
+    const finishWord = useCallback(
+      () => (hasHardwareKeyboard ? null : (textInputRef.current?.finishWord?.() ?? null)),
+      [hasHardwareKeyboard],
+    );
+
     const handleSendMessage = useCallback(
       (activeTurnBehavior: ActiveTurnBehavior) => {
         const liveValue = textInputRef.current?.getText() ?? valueRef.current;
@@ -1943,12 +1966,14 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           activeTurnBehavior,
           onSubmit,
           returnToRestingSize,
+          finishWord,
         });
       },
       [
         allowEmptySubmit,
         attachments,
         cwd,
+        finishWord,
         onSubmit,
         isAgentRunning,
         hasExternalContent,
@@ -1971,11 +1996,13 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           onQueue,
           replaceText,
           returnToRestingSize,
+          finishWord,
         }),
       [
         allowEmptySubmit,
         attachments,
         cwd,
+        finishWord,
         onQueue,
         replaceText,
         returnToRestingSize,
@@ -2054,7 +2081,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       [onSelectionChangeCallback],
     );
 
-    const hasHardwareKeyboard = useHardwareKeyboardPresent();
     const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
     const shouldSubmitOnEnter = resolveShouldSubmitOnEnter({
       supportsConfigurableComposerSendKeys,

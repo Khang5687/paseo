@@ -58,6 +58,8 @@ function collectManagedAttachmentIds(attachments: readonly unknown[]): string[] 
 
 interface AgentInputDelivery<TAttachment> {
   message: string;
+  /** `message` with the phone keyboard's last letter in it, once that is there. */
+  finalMessage?: Promise<string>;
   attachments: TAttachment[];
   /** Frees the box for the next message before this one's end: the to-send list has it. */
   letGo: () => void;
@@ -65,6 +67,8 @@ interface AgentInputDelivery<TAttachment> {
 
 export interface AgentInputSubmitActionInput<TAttachment> {
   message: string;
+  /** See `AgentInputDelivery`. */
+  finalMessage?: Promise<string>;
   attachments: TAttachment[];
   hasExternalContent?: boolean;
   allowEmptySubmit?: boolean;
@@ -133,7 +137,12 @@ export async function submitAgentInput<TAttachment>(
 
     try {
       const deliver = shouldQueue ? input.queueMessage : input.submitMessage;
-      await deliver({ message: trimmedMessage, attachments, letGo });
+      await deliver({
+        message: trimmedMessage,
+        finalMessage: input.finalMessage,
+        attachments,
+        letGo,
+      });
       if (!shouldClearOnSubmit || input.getDraftRevision() === submittedRevision) {
         input.clearDraft("sent");
       }
@@ -141,7 +150,10 @@ export async function submitAgentInput<TAttachment>(
       return shouldQueue ? "queued" : "submitted";
     } catch (error) {
       input.onSubmitError?.(error);
-      if (shouldClearOnSubmit) input.returnToInput({ message: trimmedMessage, attachments });
+      if (shouldClearOnSubmit) {
+        const message = (await input.finalMessage) ?? trimmedMessage;
+        input.returnToInput({ message, attachments });
+      }
       if (!(error instanceof SubmitErrorShownByCaller)) {
         input.setSendError(describeSendError(error, input.failedToSendMessage));
       }
