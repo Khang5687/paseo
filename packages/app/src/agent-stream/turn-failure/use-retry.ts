@@ -63,7 +63,7 @@ async function sendAgain(
     submission: createMessageSubmissionWriter(serverId),
     outbox: createComposerOutbox(serverId, agentId, {
       onListed: () => useSentAgain.getState().add(message.id),
-      // The box shows why.
+      // The chat or the line above the box says why.
       onReturned: () => {},
     }),
     checkDelivery: createMessageDeliveryCheck(serverId, agentId),

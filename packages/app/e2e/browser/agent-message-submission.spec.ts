@@ -299,9 +299,8 @@ async function expectRejectedSubmissionRestored(
   page: Page,
   input: { prompt: string; errorMessage: string; preservesActiveTurn?: boolean },
 ): Promise<void> {
-  await expect(page.getByRole("alert").filter({ hasText: input.errorMessage })).toBeVisible({
-    timeout: 30_000,
-  });
+  // The reason stands in one place: in the chat, or above the box when the chat does not have it.
+  await expect(page.getByText(input.errorMessage)).toHaveCount(1, { timeout: 30_000 });
   await expectComposerText(page, input.prompt);
   await expectComposerEditable(page);
   await expectAttachmentPill(page, "composer-image-attachment-pill");
@@ -1247,9 +1246,9 @@ test.describe("Agent message submission", () => {
       await gate.waitForRequest();
       await fillComposerDraft(page, "Keep this follow-up.");
       gate.accept();
-      await expect(
-        page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
-      ).toBeVisible();
+      await expect(page.getByTestId("turn-failure")).toContainText(
+        "Requested mock prompt rejection",
+      );
       await expectComposerText(page, "Send this first.\n\nKeep this follow-up.");
     } finally {
       await agent.cleanup();
@@ -1317,13 +1316,16 @@ test.describe("Agent message submission", () => {
       await gate.waitForRequest();
       await sendByTap("Typed second.");
       gate.accept();
-      await expect(
-        page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
-      ).toBeVisible();
+      await expect(page.getByTestId("turn-failure")).toContainText(
+        "Requested mock prompt rejection",
+      );
       await expectComposerText(page, "Typed first.\n\nTyped second.");
       expect(gate.requestCount()).toBe(1);
+      // The chat gives the reason, and Send is the one way to send the words again.
+      await expect(page.getByText("Requested mock prompt rejection")).toHaveCount(1);
+      await expect(page.getByTestId("composer-retry-send")).toHaveCount(0);
 
-      await page.getByTestId("composer-retry-send").click();
+      await page.getByRole("button", { name: /^Send (message|and steer)$/ }).click();
       expect((await gate.waitForRequest(2)).text).toBe("Typed first.\n\nTyped second.");
       gate.accept(1);
       await expect(page.getByTestId("composer-error")).toHaveCount(0);

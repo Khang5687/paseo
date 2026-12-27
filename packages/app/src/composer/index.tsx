@@ -9,7 +9,6 @@ import { useStore } from "zustand";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { PromptSelection } from "@/rich-text";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { PromptReplaceOptions } from "@/rich-text";
 import { buildComposerTargetKey } from "@/composer/target-key";
@@ -126,6 +125,7 @@ import {
   type AttachmentPersister,
 } from "@/composer/actions";
 import { ComposerCardsAboveContext } from "@/composer/status-line";
+import { ComposerNotice } from "@/composer/notice";
 import { canEditPhoto } from "@/composer/photo-editor/can-edit";
 import { PhotoEditor } from "@/composer/photo-editor/photo-editor";
 import type { PhotoEditorDictation, PhotoEditResult } from "@/composer/photo-editor/types";
@@ -243,6 +243,9 @@ import { ComposerPermissionNote } from "@/composer/permission-note";
 import { returnToPlaceInQueue } from "@/composer/queue/actions";
 import { useOfferMessageBox } from "@/composer/queue/message-box";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
+import { withoutRequestDetails } from "@/utils/error-messages";
+import { chatShowsRefusal } from "@/agent-stream/turn-failure/retry";
+import { generateMessageId, type StreamItem } from "@/types/stream";
 import { ComposerCardCap, ComposerInputCap, useBelowCardProps } from "@/composer/dock";
 import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
@@ -372,6 +375,7 @@ function buildRealtimeVoiceButtonStyle(pressed: boolean, voiceButtonDisabled: bo
 }
 
 const EMPTY_METRICS: AgentMetric[] = [];
+const EMPTY_STREAM_ITEMS: readonly StreamItem[] = [];
 
 const EMPTY_AGENT_STATE = {
   provider: null,
@@ -639,6 +643,14 @@ function resolveMessageInputPassthroughAction(
 export interface ComposerError {
   message: string;
   dismiss: () => void;
+}
+
+/** Why a send from the box failed. */
+interface SendFailure {
+  message: string;
+  /** The message it was, which the chat may show with the reason. */
+  messageId?: string | null;
+  canRetry?: boolean;
 }
 
 interface ComposerBaseProps {
@@ -1066,7 +1078,14 @@ function ComposerContentImpl({
   // keyed by this, and async work started for an earlier one must not reach the current one.
   const targetKey = buildComposerTargetKey(serverId, agentId);
   const isTargetShown = useCommittedKeyGuard(targetKey);
-  const [sendError, setSendError] = useKeyedState<string | null>(targetKey, null);
+  const [sendFailure, setSendFailure] = useKeyedState<SendFailure | null>(targetKey, null);
+  const setSendError = useCallback(
+    (message: string | null, send?: Omit<SendFailure, "message">) =>
+      setSendFailure(message ? { message, ...send } : null),
+    [setSendFailure],
+  );
+  /** The message of the last send the to-send list did not take. */
+  const directSendIdRef = useRef<string | null>(null);
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsAgentFork = useHostFeature(serverId, "agentFork");
@@ -1086,8 +1105,6 @@ function ComposerContentImpl({
   });
 
   const { settings: appSettings } = useAppSettings();
-  // The error of a send whose message came back to the composer; it offers Retry.
-  const retryableSendErrorRef = useRef<string | null>(null);
 
   const agentState = useSessionStore(useShallow(buildAgentStateSelector(serverId, agentId)));
   // A draft composer's key is not an agent id; the daemon only gets one for a real chat.
@@ -1793,9 +1810,12 @@ function ComposerContentImpl({
       if (stagedProviderSwitch) {
         beginStagedProviderSwitch(serverId, targetAgentId);
       }
+      const messageId = generateMessageId();
+      directSendIdRef.current = messageId;
       try {
         await dispatchComposerAgentMessage({
           client,
+          messageId,
           agentId: targetAgentId,
           text,
           finalText,
@@ -1951,6 +1971,7 @@ function ComposerContentImpl({
       finalText?: Promise<string>,
     ) => {
       setEditedMessageAhead(null);
+      directSendIdRef.current = null;
       // The host holds every message while the chat compacts, so it goes straight to the queue
       // instead of showing as a sent bubble first.
       const waitsForCompaction = isCompacting(
@@ -2011,8 +2032,7 @@ function ComposerContentImpl({
           });
         },
         setSendError: (message) => {
-          retryableSendErrorRef.current = message;
-          setSendError(message);
+          setSendError(message, { messageId: directSendIdRef.current, canRetry: true });
           if (message !== null) reportFailureOffScreen();
         },
         setIsProcessing,
@@ -2928,8 +2948,10 @@ function ComposerContentImpl({
       }
       // The one the host refused says why; those behind it only came along.
       const refused = entries.find((entry) => entry.failure);
-      retryableSendErrorRef.current = refused?.questionIds ? null : (refused?.failure ?? null);
-      setSendError(refused?.failure || null);
+      setSendError(refused?.failure || null, {
+        messageId: refused?.id,
+        canRetry: !refused?.questionIds,
+      });
     },
     [returnUnsent, setSendError],
   );
@@ -2950,87 +2972,77 @@ function ComposerContentImpl({
     : null;
   // The error stays until the send starts, which clears it.
   const handleRetrySend = useCallback(() => messageInputRef.current?.submit(), []);
+  const refusedId = sendFailure?.messageId ?? (sendFailure ? null : held?.id);
+  // The chat gives the reason of a refused send itself. The full-screen box covers the chat.
+  const isFailureInChat = useSessionStore((state) => {
+    if (!isAgentChat || isFullscreen || !refusedId) return false;
+    const session = state.sessions[serverId];
+    return chatShowsRefusal({
+      tail: session?.agentStreamTail.get(agentId) ?? EMPTY_STREAM_ITEMS,
+      head: session?.agentStreamHead.get(agentId) ?? EMPTY_STREAM_ITEMS,
+      messageId: refusedId,
+    });
+  });
   // The message and its buttons come from one source. A command error is shown first; dismissing
-  // it reveals any failed startup settings with their Retry and Dismiss.
-  const commandError = useMemo<ComposerError | null>(
-    () => externalError ?? (sendError ? { message: sendError, dismiss: dismissSendError } : null),
-    [dismissSendError, externalError, sendError],
-  );
-  const displayError =
-    commandError?.message ?? failedStartupSettings?.errorMessage ?? (held?.failure || undefined);
-  const canRetrySend =
-    !externalError && sendError !== null && sendError === retryableSendErrorRef.current;
-  const sendErrorNode = useMemo(() => {
-    const progress = heldText ?? sendingPhotosText;
-    if (!displayError) {
-      return progress ? (
-        <Alert
-          variant="info"
-          size="sm"
-          description={progress}
-          testID="composer-send-progress"
-          role="status"
+  // it reveals any failed startup settings.
+  const errorNode = useMemo(() => {
+    if (externalError) {
+      return (
+        <ComposerNotice
+          kind="error"
+          text={externalError.message}
+          onDismiss={externalError.dismiss}
         />
-      ) : null;
+      );
     }
-    const alert = (
-      <Alert
-        variant="error"
-        size="sm"
-        description={heldText ? `${displayError}\n${heldText}` : displayError}
-        onDismiss={commandError?.dismiss}
-        testID="composer-error"
-      >
-        {!commandError && failedStartupSettings ? (
-          <>
-            <Button
-              variant="secondary"
-              size="sm"
-              onPress={handleRetryFailedStartupSettings}
-              testID="retry-failed-startup-settings"
-            >
-              {t("common.actions.retry")}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onPress={handleDismissFailedStartupSettings}
-              testID="dismiss-failed-startup-settings"
-            >
-              {t("common.actions.dismiss")}
-            </Button>
-          </>
-        ) : null}
-      </Alert>
-    );
-    if (!canRetrySend) return alert;
-    // Retry sits outside the alert, so the alert reads as just the error.
-    return (
-      <View style={styles.sendError}>
-        {alert}
-        <Button
-          variant="secondary"
-          size="sm"
-          onPress={handleRetrySend}
-          style={styles.sendErrorRetry}
-          testID="composer-retry-send"
-        >
-          {t("common.actions.retry")}
-        </Button>
-      </View>
-    );
+    if (sendFailure && !isFailureInChat) {
+      return (
+        <ComposerNotice
+          kind="error"
+          text={withoutRequestDetails(sendFailure.message)}
+          onRetry={sendFailure.canRetry ? handleRetrySend : undefined}
+          onDismiss={dismissSendError}
+        />
+      );
+    }
+    if (failedStartupSettings) {
+      return (
+        <ComposerNotice
+          kind="error"
+          text={failedStartupSettings.errorMessage}
+          onRetry={handleRetryFailedStartupSettings}
+          retryTestID="retry-failed-startup-settings"
+          onDismiss={handleDismissFailedStartupSettings}
+          dismissTestID="dismiss-failed-startup-settings"
+        />
+      );
+    }
+    if (held?.failure && !isFailureInChat) {
+      return <ComposerNotice kind="error" text={withoutRequestDetails(held.failure)} />;
+    }
+    return null;
   }, [
-    canRetrySend,
-    commandError,
-    displayError,
+    dismissSendError,
+    externalError,
     failedStartupSettings,
     handleDismissFailedStartupSettings,
     handleRetryFailedStartupSettings,
     handleRetrySend,
-    heldText,
-    sendingPhotosText,
-    t,
+    held,
+    isFailureInChat,
+    sendFailure,
   ]);
+  // Nothing else says where a held command is, so it has a line of its own.
+  const progress = heldText ?? (errorNode ? null : sendingPhotosText);
+  const noticeNode = useMemo(
+    () => (
+      <>
+        {errorNode}
+        {progress ? <ComposerNotice kind="progress" text={progress} /> : null}
+      </>
+    ),
+    [errorNode, progress],
+  );
   const githubEmptyText = githubSearchResultsQuery.isFetching
     ? t("composer.github.searching")
     : t("composer.github.noResults");
@@ -3072,7 +3084,7 @@ function ComposerContentImpl({
       <StableMessageInput
         ref={messageInputRef}
         editingSession={editingSession}
-        submissionError={sendErrorNode}
+        submissionError={noticeNode}
         value={textSource.getSnapshot()}
         onChangeText={setUserInput}
         reconcileTextEdit={reconcileTextEdit}
@@ -3196,7 +3208,7 @@ function ComposerContentImpl({
               </ComposerCardsAboveContext.Provider>
             )}
             {isFullscreen ? null : stagedSwitchBannerNode}
-            {!isFullscreen && sendErrorNode}
+            {!isFullscreen && noticeNode}
             {!isFullscreen && activeSendBehavior !== "queue" ? (
               <ComposerPermissionNote serverId={serverId} agentId={agentId} text={textSource} />
             ) : null}
@@ -3369,12 +3381,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   buttonDisabled: {
     opacity: 0.5,
-  },
-  sendError: {
-    gap: theme.spacing[2],
-  },
-  sendErrorRetry: {
-    alignSelf: "flex-start",
   },
   stagedSwitchBanner: {
     flexDirection: "row",

@@ -279,6 +279,8 @@ export interface DispatchComposerAgentMessageInput {
   /** Null while the app has no connection to the host; only the to-send list can wait for one. */
   client: ComposerSendClient | null;
   agentId: string;
+  /** The message's id, for a sender that has to find it in the chat again. */
+  messageId?: string;
   text: string;
   /** See `MessagePayload`: `text` shows at once, and this goes to the host. */
   finalText?: Promise<string>;
@@ -426,7 +428,7 @@ export async function dispatchComposerAgentMessage(
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
-  const clientMessageId = generateMessageId();
+  const clientMessageId = input.messageId ?? generateMessageId();
   const timestamp = new Date();
   const userMessage = createSentUserMessage({
     clientMessageId,

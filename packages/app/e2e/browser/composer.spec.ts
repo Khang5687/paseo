@@ -65,7 +65,6 @@ import {
   selectGithubOption,
   sendComposerWithButton,
   composerError,
-  dismissComposerError,
   sendDraftToQueue,
   startRunningMockAgent,
   submitMessage,
@@ -1008,10 +1007,10 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
     }
   });
 
-  test("a dismissed send error stays gone and the next rejection shows", async ({ page }) => {
+  test("a refused send gives its reason in the chat only, each time", async ({ page }) => {
     const agent = await seedMockAgentWorkspace({
-      repoPrefix: "composer-dismiss-error-",
-      title: "Dismiss send error",
+      repoPrefix: "composer-refused-twice-",
+      title: "Refused twice",
       featureValues: { mockPromptRejections: 2 },
     });
     try {
@@ -1019,14 +1018,12 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
       await expectComposerVisible(page);
       await fillComposerDraft(page, "Rejected twice, then accepted.");
 
-      await sendComposerWithButton(page);
-      await expect(composerError(page)).toContainText("Requested mock prompt rejection");
-      await dismissComposerError(page);
-      await expectComposerText(page, "Rejected twice, then accepted.");
-
-      await sendComposerWithButton(page);
-      await expect(composerError(page)).toContainText("Requested mock prompt rejection");
-      await dismissComposerError(page);
+      for (const refusals of [1, 2]) {
+        await sendComposerWithButton(page);
+        await expect(page.getByTestId("turn-failure")).toHaveCount(refusals);
+        await expectComposerText(page, "Rejected twice, then accepted.");
+        await expect(composerError(page)).toHaveCount(0);
+      }
 
       await sendComposerWithButton(page);
       await expectComposerText(page, "");
@@ -1053,10 +1050,15 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
       await enterComposerFullscreen(page);
       await sendComposerWithButton(page);
       await expectWorkspaceHeaderVisible(page);
-      await expect(page.getByRole("alert")).toHaveText("Requested mock prompt rejection");
+      await expect(page.getByTestId("turn-failure")).toContainText(
+        "Requested mock prompt rejection",
+      );
+      await expect(page.getByRole("alert")).toHaveCount(0);
 
       await enterComposerFullscreen(page);
+      // Full screen covers the chat, so the reason stands here.
       const frame = page.getByTestId("composer-fullscreen");
+      await expect(frame.getByRole("alert")).toHaveText("Requested mock prompt rejection");
       await expect(frame.getByRole("alert")).toBeInViewport();
       await expectComposerText(page, draft);
       await expectComposerEditable(page);

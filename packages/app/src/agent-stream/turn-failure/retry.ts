@@ -1,5 +1,6 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { getIncomingAgentMessage, type StreamItem, type UserMessageItem } from "@/types/stream";
+import { readTurnFailure } from "@/types/turn-failure";
 
 /** Rows that can follow a failure without the chat having moved on. */
 const ASIDES: ReadonlySet<StreamItem["kind"]> = new Set([
@@ -33,6 +34,29 @@ export function findRetryMessage(input: {
     }
   }
   return null;
+}
+
+/** Whether the chat shows this message as given back to its sender, with the reason under it. */
+export function chatShowsRefusal(input: {
+  tail: readonly StreamItem[];
+  head: readonly StreamItem[];
+  messageId: string;
+}): boolean {
+  let hasReason = false;
+  for (const items of [input.head, input.tail]) {
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index];
+      if (item.kind === "user_message") {
+        if (item.clientMessageId === input.messageId || item.messageId === input.messageId) {
+          return hasReason && item.returned === true;
+        }
+        hasReason = false;
+      } else if (item.kind === "assistant_message" && readTurnFailure(item.text)) {
+        hasReason = true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
