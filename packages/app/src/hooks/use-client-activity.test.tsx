@@ -55,6 +55,21 @@ describe("useClientActivity on native", () => {
     });
   });
 
+  it("is silent while nobody touches the app", () => {
+    const { client, heartbeats } = createConnectedClient();
+    renderHook(() =>
+      useClientActivity({ client, focusedAgentId: "agent-1", focusedTerminalId: null }),
+    );
+    expect(heartbeats).toHaveLength(1);
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(heartbeats).toHaveLength(1);
+
+    // Its push token lapses on the host after 48 hours without a word.
+    vi.advanceTimersByTime(47 * 60 * 60_000);
+    expect(heartbeats.length).toBeGreaterThan(1);
+    expect(heartbeats.at(-1)?.lastActivityAt).toBe(new Date(START_MS).toISOString());
+  });
+
   it("stops reporting activity for a session after it unmounts", () => {
     const { client, heartbeats } = createConnectedClient();
     const { unmount } = renderHook(() =>

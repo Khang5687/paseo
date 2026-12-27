@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ACTIVITY_HEARTBEAT_THROTTLE_MS,
   createClientActivityTracker,
@@ -105,6 +105,58 @@ describe("client activity tracker", () => {
     tracker.recordUserActivity();
     tracker.maybeSendImmediateHeartbeat();
     expect(client.recordedHeartbeats).toHaveLength(2);
+  });
+
+  it("reports the last activity of a burst without waiting for the next one", () => {
+    vi.useFakeTimers({ now: START_MS });
+    try {
+      const { tracker, client } = buildTracker({
+        clock: { ...createTestClock(), now: () => Date.now() },
+      });
+      for (let press = 0; press < 3; press += 1) {
+        tracker.recordUserActivity();
+        tracker.maybeSendImmediateHeartbeat();
+        vi.advanceTimersByTime(1_000);
+      }
+      vi.advanceTimersByTime(10 * 60_000);
+
+      expect(client.recordedHeartbeats.map((sent) => sent.lastActivityAt)).toEqual([
+        new Date(START_MS).toISOString(),
+        new Date(START_MS + 2_000).toISOString(),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports each spell of system activity once, though idle time comes in whole seconds", () => {
+    const { tracker, client, clock } = buildTracker();
+    tracker.sendHeartbeat();
+    client.reset();
+
+    clock.advance(15_000);
+    tracker.notifySystemIdleMs(3_000);
+    clock.advance(15_900);
+    tracker.notifySystemIdleMs(18_000);
+    clock.advance(15_000);
+    tracker.notifySystemIdleMs(33_000);
+
+    expect(client.recordedHeartbeats).toHaveLength(1);
+    expect(client.latest().lastActivityAt).toBe(new Date(START_MS + 12_000).toISOString());
+  });
+
+  it("repeats itself only for a terminal someone can see", () => {
+    const { tracker, client } = buildTracker({ initialFocusedTerminalId: "terminal-1" });
+    tracker.sendTerminalViewHeartbeat();
+    expect(client.recordedHeartbeats).toHaveLength(1);
+
+    tracker.notifyAppVisibility(false);
+    tracker.sendTerminalViewHeartbeat();
+    tracker.notifyAppVisibility(true);
+    tracker.setFocusedTerminalId(null);
+    client.reset();
+    tracker.sendTerminalViewHeartbeat();
+    expect(client.recordedHeartbeats).toHaveLength(0);
   });
 
   it("sends one immediate heartbeat when the focused agent changes", () => {
