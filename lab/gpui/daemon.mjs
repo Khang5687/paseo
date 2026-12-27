@@ -188,10 +188,13 @@ async function seed(out) {
   await say(chats.features.agentId, "Show me every part");
   // Writers: started and stopped by the measurement.
   for (const key of ["writerA", "writerB", "writerOpen"]) {
-    chats[key] = await chat(dirs[3], `Writer ${key.slice(6)}`, { model: "thirty-minute-stream" });
+    // The one that is clicked sits high in the sidebar.
+    chats[key] = await chat(dirs[key === "writerOpen" ? 0 : 3], `Writer ${key.slice(6)}`, {
+      model: "thirty-minute-stream",
+    });
   }
   // The rest of a sidebar.
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 12; i++) {
     const it = await chat(dirs[i % 4], `Side chat ${i + 1}`, {
       model: "ten-second-stream",
       featureValues: { mockAssistantResponses: [answer(i)] },

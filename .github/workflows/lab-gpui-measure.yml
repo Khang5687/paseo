@@ -1,5 +1,5 @@
 # Lab branch only (lab/mac-gpui): measures the Electron app and the GPUI app on one Mac. Never merged.
-# lab/gpui/measure.txt says what to do: BUILD_RUN (a run of lab-gpui-build.yml), ROUNDS, PICTURES.
+# lab/gpui/measure.txt says what to do: BUILD_RUN (a run of lab-gpui-build.yml), ROUNDS, PICTURES, TELEX.
 name: Lab GPUI measure
 
 on:
@@ -80,13 +80,14 @@ jobs:
           npm run build:server
           # The home both apps look in by themselves; this machine is thrown away after the run.
           mkdir -p "$HOME/.paseo"
-          jq -n --arg plugin "$PWD/lab/gpui/plugin" '{version:1,daemon:{listen:"127.0.0.1:6767",relay:{enabled:false},mcp:{enabled:false,injectIntoAgents:false}},pluginsEnabled:true,plugins:{"lab-slots":{source:"directory",path:$plugin,enabled:true}}}' > "$HOME/.paseo/config.json"
+          jq -n --argjson on "$([[ "${PICTURES:-0}" == 1 ]] && echo true || echo false)" --arg plugin "$PWD/lab/gpui/plugin" '{version:1,daemon:{listen:"127.0.0.1:6767",relay:{enabled:false},mcp:{enabled:false,injectIntoAgents:false}},pluginsEnabled:$on,plugins:{"lab-slots":{source:"directory",path:$plugin,enabled:true}}}' > "$HOME/.paseo/config.json"
           PASEO_NODE_ENV=development nohup node packages/server/dist/scripts/supervisor-entrypoint.js > "$RUNNER_TEMP/daemon.log" 2>&1 &
           for _ in $(seq 60); do curl -sf http://127.0.0.1:6767/api/health && break; sleep 1; done
           node lab/gpui/daemon.mjs "$RUNNER_TEMP/seed.json"
       - name: Where things are
         run: node lab/gpui/measure.mjs calibrate "$RUNNER_TEMP/seed.json" "$OUT"
       - name: Vietnamese Telex
+        if: env.TELEX == '1'
         run: node lab/gpui/measure.mjs telex "$RUNNER_TEMP/seed.json" "$OUT"
       - name: Measure
         if: env.ROUNDS != '' && env.ROUNDS != '0'
@@ -95,7 +96,7 @@ jobs:
         if: env.PICTURES == '1'
         run: node lab/gpui/measure.mjs pictures "$RUNNER_TEMP/seed.json" "$OUT"
       - name: With a background picture
-        if: env.PICTURES == '1' && env.ROUNDS != '' && env.ROUNDS != '0'
+        if: env.PICTURES == '1'
         run: node lab/gpui/measure.mjs background "$RUNNER_TEMP/seed.json" "$OUT"
       - name: Logs
         if: always()

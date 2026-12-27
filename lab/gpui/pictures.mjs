@@ -25,8 +25,10 @@ export async function pictures({ OPEN, seed, out, log, rowId, sleep, connect }) 
   const steps = [
     chat("chat-reply", "features"),
     ["chat-reply-top", (app) => app.scroll("agent-chat-scroll", 2000)],
-    ["run-card", (app) => app.tapText("Run")],
+    ["run-card", (app) => app.tapId("code-block-run")],
     ["run-done", (app) => app.tapId("code-run-confirm")],
+    ["questions", (app) => app.tapId("open-questions-pill")],
+    ["questions-gone", (app) => app.tapId("open-questions-pill")],
     ["slash", (app) => app.type("/")],
     ["slash-gone", (app) => app.press("backspace")],
     ["chat-menu", (app) => app.tapId("workspace-header-menu-trigger")],
@@ -89,6 +91,9 @@ export async function pictures({ OPEN, seed, out, log, rowId, sleep, connect }) 
     const start = async () => {
       app = await OPEN[name]();
       await sleep(10_000);
+      // The question about the lab plugin; it covers everything until it is answered.
+      await app.tapText("Allow").catch((error) => log(`allow: ${error.message.slice(0, 80)}`));
+      await sleep(2000);
     };
     try {
       await start();

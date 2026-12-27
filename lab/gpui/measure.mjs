@@ -122,11 +122,30 @@ async function quit(appPath) {
   await sleep(1500);
 }
 
+/** Both apps at one place and size, tall enough for every chat row the mouse needs. */
+async function sameWindow(pid, bounds) {
+  try {
+    execFileSync("osascript", [
+      "-e",
+      `tell application "System Events" to tell (first process whose unix id is ${pid})
+        set position of window 1 to {300, 40}
+        set size of window 1 to {1280, 1000}
+      end tell`,
+    ]);
+    await sleep(700);
+    const now = await tell("window", pid);
+    return now.none ? bounds : now;
+  } catch (error) {
+    log(`window not moved: ${error.message.slice(0, 200)}`);
+    return bounds;
+  }
+}
+
 async function windowOf(appPath) {
   for (let i = 0; i < 80; i++) {
     const pid = mainPid(appPath);
     const bounds = pid && (await tell("window", pid));
-    if (bounds && !bounds.none && bounds.w > 300) return bounds;
+    if (bounds && !bounds.none && bounds.w > 300) return sameWindow(pid, bounds);
     await sleep(250);
   }
   throw new Error(`no window for ${appPath}`);
@@ -167,7 +186,9 @@ async function openElectron() {
     rects: (prefix) =>
       page.evaluate((start) => {
         const list = [];
-        for (const el of document.querySelectorAll(`[data-testid^="${start}"]`)) {
+        for (const el of document.querySelectorAll(
+          start ? `[data-testid^="${start}"]` : "[data-testid]",
+        )) {
           const r = el.getBoundingClientRect();
           if (r.width && r.height) {
             list.push({
@@ -188,7 +209,13 @@ async function openElectron() {
         key.startsWith("cmd-") ? `Meta+${key.slice(4)}` : key[0].toUpperCase() + key.slice(1),
       ),
     shot: (file) => page.screenshot({ path: file }),
-    go: (to) => page.goto(new URL(to, page.url()).href, { waitUntil: "commit" }).then(() => true),
+    // Inside the app: a reload opens the last chat again.
+    go: (to) =>
+      page.evaluate((next) => {
+        history.pushState(null, "", next);
+        window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+        return location.pathname;
+      }, to),
     tapId: (id, start) =>
       page
         .locator(start ? `[data-testid^="${id}"]` : `[data-testid="${id}"]`)
@@ -336,6 +363,7 @@ async function calibrate() {
     try {
       log(`calibrate ${name}`);
       const app = await OPEN[name]();
+      await windowOf(app.path);
       await sleep(12_000);
       await app
         .shot(path.join(out, `cal-${name}-start.png`))
@@ -557,7 +585,7 @@ async function telex() {
       await sleep(12_000);
       const click = (rect) =>
         tell("act", "click", win.x + rect.x + rect.w / 2, win.y + rect.y + rect.h / 2);
-      await click(at.features);
+      await click(at.writerOpen);
       await sleep(4000);
       await click(at.composer);
       await sleep(800);
@@ -567,10 +595,10 @@ async function telex() {
       press("press", "enter");
       await sleep(2500);
       await shot(`${name}-sent`);
-      const page = await client.fetchAgentTimeline(seed.chats.features.agentId, { limit: 10 });
+      const page = await client.fetchAgentTimeline(seed.chats.writerOpen.agentId, { limit: 10 });
       const sent = page.entries.map((e) => e.item).filter((i) => i.type === "user_message");
       log(`  telex ${name} sent: ${JSON.stringify(sent.at(-1)?.text)}`);
-      await client.cancelAgent(seed.chats.features.agentId).catch(() => {});
+      await client.cancelAgent(seed.chats.writerOpen.agentId).catch(() => {});
       // The search box of the command center.
       press("press", "cmd-k");
       await sleep(1200);
