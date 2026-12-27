@@ -2214,9 +2214,9 @@ async function readySession(variant) {
       // The picture when the words are in the tree is too early for a slow machine.
       await sleep(6000);
       const { front } = await Promise.race([ask("front", {}), sleep(5000).then(() => ({ front: "no answer" }))]);
-      const opened = Object.entries({ first, second, home }).find(([, chat]) => front.includes(chat.workspaceId))?.[0] ?? front;
+      const page = Object.entries({ first, second, home }).find(([, chat]) => front.includes(chat.workspaceId))?.[0] ?? front;
       picture(`race-${wait}-${Date.now()}`);
-      record(variant, "race", { steps, wait, opened, isThere: Boolean(found), work: work().at(-1) });
+      record(variant, "race", { steps, wait, page, isThere: Boolean(found), work: work().at(-1) });
     });
   if (process.env.LABEL.includes("racetaps")) {
     for (const wait of [0, 0, 0, 0.05, 0.05, 0.1, 0.1, 0.15, 0.2, 0.3]) await race(wait);
