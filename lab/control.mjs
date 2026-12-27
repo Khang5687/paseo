@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { WebSocketServer } from "ws";
-import { OUT, adb, findGlass, keyboardUp, keysAt, nodes, picture, press, readKeys, shell, sleep, touch, unfinished } from "./phone.mjs";
+import { OUT, swipe, adb, findGlass, keyboardUp, keysAt, nodes, picture, press, readKeys, shell, sleep, touch, unfinished } from "./phone.mjs";
 
 const variants = process.argv.slice(2);
 const APP = "sh.paseo.debug";
@@ -206,6 +206,44 @@ async function straightAway(title, key, letters, behind, gap, slow = false) {
   check(`${key} ${letters} ${behind} ${gap}`, fine);
   if (left) await clear();
 }
+/** The whole word must arrive, once. `act` types it with Send right behind; `want` is the word. */
+async function wholeWord(title, key, want, act, { slow = false, busy = false } = {}) {
+  await openKeyboard();
+  await ask("written");
+  const before = await received(title);
+  await act();
+  if (busy) {
+    await sleep(1500);
+    await host.waitForFinish(agents[title], 60_000);
+    await sleep(2500);
+    await host.waitForFinish(agents[title], 60_000);
+  }
+  await settle(title, slow);
+  const log = await ask("written");
+  const got = (await received(title)).slice(before.length).map((text) => text.toLowerCase());
+  const left = shown();
+  const at = log.findIndex(([, what]) => what === "send");
+  const heard = log.find(([, what]) => what === "heard");
+  if (heard) waits.push(heard[0] - log[at][0]);
+  const whole = got.filter((text) => text === want).length;
+  const short = got.filter((text) => text !== want);
+  console.log(`${key} ${want}: arrived ${JSON.stringify(got)}; box "${left}"; ${line(log.slice(Math.max(0, at - 1)))}`);
+  count(key, "rounds");
+  count(key, `whole ${whole}x`);
+  if (short.length) count(key, "arrived otherwise");
+  if (left) count(key, "box not empty");
+  check(`${key} ${want}`, whole === 1 && !short.length && !left);
+  if (left) await clear();
+}
+const waits = [];
+const behindLast = (letters, behind, gap = 100) => {
+  const keys = keysAt(letters, gap);
+  const first = keys.at(-1).up + behind;
+  touch([...keys, { at: sendAt, down: first, up: first + 30 }]);
+};
+/** The finger glides over the keys, and Send comes `behind` ms after it lifts. */
+const glide = (letters, behind) => swipe([...letters].map((letter) => keysAt(letter)[0].at), behind === null ? null : { at: sendAt, behind });
+
 /**
  * Two different messages. Send closes the keyboard, so he taps the box again, types, and taps Send
  * once the word is there. The emulator is slow, so each step waits for what it needs on the glass.
@@ -391,6 +429,82 @@ for (const variant of variants) {
       console.log("send", JSON.stringify(sendAt), "box", boxAt.x, boxAt.y, "ime", shell("settings get secure default_input_method").trim());
       await clear();
     });
+    if (process.env.LAB.endsWith("w")) {
+      const words = isEnglish
+        ? ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].map((w) => [w, w])
+        : [["mootj", "một"], ["chaamj", "chậm"], ["dduwowcj", "được"], ["boons", "bốn"], ["saus", "sáu"], ["bayr", "bảy"], ["tams", "tám"], ["chins", "chín"], ["muwowif", "mười"], ["hai", "hai"]];
+      const each = async (title, key, list, options) => {
+        for (const [i, [letters, want]] of list.entries())
+          await step(`${key} ${letters}`, () =>
+            wholeWord(title, `${variant} ${key}`, want.normalize(), () => behindLast(letters, [10, 40, 80, 120][i % 4]), options));
+      };
+      await each(quiet, "Send behind the last letter", [...words, ...words]);
+      for (let i = 0; i < 6; i += 1) await step(`hello glass ${i}`, () => quickHello(quiet, `${variant} hi, Send, hello on the glass`, true));
+      await step("paste", async () => {
+        await type(isEnglish ? "copied" : "cheps");
+        const text = shown().toLowerCase();
+        shell("input keycombination 113 29; input keycombination 113 52");
+        await sleep(800);
+        for (let i = 0; i < 4; i += 1)
+          await wholeWord(quiet, `${variant} Send behind a paste`, text, () => {
+            shell("input keyevent 279");
+            touch([{ at: sendAt, down: 0, up: 30 }]);
+          });
+      });
+      if (!process.env.LAB.startsWith("he"))
+        for (const word of isEnglish ? ["hello", "water", "garden", "bridge"] : ["khoong", "nhanh", "trong", "thanh"])
+          await step(`glide ${word}`, async () => {
+            await openKeyboard();
+            await ask("written");
+            glide(word, null);
+            await sleep(1500);
+            const seen = shown().toLowerCase().trim();
+            await clear();
+            if (!seen) return console.log("glide", word, "gave nothing");
+            await wholeWord(quiet, `${variant} Send behind a glided word`, seen, () => glide(word, 20));
+          });
+      late = 2000;
+      await sleep(3000);
+      await each(quiet, "slow line", words.slice(0, 4), { slow: true });
+      late = 0;
+      await sleep(6000);
+      await ask("settings", { updates: { sendBehavior: "queue" } });
+      await go(busy);
+      for (const [i, [letters, want]] of words.slice(0, 6).entries())
+        await step(`queued ${letters}`, async () => {
+          await host.sendAgentMessage(agents[busy], "work");
+          await sleep(1500);
+          await wholeWord(busy, `${variant} queued behind the last letter`, want.normalize(), () => {
+            behindLast(letters, [10, 40, 80][i % 3]);
+            if (i === 0) picture(slug("queued"));
+          }, { busy: true });
+        });
+      for (let i = 0; i < 3; i += 1)
+        await step(`queued pair ${i}`, async () => {
+          await host.sendAgentMessage(agents[busy], "work");
+          await sleep(1500);
+          await openKeyboard();
+          await ask("written");
+          touch([
+            ...keysAt("hi", 100),
+            { at: sendAt, down: 200, up: 230 },
+            ...keysAt("next", 90).map((key) => ({ ...key, down: key.down + 330, up: key.up + 330 })),
+          ]);
+          await sleep(2500);
+          const left = shown().toLowerCase();
+          const log = await ask("written");
+          const queued = log.find(([, what]) => what === "heard")?.[2] ?? log.find(([, what]) => what === "send")?.[2];
+          console.log(`${variant} queued, next typed at once: sent "${queued}"; box "${left}"; ${line(log)}`);
+          count(`${variant} queued, next typed at once`, `sent "${queued}", box "${left}"`);
+          check(`${variant} queued pair ${i}`, queued?.toLowerCase() === "hi" && left === "next");
+          await clear();
+          await host.waitForFinish(agents[busy], 60_000);
+          await sleep(1500);
+          await host.waitForFinish(agents[busy], 60_000);
+        });
+      console.log(`${variant} waits in ms: ${waits.splice(0).sort((a, b) => a - b).join(" ")}`);
+      continue;
+    }
     if (process.env.LAB.endsWith("p")) {
       const words = isEnglish ? "one two three four five six seven eight nine ten" : "mootj hai ba boons nawm saus bayr tams chins muwowif";
       const list = words.split(" ");

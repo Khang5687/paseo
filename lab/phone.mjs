@@ -73,6 +73,26 @@ export function touch(taps) {
   return shell(`/data/local/tmp/taps ${glass.path} ${steps.join(" ")}`).trim().split("\n").map(Number);
 }
 
+/** One finger over these places without lifting; then a tap at `tap.at`, `tap.behind` ms later. */
+export function swipe(places, tap) {
+  const on = (at) => `${Math.round((at.x / 1080) * glass.maxX)},${Math.round(((at.y + 12) / 2400) * glass.maxY)}`;
+  const id = finger++;
+  const steps = [];
+  let ms = 0;
+  for (let i = 0; i < places.length - 1; i += 1)
+    for (let part = 0; part < 8; part += 1, ms += 14) {
+      const x = places[i].x + ((places[i + 1].x - places[i].x) * part) / 8;
+      const y = places[i].y + ((places[i + 1].y - places[i].y) * part) / 8;
+      steps.push(`${ms},D,${on({ x, y })},${id}`);
+    }
+  steps.push(`${ms},D,${on(places.at(-1))},${id}`, `${ms + 15},U`);
+  if (tap) {
+    const at = ms + 15 + tap.behind;
+    steps.push(`${at},D,${on(tap.at)},${finger++}`, `${at + 30},U`);
+  }
+  shell(`/data/local/tmp/taps ${glass.path} ${steps.join(" ")}`);
+}
+
 const row = (letters, first, last, y) =>
   [...letters].map((letter, i) => [
     letter,
