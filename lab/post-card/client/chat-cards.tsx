@@ -18,10 +18,10 @@ import { needsHim } from "./wording";
 
 /** The one post of this chat that needs his tap, above its message box. The others are in the pill. */
 export function ChatCards({ agentId, theme, layout, ...place }: PluginChatFooterItemProps & OpenPlace) {
-  const { full, needs, opened, foldAll, now } = useChatPosts(agentId);
-  const hasPlace = useOpenPlace(agentId, place, full !== undefined, needs);
+  const { full, needs, ready, opened, foldAll, now } = useChatPosts(agentId);
+  const { isMine, isPicked } = useOpenPlace(agentId, place, { ready, hasCard: full !== undefined, needs });
   const workspaceId = useAgent(agentId)?.workspaceId;
-  if (!full || !hasPlace) return null;
+  if (!full || !isMine) return null;
   const styles = makePostStyles(theme, layout.compact);
   const draw = (openFile: OpenFile) => (
     <View style={styles.stack}>
@@ -36,7 +36,7 @@ export function ChatCards({ agentId, theme, layout, ...place }: PluginChatFooter
           place.fold?.();
           foldAll();
         }}
-        opened={opened}
+        opened={opened && isPicked}
       />
     </View>
   );

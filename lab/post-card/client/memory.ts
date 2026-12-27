@@ -46,18 +46,25 @@ export function forget(...keys: string[]): void {
   for (const listener of listeners) listener();
 }
 
-/** Which of a chat's cards shows in full: the one he opened, else the oldest that needs him and he never folded. */
-export function useOpenPost(ids: readonly string[], needHim: readonly string[]) {
-  const read = () =>
-    ids.find((id) => memory.get(id)?.folded === false) ??
-    needHim.find((id) => memory.get(id)?.folded === undefined) ??
-    null;
-  const openId = useSyncExternalStore(subscribe, read, read);
+/**
+ * Which of a chat's cards shows in full: the one he opened, else the one he types in, else the oldest he never folded.
+ * A `quiet` one shows only when he opened it. `key` tells the times apart that one card asks for him.
+ */
+export function useOpenPost(cards: readonly { key: string; typingKey: string; quiet: boolean }[]) {
+  const folded = (key: string) => memory.get(key)?.folded;
+  const read = () => {
+    const turns = cards.filter(({ key, quiet }) => !quiet && folded(key) === undefined);
+    const chosen = cards.find(({ key }) => folded(key) === false) ?? turns.find(({ typingKey }) => isTyping(typingKey)) ?? turns[0];
+    return chosen?.key ?? null;
+  };
+  const openKey = useSyncExternalStore(subscribe, read, read);
+  // Read on its own: his tap on the row of the card whose turn it is changes only this.
+  const isOpened = () => openKey !== null && folded(openKey) === false;
   return {
-    openId,
+    openKey,
     /** He opened it, as opposed to one that opens by itself. */
-    opened: openId !== null && memory.get(openId)?.folded === false,
+    opened: useSyncExternalStore(subscribe, isOpened, isOpened),
     // Folding one folds all: another card must not jump into its place.
-    show: (chosen: string | null) => ids.forEach((id) => remember(id, { folded: id !== chosen })),
+    show: (chosen: string | null) => cards.forEach(({ key }) => remember(key, { folded: key !== chosen })),
   };
 }

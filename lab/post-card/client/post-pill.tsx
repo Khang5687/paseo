@@ -23,6 +23,7 @@ export function PostPill({ agentId, openPopover }: PluginComposerPillItemProps) 
   const planned = inState(({ state }) => state === "planned");
   const changing = inState(({ state }) => state === "changing");
   const [bad] = trouble;
+  const [only, ...others] = rest.filter((card) => !isDone(card));
   const pill = pillOf([
     { count: trouble.length, one: bad?.state === "unclear" ? "Is it out?" : bad?.state === "posted" ? "Other words out" : "Not posted", many: `${trouble.length} posts to check`, icon: "TriangleAlert" },
     { count: waiting.length, one: "Post waits", many: `${waiting.length} posts wait`, icon: "MessageSquareQuote" },
@@ -31,11 +32,10 @@ export function PostPill({ agentId, openPopover }: PluginComposerPillItemProps) 
     { count: ready.length, one: "Agent posts it", many: `Agent posts ${ready.length}`, icon: "MessageSquareQuote" },
     { count: planned.length, one: `Post ${shortWhen(planned[0]?.notBefore ?? now, now)}`, many: `${planned.length} post later`, icon: "Clock" },
     { count: changing.length, one: "New version comes", many: `${changing.length} new versions`, icon: "MessageSquareQuote" },
-    { count: fresh ? 1 : 0, one: "Posted", many: "", icon: "Check" },
+    { count: fresh && !only ? 1 : 0, one: "Posted", many: "", icon: "Check" },
   ]);
   if (!pill) return null;
   // A list of one would be a tap for nothing.
-  const [only, ...others] = rest.filter((card) => !isDone(card));
   if (only && others.length === 0 && needsHim(only)) {
     return <ComposerPill icon={pill.icon} label={pill.label} title={`${pill.label}. Opens the post of this chat.`} onPress={() => open(only)} />;
   }
@@ -45,12 +45,14 @@ export function PostPill({ agentId, openPopover }: PluginComposerPillItemProps) 
 function PostList({ agentId, theme, layout, close }: PluginComposerPillPopoverProps) {
   const { mine, now, open } = useChatPosts(agentId);
   const styles = makePostStyles(theme, layout.compact);
+  const rows = [...mine].sort((a, b) => weight(a) - weight(b));
   return (
     <WorkList title={layout.compact ? null : "Posts"} styles={styles}>
-      {[...mine].sort((a, b) => weight(a) - weight(b)).map((card) => (
+      {rows.map((card) => (
         <PostRow
           key={card.id}
           card={card}
+          rows={rows.map(({ id, state }) => `${id} ${state}`).join()}
           now={now}
           styles={styles}
           onOpen={() => {
@@ -67,13 +69,13 @@ const ORDER: readonly PostCard["state"][] = ["posting", "ready", "planned", "cha
 /** As the pill counts them. */
 const weight = (card: PostCard): number => (isTrouble(card) ? -2 : waitsForHim(card) ? -1 : ORDER.indexOf(card.state));
 
-function PostRow({ card, now, styles, onOpen }: { card: PostCard; now: number; styles: PostStyles; onOpen: () => void }) {
+function PostRow({ card, rows, now, styles, onOpen }: { card: PostCard; rows: string; now: number; styles: PostStyles; onOpen: () => void }) {
   const { answer, busy } = useAnswer(card, now);
   const openPage = useOpenPage(card.link ?? card.page);
   const done = isDone(card);
   return (
     <WorkRow
-      row={`${card.id} ${card.state}`}
+      rows={rows}
       icon={done ? "Check" : isTrouble(card) ? "TriangleAlert" : card.state === "planned" ? "Clock" : "MessageSquareQuote"}
       tone={done ? "good" : isTrouble(card) ? "bad" : card.state === "posting" ? "busy" : "quiet"}
       text={lineText(card, now)}

@@ -236,7 +236,7 @@ export function useAnswer(card: PostCard, now: number) {
 
   const done = (action: Action) => {
     if (action === "copied" || action === "close") return;
-    // Folded again, so the line shows how it goes on.
+    // Folded again, so the pill shows how it goes on.
     forget(card.id, ...(action === "not-yet" ? [] : [editKey(card)]));
     // Needs you drops the card once he answered, so say there that the tap counted.
     if (action === "post") {
