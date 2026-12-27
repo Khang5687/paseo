@@ -126,6 +126,7 @@ function createHarness(input: {
       listAll: async () => [],
       listActive: async () => [],
       listByWorkspaces: async () => [],
+      listRows: async () => [],
       lastUserMessageAtByWorkspace: async () => new Map<string, string>(),
       get: async () => null,
     }),

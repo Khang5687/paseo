@@ -195,9 +195,14 @@ Only unarchived records are cached in memory, because a long-lived host has many
 every unarchived one. A query that includes archived records reads them from SQLite, so it must use
 an index. Do not load the whole table to find a few agents.
 
+Of an archived agent, memory holds an `AgentRow`: the few fields lists and searches filter, order
+and match by. The first list or search that includes archived agents decodes each record once, a
+few at a time, and record writes keep the rows current. A record this daemon cannot read has no row.
+Filter on `listRows`, then read the records of the page.
+
 Agent history reads agents in order from columns alone and reads a record only when it reaches the
-page, so filter and search it on columns. History ordered by title or status, and `fetch_agents` or
-MCP `list_agents` with archived agents included, still read every record.
+page, so filter and search it on columns. History ordered by title or status, `fetch_agents` and the
+MCP tools `list_agents` and `search_agents` go through every row instead.
 
 ### Import from JSON
 

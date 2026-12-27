@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentSnapshotPayload } from "../messages.js";
 import type { ManagedAgent } from "./agent-manager.js";
 import { parseStoredAgentRecord, type StoredAgentRecord } from "./agent-storage.js";
+import { asAgentStorage } from "../test-utils/session-stubs.js";
 import { searchAgents, type AgentSearchOptions, type AgentSearchSource } from "./agent-search.js";
 
 const NOW = Date.parse("2026-11-02T12:00:00.000Z");
@@ -38,7 +39,10 @@ function source(
           : null;
       },
     },
-    storage: { listAll: async () => records },
+    storage: asAgentStorage({
+      listAll: async () => records,
+      get: async (id: string) => records.find((stored) => stored.id === id) ?? null,
+    }),
     projectLive: async (agent) => ({ id: agent.id, title: "live" }) as AgentSnapshotPayload,
     projectStored: (stored) => ({ id: stored.id, title: stored.title }) as AgentSnapshotPayload,
   };

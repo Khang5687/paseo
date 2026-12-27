@@ -1,10 +1,13 @@
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { AgentSnapshotPayload } from "../messages.js";
 import { isSameOrDescendantPath } from "../path-utils.js";
 import type { AgentManager, ManagedAgent } from "./agent-manager.js";
-import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
+import type { AgentRow, AgentStorage, StoredAgentRecord } from "./agent-storage.js";
 
 /** Newest agents a search reads; older ones need a narrower filter. */
 export const AGENT_SEARCH_SCAN_LIMIT = 2000;
+/** Agents matched between two turns of the event loop. */
+const SCAN_BATCH_SIZE = 100;
 
 export type AgentSearchField = "title" | "labels" | "firstUserMessage" | "lastAssistantMessage";
 
@@ -40,7 +43,7 @@ export interface AgentSearchResult {
 
 export interface AgentSearchSource {
   manager: Pick<AgentManager, "listAgents" | "getSearchableMessages">;
-  storage: Pick<AgentStorage, "listAll">;
+  storage: Pick<AgentStorage, "get" | "listRows" | "readSearchableMessages">;
   projectLive(agent: ManagedAgent): Promise<AgentSnapshotPayload>;
   projectStored(record: StoredAgentRecord): AgentSnapshotPayload;
 }
@@ -61,7 +64,7 @@ interface Candidate {
   id: string;
   updatedAt: number;
   live: ManagedAgent | null;
-  record: StoredAgentRecord | null;
+  row: AgentRow | null;
 }
 
 export function tokenizeAgentSearchQuery(query: string): string[] {
@@ -139,18 +142,49 @@ function formatLabels(labels: Record<string, string> | undefined): string | null
   return entries.length > 0 ? entries.map(([key, value]) => `${key}=${value}`).join(" ") : null;
 }
 
-async function candidateText(
+async function readTexts(
   source: AgentSearchSource,
-  candidate: Candidate,
-): Promise<AgentSearchText> {
-  const messages = await source.manager.getSearchableMessages(candidate.id);
-  return {
-    title: candidate.record?.title ?? candidate.live?.config.title ?? null,
-    labels: formatLabels(candidate.live?.labels ?? candidate.record?.labels),
-    firstUserMessage: messages?.firstUserMessage ?? candidate.record?.firstUserMessage ?? null,
-    lastAssistantMessage:
-      messages?.lastAssistantMessage ?? candidate.record?.lastAssistantMessage ?? null,
-  };
+  candidates: readonly Candidate[],
+): Promise<AgentSearchText[]> {
+  const stored = await source.storage.readSearchableMessages(candidates.map(({ id }) => id));
+  return Promise.all(
+    candidates.map(async ({ id, live, row }) => {
+      const messages = await source.manager.getSearchableMessages(id);
+      return {
+        title: row?.title ?? live?.config.title ?? null,
+        labels: formatLabels(live?.labels ?? row?.labels),
+        firstUserMessage: messages?.firstUserMessage ?? stored.get(id)?.firstUserMessage ?? null,
+        lastAssistantMessage:
+          messages?.lastAssistantMessage ?? stored.get(id)?.lastAssistantMessage ?? null,
+      };
+    }),
+  );
+}
+
+async function matchCandidates(
+  source: AgentSearchSource,
+  candidates: readonly Candidate[],
+  tokens: readonly string[],
+) {
+  const matched: { candidate: Candidate; match: AgentSearchTextMatch }[] = [];
+  for (let start = 0; start < candidates.length; start += SCAN_BATCH_SIZE) {
+    if (start > 0) await yieldToEventLoop();
+    const batch = candidates.slice(start, start + SCAN_BATCH_SIZE);
+    for (const [index, text] of (await readTexts(source, batch)).entries()) {
+      const match = matchAgentSearchText(text, tokens);
+      if (match) matched.push({ candidate: batch[index]!, match });
+    }
+  }
+  return matched;
+}
+
+async function readAgent(
+  source: AgentSearchSource,
+  { id, live }: Candidate,
+): Promise<AgentSnapshotPayload | null> {
+  if (live) return source.projectLive(live);
+  const record = await source.storage.get(id);
+  return record && source.projectStored(record);
 }
 
 /**
@@ -166,8 +200,8 @@ export async function searchAgents(
   const now = options.now ?? Date.now();
   const since = options.sinceHours !== undefined ? now - options.sinceHours * 60 * 60 * 1000 : null;
 
-  const records = await source.storage.listAll();
-  const recordsById = new Map(records.map((record) => [record.id, record]));
+  const rows = await source.storage.listRows({ includeArchived: true });
+  const rowsById = new Map(rows.map((row) => [row.id, row]));
   const live = source.manager.listAgents().filter((agent) => !agent.internal);
   const liveIds = new Set(live.map((agent) => agent.id));
   const candidates: Candidate[] = [
@@ -175,19 +209,14 @@ export async function searchAgents(
       id: agent.id,
       updatedAt: agent.updatedAt.getTime(),
       live: agent,
-      record: recordsById.get(agent.id) ?? null,
+      row: rowsById.get(agent.id) ?? null,
     })),
-    ...records
-      .filter((record) => !record.internal && !liveIds.has(record.id))
-      .map((record) => ({
-        id: record.id,
-        updatedAt: Date.parse(record.updatedAt),
-        live: null,
-        record,
-      })),
+    ...rows
+      .filter((row) => !row.internal && !liveIds.has(row.id))
+      .map((row) => ({ id: row.id, updatedAt: Date.parse(row.updatedAt), live: null, row })),
   ].filter((candidate) => {
-    const agent = candidate.live ?? candidate.record!;
-    if (!options.includeArchived && candidate.record?.archivedAt) return false;
+    const agent = candidate.live ?? candidate.row!;
+    if (!options.includeArchived && candidate.row?.archivedAt) return false;
     if (options.workspaceId && agent.workspaceId !== options.workspaceId) return false;
     if (options.provider && agent.provider !== options.provider) return false;
     if (options.cwd && !isSameOrDescendantPath(options.cwd, agent.cwd)) return false;
@@ -196,12 +225,7 @@ export async function searchAgents(
 
   candidates.sort((left, right) => right.updatedAt - left.updatedAt);
   const scanned = candidates.slice(0, scanLimit);
-  const texts = await Promise.all(scanned.map((candidate) => candidateText(source, candidate)));
-  const ranked = scanned
-    .flatMap((candidate, index) => {
-      const match = matchAgentSearchText(texts[index], tokens);
-      return match ? [{ candidate, match }] : [];
-    })
+  const ranked = (await matchCandidates(source, scanned, tokens))
     .sort(
       (left, right) =>
         right.match.score - left.match.score ||
@@ -210,16 +234,16 @@ export async function searchAgents(
     .slice(0, options.limit);
 
   const matches = await Promise.all(
-    ranked.map(async ({ candidate, match }) => ({
-      score: match.score,
-      matchedFields: match.matchedFields,
-      snippet: match.snippet,
-      agent: candidate.live
-        ? await source.projectLive(candidate.live)
-        : source.projectStored(candidate.record!),
-    })),
+    ranked.map(async ({ candidate, match }) => {
+      const agent = await readAgent(source, candidate);
+      return agent && Object.assign(match, { agent });
+    }),
   );
-  return { matches, scanned: scanned.length, truncated: candidates.length > scanLimit };
+  return {
+    matches: matches.filter((match) => match !== null),
+    scanned: scanned.length,
+    truncated: candidates.length > scanLimit,
+  };
 }
 
 /** The row search_agents returns for one match, whether the search ran here or on a connected host. */

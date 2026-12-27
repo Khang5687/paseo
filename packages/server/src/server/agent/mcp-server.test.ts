@@ -56,7 +56,10 @@ import {
   type ProviderSnapshotEntry,
 } from "./agent-sdk-types.js";
 import { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
-import { createProviderSnapshotManagerStub } from "../test-utils/session-stubs.js";
+import {
+  createProviderSnapshotManagerStub,
+  rowReadsFromRecordLists,
+} from "../test-utils/session-stubs.js";
 import {
   AgentPermissionRequestPayloadSchema,
   AgentSnapshotPayloadSchema,
@@ -333,15 +336,19 @@ function buildAgentManagerSpies() {
 }
 
 function buildAgentStorageSpies() {
+  const lists = {
+    listActive: vi.fn().mockResolvedValue([]),
+    listByWorkspaces: vi.fn().mockResolvedValue([]),
+  };
   return {
+    ...lists,
+    ...rowReadsFromRecordLists(() => lists),
     isHiddenFromAgents: vi.fn().mockReturnValue(false),
     hasHiddenChats: vi.fn().mockReturnValue(false),
     get: vi.fn().mockResolvedValue(null),
     setTitle: vi.fn().mockResolvedValue(undefined),
     upsert: vi.fn().mockResolvedValue(undefined),
     applySnapshot: vi.fn(),
-    listActive: vi.fn().mockResolvedValue([]),
-    listByWorkspaces: vi.fn().mockResolvedValue([]),
     listIdsByPrefix: async () => [],
     listIdsByTitle: async () => [],
     lastUserMessageAtByWorkspace: async () => new Map<string, string>(),
@@ -717,7 +724,7 @@ class BoundaryAgentStorageFake {
   public async listActive(): Promise<StoredAgentRecord[]> {
     return [];
   }
-  async listByWorkspaces() {
+  async listRows() {
     return [];
   }
   async listIdsByPrefix() {
