@@ -3,7 +3,7 @@ import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import { QueryClient } from "@tanstack/react-query";
-import React, { act } from "react";
+import React, { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Text, View } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -107,5 +107,77 @@ describe("PluginComposerCards", () => {
     ];
     expect(draw(plugins).textContent).toBe("Plugin failed: boomhealthy");
     expect(draw(plugins, "agent-2").textContent).toBe("fine nowhealthy");
+  });
+});
+
+describe("the one place for an open card", () => {
+  let chats = 0;
+
+  /** Draws its name while it is open. */
+  function askingCard(name: string, asks: boolean, given: (card: PluginComposerCardProps) => void) {
+    return function AskingCard(card: PluginComposerCardProps) {
+      given(card);
+      const { wantsOpen } = card;
+      useEffect(() => wantsOpen(asks), [wantsOpen]);
+      return card.isOpen ? <Text>{name}</Text> : null;
+    };
+  }
+
+  /** Two plugins in a chat of their own. */
+  function twoCards(asks: { send: boolean; post: boolean }) {
+    const props: Record<string, PluginComposerCardProps> = {};
+    const plugins = (["send", "post"] as const).map((name) =>
+      plugin(
+        name,
+        "host-a",
+        askingCard(name, asks[name], (card) => void (props[name] = card)),
+      ),
+    );
+    chats += 1;
+    const chat = `one-place-${chats}`;
+    return {
+      shown: (installed = plugins) => draw(installed, chat).textContent,
+      plugins,
+      chat,
+      tell: (name: "send" | "post", what: (card: PluginComposerCardProps) => void) =>
+        act(() => what(props[name]!)),
+    };
+  }
+
+  it("opens the first card that asked, and the next one when it closes", () => {
+    const { shown, tell } = twoCards({ send: true, post: true });
+    expect(shown()).toBe("send");
+    tell("post", (card) => card.wantsOpen(true));
+    expect(shown()).toBe("send");
+    tell("send", (card) => card.close());
+    expect(shown()).toBe("post");
+    tell("post", (card) => card.close());
+    expect(shown()).toBe("");
+  });
+
+  it("leaves an open card open until it closes itself, and gives his tap the place at once", () => {
+    const { shown, tell } = twoCards({ send: true, post: false });
+    expect(shown()).toBe("send");
+    tell("send", (card) => card.wantsOpen(false));
+    expect(shown()).toBe("send");
+    tell("post", (card) => card.open());
+    expect(shown()).toBe("post");
+    // The send card took its ask back, so nothing comes up in this place.
+    tell("post", (card) => card.close());
+    expect(shown()).toBe("");
+  });
+
+  it("shows the card he opened when he comes back to the chat", () => {
+    const { shown, tell, plugins, chat } = twoCards({ send: true, post: true });
+    expect(shown()).toBe("send");
+    tell("post", (card) => card.open());
+    expect(draw(plugins, `${chat}-other`).textContent).toBe("send");
+    expect(shown()).toBe("post");
+  });
+
+  it("gives the place on when the plugin of the open card is gone", () => {
+    const { shown, plugins } = twoCards({ send: true, post: true });
+    expect(shown()).toBe("send");
+    expect(shown([plugins[1]!])).toBe("post");
   });
 });

@@ -3358,6 +3358,17 @@ export default function contribute(client: PluginClientContext) {
 | `workspaceId`, `agentId`  | The tab's workspace and agent IDs.                                              |
 | `openScreen(input)`       | Opens one of this plugin's screens: `{ screenId, params? }`. Unknown IDs throw. |
 
+One card is open at a time, whichever plugin it comes from. Draw your card in full only while `isOpen`, and `null` or a [composer pill](#declarative-composer-pills) otherwise:
+
+| Field              | Meaning                                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `isOpen`           | Your card has the place.                                                                                                   |
+| `open()`           | Takes the place, also from another card. Call it for the user's own tap only.                                              |
+| `wantsOpen(wants)` | Asks for the place, or takes the ask back. The first card that asked opens when the place is free. It never closes a card. |
+| `close()`          | Leaves the place and takes the ask back. The next card that asked opens.                                                   |
+
+Paseo remembers the open card and the asks per agent while the app runs. Call `wantsOpen` from an effect, and pass `false` for a card the user closed, or it opens again the next time the tab is drawn. Apps older than this have none of the four, so check `typeof wantsOpen === "function"` and draw the card as before.
+
 All pinned cards together get at most 60% of the space between the header and the bottom edge, or the keyboard while it is open. Taller content is cut off, so give the root `flexShrink: 1, minHeight: 0`, put long content in a `ScrollView` with `style={{ flexGrow: 0, flexShrink: 1 }}`, and keep buttons outside it. The host adds no spacing: supply a bottom margin, and return `null` when there is nothing to show. Cards are hidden while the composer is full screen, and in `<AgentChat />` embeds, drafts, and archived chats.
 
 ```tsx
