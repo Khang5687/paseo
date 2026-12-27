@@ -29,7 +29,7 @@ The daemon sends a notification with title and text. Firebase shows it by itself
 5. He opens the app: `ReadyReactHost.createSurface` hands the finished screen to the window. What he opened it with is known at the first resume, not before: a closed app is often still in the list of apps, and then Android makes the activity again with its old intent and brings the tap as a new one.
 6. He does not: ten minutes later a second job lets the screen go, and its memory with it. It has no deadline, so Android does not wake the phone for it, and while he uses the phone it looks again ten minutes later. Ten minutes is also the pause between two pieces of work, and a new one lets go of the old screen first, so there is never more than one.
 
-The end of the engine takes several steps on two threads. A window that opens meanwhile is forgotten by React Native in one of them, and the app would stand still. So `ReadyReactHost` tells it again (`resumeAgain`).
+The end of the engine takes several steps on two threads. A window that opens meanwhile is forgotten by React Native in one of them, and the app would stand still. So `ReadyReactHost` tells it again (`resumeAgain`). A tap in that moment goes to the JavaScript that is ending, and is brought once more too (`lostTap`).
 
 Android can end the app before that when it needs the memory. The tap is then a normal start. The second job then starts the empty process once, finds nothing and ends.
 

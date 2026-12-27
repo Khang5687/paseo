@@ -37,6 +37,14 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   /** Tells the host again that the activity on the screen is there. */
   private var resumeAgain: (() -> Unit)? = null
 
+  private var isLettingGo = false
+
+  /** The activity that was made while the old engine ended. */
+  private var newActivity: Activity? = null
+
+  /** A tap that came while the old engine ended. Expo gave it to the JavaScript that was ending. */
+  private var lostTap: Intent? = null
+
   /** The chat whose screen waits for a window. */
   internal val builtChat: Chat?
     get() = built?.chat
@@ -64,21 +72,38 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   internal fun letGo(then: () -> Unit = {}) {
     if (built == null || hadWindow) return then()
     built = null
+    isLettingGo = true
     host.destroy("The screen built at a push was not opened", null) {
       main.post {
+        isLettingGo = false
         // A window that opened meanwhile was forgotten in one of the steps of the end.
         resumeAgain?.let {
           host.onHostPause()
           it()
         }
+        bringLostTap()
         then()
       }
     }
   }
 
+  private fun bringLostTap() {
+    val activity = newActivity
+    val tap = lostTap
+    newActivity = null
+    lostTap = null
+    if (tap != null) activity?.onNewIntent(tap)
+  }
+
   override fun createSurface(context: Context, moduleName: String, initialProps: Bundle?): ReactSurface {
     appContext = context.applicationContext
-    (context as? Activity)?.let(SeenTaps::takeOldTapOut)
+    (context as? Activity)?.let {
+      SeenTaps.takeOldTapOut(it)
+      if (isLettingGo) {
+        newActivity = it
+        lostTap = it.intent?.takeIf(SeenTaps::isTap)
+      }
+    }
     val given = built
     val isFirst = !hadWindow
     built = null
@@ -95,6 +120,7 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   override fun onNewIntent(intent: Intent) {
     newIntent = intent
     appContext?.let { SeenTaps.add(it, intent) }
+    if (isLettingGo && SeenTaps.isTap(intent)) lostTap = intent
     host.onNewIntent(intent)
   }
 
