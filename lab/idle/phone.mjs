@@ -126,28 +126,29 @@ async function look(variant) {
   await sample(variant, "still, after the trace");
 }
 const tap = ({ x, y }) => shell(`input tap ${Math.round(x * DENSITY)} ${Math.round(y * DENSITY)}`);
-/** Taps chats in the sidebar one after the other, as he does, and films the first ones. */
+/** Taps chats in the sidebar one after the other, as he does, and films it. */
 async function switches(variant) {
-  const film = execFile("adb", ["shell", "screenrecord", "--time-limit", "25", "/sdcard/switch.mp4"]);
+  const film = execFile("adb", ["shell", "screenrecord", "--time-limit", "90", "/sdcard/switch.mp4"]);
   const filmed = new Promise((resolve) => film.on("exit", resolve));
-  for (const [index, chat] of [made[7], made[11], home, made[13], made[7], home, made[11], home].entries()) {
-    const menu = await ask("where", { id: "menu-button" });
+  const been = new Set();
+  // Rows of the list from the top: four never opened, then some of them again.
+  for (const [index, place] of [0, 1, 2, 3, 0, 2, 1, 3, 0, 2].entries()) {
+    const [menu] = await ask("where", { start: "menu-button" });
     if (!menu) throw new Error("no menu button");
     tap(menu);
-    await sleep(2500);
-    const row = await ask("where", { id: `sidebar-workspace-row-${serverId}:${chat.workspaceId}` });
-    if (!row) {
-      console.log(variant, "no row for", chat.workspaceId);
-      shell("input keyevent BACK");
-      await sleep(1000);
-      continue;
-    }
+    await sleep(index ? 2500 : 6000);
+    const rows = (await ask("where", { start: "sidebar-workspace-row-" }))
+      .filter((row) => row.x > 0 && row.x < 411 && row.y > 340 && row.y < 780)
+      .toSorted((one, other) => one.y - other.y);
+    const row = rows[place * 2 + 1];
+    if (!row) throw new Error(`only ${rows.length} rows: ${JSON.stringify(rows)}`);
     const took = ask("nextSwitch");
     await sleep(300);
     tap(row);
     const ms = await took;
-    results.push({ variant, part: index < 4 ? "switch, first visit" : "switch, been there", ms });
-    console.log(`${variant}, switch ${index}: ${ms} ms`);
+    results.push({ variant, part: been.has(row.id) ? "switch, been there" : "switch, first visit", ms });
+    been.add(row.id);
+    console.log(`${variant}, switch ${index} to ${row.id}: ${ms} ms`);
     await sleep(2500);
   }
   await filmed;
@@ -178,6 +179,11 @@ async function session(variant, client) {
   await sleep(4000);
   await ask("addHost", { serverId, endpoint: "localhost:6812" });
   await sleep(8000);
+  if (variant.startsWith("switch")) {
+    await go(home);
+    await sleep(5000);
+    return switches(variant);
+  }
   const looks = variant.startsWith("look");
   if (looks) await sample(variant, "host added");
   // A few chats he has read, then the one he stays in.

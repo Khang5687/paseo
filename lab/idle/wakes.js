@@ -159,23 +159,31 @@ function moving() {
   return found;
 }
 
-/** Where the middle of a view with this testID is, in density-independent points. */
-const where = ({ id }) =>
-  new Promise((resolve) => {
-    const find = (fiber) => {
-      for (let node = fiber; node; node = node.sibling) {
-        if (typeof node.type === "string" && node.memoizedProps?.testID === id) return node;
-        const inside = node.child && find(node.child);
-        if (inside) return inside;
-      }
-      return null;
-    };
-    let found = null;
-    for (const root of roots) found ??= find(root.current.child);
-    const view = found?.stateNode?.canonical?.publicInstance;
-    if (!view) return resolve(null);
-    view.measureInWindow((x, y, width, height) => resolve({ x: x + width / 2, y: y + height / 2 }));
-  });
+/** Where the middles of the views whose testID starts so are, in density-independent points. */
+const where = async ({ start }) => {
+  const found = [];
+  const walk = (fiber) => {
+    for (let node = fiber; node; node = node.sibling) {
+      const id = node.memoizedProps?.testID;
+      if (typeof node.type === "string" && typeof id === "string" && id.startsWith(start))
+        found.push([id, node.stateNode?.canonical?.publicInstance]);
+      if (node.child) walk(node.child);
+    }
+  };
+  for (const root of roots) walk(root.current.child);
+  const placed = await Promise.all(
+    found.map(
+      ([id, view]) =>
+        new Promise((resolve) => {
+          if (!view) return resolve(null);
+          view.measureInWindow((x, y, width, height) =>
+            resolve({ id, x: x + width / 2, y: y + height / 2 }),
+          );
+        }),
+    ),
+  );
+  return placed.filter(Boolean);
+};
 /** The next switch to another workspace from the sidebar: from the press to its chat on screen. */
 const nextSwitch = () =>
   new Promise((resolve) => {
