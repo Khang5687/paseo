@@ -87,6 +87,28 @@ if (process.env.LABEL.includes("warm")) {
     ["</application>", '  <receiver android:name=".LabWake" android:exported="true"/>\n  </application>'],
   ]);
 }
+if (process.env.LABEL.includes("marks")) {
+  const [packageLine] = /^package .*$/m.exec(readFileSync(app, "utf8"));
+  const ticks = readFileSync(new URL("LabTicks.kt", import.meta.url), "utf8");
+  writeFileSync(app.replace("MainApplication.kt", "LabTicks.kt"), packageLine + ticks);
+  edit(app, [[load, `${load}    LabTicks.listen()\n`]]);
+  edit(activity, [
+    [
+      activityClass,
+      `${activityClass}  override fun onNewIntent(intent: android.content.Intent) {
+    if (intent.hasExtra("google.message_id")) LabTicks.start(application as com.facebook.react.ReactApplication)
+    super.onNewIntent(intent)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    android.util.Log.i("SPEEDMARK", "resumed")
+  }
+
+`,
+    ],
+  ]);
+}
 if (process.env.LABEL.includes("pushproof")) {
   const [packageLine] = /^package .*$/m.exec(readFileSync(app, "utf8"));
   const proof = readFileSync(new URL("../push/ProofPush.kt", import.meta.url), "utf8");

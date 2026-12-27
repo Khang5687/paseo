@@ -380,6 +380,12 @@ setTimeout(() => {
   beat();
 }, 0);
 
+/** Ticks sent from a thread of Android's, whatever the app does: [when it was sent, how late it came]. */
+let ticks = null;
+require("react-native").DeviceEventEmitter.addListener("labTick", (at) => {
+  ticks?.push([Math.round(at), Date.now() - at]);
+});
+
 const hostRuntime = () => require("./runtime/host-runtime").getHostRuntimeStore();
 const navigation = () => require("./stores/navigation-active-workspace-store");
 const commands = {
@@ -424,6 +430,7 @@ const commands = {
     const seen = watch(until);
     const stopFrames = recordUiFrames();
     traffic = [];
+    ticks = [];
     trafficStart = start;
     if (go) commands.go(go);
     else if (testID) press(testID);
@@ -442,6 +449,8 @@ const commands = {
     counting = null;
     const sent = traffic;
     traffic = null;
+    const beats = ticks.map(([at, late]) => [at - startedAt, late]);
+    ticks = null;
     return {
       copyDrawn,
       startedAt,
@@ -453,6 +462,7 @@ const commands = {
       handled,
       heaps,
       sent,
+      beats,
       marks,
       panel: until.panelAt && until.panelAt - start,
       message: until.messageAt && until.messageAt - start,

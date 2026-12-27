@@ -105,7 +105,7 @@ const results = [];
 const archivable = chats.slice(100, 180);
 function record(variant, part, sample) {
   results.push({ variant, part, ...sample });
-  const { react, sent, marks, uiFrames, modtimes, ...rest } = sample;
+  const { react, sent, marks, uiFrames, modtimes, beats, waits, ...rest } = sample;
   console.log(
     variant,
     part,
@@ -1239,7 +1239,13 @@ async function session(variant, count) {
       }
       await ask("go", { serverId, workspaceId: home.workspaceId });
       await sleep(3000);
-      await road("news-back-soon", 0, targets.slice(0, 4));
+      // "tapsafter": only the tap in the list right after a message.
+      const isOnly = process.env.LABEL.includes("tapsafter");
+      await road("news-back-soon", 0, isOnly ? targets.slice(0, 4).concat(targets.slice(0, 4)) : targets.slice(0, 4));
+      if (isOnly) {
+        await client.close();
+        return;
+      }
       await launch();
       await sleep(8000);
       const tapped = async (part, workspaceId) => {
@@ -1261,8 +1267,14 @@ async function session(variant, count) {
           `am start -n ${APP}/.MainActivity --es google.message_id lab-${Date.now()} --es body '${body}'`,
         );
         const sample = await seen;
-        const { zero } = startSteps(`${APP}/.MainActivity`);
-        record(variant, part, { ...sample, tapAt: zero - sample.startedAt });
+        const { zero, steps: android } = startSteps(`${APP}/.MainActivity`);
+        // Android's main thread, when something had to wait there: [when, how long].
+        const waits = shell("logcat -d -s SPEEDUI:I")
+          .split("\n")
+          .map((line) => /SPEEDUI\s*: (\d+) (\d+)/.exec(line))
+          .filter(Boolean)
+          .map((found) => [Number(found[1]) - zero, Number(found[2])]);
+        record(variant, part, { ...sample, tapAt: zero - sample.startedAt, android, waits });
         await sleep(3000);
       };
       // Saved on the phone and not opened since the app started, then opened a moment ago.

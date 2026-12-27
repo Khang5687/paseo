@@ -30,7 +30,7 @@ main=$(find app/src/main/java -name MainApplication.kt)
 { grep -m1 '^package' "$main"; cat /tmp/lab/native/SpeedProfile.kt; } > "$(dirname "$main")/SpeedProfile.kt"
 sed -i 's/^    loadReactNative(this)$/    loadReactNative(this)\n    SpeedProfile.start(this)/' "$main"
 grep -n SpeedProfile "$main"
-[[ $LABEL != *boot* ]] || node /tmp/lab/native/boot/patch.mjs "$PWD" "${pair%%=*}"
+[[ $LABEL != *boot* && $LABEL != *marks* ]] || node /tmp/lab/native/boot/patch.mjs "$PWD" "${pair%%=*}"
 build() {
   ./gradlew assembleRelease --no-daemon --max-workers=4 -PreactNativeArchitectures=x86_64 -x lintVitalRelease
 }
