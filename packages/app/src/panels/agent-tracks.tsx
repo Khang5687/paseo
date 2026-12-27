@@ -1,6 +1,14 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { isAgentBusy, isAgentTurnRunning } from "@getpaseo/protocol/agent-state-bucket";
-import { Fragment, memo, useCallback, useMemo, useRef, type ReactElement } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import type { View } from "react-native";
 import {
   BackgroundWorkTrack,
@@ -9,12 +17,13 @@ import {
 } from "@/background-work";
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import { WorkspaceDiffStatPill } from "@/composer/diff-stat-pill";
+import { ComposerQueuePill } from "@/composer/queue/pill";
 import { AgentTaskList } from "@/composer/task-list";
 import { ComposerTrackBar } from "@/composer/tracks";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import { useSettings } from "@/hooks/use-settings";
-import { PluginComposerPillItems, PluginComposerPills } from "@/plugins";
+import { FailedComposerCardsPill, PluginComposerPillItems, PluginComposerPills } from "@/plugins";
 import { WaitingCommandsTrack } from "@/needs-you/waiting-commands-track";
 import { OpenQuestionsTrack } from "@/questions/questions-track";
 import { AgentHeartbeatsTrack } from "@/schedules/agent-heartbeats-track";
@@ -50,9 +59,12 @@ import { openComposerChanges } from "@/workspace-tabs/open-supporting-view";
 export const AgentTracks = memo(function AgentTracks({
   agentId,
   parentAgentId,
+  trailing,
 }: {
   agentId: string;
   parentAgentId: string | null;
+  /** Stands at the far end of the row. */
+  trailing?: ReactNode;
 }): ReactElement {
   const { workspace, tabId } = usePaneContext();
   const { serverId, workspaceId } = workspace;
@@ -190,41 +202,48 @@ export const AgentTracks = memo(function AgentTracks({
   }, [agentId, serverId, tabId, workspaceId]);
 
   return (
-    <ComposerTrackBar trackViewportRef={trackViewportRef}>
+    <ComposerTrackBar trackViewportRef={trackViewportRef} trailing={trailing}>
       {/* Pills and the panels they open belong to one agent; only the bar is reused. */}
       <Fragment key={`${serverId}:${workspaceId}:${agentId}`}>
+        {/* By who has to act: what waits for him, his own queue, what runs by itself, then the rest. */}
         <SideTopicsChip serverId={serverId} agentId={agentId} onPress={handleOpenSideTopics}>
           <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
           <WaitingCommandsTrack serverId={serverId} workspaceId={workspaceId} agentId={agentId} />
+          <PluginComposerPillItems
+            serverId={serverId}
+            workspaceId={workspaceId}
+            agentId={agentId}
+            holds="asks"
+            fallbackAnchorRef={trackViewportRef}
+          />
+          <FailedComposerCardsPill serverId={serverId} agentId={agentId} />
+          <ComposerQueuePill serverId={serverId} agentId={agentId} holds="messages" />
+          <BackgroundWorkTrack
+            model={backgroundModel}
+            summary={backgroundWork}
+            bucket={backgroundWorkBucket}
+            steps={steps}
+          />
+          <AgentTaskList tasks={tasks} />
+          <SubagentsTrack
+            serverId={serverId}
+            workspaceId={workspaceId}
+            rows={subagentRows}
+            onOpenSubagent={handleOpenSubagent}
+            onOpenProviderSubagent={handleOpenProviderSubagent}
+            sheetTabFor={sheetTabFor}
+            onArchiveSubagent={archiveSubagent}
+            onArchiveProviderSubagent={archiveProviderSubagent}
+            onArchiveFinished={handleArchiveFinished}
+            archiveFinishedStatus={archiveFinishedSubagents.status}
+            onDetachSubagent={canDetachSubagents ? detachSubagent : undefined}
+          />
         </SideTopicsChip>
-        <BackgroundWorkTrack
-          model={backgroundModel}
-          summary={backgroundWork}
-          bucket={backgroundWorkBucket}
-          steps={steps}
-        />
-        <AgentHeartbeatsTrack serverId={serverId} agentId={agentId} />
-        {parentAgentId ? (
-          <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} />
-        ) : null}
-        <AgentTaskList tasks={tasks} />
-        <SubagentsTrack
-          serverId={serverId}
-          workspaceId={workspaceId}
-          rows={subagentRows}
-          onOpenSubagent={handleOpenSubagent}
-          onOpenProviderSubagent={handleOpenProviderSubagent}
-          sheetTabFor={sheetTabFor}
-          onArchiveSubagent={archiveSubagent}
-          onArchiveProviderSubagent={archiveProviderSubagent}
-          onArchiveFinished={handleArchiveFinished}
-          archiveFinishedStatus={archiveFinishedSubagents.status}
-          onDetachSubagent={canDetachSubagents ? detachSubagent : undefined}
-        />
         <PluginComposerPillItems
           serverId={serverId}
           workspaceId={workspaceId}
           agentId={agentId}
+          holds="rest"
           fallbackAnchorRef={trackViewportRef}
         />
         <PluginComposerPills
@@ -233,11 +252,16 @@ export const AgentTracks = memo(function AgentTracks({
           agentId={agentId}
           compact={isCompact}
         />
+        <AgentHeartbeatsTrack serverId={serverId} agentId={agentId} />
+        {parentAgentId ? (
+          <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} />
+        ) : null}
         <WorkspaceDiffStatPill
           serverId={serverId}
           workspaceId={workspaceId}
           onPress={handleOpenChanges}
         />
+        <ComposerQueuePill serverId={serverId} agentId={agentId} holds="notes" />
       </Fragment>
     </ComposerTrackBar>
   );

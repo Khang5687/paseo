@@ -109,6 +109,11 @@ JS reload creates another context and can replay a cold-launch response; do not
 add persisted handled IDs to compensate. Recheck this limitation when upgrading
 expo-notifications.
 
+When Android has ended the app, a tap makes the Activity again with the intent that first made it,
+and brings its own after that as `onNewIntent`. The first intent can be an older tap, and Expo keeps
+only the first of the two: he taps one chat and gets another. So `modules/paseo-seen-taps` remembers
+the ids of the taps and takes an old one out of the intent before Expo reads it.
+
 iOS drains pending responses when its delegate first handles them. Push data
 read by Expo arrives under `userInfo.body`; simulator payloads must match:
 
@@ -179,3 +184,6 @@ Existing foreign pins belong to the reconciliation fix in
 [#6900](https://github.com/getpaseo/paseo/issues/6900). Desktop main-process window
 selection is tracked separately in
 [#6875](https://github.com/getpaseo/paseo/issues/6875).
+
+On Android a notification that needs the owner can have its chat built before the
+tap: [ready-at-push.md](ready-at-push.md).

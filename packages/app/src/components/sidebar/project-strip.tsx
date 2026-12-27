@@ -86,6 +86,7 @@ import { ReorderProjectsSheet } from "./reorder-projects-sheet";
 import { useSidebarRailOpenStore } from "@/stores/sidebar-rail-open-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { useSidebarQuietFoldStore } from "@/stores/sidebar-quiet-fold-store";
+import { knockoutRing } from "@/styles/surface-backdrop";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import {
@@ -1461,14 +1462,11 @@ const styles = StyleSheet.create((theme) => ({
     position: "absolute",
     top: -5,
     right: -5,
-    minWidth: 20,
-    height: 20,
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: theme.borderRadius.full,
-    borderWidth: 2,
-    borderColor: theme.colors.surfaceSidebar,
+    ...knockoutRing(theme.colors.canvasSidebar, { size: 20, width: 2 }),
     backgroundColor: theme.colors.surface2,
   },
   quietCountText: {
@@ -1490,14 +1488,11 @@ const styles = StyleSheet.create((theme) => ({
     position: "absolute",
     top: -5,
     right: -5,
-    minWidth: 20,
-    height: 20,
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: theme.borderRadius.full,
-    borderWidth: 2,
-    borderColor: theme.colors.surfaceSidebar,
+    ...knockoutRing(theme.colors.canvasSidebar, { size: 20, width: 2 }),
     backgroundColor: theme.colors.signature,
   },
   needsYouCountText: {

@@ -1,0 +1,12 @@
+{
+  "pr": 695,
+  "title": "feat(app): a queued message that could not go out says why",
+  "tests": [
+    "packages/app/src/agent-queue/model.test.ts",
+    "packages/app/src/composer/queue/pill.browser.test.tsx",
+    "packages/app/src/composer/queue/view.test.ts",
+    "packages/protocol/src/messages.agent-queue.test.ts",
+    "packages/server/src/server/agent/agent-messages/delivery.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/queue-controls.spec.ts"]
+}

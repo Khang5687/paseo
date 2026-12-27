@@ -3,7 +3,7 @@ import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ScrollView, Text, View } from "react-native";
+import { Platform, ScrollView, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { AgentModelDefinition } from "@getpaseo/protocol/agent-types";
 import type { ProviderProfileModel } from "@getpaseo/protocol/provider-config";
@@ -348,8 +348,12 @@ export function ProviderModels({
                 onReset={shownEditor.reset}
               />
             ) : null}
-            {/* A provider can report hundreds of models; the rest of the page stays in reach. */}
-            <IndependentScrollBoundary activateOnStart={false}>
+            {/* A provider can report hundreds of models; the rest of the page stays in reach.
+                Not held on an iPhone: a list of a few models would not let the page scroll there. */}
+            <IndependentScrollBoundary
+              activateOnStart={false}
+              holdsSheet={Platform.OS === "android"}
+            >
               <ScrollView
                 // Android scrolls a ScrollView nested in the page or the sheet only with this flag.
                 nestedScrollEnabled

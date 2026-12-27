@@ -91,6 +91,8 @@ async function runHoldFlow(
       }
     };
     const questions = page.getByTestId("open-questions-pill");
+    // The subagent's pill shares the phone's row, so the words are short there.
+    const asked = width === "phone" ? "1 question" : "1 open question";
     const count = page.getByTestId(
       width === "phone" ? "sidebar-needs-you-chip-count" : "sidebar-needs-you-count",
     );
@@ -100,7 +102,7 @@ async function runHoldFlow(
     const menu = page.getByTestId("workspace-header-menu-trigger").first();
 
     await openChat();
-    await expect(questions).toContainText("1 open question", { timeout: 30_000 });
+    await expect(questions).toContainText(asked, { timeout: 30_000 });
     await openSidebar();
     await expect(count).toHaveText("1", { timeout: 30_000 });
     await shot(page, `on-hold-before-${name}.png`);
@@ -117,7 +119,7 @@ async function runHoldFlow(
     await expect.poll(() => pausedBy(mainId), { timeout: 15_000 }).toBe(mainId);
     await expect.poll(() => pausedBy(subagentId), { timeout: 15_000 }).toBe(mainId);
     // Quiet everywhere else, still readable here.
-    await expect(questions).toContainText("1 open question");
+    await expect(questions).toContainText(asked);
     await shot(page, `on-hold-chat-${name}.png`);
 
     await openSidebar();

@@ -1,0 +1,5 @@
+{
+  "pr": 683,
+  "title": "feat(fork): the check compiles our own Android code when it changed",
+  "tests": ["scripts/fork-lib.test.mjs"]
+}

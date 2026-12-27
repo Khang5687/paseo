@@ -459,11 +459,22 @@ export function buildSavedRoute() {
   return "/saved" as const;
 }
 
-/** One saved file, opened from this device's copy. */
-export function buildSavedFileRoute(input: { serverId: string; path: string }) {
+/** One saved file, opened from this device's copy, at a line when given one. */
+export function buildSavedFileRoute(input: {
+  serverId: string;
+  path: string;
+  lineStart?: number;
+  lineEnd?: number;
+}) {
+  const { serverId, path, lineStart, lineEnd } = input;
   return {
     pathname: "/saved/file" as const,
-    params: { serverId: input.serverId, path: input.path },
+    params: {
+      serverId,
+      path,
+      ...(lineStart ? { lineStart: String(lineStart) } : {}),
+      ...(lineEnd ? { lineEnd: String(lineEnd) } : {}),
+    },
   };
 }
 

@@ -3,7 +3,9 @@ import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
   array,
   assert as assertProperty,
+  boolean,
   constantFrom,
+  nat,
   oneof,
   property,
   string,
@@ -11,7 +13,7 @@ import {
 } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { i18n } from "@/i18n/i18next";
-import { presentQueue } from "./view";
+import { hostIndexFor, presentQueue } from "./view";
 
 function item(id: string, patch: Partial<PaseoAgentQueueItem> = {}): PaseoAgentQueueItem {
   return {
@@ -30,6 +32,7 @@ function present(
   items: PaseoAgentQueueItem[],
   options: {
     held?: boolean;
+    heldReason?: string;
     busy?: string[];
     titles?: Record<string, string>;
     waitsForCompaction?: boolean;
@@ -39,6 +42,7 @@ function present(
     {
       status: "ready",
       held: options.held ?? false,
+      heldReason: options.heldReason ?? null,
       items,
       busy: new Set(options.busy),
     },
@@ -67,11 +71,38 @@ it("rule: a waiting message shows its words whole, never the tag a script or a v
     constantFrom(fromScript, spoken, (text: string) => text),
   );
   const run = property(array(sent, { minLength: 1, maxLength: 4 }), (messages) => {
-    const queue = present(
+    const { rows, notes } = present(
       messages.map(([text, wrap], index) => item(`m${index}`, { text: wrap(text) })),
     );
-    expect(queue.rows.map((row) => row.preview)).toEqual(messages.map(([text]) => text));
+    const shown = [...rows, ...notes].sort((a, b) => a.hostIndex - b.hostIndex);
+    expect(shown.map((row) => row.preview)).toEqual(messages.map(([text]) => text));
   });
+  assertProperty(run);
+});
+
+it("rule: a message he moves lands where he put it among his own, and no note changes place", () => {
+  const run = property(
+    array(boolean(), { minLength: 1, maxLength: 9 }).filter((kinds) => kinds.includes(true)),
+    nat(),
+    nat(),
+    (kinds, from, to) => {
+      const sent = kinds.map((isHis, index) =>
+        item(`m${index}`, { text: isHis ? `his ${index}` : fromScript(`note ${index}`) }),
+      );
+      const { rows, notes } = present(sent);
+      const moved = rows[from % rows.length]!;
+      const wanted = rows.map(({ id }) => id).filter((id) => id !== moved.id);
+      wanted.splice(to % rows.length, 0, moved.id);
+
+      // The host takes the message out and puts it back at the index it was given.
+      const host = sent.filter(({ id }) => id !== moved.id);
+      const index = hostIndexFor(rows, moved.id, to % rows.length);
+      host.splice(index, 0, sent.find(({ id }) => id === moved.id)!);
+      const after = present(host);
+      expect(after.rows.map(({ id }) => id)).toEqual(wanted);
+      expect(after.notes.map(({ id }) => id)).toEqual(notes.map(({ id }) => id));
+    },
+  );
   assertProperty(run);
 });
 
@@ -109,6 +140,7 @@ describe("presentQueue", () => {
     expect(queue.rows).toEqual([
       {
         id: "a",
+        hostIndex: 0,
         icon: null,
         label: null,
         preview: "line one\nline two",
@@ -128,7 +160,7 @@ describe("presentQueue", () => {
 
   it("names the agent that sent a message and does not offer Edit", () => {
     const sender = { kind: "agent_message" as const, agentId: "child", title: "Old title" };
-    const [row] = present([item("a", { sender })], { titles: { child: "Reviewer" } }).rows;
+    const [row] = present([item("a", { sender })], { titles: { child: "Reviewer" } }).notes;
 
     expect(row).toMatchObject({ icon: "agent", label: "Sent by Reviewer", canEdit: false });
   });
@@ -151,32 +183,32 @@ describe("presentQueue", () => {
   });
 
   it("falls back to the title the host recorded, then to the agent id", () => {
-    const rows = present([
+    const { notes } = present([
       item("a", { sender: { kind: "agent_message", agentId: "one", title: "Recorded" } }),
       item("b", { sender: { kind: "agent_message", agentId: "two" } }),
-    ]).rows;
+    ]);
 
-    expect(rows.map((row) => row.label)).toEqual(["Sent by Recorded", "Sent by two"]);
+    expect(notes.map((row) => row.label)).toEqual(["Sent by Recorded", "Sent by two"]);
   });
 
   it("labels each agent notification with what happened", () => {
     const events = ["finished", "errored", "permission-required", "closed"] as const;
-    const rows = present(
+    const { notes } = present(
       events.map((event) =>
         item(event, {
           text: "Agent child (Builder) finished.\n\n<agent-response>\nDone\n</agent-response>",
           sender: { kind: "agent_notification", agentId: "child", title: "Builder", event },
         }),
       ),
-    ).rows;
+    );
 
-    expect(rows.map((row) => row.label)).toEqual([
+    expect(notes.map((row) => row.label)).toEqual([
       "Builder finished",
       "Builder errored",
       "Builder needs permission",
       "Builder closed",
     ]);
-    expect(rows[0]).toMatchObject({
+    expect(notes[0]).toMatchObject({
       icon: "agent",
       canEdit: false,
       preview: "Agent child (Builder) finished. <agent-response> Done </agent-response>",
@@ -184,7 +216,7 @@ describe("presentQueue", () => {
   });
 
   it("shows a change request update with its URL, named for the forge", () => {
-    const rows = present([
+    const { notes } = present([
       item("pr", {
         sender: { kind: "change_request_update", url: "https://github.com/acme/app/pull/4" },
       }),
@@ -194,9 +226,9 @@ describe("presentQueue", () => {
           url: "https://gitlab.com/acme/app/-/merge_requests/4",
         },
       }),
-    ]).rows;
+    ]);
 
-    expect(rows).toMatchObject([
+    expect(notes).toMatchObject([
       {
         icon: "change_request",
         label: "PR update",
@@ -223,6 +255,13 @@ describe("presentQueue", () => {
     expect(present([], { held: true }).notice).toBeNull();
   });
 
+  it("says why, when the host could not start the queued messages", () => {
+    expect(
+      present([item("a", { held: true })], { held: true, heldReason: "usage limit reached" })
+        .notice,
+    ).toBe("Could not send: usage limit reached");
+  });
+
   it("says that messages wait for the compaction, unless something else holds them", () => {
     const waiting = { waitsForCompaction: true };
     expect(present([item("a")], waiting).notice).toBe("Sends when compacting is done");
@@ -238,6 +277,7 @@ describe("presentQueue", () => {
       {
         status: "ready",
         held: true,
+        heldReason: null,
         items: [
           item("a", { state: "dispatching", held: true }),
           item("b", { seq: 2, state: "queued", held: true }),
@@ -251,7 +291,7 @@ describe("presentQueue", () => {
         deliveredIds: new Set(["a"]),
       },
     );
-    expect(dispatchingDelivered.rows.map((row) => row.id)).toEqual(["b"]);
+    expect(dispatchingDelivered.rows).toMatchObject([{ id: "b", hostIndex: 1 }]);
     expect(dispatchingDelivered.notice).toBeNull();
 
     // A row handed back to `state: "queued"` after a failed or stopped startTurn stays visible
@@ -260,6 +300,7 @@ describe("presentQueue", () => {
       {
         status: "ready",
         held: true,
+        heldReason: null,
         items: [item("a", { state: "queued", held: true })],
         busy: new Set(),
       },

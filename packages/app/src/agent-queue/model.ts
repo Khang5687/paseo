@@ -8,7 +8,6 @@ import {
   type SyncClient,
 } from "@/sync";
 import {
-  optimisticClearAgentQueue,
   optimisticMoveAgentQueueItem,
   optimisticPromoteAgentQueueItem,
   optimisticRemoveAgentQueueItem,
@@ -21,7 +20,6 @@ type AgentQueueClient = SyncClient &
     | "withdrawAgentQueueItem"
     | "promoteAgentQueueItem"
     | "moveAgentQueueItem"
-    | "clearAgentQueue"
     | "setAgentQueuePaused"
   >;
 
@@ -34,6 +32,8 @@ export interface AgentQueueSnapshot {
   status: SyncStatus;
   /** The host waits for Send now or the next prompt before it sends these. */
   held: boolean;
+  /** The error, when a failed start holds the queue. */
+  heldReason: string | null;
   /** Admission order. The first row is sent next. */
   items: readonly PaseoAgentQueueItem[];
   /** Rows with a command or optimistic enqueue in flight. */
@@ -83,6 +83,7 @@ export function createAgentQueueModel({
         snapshot: {
           status: stand ? "stale" : source.status,
           held: source.data?.meta.held ?? stand?.held ?? false,
+          heldReason: source.data?.meta.heldReason ?? null,
           items: source.data?.items ?? stand?.items ?? [],
           busy: mergeSets(busy, source.pending),
         },
@@ -200,24 +201,6 @@ export function createAgentQueueModel({
           throw error;
         }
       }),
-    /** Fork: drops every row a dispatch does not have yet. Returns how many the host removed. */
-    clear: async (): Promise<number> => {
-      const client = connected();
-      const ids = new Set(
-        getSnapshot()
-          .items.filter((item) => item.state !== "dispatching")
-          .map((item) => item.id),
-      );
-      const overlay = optimisticClearAgentQueue(client, agentId, ids);
-      try {
-        const removed = await client.clearAgentQueue(agentId);
-        overlay.commit();
-        return removed;
-      } catch (error) {
-        overlay.rollback();
-        throw error;
-      }
-    },
     /** Fork: pauses or resumes the queue. Returns whether the host has it paused now. */
     setPaused: async (paused: boolean): Promise<boolean> => {
       const client = connected();

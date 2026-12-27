@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import { createControlGeometry } from "@/components/ui/control-geometry";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
+import { IndependentScrollBoundary } from "@/components/ui/independent-scroll-boundary";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
@@ -675,15 +676,34 @@ function RunOutput({
   const segments = useMemo(() => splitOutputLinks(lines.join("\n")), [lines]);
   const scroll = useRef<ScrollView>(null);
   const pinned = useRef(true);
+  const offset = useRef(0);
+  const nextFrame = useRef<number | undefined>(undefined);
   const [copied, setCopied] = useState(false);
   const resetCopied = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(resetCopied.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(resetCopied.current);
+      if (nextFrame.current !== undefined) cancelAnimationFrame(nextFrame.current);
+    },
+    [],
+  );
   const trackPinned = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    pinned.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - PINNED_SLOP;
+    const atEnd = contentOffset.y + layoutMeasurement.height >= contentSize.height - PINNED_SLOP;
+    // Only a reader goes up. An event that is short of the end by itself is the output growing.
+    if (atEnd) pinned.current = true;
+    else if (contentOffset.y < offset.current) pinned.current = false;
+    offset.current = contentOffset.y;
   }, []);
   const followOutput = useCallback(() => {
-    if (pinned.current) scroll.current?.scrollToEnd({ animated: false });
+    const toEnd = () => {
+      if (pinned.current) scroll.current?.scrollToEnd({ animated: false });
+    };
+    toEnd();
+    // Android may run that before it gives the text its new height, and stop short of the end: at
+    // the first line when all the output came at once. By the next frame the height is there.
+    if (nextFrame.current !== undefined) cancelAnimationFrame(nextFrame.current);
+    nextFrame.current = requestAnimationFrame(toEnd);
   }, []);
   const copyOutput = useCallback(async () => {
     await Clipboard.setStringAsync(lines.join("\n"));
@@ -696,26 +716,30 @@ function RunOutput({
   else if (terminalClosed) empty = t("codeRun.terminalClosed");
   return (
     <View style={styles.outputBox}>
-      <ScrollView
-        ref={scroll}
-        style={styles.outputScroll}
-        nestedScrollEnabled
-        onScroll={trackPinned}
-        scrollEventThrottle={64}
-        onContentSizeChange={followOutput}
-      >
-        <Text style={styles.output} selectable testID="code-run-output">
-          {lines.length > 0
-            ? segments.map((segment) =>
-                segment.isUrl ? (
-                  <OutputLink key={segment.start} url={segment.text} />
-                ) : (
-                  segment.text
-                ),
-              )
-            : empty}
-        </Text>
-      </ScrollView>
+      {/* It scrolls inside a sheet and a page that scroll too: his finger on it moves only it. */}
+      <IndependentScrollBoundary activateOnStart={false} holdsSheet>
+        <ScrollView
+          ref={scroll}
+          style={styles.outputScroll}
+          nestedScrollEnabled
+          onScroll={trackPinned}
+          // Above 16, Android drops the last event of a flick, which says he is at the end again.
+          scrollEventThrottle={16}
+          onContentSizeChange={followOutput}
+        >
+          <Text style={styles.output} selectable testID="code-run-output">
+            {lines.length > 0
+              ? segments.map((segment) =>
+                  segment.isUrl ? (
+                    <OutputLink key={segment.start} url={segment.text} />
+                  ) : (
+                    segment.text
+                  ),
+                )
+              : empty}
+          </Text>
+        </ScrollView>
+      </IndependentScrollBoundary>
       {lines.length > 0 ? (
         <View style={styles.outputCopy}>
           <ToolbarButton

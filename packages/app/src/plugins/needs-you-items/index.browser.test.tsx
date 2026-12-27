@@ -3,7 +3,7 @@ import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import { QueryClient } from "@tanstack/react-query";
-import React, { act, useCallback } from "react";
+import React, { act, useCallback, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Pressable, Text } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,11 +85,14 @@ function Page() {
 let root: Root;
 let container: HTMLElement;
 
+beforeEach(() => {
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+});
+
 function draw(plugins: InstalledPlugin[]) {
   vi.spyOn(pluginRegistry, "getSnapshot").mockReturnValue(plugins);
   vi.spyOn(pluginRegistry, "subscribe").mockImplementation(() => () => {});
-  container = document.body.appendChild(document.createElement("div"));
-  root = createRoot(container);
   act(() =>
     root.render(
       <ToastApiProvider api={toast}>
@@ -109,6 +112,18 @@ describe("plugin Needs you items on several hosts", () => {
   it("counts and draws the first host's copy only", () => {
     draw([copyOn("omen", false), copyOn("mac", false)]);
     expect(container.textContent).toBe("total 2[omen:2]");
+  });
+
+  it("counts afresh when the plugin reloads", () => {
+    const copyThatCounts = (count: number) => {
+      const plugin = copyOn("omen", false);
+      plugin.needsYouItems![0]!.useCount = () => useState(count)[0];
+      return plugin;
+    };
+    draw([copyThatCounts(2)]);
+    expect(container.textContent).toBe("total 2[omen:2]");
+    draw([copyThatCounts(7)]);
+    expect(container.textContent).toBe("total 7[omen:7]");
   });
 
   it("counts and draws every host's copy when the item asks for it", () => {

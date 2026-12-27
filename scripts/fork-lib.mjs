@@ -89,6 +89,39 @@ export function everyTestFile(files, named) {
   );
 }
 
+const OUR_ANDROID_CODE =
+  /^packages\/(app\/modules\/)?[^/]+\/android\/(?!src\/(test|androidTest)\/)/;
+
+/** Whether one of the `changed` files is Android code of ours. Its tests are not compiled here. */
+export const touchesAndroidCode = (changed) => changed.some((file) => OUR_ANDROID_CODE.test(file));
+
+/**
+ * The Gradle tasks that compile that code and pack nothing. The Java task of a project waits for its
+ * Kotlin one. Autolinking names a project after its package.
+ */
+export function androidCompileTasks(gradleFiles, packageNameOf) {
+  return gradleFiles.map((file) => {
+    const name = packageNameOf(path.posix.dirname(path.posix.dirname(file)));
+    return `:${name.replace("@", "").replace("/", "-")}:compileReleaseJavaWithJavac`;
+  });
+}
+
+/**
+ * What the Kotlin and Java compilers called an error, each as "File.kt:12:5 message". Without one,
+ * what Gradle says went wrong.
+ */
+export function androidCompileErrors(log) {
+  const errors = [
+    ...log.matchAll(/^(?:e: file:\/\/)?\/\S*\/([^/\s]+\.(?:kt|java):\d+\S*) (?:error: )?(.*)$/gm),
+  ]
+    .filter(([line]) => line.startsWith("e: ") || line.includes(": error: "))
+    .map(([, place, message]) => `${place.replace(/:$/, "")} ${message}`);
+  if (errors.length > 0) return errors;
+  return [...log.matchAll(/^\* What went wrong:\n(.+)(?:\n> (.+))?/gm)].map(
+    ([, step, reason]) => reason ?? step,
+  );
+}
+
 /**
  * Groups test files into the runs fork-check makes: one Vitest run per workspace package
  * (`packages/<name>`, and `plugins`, which is one package), app browser tests through the
@@ -147,6 +180,20 @@ export function vitestFileResults(report, root, files) {
     byFile.set(path.relative(root, result.name), ran && result.status === "passed");
   }
   return new Map(files.map((file) => [file, byFile.get(file) ?? false]));
+}
+
+/** What a file that failed in a Vitest run says first: its test's name and the first line of the error. */
+export function vitestFailure(report, root, file) {
+  const result = report?.testResults?.find(({ name }) => path.relative(root, name) === file);
+  const failed = result?.assertionResults?.find(({ status }) => status === "failed");
+  const message = failed?.failureMessages?.[0] ?? (result?.message || "no result");
+  // The JSON report has this in place of "Test timed out in 30000ms".
+  const error = message.startsWith("Error: STACK_TRACE_ERROR")
+    ? "ran into its time limit"
+    : stripVTControlCharacters(message).split("\n")[0];
+  return failed
+    ? `"${failed.title}" (${Math.round(failed.duration / 1000)} s, ${error})`
+    : `(${error})`;
 }
 
 // What a file costs beside its own tests: loading it and its imports.

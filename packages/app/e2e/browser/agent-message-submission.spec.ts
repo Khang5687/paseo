@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { expectQueued, sendQueuedMessageNow } from "../support/helpers/composer-queue";
 import { expect, test as baseTest } from "../support/fixtures";
 import {
   awaitToolCall,
@@ -19,7 +20,7 @@ import {
   expectComposerEditable,
   expectComposerText,
   expectComposerVisible,
-  expectQueuedMessageButton,
+  expectQueuePill,
   exposeComposerToPage,
   fillComposerDraft,
   holdSendButton,
@@ -1086,12 +1087,12 @@ test.describe("Agent message submission", () => {
       await submitMessage(page, "Keep running until the queued turn is ready.");
       await expectRunningAgentChrome(page, title);
       await queueMessage(page, secondPrompt);
-      await expect(page.getByRole("button", { name: "Send queued message now" })).toBeVisible();
+      await expectQueuePill(page);
 
       gate.holdNextServerMessage("cancel_agent_response");
       await page.getByRole("button", { name: "Stop agent", exact: true }).click();
       await gate.waitForHeldServerMessage();
-      await page.getByRole("button", { name: "Send queued message now" }).click();
+      await sendQueuedMessageNow(page, secondPrompt);
 
       await expect(page.getByTestId("user-message").filter({ hasText: secondPrompt })).toHaveCount(
         1,
@@ -1100,7 +1101,8 @@ test.describe("Agent message submission", () => {
       await expectAgentReadyToInterrupt(page);
 
       gate.holdNextClientRequest("cancel_agent_request");
-      await page.getByRole("button", { name: "Stop agent", exact: true }).click();
+      // By key: the Stop button takes no press just after the list went from over it.
+      await composerLocator(page).press("Escape");
       await gate.waitForHeldClientRequest();
       await expect(
         page.getByRole("button", { name: "Canceling agent", exact: true }),
@@ -1372,7 +1374,7 @@ test.describe("Agent message submission", () => {
         await holdSendButton(page, "Send and steer");
         expect((await gate.waitForRequest()).activeTurnBehavior).toBe("queue");
         gate.accept();
-        await expectQueuedMessageButton(page);
+        await expectQueuePill(page);
         await expectComposerText(page, "");
         await expectAgentReadyToInterrupt(page);
         await expect(
@@ -1392,7 +1394,7 @@ test.describe("Agent message submission", () => {
         const steeredMessage = page.getByTestId("user-message").filter({ hasText: steeredPrompt });
         await expect(steeredMessage).toHaveCount(1);
         await expect(steeredMessage).toHaveAttribute("aria-busy", "false");
-        await expect(page.getByRole("button", { name: "Send queued message now" })).toHaveCount(1);
+        await expectQueued(page, queuedPrompt);
         await expect(
           page.getByTestId("user-message").filter({ hasText: queuedPrompt }),
         ).toHaveCount(0);
@@ -1437,7 +1439,7 @@ test.describe("Agent message submission", () => {
       }
       await gate.waitForRequest(5);
       gate.accept(4);
-      await expectQueuedMessageButton(page);
+      await expectQueuePill(page);
       await expectComposerText(page, "");
       expect(gate.requestCount()).toBe(5);
     } finally {

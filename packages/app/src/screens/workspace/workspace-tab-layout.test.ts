@@ -108,8 +108,8 @@ describe("computeWorkspaceTabLayout", () => {
 describe("resolveWorkspaceTabChipBackdrop", () => {
   const themes = { light: lightTheme, dark: darkTheme, pureBlack: darkPureBlackTheme };
   const rails = {
-    sidebar: "surfaceSidebar",
-    surface: "surface0",
+    sidebar: "canvasSidebar",
+    surface: "canvas",
   } as const;
 
   it("paints the active chip in a colour the rail does not already use, in every theme", () => {
@@ -137,10 +137,10 @@ describe("resolveWorkspaceTabChipBackdrop", () => {
   it("rests on the rail surface when the chip is neither active nor hovered", () => {
     expect(
       resolveWorkspaceTabChipBackdrop({ rail: "sidebar", isActiveFocused: false, isFilled: false }),
-    ).toBe("surfaceSidebar");
+    ).toBe("canvasSidebar");
     expect(
       resolveWorkspaceTabChipBackdrop({ rail: "surface", isActiveFocused: false, isFilled: false }),
-    ).toBe("surface0");
+    ).toBe("canvas");
   });
 });
 

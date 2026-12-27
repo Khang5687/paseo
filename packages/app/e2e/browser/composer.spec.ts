@@ -43,7 +43,7 @@ import {
   expectComposerText,
   expectComposerVisible,
   expectGithubAttachmentPill,
-  expectQueuedMessageButton,
+  expectQueuePill,
   expectWorkspaceHeaderHidden,
   expectWorkspaceHeaderVisible,
   fillComposerDraft,
@@ -1090,7 +1090,7 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
         await queueComposerWithButton(page);
         await expectComposerText(page, "");
         await expectWorkspaceHeaderVisible(page);
-        await expectQueuedMessageButton(page);
+        await expectQueuePill(page);
       });
 
       await test.step("editing a queued multiline draft restores it with the focus hint", async () => {
@@ -1437,7 +1437,7 @@ test.describe("Composer attachments", () => {
       await test.step("submitting while running queues the message and clears the draft", async () => {
         await fillComposerDraft(page, "queued draft text");
         await sendDraftToQueue(page);
-        await expectQueuedMessageButton(page);
+        await expectQueuePill(page);
         await expectComposerText(page, "");
       });
 
@@ -1458,7 +1458,7 @@ test.describe("Composer attachments", () => {
           await pressInterruptShortcut(page);
           await expect(autocompletePopover(page)).toHaveCount(0);
           await expectComposerText(page, text === "/" ? "" : text);
-          await expect(page.getByRole("button", { name: /stop|cancel/i }).first()).toBeVisible();
+          await expect(page.getByTestId("turn-working-indicator")).toBeVisible();
         }
       });
 

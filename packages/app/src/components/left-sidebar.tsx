@@ -37,6 +37,7 @@ import {
   SIDEBAR_CONTENT_END_INSET,
   trailingRailMargin,
 } from "@/components/sidebar/sidebar-metrics";
+import { SidebarSurfaceProvider } from "@/components/sidebar/sidebar-row-backdrop";
 import { SidebarSeparator } from "@/components/sidebar/sidebar-separator";
 import { SidebarListTopScrimProvider } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarToastRegion, SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
@@ -481,25 +482,27 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
             divider={!isCompactLayout && !hasDivision}
             scrollbarOnEdge={!showsDefaultView}
           >
-            <View style={sidebarSurfaceStyle}>
-              <SidebarTopChrome
-                isCompact={isCompactLayout}
-                isDocked={isDocked}
-                active={active}
-                closeSidebar={closeSidebar}
-                searchLabel={labels.search}
-                newWorkspaceLabel={labels.newWorkspace}
-              />
+            <SidebarSurfaceProvider value={isCompactLayout ? "surfaceSidebar" : "canvasSidebar"}>
+              <View style={sidebarSurfaceStyle}>
+                <SidebarTopChrome
+                  isCompact={isCompactLayout}
+                  isDocked={isDocked}
+                  active={active}
+                  closeSidebar={closeSidebar}
+                  searchLabel={labels.search}
+                  newWorkspaceLabel={labels.newWorkspace}
+                />
 
-              <PhoneSidebarChrome
-                enabled={isCompactLayout}
-                showCloseButton={finePointer}
-                extras={phoneExtras}
-                actions={phoneMoreActions}
-              >
-                {renderSidebarContent}
-              </PhoneSidebarChrome>
-            </View>
+                <PhoneSidebarChrome
+                  enabled={isCompactLayout}
+                  showCloseButton={finePointer}
+                  extras={phoneExtras}
+                  actions={phoneMoreActions}
+                >
+                  {renderSidebarContent}
+                </PhoneSidebarChrome>
+              </View>
+            </SidebarSurfaceProvider>
           </ResizableDockFrame>
         </MobilePanelOverlay>
       </RetainedPanelActivity>

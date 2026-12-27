@@ -71,7 +71,7 @@ import {
 import { useHistoryStartPagination } from "./use-history-start-pagination";
 import { useInitialHistoryVisibilityReport } from "./use-initial-history-visibility-report";
 import { nativeHistoryStartGeometry } from "./native-history-start-geometry";
-import { clearOfHeaderFade, useStreamTopOverlayInset } from "./top-overlay";
+import { clearOfHeaderFade, useHeaderFadingEdge, useStreamTopOverlayInset } from "./top-overlay";
 import { placeMatch, useFindBarRoom } from "./match-placement";
 import {
   createHistoryStartSettleScheduler,
@@ -604,6 +604,7 @@ function NativeStreamViewport(
     [endPinMode],
   );
   const topOverlayInset = useStreamTopOverlayInset();
+  const fadingEdgeLength = useHeaderFadingEdge(topOverlayInset);
   const findBarRoom = useFindBarRoom();
   // Only a found message too near the start to reach its place adds room, until find closes.
   const [matchTopRoom, setMatchTopRoom] = useState(0);
@@ -1230,6 +1231,7 @@ function NativeStreamViewport(
         projectWindowToEnd={pinsEnd}
         nativeInitialEndPin={initialPinsEnd}
         renderScrollComponent={renderScrollComponent}
+        fadingEdgeLength={fadingEdgeLength}
         // Keep per-item mounts: rows are heterogeneous (without getItemType) and hold local
         // useState/useRef (PlanCard, TodoListCard, MarkdownRenderer, LabelShimmer); LegendList
         // still reuses off-screen container slots (`normalCandidates`) while keying by itemKey.

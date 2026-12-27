@@ -284,6 +284,50 @@ it("rule: what he does on the other device with the words it was shown counts on
   );
 });
 
+it("rule: words he sent never come back into the box, and what he types next stays, on any line", async () => {
+  await assertProperty(
+    asyncProperty(
+      recordOf({
+        words: stringMatching(/^[a-z]{1,8}( [a-z]{1,8}){0,3}$/),
+        next: stringMatching(/^[a-z]{0,8}$/),
+        keyMs: integer({ min: 40, max: 600 }),
+        sendsAfter: integer({ min: 0, max: 5000 }),
+        typesAfter: integer({ min: 0, max: 8000 }),
+        link: integer({ min: 5, max: 6000 }),
+      }),
+      async ({ words, next, keyMs, sendsAfter, typesAfter, link }) => {
+        const server = new Server();
+        const phone = new Device("phone", server);
+        const laptop = new Device("laptop", server);
+        phone.link = link;
+        const typeAll = async (text: string) => {
+          for (let end = 1; end <= text.length; end += 1) {
+            phone.type(text.slice(0, end));
+            await rest(keyMs);
+            expect(phone.text).toBe(text.slice(0, end));
+          }
+        };
+        await typeAll(words);
+        await rest(sendsAfter);
+        phone.send();
+        for (let ms = 0; ms < typesAfter; ms += 50) {
+          await rest(50);
+          expect(phone.text).toBe("");
+        }
+        await typeAll(next);
+        for (let ms = 0; ms < 40_000; ms += 250) {
+          await rest(250);
+          expect(phone.text).toBe(next);
+        }
+
+        expect(server.draft?.text).toBe(next);
+        expect(laptop.text).toBe(next);
+      },
+    ),
+    { numRuns: 200 },
+  );
+});
+
 it("keeps his words when the other device sends its own just as he is back", async () => {
   const { phone, laptop } = await twoDevices("from the phone");
   laptop.type("from the laptop");

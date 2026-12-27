@@ -10,6 +10,7 @@ import {
   rememberPluginContributionHost,
 } from "../contribution-host";
 import { readPluginBadge } from "../badge";
+import { pluginHookKey } from "../hook-key";
 import { pluginIconComponent } from "../icons";
 import { PluginEnvironmentProvider, type PluginEnvironment } from "../popover";
 import { useInstalledPlugins } from "../registry";
@@ -141,7 +142,12 @@ function PluginProjectRailItem({
   return (
     <SurfaceErrorBoundary installation={plugin} Surface={useBadge} renderError={renderWithoutBadge}>
       <PluginEnvironmentProvider environment={environment}>
-        <BadgedRailButton {...buttonProps} useBadge={useBadge} Button={Button} />
+        <BadgedRailButton
+          key={pluginHookKey(useBadge)}
+          {...buttonProps}
+          useBadge={useBadge}
+          Button={Button}
+        />
       </PluginEnvironmentProvider>
     </SurfaceErrorBoundary>
   );

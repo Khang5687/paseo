@@ -1,13 +1,19 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { bySizing, TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { ICON_SIZE } from "@/styles/theme";
+import {
+  getPluginContributionHosts,
+  pluginScreensHostKey,
+  subscribePluginContributionHosts,
+} from "../contribution-host";
+import { pluginHookKey } from "../hook-key";
 import { PluginIconView } from "../icons";
 import { pluginThemeMapping, usePluginItemHost } from "../item-host";
 import { openPluginScreen } from "../navigation";
@@ -25,16 +31,25 @@ interface NeedsYouLinkTarget {
   isOneOfMany: boolean;
 }
 
-/** One row per link, on the first host's copy; an `everyHost` link has one on each host. */
-function needsYouLinkTargets(installed: readonly InstalledPlugin[]): NeedsYouLinkTarget[] {
+/**
+ * An `everyHost` link has a row on each host. Any other has one row, on the host the plugin's
+ * screens last showed, else on the first: opening it must not undo the host picked there.
+ */
+function needsYouLinkTargets(
+  installed: readonly InstalledPlugin[],
+  lastHosts: ReadonlyMap<string, string>,
+): NeedsYouLinkTarget[] {
   const byLink = new Map<string, Omit<NeedsYouLinkTarget, "isOneOfMany">[]>();
   for (const plugin of installed) {
     for (const link of plugin.needsYouLinks ?? []) {
       if (!plugin.surfaces.some((surface) => surface.id === link.screenId)) continue;
       const linkKey = `${plugin.id}/${link.id}`;
       const targets = byLink.get(linkKey);
-      if (!targets) byLink.set(linkKey, [{ key: `${linkKey}@${plugin.serverId}`, plugin, link }]);
-      else if (link.everyHost) targets.push({ key: `${linkKey}@${plugin.serverId}`, plugin, link });
+      const target = { key: `${linkKey}@${plugin.serverId}`, plugin, link };
+      if (!targets) byLink.set(linkKey, [target]);
+      else if (link.everyHost) targets.push(target);
+      else if (lastHosts.get(pluginScreensHostKey(plugin.id)) === plugin.serverId)
+        targets[0] = target;
     }
   }
   return [...byLink.values()].flatMap((targets) =>
@@ -50,7 +65,12 @@ function needsYouLinkTargets(installed: readonly InstalledPlugin[]): NeedsYouLin
 /** Rows at the top of Needs you that open a plugin's screen. They wait on nobody and never count. */
 export function PluginNeedsYouLinks() {
   const installed = useInstalledPlugins();
-  const targets = useMemo(() => needsYouLinkTargets(installed), [installed]);
+  const lastHosts = useSyncExternalStore(
+    subscribePluginContributionHosts,
+    getPluginContributionHosts,
+    getPluginContributionHosts,
+  );
+  const targets = useMemo(() => needsYouLinkTargets(installed, lastHosts), [installed, lastHosts]);
   if (targets.length === 0) return null;
   return (
     <View style={styles.list} testID="needs-you-links">
@@ -74,7 +94,12 @@ function LinkHost({ target, theme }: { target: NeedsYouLinkTarget; theme: Plugin
   return (
     <SurfaceErrorBoundary installation={plugin} Surface={useNote} renderError={renderBare}>
       <PluginEnvironmentProvider environment={environment}>
-        <NotedLinkRow target={target} hostProps={props} useNote={useNote} />
+        <NotedLinkRow
+          key={pluginHookKey(useNote)}
+          target={target}
+          hostProps={props}
+          useNote={useNote}
+        />
       </PluginEnvironmentProvider>
     </SurfaceErrorBoundary>
   );

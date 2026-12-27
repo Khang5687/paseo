@@ -3,12 +3,13 @@ import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import { QueryClient } from "@tanstack/react-query";
-import React, { act } from "react";
+import React, { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { NeedsYouScreen } from "@/needs-you/needs-you-screen";
+import { pluginScreensHostKey, rememberPluginContributionHost } from "../contribution-host";
 import { usePluginNeedsYouCount } from "../needs-you-items";
 import { pluginRegistry } from "../registry";
 import type { InstalledPlugin } from "../types";
@@ -45,7 +46,12 @@ const useNote = vi.fn(({ host }: PluginHostProps) => {
   return notes[host.id];
 });
 
-function copyOn(serverId: string, everyHost: boolean, screens = ["sends"]): InstalledPlugin {
+function copyOn(
+  serverId: string,
+  everyHost: boolean,
+  screens = ["sends"],
+  hook: (props: PluginHostProps) => string | null = useNote,
+): InstalledPlugin {
   return {
     id: "sends",
     serverId,
@@ -62,7 +68,7 @@ function copyOn(serverId: string, everyHost: boolean, screens = ["sends"]): Inst
     ),
     surfaces: screens.map((id) => ({ id })),
     needsYouLinks: [
-      { id: "sends", title: "Sends", icon: "Send", screenId: "sends", everyHost, useNote },
+      { id: "sends", title: "Sends", icon: "Send", screenId: "sends", everyHost, useNote: hook },
     ],
   } as unknown as InstalledPlugin;
 }
@@ -123,6 +129,20 @@ describe("plugin rows at the top of Needs you", () => {
     });
     expect(push).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(push.mock.calls[0])).toContain("mac");
+  });
+
+  it("starts the note of a reloaded plugin afresh", () => {
+    const useOld = () => useState("old words")[0];
+    const useNew = () => useState("new words")[0];
+    draw([copyOn("omen", true, ["sends"], useOld)]);
+    expect(draw([copyOn("omen", true, ["sends"], useNew)]).rows).toEqual(["Sends · new words"]);
+  });
+
+  it("keeps its one row on the host the plugin's screens last showed", () => {
+    rememberPluginContributionHost(pluginScreensHostKey("sends"), "mac");
+    expect(draw([copyOn("omen", false), copyOn("mac", false)]).rows).toEqual(["Sends"]);
+    act(() => container.querySelector("button")!.click());
+    expect(JSON.stringify(push.mock.lastCall)).toContain("mac");
   });
 
   it("names no host when only one has it, and leaves the row out without the screen", () => {

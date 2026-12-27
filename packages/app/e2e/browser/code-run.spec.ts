@@ -13,7 +13,11 @@ import {
   fillComposerDraft,
   startRunningMockAgent,
 } from "../support/helpers/composer";
-import { editQueuedMessage, expectHostHasQueued } from "../support/helpers/composer-queue";
+import {
+  editQueuedMessage,
+  expectHostHasQueued,
+  queuePill,
+} from "../support/helpers/composer-queue";
 import { addConnectedHostAndReload } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -724,7 +728,7 @@ test.describe("send output to agent", () => {
       await page.setViewportSize({ width: 1280, height: 900 });
       await composerLocator(page).press("Control+Enter");
       await expect(chipOf(page, "uptime")).toHaveCount(0, { timeout: 30_000 });
-      await expect(page.getByText("uptime · exit 0", { exact: true })).toBeVisible();
+      await expect(queuePill(page)).toHaveText("Next: uptime · exit 0");
       await page.screenshot({ path: test.info().outputPath("run-output-queued.png") });
 
       // Edit gives the chip back, and a picture keeps its number and its place in the text.

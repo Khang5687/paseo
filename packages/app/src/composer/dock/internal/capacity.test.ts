@@ -69,6 +69,22 @@ describe("composer viewport", () => {
     expect(resolveInlineComposerCapacity(open.capacity, false)).toBe(245);
     expect(resolveInlineComposerCapacity(undefined, true)).toBeUndefined();
   });
+  it("gives the room of a covered message box to the card, and leaves the box its own size", () => {
+    const open = {
+      height: 582,
+      bottomInset: 24,
+      safeAreaBottom: 0,
+      keyboardGap: 0,
+      centered: false,
+      keyboardShift: 308,
+    };
+    const beside = updateComposerCapacity(undefined, open);
+    const over = updateComposerCapacity(undefined, { ...open, covered: 120 });
+    expect(over.available).toBe(beside.available + 120);
+    expect(over.capacity).toBe(beside.capacity);
+    // A box taller than the keyboard cannot give more than the keyboard hides.
+    expect(updateComposerCapacity(undefined, { ...open, covered: 400 }).available).toBe(553);
+  });
   it("preserves the editing capacity when the keyboard closes", () => {
     const viewport = {
       height: 582,

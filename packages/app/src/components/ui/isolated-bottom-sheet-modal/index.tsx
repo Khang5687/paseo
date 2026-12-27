@@ -36,6 +36,10 @@ import { SheetBackdrop, type SheetBackdropPress } from "./sheet-backdrop";
 // heard that index. The preset sets both, so a caller's own value for either cannot undo it.
 const NO_MOTION = { animateOnMount: true, animationConfigs: { duration: 0 } } as const;
 
+function without<Item>(list: Item[], item: Item): Item[] {
+  return list.filter((each) => each !== item);
+}
+
 type GorhomBottomSheetModalMethods = ElementRef<typeof GorhomBottomSheetModal>;
 
 /**
@@ -155,24 +159,24 @@ export const IsolatedBottomSheetModal = forwardRef<
   // State, not a ref the child fills in: Gorhom builds its pan once per `waitFor`, and RNGH reads
   // the ref's handler tag only then. Registering hands Gorhom a new `waitFor`, so a drag that
   // mounts after the sheet (content still loading) still gets the relation.
-  const [contentDragGesture, setContentDragGesture] = useState<SheetContentDragGesture>();
+  const [contentDragGestures, setContentDragGestures] = useState<SheetContentDragGesture[]>([]);
   const attachContentDrag = useCallback<AttachSheetContentDrag>((gesture) => {
-    setContentDragGesture(gesture);
-    return () => setContentDragGesture((current) => (current === gesture ? undefined : current));
+    setContentDragGestures((current) => [...current, gesture]);
+    return () => setContentDragGestures((current) => without(current, gesture));
   }, []);
   // RNGH Android's shouldBeCancelledByActiveHandler treats a waiting ancestor's raw ACTIVE
   // state as ownership and cancels its child at activation. Simultaneity lets the child activate;
   // waitFor still keeps the sheet stationary until the child fails.
   const contentDragHandlers = useMemo(() => {
-    if (!contentDragGesture) return { waitFor, simultaneousHandlers };
+    if (contentDragGestures.length === 0) return { waitFor, simultaneousHandlers };
     return {
-      waitFor: [...(waitFor ? [waitFor].flat() : []), contentDragGesture],
+      waitFor: [...(waitFor ? [waitFor].flat() : []), ...contentDragGestures],
       simultaneousHandlers: [
         ...(simultaneousHandlers ? [simultaneousHandlers].flat() : []),
-        contentDragGesture,
+        ...contentDragGestures,
       ],
     };
-  }, [contentDragGesture, waitFor, simultaneousHandlers]);
+  }, [contentDragGestures, waitFor, simultaneousHandlers]);
   // Gorhom draws the backdrop as a component: a new function here is a new backdrop, and a tap under
   // way on the old one is lost.
   const handleBackdropPress = useStableEvent(() => onBackdropPress?.());
