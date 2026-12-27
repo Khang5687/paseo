@@ -1959,7 +1959,7 @@ async function pushAddress() {
   throw new Error("no push address");
 }
 /** What packages/server/src/server/push/push-service.ts sends, through Expo and Google. */
-async function sendPush(address, workspace, reason) {
+async function sendPush(address, workspace, reason, title = "Agent needs permission") {
   const post = (path, body) =>
     fetch(`https://exp.host/--/api/v2/push/${path}`, {
       method: "POST",
@@ -1970,7 +1970,7 @@ async function sendPush(address, workspace, reason) {
   const sent = await post("send", [
     {
       to: address,
-      title: "Agent needs permission",
+      title,
       body: "Lab",
       data: {
         serverId,
@@ -2107,6 +2107,72 @@ async function readySession(variant) {
     await sleep(isNew ? 22_000 : 6000);
     await open(part, chat, words, tap(chat), { process, jobs: jobs() }, film);
   };
+  const forward = (minutes) => shell(`date @$(( $(date +%s) + ${minutes * 60} ))`);
+  /** Real pushes, real taps on the notification, and the app from the list of apps. */
+  const oldTaps = async ([a, b, c]) => {
+    const dump = () => shell("uiautomator dump /sdcard/u.xml > /dev/null 2>&1; cat /sdcard/u.xml");
+    const tapNotification = async (title) => {
+      shell("cmd statusbar expand-notifications");
+      for (let time = 0; time < 8; time += 1) {
+        await sleep(1500);
+        const box = new RegExp(`text="${title}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(dump());
+        if (!box) continue;
+        const [x1, y1, x2, y2] = box.slice(1).map(Number);
+        shell(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
+        return;
+      }
+      picture(`no-${title}`);
+      throw new Error(`no notification ${title}`);
+    };
+    /** Which of the chats is on the screen, once the app is there. */
+    const which = async () => {
+      await Promise.race([isThere, sleep(40_000)]);
+      await sleep(12_000);
+      const { front } = await ask("front", {});
+      return Object.entries({ a, b, c, home }).find(([, chat]) => front.includes(chat.workspaceId))?.[0] ?? front;
+    };
+    const end = async () => {
+      shell("input keyevent HOME");
+      await sleep(3000);
+      shell(`am kill ${APP}`);
+      await sleep(1500);
+      if (pid()) throw new Error("the app is still there");
+    };
+    const step = async (part, how) => {
+      willBeThere();
+      await how();
+      const opened = await which();
+      picture(part);
+      record(variant, part, { opened, log: isNew ? work().at(-1)?.opened : undefined });
+    };
+    await close();
+    const task = /Task\{\S+ #(\d+) type=standard A=\d+:sh\.paseo\.debug/.exec(shell("dumpsys activity activities"))?.[1];
+    shell(`am stack remove ${task}; sleep 2; am kill ${APP}`);
+    await sendPush(address, a, "finished", "Tap A");
+    await step("old-tap-a", () => tapNotification("Tap A"));
+    await end();
+    await sendPush(address, b, "finished", "Tap B");
+    await step("old-tap-b", () => tapNotification("Tap B"));
+    await end();
+    if (isNew) {
+      forward(11);
+      willBeThere();
+      await sendPush(address, c, "question", "Tap C");
+      await sleep(25_000);
+    }
+    const wasThere = isThere;
+    await step("old-tap-recents", async () => {
+      if (isNew) isThere = wasThere;
+      shell("input keyevent APP_SWITCH; sleep 3");
+      picture("recents");
+      shell("input tap 270 520");
+    });
+  };
+  if (process.env.LABEL.includes("oldtaps")) {
+    for (let time = 0; time < 3; time += 1)
+      await attempt(variant, "old-taps", () => oldTaps(chats.slice(5 + 3 * time, 8 + 3 * time)));
+    return client.close();
+  }
   const targets = chats.slice(5, 11);
   // Saved on the phone, as after a day of use.
   for (const chat of targets) {
@@ -2127,7 +2193,6 @@ async function readySession(variant) {
   if (!isNew) return client.close();
 
   const [first, second] = targets;
-  const forward = (minutes) => shell(`date @$(( $(date +%s) + ${minutes * 60} ))`);
   const quietly = (name, run) => attempt(variant, name, run);
   const letGoNow = () =>
     shell(`svc power stayon false; input keyevent SLEEP; sleep 2; cmd jobscheduler run -f ${APP} 73422 2>&1 || true; svc power stayon true`);

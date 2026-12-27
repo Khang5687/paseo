@@ -759,6 +759,16 @@ commands.floor = async ({ kind, uri }) => {
   await quiet();
   return { committed: committed - start, drawn: drawn - start, loaded: loadedIn, pictureDrawn };
 };
+/** The workspace on the screen. */
+commands.front = () => ({
+  front: String(
+    testIdOf(
+      inTree(
+        (node) => String(testIdOf(node) ?? "").startsWith("workspace-deck-entry-") && node.memoizedProps.active === true,
+      ) ?? { memoizedProps: {} },
+    ) ?? "",
+  ),
+});
 commands.path = (path) => require("expo-router").router.push(path);
 commands.settings = (updates) => require("./hooks/use-settings").persistAppSettings(updates);
 
