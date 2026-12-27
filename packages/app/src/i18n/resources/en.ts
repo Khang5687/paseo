@@ -315,9 +315,17 @@ export const en = {
       moveUp: "Move up",
       moveDown: "Move down",
       reorder: "Drag to reorder",
-      show: "Show",
-      showMore: "Show {{count}} more",
-      showLess: "Show less",
+      nextPill: "Next: {{words}}",
+      pausedPill: "Paused · {{count}}",
+      waitingPill_one: "{{count}} queued",
+      waitingPill_other: "{{count}} queued",
+      notes: "Notes for the agent",
+      notesHeader: "Notes for the agent · {{count}}",
+      clearNotes: "Clear notes",
+      clearNotesMessage:
+        "The notes waiting for this agent will be removed. Your own messages stay.",
+      notesPill_one: "{{count}} note",
+      notesPill_other: "{{count}} notes",
       updateFailed: "Unable to update queue",
     },
     attachments: {
@@ -699,6 +707,7 @@ export const en = {
     },
   },
   message: {
+    pluginCardFailed: "Plugin card failed",
     sending: "Sending…",
     diagram: {
       diagram: "Diagram",
@@ -3167,7 +3176,6 @@ export const en = {
   },
   downloads: {
     requestTokenFailed: "Failed to request download token.",
-    noDirectory: "No download directory available.",
     hostUnavailable: "Download host is unavailable.",
     cancelled: "Download was cancelled.",
     failed: "Failed to download file.",
@@ -3178,8 +3186,15 @@ export const en = {
     iosFolder: "Files › Paseo › Downloads",
     showInFolder: "Show in folder",
     showInFinder: "Show in Finder",
+    folderGone: "The folder you picked is gone. Saved to {{where}}",
     savedNote: "{{fileName}} saved",
     open: "Open",
+    openWith: "Open with",
+    noAppOpens: "No app on this phone opens this kind of file.",
+    notWhole: "The file did not arrive whole, so it was not saved. Try again.",
+    phoneFull: "This phone is full. Make some space and try again.",
+    folderRefused: "Paseo could not write to that folder. Try another one.",
+    systemRefused: "Paseo could not save to {{where}}. Pick another folder in Settings.",
     install: "Install",
     installFailed: "Could not open the installer.",
     fileGone: "Could not download the file: it is not there any more.",
@@ -3401,6 +3416,8 @@ export const en = {
   questions: {
     pill_one: "{{count}} open question",
     pill_other: "{{count}} open questions",
+    pillShort_one: "{{count}} question",
+    pillShort_other: "{{count}} questions",
     panelTitle: "Open questions",
     goWithPick: "Go with pick",
     myPick: "My pick:",
@@ -3790,7 +3807,7 @@ export const en = {
       directoryMissing: "Workspace directory not found.",
       loading: "Loading file...",
       noPreview: "No preview available",
-      binaryPreviewUnavailable: "Binary preview unavailable",
+      binaryPreviewUnavailable: "Paseo can't show this kind of file",
       tooLargeToDisplay: "This file is too large to display",
       documentUnsupported: "{{type}} files can't be shown on this device",
       failedToLoad: "Failed to load file",
@@ -3798,6 +3815,8 @@ export const en = {
       openFrom: "Open from",
       chooseFile: "Which file do you mean?",
       failedToLoadPreview: "Failed to load file preview",
+      pdfLocked: "This PDF has a password. Open it with another app.",
+      pdfBroken: "This PDF cannot be shown. Open it with another app.",
       editor: {
         preview: "Preview",
         source: "Source",
@@ -4558,12 +4577,14 @@ export const en = {
             "Download opens the Save dialog. Turn off to save straight to Downloads › Paseo.",
           ios: "Download opens the share sheet, which has Save to Files. Turn off to save straight to the Paseo folder in the Files app.",
           android:
-            "Download opens a folder picker. Turn off to pick a folder once and save straight there.",
+            "Files go straight to the folder below. Turn on to pick a folder for each download.",
         },
         folder: "Save folder",
         folderNone: "Not chosen yet",
         choose: "Choose",
         change: "Change",
+        backToDefault: "Go back to {{folder}}",
+        useDefault: "Use",
       },
       askEveryTime: "Ask every time",
       askAgain: "Ask again",
@@ -6204,7 +6225,8 @@ type DurationPluralKey = `${"days" | "hours" | "minutes"}_${PluralCategory}`;
 type AgoPluralKey = `${"daysAgo" | "hoursAgo" | "minutesAgo"}_${PluralCategory}`;
 type NoteMarkerPluralKey = `${"open" | "waiting" | "fired" | "resolved"}_${PluralCategory}`;
 type HeartbeatCountPluralKey = `heartbeatCount_${PluralCategory}`;
-type ComposerQueuePluralKey = `attachmentCount_${PluralCategory}`;
+type ComposerQueuePluralKey =
+  `${"attachmentCount" | "waitingPill" | "notesPill"}_${PluralCategory}`;
 type ComposerAttachmentsPluralKey = `kindImage_${PluralCategory}`;
 type ProjectConfirmationPluralKey =
   `${"workspaceCount" | "agentCount" | "runningAgentCount"}_${PluralCategory}`;

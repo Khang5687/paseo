@@ -514,7 +514,7 @@ function kebabStyle({ hovered = false }: PressableStateCallbackType & { hovered?
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   filterRow: {
     flexDirection: "row",

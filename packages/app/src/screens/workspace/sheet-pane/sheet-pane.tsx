@@ -12,6 +12,7 @@ import {
   SheetHeaderView,
   type SheetHeader,
 } from "@/components/adaptive-modal-sheet";
+import { DownloadStrip } from "@/components/download-bar";
 import { DropdownMenu, DropdownMenuContent } from "@/components/ui/dropdown-menu";
 import type { PanelIconProps } from "@/panels/panel-registry";
 import { getPanelRegistration } from "@/panels/panel-registry";
@@ -147,6 +148,8 @@ export function SheetPane({
         <SheetDragArea>
           <SheetHeaderView header={header} onClose={onClose} testID="sheet-tab-header" />
         </SheetDragArea>
+        {/* The sheet covers the screen header, and with it the strip there. */}
+        <DownloadStrip leaveSheet={onClose} />
         <SheetBottomInset
           style={styles.body}
           role="dialog"

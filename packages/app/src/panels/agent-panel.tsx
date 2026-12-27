@@ -1,5 +1,6 @@
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { ComposerCardsAboveContext } from "@/composer/status-line";
+import { ComposerCardsAboveContext, ComposerStatusLine } from "@/composer/status-line";
+import { ComposerTrackBar } from "@/composer/tracks";
 import { useNativeSplashHold } from "@/native-splash";
 import {
   loadingSwitchContent,
@@ -129,10 +130,13 @@ import {
   deriveRouteBottomAnchorIntent,
   deriveRouteBottomAnchorRequest,
 } from "@/screens/agent/agent-ready-screen-bottom-anchor";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
 import { AgentTracks } from "@/panels/agent-tracks";
 import { PluginComposerCards } from "@/plugins";
+import { ComposerQueuePill } from "@/composer/queue/pill";
+import { QueueMessageBoxProvider } from "@/composer/queue/message-box";
 import { AgentStatusLine } from "@/composer/last-seen/agent-status-line";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { ParentAgentCallout, useParentAgentId } from "@/subagents/parent";
@@ -1646,7 +1650,11 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     <View
       testID={`agent-chat-${agentId}`}
       aria-busy={!historyPresentation.isHistoryShown}
-      style={animatedStaticStyles.content}
+      style={
+        historyPresentation.hidesChatItself
+          ? animatedStaticStyles.contentUnderCover
+          : animatedStaticStyles.content
+      }
       pointerEvents="box-none"
       onStartShouldSetResponderCapture={handleAttentionInteraction}
     >
@@ -1718,15 +1726,17 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   );
 
   const dock = (
-    <ChatSurface
-      serverId={serverId}
-      disabled={isArchivingCurrentAgent || isReadingArchived}
-      fullscreen={isComposerFullscreen}
-    >
-      {dockContent}
-      {composerSection}
-      {dockOverlay}
-    </ChatSurface>
+    <QueueMessageBoxProvider>
+      <ChatSurface
+        serverId={serverId}
+        disabled={isArchivingCurrentAgent || isReadingArchived}
+        fullscreen={isComposerFullscreen}
+      >
+        {dockContent}
+        {composerSection}
+        {dockOverlay}
+      </ChatSurface>
+    </QueueMessageBoxProvider>
   );
 
   // Not a stable event: each agent's callback writes to its own draft.
@@ -1803,6 +1813,7 @@ function useHistoryPresentation({
   const isHistoryUnavailable = historyReplacement !== null;
   const isInitialHistoryLoading =
     isInitialEntry && !hasCachedHistory && !showHistorySyncError && !isHistoryUnavailable;
+  const hasArtBehind = useArtBehindContent();
   // A hidden pane reports no sync progress, but keeps what it shows in place of history.
   const timelineSync = isPaneVisible ? sync : null;
   const { isRevealed, onVisibilityChange: onInitialHistoryOverlayVisibilityChange } =
@@ -1861,6 +1872,8 @@ function useHistoryPresentation({
     suppressInitialHide: presentation.suppressInitialHide,
     showInitialHistoryOverlay: presentation.showInitialHistoryOverlay,
     isHistoryShown: presentation.isHistoryShown,
+    // The covers are see-through over a background picture, so they hide nothing.
+    hidesChatItself: hasArtBehind && presentation.isHistoryCovered,
     historyReplacement,
     isInitialHistoryLoading,
     revealInitialHistory: hasCachedHistory || showHistorySyncError,
@@ -2029,7 +2042,9 @@ function ChatSurface({
     <OverlayDismissalScope>
       <ChatColumnRailSurface serverId={serverId}>
         <FileDropZone style={styles.container} disabled={disabled}>
-          <ComposerDock fullscreen={fullscreen}>{children}</ComposerDock>
+          <ComposerDock fullscreen={fullscreen} coversForContent>
+            {children}
+          </ComposerDock>
         </FileDropZone>
       </ChatColumnRailSurface>
     </OverlayDismissalScope>
@@ -2629,15 +2644,31 @@ function EmbeddedAgentComposer({
     { enabled: surface.isActive },
   );
 
+  // No tracks stand above an embed, so what he queues here has a line of its own.
+  const topAccessory = useMemo(
+    () => (
+      <ComposerStatusLine trailing={null}>
+        <ComposerTrackBar>
+          <ComposerQueuePill serverId={serverId} agentId={agentId} holds="messages" />
+          <ComposerQueuePill serverId={serverId} agentId={agentId} holds="notes" />
+        </ComposerTrackBar>
+      </ComposerStatusLine>
+    ),
+    [agentId, serverId],
+  );
+
   return (
-    <AgentComposer
-      {...props}
-      workspaceId={workspaceId}
-      onClientSlashCommand={handleClientSlashCommand}
-      autoFocus={false}
-      inputMode={options.inputMode}
-      placeholder={options.placeholder}
-    />
+    <QueueMessageBoxProvider>
+      <AgentComposer
+        {...props}
+        workspaceId={workspaceId}
+        onClientSlashCommand={handleClientSlashCommand}
+        autoFocus={false}
+        inputMode={options.inputMode}
+        placeholder={options.placeholder}
+        topAccessory={topAccessory}
+      />
+    </QueueMessageBoxProvider>
   );
 }
 
@@ -2738,6 +2769,10 @@ const animatedStaticStyles = RNStyleSheet.create({
   content: {
     flex: 1,
   },
+  contentUnderCover: {
+    flex: 1,
+    opacity: 0,
+  },
   inputAreaWrapper: {
     width: "100%",
     flexShrink: 1,
@@ -2806,7 +2841,7 @@ const styles = StyleSheet.create((theme) => ({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     alignItems: "center",
     justifyContent: "center",
     zIndex: 40,

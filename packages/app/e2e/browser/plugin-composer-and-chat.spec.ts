@@ -1436,6 +1436,34 @@ test("Escape interrupts only the clicked embed with controls hidden", async ({ p
   );
 });
 
+test("an embed's queue gives a message back to that embed's own message box", async ({ page }) => {
+  await withFocusEmbeds(
+    page,
+    {
+      agents: [
+        { title: "Left agent", model: "one-minute-stream", prompt: "Stream the left log." },
+        { title: "Right agent", model: "one-minute-stream", prompt: "Stream the right log." },
+      ],
+      composer: { controls: "all" },
+    },
+    async ({ agents: [left, right], embed }) => {
+      await right.client.sendAgentMessage(right.agentId, "Then check the links", {
+        activeTurnBehavior: "queue",
+      });
+      const pill = embed(right.agentId).getByTestId("composer-queue-pill");
+      await expect(pill).toHaveText("Next: Then check the links");
+      await expect(embed(left.agentId).getByTestId("composer-queue-pill")).toHaveCount(0);
+      await pill.click();
+      await page.getByRole("button", { name: "Edit queued message", exact: true }).click();
+      const box = (agentId: string) =>
+        embed(agentId).getByRole("textbox", { name: "Message agent..." });
+      await expectComposerText(box(right.agentId), "Then check the links");
+      await expectComposerText(box(left.agentId), "");
+      await expect(pill).toHaveCount(0);
+    },
+  );
+});
+
 test("portaled mode picker keeps its embed focused for Escape", async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -1471,8 +1499,11 @@ test("a plugin timeline card renders and copies a long command title", async ({ 
       await page.setViewportSize({ width, height: 900 });
       await expect(title).toHaveText(SAMPLE_COMMAND);
     }
-    await selectElementTextAndCopy(page, title);
-    await expect.poll(readClipboard).toBe(SAMPLE_COMMAND);
+    // The wider window draws the chat anew, which drops a selection made before it is done.
+    await expect(async () => {
+      await selectElementTextAndCopy(page, title);
+      expect(await readClipboard()).toBe(SAMPLE_COMMAND);
+    }).toPass({ timeout: 10_000 });
   });
 });
 

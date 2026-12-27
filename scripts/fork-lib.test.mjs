@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  androidCompileErrors,
+  androidCompileTasks,
   conflictBlocks,
   everyTestFile,
   FEATURES_DIR,
@@ -22,7 +24,9 @@ import {
   playwrightFileSeconds,
   playwrightRetried,
   riskReport,
+  touchesAndroidCode,
   validateFeatures,
+  vitestFailure,
   vitestFileResults,
   vitestFileSeconds,
 } from "./fork-lib.mjs";
@@ -177,6 +181,29 @@ test("a file Vitest calls passed without running a test in it counts as failed",
   };
   const file = "packages/app/src/a.browser.test.tsx";
   assert.equal(vitestFileResults(report, "/repo", [file]).get(file), false);
+});
+
+test("a file that failed says which test, how long it took and why", () => {
+  const failed = {
+    title: "slow one",
+    status: "failed",
+    duration: 32_661,
+    failureMessages: ["Error: STACK_TRACE_ERROR\n    at a.test.ts:3"],
+  };
+  const message = "\u001b[31mAssertionError: expected 1 to be 2\u001b[39m\n    at c.test.ts:3";
+  const wrong = { title: "sum", status: "failed", duration: 400, failureMessages: [message] };
+  const report = {
+    testResults: [
+      { name: "/repo/a.test.ts", assertionResults: [{ title: "fine", status: "passed" }, failed] },
+      { name: "/repo/c.test.ts", assertionResults: [wrong] },
+      { name: "/repo/b.test.ts", assertionResults: [], message: "Cannot find module 'x'\nstack" },
+    ],
+  };
+  const why = (file) => vitestFailure(report, "/repo", file);
+  assert.equal(why("a.test.ts"), '"slow one" (33 s, ran into its time limit)');
+  assert.equal(why("c.test.ts"), '"sum" (0 s, AssertionError: expected 1 to be 2)');
+  assert.equal(why("b.test.ts"), "(Cannot find module 'x')");
+  assert.equal(why("crashed.test.ts"), "(no result)");
 });
 
 test("the seconds of a Vitest run are shared out by test time and add up to the run", () => {
@@ -539,6 +566,10 @@ test("rule: a list of routes an older app left behind never reaches the type che
   const root = mkdtempSync(path.join(os.tmpdir(), "fork-check-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   execFileSync("git", ["init", "--quiet", root]);
+  const git = (...words) => execFileSync("git", ["-C", root, ...words]);
+  const author = ["-c", "user.name=t", "-c", "user.email=t@t"];
+  git(...author, "commit", "--quiet", "--no-verify", "--allow-empty", "-m", "main");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
   mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
   const types = path.join(root, "packages/app/.expo/types");
   const seen = path.join(root, "seen");
@@ -569,4 +600,59 @@ test("rule: a list of routes an older app left behind never reaches the type che
     }),
     { interruptAfterTimeLimit: 60_000, numRuns: 12 },
   );
+});
+
+test("our Android code is compiled when it changed, and only then", () => {
+  const scroll = "packages/app/modules/paseo-scroll";
+  const source = "src/main/java/sh/paseo/scroll/PaseoScrollView.java";
+  assert.equal(touchesAndroidCode(["docs/a.md", `${scroll}/android/${source}`]), true);
+  assert.equal(touchesAndroidCode(["packages/expo-two-way-audio/android/build.gradle"]), true);
+  assert.equal(
+    touchesAndroidCode([
+      `${scroll}/ios/PaseoScrollViewComponentView.mm`,
+      `${scroll}/android/src/androidTest/java/sh/paseo/scroll/SelectableTextTouchTest.kt`,
+      "packages/app/src/android/build.ts",
+      "docs/android/a.md",
+    ]),
+    false,
+  );
+});
+
+test("each Android project is compiled under the name autolinking gives it", () => {
+  const gradleFiles = [
+    "packages/app/modules/paseo-scroll/android/build.gradle",
+    "packages/expo-two-way-audio/android/build.gradle",
+  ];
+  const names = {
+    "packages/app/modules/paseo-scroll": "paseo-scroll",
+    "packages/expo-two-way-audio": "@getpaseo/expo-two-way-audio",
+  };
+  assert.deepEqual(
+    androidCompileTasks(gradleFiles, (folder) => names[folder]),
+    [
+      ":paseo-scroll:compileReleaseJavaWithJavac",
+      ":getpaseo-expo-two-way-audio:compileReleaseJavaWithJavac",
+    ],
+  );
+});
+
+test("a failed Android compile names the file, the line and the reason", () => {
+  const log = [
+    "> Task :paseo-scroll:compileReleaseKotlin FAILED",
+    "w: file:///r/scroll/PaseoScrollPackage.kt:7:3 'x' is deprecated.",
+    "e: file:///r/scroll/PaseoScrollPackage.kt:12:5 Unresolved reference 'nope'.",
+    "/r/scroll/PaseoScrollView.java:30: warning: [removal] y",
+    "/r/scroll/PaseoScrollView.java:36: error: illegal forward reference",
+    "FAILURE: Build failed with an exception.",
+  ].join("\n");
+  assert.deepEqual(androidCompileErrors(log), [
+    "PaseoScrollPackage.kt:12:5 Unresolved reference 'nope'.",
+    "PaseoScrollView.java:36 illegal forward reference",
+  ]);
+});
+
+test("an Android compile that failed before the compilers ran says what Gradle said", () => {
+  const log =
+    "FAILURE: Build failed with an exception.\n\n* What went wrong:\nA problem occurred evaluating project ':x'.\n> no libs\n";
+  assert.deepEqual(androidCompileErrors(log), ["no libs"]);
 });

@@ -2826,7 +2826,7 @@ waits, and it never adds to the number. Use `addNeedsYouItem` for what waits on 
 
 `useNote` is a React hook that gives a few words to show after the title, or `null` for the title
 alone. The app calls it with `PluginHostProps` only while the page is open. A plugin installed on
-several hosts has one row, which opens the first host's copy. With `everyHost: true` each host has
+several hosts has one row, for the host your screens last showed, else the first. With `everyHost: true` each host has
 its own row with the host's name on it. Pressing a row opens the screen on that row's host.
 
 ```tsx
@@ -3357,6 +3357,18 @@ export default function contribute(client: PluginClientContext) {
 | `theme`, `host`, `layout` | As in `PluginScreenProps`.                                                      |
 | `workspaceId`, `agentId`  | The tab's workspace and agent IDs.                                              |
 | `openScreen(input)`       | Opens one of this plugin's screens: `{ screenId, params? }`. Unknown IDs throw. |
+
+One card is open at a time, whichever plugin it comes from. Draw your card in full only while `isOpen`, and `null` or a [composer pill](#declarative-composer-pills) otherwise:
+
+| Field              | Meaning                                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `isOpen`           | Your card has the place.                                                                                                   |
+| `open()`           | Takes the place, also from another card. Call it for the user's own tap only.                                              |
+| `wantsOpen(wants)` | Asks for the place, or takes the ask back. The first card that asked opens when the place is free. It never closes a card. |
+| `fold()`           | For the user's tap to fold the card. Leaves the place empty and takes the ask back; the other asks stand.                  |
+| `close()`          | For a card that is done. Leaves the place and takes the ask back. The next card that asked opens.                          |
+
+Paseo remembers the open card and the asks per agent while the app runs. Call `wantsOpen` from an effect, and pass `false` for a card the user folded, or it asks again the next time the tab is drawn. A repeated `wantsOpen(true)` does nothing; to ask anew, for a new item, call it with `false` and then `true`. The next card opens at once in the same spot, so let your buttons ignore a press for a moment after the card opens. On a phone, a card whose plugin also has a pill with `asksUser: true` waits while the user types in the message box: `isOpen` stays `false`, and the card opens when the keyboard goes down or when you call `open()` for a tap on the pill. A card that throws gives the place on, and a pill in the row says that it failed. Apps older than this have none of the five, so check `typeof wantsOpen === "function"` and draw the card as before.
 
 All pinned cards together get at most 60% of the space between the header and the bottom edge, or the keyboard while it is open. Taller content is cut off, so give the root `flexShrink: 1, minHeight: 0`, put long content in a `ScrollView` with `style={{ flexGrow: 0, flexShrink: 1 }}`, and keep buttons outside it. The host adds no spacing: supply a bottom margin, and return `null` when there is nothing to show. Cards are hidden while the composer is full screen, and in `<AgentChat />` embeds, drafts, and archived chats.
 
@@ -4988,6 +5000,8 @@ The track above the composer shows pills alongside Tasks and Subagents and keeps
 ### Declarative composer pills {#declarative-composer-pills}
 
 `client.addComposerPillItem({ id, title, Component })` mounts `Component` for each visible agent tab on the plugin's host and returns a cleanup function. Use it when a pill derives from reactive plugin state or per-agent queries without registering per agent ahead of time.
+
+Pass `asksUser: true` when the pill can hold something that waits for the user, such as an approval or a failure. It then stands at the start of the row, beside open questions, and keeps that place whatever it says. Other pills follow the queue and the work that is running. Older apps ignore the field.
 
 `Component` receives `PluginComposerPillItemProps`:
 

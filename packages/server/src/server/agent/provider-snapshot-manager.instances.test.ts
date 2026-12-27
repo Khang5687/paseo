@@ -62,8 +62,10 @@ describe("provider snapshot manager instances", () => {
     });
   }
 
-  const workEntry = async () =>
-    (await manager.listProviders({ wait: true })).find((entry) => entry.provider === "work");
+  /** Asks for this one provider: a read of all of them also starts the real ones of the machine. */
+  const settledEntry = async (provider: string) =>
+    (await manager.listProviders({ wait: true, providers: [provider] })).at(0);
+  const workEntry = () => settledEntry("work");
 
   const environments = async () => (await manager.listUsageProviders()).environments;
 
@@ -411,8 +413,6 @@ describe("provider snapshot manager instances", () => {
 
   test("deleting a configured plugin provider while its plugin is offline still removes its secret", async () => {
     const own = () => plugin("inst", hooks(), { requiresConfiguration: true });
-    const ownEntry = async () =>
-      (await manager.listProviders({ wait: true })).find((entry) => entry.provider === "inst");
     manager.replacePluginProviders([own()]);
     manager.applyMutableProviderConfig({ inst: {} });
     await manager.setInstanceSecrets("inst", { apiKey: "sk" });
@@ -422,7 +422,7 @@ describe("provider snapshot manager instances", () => {
     manager.replacePluginProviders([own()]);
     manager.applyMutableProviderConfig({ inst: {} });
 
-    expect(await ownEntry()).toMatchObject({
+    expect(await settledEntry("inst")).toMatchObject({
       status: "error",
       instanceSettings: { secretStatus: { apiKey: false } },
     });
@@ -507,7 +507,7 @@ describe("provider snapshot manager instances", () => {
       work: { extends: "inst", label: "Work", instanceSettings: { config: { mode: "managed" } } },
       peer: { extends: "inst", label: "Peer", instanceSettings: { config: { mode: "managed" } } },
     });
-    const listed = workEntry();
+    const listed = manager.listProviders({ wait: true, providers: ["work", "peer"] });
 
     await peerFailed.promise;
     expect(outcomes).toEqual([]);
@@ -648,7 +648,7 @@ describe("provider snapshot manager instances", () => {
     });
     manager.applyMutableProviderConfig({ codex: { enabled: false } });
 
-    const codex = (await manager.listProviders({ wait: true })).find((e) => e.provider === "codex");
+    const codex = await settledEntry("codex");
 
     expect(codex?.instanceSettings?.fields.map((field) => field.key)).toEqual(["config", "apiKey"]);
   });

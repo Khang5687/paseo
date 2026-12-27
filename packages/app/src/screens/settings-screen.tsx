@@ -1092,7 +1092,7 @@ function HostPicker({
       } else if (hovered) {
         backdrop = "surfaceSidebarHover";
       } else {
-        backdrop = layout === "mobile" ? "surface1" : "surfaceSidebar";
+        backdrop = layout === "mobile" ? "surface1" : "canvasSidebar";
       }
       return (
         <>

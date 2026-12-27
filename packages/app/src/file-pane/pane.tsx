@@ -1,26 +1,28 @@
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
-import Download from "lucide-react-native/icons/download";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { getFileNameFromPath } from "@/attachments/utils";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useFileHandle, useFileHandleSnapshot } from "@/file-panels/file";
 import { FilePanelLoading } from "@/file-panels/loading";
 import { FilePanelPicker, useFilePanelChoice } from "@/file-panels";
 import { FilePanelView } from "@/file-panels/view";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
+import { FileCard } from "./file-card";
+import { canOpenWith } from "@/downloads/open-with";
 import { useFileDownload } from "@/hooks/use-file-download";
-import { SendToButton } from "@/send-to/send-to-button";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useHostCopy } from "@/offline-files/host-copy";
+import { fetchDeviceCopy } from "@/offline-files/device-copy";
+import { useDownloadSaved } from "@/offline-files/use-download-saved";
 import { useOfflineFiles, type OfflineFile } from "@/offline-files/store";
 import { useHostRuntimeConnectionStatus, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { getComponentMountKey } from "@/panels/panel-instance-attributes";
 import { saysNoSuchFile } from "@/utils/error-messages";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
-import { formatFileSize } from "@/utils/format-file-size";
 import { OfflineCopyBar } from "@/offline-files/copy-bar";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
 
@@ -59,7 +61,7 @@ export function FilePane({
   });
   const handleDownload = useCallback(() => {
     if (target) {
-      downloadFile({ fileName: path.split(/[\\/]/).pop() ?? path, path: target.path });
+      downloadFile({ fileName: fileNameOf(path), path: target.path });
     }
   }, [downloadFile, path, target]);
   const absolutePath = useMemo(
@@ -84,6 +86,11 @@ export function FilePane({
     offlineCopy,
   });
   const snapshot = useFileHandleSnapshot(handle);
+  const getDeviceCopy = useCallback(
+    async () => offlineCopy ?? (await fetchDeviceCopy(serverId, absolutePath)),
+    [absolutePath, offlineCopy, serverId],
+  );
+  const handleSavedDownload = useDownloadSaved(offlineCopy);
   const targetKey = target ? `${target.cwd}:${target.path}` : null;
   const { panel, oversized, choice } = useFilePanelChoice({
     serverId,
@@ -103,7 +110,8 @@ export function FilePane({
     [location.lineEnd, location.lineStart, path],
   );
 
-  const offlineBar = <OfflineCopyBarFor entry={offlineCopy} />;
+  const handsOff = canOpenWith && snapshot.status === "ready" && !panel;
+  const offlineBar = <OfflineCopyBarFor entry={offlineCopy} actions={!handsOff} />;
   let body;
   if (hostCopy === "tooLarge") {
     body = (
@@ -140,18 +148,15 @@ export function FilePane({
     );
   } else if (!panel) {
     body = (
-      <>
-        <Text style={styles.mutedText}>
-          {oversized
-            ? t("panels.file.tooLargeToDisplay")
-            : t("panels.file.binaryPreviewUnavailable")}
-        </Text>
-        <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
-        <Button variant="outline" leftIcon={Download} onPress={handleDownload}>
-          {t("workspace.fileActions.download")}
-        </Button>
-        <SendToButton serverId={serverId} absolutePath={absolutePath} />
-      </>
+      <FileCard
+        serverId={serverId}
+        path={absolutePath}
+        fileName={fileNameOf(path)}
+        size={snapshot.size}
+        oversized={oversized}
+        getFile={getDeviceCopy}
+        onDownload={offlineCopy ? handleSavedDownload : handleDownload}
+      />
     );
   } else {
     const panelMountKey = panel.builtin
@@ -178,6 +183,10 @@ export function FilePane({
       <View style={styles.centerState}>{body}</View>
     </View>
   );
+}
+
+function fileNameOf(path: string): string {
+  return getFileNameFromPath(path) ?? path;
 }
 
 /**
@@ -211,8 +220,8 @@ function useOfflineStandIn(input: {
   return { offlineCopy, hostCopy };
 }
 
-function OfflineCopyBarFor({ entry }: { entry: OfflineFile | null }) {
-  return entry ? <OfflineCopyBar entry={entry} /> : null;
+function OfflineCopyBarFor({ entry, actions }: { entry: OfflineFile | null; actions: boolean }) {
+  return entry ? <OfflineCopyBar entry={entry} actions={actions} /> : null;
 }
 
 /**
@@ -240,7 +249,10 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
     lineNavigation: null,
   });
   const params = useMemo(() => ({ path: entry.path }), [entry.path]);
+  const getEntry = useCallback(() => Promise.resolve(entry), [entry]);
+  const download = useDownloadSaved(entry);
 
+  const handsOff = canOpenWith && snapshot.status === "ready" && !panel;
   let body;
   if (!handle || snapshot.status === "loading") {
     body = <FilePanelLoading />;
@@ -257,8 +269,14 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
   } else if (!panel) {
     body = (
       <View style={styles.centerState}>
-        <Text style={styles.mutedText}>{t("panels.file.binaryPreviewUnavailable")}</Text>
-        <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
+        <FileCard
+          serverId={entry.serverId}
+          path={entry.path}
+          fileName={fileNameOf(entry.path)}
+          size={snapshot.size}
+          getFile={getEntry}
+          onDownload={canOpenWith ? download : undefined}
+        />
       </View>
     );
   } else {
@@ -280,7 +298,7 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
   }
   return (
     <View style={styles.container} testID="saved-file-pane">
-      <OfflineCopyBar entry={entry} />
+      <OfflineCopyBar entry={entry} actions={!handsOff} />
       {body}
     </View>
   );

@@ -369,6 +369,7 @@ function fakeGithub(
           args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
         const title = `Fork check ${value("build")} tree ${value("tree")}`;
         add(title, left.shift() ?? { fate: "passed", minutes: 10 });
+        github.runs.at(-1).sha = value("sha");
         return null;
       },
     ],
@@ -443,6 +444,8 @@ function fakeGithub(
     const said = say(args, github.runs[Number(args[2]) - 1]);
     return answer(said === null ? "" : JSON.stringify(said));
   };
+  // Main gets a new commit every minute.
+  github.mainAt = (ms) => String(Math.floor((ms - startMs) / minute)).padStart(40, "0");
   github.check = async ({ full = false } = {}) => {
     if (building) {
       await build();
@@ -451,10 +454,12 @@ function fakeGithub(
     return checkCommit({
       root: "/",
       repo: "o/r",
-      sha: "c".repeat(40),
       prs: ["7"],
-      features: [{ pr: 7, title: "seven", tests: ["a.test.ts"] }],
-      head: "c main with #7",
+      pickCommit: () => ({
+        sha: github.mainAt(github.nowMs),
+        head: `${github.mainAt(github.nowMs)} main with #7`,
+        features: [{ pr: 7, title: "seven", tests: ["a.test.ts"] }],
+      }),
       full,
       log: (line) => github.logs.push(line),
       newLogDir: () => mkdtempSync(path.join(dir, "check-")),
@@ -559,10 +564,25 @@ test("rule: a full run that another check did not see gives way within three min
           Math.min(run.endMs, stranger?.endMs ?? 0) -
           Math.max(run.startedMs, stranger?.startedMs ?? 0);
         assert.ok(together <= 3 * minute, `side by side for ${together / minute} min`);
+        assert.equal(run.sha, github.mainAt(run.startedMs), "a run started again on an old commit");
       }
+      assert.match(output, new RegExp(`Commit ${own.at(-1).sha} `), "it names another commit");
       assert.equal(code, own.at(-1).fate === "passed" ? 0 : 1, output);
     }),
   );
+});
+
+test("a full run downloads the grammars unless a file that only the download makes is there", () => {
+  const workflow = readFileSync(
+    path.join(import.meta.dirname, "../.github/workflows/fork-check.yml"),
+    "utf8",
+  );
+  const [, sign] = workflow.match(/^ *grammars=(\S+)$/m);
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: import.meta.dirname, encoding: "utf8" }).trim();
+  const fromRoot = path.join(git("rev-parse", "--show-toplevel"), sign);
+  assert.equal(git("ls-files", fromRoot), "", "it is in git, so the download never runs");
+  assert.equal(git("check-ignore", fromRoot), fromRoot);
 });
 
 test("rule: a pull request is called failed only when a test of its own files failed", async (t) => {

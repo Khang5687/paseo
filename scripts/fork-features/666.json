@@ -1,0 +1,9 @@
+{
+  "pr": 666,
+  "title": "fix(app): a quick second tap on Needs you never hits the card that moved up",
+  "tests": [
+    "packages/app/src/components/ui/moved-press-guard/guard.test.ts",
+    "packages/app/src/needs-you/moved-press.browser.test.tsx",
+    "packages/app/src/questions/questions-track.browser.test.tsx"
+  ]
+}
