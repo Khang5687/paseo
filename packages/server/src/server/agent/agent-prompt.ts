@@ -268,10 +268,10 @@ async function startAgentRunWithPluginRecovery(
   }
 }
 
-/** How message delivery learns of a Stop, tells that a prompt got through, and gives up a start. */
+/** How message delivery learns of a Stop or of a used-up limit, tells that a prompt got through, and gives up a start. */
 export function agentTakeoverHooks(agentManager: AgentManager) {
   return {
-    onStop: (notify: (agentId: string) => void) => agentManager.onStop(notify),
+    onStop: (notify: (agentId: string, error?: string) => void) => agentManager.onStop(notify),
     onPrompt: (agentId: string) => agentManager.supersedePendingResume(agentId),
     cancelStart: (agentId: string) => agentManager.cancelStartingRun(agentId),
   };

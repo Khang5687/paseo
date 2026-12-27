@@ -255,6 +255,7 @@ import {
   type DaemonBackgroundWorkInput,
   type DaemonBackgroundWorkKey,
 } from "./background-work/index.js";
+import { isUsageUsedUp } from "@getpaseo/protocol/agent-error-reason";
 import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
 import { ChatPauses, type PausableChat, type PauseChange } from "./chat-pause.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
@@ -1999,7 +2000,7 @@ export class AgentManager {
   private readonly replacementMutationTails = new Map<string, Promise<void>>();
   private readonly runs = new AgentRunState();
   private readonly subscribers = new Set<SubscriptionRecord>();
-  private readonly stopListeners = new Set<(agentId: string) => void>();
+  private readonly stopListeners = new Set<(agentId: string, error?: string) => void>();
   private pendingResumes: PendingResumes | null = null;
   private queuedFollowUpHook: {
     hasReadyFollowUp: (agentId: string) => boolean;
@@ -2712,10 +2713,11 @@ export class AgentManager {
 
   /**
    * Notify before a turn, running or still owed by a restart, is stopped with no prompt replacing
-   * it: Stop, `cancel_agent`, archive and kill, not a replacing prompt, a reload, or a rewind.
-   * Listeners run before the agent settles.
+   * it: Stop, `cancel_agent`, archive and kill, not a replacing prompt, a reload, or a rewind. Also
+   * when a turn fails because the account's usage is used up, with that `error`: the next turn
+   * would fail too. Listeners run before the agent settles.
    */
-  onStop(listener: (agentId: string) => void): () => void {
+  onStop(listener: (agentId: string, error?: string) => void): () => void {
     this.stopListeners.add(listener);
     return () => this.stopListeners.delete(listener);
   }
@@ -10564,6 +10566,10 @@ export class AgentManager {
       agent.lifecycle = "error";
     }
     agent.lastError = event.error;
+    // A refused start has no turn id, and reaches its sender as an error.
+    if (eventTurnId && !options?.fromHistory && isUsageUsedUp(event.error)) {
+      for (const listener of this.stopListeners) listener(agent.id, event.error);
+    }
     this.resolvePendingPermissionsForAgent(agent, event.provider, options, "Turn failed");
     await this.appendSystemErrorTimelineMessage(
       agent,
