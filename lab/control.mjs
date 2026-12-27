@@ -633,6 +633,102 @@ async function pinch(variant) {
     picture(at("failed"));
   }
 }
+/** What was not tried yet: two awkward PDFs, folders that are not on the phone, links to a line. */
+async function varied(variant) {
+  const at = (step) => `${variant}-varied-${step}`;
+  const step = async (name, run) => {
+    try {
+      await clean();
+      await run();
+    } catch (error) {
+      failed = true;
+      console.log(at(name), "FAILED", error.message);
+      picture(at(`${name}-failed`));
+      shell("am force-stop com.google.android.documentsui");
+    }
+  };
+  const words = async () => (await ask("texts")).map((text) => text.words);
+  await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
+  await ask("skin", { skin: "bright" });
+  await step("password", async () => {
+    await openFromChat("password.pdf");
+    picture(at("password"));
+    console.log(at("password"), JSON.stringify((await words()).slice(-14)));
+    await tapText(/^Open with$/);
+    await listOfApps(at("password-list"));
+  });
+  await step("bad-pages", async () => {
+    await openFromChat("bad-pages.pdf");
+    await sleep(2000);
+    picture(at("bad-pages-0"));
+    for (let swipe = 1; swipe <= 8; swipe += 1) {
+      shell("input swipe 540 1900 540 900 700");
+      await sleep(1800);
+      picture(at(`bad-pages-${swipe}`));
+    }
+    console.log(at("bad-pages"), JSON.stringify((await words()).slice(-6)), "frames at rest", await framesWhileStill());
+  });
+  const line = async (link, name) => {
+    await tapText(new RegExp(`^${link}$`), { side: "left" });
+    await sleep(5000);
+    picture(at(name));
+    const shown = texts().filter((text) => /^export const line/.test(text)).map((text) => Number(text.match(/\d+/)[0]));
+    const wanted = Number(link.split(":")[1]);
+    console.log(at(name), "wanted", wanted, "shows", shown[0], "to", shown.at(-1), shown.includes(wanted) ? "OK" : "WRONG");
+    if (!shown.includes(wanted)) failed = true;
+  };
+  for (const [name, root] of [["Cloud", "cloud"], ["Cloud plus", "plus"], ["Full cloud", "full"]]) {
+    const folder = `/data/data/lab.cloud/files/${root}/Work`;
+    await step(root, async () => {
+      shell("logcat -c");
+      await ask("route", { path: "/settings/chat" });
+      await showFolder();
+      shell("pm clear com.google.android.documentsui");
+      await tapText(/^(Change|Choose)$/);
+      await pickFolder(["Show roots", name, "Work"], at(`${root}-pick`));
+      await sleep(2000);
+      picture(at(`${root}-settings`));
+      for (const file of root === "full" ? ["report.docx"] : ["report.docx", "report.docx", "big.zip", LETTER]) {
+        await clean();
+        await openFromChat(file);
+        const [x, y, w, h] = (await ask("texts")).find((text) => text.words === "Download").box;
+        shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+        const start = Date.now();
+        while (Date.now() - start < 60_000 && (await ask("boxes", { pattern: "^download-note$" })).length === 0) await sleep(150);
+        picture(at(`${root}-${file}-note`));
+        console.log(at(root), file, "note after", Date.now() - start, "ms", JSON.stringify((await words()).filter((text) => /Saved to|could not|failed|full/i.test(text))));
+        if (file === LETTER) {
+          await tapText(/^Open with$/, { left: 2 });
+          await listOfApps(at(`${root}-list`));
+          await tapText(/LibreOffice/);
+          await sleep(12_000);
+          picture(at(`${root}-libreoffice`));
+          console.log(at(root), "in front:", inFront().trim());
+        }
+        await sleep(4000);
+        for (const row of shell(`find ${folder} -type f -exec sha256sum {} +`).trim().split("\n").filter(Boolean))
+          console.log("  ", row.slice(66), row.slice(0, 64) === sha(`${dir}/${file}`) ? `same bytes as ${file}` : `not ${file}`);
+      }
+      console.log(shell("logcat -d -s LabCloud:I | cut -c34-").trim());
+    });
+  }
+  await step("lines", async () => {
+    await ask("forget");
+    for (const [link, name] of [["long.ts:300", "line-1"], ["long.ts:20", "line-2"], ["long.ts:300", "line-3"]]) {
+      await launch();
+      await ask("go", { serverId, workspaceId: chats.Files });
+      await sleep(3000);
+      await line(link, name);
+    }
+    await launch();
+    await ask("go", { serverId, workspaceId: chats.Files });
+    await sleep(4000);
+    execFileSync("bash", ["-c", "pkill -9 -f packages/server/dist; true"]);
+    await sleep(8000);
+    picture(at("away"));
+    await line("long.ts:300", "line-4-away");
+  });
+}
 async function pdfs(variant, link) {
   const at = (step) => `${variant}-${link}-pdf-${step}`;
   const place = async () =>
@@ -740,6 +836,10 @@ for (const variant of variants) {
         await pdfs(variant, link);
         // Last: on its side the PDF moves to a tab, which stays open.
         if (link === "direct") await bigScreens(variant);
+        continue;
+      }
+      if (LAB.startsWith("v")) {
+        if (link === "direct") await varied(variant);
         continue;
       }
       if (LAB.startsWith("s")) {

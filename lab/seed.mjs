@@ -73,13 +73,28 @@ function pdf(pages) {
 writeFileSync(`${dir}/one-page.pdf`, pdf(1));
 writeFileSync(`${dir}/hundred-pages.pdf`, pdf(100));
 writeFileSync(`${dir}/broken.pdf`, randomBytes(3000));
-const OPENS = ["one-page.pdf", "hundred-pages.pdf", "broken.pdf", "Thư gửi Ken (1).docx", "model.xyz"];
+execFileSync("qpdf", ["--encrypt", "geheim", "eigenaar", "256", "--", `${dir}/one-page.pdf`, `${dir}/password.pdf`]);
+/** Seven pages: the fourth is no page at all, the sixth is a page whose drawing is junk. */
+function badPages() {
+  let bytes = Buffer.from(pdf(7), "latin1");
+  const swap = (from, to, by) => {
+    const start = bytes.indexOf(from) + from.length;
+    const end = bytes.indexOf(to, start);
+    by(bytes.subarray(start, end));
+  };
+  swap("\n11 0 obj\n", "\nendobj", (body) => body.fill(" ") && body.write("null"));
+  swap("\n14 0 obj\n", "\nendobj", (body) => randomBytes(body.indexOf("\nendstream") - body.indexOf("stream\n") - 7).copy(body, body.indexOf("stream\n") + 7));
+  return bytes;
+}
+writeFileSync(`${dir}/bad-pages.pdf`, badPages());
+writeFileSync(`${dir}/long.ts`, Array.from({ length: 400 }, (_, n) => `export const line${n + 1} = ${n + 1};`).join("\n"));
+const OPENS = ["one-page.pdf", "hundred-pages.pdf", "broken.pdf", "password.pdf", "bad-pages.pdf", "Thư gửi Ken (1).docx", "model.xyz"];
 const git = (...rest) =>
   execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t.t", ...rest]);
 git("init", "-q", "-b", "main");
 git("add", "README.md");
 git("commit", "-qm", "init");
-const reply = ["The files are ready.", ...[...OPENS, ...Object.keys(FILES)].map((name) => `[${name}](<${dir}/${name}>)`)];
+const reply = ["The files are ready.", "`long.ts:300`", "`long.ts:20`", ...[...OPENS, ...Object.keys(FILES)].map((name) => `[${name}](<${dir}/${name}>)`)];
 const made = await client.createWorkspace({
   source: { kind: "directory", path: dir },
   title: "Files",
