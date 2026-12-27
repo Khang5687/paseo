@@ -38,15 +38,19 @@ export type HostConnectionNotice =
   | { kind: "none" }
   | { kind: "refused"; rejection: NonNullable<HostRuntimeSnapshot["helloRejection"]> }
   | { kind: "restarting" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string }
+  /** Nothing of its own to say: the page shows its own offline notice in the same slot. */
+  | { kind: "fallback" };
 
 /**
  * What a host page says about its connection. A restart the user asked for drops the connection for
  * a while, which is no error. A host that refuses this app needs the user, restarting or not.
+ * There is one notice at a time; the page's own (`hasFallback`) comes last.
  */
 export function describeHostConnection(
   snapshot: Pick<HostRuntimeSnapshot, "connectionStatus" | "lastError" | "helloRejection"> | null,
   restarting: boolean,
+  hasFallback = false,
 ): { status: HostRuntimeConnectionStatus; notice: HostConnectionNotice } {
   const status = snapshot?.connectionStatus ?? "connecting";
   if (snapshot?.helloRejection) {
@@ -58,5 +62,6 @@ export function describeHostConnection(
       : { status: "connecting", notice: { kind: "restarting" } };
   }
   const message = snapshot?.lastError?.trim();
-  return { status, notice: message ? { kind: "error", message } : { kind: "none" } };
+  if (message) return { status, notice: { kind: "error", message } };
+  return { status, notice: { kind: hasFallback ? "fallback" : "none" } };
 }

@@ -1,5 +1,6 @@
 import { ChangedFileReaderHeader } from "@/changed-file-reader/header";
 import { useChangedFileBeside } from "@/changed-file-reader/store";
+import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
 import type { ChangedFile, DiffFileHeader } from "@/git/diff-snapshot";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { floatingActionsClearance } from "@/components/ui/floating-action-button";
@@ -637,13 +638,14 @@ function ChangesToolbarRow({
   /** What the row's last control paints, so it can pad to the shared trailing rail. */
   trailing: ToolbarTrailingControl;
 }) {
+  const surfaceStyles = useSidebarSurfaceStyles();
   const toolbarStyle = useMemo(
     () => [
       styles.changesToolbar,
       { paddingRight: paneContentToolbarTrailingPadding(compact, trailing) },
-      sidebarSurface ? styles.changesToolbarSidebar : null,
+      sidebarSurface ? surfaceStyles.base : null,
     ],
-    [compact, sidebarSurface, trailing],
+    [compact, sidebarSurface, surfaceStyles.base, trailing],
   );
   return (
     <PaneContentToolbar style={toolbarStyle} testID={testID}>
@@ -2209,9 +2211,6 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
     paddingLeft: theme.spacing[2],
-  },
-  changesToolbarSidebar: {
-    backgroundColor: theme.colors.canvasSidebar,
   },
   changesToolbarIdentity: {
     flex: 1,

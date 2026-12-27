@@ -1,5 +1,5 @@
 import type pino from "pino";
-import { OpenAI } from "openai";
+import type { OpenAI } from "openai";
 import { Readable } from "node:stream";
 import { parsePcmRateFromFormat } from "../../audio.js";
 import type {
@@ -7,6 +7,7 @@ import type {
   SpeechSynthesisOptions,
   TextToSpeechProvider,
 } from "../../speech-provider.js";
+import { createOpenAiClient, resolveOpenAiClientTarget } from "./config.js";
 
 export type { SpeechStreamResult };
 
@@ -28,7 +29,7 @@ function resolveResponseFormat(
 }
 
 export interface TTSConfig {
-  apiKey: string;
+  apiKey?: string;
   baseUrl?: string;
   model?: "tts-1" | "tts-1-hd" | (string & {});
   voice?: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer" | (string & {});
@@ -36,6 +37,7 @@ export interface TTSConfig {
 }
 
 export class OpenAITTS implements TextToSpeechProvider {
+  public readonly id = "openai" as const;
   private readonly openaiClient: OpenAI;
   private readonly config: TTSConfig;
   private readonly logger: pino.Logger;
@@ -48,10 +50,7 @@ export class OpenAITTS implements TextToSpeechProvider {
       ...ttsConfig,
     };
     this.logger = parentLogger.child({ module: "agent", provider: "openai", component: "tts" });
-    this.openaiClient = new OpenAI({
-      apiKey: ttsConfig.apiKey,
-      ...(ttsConfig.baseUrl ? { baseURL: ttsConfig.baseUrl } : {}),
-    });
+    this.openaiClient = createOpenAiClient(resolveOpenAiClientTarget(ttsConfig));
 
     this.logger.info(
       { voice: this.config.voice, model: this.config.model, format: this.config.responseFormat },

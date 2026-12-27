@@ -9,6 +9,7 @@ import type { ProjectIconSource } from "@getpaseo/protocol/messages";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { SheetActions } from "@/components/sheet-actions";
 import { ProjectIconView } from "@/components/project-icon-view";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { ControlSize } from "@/components/ui/control-geometry";
 import { Field, FormTextInput } from "@/components/ui/form-field";
@@ -28,7 +29,8 @@ import { readUploadSourceBytes } from "@/attachments/upload-source";
 /** One host's copy of the project. A save writes the same name and icon to every target. */
 export interface ProjectEditTarget {
   projectId: string;
-  client: DaemonClient;
+  /** `null` while the host has no connection. */
+  client: DaemonClient | null;
 }
 
 export interface ProjectEditSheetProps {
@@ -36,6 +38,7 @@ export interface ProjectEditSheetProps {
   onClose: () => void;
   targets: readonly ProjectEditTarget[];
   projectViewKey: string;
+  isOffline?: boolean;
   /** False on hosts that predate custom project icons — the icon field is hidden. */
   supportsCustomIcon: boolean;
   snapshot: ProjectEditFormSnapshot;
@@ -47,6 +50,7 @@ export function ProjectEditSheet({
   onClose,
   targets,
   projectViewKey,
+  isOffline = false,
   supportsCustomIcon,
   snapshot,
 }: ProjectEditSheetProps) {
@@ -57,9 +61,15 @@ export function ProjectEditSheet({
   const size: ControlSize = "md";
   const [form] = useState(() => openProjectEditForm(snapshot));
   const state = useSyncExternalStore(form.subscribe, form.getState, form.getState);
+  const offline = isOffline || targets.some((target) => !target.client);
 
   const mutation = useMutation({
-    mutationFn: (submission: ProjectEditSubmission) => submitProjectEdit({ targets, submission }),
+    mutationFn: (submission: ProjectEditSubmission) => {
+      if (offline) {
+        throw new Error(t("workspace.terminal.hostDisconnected"));
+      }
+      return submitProjectEdit({ targets, submission });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast.show(t("settings.project.edit.savedToast"), { variant: "success" });
@@ -75,8 +85,9 @@ export function ProjectEditSheet({
   }, [isSaving, onClose]);
 
   const handleSubmit = useCallback(() => {
+    if (offline) return;
     mutation.mutate(state.submission);
-  }, [mutation, state.submission]);
+  }, [mutation, offline, state.submission]);
 
   const chooseImage = useCallback(async () => {
     const file = (await pickFiles())?.[0];
@@ -103,7 +114,7 @@ export function ProjectEditSheet({
         <Button
           variant="default"
           onPress={handleSubmit}
-          disabled={!state.canSubmit}
+          disabled={offline || !state.canSubmit}
           loading={isSaving}
           testID="project-edit-save"
         >
@@ -111,7 +122,7 @@ export function ProjectEditSheet({
         </Button>
       </SheetActions>
     ),
-    [handleClose, handleSubmit, isSaving, state.canSubmit, t],
+    [handleClose, handleSubmit, isSaving, offline, state.canSubmit, t],
   );
 
   return (
@@ -123,6 +134,14 @@ export function ProjectEditSheet({
       desktopMaxWidth={440}
       testID="project-edit-sheet"
     >
+      {offline ? (
+        <Alert
+          size="sm"
+          variant="warning"
+          title={t("workspace.terminal.hostDisconnected")}
+          testID="project-edit-offline-alert"
+        />
+      ) : null}
       <Field
         label={t("settings.project.edit.name")}
         error={state.error?.scope === "name" ? state.error.message : null}
@@ -232,6 +251,7 @@ export async function submitProjectEdit(input: {
 
   const source = icon ? await step("icon", () => acquireIconSource(icon)) : null;
   for (const { client, projectId } of targets) {
+    if (!client) continue;
     if (rename) {
       await step("name", () => client.renameProject(projectId, rename.customName));
     }

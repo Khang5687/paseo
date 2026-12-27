@@ -123,6 +123,7 @@ describe("MistralTTS", () => {
   ])("behind the fallback, %s gives the sentence to the local voice", async (_n, respond, why) => {
     const { tts } = voxtral(respond);
     const local = {
+      id: "fake",
       synthesizeSpeech: vi.fn(async () => ({ stream: Readable.from([]), format: "local" })),
     };
 

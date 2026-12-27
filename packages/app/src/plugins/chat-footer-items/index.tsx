@@ -25,9 +25,11 @@ interface ChatFooterItemTarget {
 export function PluginChatFooterItems({
   serverId,
   agentId,
+  workspaceId,
 }: {
   serverId: string;
   agentId: string;
+  workspaceId?: string;
 }) {
   const installed = useInstalledPlugins();
   const targets = useMemo<ChatFooterItemTarget[]>(
@@ -37,7 +39,7 @@ export function PluginChatFooterItems({
         .flatMap((plugin) => plugin.chatFooterItems.map((item) => ({ plugin, item }))),
     [installed, serverId],
   );
-  const target = useMemo(() => ({ agentId }), [agentId]);
+  const target = useMemo(() => ({ agentId, workspaceId }), [agentId, workspaceId]);
   if (targets.length === 0) return null;
   return (
     <InsideChatFooterContext.Provider value={true}>

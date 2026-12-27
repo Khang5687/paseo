@@ -85,10 +85,19 @@ export interface TerminalLocalFileLinkSource {
 
 export type TerminalLocalFileLinkTarget = InlinePathTarget;
 
+export type TerminalReplayCommitResult = "committed" | "discarded";
+
 export interface TerminalEmulatorHandle {
   find?: TerminalFindHandle;
   writeOutput: (data: TerminalOutputData) => void;
-  replay: (event: import("@getpaseo/client").TerminalReplayEvent) => void;
+  /**
+   * Applies a replay event. On `"end"`, returns a promise settling with `"committed"` once
+   * the replacement view is painted/applied, `"discarded"` if cancelled or unmounted, or
+   * `undefined` when the renderer ref is not mounted.
+   */
+  replay: (
+    event: import("@getpaseo/client").TerminalReplayEvent,
+  ) => Promise<TerminalReplayCommitResult> | void;
   paste: (text: string) => void;
   copySelection: (clipboard: TerminalClipboardWriter) => Promise<string>;
   clear: () => void;
@@ -104,8 +113,9 @@ export interface TerminalEmulatorHandle {
 export interface TerminalEmulatorProps {
   ref: Ref<TerminalEmulatorHandle>;
   streamKey: string;
-  supportsTerminalInputModeReplay: boolean;
+  supportsTerminalInputModeReplay: boolean | null;
   characterWidths: TerminalCharacterWidths;
+  allowPaste?: boolean;
   testId?: string;
   terminalTheme: TerminalTheme;
   scrollbackLines: number;

@@ -26,6 +26,7 @@ export default function NewWorkspaceRoute() {
     draftId?: string;
     noProject?: string;
     picked?: string;
+    launch?: string;
   }>();
   const router = useRouter();
   const serverId = typeof params.serverId === "string" ? params.serverId : "";
@@ -34,6 +35,7 @@ export default function NewWorkspaceRoute() {
   const projectId = typeof params.projectId === "string" ? params.projectId : undefined;
   const draftId = typeof params.draftId === "string" ? params.draftId : undefined;
   const noProject = params.noProject === "1";
+  const launch = typeof params.launch === "string" ? params.launch : undefined;
   // Picking a project writes it into this address, which keeps the form. A project's "+" opens an
   // address without a pick, for a form of that project again. "New workspace" names no project, so
   // the form on screen stays as it is.
@@ -53,6 +55,7 @@ export default function NewWorkspaceRoute() {
     draftId ?? null,
     noProject,
     form.opened,
+    launch ?? null,
   ]);
 
   // The shell remounts this route when the viewport crosses the compact breakpoint;
@@ -87,6 +90,7 @@ export default function NewWorkspaceRoute() {
             pickedProject={pickedProject}
             draftKey={draftKey}
             onPickProject={handlePickProject}
+            launch={launch}
           />
         </ComposerEditingScope>
       </WorkspaceComposerEditingSessionsProvider>

@@ -691,6 +691,8 @@ export class WorkspaceDirectory {
         !agent.background &&
         this.deps.isProviderVisibleToClient(agent.provider),
     );
+    const activeAgentsById = new Map(activeAgents.map((agent) => [agent.id, agent] as const));
+    const resolveRoot = createWorkspaceRootResolver((id) => activeAgentsById.get(id));
     const statusHolders = new Map<string, WorkspaceStatusHolder>(
       input.records.map((workspace) => [
         workspace.workspaceId,
@@ -699,6 +701,7 @@ export class WorkspaceDirectory {
     );
     this.applyAgentBucketContributions({
       activeAgents,
+      resolveRoot,
       descriptorsByWorkspaceId: statusHolders,
     });
     const activityEntriesByWorkspaceId = this.applyTerminalContributions(
@@ -707,6 +710,8 @@ export class WorkspaceDirectory {
     );
     this.applySubagentContributions({
       activeAgents,
+      activeAgentsById,
+      resolveRoot,
       providerSubagentActivity,
       statusHolders,
     });
@@ -770,11 +775,13 @@ export class WorkspaceDirectory {
   // running because of them. The client shows the count beside it.
   private applySubagentContributions(params: {
     activeAgents: AgentSnapshotPayload[];
+    activeAgentsById: ReadonlyMap<string, AgentSnapshotPayload>;
+    resolveRoot: (agent: AgentSnapshotPayload) => AgentSnapshotPayload | null;
     providerSubagentActivity: ProviderSubagentWorkspaceActivity[];
     statusHolders: Map<string, WorkspaceStatusHolder>;
   }): void {
-    const { activeAgents, providerSubagentActivity, statusHolders } = params;
-    const activeAgentsById = new Map(activeAgents.map((agent) => [agent.id, agent] as const));
+    const { activeAgents, activeAgentsById, resolveRoot, providerSubagentActivity, statusHolders } =
+      params;
     const runningCountByWorkspaceId = new Map<string, number>();
     const countRunning = (workspaceId: string | undefined) => {
       if (!workspaceId || !statusHolders.has(workspaceId)) {
@@ -790,7 +797,7 @@ export class WorkspaceDirectory {
       if (!isAgentBusy(agent)) {
         continue;
       }
-      const workspaceAgent = resolveWorkspaceRootAgent(agent, activeAgentsById);
+      const workspaceAgent = resolveRoot(agent);
       if (workspaceAgent && workspaceAgent.id !== agent.id) {
         countRunning(workspaceAgent.workspaceId);
       }
@@ -804,7 +811,7 @@ export class WorkspaceDirectory {
       if (!parent) {
         continue;
       }
-      countRunning(resolveWorkspaceRootAgent(parent, activeAgentsById)?.workspaceId);
+      countRunning(resolveRoot(parent)?.workspaceId);
     }
 
     for (const [workspaceId, count] of runningCountByWorkspaceId) {
@@ -829,12 +836,13 @@ export class WorkspaceDirectory {
   // are handled by `applySubagentContributions`.
   private applyAgentBucketContributions(params: {
     activeAgents: AgentSnapshotPayload[];
+    resolveRoot: (agent: AgentSnapshotPayload) => AgentSnapshotPayload | null;
     descriptorsByWorkspaceId: Map<string, WorkspaceStatusHolder>;
   }): void {
-    const { activeAgents, descriptorsByWorkspaceId } = params;
-    const activeAgentsById = new Map(activeAgents.map((agent) => [agent.id, agent] as const));
+    const { activeAgents, resolveRoot, descriptorsByWorkspaceId } = params;
+
     for (const agent of activeAgents) {
-      const workspaceAgent = resolveWorkspaceRootAgent(agent, activeAgentsById);
+      const workspaceAgent = resolveRoot(agent);
       if (!workspaceAgent) {
         continue;
       }
@@ -1806,25 +1814,54 @@ export function resolveWorkspaceRootAgent(
   agent: AgentSnapshotPayload,
   activeAgentsById: ReadonlyMap<string, AgentSnapshotPayload>,
 ): AgentSnapshotPayload | null {
-  const seen = new Set<string>([agent.id]);
+  return walkWorkspaceParents(agent, (id) => activeAgentsById.get(id));
+}
+
+type LookupAgent = (id: string) => AgentSnapshotPayload | undefined;
+
+// Each resolver belongs to one active-agent snapshot.
+export function createWorkspaceRootResolver(lookup: LookupAgent) {
+  const roots = new Map<string, AgentSnapshotPayload | null>();
+  return (agent: AgentSnapshotPayload) => walkWorkspaceParents(agent, lookup, roots);
+}
+
+function walkWorkspaceParents(
+  agent: AgentSnapshotPayload,
+  lookup: LookupAgent,
+  roots?: Map<string, AgentSnapshotPayload | null>,
+): AgentSnapshotPayload | null {
+  let seen: Set<string> | undefined;
   let current = agent;
+  let root: AgentSnapshotPayload | null;
 
   while (true) {
+    const cached = roots?.get(current.id);
+    if (cached !== undefined) {
+      root = cached;
+      break;
+    }
     const parentAgentId = getParentAgentIdFromLabels(current.labels);
     if (!parentAgentId) {
-      return current;
+      root = current;
+      break;
     }
-    if (seen.has(parentAgentId)) {
-      return null;
+    if (parentAgentId === current.id || seen?.has(parentAgentId)) {
+      root = null;
+      break;
     }
-    const parent = activeAgentsById.get(parentAgentId);
+    const parent = lookup(parentAgentId);
     // A parent this daemon does not have, such as one on another host, leaves `current` as the root.
     if (!parent || parent.workspaceId !== current.workspaceId) {
-      return current;
+      root = current;
+      break;
     }
-    seen.add(parentAgentId);
+    (seen ??= new Set()).add(current.id);
     current = parent;
   }
+  if (roots && seen) {
+    for (const id of seen) roots.set(id, root);
+  }
+  return root;
 }
 
 export interface WorkspaceObservationPriorityInput {

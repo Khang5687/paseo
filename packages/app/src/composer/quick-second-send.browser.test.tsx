@@ -81,6 +81,7 @@ beforeAll(async () => {
 afterAll(unmountFromApp);
 
 const DRAFT_KEY = `agent:${HOST}:${CHAT}`;
+const DICTATION_TARGET = { key: DRAFT_KEY, sendsTo: DRAFT_KEY, open: null };
 /** What the host does with the first message of a new chat, when the box is one of a new chat. */
 let makeNewChat: (() => Promise<void>) | null = null;
 const keepDraft = () => keepDraftOnDevice(DRAFT_KEY);
@@ -91,6 +92,7 @@ function Chat() {
     <Composer
       agentId={CHAT}
       serverId={HOST}
+      dictationTarget={DICTATION_TARGET}
       isPaneFocused
       textSource={draft.textSource}
       onChangeText={draft.editText}

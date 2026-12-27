@@ -30,7 +30,7 @@ import {
   type SelectFieldOption,
 } from "@/components/ui/select-field";
 import { useToast } from "@/contexts/toast-context";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { queryClient } from "@/data/query-client";
 import { useNoteComposerStore, type NoteDraft } from "@/notes/composer-store";
 import {
@@ -165,18 +165,13 @@ function useAgentOptions(
 
 /** Every terminal on the host, the note's own workspace first. */
 function useTerminalOptions(serverId: string, anchorWorkspaceId: string | undefined) {
-  const { t } = useTranslation();
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
-  const query = useFetchQuery(
+  const query = useHostQuery(
     {
+      serverId,
       queryKey: ["notes-composer-terminals", serverId],
-      enabled: client !== null,
       dataShape: "list",
       staleTimeMs: TERMINALS_STALE_MS,
-      queryFn: async () => {
-        if (!client) throw new Error(t("notes.offline"));
-        return client.listTerminals();
-      },
+      read: (client) => client.listTerminals(),
     },
     queryClient,
   );
@@ -193,7 +188,7 @@ function useTerminalOptions(serverId: string, anchorWorkspaceId: string | undefi
       description: terminal.cwd ? shortenPath(terminal.cwd) : undefined,
     }));
   }, [anchorWorkspaceId, query.data]);
-  return { options, loading: client !== null && query.isPending };
+  return { options, loading: query.isLoading };
 }
 
 interface NoteComposerSheetProps {

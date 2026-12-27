@@ -16,7 +16,7 @@ Fork-only: it needs the `sideTopics` host feature (`server_info.features.sideTop
   `✕` offers Undo for 6 seconds. The host deletes the topic only when that offer is gone
   (`side-topics/close-with-undo.ts`), so an app that dies in between keeps the topic, and another
   device still shows it until then.
-- **Chat menu.** `By the way`, under Pause in every [chat menu](menus.md#the-chat-menu), with the
+- **Chat menu.** `By the way`, under Pause in every [chat menu](design.md#the-chat-menu), with the
   number of topics and a dot while an answer is unread (`side-topics/menu-item.tsx`). It is there
   with no topics too, and opens the empty panel. From another chat's sidebar menu it goes to that
   chat first.

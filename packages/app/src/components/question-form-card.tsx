@@ -611,7 +611,7 @@ function QuestionForm({
     setSelections(next.selections);
     setOtherTexts(next.otherTexts);
     setFiles(next.files);
-    // The editing surface owns its text and never replays state (docs/forms.md).
+    // The editing surface owns its text and never replays state.
     otherInputRef.current?.replaceText(next.otherTexts[activeIndexRef.current] ?? "");
   }, []);
   const markEdited = useQuestionFormDraftSync({
@@ -671,9 +671,9 @@ function QuestionForm({
       markEdited();
 
       // Single-select: an option and a custom answer replace each other, as in Claude Code.
-      // Multi-select keeps both. The editing surface owns its text and never replays state
-      // (docs/forms.md), so clearing state alone would leave stale text on screen that
-      // submit ignores; clear the surface explicitly.
+      // Multi-select keeps both. The editing surface owns its text and never replays state,
+      // so clearing state alone would leave stale text on screen that submit ignores;
+      // clear the surface explicitly.
       if (!multiSelect && otherTexts[qIndex]) {
         setOtherTexts((prev) => {
           const nextTexts = { ...prev };
@@ -1067,7 +1067,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   optionPreviewText: {
     lineHeight: 20,
-    ...(isWeb ? { whiteSpace: "pre-wrap", overflowWrap: "break-word" } : null),
   },
   selectionControl: {
     width: 18,

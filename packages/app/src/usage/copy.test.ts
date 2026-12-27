@@ -4,9 +4,12 @@ import { usageCopy } from "./copy";
 test.each([
   [
     { kind: "expired", expiresAt: "2026-10-01T09:00:00Z", refreshedBy: "claude" },
-    "Login expired 3h ago. Run claude to refresh it.",
+    "Sign-in expired 3h ago. Run claude to refresh it.",
   ],
-  [{ kind: "expired", expiresAt: "2026-10-01T09:00:00Z" }, "Login expired 3h ago. Sign in again."],
+  [
+    { kind: "expired", expiresAt: "2026-10-01T09:00:00Z" },
+    "Sign-in expired 3h ago. Sign in again.",
+  ],
   [
     { kind: "rejected", status: 403, refreshedBy: "codex" },
     "Your login no longer works. Run codex to refresh it.",

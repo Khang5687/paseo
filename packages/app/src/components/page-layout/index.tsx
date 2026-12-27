@@ -1,12 +1,15 @@
 import { AppearanceText as Text } from "@/appearance/text";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   Platform,
   ScrollView,
   View,
   type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   type PressableStateCallbackType,
+  type ScrollViewProps,
 } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,17 +18,19 @@ import { BackHeader } from "@/components/headers/back-header";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { withContentDrag } from "@/components/ui/content-drag";
+import { TITLE_GAP } from "@/components/ui/control-geometry";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { useDragScrollContainer } from "@/dnd";
 import { KeyboardReservation, KeyboardTranslateView } from "@/keyboard/shift";
 import { ICON_SIZE, SPACING, type Theme } from "@/styles/theme";
 
 export const PAGE_LAYOUT_WIDE_MAX_WIDTH = 1080;
 
 // Rows on a page drag to reorder, so the page stops scrolling while a drag holds the touch.
-const PageScrollView =
-  Platform.OS === "android"
-    ? withContentDrag(KeyboardAwareScrollView)
-    : withContentDrag(ScrollView);
+// Typed as the `ScrollView` both are, so a caller can hold a ref to either.
+const PageScrollView = (
+  Platform.OS === "android" ? withContentDrag(KeyboardAwareScrollView) : withContentDrag(ScrollView)
+) as ReturnType<typeof withContentDrag<ScrollViewProps & { bottomOffset?: number }, ScrollView>>;
 
 interface PageLayoutProps {
   title?: string;
@@ -36,12 +41,18 @@ interface PageLayoutProps {
   testID?: string;
   titleTestID?: string;
   descriptionTestID?: string;
+  /** Cuts the description to one line, for a column too narrow to hold it. */
+  descriptionLines?: 1;
   /** Controls for the whole page: right of the title on desktop, in the back header on compact. */
   actions?: ReactNode;
   /** `wide` for pages that lay content out in a grid, such as a gallery. Defaults to a reading column. */
   width?: "default" | "wide";
   /** Controls that stay in view under the scrolling content and above the keyboard, such as Save. */
   footer?: ReactNode;
+  /** For a caller that restores where the page was scrolled to. */
+  scroll?: Pick<ScrollViewProps, "onScroll" | "onContentSizeChange" | "scrollEventThrottle"> & {
+    ref: Ref<ScrollView>;
+  };
   children: ReactNode;
 }
 
@@ -57,9 +68,11 @@ export function PageLayout({
   testID,
   titleTestID,
   descriptionTestID,
+  descriptionLines,
   actions,
   width = "default",
   footer,
+  scroll,
   children,
 }: PageLayoutProps) {
   const isCompact = useIsCompactFormFactor();
@@ -71,6 +84,39 @@ export function PageLayout({
   const handleFooterLayout = useCallback((event: LayoutChangeEvent) => {
     setFooterHeight(event.nativeEvent.layout.height);
   }, []);
+  const internalScrollRef = useRef<ScrollView>(null);
+  const externalScrollRef = scroll?.ref;
+  const setScrollRef = useCallback(
+    (node: ScrollView | null) => {
+      internalScrollRef.current = node;
+      if (typeof externalScrollRef === "function") {
+        externalScrollRef(node);
+      } else if (externalScrollRef && "current" in externalScrollRef) {
+        externalScrollRef.current = node;
+      }
+    },
+    [externalScrollRef],
+  );
+  const { scrollProps: dragScrollProps, ScrollScope } = useDragScrollContainer({
+    scrollRef: internalScrollRef,
+    axis: "vertical",
+  });
+  const externalOnScroll = scroll?.onScroll;
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      dragScrollProps.onScroll(event);
+      externalOnScroll?.(event);
+    },
+    [dragScrollProps, externalOnScroll],
+  );
+  const externalOnContentSizeChange = scroll?.onContentSizeChange;
+  const handleContentSizeChange = useCallback(
+    (contentWidth: number, contentHeight: number) => {
+      dragScrollProps.onContentSizeChange(contentWidth, contentHeight);
+      externalOnContentSizeChange?.(contentWidth, contentHeight);
+    },
+    [dragScrollProps, externalOnContentSizeChange],
+  );
   const showTitle = !isCompact && title !== undefined;
   let pageHeader: ReactNode = null;
   if (showTitle) {
@@ -81,11 +127,16 @@ export function PageLayout({
         actions={actions}
         testID={titleTestID}
         descriptionTestID={descriptionTestID}
+        descriptionLines={descriptionLines}
       />
     );
   } else if (description) {
     pageHeader = (
-      <Text style={styles.compactDescription} testID={descriptionTestID}>
+      <Text
+        style={styles.compactDescription}
+        numberOfLines={descriptionLines}
+        testID={descriptionTestID}
+      >
         {description}
       </Text>
     );
@@ -99,19 +150,27 @@ export function PageLayout({
         <MenuHeader borderless showsVisitHistory={false} />
       )}
       <PageScrollView
+        ref={setScrollRef}
+        onScroll={handleScroll}
+        onContentSizeChange={handleContentSizeChange}
+        onLayout={dragScrollProps.onLayout}
+        scrollEventThrottle={scroll?.scrollEventThrottle ?? dragScrollProps.scrollEventThrottle}
         // Leave room for field borders and padding around the focused native input, and for the
         // footer, which the keyboard lifts over the page.
         {...(Platform.OS === "android"
           ? { bottomOffset: SPACING[4] + (footer ? footerHeight : 0) }
           : {})}
         style={styles.scroll}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={scrollContentStyle}
         testID={testID}
       >
-        <View style={width === "wide" ? styles.contentWide : styles.content}>
-          {pageHeader}
-          {children}
-        </View>
+        <ScrollScope>
+          <View style={width === "wide" ? styles.contentWide : styles.content}>
+            {pageHeader}
+            {children}
+          </View>
+        </ScrollScope>
       </PageScrollView>
       {/* Android's scroll view makes its own room for the keyboard. */}
       {footer && Platform.OS === "ios" ? <KeyboardReservation /> : null}
@@ -138,7 +197,7 @@ export interface PageTitleParent {
 
 interface PageTitleProps {
   parent?: PageTitleParent;
-  /** Drawn before the title, such as the icon of the thing the page is about. */
+  /** Drawn before the title and as large as it, such as the icon of the thing the page is about. */
   icon?: ReactNode;
   title?: string;
   /** Short page description rendered directly below the title on the same leading rail. */
@@ -147,9 +206,12 @@ interface PageTitleProps {
   adornment?: ReactNode;
   /** Controls for the whole page, drawn at the trailing edge. */
   actions?: ReactNode;
+  /** A line under the title saying how the thing the page is about is doing. */
+  status?: ReactNode;
   testID?: string;
   titleTestID?: string;
   descriptionTestID?: string;
+  descriptionLines?: 1;
 }
 
 /**
@@ -163,9 +225,11 @@ export function PageTitle({
   description,
   adornment,
   actions,
+  status,
   testID,
   titleTestID = "page-title",
   descriptionTestID,
+  descriptionLines,
 }: PageTitleProps) {
   return (
     <View style={styles.titleBlock}>
@@ -185,10 +249,13 @@ export function PageTitle({
               )}
             </PressHighlight>
           ) : null}
+          {/* A View does not shrink, so a long title truncates instead of squeezing the glyphs. */}
           {parent && title !== undefined ? (
-            <ThemedChevronRight size={ICON_SIZE.lg} uniProps={separatorColor} />
+            <View testID="title-chevron">
+              <ThemedChevronRight size={ICON_SIZE.lg} uniProps={separatorColor} />
+            </View>
           ) : null}
-          {icon}
+          {icon ? <View testID="title-icon">{icon}</View> : null}
           {title !== undefined ? (
             <Text style={[styles.title, styles.titleLeaf]} numberOfLines={1} testID={titleTestID}>
               {title}
@@ -198,8 +265,17 @@ export function PageTitle({
         </View>
         {actions}
       </View>
+      {status ? (
+        <View style={[styles.status, icon && !parent ? styles.statusAfterIcon : null]}>
+          {status}
+        </View>
+      ) : null}
       {description ? (
-        <Text style={styles.description} testID={descriptionTestID}>
+        <Text
+          style={styles.description}
+          numberOfLines={descriptionLines}
+          testID={descriptionTestID}
+        >
           {description}
         </Text>
       ) : null}
@@ -254,6 +330,14 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "space-between",
     gap: theme.spacing[4],
   },
+  status: {
+    marginLeft: theme.spacing[1],
+    marginTop: theme.spacing[1.5],
+  },
+  // The first name in the title is the rail, past the icon when that leads.
+  statusAfterIcon: {
+    marginLeft: theme.spacing[1] + theme.fontSize["4xl"] + TITLE_GAP,
+  },
   description: {
     marginLeft: theme.spacing[1],
     marginTop: theme.spacing[1.5],
@@ -272,7 +356,7 @@ const styles = StyleSheet.create((theme) => ({
     marginLeft: theme.spacing[1],
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[2],
+    gap: TITLE_GAP,
     flexShrink: 1,
     minWidth: 0,
   },

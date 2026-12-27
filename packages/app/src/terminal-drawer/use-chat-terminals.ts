@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useHostQuery } from "@/data/host-query";
 import { workspaceTerminalsPushRoute } from "@/data/push-router";
-import { useReplicaQuery } from "@/data/query";
 import { queryClient } from "@/data/query-client";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
@@ -57,21 +57,24 @@ export function useChatTerminals(input: {
   const ready = Boolean(supported && client && isConnected && workspaceDirectory);
   const paneWorkspaceId = workspaceId || undefined;
   // The same key, push route and request as the workspace screen's list, so both share one entry.
-  const query = useReplicaQuery({
+  const query = useHostQuery({
+    serverId,
     queryKey,
     enabled: ready,
-    pushEvent: "terminals_changed",
+    dataShape: "value",
+    staleTimeMs: "untilInvalidated",
+    gcTime: Infinity,
     meta: workspaceTerminalsPushRoute({
       enabled: ready,
       serverId,
       cwd: workspaceDirectory ?? "",
       ...(paneWorkspaceId ? { workspaceId: paneWorkspaceId } : {}),
     }),
-    queryFn: async () => {
-      if (!client || !workspaceDirectory) {
+    read: async (hostClient) => {
+      if (!workspaceDirectory) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      return await client.listTerminals(
+      return await hostClient.listTerminals(
         workspaceDirectory,
         undefined,
         paneWorkspaceId ? { workspaceId: paneWorkspaceId } : {},

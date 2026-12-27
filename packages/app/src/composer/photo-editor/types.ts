@@ -1,4 +1,3 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { EditHistory, NumberedEntry } from "./model";
 
@@ -30,10 +29,10 @@ export interface PhotoEditorAction {
 
 /** The chat's voice typing, for talk-while-you-point. */
 export interface PhotoEditorDictation {
-  client: DaemonClient | null;
+  serverId: string;
   /** The chat's agent, so the daemon files the dictation with it. None in a draft composer. */
   agentId?: string;
-  /** The host can take dictation now. */
+  /** The host is connected and takes dictation: a pin's words are of no use once he moved on. */
   ready: boolean;
 }
 

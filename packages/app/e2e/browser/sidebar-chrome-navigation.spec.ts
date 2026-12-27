@@ -122,14 +122,9 @@ const ALL_INLINE_FOOTER_ACTIONS = [
   "sidebar-settings",
   "sidebar-board",
 ];
-// Eight 44pt buttons, Board and the row's padding need 412pt; 200pt holds Board, two others and
-// the caret. Board keeps its place, so Hosts moves behind the caret first.
-const NARROW_TOUCH_FOOTER_LINE = [
-  "sidebar-add-project",
-  "sidebar-footer-overflow",
-  "sidebar-settings",
-  "sidebar-board",
-];
+// Two 48pt capsules on 16pt rails consume 60pt and each action 40pt, so a 200pt sidebar (199pt
+// inner) has 3 slots: the caret, Settings and Board, which always keeps its place.
+const NARROW_TOUCH_FOOTER_LINE = ["sidebar-footer-overflow", "sidebar-settings", "sidebar-board"];
 
 async function showDeveloperToast(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -788,6 +783,7 @@ test.describe("Sidebar footer on a touch screen", () => {
     await test.step("Help opens as a page of the overflow menu", async () => {
       await openFooterOverflow(page);
       await expectFooterOverflowActions(page, [
+        "Add project",
         "Usage",
         "Hosts",
         "Schedules",
@@ -822,7 +818,8 @@ test.describe("Sidebar footer on a touch screen", () => {
   });
 
   test("a wide-enough sidebar keeps all eight actions and Board inline", async ({ page }) => {
-    await seedDockedSidebarWidth(page, 414);
+    // Minimum inner width for 8 capsule actions and Board is 32 + 28 + 9 * 40 = 420pt (+1pt divider).
+    await seedDockedSidebarWidth(page, 422);
     await gotoAppShell(page);
     await expectFooterActionsInline(page, ALL_INLINE_FOOTER_ACTIONS);
   });

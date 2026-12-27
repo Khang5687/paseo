@@ -1,11 +1,12 @@
-import { useCallback, useContext, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { View } from "react-native";
 import Play from "lucide-react-native/icons/play";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { copyFenceCode, HighlightedCodeBlock } from "@/components/highlighted-code-block";
-import { markdownCodeStyle } from "@/components/markdown/code-style";
-import { MarkdownStreamingContext } from "@/components/markdown/streaming-context";
+import { FencedCodeBlock, fencedCodeStyles } from "@/components/markdown/fence/code-block";
+import type { CodeFencePhase } from "@/components/markdown/fence/registry";
+import type { PlainFence } from "@/components/markdown/fence/split";
 import { Button } from "@/components/ui/button";
 import { CopyIconButton } from "@/components/ui/copy-icon-button";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -33,21 +34,21 @@ const NO_WORKSPACES: ReadonlyMap<string, WorkspaceDescriptor> = new Map();
 
 interface CodeFenceProps {
   code: string;
-  language: string | null | undefined;
+  language: string;
+  phase: CodeFencePhase;
   /** The info string after the language, where `host=` and `cwd=` live. */
   meta?: string | null;
 }
 
 /** A Markdown code fence. Shell fences in a chat that can run them get a Run control. */
-export function CodeFence({ code, language, meta }: CodeFenceProps) {
+export function CodeFence({ code, language, phase, meta }: CodeFenceProps) {
   const scope = useCodeRunScope();
   const info = useMemo(() => parseFenceInfo(language, meta), [language, meta]);
   const command = useMemo(
     () => (scope ? shellFenceCommand(info.language, code) : null),
     [scope, info.language, code],
   );
-  if (!scope || command === null)
-    return <ThemedCodeBlock code={code} language={language} uniProps={markdownCodeStyle} />;
+  if (!scope || command === null) return <FencedCodeBlock code={code} language={language} />;
   return (
     <RunnableFence
       scope={scope}
@@ -55,6 +56,7 @@ export function CodeFence({ code, language, meta }: CodeFenceProps) {
       language={info.language}
       request={info.request}
       command={command}
+      phase={phase}
     />
   );
 }
@@ -72,6 +74,28 @@ export function isRunnableTaggedShellFence(
 ): boolean {
   const info = parseFenceInfo(language, meta);
   return hasRunRequest(info.request) && shellFenceCommand(info.language, code) !== null;
+}
+
+/** Draws a native fence that gets a Run control, and leaves every other one in the text. */
+export function drawRunnableFence({
+  code,
+  language,
+  meta,
+  phase,
+}: PlainFence): ReactElement | null {
+  if (!isRunnableShellFence(language, code)) return null;
+  return <CodeFence code={code} language={language} meta={meta} phase={phase} />;
+}
+
+/** The web engine draws every other fence, but drops the info string these name their host in. */
+export function drawRunnableTaggedFence({
+  code,
+  language,
+  meta,
+  phase,
+}: PlainFence): ReactElement | null {
+  if (!isRunnableTaggedShellFence(language, code, meta)) return null;
+  return <CodeFence code={code} language={language} meta={meta} phase={phase} />;
 }
 
 /**
@@ -115,15 +139,15 @@ function RunnableFence({
   language,
   request,
   command,
+  phase,
 }: {
   scope: CodeRunScope;
   code: string;
   language: string | null;
   request: FenceRunRequest;
   command: string;
+  phase: CodeFencePhase;
 }) {
-  // A fence still arriving may be cut mid-command; its card opens once the reply settles.
-  const streaming = useContext(MarkdownStreamingContext);
   const target = useCodeRunTarget(scope, request);
   // An unknown host never starts a run, so its key only has to keep the card's draft apart.
   const serverId = targetServerId(target) ?? "";
@@ -139,7 +163,8 @@ function RunnableFence({
   const openDraft = useCallback(() => setDrafting(true), []);
   const closeDraft = useCallback(() => setDrafting(false), []);
   const cardOpen = hasRun || drafting;
-  const available = !streaming && !cardOpen;
+  // A fence still arriving may be cut mid-command.
+  const available = phase === "complete" && !cardOpen;
   // Touch layouts get a labeled 44pt button under the block, with Copy beside it so the block
   // keeps no empty line for it; hover layouts keep the icon by Copy.
   const compact = useIsCompactFormFactor();
@@ -152,7 +177,7 @@ function RunnableFence({
         language={language}
         run={touch ? undefined : run}
         hidesCopy={touch && available}
-        uniProps={markdownCodeStyle}
+        uniProps={fencedCodeStyles}
       />
       {touch && available ? <TouchRunRow code={code} command={command} onRun={openDraft} /> : null}
       {cardOpen ? (

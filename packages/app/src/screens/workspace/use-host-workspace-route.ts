@@ -3,6 +3,7 @@ import { useIsFocused, useNavigation } from "expo-router/react-navigation";
 import { useLocalSearchParams } from "expo-router";
 import { isWeb } from "@/constants/platform";
 import { useHostRouteServerId } from "@/navigation/host-route-context";
+import { useRouteLocationStore } from "@/navigation/route-location";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import {
   replaceBrowserRouteWithCanonicalHostWorkspaceRoute,
@@ -84,6 +85,7 @@ export function useHostWorkspaceRoute(): {
   const navigation = useNavigation();
   const routeServerId = useHostRouteServerId();
   const isRouteFocused = useIsFocused();
+  const routeStore = useRouteLocationStore();
   const params = useLocalSearchParams<{
     workspaceId?: string | string[];
     open?: string | string[];
@@ -95,8 +97,11 @@ export function useHostWorkspaceRoute(): {
   );
   const routeWorkspace = useMemo(() => {
     if (!routeServerId || link.kind !== "workspace") return null;
-    return parseWorkspaceRef({ serverId: routeServerId, workspaceId: link.workspaceId });
-  }, [link, routeServerId]);
+    const parsed = parseWorkspaceRef({ serverId: routeServerId, workspaceId: link.workspaceId });
+    if (!parsed) return null;
+    const storeActive = routeStore.getSnapshot().activeWorkspaceRef;
+    return storeActive !== null && storeActive.key === parsed.key ? storeActive : parsed;
+  }, [link, routeServerId, routeStore]);
 
   const activeWorkspace = isRouteFocused ? routeWorkspace : null;
   const openValue = getParamValue(params.open);

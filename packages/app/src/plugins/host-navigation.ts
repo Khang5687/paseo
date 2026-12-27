@@ -1,4 +1,5 @@
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useSessionStore } from "@/stores/session-store";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 import { useMemo } from "react";
@@ -15,7 +16,10 @@ import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 
 export function usePluginHostNavigation(
   serverId: string,
+  options?: { onNavigate?: () => void },
 ): NonNullable<PluginSurfaceProps["navigation"]> {
+  // A new callback must not give the plugin a new `navigation`.
+  const onNavigate = useStableEvent(() => options?.onNavigate?.());
   return useMemo(
     () =>
       createPluginHostNavigation(serverId, {
@@ -43,7 +47,8 @@ export function usePluginHostNavigation(
             workspaces: useSessionStore.getState().sessions[targetServerId]?.workspaces,
             workspaceId,
           }),
+        onNavigate,
       }),
-    [serverId],
+    [onNavigate, serverId],
   );
 }

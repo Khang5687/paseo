@@ -5,11 +5,11 @@ import { View } from "react-native";
 import { FEATURE_DEFAULTS_CWD, FeatureDefaultRow } from "@/components/feature-default-row";
 import { type ControlSize } from "@/components/ui/control-geometry";
 import { useToast } from "@/contexts/toast-context";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
 import { toErrorMessage } from "@/utils/error-messages";
 import type { AgentFeature, AgentFeatureSelect } from "@getpaseo/protocol/agent-types";
@@ -26,7 +26,6 @@ export function DefaultOutputStyleCard({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsGlobalDefaults = useHostFeature(serverId, "globalFeatureDefaults");
   const { config, patchConfig } = useDaemonConfig(serverId);
@@ -43,16 +42,14 @@ export function DefaultOutputStyleCard({ serverId }: { serverId: string }) {
     [entries],
   );
 
-  const styleQuery = useFetchQuery({
+  const styleQuery = useHostQuery({
+    serverId,
     queryKey: ["globalOutputStyleFeature", serverId, readyProviders],
     dataShape: "value",
     staleTimeMs: 5 * 60 * 1000,
-    enabled: Boolean(client && isConnected && supportsGlobalDefaults && readyProviders.length > 0),
+    enabled: supportsGlobalDefaults && readyProviders.length > 0,
     retry: false,
-    queryFn: async (): Promise<AgentFeatureSelect | null> => {
-      if (!client) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
+    read: async (client): Promise<AgentFeatureSelect | null> => {
       const payloads = await Promise.all(
         readyProviders.map((provider) =>
           client.listProviderFeatures({ provider, cwd: FEATURE_DEFAULTS_CWD }).catch(() => null),
@@ -114,7 +111,7 @@ export function DefaultOutputStyleCard({ serverId }: { serverId: string }) {
       },
     [loadedFeature, t],
   );
-  if (!isConnected || !supportsGlobalDefaults) {
+  if (!supportsGlobalDefaults) {
     return null;
   }
 
@@ -124,7 +121,7 @@ export function DefaultOutputStyleCard({ serverId }: { serverId: string }) {
         feature={feature}
         stored={featureDefaults[OUTPUT_STYLE_FEATURE_ID]}
         isFirst
-        disabled={isSaving || !styleQuery.data}
+        disabled={!isConnected || isSaving || !styleQuery.data}
         size={controlSize}
         title={t("settings.host.agents.defaultStyle.title")}
         hint={t("settings.host.agents.defaultStyle.hint")}

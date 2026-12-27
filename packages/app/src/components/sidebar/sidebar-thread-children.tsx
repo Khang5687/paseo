@@ -13,7 +13,7 @@ import { useCopyAgentId } from "@/hooks/use-copy-agent-id";
 import { SidebarThreadChildMenu } from "@/components/sidebar/sidebar-thread-child-menu";
 import type { SidebarWorkspaceMenuActions } from "@/components/sidebar/sidebar-workspace-menu";
 import { useChatRename } from "@/chat-menu/rename-chat";
-import { useOpenKebabMenuVisibility } from "@/components/sidebar/use-open-kebab-menu-visibility";
+import { useOpenKebabMenuVisibility } from "@/components/ui/use-open-kebab-menu-visibility";
 import { useArchiveSubagent } from "@/subagents/use-archive-subagent";
 import { SidebarWorkspaceIconButton } from "@/components/sidebar/sidebar-workspace-icon-button";
 import { renderCopyAgentIdIcon } from "@/components/sidebar/sidebar-workspace-copy-agent-id-button";
@@ -34,8 +34,12 @@ import { SidebarThreadChildrenMenu } from "@/components/sidebar/sidebar-thread-c
 import { useSubagentRowPresentation } from "@/subagents/track";
 import { bySizing } from "@/components/ui/control-geometry";
 import { sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
-import { type SidebarSurface, useSidebarSurface } from "@/components/sidebar/sidebar-row-backdrop";
-import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
+import {
+  type SidebarSurfaceBackdrop,
+  type SidebarSurfaceBackdrops,
+  useSidebarSurfaceBackdrops,
+  useSidebarSurfaceStyles,
+} from "@/components/sidebar-surface";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { prepareWorkspaceTab } from "@/utils/workspace-navigation";
 import { useChatNoteBadge } from "@/notes/chat-badges-store";
@@ -213,7 +217,8 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
   const noteBadge = useChatNoteBadge(serverId, noteAgentIds);
   const copyAgentId = useCopyAgentId();
   const isTouch = useRevealsWithoutHover();
-  const sidebarSurface = useSidebarSurface();
+  const surfaceBackdrops = useSidebarSurfaceBackdrops();
+  const surfaceStyles = useSidebarSurfaceStyles();
   const handleCopyAgentId = useCallback(() => {
     if (!noteAgentId) return;
     void copyAgentId(
@@ -250,10 +255,10 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
     ({ hovered = false, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.row,
       sidebarWorkspaceRowStyles.rowNested(indentLevel),
-      hovered && !pressed && styles.rowHovered,
+      hovered && !pressed && surfaceStyles.hover,
       pressed && styles.rowPressed,
     ],
-    [indentLevel],
+    [indentLevel, surfaceStyles.hover],
   );
 
   return (
@@ -272,7 +277,7 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
             <>
               <WorkspaceTabIcon
                 presentation={presentation}
-                backdrop={rowBackdrop(sidebarSurface, hovered, pressed)}
+                backdrop={rowBackdrop(surfaceBackdrops, hovered, pressed)}
               />
               <Text style={styles.label} numberOfLines={isTouch ? 2 : 1}>
                 {label}
@@ -310,12 +315,12 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
 });
 
 function rowBackdrop(
-  sidebar: SidebarSurface,
+  sidebar: SidebarSurfaceBackdrops,
   hovered = false,
   pressed: boolean,
 ): SidebarSurfaceBackdrop {
   if (pressed) return "surface2";
-  return hovered ? "surfaceSidebarHover" : sidebar;
+  return hovered ? sidebar.hover : sidebar.base;
 }
 
 const styles = StyleSheet.create((theme) => {
@@ -333,9 +338,6 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       gap: theme.spacing[2],
       userSelect: "none",
-    },
-    rowHovered: {
-      backgroundColor: theme.colors.surfaceSidebarHover,
     },
     rowPressed: {
       backgroundColor: theme.colors.surface2,

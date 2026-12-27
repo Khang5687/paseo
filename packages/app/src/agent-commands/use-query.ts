@@ -1,12 +1,11 @@
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useFetchQuery } from "@/data/query";
-import { useTranslation } from "react-i18next";
+import { useHostQuery } from "@/data/host-query";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useShallow } from "zustand/shallow";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
   agentCommandsQueryKey,
   agentCommandQueryPolicy,
@@ -56,6 +55,9 @@ export interface AgentCommandsClient {
 }
 
 // COMPAT(dedupeListCommands): added in v0.17.0, remove after 2027-05-20 once daemon floor >= v0.17.0.
+// One list for "none yet", so what depends on the commands does not change on every render.
+const NO_SLASH_COMMANDS: AgentSlashCommand[] = [];
+
 function dedupeSlashCommands(commands: readonly AgentSlashCommand[]): AgentSlashCommand[] {
   const seen = new Set<string>();
   const unique: AgentSlashCommand[] = [];
@@ -93,12 +95,9 @@ export function useAgentCommandsQuery({
   enabled = true,
   draftConfig,
 }: UseAgentCommandsQueryOptions) {
-  const { t } = useTranslation();
   const retainedPanelActive = useRetainedPanelActive();
-  const client = useHostRuntimeClient(serverId);
-  const isConnected = useHostRuntimeIsConnected(serverId);
   const panelActive = enabled && retainedPanelActive;
-  const queryEnabled = panelActive && !!client && isConnected && (!!agentId || !!draftConfig);
+  const queryEnabled = panelActive && (Boolean(agentId) || Boolean(draftConfig));
   const { provider, cwd } = useSessionStore(
     useShallow((state) => {
       const agent =
@@ -109,14 +108,11 @@ export function useAgentCommandsQuery({
   );
 
   const queryClient = useQueryClient();
-  const query = useFetchQuery({
+  const hostRuntime = useHostRuntimeStore();
+  const query = useHostQuery({
+    serverId,
     queryKey: agentCommandsQueryKey({ serverId, agentId, draftConfig }),
-    queryFn: async () => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
-      }
-      return fetchAgentCommands({ client, agentId, draftConfig });
-    },
+    read: async (hostClient) => fetchAgentCommands({ client: hostClient, agentId, draftConfig }),
     enabled: queryEnabled,
     dataShape: "value",
     meta: {
@@ -139,8 +135,12 @@ export function useAgentCommandsQuery({
     if (!queryEnabled || isFetching || Date.now() - dataUpdatedAt < MISS_REVALIDATE_MIN_AGE) {
       return;
     }
+    // A refetch runs even while the query is off, and fails while the host is away.
+    if (hostRuntime.getSnapshot(serverId)?.connectionStatus !== "online") {
+      return;
+    }
     void refetch();
-  }, [queryEnabled, isFetching, dataUpdatedAt, refetch]);
+  }, [queryEnabled, isFetching, dataUpdatedAt, refetch, hostRuntime, serverId]);
 
   // Reset rather than refetch: a refetch keeps the error status while it runs, and the menu
   // shows loading for the retry.
@@ -152,7 +152,7 @@ export function useAgentCommandsQuery({
   }, [agentId, draftConfig, queryClient, serverId]);
 
   return {
-    commands: query.data ?? [],
+    commands: query.data ?? NO_SLASH_COMMANDS,
     isLoading,
     isFetching,
     // A failed background refetch keeps the cached list; only a failed first load is an error.

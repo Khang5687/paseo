@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useLocalQuery } from "@/data/query";
 import { z } from "zod";
 import { readValidatedString, type ValidatedStorage } from "@/storage/validated-storage";
 
@@ -118,7 +119,12 @@ export function usePreferredEditor(scope: ProjectEditorScope) {
       }),
     [queryClient, serverId, projectId],
   );
-  const { data, isPending } = useQuery(preference.queryOptions);
+  const { data, isPending } = useLocalQuery({
+    ...preference.queryOptions,
+    dataShape: "value",
+    staleTimeMs: "untilInvalidated",
+    refetchOnMount: false,
+  });
 
   const isLoading = projectId !== null && isPending;
   return {
@@ -134,7 +140,11 @@ export function useDefaultEditor() {
     () => createDefaultEditorPreference({ queryClient, storage: AsyncStorage }),
     [queryClient],
   );
-  const { data, isPending } = useQuery(preference.queryOptions);
+  const { data, isPending } = useLocalQuery({
+    ...preference.queryOptions,
+    dataShape: "value",
+    staleTimeMs: "untilInvalidated",
+  });
   return {
     preferredEditorId: isPending ? undefined : (data ?? null),
     updatePreferredEditor: preference.update,

@@ -6,7 +6,7 @@ import type {
   UpdateFileCopySettingsOptions,
 } from "@getpaseo/client/internal/daemon-client";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
-import { useFetchQueries } from "@/data/query";
+import { useHostQueries } from "@/data/host-query";
 import {
   getHostRuntimeStore,
   useHostRuntimeConnectionStatuses,
@@ -50,14 +50,11 @@ export function HostCopiesSection() {
       ),
     [hosts, statuses, withFeature],
   );
-  const results = useFetchQueries<FileCopiesSettingsPayload>(
+  const results = useHostQueries<FileCopiesSettingsPayload>(
     holders.map((host) => ({
+      serverId: host.serverId,
       queryKey: settingsKey(host.serverId),
-      queryFn: async () => {
-        const client = getHostRuntimeStore().getClient(host.serverId);
-        if (!client) throw new Error(`Host ${host.serverId} is not connected`);
-        return client.getFileCopySettings();
-      },
+      read: (client) => client.getFileCopySettings(),
       dataShape: "value",
       staleTimeMs: 30_000,
     })),

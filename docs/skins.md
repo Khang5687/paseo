@@ -16,8 +16,8 @@ user reads sits above it. Bottom to top:
    the art, so there is no separate scrim layer and the dimming is applied once. Catalog skins
    ship route intensities (home, workspace, utility) that were designed as the only dimming;
    multiplying them by a scrim hid workspace art almost completely.
-3. The app. Page backgrounds use **canvas tokens** (`canvas`, `canvasSidebar`, `canvasWorkspace`).
-   They equal `surface0`, `surfaceSidebar`, and `surfaceWorkspace` until a skin is drawn, then
+3. The app. Page backgrounds use **canvas tokens** (`canvas`, `canvasSidebar`).
+   They equal `surface0` and `surfaceSidebar` until a skin is drawn, then
    turn `transparent` for every area the user shows art behind.
 
 Page backgrounds nest: stack screen, screen root, pane, panel. Translucent page tokens would

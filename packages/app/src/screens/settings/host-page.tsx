@@ -10,7 +10,7 @@ import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import Trash2 from "lucide-react-native/icons/trash";
 import type { TFunction } from "i18next";
 import { useIsFocused } from "expo-router/react-navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Text, View } from "react-native";
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
@@ -19,11 +19,9 @@ import {
   getTerminalProfileIcon,
   DEFAULT_TERMINAL_PROFILES,
 } from "@getpaseo/protocol/terminal-profiles";
-import { AgentProfilesPage, type AgentProfilesBeforeLeaveGuard } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
-import { PageLayout } from "@/components/page-layout";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
-import { Alert as InlineAlert } from "@/components/ui/alert";
+import { Alert as InlineAlert, type AlertSize } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
@@ -39,15 +37,14 @@ import { useIsLocalDaemon, useLocalDaemonServerId } from "@/hooks/use-is-local-d
 import { describeActiveConnection, type HostConnectionDisplay } from "@/hosts/connection-display";
 import { useHostFeature } from "@/runtime/host-features";
 import {
-  getHostRuntimeStore,
   isHostRuntimeConnected,
   useHostRuntimeClient,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
+  useHostRuntimeStore,
   useHosts,
 } from "@/runtime/host-runtime";
-import { ProviderList } from "@/provider-settings";
-import { openProviderSettings } from "@/navigation/settings-navigation";
+import { ProviderList, type AddProvider } from "@/provider-settings";
 import { HostUsageSection } from "@/usage";
 import { MetadataGenerationPage } from "@/screens/settings/metadata-generation-page";
 import { useSessionStore } from "@/stores/session-store";
@@ -179,10 +176,10 @@ function HostNotFound() {
   );
 }
 
-function useHostConnection(serverId: string) {
+function useHostConnection(serverId: string, hasFallback = false) {
   const snapshot = useHostRuntimeSnapshot(serverId);
   const isRestarting = useHostRestartStore((state) => isHostRestarting(state, serverId));
-  return describeHostConnection(snapshot, isRestarting);
+  return describeHostConnection(snapshot, isRestarting, hasFallback);
 }
 
 /** Null until the host's settings are loaded. */
@@ -255,16 +252,25 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   );
 }
 
-export function HostConnectionError({ serverId }: { serverId: string }) {
+export function HostConnectionError({
+  serverId,
+  fallback,
+}: {
+  serverId: string;
+  /** Shown in this same slot when the host has nothing else to report. */
+  fallback?: ReactNode;
+}) {
   const { t } = useTranslation();
   const isFocused = useIsFocused();
   useActiveRefusalHost(serverId, isFocused);
-  const { notice } = useHostConnection(serverId);
+  const { notice } = useHostConnection(serverId, Boolean(fallback));
   const host = useHostProfile(serverId);
   const hostName = host?.label?.trim() || serverId;
   switch (notice.kind) {
     case "none":
       return null;
+    case "fallback":
+      return <View style={styles.connectionError}>{fallback}</View>;
     case "refused":
       return (
         <View style={styles.connectionError}>
@@ -300,25 +306,71 @@ export function HostConnectionError({ serverId }: { serverId: string }) {
   }
 }
 
+export function HostOfflineFallback({
+  serverId,
+  title,
+  size = "sm",
+  testID = "host-offline-banner",
+}: {
+  serverId: string;
+  title?: string;
+  size?: AlertSize;
+  testID?: string;
+}) {
+  const { t } = useTranslation();
+  const connectionStatus = useHostRuntimeSnapshot(serverId)?.connectionStatus ?? "connecting";
+  const resolvedTitle =
+    title ??
+    (connectionStatus === "connecting"
+      ? t("devices.offline.reconnecting")
+      : t("devices.offline.hostOffline"));
+  return <InlineAlert size={size} variant="warning" title={resolvedTitle} testID={testID} />;
+}
+
+/** Single top connection-alert slot with an optional offline warning fallback. */
+export function HostOfflineConnectionBanner({
+  serverId,
+  showFallback,
+  title,
+  size = "sm",
+  testID = "host-offline-banner",
+}: {
+  serverId: string;
+  showFallback: boolean;
+  title?: string;
+  size?: AlertSize;
+  testID?: string;
+}) {
+  const fallback = useMemo(
+    () =>
+      showFallback ? (
+        <HostOfflineFallback serverId={serverId} title={title} size={size} testID={testID} />
+      ) : undefined,
+    [serverId, showFallback, size, testID, title],
+  );
+  return <HostConnectionError serverId={serverId} fallback={fallback} />;
+}
+
 export function HostDevicesPage({ serverId }: { serverId: string }) {
   const host = useHostProfile(serverId);
+  const renderConnectionAlert = useCallback(
+    (fallback?: ReactNode) => <HostConnectionError serverId={serverId} fallback={fallback} />,
+    [serverId],
+  );
 
   if (!host) {
     return <HostNotFound />;
   }
 
-  return (
-    <View>
-      <HostConnectionError serverId={serverId} />
-      <ConnectedDevicesView serverId={serverId} />
-    </View>
-  );
+  return <ConnectedDevicesView serverId={serverId} renderConnectionAlert={renderConnectionAlert} />;
 }
 
 export function HostToolsPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
+  const { config } = useDaemonConfig(serverId);
+  const hasConfig = Boolean(config);
 
   if (!host) {
     return <HostNotFound />;
@@ -326,7 +378,8 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      {isConnected ? (
+      <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected && hasConfig} />
+      {isConnected || hasConfig ? (
         <>
           <SettingsSection title={t("settings.host.tools.instructionsTitle")}>
             <SettingsCard>
@@ -353,43 +406,12 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
   );
 }
 
-export function HostAgentProfilesPage({
-  serverId,
-  onBack,
-  onRegisterBeforeLeave,
-}: {
-  serverId: string;
-  onBack?: () => void;
-  onRegisterBeforeLeave?: (guard: AgentProfilesBeforeLeaveGuard | null) => void;
-}) {
-  const { t } = useTranslation();
-  const host = useHostProfile(serverId);
-
-  if (!host) {
-    return (
-      <PageLayout
-        title={t("settings.host.agentProfiles.sectionTitle")}
-        onBack={onBack}
-        titleTestID="settings-detail-header-title"
-      >
-        <HostNotFound />
-      </PageLayout>
-    );
-  }
-
-  return (
-    <AgentProfilesPage
-      serverId={serverId}
-      onBack={onBack}
-      onRegisterBeforeLeave={onRegisterBeforeLeave}
-    />
-  );
-}
-
 export function HostWorkspacesPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
+  const { config } = useDaemonConfig(serverId);
+  const hasConfig = Boolean(config);
 
   if (!host) {
     return <HostNotFound />;
@@ -397,8 +419,8 @@ export function HostWorkspacesPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <HostConnectionError serverId={serverId} />
-      {isConnected ? (
+      <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected && hasConfig} />
+      {isConnected || hasConfig ? (
         <>
           <SettingsSection title={t("settings.hostSections.workspaces")}>
             <AutoArchiveMergedWorkspacesCard serverId={serverId} />
@@ -414,12 +436,20 @@ export function HostWorkspacesPage({ serverId }: { serverId: string }) {
   );
 }
 
-export function HostProvidersPage({ serverId }: { serverId: string }) {
+export function HostProvidersPage({
+  serverId,
+  addProvider,
+  selectedProviderId,
+  onOpenProvider,
+  onProviderRemoved,
+}: {
+  serverId: string;
+  addProvider: AddProvider;
+  selectedProviderId: string | null;
+  onOpenProvider: (providerId: string) => void;
+  onProviderRemoved: (serverId: string, providerId: string) => void;
+}) {
   const host = useHostProfile(serverId);
-  const openProvider = useCallback(
-    (providerId: string) => openProviderSettings(serverId, providerId),
-    [serverId],
-  );
 
   if (!host) {
     return <HostNotFound />;
@@ -427,7 +457,13 @@ export function HostProvidersPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <ProviderList serverId={serverId} onOpenProvider={openProvider} />
+      <ProviderList
+        serverId={serverId}
+        addProvider={addProvider}
+        selectedProviderId={selectedProviderId}
+        onOpenProvider={onOpenProvider}
+        onRemoved={onProviderRemoved}
+      />
     </View>
   );
 }
@@ -448,17 +484,12 @@ export function HostUsagePage({ serverId }: { serverId: string }) {
 
 function HostAgentRuntimeSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
-  const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsResume = useHostFeature(serverId, "resumeOnStartupSetting");
   const supportsIdleCleanup = useHostFeature(serverId, "idleRuntimeCleanupSetting");
   const supportsMessageSearch = useHostFeature(serverId, "messageSearch");
   const { config } = useDaemonConfig(serverId);
 
-  if (
-    !isConnected ||
-    !config ||
-    (!supportsResume && !supportsIdleCleanup && !supportsMessageSearch)
-  ) {
+  if (!config || (!supportsResume && !supportsIdleCleanup && !supportsMessageSearch)) {
     return null;
   }
 
@@ -476,6 +507,7 @@ function HostAgentRuntimeSection({ serverId }: { serverId: string }) {
 export function HostDaemonPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
+  const isConnected = useHostRuntimeIsConnected(serverId);
   const isLocalDaemon = useIsLocalDaemon(serverId);
 
   if (!host) {
@@ -485,7 +517,7 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
   return (
     <View>
       <HostStatusBadges serverId={serverId} />
-      <HostConnectionError serverId={serverId} />
+      <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected} />
 
       {isLocalDaemon ? <LocalDaemonSection /> : null}
 
@@ -504,7 +536,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
   const { t } = useTranslation();
   const daemonClient = useHostRuntimeClient(host.serverId);
   const isConnected = useHostRuntimeIsConnected(host.serverId);
-  const runtime = getHostRuntimeStore();
+  const runtime = useHostRuntimeStore();
   const isRestarting = useHostRestartStore((state) => isHostRestarting(state, host.serverId));
   const resumesAgents = useHostResumesAgents(host.serverId);
   // Rendered in the card, not an Alert.alert: react-native-web's Alert is a no-op, and a failed
@@ -663,7 +695,7 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
   const { t } = useTranslation();
   const daemonClient = useHostRuntimeClient(host.serverId);
   const isConnected = useHostRuntimeIsConnected(host.serverId);
-  const runtime = getHostRuntimeStore();
+  const runtime = useHostRuntimeStore();
   const resumesAgents = useHostResumesAgents(host.serverId);
   const [updateState, setUpdateState] = useState<DaemonUpdateState>({ status: "idle" });
   const isMountedRef = useRef(true);
@@ -865,8 +897,6 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
     [patchConfig],
   );
 
-  if (!isConnected) return null;
-
   return (
     <SettingsCard testID="host-page-auto-archive-merged-workspaces-card">
       <SettingsRow
@@ -876,6 +906,7 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
         <Switch
           value={config?.autoArchiveAfterMerge === true}
           onValueChange={handleValueChange}
+          disabled={!isConnected}
           accessibilityLabel={t("settings.host.workspaces.archiveAfterMerge.label")}
           testID="host-page-auto-archive-merged-workspaces-switch"
         />
@@ -902,8 +933,6 @@ function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
     [patchConfig],
   );
 
-  if (!isConnected) return null;
-
   return (
     <SettingsCard testID="host-page-terminal-agent-hooks-card">
       <SettingsRow
@@ -913,6 +942,7 @@ function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
         <Switch
           value={config?.enableTerminalAgentHooks === true}
           onValueChange={handleValueChange}
+          disabled={!isConnected}
           accessibilityLabel={t("settings.host.terminalAgents.hooks.label")}
           testID="host-page-terminal-agent-hooks-switch"
         />
@@ -936,8 +966,6 @@ export function AppendSystemPromptRow({ serverId }: { serverId: string }) {
     [patchConfig, t],
   );
 
-  if (!isConnected) return null;
-
   return (
     <>
       <SettingsRow
@@ -945,7 +973,12 @@ export function AppendSystemPromptRow({ serverId }: { serverId: string }) {
         hint={t("settings.host.orchestration.systemPrompt.hint")}
         testID="host-page-append-system-prompt-card"
       >
-        <Button variant="outline" onPress={sheet.open} testID="host-page-append-system-prompt-edit">
+        <Button
+          variant="outline"
+          onPress={sheet.open}
+          disabled={!isConnected}
+          testID="host-page-append-system-prompt-edit"
+        >
           {t("settings.host.orchestration.systemPrompt.edit")}
         </Button>
       </SettingsRow>
@@ -956,6 +989,7 @@ export function AppendSystemPromptRow({ serverId }: { serverId: string }) {
           title={t("settings.host.orchestration.systemPrompt.sheetTitle")}
           placeholder={t("settings.host.orchestration.systemPrompt.placeholder")}
           savedText={config?.appendSystemPrompt ?? ""}
+          isOffline={!isConnected}
           onSave={handleSave}
           onClose={sheet.close}
           testID="host-page-append-system-prompt"
@@ -988,6 +1022,7 @@ interface TerminalProfileRowProps {
   profile: TerminalProfile;
   isFirst: boolean;
   isLast: boolean;
+  disabled?: boolean;
   onEdit: (id: string) => void;
   onRemove: (id: string) => void;
   onMoveUp: (id: string) => void;
@@ -998,6 +1033,7 @@ function TerminalProfileRow({
   profile,
   isFirst,
   isLast,
+  disabled = false,
   onEdit,
   onRemove,
   onMoveUp,
@@ -1045,7 +1081,7 @@ function TerminalProfileRow({
           variant="ghost"
           leftIcon={moveUpIcon}
           onPress={handleMoveUp}
-          disabled={isFirst}
+          disabled={disabled || isFirst}
           accessibilityLabel={t("settings.host.terminalProfiles.moveUp")}
           testID={`terminal-profile-move-up-${profile.id}`}
         />
@@ -1053,7 +1089,7 @@ function TerminalProfileRow({
           variant="ghost"
           leftIcon={moveDownIcon}
           onPress={handleMoveDown}
-          disabled={isLast}
+          disabled={disabled || isLast}
           accessibilityLabel={t("settings.host.terminalProfiles.moveDown")}
           testID={`terminal-profile-move-down-${profile.id}`}
         />
@@ -1061,6 +1097,7 @@ function TerminalProfileRow({
           variant="ghost"
           leftIcon={editProfileIcon}
           onPress={handleEdit}
+          disabled={disabled}
           accessibilityLabel={t("settings.host.terminalProfiles.editProfile")}
           testID={`terminal-profile-edit-${profile.id}`}
         />
@@ -1068,6 +1105,7 @@ function TerminalProfileRow({
           variant="ghost"
           leftIcon={removeProfileIcon}
           onPress={handleRemove}
+          disabled={disabled}
           accessibilityLabel={t("settings.host.terminalProfiles.remove")}
           testID={`terminal-profile-remove-${profile.id}`}
         />
@@ -1096,9 +1134,12 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
 
   const saveProfiles = useCallback(
     async (next: TerminalProfile[]) => {
-      await patchConfig({ terminalProfiles: next });
+      const updated = await patchConfig({ terminalProfiles: next });
+      if (!updated) {
+        throw new Error(t("workspace.terminal.hostDisconnected"));
+      }
     },
-    [patchConfig],
+    [patchConfig, t],
   );
 
   const handleAddOpen = useCallback(() => setIsAdding(true), []);
@@ -1240,7 +1281,7 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
     [handleAddOpen, isConnected, profiles],
   );
 
-  if (!isConnected) {
+  if (!isConnected && profiles === null) {
     return (
       <View style={settingsStyles.card} testID="terminal-profiles-unavailable">
         <View style={terminalProfileStyles.emptyCard}>
@@ -1267,6 +1308,7 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
                 profile={profile}
                 isFirst={index === 0}
                 isLast={index === profiles.length - 1}
+                disabled={!isConnected}
                 onEdit={handleEditOpen}
                 onRemove={handleRemove}
                 onMoveUp={handleMoveUp}
@@ -1287,6 +1329,7 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
         visible={isAdding}
         title={t("settings.host.terminalProfiles.addProfileTitle")}
         initialDraft={EMPTY_PROFILE_DRAFT}
+        isOffline={!isConnected}
         onClose={handleAddClose}
         onSave={handleAddSave}
         testID="terminal-profile-edit-modal"
@@ -1297,6 +1340,7 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
           visible
           title={t("settings.host.terminalProfiles.editProfileTitle")}
           initialDraft={editingProfile.draft}
+          isOffline={!isConnected}
           onClose={handleEditClose}
           onSave={handleEditSave}
         />
@@ -1308,6 +1352,9 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
 export function HostTerminalsPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
+  const isConnected = useHostRuntimeIsConnected(serverId);
+  const { config } = useDaemonConfig(serverId);
+  const hasConfig = Boolean(config);
 
   if (!host) {
     return <HostNotFound />;
@@ -1315,9 +1362,12 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <SettingsSection title={t("settings.host.terminalAgents.title")}>
-        <EnableTerminalAgentHooksCard serverId={serverId} />
-      </SettingsSection>
+      <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected && hasConfig} />
+      {isConnected || hasConfig ? (
+        <SettingsSection title={t("settings.host.terminalAgents.title")}>
+          <EnableTerminalAgentHooksCard serverId={serverId} />
+        </SettingsSection>
+      ) : null}
       <TerminalProfilesSection serverId={serverId} />
     </View>
   );

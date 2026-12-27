@@ -1,250 +1,139 @@
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import { describe, expect, it } from "vitest";
 import {
-  ALL_SCHEDULE_HOSTS_FAILED_MESSAGE,
-  fetchAggregatedSchedules,
-  type ScheduleRuntime,
-  type ScheduleRuntimeSnapshot,
+  aggregateSchedules,
+  readHostSchedules,
+  type HostScheduleList,
 } from "./aggregated-schedules";
 
-function makeSchedule(overrides: Partial<ScheduleSummary> = {}): ScheduleSummary {
+const SCHEDULE: ScheduleSummary = {
+  id: "schedule-1",
+  name: "Nightly",
+  prompt: "Run the task",
+  cadence: { type: "every", everyMs: 60_000 },
+  target: { type: "new-agent", config: { provider: "codex", cwd: "/tmp/project" } },
+  status: "active",
+  createdAt: "2026-07-01T00:00:00.000Z",
+  updatedAt: "2026-07-01T00:00:00.000Z",
+  nextRunAt: "2026-07-02T01:00:00.000Z",
+  lastRunAt: null,
+  pausedAt: null,
+  expiresAt: null,
+  maxRuns: null,
+};
+
+function host(
+  serverId: string,
+  reach: HostScheduleList["reach"],
+  overrides: Partial<HostScheduleList> = {},
+): HostScheduleList {
   return {
-    id: "schedule-1",
-    name: "Nightly",
-    prompt: "Run the task",
-    cadence: { type: "every", everyMs: 60_000 },
-    target: { type: "new-agent", config: { provider: "codex", cwd: "/tmp/project" } },
-    status: "active",
-    createdAt: "2026-07-01T00:00:00.000Z",
-    updatedAt: "2026-07-01T00:00:00.000Z",
-    nextRunAt: "2026-07-02T01:00:00.000Z",
-    lastRunAt: null,
-    pausedAt: null,
-    expiresAt: null,
-    maxRuns: null,
+    serverId,
+    serverName: serverId.toUpperCase(),
+    reach,
+    schedules: undefined,
+    failed: false,
     ...overrides,
   };
 }
 
-function makeRuntime(input: {
-  snapshots: Record<string, ScheduleRuntimeSnapshot | null>;
-  schedules?: Record<string, ScheduleSummary[]>;
-  errors?: Record<string, string>;
-  beforeResponse?: () => Promise<void>;
-}): ScheduleRuntime {
-  return {
-    getSnapshot: (serverId) => input.snapshots[serverId] ?? null,
-    getClient: (serverId) => {
-      const schedules = input.schedules?.[serverId];
-      if (!schedules) {
-        return null;
-      }
-      return {
-        scheduleList: async () => {
-          await input.beforeResponse?.();
-          return { requestId: "test-request", schedules, error: input.errors?.[serverId] ?? null };
-        },
-      };
-    },
-  };
-}
+const row = (serverId: string) => ({ ...SCHEDULE, serverId, serverName: serverId.toUpperCase() });
+const warning = (serverId: string, reason: "connecting" | "request-failed") => ({
+  serverId,
+  serverName: serverId.toUpperCase(),
+  reason,
+});
 
-const HOST = {
-  online: { connectionStatus: "online", hasEverSettledConnection: true },
-  /** On its first try since the app opened. */
-  connecting: { connectionStatus: "connecting", hasEverSettledConnection: false },
-  "trying again": { connectionStatus: "connecting", hasEverSettledConnection: true },
-} as const satisfies Record<string, ScheduleRuntimeSnapshot>;
+describe("aggregateSchedules", () => {
+  it("does not report loaded empty while known hosts are still connecting", () => {
+    const list = aggregateSchedules([host("a", "opening"), host("b", "opening")]);
 
-function makeTransitionRuntime(
-  initial: keyof typeof HOST,
-  next: keyof typeof HOST,
-  schedule: ScheduleSummary,
-) {
-  const snapshots: Record<string, ScheduleRuntimeSnapshot> = {
-    "host-a": HOST.online,
-    "host-b": HOST[initial],
-  };
-  return makeRuntime({
-    snapshots,
-    schedules: { "host-a": [], "host-b": [schedule] },
-    beforeResponse: async () => {
-      // Both hosts have been considered before the first response arrives.
-      await Promise.resolve();
-      snapshots["host-b"] = HOST[next];
-    },
-  });
-}
-
-describe("fetchAggregatedSchedules load state", () => {
-  it("does not report loaded empty while known hosts are still connecting", async () => {
-    const result = await fetchAggregatedSchedules({
-      lastAnswers: new Map(),
-      hosts: [
-        { serverId: "host-a", serverName: "Host A" },
-        { serverId: "host-b", serverName: "Host B" },
-      ],
-      runtime: makeRuntime({
-        snapshots: {
-          "host-a": HOST.connecting,
-          "host-b": HOST.connecting,
-        },
-      }),
-    });
-
-    expect(result.status).not.toBe("loaded");
-    expect(result).toEqual({ status: "unanswered" });
+    expect(list.loadState).toEqual({ status: "loading" });
   });
 
-  it("reports loaded empty after all reachable hosts answer with no schedules", async () => {
-    const result = await fetchAggregatedSchedules({
-      lastAnswers: new Map(),
-      hosts: [
-        { serverId: "host-a", serverName: "Host A" },
-        { serverId: "host-b", serverName: "Host B" },
-      ],
-      runtime: makeRuntime({
-        snapshots: {
-          "host-a": HOST.online,
-          "host-b": HOST.online,
-        },
-        schedules: {
-          "host-a": [],
-          "host-b": [],
-        },
-      }),
-    });
+  it("is loading while a host that is here has not answered and there is nothing to show", () => {
+    const list = aggregateSchedules([host("a", "here", { schedules: [] }), host("b", "here")]);
 
-    expect(result).toEqual({ status: "loaded", data: [], hostWarnings: [] });
+    expect(list.loadState).toEqual({ status: "loading" });
   });
 
-  it("shows the empty result with a warning while another host is connecting", async () => {
-    const result = await fetchAggregatedSchedules({
-      lastAnswers: new Map(),
-      hosts: [
-        { serverId: "host-a", serverName: "Host A" },
-        { serverId: "host-b", serverName: "Host B" },
-      ],
-      runtime: makeRuntime({
-        snapshots: {
-          "host-a": HOST.online,
-          "host-b": HOST.connecting,
-        },
-        schedules: {
-          "host-a": [],
-        },
-      }),
-    });
+  it("is loaded empty once every host that is here answered with no schedules", () => {
+    const list = aggregateSchedules([
+      host("a", "here", { schedules: [] }),
+      host("b", "here", { schedules: [] }),
+    ]);
 
-    expect(result).toEqual({
-      status: "loaded",
-      data: [],
-      hostWarnings: [
-        {
-          serverId: "host-b",
-          serverName: "Host B",
-          reason: "connecting",
-        },
-      ],
-    });
-  });
-
-  it("keeps the schedules of a host that dropped, under its name of now", async () => {
-    const schedule = makeSchedule();
-    const lastAnswers = new Map();
-    const snapshots: Record<string, ScheduleRuntimeSnapshot> = { "host-a": HOST.online };
-    const runtime = makeRuntime({ snapshots, schedules: { "host-a": [schedule] } });
-    const read = (serverName: string) =>
-      fetchAggregatedSchedules({
-        hosts: [{ serverId: "host-a", serverName }],
-        runtime,
-        lastAnswers,
-      });
-    await read("Host A");
-    snapshots["host-a"] = HOST["trying again"];
-    expect(await read("Renamed")).toEqual({
-      status: "loaded",
-      data: [{ ...schedule, serverId: "host-a", serverName: "Renamed" }],
+    expect(list).toEqual({
+      loadState: { status: "loaded", data: [] },
       hostWarnings: [],
+      isError: false,
     });
   });
 
-  it.each([
-    { initial: "connecting", next: "online", includedHosts: [], missingHosts: ["host-b"] },
-    { initial: "online", next: "connecting", includedHosts: ["host-b"], missingHosts: [] },
-  ] as const)(
-    "keeps warnings consistent when a host changes from $initial to $next",
-    async ({ initial, next, includedHosts, missingHosts }) => {
-      const schedule = makeSchedule();
-      const result = await fetchAggregatedSchedules({
-        lastAnswers: new Map(),
-        hosts: [
-          { serverId: "host-a", serverName: "Host A" },
-          { serverId: "host-b", serverName: "Host B" },
-        ],
-        runtime: makeTransitionRuntime(initial, next, schedule),
-      });
-      expect(result).toEqual({
-        status: "loaded",
-        data: includedHosts.map((serverId) => ({ ...schedule, serverId, serverName: "Host B" })),
-        hostWarnings: missingHosts.map((serverId) => ({
-          serverId,
-          serverName: "Host B",
-          reason: "connecting",
-        })),
-      });
-    },
-  );
+  it("names a host that is connecting and has never answered", () => {
+    const list = aggregateSchedules([
+      host("a", "here", { schedules: [SCHEDULE] }),
+      host("b", "opening"),
+    ]);
 
-  it("keeps the error state when the only connected host fails", async () => {
-    await expect(
-      fetchAggregatedSchedules({
-        lastAnswers: new Map(),
-        hosts: [
-          { serverId: "host-a", serverName: "Host A" },
-          { serverId: "host-b", serverName: "Host B" },
-        ],
-        runtime: makeRuntime({
-          snapshots: {
-            "host-a": HOST.online,
-            "host-b": HOST.connecting,
-          },
-          schedules: { "host-a": [] },
-          errors: { "host-a": "Schedule storage unavailable" },
-        }),
-      }),
-    ).rejects.toThrow(ALL_SCHEDULE_HOSTS_FAILED_MESSAGE);
+    expect(list.loadState).toEqual({ status: "loaded", data: [row("a")] });
+    expect(list.hostWarnings).toEqual([warning("b", "connecting")]);
   });
 
-  it("loads reachable host data when another known host is still connecting", async () => {
-    const schedule = makeSchedule();
-    const result = await fetchAggregatedSchedules({
-      lastAnswers: new Map(),
-      hosts: [
-        { serverId: "host-a", serverName: "Host A" },
-        { serverId: "host-b", serverName: "Host B" },
-      ],
-      runtime: makeRuntime({
-        snapshots: {
-          "host-a": HOST.online,
-          "host-b": HOST.connecting,
-        },
-        schedules: {
-          "host-a": [schedule],
-        },
-      }),
-    });
+  it.each(["opening", "away"] as const)("keeps the last answer of a host that is %s", (reach) => {
+    const list = aggregateSchedules([host("a", reach, { schedules: [SCHEDULE] })]);
 
-    expect(result).toEqual({
-      status: "loaded",
-      data: [{ ...schedule, serverId: "host-a", serverName: "Host A" }],
-      hostWarnings: [
-        {
-          serverId: "host-b",
-          serverName: "Host B",
-          reason: "connecting",
-        },
-      ],
+    expect(list).toEqual({
+      loadState: { status: "loaded", data: [row("a")] },
+      hostWarnings: [],
+      isError: false,
     });
+  });
+
+  it("says nothing about what hosts hold that are all away and never answered", () => {
+    expect(aggregateSchedules([host("a", "away")]).loadState).toEqual({
+      status: "away",
+    });
+    expect(aggregateSchedules([host("a", "away"), host("b", "opening")]).loadState).toEqual({
+      status: "loading",
+    });
+  });
+
+  it("is loaded empty when this device knows no host", () => {
+    expect(aggregateSchedules([]).loadState).toEqual({ status: "loaded", data: [] });
+  });
+
+  it("is an error with nothing to show when the only host that is here fails", () => {
+    const list = aggregateSchedules([host("a", "here", { failed: true }), host("b", "opening")]);
+
+    expect(list.isError).toBe(true);
+    expect(list.loadState.status).not.toBe("loaded");
+  });
+
+  it("keeps a failed host's last answer and names the host", () => {
+    const list = aggregateSchedules([
+      host("a", "here", { schedules: [SCHEDULE], failed: true }),
+      host("b", "here", { schedules: [] }),
+    ]);
+
+    expect(list).toEqual({
+      loadState: { status: "loaded", data: [row("a")] },
+      hostWarnings: [warning("a", "request-failed")],
+      isError: false,
+    });
+  });
+});
+
+describe("readHostSchedules", () => {
+  it("fails when the host answers with an error", async () => {
+    const client = {
+      scheduleList: async () => ({
+        requestId: "r",
+        schedules: [],
+        error: "Schedule storage unavailable",
+      }),
+    };
+
+    await expect(readHostSchedules(client)).rejects.toThrow("Schedule storage unavailable");
   });
 });

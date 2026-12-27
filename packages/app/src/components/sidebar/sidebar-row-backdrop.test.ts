@@ -4,27 +4,41 @@ import { getSidebarRowBackdrop } from "./sidebar-row-backdrop";
 describe("getSidebarRowBackdrop", () => {
   it("keeps selected rows on the selected surface while hovered", () => {
     expect(
-      getSidebarRowBackdrop({ sidebar: "canvasSidebar", selected: true, isHovered: true }),
+      getSidebarRowBackdrop({ surface: "surfaceSidebar", selected: true, isHovered: true }),
     ).toBe("surfaceSidebarSelected");
   });
 
   it("shows the sidebar's own surface at rest", () => {
-    expect(getSidebarRowBackdrop({ sidebar: "canvasSidebar" })).toBe("canvasSidebar");
-    expect(getSidebarRowBackdrop({ sidebar: "surfaceSidebar" })).toBe("surfaceSidebar");
+    expect(getSidebarRowBackdrop({ surface: "surfaceSidebar" })).toBe("canvasSidebar");
+    expect(getSidebarRowBackdrop({ surface: "surface0" })).toBe("surface0");
   });
 
   it("uses the hover surface for an unselected hovered row", () => {
-    expect(getSidebarRowBackdrop({ sidebar: "canvasSidebar", isHovered: true })).toBe(
+    expect(getSidebarRowBackdrop({ surface: "surfaceSidebar", isHovered: true })).toBe(
       "surfaceSidebarHover",
     );
   });
 
   it("uses the selected sidebar surface when pressed or dragging", () => {
-    expect(getSidebarRowBackdrop({ sidebar: "canvasSidebar", isHighlighted: true })).toBe(
+    expect(getSidebarRowBackdrop({ surface: "surfaceSidebar", isHighlighted: true })).toBe(
       "surfaceSidebarSelected",
     );
-    expect(getSidebarRowBackdrop({ sidebar: "canvasSidebar", isDragging: true })).toBe(
+    expect(getSidebarRowBackdrop({ surface: "surfaceSidebar", isDragging: true })).toBe(
       "surfaceSidebarSelected",
+    );
+  });
+
+  it("maps rows on surface0 to page hover and selected backdrops", () => {
+    expect(getSidebarRowBackdrop({ surface: "surface0" })).toBe("surface0");
+    expect(getSidebarRowBackdrop({ surface: "surface0", isHovered: true })).toBe("surfaceHover");
+    expect(getSidebarRowBackdrop({ surface: "surface0", selected: true, isHovered: true })).toBe(
+      "surfaceSelected",
+    );
+    expect(getSidebarRowBackdrop({ surface: "surface0", isHighlighted: true })).toBe(
+      "surfaceSelected",
+    );
+    expect(getSidebarRowBackdrop({ surface: "surface0", isDragging: true })).toBe(
+      "surfaceSelected",
     );
   });
 });

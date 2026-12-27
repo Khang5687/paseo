@@ -12,6 +12,7 @@ import { ComposerStatusLine } from "@/composer/status-line";
 import { ComposerTrackBar, ComposerTrackPill } from "@/composer/tracks";
 import { ToastProvider } from "@/contexts/toast-context";
 import { CoreActionsProvider } from "@/core-actions";
+import { DragProvider } from "@/dnd";
 import { i18n } from "@/i18n/i18next";
 import { FloatingHeaderLayout } from "@/components/floating-header";
 import { NeedsYouFooter } from "@/needs-you/chat-cards";
@@ -66,7 +67,9 @@ function show(node: ReactNode) {
           <CoreActionsProvider>
             <MobilePanelsProvider>
               <PortalProvider>
-                <ToastProvider>{node}</ToastProvider>
+                <ToastProvider>
+                  <DragProvider>{node}</DragProvider>
+                </ToastProvider>
               </PortalProvider>
             </MobilePanelsProvider>
           </CoreActionsProvider>

@@ -45,6 +45,7 @@ describe("terminal-renderer-readiness", () => {
     expect(
       shouldShowTerminalLoadingOverlay({
         isWorkspaceFocused: true,
+        isReconnecting: false,
         hasStreamError: false,
         isAttaching: true,
         rendererReadyStreamKey: "scope:terminal-1",
@@ -57,6 +58,7 @@ describe("terminal-renderer-readiness", () => {
     expect(
       shouldShowTerminalLoadingOverlay({
         isWorkspaceFocused: true,
+        isReconnecting: false,
         hasStreamError: false,
         isAttaching: false,
         rendererReadyStreamKey: null,
@@ -69,6 +71,7 @@ describe("terminal-renderer-readiness", () => {
     expect(
       shouldShowTerminalLoadingOverlay({
         isWorkspaceFocused: true,
+        isReconnecting: false,
         hasStreamError: false,
         isAttaching: false,
         rendererReadyStreamKey: "scope:terminal-1",
@@ -81,8 +84,22 @@ describe("terminal-renderer-readiness", () => {
     expect(
       shouldShowTerminalLoadingOverlay({
         isWorkspaceFocused: true,
+        isReconnecting: false,
         hasStreamError: true,
         isAttaching: true,
+        rendererReadyStreamKey: null,
+        terminalStreamKey: "scope:terminal-1",
+      }),
+    ).toBe(false);
+  });
+
+  it("does not cover the last output while the host reconnects", () => {
+    expect(
+      shouldShowTerminalLoadingOverlay({
+        isWorkspaceFocused: true,
+        isReconnecting: true,
+        hasStreamError: false,
+        isAttaching: false,
         rendererReadyStreamKey: null,
         terminalStreamKey: "scope:terminal-1",
       }),
@@ -119,6 +136,18 @@ describe("terminal-renderer-readiness", () => {
 
   it("does not attach the stream before the matching renderer is ready", () => {
     expect(resolveTerminalStreamTarget({ ...onScreen, rendererReadyStreamKey: null })).toBeNull();
+  });
+
+  it("does not attach the stream while creation is still pending", () => {
+    expect(
+      resolveTerminalStreamTarget({
+        terminalId: "terminal-1",
+        terminalStreamKey: "scope:terminal-1",
+        rendererReadyStreamKey: "scope:terminal-1",
+        isWorkspaceFocused: true,
+        isCreationPending: true,
+      }),
+    ).toBeNull();
   });
 
   it("attaches the stream after the matching renderer is ready", () => {

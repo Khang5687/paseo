@@ -1,3 +1,4 @@
+import { openFirstVisitTabs } from "@/workspace-tabs/first-visit";
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import { usePanelStore } from "@/stores/panel-store";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -21,9 +22,13 @@ import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navig
 import { requestLatest } from "@/navigation/open-latest";
 import { clearSettingsSidebarVisit } from "@/navigation/settings-presentation/session";
 import { recordWorkspaceVisit } from "@/workspace-switcher/mru";
-import { useActiveWorkspaceRef, useActiveWorkspaceSelection } from "@/navigation/route-location";
+import {
+  useActiveWorkspaceRef,
+  useActiveWorkspaceSelection,
+  useDeferredActiveWorkspaceSelection,
+} from "@/navigation/route-location";
 
-export { useActiveWorkspaceRef, useActiveWorkspaceSelection };
+export { useActiveWorkspaceRef, useActiveWorkspaceSelection, useDeferredActiveWorkspaceSelection };
 export type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 export type { NavigateToWorkspaceInput } from "./navigation";
 
@@ -77,6 +82,7 @@ function navigateDeps(): NavigateToWorkspaceDeps {
       if (surface === "sidebar") panels.showMobileAgentList();
       else panels.showMobileAgent();
     },
+    openFirstVisitTabs,
     getSessionWorkspaces: (serverId) => useSessionStore.getState().sessions[serverId]?.workspaces,
     isWorkspaceLayoutHydrated: () => useWorkspaceLayoutStore.persist.hasHydrated(),
     deferOpenTab: (input) => useWorkspaceLayoutStore.getState().deferOpenTab(input),

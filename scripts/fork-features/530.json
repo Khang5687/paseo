@@ -27,7 +27,6 @@
     "packages/app/e2e/browser/composer-controls-and-diff.spec.ts",
     "packages/app/e2e/browser/control-board-wide.spec.ts",
     "packages/app/e2e/browser/file-explorer-tree.spec.ts",
-    "packages/app/e2e/browser/pr-pane.spec.ts",
     "packages/app/e2e/browser/project-page.spec.ts",
     "packages/app/e2e/browser/schedules-project-target.spec.ts",
     "packages/app/e2e/browser/schedules-relative-time.spec.ts",

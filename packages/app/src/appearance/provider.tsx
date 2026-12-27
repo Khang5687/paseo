@@ -10,12 +10,7 @@ import {
 import { useColorScheme } from "react-native";
 import { ReduceMotion, ReducedMotionConfig } from "react-native-reanimated";
 import { UnistylesRuntime } from "react-native-unistyles";
-import {
-  DEFAULT_THEME_PREFERENCE,
-  resolveContentMaxWidth,
-  useAppSettings,
-  type AppSettings,
-} from "@/hooks/use-settings";
+import { resolveContentMaxWidth, useAppSettings, type AppSettings } from "@/hooks/use-settings";
 import { usePluginCatalogStatus } from "@/plugins/registry";
 import {
   pluginThemeOption,
@@ -26,10 +21,17 @@ import {
   type PluginThemeOption,
 } from "@/plugins/themes";
 import { useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
-import { PLUGIN_THEME_NAMES, PLUGIN_THEME_PREFERENCE, THEME_TO_UNISTYLES } from "@/styles/theme";
 import { useSkinSurfaces } from "@/skins/active";
 import { applySkinSurfaces } from "@/skins/apply-surfaces";
 import { resolveActiveScheme, SkinSchemeContext } from "@/skins/scheme";
+import {
+  DEFAULT_THEME_PREFERENCE,
+  isSystemThemePreference,
+  PLUGIN_THEME_NAMES,
+  PLUGIN_THEME_PREFERENCE,
+  SYSTEM_DARK_THEMES,
+  THEME_TO_UNISTYLES,
+} from "@/styles/theme";
 import { applyAppearance } from "./apply";
 import { setComfortParts } from "./comfort";
 import { resolveComfortParts } from "./comfort/settings";
@@ -67,7 +69,8 @@ function applyTheme({ preference, contributedTheme, softenDark }: ApplyThemeInpu
 
   const builtInPreference =
     preference === PLUGIN_THEME_PREFERENCE ? DEFAULT_THEME_PREFERENCE : preference;
-  if (builtInPreference === "auto") {
+  if (isSystemThemePreference(builtInPreference)) {
+    UnistylesRuntime.updateTheme("dark", () => SYSTEM_DARK_THEMES[builtInPreference]);
     UnistylesRuntime.setAdaptiveThemes(true);
     return;
   }

@@ -233,6 +233,45 @@ describe("composer track panel", () => {
 
     expect(row("pill-panel-title")?.textContent).toBe("Subagents · 1 working · 2 failed");
   });
+
+  it("closes an open panel on targetKey switch while keeping the pill trigger mounted", () => {
+    function SwitchablePill() {
+      const [targetKey, setTargetKey] = useState("srv:ws:agent-1");
+      const switchTarget = useCallback(() => setTargetKey("srv:ws:agent-2"), []);
+      return (
+        <>
+          <Pressable accessibilityRole="button" testID="switch-target" onPress={switchTarget} />
+          <ComposerTrackPill
+            targetKey={targetKey}
+            testID="pill"
+            segments={SUBAGENT_SEGMENTS}
+            panelTitle="Subagents"
+          >
+            <ComposerTrackRow
+              accessibilityLabel="Row"
+              testID="row"
+              closeOnSelect={false}
+              onPress={vi.fn()}
+            >
+              <Text>{targetKey}</Text>
+            </ComposerTrackRow>
+          </ComposerTrackPill>
+        </>
+      );
+    }
+
+    mount(<SwitchablePill />);
+    const initialTrigger = pill();
+    openPanel();
+    expect(isPanelOpen()).toBe(true);
+    expect(row("row")).not.toBeNull();
+
+    click(row("switch-target") as Element);
+
+    expect(isPanelOpen()).toBe(false);
+    expect(row("row")).toBeNull();
+    expect(pill()).toBe(initialTrigger);
+  });
 });
 
 const BAR_PILL_STYLE = { width: 120, height: 32 };

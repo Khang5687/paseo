@@ -2,20 +2,19 @@ import { router } from "expo-router";
 import Archive from "lucide-react-native/icons/archive";
 import Blocks from "lucide-react-native/icons/blocks";
 import CircleHelp from "lucide-react-native/icons/circle-question-mark";
-import Ellipsis from "lucide-react-native/icons/ellipsis";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
 import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal";
 import { useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View, type Insets, type StyleProp, type ViewStyle } from "react-native";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { StyleSheet } from "react-native-unistyles";
 import { SidebarHelpMenuItems } from "@/components/sidebar/sidebar-help-menu";
 import { DensityIcon } from "@/components/ui/density-icon";
+import { Icon, lucideIcon } from "@/components/ui/icon";
 import {
-  iconButtonChromeHitSlop,
+  useIconButtonChromeHitSlop,
   type IconButtonChromeState,
 } from "@/components/ui/icon-button-chrome";
-import { foregroundIconColorMapping } from "@/components/ui/icon-color";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -57,14 +56,21 @@ export interface PhoneMoreActions {
   onOpenHostSettings: (serverId: string) => void;
 }
 
-const ThemedEllipsis = withUnistyles(Ellipsis);
 const archivedLeading = <DensityIcon icon={Archive} size="sm" color="foregroundMuted" />;
 const schedulesLeading = (
-  <DensityIcon icon={builtinSidebarNavIcon("schedules")} size="sm" color="foregroundMuted" />
+  <DensityIcon
+    icon={lucideIcon(builtinSidebarNavIcon("schedules"))}
+    size="sm"
+    color="foregroundMuted"
+  />
 );
 const pluginsLeading = <DensityIcon icon={Blocks} size="sm" color="foregroundMuted" />;
 const usageLeading = (
-  <DensityIcon icon={builtinSidebarNavIcon("usage")} size="sm" color="foregroundMuted" />
+  <DensityIcon
+    icon={lucideIcon(builtinSidebarNavIcon("usage"))}
+    size="sm"
+    color="foregroundMuted"
+  />
 );
 const addProjectLeading = <DensityIcon icon={FolderPlus} size="sm" color="foregroundMuted" />;
 const helpLeading = <DensityIcon icon={CircleHelp} size="sm" color="foregroundMuted" />;
@@ -95,7 +101,9 @@ function MoreBuiltinRow({
 }): ReactElement {
   const { t } = useTranslation();
   const leading = useMemo(
-    () => <DensityIcon icon={builtinSidebarNavIcon(id)} size="sm" color="foregroundMuted" />,
+    () => (
+      <DensityIcon icon={lucideIcon(builtinSidebarNavIcon(id))} size="sm" color="foregroundMuted" />
+    ),
     [id],
   );
   const trailing = useMemo(
@@ -134,18 +142,18 @@ export function PhoneMoreSheet({
   place,
   actions,
   triggerStyle,
-  triggerHitSlop = iconButtonChromeHitSlop("floating"),
-  glyphSize,
+  triggerHitSlop,
 }: {
   place: SidebarArrangement<"compact">["more"];
   actions: PhoneMoreActions;
   triggerStyle: (state: IconButtonChromeState) => StyleProp<ViewStyle>;
   triggerHitSlop?: Insets;
-  glyphSize: number;
 }): ReactElement {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<View | null>(null);
+  const defaultHitSlop = useIconButtonChromeHitSlop("floating");
+  const resolvedHitSlop = triggerHitSlop ?? defaultHitSlop;
   const openUsage = useOpenSidebarUsage();
   const savedCount = useOfflineFiles()?.length ?? 0;
   const hasUsageStore = useUsageStoreHost() !== null;
@@ -193,12 +201,12 @@ export function PhoneMoreSheet({
       <DropdownMenuTrigger
         ref={triggerRef}
         style={triggerStyle}
-        hitSlop={triggerHitSlop}
+        hitSlop={resolvedHitSlop}
         accessibilityRole="button"
         accessibilityLabel={t("sidebar.actions.more")}
         testID="sidebar-more"
       >
-        <ThemedEllipsis size={glyphSize} uniProps={foregroundIconColorMapping} />
+        <Icon name="more" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         sheetTitle={t("sidebar.actions.more")}

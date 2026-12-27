@@ -7,7 +7,7 @@ import {
   integer,
   oneof,
 } from "fast-check";
-import React, { createRef } from "react";
+import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { ComposerKeyboardScopeProvider } from "@/composer/keyboard-scope";
@@ -16,8 +16,7 @@ import { ToastProvider } from "@/contexts/toast-context";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useComposerInputHeightStore } from "@/stores/composer-input-height-store";
-import type { UseDictationOptions } from "@/hooks/use-dictation.shared";
-import { MessageInput, type MessageInputRef } from "./input";
+import { MessageInput } from "./input";
 
 vi.stubGlobal("React", React);
 
@@ -40,39 +39,22 @@ vi.mock("./resize-grip", () => ({
 
 /** The mic's own work is not in this test; it says which words came. */
 const { mic } = vi.hoisted(() => ({
-  mic: { isOn: false, onTranscript: (_text: string) => {} },
+  mic: { onTranscript: (_text: string, _options: { autoSend: boolean }) => {} },
 }));
-vi.mock("@/hooks/use-dictation", async (importActual) => ({
-  ...(await importActual<typeof import("@/hooks/use-dictation")>()),
-  useDictation: ({ onTranscript }: UseDictationOptions) => {
-    mic.onTranscript = (text) => onTranscript(text, { requestId: "1" });
-    return {
-      isRecording: false,
-      isRecordingActive: () => mic.isOn,
-      isProcessing: false,
-      partialTranscript: "",
-      volume: 0,
-      duration: 0,
-      error: null,
-      startError: null,
-      clearStartError: noop,
-      status: { kind: "idle" },
-      startDictation: noop,
-      cancelDictation: noop,
-      confirmDictation: noop,
-      retryFailedDictation: noop,
-      discardFailedDictation: noop,
-      reset: noop,
-    };
+vi.mock("@/composer/dictation-recipient", () => ({
+  DictationRecipient: ({ onTranscript }: { onTranscript: typeof mic.onTranscript }) => {
+    mic.onTranscript = onTranscript;
+    return null;
   },
 }));
 
 const NOTHING: [] = [];
+const getNothing = () => NOTHING;
+const DICTATION_TARGET = { key: "draft", sendsTo: "draft", open: null };
 const DRAFT: TextReplacement = { kind: "initial", key: "a:0", documentKey: "a", text: "" };
 const OTHER_DRAFT: TextReplacement = { kind: "initial", key: "b:0", documentKey: "b", text: "" };
 
 const { onSubmit, onQueue } = { onSubmit: vi.fn(), onQueue: vi.fn() };
-const input = createRef<MessageInputRef>();
 
 function Composer({
   draft = DRAFT,
@@ -87,7 +69,6 @@ function Composer({
         <ToastProvider>
           <ComposerKeyboardScopeProvider isPaneFocused isActiveComposer isCommandCenterTarget>
             <MessageInput
-              ref={input}
               value=""
               onChangeText={noop}
               onSubmit={onSubmit}
@@ -95,7 +76,9 @@ function Composer({
               isAgentRunning={queues}
               attachments={NOTHING}
               cwd="/workspace"
-              attachmentMenuItems={NOTHING}
+              getAttachmentMenuItems={getNothing}
+              dictationTarget={DICTATION_TARGET}
+              muteAudioWhileDictating={false}
               client={null}
               sendShortcut="enter"
               defaultSendBehavior={queues ? "queue" : "interrupt"}
@@ -175,10 +158,7 @@ it("rule: an empty box is as tall as he dragged it, until the draft goes or he r
             dragged = null;
             if (step === "reset") act(() => grip.current?.onReset());
             else if (step === "speak and send") {
-              mic.isOn = true;
-              act(() => void input.current?.runKeyboardAction("send"));
-              act(() => mic.onTranscript("words he said"));
-              mic.isOn = false;
+              act(() => mic.onTranscript("words he said", { autoSend: true }));
             } else {
               rerender(<Composer queues={step === "queue"} />);
               act(() => getByTestId("send").click());
