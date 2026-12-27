@@ -4583,6 +4583,11 @@ export const en = {
         description: "Send generic push alerts without message or command text",
         info: "Mobile push notifications travel through Expo and Google or Apple push servers unencrypted. Turn this on to keep code, prompts, paths, and plugin details on your device.",
       },
+      readyAtPush: {
+        label: "Get the chat ready when a notification comes",
+        description:
+          "For a question, a permission or a failure, while the app is closed, at most once every 10 minutes. The chat then opens faster.",
+      },
       events: {
         title: "Events",
         agentPermission: {
