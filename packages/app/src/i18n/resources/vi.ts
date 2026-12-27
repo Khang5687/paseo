@@ -710,6 +710,7 @@ export const vi: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Thẻ plugin bị lỗi",
     sending: "Đang gửi…",
     diagram: {
       diagram: "Sơ đồ",
@@ -3426,6 +3427,8 @@ export const vi: TranslationResources = {
   questions: {
     pill_one: "{{count}} câu hỏi đang mở",
     pill_other: "{{count}} câu hỏi đang mở",
+    pillShort_one: "{{count}} câu hỏi",
+    pillShort_other: "{{count}} câu hỏi",
     panelTitle: "Câu hỏi đang mở",
     goWithPick: "Chọn phương án này",
     myPick: "Đề xuất của tôi:",

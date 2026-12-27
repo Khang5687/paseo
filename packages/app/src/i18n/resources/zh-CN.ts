@@ -705,6 +705,7 @@ export const zhCN: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "插件卡片出错",
     sending: "正在发送…",
     diagram: {
       diagram: "图表",
@@ -3357,6 +3358,8 @@ export const zhCN: TranslationResources = {
   questions: {
     pill_one: "{{count}} 个待答问题",
     pill_other: "{{count}} 个待答问题",
+    pillShort_one: "{{count}} 个问题",
+    pillShort_other: "{{count}} 个问题",
     panelTitle: "待答问题",
     goWithPick: "采用推荐",
     myPick: "我的建议：",

@@ -182,7 +182,7 @@ import type { MessageInputKeyboardActionKind } from "./input/state";
 import { resolveActiveSendBehavior, resolveSendNowBehavior } from "./input/state";
 import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
-import { useIsTypingInChatFind } from "@/agent-stream/chat-find/typing";
+import { useIsTyping, useReportTyping } from "@/utils/typing-in-chat";
 import { ComposerRecall } from "@/composer/recall";
 import { ReturnedWords } from "@/composer/draft/returned-words";
 import {
@@ -2599,14 +2599,16 @@ function ComposerContentImpl({
     [cursorPublication, cursor],
   );
 
+  const reportTyping = useReportTyping({ serverId, agentId, field: "messageBox" });
   const handleFocusChange = useCallback(
     (focused: boolean) => {
       reportInputFocus(focused);
+      reportTyping(focused);
       if (focused) {
         onAttentionInputFocus?.();
       }
     },
-    [onAttentionInputFocus, reportInputFocus],
+    [onAttentionInputFocus, reportInputFocus, reportTyping],
   );
 
   const handleLightboxClose = useCallback(() => {
@@ -2683,7 +2685,7 @@ function ComposerContentImpl({
   // the inline padding, which the fullscreen presentation supplies itself.
   // Under a phone's keyboard the box and the find bar together leave the chat a few lines. It is
   // hidden, not removed, so its draft and its own state stay.
-  const stepsAside = useIsTypingInChatFind({ serverId, agentId }) && isCompactFormFactor;
+  const stepsAside = useIsTyping({ serverId, agentId, field: "find" }) && isCompactFormFactor;
   const inputAreaContainerStyle = useMemo(
     () => [
       styles.inputAreaContainer,

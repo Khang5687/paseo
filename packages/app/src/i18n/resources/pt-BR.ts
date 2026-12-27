@@ -716,6 +716,7 @@ export const ptBR: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Falha em um cartão de plugin",
     sending: "Enviando…",
     diagram: {
       diagram: "Diagrama",
@@ -3439,6 +3440,8 @@ export const ptBR: TranslationResources = {
   questions: {
     pill_one: "{{count}} pergunta aberta",
     pill_other: "{{count}} perguntas abertas",
+    pillShort_one: "{{count}} pergunta",
+    pillShort_other: "{{count}} perguntas",
     panelTitle: "Perguntas abertas",
     goWithPick: "Usar a sugestão",
     myPick: "Minha sugestão:",

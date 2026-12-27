@@ -711,6 +711,7 @@ export const ko: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "플러그인 카드 오류",
     sending: "보내는 중…",
     diagram: {
       diagram: "다이어그램",
@@ -3417,6 +3418,8 @@ export const ko: TranslationResources = {
   questions: {
     pill_one: "열린 질문 {{count}}개",
     pill_other: "열린 질문 {{count}}개",
+    pillShort_one: "질문 {{count}}개",
+    pillShort_other: "질문 {{count}}개",
     panelTitle: "열린 질문",
     goWithPick: "추천대로 답하기",
     myPick: "제 추천:",

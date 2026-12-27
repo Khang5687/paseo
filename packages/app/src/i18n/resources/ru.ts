@@ -732,6 +732,7 @@ export const ru: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Сбой карточки плагина",
     sending: "Отправка…",
     diagram: {
       diagram: "Диаграмма",
@@ -3483,6 +3484,10 @@ export const ru: TranslationResources = {
     pill_other: "Открытых вопросов: {{count}}",
     pill_few: "{{count}} открытых вопроса",
     pill_many: "{{count}} открытых вопросов",
+    pillShort_one: "{{count}} вопрос",
+    pillShort_other: "Вопросов: {{count}}",
+    pillShort_few: "{{count}} вопроса",
+    pillShort_many: "{{count}} вопросов",
     panelTitle: "Открытые вопросы",
     goWithPick: "Принять вариант",
     myPick: "Моя рекомендация:",

@@ -3,12 +3,16 @@ import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import { QueryClient } from "@tanstack/react-query";
-import React, { act } from "react";
+import React, { act, useEffect } from "react";
+import { renderHook } from "@testing-library/react";
 import { createRoot, type Root } from "react-dom/client";
 import { Text, View } from "react-native";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { page } from "vitest/browser";
 import type { ToastApi } from "@/components/toast-host";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
+import { useReportTyping } from "@/utils/typing-in-chat";
 import { pluginRegistry } from "../registry";
 import type { InstalledPlugin } from "../types";
 import { PluginComposerCards } from "./index";
@@ -49,6 +53,7 @@ function plugin(
   return {
     ...installation(id, serverId),
     composerCards: [{ id: "card", Component }],
+    composerPillItems: [],
   } as unknown as InstalledPlugin;
 }
 
@@ -79,6 +84,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function CrashingCard({ isOpen, wantsOpen }: PluginComposerCardProps) {
+  useEffect(() => wantsOpen(true), [wantsOpen]);
+  if (isOpen) throw new Error("boom");
+  return null;
+}
+
+async function screenOf(width: number) {
+  const layout = renderHook(useIsCompactFormFactor);
+  await page.viewport(width, 792);
+  await expect.poll(() => layout.result.current).toBe(width < 700);
+  layout.unmount();
+}
+
 describe("PluginComposerCards", () => {
   it("draws the cards of the chat's own host and tells each which chat it is in", () => {
     const slot = draw([
@@ -105,7 +123,176 @@ describe("PluginComposerCards", () => {
       }),
       plugin("healthy", "host-a", () => <Text>healthy</Text>),
     ];
-    expect(draw(plugins).textContent).toBe("Plugin failed: boomhealthy");
+    expect(draw(plugins).textContent).toBe("healthy");
     expect(draw(plugins, "agent-2").textContent).toBe("fine nowhealthy");
+  });
+});
+
+describe("the one place for an open card", () => {
+  let chats = 0;
+
+  /** Draws its name while it is open. */
+  function askingCard(name: string, asks: boolean, given: (card: PluginComposerCardProps) => void) {
+    return function AskingCard(card: PluginComposerCardProps) {
+      given(card);
+      const { wantsOpen } = card;
+      useEffect(() => wantsOpen(asks), [wantsOpen]);
+      return card.isOpen ? <Text>{name}</Text> : null;
+    };
+  }
+
+  /** Two plugins in a chat of their own. */
+  function twoCards(asks: { send: boolean; post: boolean }) {
+    const props: Record<string, PluginComposerCardProps> = {};
+    const plugins = (["send", "post"] as const).map((name) =>
+      plugin(
+        name,
+        "host-a",
+        askingCard(name, asks[name], (card) => void (props[name] = card)),
+      ),
+    );
+    chats += 1;
+    const chat = `one-place-${chats}`;
+    return {
+      shown: (installed = plugins) => draw(installed, chat).textContent,
+      plugins,
+      chat,
+      tell: (name: "send" | "post", what: (card: PluginComposerCardProps) => void) =>
+        act(() => what(props[name]!)),
+    };
+  }
+
+  it("opens the first card that asked, and the next one when it closes", () => {
+    const { shown, tell } = twoCards({ send: true, post: true });
+    expect(shown()).toBe("send");
+    tell("post", (card) => card.wantsOpen(true));
+    expect(shown()).toBe("send");
+    tell("send", (card) => card.close());
+    expect(shown()).toBe("post");
+    tell("post", (card) => card.close());
+    expect(shown()).toBe("");
+  });
+
+  it("leaves an open card open until it closes itself, and gives his tap the place at once", () => {
+    const { shown, tell } = twoCards({ send: true, post: false });
+    expect(shown()).toBe("send");
+    tell("send", (card) => card.wantsOpen(false));
+    expect(shown()).toBe("send");
+    tell("post", (card) => card.open());
+    expect(shown()).toBe("post");
+    // The send card took its ask back, so nothing comes up in this place.
+    tell("post", (card) => card.close());
+    expect(shown()).toBe("");
+  });
+
+  it("leaves the place empty when he folds a card, until another one asks anew", () => {
+    const { shown, tell } = twoCards({ send: true, post: true });
+    expect(shown()).toBe("send");
+    tell("send", (card) => card.fold());
+    expect(shown()).toBe("");
+    tell("post", (card) => card.wantsOpen(true));
+    expect(shown()).toBe("");
+    tell("post", (card) => {
+      card.wantsOpen(false);
+      card.wantsOpen(true);
+    });
+    expect(shown()).toBe("post");
+  });
+
+  it("shows the card he opened when he comes back to the chat", () => {
+    const { shown, tell, plugins, chat } = twoCards({ send: true, post: true });
+    expect(shown()).toBe("send");
+    tell("post", (card) => card.open());
+    expect(draw(plugins, `${chat}-other`).textContent).toBe("send");
+    expect(shown()).toBe("post");
+  });
+
+  it("gives the place on when the open card crashes", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { shown, plugins } = twoCards({ send: true, post: true });
+    expect(shown([plugin("send", "host-a", CrashingCard), plugins[1]!])).toBe("post");
+  });
+
+  it("leaves the card he opened alone when a crashed card is asked to open", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { shown, tell, plugins } = twoCards({ send: false, post: false });
+    let openCrashed = () => {};
+    const crashing = plugin("send", "host-a", ({ open }) => {
+      openCrashed = open;
+      throw new Error("boom");
+    });
+    const installed = [crashing, plugins[1]!];
+    shown(installed);
+    tell("post", (card) => card.open());
+    act(() => openCrashed());
+    expect(shown(installed)).toBe("post");
+  });
+
+  /** The two cards, whose plugins have a pill that asks him, and the cursor in or out of the box. */
+  function whileTyping(asks: { send: boolean; post: boolean }, hasPill = true) {
+    const cards = twoCards(asks);
+    const pills = hasPill ? [{ id: "pill", asksUser: true }] : [];
+    const plugins = cards.plugins.map((one) => ({ ...one, composerPillItems: pills }));
+    const box = renderHook(() =>
+      useReportTyping({ serverId: "host-a", agentId: cards.chat, field: "messageBox" }),
+    );
+    const typing = (isTyping: boolean) => act(() => box.result.current(isTyping));
+    onTestFinished(() => box.unmount());
+    typing(true);
+    return {
+      ...cards,
+      typing,
+      shown: () => cards.shown(plugins as unknown as InstalledPlugin[]),
+    };
+  }
+
+  it("on a phone keeps a card that asks as its pill until the keyboard goes down while he types", async () => {
+    await screenOf(360);
+    const { shown, typing } = whileTyping({ send: true, post: true });
+    expect(shown()).toBe("");
+    typing(false);
+    expect(shown()).toBe("send");
+    // It stays when he goes on typing.
+    typing(true);
+    expect(shown()).toBe("send");
+  });
+
+  it("on a phone opens the card he taps at once, and keeps the next one back while he types", async () => {
+    await screenOf(360);
+    const { shown, tell, typing } = whileTyping({ send: true, post: true });
+    expect(shown()).toBe("");
+    tell("send", (card) => card.open());
+    expect(shown()).toBe("send");
+    tell("send", (card) => card.close());
+    expect(shown()).toBe("");
+    typing(false);
+    expect(shown()).toBe("post");
+  });
+
+  it("on a phone forgets a card that no longer asks while he types", async () => {
+    await screenOf(360);
+    const { shown, tell, typing } = whileTyping({ send: true, post: false });
+    expect(shown()).toBe("");
+    tell("send", (card) => card.wantsOpen(false));
+    typing(false);
+    expect(shown()).toBe("");
+  });
+
+  it("on a phone opens a card whose plugin has no pill for it, which would be out of sight while he types", async () => {
+    await screenOf(360);
+    expect(whileTyping({ send: true, post: false }, false).shown()).toBe("send");
+  });
+
+  it("opens a card while he types on a wide window, where there is room", async () => {
+    await screenOf(1280);
+    expect(whileTyping({ send: true, post: false }).shown()).toBe("send");
+  });
+
+  it("gives the place on when the plugin of the open card is gone", () => {
+    const { shown, plugins } = twoCards({ send: true, post: true });
+    expect(shown()).toBe("send");
+    expect(shown([plugins[1]!])).toBe("post");
   });
 });

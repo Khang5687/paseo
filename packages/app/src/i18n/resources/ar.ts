@@ -742,6 +742,7 @@ export const ar: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "تعطّلت بطاقة إضافة",
     sending: "جارٍ الإرسال…",
     diagram: {
       diagram: "مخطط",
@@ -3466,6 +3467,12 @@ export const ar: TranslationResources = {
     pill_two: "سؤالان مفتوحان ({{count}})",
     pill_few: "{{count}} أسئلة مفتوحة",
     pill_many: "{{count}} سؤالًا مفتوحًا",
+    pillShort_one: "سؤال واحد ({{count}})",
+    pillShort_other: "{{count}} سؤال",
+    pillShort_zero: "لا أسئلة ({{count}})",
+    pillShort_two: "سؤالان ({{count}})",
+    pillShort_few: "{{count}} أسئلة",
+    pillShort_many: "{{count}} سؤالًا",
     panelTitle: "الأسئلة المفتوحة",
     goWithPick: "اعتمد الاقتراح",
     myPick: "اقتراحي:",

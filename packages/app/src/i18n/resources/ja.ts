@@ -717,6 +717,7 @@ export const ja: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "プラグインカードでエラー",
     sending: "送信中…",
     diagram: {
       diagram: "図",
@@ -3426,6 +3427,8 @@ export const ja: TranslationResources = {
   questions: {
     pill_one: "未回答の質問 {{count}} 件",
     pill_other: "未回答の質問 {{count}} 件",
+    pillShort_one: "質問 {{count}} 件",
+    pillShort_other: "質問 {{count}} 件",
     panelTitle: "未回答の質問",
     goWithPick: "おすすめで回答",
     myPick: "私のおすすめ：",
