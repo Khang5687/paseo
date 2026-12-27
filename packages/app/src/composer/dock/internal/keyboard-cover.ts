@@ -20,6 +20,12 @@ export interface KeyboardCover {
   setSpeaking: (speaking: boolean) => void;
 }
 
+/**
+ * The dock keeps 16 points above the keyboard, and what stands next below would peek out there: the
+ * chat gives up all of it. Between a card and the message box there are 10 more, with the box's grip.
+ */
+const PEEK = { chat: 16, card: 20 };
+
 /** Android also reports the focus of selectable text, which leaves the keyboard with its text box. */
 const isTextBox = (event: FocusEvent): boolean => event.target === focusedTextInput();
 
@@ -60,8 +66,9 @@ export function useKeyboardCover(restingPadding: number, coversForChat: boolean)
       },
       onCardFocus: (event) => enter(event, "card"),
       onMessageBoxFocus: (event) => enter(event, "message-box"),
-      measureBelowCard: (event) => measure("card", event.nativeEvent.layout.height),
-      measureSlot: (event) => measure("chat", event.nativeEvent.layout.height - restingPadding),
+      measureBelowCard: (event) => measure("card", event.nativeEvent.layout.height + PEEK.card),
+      measureSlot: (event) =>
+        measure("chat", event.nativeEvent.layout.height - restingPadding + PEEK.chat),
       setSpeaking,
     }),
     [covered, coversForChat, enter, measure, place, restingPadding],

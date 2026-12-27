@@ -24,9 +24,11 @@ vi.mock("@/keyboard/shift/internal/translate", () =>
 const SCREEN = { width: 360, height: 792 };
 const KEYBOARD_TOP = 492;
 const GAP = 16;
+const CARD_GAP = 6;
 const TEXT_BOX = { height: 40 };
 const MESSAGE_BOX = { height: 120 };
 const CARD = { height: 100 };
+const BETWEEN = { height: 10 };
 const CHAT = { flex: 1, justifyContent: "flex-end" } as const;
 
 const keyboard = {
@@ -59,6 +61,7 @@ function Chat({ speaking = false, coversForContent = true }) {
                 <SheetAwareTextInput testID="words" style={TEXT_BOX} />
               </View>
             </ComposerCardCap>
+            <View style={BETWEEN} />
             <MessageBox speaking={speaking} />
           </View>
         </ComposerDock>
@@ -75,6 +78,7 @@ const wrap = (chat: React.ReactNode) => (
 
 const box = (id: string) => screen.getByTestId(id) as HTMLInputElement;
 const bottomOf = (id: string) => Math.round(box(id).getBoundingClientRect().bottom);
+const topOf = (id: string) => Math.round(box(id).getBoundingClientRect().top);
 
 async function putCursorIn(id: string) {
   await act(async () => {
@@ -118,7 +122,9 @@ describe("the keyboard on a phone leaves room for one text box", () => {
     await putCursorIn("words");
     expect(bottomOf("card")).toBe(atRest.card);
     await openKeyboard();
-    expect(bottomOf("card")).toBe(KEYBOARD_TOP - GAP);
+    expect(bottomOf("card")).toBe(KEYBOARD_TOP - CARD_GAP);
+    // Not even its edge peeks out.
+    expect(topOf("message-box")).toBeGreaterThanOrEqual(KEYBOARD_TOP);
 
     await closeKeyboard();
     expect({ card: bottomOf("card"), message: bottomOf("message-box") }).toEqual(atRest);
@@ -144,7 +150,7 @@ describe("the keyboard on a phone leaves room for one text box", () => {
     expect(bottomOf("message-box")).toBe(KEYBOARD_TOP - GAP);
 
     await putCursorIn("words");
-    await expect.poll(() => bottomOf("card")).toBe(KEYBOARD_TOP - GAP);
+    await expect.poll(() => bottomOf("card")).toBe(KEYBOARD_TOP - CARD_GAP);
 
     await putCursorIn("message");
     await expect.poll(() => bottomOf("message-box")).toBe(KEYBOARD_TOP - GAP);
@@ -154,7 +160,7 @@ describe("the keyboard on a phone leaves room for one text box", () => {
     await open();
     await putCursorIn("answer");
     await openKeyboard();
-    expect(bottomOf("answer")).toBe(KEYBOARD_TOP - GAP);
+    expect(bottomOf("answer")).toBe(KEYBOARD_TOP);
   });
 
   it("leaves a screen alone whose content belongs to the message box", async () => {
@@ -171,7 +177,7 @@ describe("the keyboard on a phone leaves room for one text box", () => {
     expect(bottomOf("message-box")).toBe(KEYBOARD_TOP - GAP);
 
     rerender(wrap(<Chat />));
-    await expect.poll(() => bottomOf("card")).toBe(KEYBOARD_TOP - GAP);
+    await expect.poll(() => bottomOf("card")).toBe(KEYBOARD_TOP - CARD_GAP);
   });
 
   it("pushes everything up on a wide screen, where there is room", async () => {
