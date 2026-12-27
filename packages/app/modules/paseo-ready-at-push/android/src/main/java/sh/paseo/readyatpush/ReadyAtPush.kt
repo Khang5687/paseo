@@ -37,8 +37,6 @@ internal object ReadyAtPush {
   private const val PREFERENCES = "paseo-ready-at-push"
   private const val ENABLED = "enabled"
   private const val LAST_AT = "lastAt"
-  private const val LAST_TAP = "lastTap"
-  private const val EXTRA_MESSAGE_ID = "google.message_id"
   private const val JOB_BUILD = 73421
   const val JOB_LET_GO = 73422
 
@@ -110,20 +108,12 @@ internal object ReadyAtPush {
   }
 
   private fun noteOpening(context: Context, intent: Intent?, built: Chat?) {
-    val tap = intent?.getStringExtra(EXTRA_MESSAGE_ID)?.takeIf { isNewTap(context, it) }
-    val tapped = tap?.let { Chat.of(intent.getStringExtra("body"))?.chat }
+    val isTap = SeenTaps.isTap(intent)
+    val tapped = if (isTap) Chat.of(intent?.getStringExtra("body"))?.chat else null
     val how = { asked: Chat? ->
-      if (tap == null) "icon" else if (tapped != null && tapped == asked) "same" else "other"
+      if (!isTap) "icon" else if (tapped != null && tapped == asked) "same" else "other"
     }
     opening = how(built)
     ReadyLog.opened(context, built != null, how)
-  }
-
-  /** Android gives an activity it makes again its first intent once more, also when that was a tap. */
-  private fun isNewTap(context: Context, id: String): Boolean {
-    val preferences = preferences(context)
-    if (preferences.getString(LAST_TAP, null) == id) return false
-    preferences.edit().putString(LAST_TAP, id).apply()
-    return true
   }
 }

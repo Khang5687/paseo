@@ -26,6 +26,8 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   @Volatile
   private var built: Built? = null
 
+  private var appContext: Context? = null
+
   /** Notes how he opened the app, until that is known. */
   private var noteOpening: ((Intent?) -> Unit)? = null
 
@@ -75,6 +77,8 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   }
 
   override fun createSurface(context: Context, moduleName: String, initialProps: Bundle?): ReactSurface {
+    appContext = context.applicationContext
+    (context as? Activity)?.let(SeenTaps::takeOldTapOut)
     val given = built
     val isFirst = !hadWindow
     built = null
@@ -90,6 +94,7 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
 
   override fun onNewIntent(intent: Intent) {
     newIntent = intent
+    appContext?.let { SeenTaps.add(it, intent) }
     host.onNewIntent(intent)
   }
 
