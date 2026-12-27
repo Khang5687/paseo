@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { within } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
 import { i18n as testI18n } from "@/i18n/i18next";
 import {
   ProviderInstallationSection,
@@ -23,6 +24,9 @@ afterEach(() => {
     entry.container.remove();
   }
 });
+
+/** Longer than the section and the browser take to handle a scroll. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 const INSTALL_URL = "https://example.com/install";
 const UPDATE_URL = "https://example.com/update";
@@ -314,6 +318,75 @@ describe("update action", () => {
     expect(section.view.getByTestId("provider-update-output").textContent).toBe(
       "Running codex update\nadded 1 package\n",
     );
+  });
+
+  it("follows the output to its newest line, until he scrolls up to read", async () => {
+    await page.viewport(360, 792);
+    const running = (last: number) =>
+      action({
+        current: {
+          operation: { ...operation, status: "running" },
+          output: Array.from({ length: last }, (_, at) => ({
+            type: "stdout" as const,
+            text: `line ${at + 1}\n`,
+          })),
+        },
+      }).value;
+    // Android may run a scroll before the text has its new height. Then it goes nowhere, and its
+    // event says the box is short of the end.
+    const goNowhere = function (this: Element) {
+      this.dispatchEvent(new Event("scroll"));
+    };
+    const early = vi.spyOn(Element.prototype, "scroll").mockImplementationOnce(goNowhere);
+    const section = mount(installed(true), available, running(30));
+    const scroller = () => {
+      let node: Element | null = section.view.getByTestId("provider-update-output");
+      while (node && node.scrollHeight <= node.clientHeight + 1) node = node.parentElement;
+      if (!node) throw new Error("the output does not scroll");
+      return node;
+    };
+    const below = () => {
+      const box = scroller();
+      return Math.round(box.scrollHeight - box.clientHeight - box.scrollTop);
+    };
+    await expect.poll(below).toBe(0);
+    expect(early).toHaveBeenCalled();
+
+    early.mockImplementationOnce(goNowhere);
+    section.rerender(available, running(40));
+    await expect.poll(below).toBe(0);
+
+    // The box learns where he is from the scroll event.
+    const scrollTo = async (top: number) => {
+      const told = new Promise((resolve) => scroller().addEventListener("scroll", resolve));
+      scroller().scrollTop = top;
+      await told;
+      await settled();
+    };
+    await scrollTo(60);
+    section.rerender(available, running(50));
+    await settled();
+    expect(scroller().scrollTop).toBe(60);
+
+    // The result comes above the output; his place in it stays.
+    const { current } = running(50);
+    section.rerender(
+      available,
+      action({
+        current: {
+          ...current!,
+          operation: { ...operation, status: "failed", finishedAt, message: "exit 1" },
+        },
+      }).value,
+    );
+    await settled();
+    expect(scroller().scrollTop).toBe(60);
+
+    section.rerender(available, running(50));
+    await scrollTo(scroller().scrollHeight);
+    section.rerender(available, running(60));
+    await expect.poll(below).toBe(0);
+    early.mockRestore();
   });
 
   it("shows the provider's success message as written", () => {
