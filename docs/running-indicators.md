@@ -130,6 +130,12 @@ Two more reasons the stylesheet route does not work here:
 - Unistyles owns style conversion on web, so React Native Web's `animationKeyframes` is ignored.
 - React Native Web's `StyleSheet.create` validation deletes `animationName` in development.
 
+A loop pauses while the box it moves in is not on screen: scrolled away, or in something that is
+not displayed. Chromium keeps ticking a running animation there. Measured with one 12 px ring:
+60 ticks and no drawn frame a second scrolled away, and 60 main-thread frames a second under
+`display: none`. Paused it costs nothing. The box is the first ancestor that has no loop of its own,
+because a shimmer's band leaves its box in every pass.
+
 Indicators that must move together use `phase: "shared"`, which starts the loop at the step
 grid's origin instead of at mount. Every ring and every loader is then at the same point of its
 cycle wherever and whenever it mounted. `phase: "own"` starts the loop at the beginning of the
