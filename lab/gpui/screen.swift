@@ -1,7 +1,7 @@
 // Lab tool: watches the screen and presses the mouse, the same way for both apps.
 //   swiftc -O screen.swift -o screen
 // One command per line on stdin, one JSON line back per command:
-//   info
+//   info | modes | mode <width> <height>   (points; takes the sharpest one)
 //   run <quietMs> <maxMs> <name> <x> <y> <w> <h> <action...>
 //       records the screen area from just before the action until nothing changed for quietMs.
 //       actions: none | click X Y | wheel X Y pixelsPerEvent events intervalMs | open <args for /usr/bin/open...>
@@ -38,6 +38,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   let lock = NSLock()
   var frames: [Frame] = []
   var recording = false
+  var changedAt = 0.0
   var area = CGRect.zero
   var stream: SCStream?
   var failure: String?
@@ -93,8 +94,17 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         for x in 0..<w { out[y * w + x] = row[x * 8 + 1] }
       }
     }
+    let frame = Frame(at: at, width: w, height: h, grey: grey)
     lock.lock()
-    frames.append(Frame(at: at, width: w, height: h, grey: grey))
+    let last = frames.last
+    lock.unlock()
+    // The screen may send frames in which nothing here moved.
+    if let last, last.grey == grey { return }
+    // A blinking caret is no reason to wait longer.
+    let moved = last.map { difference($0, frame) > 0.0005 } ?? true
+    lock.lock()
+    frames.append(frame)
+    if moved { changedAt = at }
     lock.unlock()
   }
 }
@@ -188,6 +198,15 @@ func handle(_ words: [String]) async {
         "\($0[kCGWindowOwnerName as String] ?? "") | \($0[kCGWindowName as String] ?? "") | \($0[kCGWindowBounds as String] ?? "")"
       },
     ])
+  case "modes":
+    let all = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as! [CGDisplayMode]
+    reply(["modes": all.map { "\($0.width)x\($0.height) pixels \($0.pixelWidth)x\($0.pixelHeight) \($0.refreshRate)" }])
+  case "mode":
+    let all = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as! [CGDisplayMode]
+    let mode = all.filter { $0.width == Int(words[1])! && $0.height == Int(words[2])! }.max { $0.pixelWidth < $1.pixelWidth }
+    let status = mode.map { CGDisplaySetDisplayMode(CGMainDisplayID(), $0, nil) }
+    try? await Task.sleep(nanoseconds: 3_000_000_000)
+    reply(["set": status == .success, "pixels": [mode?.pixelWidth ?? 0, mode?.pixelHeight ?? 0]])
   case "window":
     let pid = Int(words[1])!
     let own = windows().filter { ($0[kCGWindowOwnerPID as String] as? Int) == pid }
@@ -212,6 +231,7 @@ func handle(_ words: [String]) async {
     }
     recorder.lock.lock()
     recorder.frames = []
+    recorder.changedAt = 0
     recorder.area = area
     recorder.recording = true
     recorder.lock.unlock()
@@ -222,7 +242,7 @@ func handle(_ words: [String]) async {
       try? await Task.sleep(nanoseconds: 50_000_000)
       let now = ms(mach_absolute_time())
       recorder.lock.lock()
-      let last = recorder.frames.last?.at ?? at
+      let last = recorder.changedAt
       recorder.lock.unlock()
       if now - at > most || now - max(last, actionEnd) > quiet { break }
     }

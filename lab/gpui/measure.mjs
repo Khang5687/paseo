@@ -1,0 +1,438 @@
+// Lab: runs the Electron app and the GPUI app in turns against one daemon and writes what they cost.
+//   node lab/gpui/measure.mjs calibrate|pictures|measure <seed.json> <out dir> [rounds]
+// The measured apps carry no test hooks: the mouse and the screen recording come from screen.swift.
+// Only `calibrate` and `pictures` start them with CDP or the test driver, to learn where things are.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import { connect } from "./daemon.mjs";
+
+const [, , phase, seedFile, outArg, roundsArg] = process.argv;
+const out = path.resolve(outArg);
+mkdirSync(out, { recursive: true });
+const seed = JSON.parse(readFileSync(seedFile, "utf8"));
+const root = path.resolve(import.meta.dirname, "../..");
+const require = createRequire(path.join(root, "packages/desktop/package.json"));
+const log = (text) => process.stderr.write(`${new Date().toISOString().slice(11, 19)} ${text}\n`);
+
+const APPS = {
+  electron: { app: process.env.ELECTRON_APP, name: "Paseo" },
+  gpui: { app: process.env.GPUI_APP, name: "Paseo GPUI" },
+};
+const DRIVER_APP = process.env.GPUI_DRIVER_APP;
+const DRIVER_LIB = process.env.GPUI_DRIVER_LIB;
+
+// ---- screen tool -----------------------------------------------------------------------------
+const screen = spawn(process.env.SCREEN, [], { stdio: ["pipe", "pipe", "inherit"], cwd: out });
+const waiting = [];
+createInterface({ input: screen.stdout }).on("line", (line) => waiting.shift()(JSON.parse(line)));
+const tell = (...words) =>
+  new Promise((resolve) => {
+    waiting.push(resolve);
+    screen.stdin.write(`${words.join("\t")}\n`);
+  });
+
+// ---- processes -------------------------------------------------------------------------------
+function processes(appPath) {
+  const rows = execFileSync("ps", ["-axo", "pid=,ppid=,time=,rss=,command="], {
+    encoding: "utf8",
+    maxBuffer: 1 << 26,
+  })
+    .split("\n")
+    .map((line) => /^\s*(\d+)\s+(\d+)\s+([\d:.-]+)\s+(\d+)\s+(.*)$/.exec(line))
+    .filter(Boolean)
+    .map(([, pid, ppid, time, rss, command]) => ({
+      pid: +pid,
+      ppid: +ppid,
+      seconds: time.split(/[:-]/).reduce((sum, part) => sum * 60 + Number(part), 0),
+      rssMB: rss / 1024,
+      command,
+    }));
+  const own = new Set(rows.filter((r) => r.command.startsWith(`${appPath}/`)).map((r) => r.pid));
+  for (let grown = true; grown; ) {
+    grown = false;
+    for (const row of rows) {
+      if (!own.has(row.pid) && own.has(row.ppid)) {
+        own.add(row.pid);
+        grown = true;
+      }
+    }
+  }
+  const server = rows.find((r) => r.command.includes("WindowServer"));
+  return { own: rows.filter((r) => own.has(r.pid)), windowServer: server?.seconds ?? 0 };
+}
+const mainPid = (appPath) =>
+  processes(appPath).own.find((r) => r.command.startsWith(`${appPath}/Contents/MacOS/`))?.pid;
+
+function memory(appPath) {
+  const { own } = processes(appPath);
+  // `footprint` is what Activity Monitor calls Memory; it counts shared pages once.
+  const text = execFileSync(
+    "sudo",
+    ["footprint", "-f", "bytes", ...own.flatMap((r) => ["-p", String(r.pid)])],
+    {
+      encoding: "utf8",
+      maxBuffer: 1 << 26,
+    },
+  );
+  const each = [...text.matchAll(/^(.*?) \[(\d+)\][^\n]*Footprint: (\d+) B/gm)].map((m) => ({
+    name: m[1],
+    MB: +(m[3] / 1048576).toFixed(1),
+  }));
+  return {
+    footprintMB: +each.reduce((sum, r) => sum + r.MB, 0).toFixed(1),
+    rssMB: +own.reduce((sum, r) => sum + r.rssMB, 0).toFixed(1),
+    processes: own.length,
+    each,
+  };
+}
+
+/** Processor seconds per minute over `ms`, of the app and of the window server. */
+async function processor(appPath, ms) {
+  const before = processes(appPath);
+  const start = performance.now();
+  await sleep(ms);
+  const after = processes(appPath);
+  const minutes = (performance.now() - start) / 60_000;
+  const old = new Map(before.own.map((r) => [r.pid, r.seconds]));
+  const used = after.own.reduce((sum, r) => sum + r.seconds - (old.get(r.pid) ?? 0), 0);
+  return {
+    appSecPerMin: +(used / minutes).toFixed(2),
+    windowServerSecPerMin: +((after.windowServer - before.windowServer) / minutes).toFixed(2),
+  };
+}
+
+async function quit(appPath) {
+  const pid = mainPid(appPath);
+  if (!pid) return;
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {}
+  for (let i = 0; i < 40 && processes(appPath).own.length > 0; i++) await sleep(250);
+  for (const row of processes(appPath).own) {
+    log(`still there, killed: ${row.command.slice(0, 120)}`);
+    try {
+      process.kill(row.pid, "SIGKILL");
+    } catch {}
+  }
+  await sleep(1500);
+}
+
+async function windowOf(appPath) {
+  for (let i = 0; i < 80; i++) {
+    const pid = mainPid(appPath);
+    const bounds = pid && (await tell("window", pid));
+    if (bounds && !bounds.none && bounds.w > 300) return bounds;
+    await sleep(250);
+  }
+  throw new Error(`no window for ${appPath}`);
+}
+
+// ---- instrumented apps -----------------------------------------------------------------------
+async function openElectron() {
+  const { chromium } = require("playwright");
+  const { app } = APPS.electron;
+  await tell(
+    ...["act", "open", "-n", "-a", app, "--env"],
+    "PASEO_ELECTRON_FLAGS=--remote-debugging-address=127.0.0.1 --remote-debugging-port=9333",
+  );
+  let browser;
+  for (let i = 0; !browser; i++) {
+    try {
+      browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
+    } catch (error) {
+      if (i > 60) throw error;
+      await sleep(500);
+    }
+  }
+  let page;
+  for (let i = 0; !page && i < 60; i++) {
+    page = browser
+      .contexts()[0]
+      ?.pages()
+      .find((p) => /paseo|app/.test(p.url()) && !p.url().startsWith("devtools"));
+    if (!page) await sleep(500);
+  }
+  return {
+    path: app,
+    rects: (prefix) =>
+      page.evaluate((start) => {
+        const list = [];
+        for (const el of document.querySelectorAll(`[data-testid^="${start}"]`)) {
+          const r = el.getBoundingClientRect();
+          if (r.width && r.height) {
+            list.push({
+              id: el.dataset.testid,
+              x: r.x,
+              y: r.y,
+              w: r.width,
+              h: r.height,
+              text: el.innerText?.slice(0, 80),
+            });
+          }
+        }
+        return list;
+      }, prefix),
+    click: async (rect) => page.mouse.click(rect.x + rect.w / 2, rect.y + rect.h / 2),
+    press: (key) =>
+      page.keyboard.press(key === "cmd-," ? "Meta+Comma" : key.replace("cmd-", "Meta+")),
+    shot: (file) => page.screenshot({ path: file }),
+    texts: () => page.evaluate(() => document.body.innerText.slice(0, 6000)),
+    close: async () => {
+      await browser.close().catch(() => {});
+      await quit(app);
+    },
+  };
+}
+
+async function openGpui() {
+  const { GpuiDriverClient } = await import(
+    pathToFileURL(path.join(DRIVER_LIB, "dist/client.js")).href
+  );
+  const client = await GpuiDriverClient.launch({
+    executable: path.join(DRIVER_APP, "Contents/MacOS", readExecutable(DRIVER_APP)),
+    headed: true,
+    timeout: 60_000,
+    logFile: path.join(out, "gpui-driver.log"),
+    idleOptions: { timeout: 10_000 },
+  }).catch(async (error) => {
+    log(`driver launch: ${error.message}`);
+    throw error;
+  });
+  const flat = (node) => [node, ...(node.children ?? []).flatMap(flat)];
+  const nodes = async () => (await client.request("tree", {}, 30_000)).children.flatMap(flat);
+  return {
+    path: DRIVER_APP,
+    client,
+    rects: async (prefix) =>
+      (await nodes())
+        .filter((n) => n.testID?.startsWith(prefix) && n.frame[2] && n.frame[3])
+        .map((n) => ({
+          ...{
+            id: n.testID,
+            tag: n.tag,
+            x: n.frame[0],
+            y: n.frame[1],
+            w: n.frame[2],
+            h: n.frame[3],
+          },
+          text: flat(n)
+            .map((c) => c.text)
+            .filter(Boolean)
+            .join(" ")
+            .slice(0, 80),
+        })),
+    click: async (rect) => {
+      const point = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+      await client.request("mouseMove", point);
+      await client.request("mouseDown", point);
+      await client.request("mouseUp", point);
+    },
+    press: (key) => client.press(key.replace("cmd-", "secondary-").toLowerCase()),
+    shot: async (file) => writeFileSync(file, await client.screenshot()),
+    texts: async () =>
+      (await nodes())
+        .map((n) => n.text)
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 6000),
+    close: async () => {
+      await client.close().catch(() => {});
+      await quit(DRIVER_APP);
+    },
+  };
+}
+const readExecutable = (app) =>
+  execFileSync(
+    "plutil",
+    ["-extract", "CFBundleExecutable", "raw", path.join(app, "Contents/Info.plist")],
+    {
+      encoding: "utf8",
+    },
+  ).trim();
+const OPEN = { electron: openElectron, gpui: openGpui };
+
+const rowId = (key) => `sidebar-workspace-row-${seed.serverId}:${seed.chats[key].workspaceId}`;
+async function rectOf(app, id, tries = 60) {
+  for (let i = 0; i < tries; i++) {
+    const found = (await app.rects(id)).find((r) => r.id === id) ?? (await app.rects(id))[0];
+    if (found) return found;
+    await sleep(500);
+  }
+  return null;
+}
+
+// ---- phases ----------------------------------------------------------------------------------
+async function calibrate() {
+  const places = {};
+  for (const name of ["electron", "gpui"]) {
+    try {
+      log(`calibrate ${name}`);
+      const app = await OPEN[name]();
+      await sleep(12_000);
+      await app
+        .shot(path.join(out, `cal-${name}-start.png`))
+        .catch((e) => log(`shot: ${e.message}`));
+      await tell("shot", `cal-${name}-desk.png`);
+      const first = await rectOf(app, rowId("longA"));
+      writeFileSync(path.join(out, `cal-${name}.txt`), await app.texts());
+      if (!first) throw new Error("no chat rows; see the pictures");
+      await app.click(first);
+      await sleep(5000);
+      places[name] = {};
+      for (const key of Object.keys(seed.chats))
+        places[name][key] = await rectOf(app, rowId(key), 2);
+      places[name].chat = await rectOf(app, "agent-chat-scroll", 4);
+      places[name].composer = await rectOf(app, "message-input-root", 4);
+      await app
+        .shot(path.join(out, `cal-${name}-chat.png`))
+        .catch((e) => log(`shot: ${e.message}`));
+      await tell("shot", `cal-${name}-chat-desk.png`);
+      places[name].window = await windowOf(app.path);
+      await sleep(2000);
+      await app.close();
+    } catch (error) {
+      log(`calibrate ${name} failed: ${error.stack}`);
+      for (const appPath of [APPS.electron.app, DRIVER_APP]) await quit(appPath);
+    }
+  }
+  writeFileSync(path.join(out, "places.json"), JSON.stringify(places, null, 2));
+  log(JSON.stringify(places));
+}
+
+async function measure() {
+  const places = JSON.parse(readFileSync(path.join(out, "places.json"), "utf8"));
+  const client = await connect();
+  const results = [];
+  const rounds = Number(roundsArg ?? 5);
+  const save = () => writeFileSync(path.join(out, "results.json"), JSON.stringify(results));
+  const writing = async (keys) => {
+    for (const key of keys)
+      await client.sendAgentMessage(seed.chats[key].agentId, "Write for a long time");
+  };
+  const stopWriting = async (keys) => {
+    for (const key of keys) await client.cancelAgent(seed.chats[key].agentId).catch(() => {});
+    await sleep(4000);
+  };
+  for (let round = 0; round < rounds; round++) {
+    const order = round % 2 ? ["gpui", "electron"] : ["electron", "gpui"];
+    for (const name of order) {
+      const { app } = APPS[name];
+      const at = places[name];
+      const row = { round, app: name, open: [], scroll: [] };
+      results.push(row);
+      const pic = (label) => (round < 2 ? `${name}-${round}-${label}` : "-");
+      try {
+        await quit(APPS.electron.app);
+        await quit(APPS.gpui.app);
+        await tell("act", "move", 5, 5);
+        await sleep(3000);
+        const area = [at.window.x, at.window.y, at.window.w, at.window.h];
+        log(`round ${round} ${name}: start`);
+        row.start = await tell("run", 4000, 40_000, pic("start"), ...area, "open", "-n", "-a", app);
+        const win = await windowOf(app);
+        row.window = win;
+        const point = (rect) => [win.x + rect.x + rect.w / 2, win.y + rect.y + rect.h / 2];
+        const inChat = [win.x + at.chat.x, win.y + at.chat.y, at.chat.w, at.chat.h];
+        await tell("act", "move", 5, 5);
+        await sleep(20_000);
+        row.memoryStart = memory(app);
+        row.idle = await processor(app, 60_000);
+        log(`  idle ${JSON.stringify(row.idle)} memory ${row.memoryStart.footprintMB}`);
+        // Two chats write; neither is on screen.
+        await writing(["writerA", "writerB"]);
+        await sleep(5000);
+        row.twoWriting = await processor(app, 60_000);
+        await stopWriting(["writerA", "writerB"]);
+        log(`  two writing ${JSON.stringify(row.twoWriting)}`);
+        // Opening chats: the first time in this run, then again.
+        for (const key of [
+          "toolsA",
+          "longB",
+          "toolsB",
+          "longA",
+          "toolsA",
+          "longB",
+          "toolsB",
+          "longA",
+        ]) {
+          const result = await tell(
+            "run",
+            1200,
+            12_000,
+            pic(`open${row.open.length}-${key}`),
+            ...inChat,
+            "click",
+            ...point(at[key]),
+          );
+          row.open.push({ key, ...result });
+          await sleep(500);
+        }
+        // Up through the long chat and down again, 120 events a second like a trackpad.
+        const middle = [inChat[0] + inChat[2] / 2, inChat[1] + inChat[3] / 2];
+        for (const step of [40, 40, -40, -40]) {
+          const before = processes(app);
+          const result = await tell(
+            "run",
+            600,
+            12_000,
+            pic(`scroll${row.scroll.length}`),
+            ...inChat,
+            "wheel",
+            ...middle,
+            step,
+            360,
+            8.333,
+          );
+          const after = processes(app);
+          const sum = (p) => p.own.reduce((total, r) => total + r.seconds, 0);
+          row.scroll.push({ step, cpuSeconds: +(sum(after) - sum(before)).toFixed(2), ...result });
+          await sleep(500);
+        }
+        // One writes in the chat on screen.
+        await tell("act", "click", ...point(at.writerOpen));
+        await sleep(3000);
+        await writing(["writerOpen"]);
+        await sleep(5000);
+        await tell("act", "move", 5, 5);
+        row.openWriting = await processor(app, 60_000);
+        row.writingFrames = await tell("run", 60_000, 10_000, pic("writing"), ...inChat, "none");
+        await stopWriting(["writerOpen"]);
+        log(`  open writing ${JSON.stringify(row.openWriting)}`);
+        // Back to the chat the next start opens.
+        await tell("act", "click", ...point(at.longA));
+        await sleep(4000);
+        row.memoryEnd = memory(app);
+        await tell("shot", `${name}-${round}-end.png`);
+      } catch (error) {
+        row.error = error.stack;
+        log(`  failed: ${error.stack}`);
+        await stopWriting(["writerA", "writerB", "writerOpen"]);
+      }
+      save();
+    }
+  }
+  await quit(APPS.electron.app);
+  await quit(APPS.gpui.app);
+  await client.close();
+}
+
+const phases = { calibrate, measure };
+if (existsSync(path.join(import.meta.dirname, "pictures.mjs"))) {
+  phases.pictures = async () => {
+    const { pictures } = await import("./pictures.mjs");
+    await pictures({ OPEN, seed, out, log, rectOf, rowId, sleep, tell, connect });
+  };
+}
+try {
+  log(JSON.stringify(await tell("mode", 1920, 1080)));
+  log(JSON.stringify(await tell("info")));
+  await phases[phase]();
+} finally {
+  screen.stdin.end();
+}
+process.exit(0);

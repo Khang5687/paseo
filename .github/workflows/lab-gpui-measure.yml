@@ -1,4 +1,5 @@
 # Lab branch only (lab/mac-gpui): measures the Electron app and the GPUI app on one Mac. Never merged.
+# lab/gpui/measure.txt says what to do: BUILD_RUN (a run of lab-gpui-build.yml), ROUNDS, PICTURES.
 name: Lab GPUI measure
 
 on:
@@ -11,23 +12,91 @@ permissions:
   actions: read
 
 jobs:
-  probe:
+  measure:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 170
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      NPM_CONFIG_AUDIT: "false"
+      NPM_CONFIG_FUND: "false"
+      NODE_OPTIONS: --max-old-space-size=4096
+      GH_TOKEN: ${{ github.token }}
+      LAB_DAEMON: 127.0.0.1:6767
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          sparse-checkout: lab
+          node-version: "22"
+      - name: What to do
+        run: |
+          {
+            echo "OUT=$RUNNER_TEMP/out"
+            echo "SCREEN=$RUNNER_TEMP/screen"
+            echo "ELECTRON_APP=$RUNNER_TEMP/electron/Paseo.app"
+            echo "GPUI_APP=$RUNNER_TEMP/gpui/Paseo GPUI.app"
+            echo "GPUI_DRIVER_APP=$RUNNER_TEMP/driver/Paseo GPUI.app"
+            echo "GPUI_DRIVER_LIB=$RUNNER_TEMP/driver/driver"
+            grep -E '^[A-Z_]+=[A-Za-z0-9_. -]*$' lab/gpui/measure.txt
+          } | tee -a "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/out"
       - name: What this Mac allows
         run: |
           sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
           system_profiler SPDisplaysDataType
-          swiftc -O lab/gpui/screen.swift -o "$RUNNER_TEMP/screen"
-          mkdir -p "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/out"
-          open -a TextEdit; sleep 4
-          printf 'info\nshot\tdesk.png\nrun\t1500\t8000\topen\t0\t0\t1900\t1000\topen\t-a\tCalculator\nrun\t800\t4000\tclick\t0\t0\t1900\t1000\tclick\t40\t10\nshot\tafter.png\n' | "$RUNNER_TEMP/screen" | cut -c1-3000
+          swiftc -O lab/gpui/screen.swift -o "$SCREEN"
+          cd "$OUT"
+          defaults write com.apple.dock autohide -bool true; killall Dock
+          printf 'modes\nmode\t1920\t1080\ninfo\nshot\tdesk.png\nrun\t1500\t8000\t-\t0\t0\t1900\t1000\topen\t-a\tCalculator\n' | "$SCREEN" | cut -c1-2500
+          system_profiler SPDisplaysDataType | tail -12
+          pkill Calculator || true
+      - name: The two apps
+        run: |
+          mkdir -p "$RUNNER_TEMP"/{electron,gpui,driver}
+          cd "$RUNNER_TEMP"
+          asset="${ELECTRON_ASSET:-$(gh release view mac-updates -R "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name|select(endswith(".tgz"))]|sort|last')}"
+          gh release download mac-updates -R "$GITHUB_REPOSITORY" --pattern "$asset" --dir electron
+          tar -xzf electron/*.tgz -C electron
+          cat "$ELECTRON_APP/Contents/Resources/fork-build.json"
+          if [[ -n "$BUILD_RUN" ]]; then
+            gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n gpui-app -D gpui-dl
+            gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n gpui-driver-app -D driver-dl
+            cat gpui-dl/commit.txt
+            hdiutil attach gpui-dl/*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
+            ditto "$RUNNER_TEMP/dmg/Paseo GPUI.app" "$GPUI_APP"
+            hdiutil detach "$RUNNER_TEMP/dmg"
+            ditto -x -k driver-dl/Paseo-GPUI-driver.zip driver
+            tar -xzf driver-dl/driver-client.tgz -C driver
+            node "$GITHUB_WORKSPACE/packages/app/gpui/verify-macos-package.mjs" "$GPUI_APP"
+          fi
+          du -sh "$ELECTRON_APP" "$GPUI_APP" electron/*.tgz gpui-dl/* || true
+      - name: The test daemon
+        run: |
+          node scripts/npm-retry.mjs ci
+          npm run build:server
+          # The home both apps look in by themselves; this machine is thrown away after the run.
+          mkdir -p "$HOME/.paseo"
+          echo '{"version":1,"daemon":{"listen":"127.0.0.1:6767","relay":{"enabled":false},"mcp":{"enabled":false,"injectIntoAgents":false}}}' > "$HOME/.paseo/config.json"
+          PASEO_NODE_ENV=development nohup node packages/server/dist/scripts/supervisor-entrypoint.js > "$RUNNER_TEMP/daemon.log" 2>&1 &
+          for _ in $(seq 60); do curl -sf http://127.0.0.1:6767/api/health && break; sleep 1; done
+          node lab/gpui/daemon.mjs "$RUNNER_TEMP/seed.json"
+      - name: Where things are
+        run: node lab/gpui/measure.mjs calibrate "$RUNNER_TEMP/seed.json" "$OUT"
+      - name: Pictures
+        if: env.PICTURES == '1'
+        run: node lab/gpui/measure.mjs pictures "$RUNNER_TEMP/seed.json" "$OUT"
+      - name: Measure
+        if: env.ROUNDS != '' && env.ROUNDS != '0'
+        run: node lab/gpui/measure.mjs measure "$RUNNER_TEMP/seed.json" "$OUT" "$ROUNDS"
+      - name: Logs
+        if: always()
+        run: |
+          tail -c 200000 "$RUNNER_TEMP/daemon.log" > "$OUT/daemon-tail.log" || true
+          cp ~/Library/Logs/DiagnosticReports/Paseo* "$OUT/" 2>/dev/null || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: probe
+          name: measure
           path: ${{ runner.temp }}/out
+          retention-days: 14
