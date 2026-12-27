@@ -358,7 +358,8 @@ describe("prepareNewWorkspaceChat", () => {
     __setAttachmentStoreForTests(photoStore);
     const host = creatingHost();
     host.link.isLost = true;
-    await expect(sendChat(host, 1, wrapSpokenInput("Fix it"))).rejects.toThrow("closed");
+    const spoken = wrapSpokenInput("Fix it", "dictation");
+    await expect(sendChat(host, 1, spoken)).rejects.toThrow("closed");
 
     // Opened again: new ids on the screen, and the box holds the words without the dictation tag.
     host.link.isLost = false;
