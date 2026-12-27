@@ -8,6 +8,7 @@ import {
   AgentProviderSwitchStartError,
   type AgentManager,
   type ManagedAgent,
+  type PromptKeeper,
 } from "./agent-manager.js";
 import {
   AgentTurnBusyError,
@@ -37,8 +38,8 @@ export interface ProviderSwitchTurn {
   beforeDispatch?: () => Promise<void>;
   /** Claims the prompt when the target provider admits it. */
   admit?: () => boolean;
-  /** See {@link AgentPromptSubmissionOptions.fromQueue}. */
-  fromQueue?: boolean;
+  /** See {@link AgentPromptSubmissionOptions.keptBy}. */
+  keptBy?: PromptKeeper;
 }
 
 /**
@@ -69,7 +70,7 @@ export async function startProviderSwitchTurn(
           switchReservationToken,
           admit: turn.admit,
           caller: turn.caller,
-          fromQueue: turn.fromQueue,
+          keptBy: turn.keptBy,
           ...(turn.authorsByMessageId?.size ? { authorsByMessageId: turn.authorsByMessageId } : {}),
           runOptions: {
             clientMessageId: messageId,
@@ -100,7 +101,7 @@ type QueuedSwitchDispatch = Pick<
   | "activeTurnBehavior"
   | "clearPendingPermissions"
   | "unarchive"
-  | "fromQueue"
+  | "keptBy"
   | "logger"
 > & {
   providerSwitch: QueuedProviderSwitch;
@@ -132,7 +133,7 @@ export async function runQueuedProviderSwitch(
       messageId,
       interruptRunning: !queued.idleOnly,
       admit: queued.admit,
-      fromQueue: queued.fromQueue,
+      keptBy: queued.keptBy,
     });
   } catch (error) {
     if (error instanceof AgentAlreadyOnProviderError) {

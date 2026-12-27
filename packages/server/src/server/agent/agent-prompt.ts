@@ -18,7 +18,12 @@ import type {
   AgentMessageDisposition,
 } from "@getpaseo/protocol/messages";
 import type { AgentPromptInput, AgentRunOptions } from "./agent-sdk-types.js";
-import type { AgentManager, AgentPromptSubmissionOptions, ManagedAgent } from "./agent-manager.js";
+import type {
+  AgentManager,
+  AgentPromptSubmissionOptions,
+  ManagedAgent,
+  PromptKeeper,
+} from "./agent-manager.js";
 import { ForegroundPromptStart } from "./agent-run-state.js";
 import type { AgentStorage } from "./agent-storage.js";
 import { ensureAgentLoaded } from "./agent-loading.js";
@@ -89,8 +94,8 @@ export interface StartAgentRunOptions {
   caller?: DaemonCaller;
   /** Ask the provider to deny permissions blocking this steer. */
   clearPendingPermissions?: boolean;
-  /** See {@link AgentPromptSubmissionOptions.fromQueue}. */
-  fromQueue?: boolean;
+  /** See {@link AgentPromptSubmissionOptions.keptBy}. */
+  keptBy?: PromptKeeper;
   /** Exclusive switch reservation token handed off from `switchAgentProvider` into `streamAgent`. */
   switchReservationToken?: string;
 }
@@ -98,7 +103,7 @@ export interface StartAgentRunOptions {
 /** What the daemon records about a prompt's rows in the timeline; never forwarded to providers. */
 type TimelineMetadataOptions = Pick<
   StartAgentRunOptions,
-  "uploadedImages" | "uploadedImagesByMessageId" | "authorsByMessageId" | "caller" | "fromQueue"
+  "uploadedImages" | "uploadedImagesByMessageId" | "authorsByMessageId" | "caller" | "keptBy"
 >;
 
 function toSubmissionOptions(
@@ -108,7 +113,7 @@ function toSubmissionOptions(
     uploadedImagesByMessageId,
     authorsByMessageId,
     caller,
-    fromQueue,
+    keptBy,
   }: TimelineMetadataOptions,
 ): AgentPromptSubmissionOptions | undefined {
   const hasImages = Boolean(uploadedImages && uploadedImages.length > 0);
@@ -116,7 +121,7 @@ function toSubmissionOptions(
     uploadedImagesByMessageId && uploadedImagesByMessageId.size > 0,
   );
   const hasAuthors = Boolean(authorsByMessageId && authorsByMessageId.size > 0);
-  if (!hasImages && !hasPerMessageImages && !hasAuthors && !caller && !fromQueue) {
+  if (!hasImages && !hasPerMessageImages && !hasAuthors && !caller && !keptBy) {
     return runOptions;
   }
   return {
@@ -125,7 +130,7 @@ function toSubmissionOptions(
     ...(hasPerMessageImages ? { uploadedImagesByMessageId } : {}),
     ...(hasAuthors ? { authorsByMessageId } : {}),
     ...(caller ? { caller } : {}),
-    ...(fromQueue ? { fromQueue } : {}),
+    ...(keptBy ? { keptBy } : {}),
   };
 }
 
@@ -469,8 +474,8 @@ export interface SendPromptToAgentParams {
   unarchive?: boolean;
   /** See {@link StartAgentRunOptions.clearPendingPermissions}. */
   clearPendingPermissions?: boolean;
-  /** See {@link AgentPromptSubmissionOptions.fromQueue}. */
-  fromQueue?: boolean;
+  /** See {@link AgentPromptSubmissionOptions.keptBy}. */
+  keptBy?: PromptKeeper;
   logger: Logger;
 }
 
@@ -725,7 +730,7 @@ export async function sendPreparedPromptToAgent(
     uploadedImagesByMessageId: params.uploadedImagesByMessageId,
     authorsByMessageId: params.authorsByMessageId,
     caller: params.caller,
-    fromQueue: params.fromQueue,
+    keptBy: params.keptBy,
   });
 }
 

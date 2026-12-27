@@ -69,7 +69,7 @@ export function createTestAgentMessages(params: {
         admit: request.admit,
         clearPendingPermissions: request.clearPendingPermissions,
         runOptions: { clientMessageId: request.messageIds[0] },
-        fromQueue: true,
+        keptBy: "queue",
       });
       if (result.disposition === "turn_started")
         await waitForQueuedRunStart(params.agentManager, request.recipientId, result.started);

@@ -1724,7 +1724,7 @@ it("heals cached user_message rows whose stored id collided on a shared provider
   ]);
 });
 
-it("keeps who wrote a cached prompt", async () => {
+it("keeps who wrote a cached prompt, and that he got it back", async () => {
   const storage = new MemoryStorage();
   const author = { accountId: "alex", label: "Alex", avatarRevision: null };
   const value = timeline();
@@ -1735,6 +1735,7 @@ it("keeps who wrote a cached prompt", async () => {
       messageId: "m1",
       text: "from Alex",
       author,
+      returned: true,
       timestamp: new Date(1),
       timelineCursor: { epoch: "epoch-1", seq: 1, anchorSeq: 1 },
     },
@@ -1744,7 +1745,7 @@ it("keeps who wrote a cached prompt", async () => {
   await writer.flush();
 
   const restored = await createCache(storage).readTimeline(SERVER_ID, "agent-1");
-  expect(restored?.items).toMatchObject([{ kind: "user_message", author }]);
+  expect(restored?.items).toMatchObject([{ kind: "user_message", author, returned: true }]);
 });
 
 it("retains workspace metadata across replica-cache reload and invalidates pre-metadata rows", async () => {

@@ -203,13 +203,17 @@ async function settleAlone(entry: OutboxEntry, delivery: Promise<OutboxDelivery>
     if (questionIds) clearQuestionAnswers({ serverId, agentId, questionIds });
   } catch (error) {
     createMessageSubmissionWriter(serverId).reject(agentId, id);
-    const failure =
-      error instanceof Error && error.message
-        ? error.message
-        : i18n.t("composer.errors.failedToSend");
-    const latest = useOutboxStore.getState().entries[id] ?? entry;
-    useOutboxStore.getState().put({ ...latest, failure });
+    returnToBox(useOutboxStore.getState().entries[id] ?? entry, error);
   }
+}
+
+/** The chat's composer takes the message from the list, with the reason it did not go out. */
+function returnToBox(entry: OutboxEntry, error: unknown): void {
+  const failure =
+    error instanceof Error && error.message
+      ? error.message
+      : i18n.t("composer.errors.failedToSend");
+  useOutboxStore.getState().put({ ...entry, failure });
 }
 
 /** Whether an earlier message of this chat waited for the host and is not there yet. */
@@ -304,6 +308,24 @@ export function showLeftMessages(serverId: string, agentId: string): void {
 /** The to-send list for one send to a chat. Create it before sending. */
 export function createComposerOutbox(serverId: string, agentId: string): ComposerOutbox {
   return { serverId, since: readDeliveryCursor(serverId, agentId), send: sendThroughOutbox };
+}
+
+/** The message did not go out and is in the chat's message box now. */
+export class MessageReturnedError extends Error {}
+
+/** For a send that starts outside the message box: a message that fails to go out lands there. */
+export function createReturningOutbox(serverId: string, agentId: string): ComposerOutbox {
+  return {
+    ...createComposerOutbox(serverId, agentId),
+    send: async (entry) => {
+      try {
+        return await sendThroughOutbox(entry);
+      } catch (error) {
+        returnToBox(entry, error);
+        throw new MessageReturnedError("The message is back in the box", { cause: error });
+      }
+    },
+  };
 }
 
 /** Sends what a closed app or window left on the to-send list. */

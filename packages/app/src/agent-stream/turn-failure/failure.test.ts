@@ -171,6 +171,13 @@ it("offers no retry for a turn another agent started", () => {
   ).toBeNull();
 });
 
+it("offers no retry for a message its sender got back", () => {
+  const chat = new Chat();
+  chat.item({ type: "user_message", text: "mine", messageId: "mine", returned: true });
+  chat.failTurn("You've hit your usage limit", null);
+  expect(chat.retryText(chat.failures()[0]!.id)).toBeNull();
+});
+
 it("tries a message that still waits in the queue again from there, never as a copy", async () => {
   const results = [
     { promoted: true } as const,

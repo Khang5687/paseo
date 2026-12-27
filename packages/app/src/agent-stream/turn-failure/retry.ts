@@ -9,8 +9,9 @@ const ASIDES: ReadonlySet<StreamItem["kind"]> = new Set([
 ]);
 
 /**
- * The message a failed turn answered, or null when sending it again makes no sense: the chat went
- * on after the failure, or the turn came from another agent.
+ * The message a failed turn answered, or null when there is none to send again: the chat went on
+ * after the failure, the turn came from another agent, or the message went back to its sender. A
+ * second way to send that one again would send it twice.
  */
 export function findRetryMessage(input: {
   tail: readonly StreamItem[];
@@ -25,7 +26,7 @@ export function findRetryMessage(input: {
         if (item.id === input.failureId) sawFailure = true;
         else if (!ASIDES.has(item.kind)) return null;
       } else if (item.kind === "user_message") {
-        return item;
+        return item.returned ? null : item;
       } else if (getIncomingAgentMessage(item)) {
         return null;
       }

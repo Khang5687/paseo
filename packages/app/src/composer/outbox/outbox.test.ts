@@ -14,8 +14,14 @@ import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { dispatchComposerAgentMessage, enqueueComposerAgentMessage } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { selectAgentTimelineTurnPresentation, useSessionStore } from "@/stores/session-store";
-import { cancelOutboxMessage, createComposerOutbox, startSendOutbox } from "./index";
-import { selectMessageWait, useOutboxStore } from "./store";
+import {
+  cancelOutboxMessage,
+  createComposerOutbox,
+  createReturningOutbox,
+  MessageReturnedError,
+  startSendOutbox,
+} from "./index";
+import { selectMessageWait, selectReturnedEntry, useOutboxStore } from "./store";
 
 const serverId = "host";
 const agentId = "agent";
@@ -61,6 +67,7 @@ class Host {
   private readonly ids = new Set<string>();
   private readonly drops = new Set<() => void>();
   isConnected = true;
+  refuses = false;
 
   constructor(private readonly linkMs: number) {
     runtime.client = {
@@ -69,6 +76,7 @@ class Host {
       uploadFile: async () => ({ file: null, error: "unused" }),
       sendAgentMessage: (_agent: string, text: string, options: { messageId: string }) =>
         this.call(() => {
+          if (this.refuses) throw new Error("usage limit reached");
           if (this.ids.has(options.messageId)) return;
           this.ids.add(options.messageId);
           this.taken.push(text);
@@ -294,6 +302,28 @@ it("keeps the phone's app going when he leaves it with a message on its way into
   expect(android.isServiceRunning).toBe(false);
   await vi.advanceTimersByTimeAsync(1000);
   expect(host.taken).toEqual(["words", "more words"]);
+});
+
+it("puts a refused message sent outside the box into the box, with the reason", async () => {
+  const host = new Host(20);
+  host.refuses = true;
+  const sending = dispatchComposerAgentMessage({
+    client: null,
+    agentId,
+    text: "words",
+    attachments: [],
+    submission: createMessageSubmissionWriter(serverId),
+    outbox: createReturningOutbox(serverId, agentId),
+  });
+  const refused = expect(sending).rejects.toBeInstanceOf(MessageReturnedError);
+  await vi.advanceTimersByTimeAsync(1000);
+  await refused;
+
+  expect(rows()).toEqual([]);
+  expect(selectReturnedEntry(useOutboxStore.getState(), { serverId, agentId })).toMatchObject({
+    text: "words",
+    failure: "usage limit reached",
+  });
 });
 
 it("offers no Cancel once the message may have arrived", async () => {

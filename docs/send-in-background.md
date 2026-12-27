@@ -69,7 +69,7 @@ After a wait `deliverPermissionAnswer` asks the host first whether the request i
 
 `deliverOutboxEntry` (`composer/outbox/deliver.ts`) retries a transient error: a `DaemonConnectionError` or a transport/socket/connection message. It waits for the host with no limit; only Cancel ends the wait. A message that stands behind earlier ones when the host goes away waits for its host again, with its own line and Cancel.
 
-A message cut off by the app being killed resumes at the next launch (`startSendOutbox` in `packages/app/index.ts`). A row lives in memory only, so the chat shows its waiting messages again once it is loaded (`showLeftMessages`). If a send nobody waits for fails for real, the entry keeps its `failure`; that chat's composer, once idle, puts the text and photos back above what the box holds, with the error and Retry. Its photos stay out of attachment GC while the entry exists (`readOutboxAttachmentIds`).
+A message cut off by the app being killed resumes at the next launch (`startSendOutbox` in `packages/app/index.ts`). A row lives in memory only, so the chat shows its waiting messages again once it is loaded (`showLeftMessages`). If a send nobody waits for fails for real, the entry keeps its `failure`; that chat's composer, once idle, puts the text and photos back above what the box holds, with the error and Retry. "Try again" on a failed turn works the same way (`createReturningOutbox`): a message refused again goes into the box. Its photos stay out of attachment GC while the entry exists (`readOutboxAttachmentIds`).
 
 ## Keeping the process alive
 

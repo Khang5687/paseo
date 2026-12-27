@@ -5,7 +5,7 @@ import { acquireUserMessageImage } from "@/attachments/daemon-uploaded-image";
 import { composeRewoundAttachments } from "@/components/rewind/composer-restore";
 import { dispatchComposerAgentMessage } from "@/composer/actions";
 import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
-import { createComposerOutbox } from "@/composer/outbox";
+import { createReturningOutbox, MessageReturnedError } from "@/composer/outbox";
 import {
   createMessageDeliveryCheck,
   getResendClient,
@@ -51,7 +51,7 @@ async function sendAgain(
       supportsForgeAttachments: hostSupportsFeature(serverInfo, "forgeSearch"),
     }),
     submission: createMessageSubmissionWriter(serverId),
-    outbox: createComposerOutbox(serverId, agentId),
+    outbox: createReturningOutbox(serverId, agentId),
     checkDelivery: createMessageDeliveryCheck(serverId, agentId),
     resendClient: () => getResendClient(serverId),
   });
@@ -66,6 +66,7 @@ export function useTurnRetry(target: RetryTarget): {
   const { t } = useTranslation();
   const toast = useToast();
   const [isSending, setIsSending] = useState(false);
+  const [isInBox, setIsInBox] = useState(false);
   const message = useSessionStore((state) => {
     const session = state.sessions[serverId];
     return findRetryMessage({
@@ -84,11 +85,13 @@ export function useTurnRetry(target: RetryTarget): {
     setIsSending(true);
     try {
       await sendAgain(client, { serverId, agentId, failureId }, message);
-    } catch {
-      toast.error(t("agentStream.failure.retryFailed"));
+    } catch (error) {
+      // The box says why.
+      if (error instanceof MessageReturnedError) setIsInBox(true);
+      else toast.error(t("agentStream.failure.retryFailed"));
     } finally {
       setIsSending(false);
     }
   }, [agentId, failureId, message, serverId, t, toast]);
-  return { retry: message ? retry : null, isSending };
+  return { retry: message && !isInBox ? retry : null, isSending };
 }

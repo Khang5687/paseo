@@ -13949,6 +13949,7 @@ export class Session {
               caller: identity?.caller,
               messageId: msg.messageId,
               beforeDispatch,
+              keptBy: "sender",
             }),
         );
         if (switched.disposition === "queued") {
@@ -14274,6 +14275,7 @@ export class Session {
           sessionMode: msg.sessionMode,
           clearPendingPermissions: true,
           beforeDispatch,
+          keptBy: "sender",
           logger: this.sessionLogger,
         });
         if (result.disposition === "queued") {

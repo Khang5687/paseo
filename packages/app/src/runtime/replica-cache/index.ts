@@ -155,6 +155,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     text: z.string(),
     attachmentFiles: z.array(z.object({ label: z.string(), path: z.string() })).optional(),
     author: UserMessageAuthorSchema.optional(),
+    returned: z.boolean().optional(),
   }),
   z.strictObject({
     ...TimelineItemBaseShape,
@@ -626,6 +627,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         text: item.text,
         ...(item.attachmentFiles ? { attachmentFiles: item.attachmentFiles } : {}),
         ...(item.author ? { author: item.author } : {}),
+        ...(item.returned ? { returned: true } : {}),
       };
     case "assistant_message":
       return {
@@ -770,6 +772,7 @@ function deserializeBuiltinTimelineItem(
         text: item.text,
         attachmentFiles: item.attachmentFiles,
         author: item.author,
+        returned: item.returned,
       });
     case "assistant_message":
       return {
