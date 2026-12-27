@@ -305,6 +305,39 @@ function uploadedFiles(dir = "/tmp/proof-home/uploads") {
   }
 }
 
+/** Walks the phone's sheets to a test model: settings, then Model, then the list or its search. */
+async function pickModel(tag) {
+  await tap("the model picker", id("combined-model-selector"));
+  let searched = false;
+  for (let step = 0; step < 8; step += 1) {
+    const nodes = await screen();
+    const wanted = nodes.find((node) => node.text === "Ten second stream");
+    if (wanted) {
+      tapNode(wanted);
+      await sleep(2000);
+      const close = await find(desc(/^Close$/));
+      if (close) tapNode(close);
+      await sleep(1500);
+      return;
+    }
+    const search = nodes.find(id("model-search-all-input"));
+    const next =
+      nodes.find((node) => node.text === "Model") ??
+      nodes.find((node) => /^Mock/.test(node.text ?? ""));
+    if (search && !searched) {
+      searched = true;
+      tapNode(search);
+      await sleep(800);
+      shell("input text Ten");
+    } else if (next) {
+      tapNode(next);
+    }
+    await sleep(1500);
+    shot(`${tag}-model-${step}`);
+  }
+  throw new Error("the test model is not in the picker");
+}
+
 // ---- the two bugs ----
 async function newChatWithPhoto(variant) {
   const tag = `${variant}-newchat`;
@@ -319,12 +352,7 @@ async function newChatWithPhoto(variant) {
   }
   await typeWords(words);
   // A first chat has no model picked yet.
-  await tap("the model picker", id("combined-model-selector"));
-  await tap("the model search", id("model-search-all-input"));
-  shell("input text Ten");
-  await sleep(1500);
-  await tap("the test model", (node) => node.text === "Ten second stream");
-  await sleep(1500);
+  await pickModel(tag);
   await addPhoto(tag);
   shot(`${tag}-1-before-send`);
   const before = createsSeen;
