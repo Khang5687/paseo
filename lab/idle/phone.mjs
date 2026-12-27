@@ -1,5 +1,5 @@
 // Lab only. phone.mjs <out> <rounds> <variant...>: processor time of the Android app per minute while nobody touches it.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
@@ -8,6 +8,7 @@ const { DaemonClient } = await import("../../client/dist/daemon-client.js");
 const [out, rounds, ...variants] = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const MINUTE = 60_000;
+const DENSITY = 210 / 160;
 const { serverId, made, streams } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
 const home = made[3];
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
@@ -124,6 +125,34 @@ async function look(variant) {
   writeFileSync(`${out}/${variant}-gfx.txt`, shell(`dumpsys gfxinfo ${APP}`));
   await sample(variant, "still, after the trace");
 }
+const tap = ({ x, y }) => shell(`input tap ${Math.round(x * DENSITY)} ${Math.round(y * DENSITY)}`);
+/** Taps chats in the sidebar one after the other, as he does, and films the first ones. */
+async function switches(variant) {
+  const film = execFile("adb", ["shell", "screenrecord", "--time-limit", "25", "/sdcard/switch.mp4"]);
+  const filmed = new Promise((resolve) => film.on("exit", resolve));
+  for (const [index, chat] of [made[7], made[11], home, made[13], made[7], home, made[11], home].entries()) {
+    const menu = await ask("where", { id: "menu-button" });
+    if (!menu) throw new Error("no menu button");
+    tap(menu);
+    await sleep(2500);
+    const row = await ask("where", { id: `sidebar-workspace-row-${serverId}:${chat.workspaceId}` });
+    if (!row) {
+      console.log(variant, "no row for", chat.workspaceId);
+      shell("input keyevent BACK");
+      await sleep(1000);
+      continue;
+    }
+    const took = ask("nextSwitch");
+    await sleep(300);
+    tap(row);
+    const ms = await took;
+    results.push({ variant, part: index < 4 ? "switch, first visit" : "switch, been there", ms });
+    console.log(`${variant}, switch ${index}: ${ms} ms`);
+    await sleep(2500);
+  }
+  await filmed;
+  adb("pull", "/sdcard/switch.mp4", `${out}/${variant}-${results.length}.mp4`);
+}
 const open = () => shell(`am start -n ${APP}/.MainActivity > /dev/null`);
 const away = () => shell("input keyevent HOME");
 const phoneClock = () => Number(shell("date +%s%3N"));
@@ -201,7 +230,9 @@ async function session(variant, client) {
     results.push({ variant, part, ms: seen && seen - at });
     console.log(`${variant}, ${part}: ${seen && seen - at} ms`);
   }
+  await switches(variant).catch((error) => console.log(variant, "SWITCHES FAILED", error.stack));
   await sleep(4000);
+  await minute(variant, "in front, idle, sidebar seen");
   await go(streams[0]);
   await sleep(4000);
   await write([streams[0]]);
@@ -251,7 +282,7 @@ for (const part of new Set(measured.map((row) => row.part)))
     lines.push(`| ${part} | ${variant} | ${rows.length} | ${cells.join(" | ")} |`);
   }
 lines.push("", "| coming back | build | n | median ms | slowest |", "|---|---|---|---|---|");
-for (const part of ["back after 3 s", "back after 16 s"])
+for (const part of ["back after 3 s", "back after 16 s", "switch, first visit", "switch, been there"])
   for (const variant of variants) {
     const times = results
       .filter((row) => row.part === part && row.variant === variant)

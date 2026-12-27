@@ -159,8 +159,48 @@ function moving() {
   return found;
 }
 
+/** Where the middle of a view with this testID is, in density-independent points. */
+const where = ({ id }) =>
+  new Promise((resolve) => {
+    const find = (fiber) => {
+      for (let node = fiber; node; node = node.sibling) {
+        if (typeof node.type === "string" && node.memoizedProps?.testID === id) return node;
+        const inside = node.child && find(node.child);
+        if (inside) return inside;
+      }
+      return null;
+    };
+    let found = null;
+    for (const root of roots) found ??= find(root.current.child);
+    const view = found?.stateNode?.canonical?.publicInstance;
+    if (!view) return resolve(null);
+    view.measureInWindow((x, y, width, height) => resolve({ x: x + width / 2, y: y + height / 2 }));
+  });
+/** The next switch to another workspace from the sidebar: from the press to its chat on screen. */
+const nextSwitch = () =>
+  new Promise((resolve) => {
+    const { runAfterActiveSwitch } = require("./mobile-panels/switch-activity");
+    const giveUp = Date.now() + 20_000;
+    const look = () => {
+      const start = Date.now();
+      let waited = false;
+      let isIdle = false;
+      runAfterActiveSwitch(() => {
+        if (waited) resolve(Date.now() - start);
+        else isIdle = true;
+      });
+      waited = true;
+      if (!isIdle) return;
+      if (start > giveUp) resolve(null);
+      else plainTimeout(look, 4);
+    };
+    look();
+  });
+
 const commands = {
   moving,
+  where,
+  nextSwitch,
   start: () => void (log = fresh()),
   stop: () => {
     const done = log;
