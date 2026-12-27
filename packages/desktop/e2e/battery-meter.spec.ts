@@ -28,17 +28,18 @@ import { DevTools } from "./support/devtools";
 import { measureUse, type WindowUse } from "./support/processor-time";
 
 /*
- * What the desktop app costs in processor time while nobody asks anything of it.
+ * What the desktop app costs in processor time while nobody asks anything of it. How to run it and
+ * read its numbers: docs/battery-meter.md.
  *
  * Real Electron, a real daemon, made-up chats. It opens several long chats one after another, so
- * that their workspaces stay mounted, then measures one minute of each case in `CASES`. With two
+ * that their workspaces stay mounted, then measures each case in `CASES` for a while. With two
  * builds it measures both on the same machine against the same daemon, in the order A B B A.
  *
  *   PASEO_BATTERY_METER=1            run it
  *   PASEO_BATTERY_BUILDS=<json>      [{ "name", "web", "main" }]: a web export made with
  *                                    PASEO_WEB_PLATFORM=electron, and the desktop's main.js
  *   PASEO_BATTERY_OUT=<dir>          where report.json, report.md and the profiles go
- *   PASEO_BATTERY_WINDOW_MS=60000    length of each case
+ *   PASEO_BATTERY_WINDOW_MS=30000    length of each case
  *   PASEO_BATTERY_ROUNDS=2           launches per build
  *   PASEO_BATTERY_PLUGINS=6          plugins, each with a process of its own
  *   PASEO_BATTERY_WORKSPACES=60      workspaces in the sidebar
