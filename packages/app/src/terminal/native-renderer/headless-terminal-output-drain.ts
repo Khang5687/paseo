@@ -1,3 +1,4 @@
+import { HIDDEN_TERMINAL_OUTPUT_BEAT_MS, HIDDEN_TERMINAL_OUTPUT_LIMIT } from "../hidden-output";
 import type { TerminalViewportState } from "./headless-terminal-state";
 import { nativeTerminalPerformanceNow } from "./terminal-performance";
 
@@ -16,6 +17,8 @@ export interface NativeTerminalOutputDrain {
   enqueueText(text: string): void;
   resize(): void;
   clear(): void;
+  /** A hidden terminal parses output in batches and paints nothing until it shows again. */
+  setPresented(presented: boolean): void;
   flush(): Promise<void>;
   dispose(): void;
   getQueuedChars(): number;
@@ -23,6 +26,8 @@ export interface NativeTerminalOutputDrain {
 
 export interface NativeTerminalOutputDrainOptions {
   write: (chunk: string) => Promise<void>;
+  /** Parses every chunk already passed to `write`, before returning. */
+  flushWrites: () => void;
   restoreSize: () => void;
   reset: (size?: { rows: number; cols: number }) => void;
   getViewportState: () => TerminalViewportState | null;
@@ -79,6 +84,9 @@ export function createNativeTerminalOutputDrain(
   let replaying = false;
   let paintFrame: number | null = null;
   let generation = 0;
+  let presented = true;
+  let paintDeferred = false;
+  let heldOutputTimer: ReturnType<typeof setTimeout> | null = null;
   const replayDecoder = new TextDecoder();
 
   function resolveIdleIfReady(): void {
@@ -90,7 +98,18 @@ export function createNativeTerminalOutputDrain(
     }
   }
 
+  function paint(): void {
+    const state = options.getViewportState();
+    if (state) {
+      options.onPaint(state);
+    }
+  }
+
   function requestPaint(): void {
+    if (!presented) {
+      paintDeferred = true;
+      return;
+    }
     if (disposed || paintFrame !== null) {
       return;
     }
@@ -99,10 +118,7 @@ export function createNativeTerminalOutputDrain(
       if (disposed) {
         return;
       }
-      const state = options.getViewportState();
-      if (state) {
-        options.onPaint(state);
-      }
+      paint();
     });
   }
 
@@ -114,7 +130,30 @@ export function createNativeTerminalOutputDrain(
     paintFrame = null;
   }
 
+  function clearHeldOutputTimer(): void {
+    if (heldOutputTimer !== null) clearTimeout(heldOutputTimer);
+    heldOutputTimer = null;
+  }
+
+  // The frame that shows the terminal again must already hold its latest output, so this cannot
+  // wait for the scheduled drain. Whatever follows a reset or resize still goes through it.
+  function presentNow(): void {
+    for (let next = operations[0]; next?.type === "write"; next = operations[0]) {
+      operations.shift();
+      queuedChars -= next.text.length;
+      paintDeferred = true;
+      void options.write(next.text);
+    }
+    options.flushWrites();
+    if (paintDeferred) {
+      paintDeferred = false;
+      paint();
+    }
+    if (operations.length > 0) scheduleDrain();
+  }
+
   function scheduleDrain(): void {
+    clearHeldOutputTimer();
     if (disposed || drainScheduled || draining) {
       return;
     }
@@ -202,6 +241,10 @@ export function createNativeTerminalOutputDrain(
       if (last?.type === "write") last.text += text;
       else operations.push({ type: "write", text });
       queuedChars += text.length;
+      if (!presented && !replaying && queuedChars < HIDDEN_TERMINAL_OUTPUT_LIMIT) {
+        heldOutputTimer ??= setTimeout(scheduleDrain, HIDDEN_TERMINAL_OUTPUT_BEAT_MS);
+        return;
+      }
       scheduleDrain();
     },
 
@@ -222,6 +265,18 @@ export function createNativeTerminalOutputDrain(
       resolveIdleIfReady();
     },
 
+    setPresented(next): void {
+      if (disposed || presented === next) return;
+      presented = next;
+      if (presented) {
+        clearHeldOutputTimer();
+        presentNow();
+      } else if (paintFrame !== null) {
+        cancelPendingPaint();
+        paintDeferred = true;
+      }
+    },
+
     flush(): Promise<void> {
       if (!drainScheduled && !draining && operations.length === 0) {
         return Promise.resolve();
@@ -238,6 +293,7 @@ export function createNativeTerminalOutputDrain(
       operations = [];
       queuedChars = 0;
       cancelPendingPaint();
+      clearHeldOutputTimer();
       while (idleWaiters.length > 0) {
         idleWaiters.shift()?.();
       }

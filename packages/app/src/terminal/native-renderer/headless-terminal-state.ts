@@ -27,6 +27,8 @@ export interface NativeHeadlessTerminalOptions {
 
 export interface NativeHeadlessTerminal {
   write(data: NativeTerminalWriteData): Promise<void>;
+  /** Parses everything already written, before returning. */
+  flushWrites(): void;
   getViewportState(input?: TerminalViewportStateInput): TerminalViewportState;
   getInputModeState(): NativeHeadlessTerminalInputModeState;
   getBufferBounds(): TerminalBufferBounds;
@@ -104,6 +106,7 @@ interface XtermCoreService {
 
 interface HeadlessTerminalWithCore {
   _core?: {
+    _writeBuffer?: { flushSync(): void };
     coreService?: XtermCoreService;
     mouseStateService?: {
       encodeMouseEvent(event: {
@@ -386,6 +389,9 @@ export function createNativeHeadlessTerminal(
           resolve();
         });
       });
+    },
+    flushWrites(): void {
+      (terminal as unknown as HeadlessTerminalWithCore)._core?._writeBuffer?.flushSync();
     },
     getViewportState(input?: TerminalViewportStateInput): TerminalViewportState {
       return extractViewportState(

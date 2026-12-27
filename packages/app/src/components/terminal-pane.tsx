@@ -1270,6 +1270,7 @@ export function TerminalPane({
             streamKey={terminalStreamKey}
             supportsTerminalInputModeReplay={supportsTerminalInputModeReplay}
             characterWidths={characterWidths}
+            isPresented={isTerminalPresented}
             testId="terminal-surface"
             terminalTheme={theme.colors.terminal}
             scrollbackLines={settings.terminalScrollbackLines}

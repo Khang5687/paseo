@@ -96,6 +96,8 @@ export interface TerminalEmulatorProps {
   streamKey: string;
   supportsTerminalInputModeReplay: boolean;
   characterWidths: TerminalCharacterWidths;
+  /** False while the terminal's tab or workspace is hidden. Defaults to true. */
+  isPresented?: boolean;
   testId?: string;
   terminalTheme: TerminalTheme;
   scrollbackLines: number;

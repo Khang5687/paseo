@@ -12,7 +12,7 @@ pty (node-pty, forked worker process)
   → TerminalOutputCoalescer (per client stream, terminal-session-controller.ts)
   → binary ws frame (2-byte header + raw bytes)
   → client decode (daemon-client.ts) → stream router → emulator runtime
-  → xterm.write (back-to-back; xterm batches internally)
+  → xterm.write (back-to-back; xterm batches internally; held for up to 1s while hidden)
 ```
 
 Terminal frames share the daemon main event loop with all agent traffic. The `eventLoopDelay` block in the `ws_runtime_metrics` log line (every 30s in `daemon.log`) is the ground truth for "the daemon is busy" — p99/max there directly bound worst-case terminal frame delay.
@@ -32,6 +32,8 @@ Terminal frames share the daemon main event loop with all agent traffic. The `ev
 - **Client output writes are not serialized per frame.** The emulator runtime drains contiguous plain writes straight into xterm (which buffers internally). Only barrier ops (`clear`, `snapshot`, `suppressInput` writes) wait — behind a zero-length sentinel write — so resets can't interleave with in-flight output.
 - **Find preserves the inspected xterm viewport, including at the live bottom.** Keep its output anchor inside the existing batched write path. Serializing output to preserve a search result would add terminal latency.
 - **Retained terminal tabs in the focused workspace keep their streams.** Hidden mounted terminals continue applying output, so switching tabs does not resubscribe or request a fresh snapshot. The retained-panel LRU bounds the number of live streams; terminals in an unfocused workspace detach.
+- **Hidden terminals parse in batches.** `TerminalPane` passes `isPresented`, and the web runtime also checks the page's visibility. While hidden, live output waits for one parse a second, or for 32 KiB (`terminal/hidden-output.ts`), whichever comes first. The timer starts with the first held chunk, so an idle hidden terminal wakes nothing. Receiving never pauses, so the daemon's backpressure reading is unaffected. Replay and clear release held output first and run at once. Every path must keep arrival order.
+- **Returning releases held output before the terminal is drawn.** Release from a layout effect, not a passive one. On web, xterm pauses drawing itself through an `IntersectionObserver` and redraws once when the terminal intersects again, so do not add a second draw gate, and do not dispose the WebGL addon: rebuilding its context and glyph atlas would delay the return. The native renderer has no such pause. Its output drain skips painting while hidden, then parses and paints synchronously on return.
 - **Terminal size has one daemon-owned claimant.** Focus and direct interaction send a `claim`; later geometry changes from that connection send `update`. A claim transfers ownership even when the dimensions are unchanged, while an update from any other connection is ignored. This lets an owning pane follow splits and keyboard insets without allowing an idle phone or browser to steal the PTY size.
 
 ## Measuring
