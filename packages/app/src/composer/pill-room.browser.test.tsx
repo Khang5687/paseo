@@ -307,7 +307,7 @@ function LeavingRow() {
           <LeavingPill key={name} name={name} onLeave={leave} />
         ))}
         <ComposerTrackPill testID="last" segments={LAST} panelTitle="">
-          <Text testID="last-panel">panel</Text>
+          <Text>panel</Text>
         </ComposerTrackPill>
       </ComposerTrackBar>
     </ComposerStatusLine>
@@ -343,7 +343,7 @@ it("a second tap does not press the pill that slid under the finger", async () =
 
   // Another pill, on a spot of its own, answers at once.
   await tapAt(...spotOf(find("last")));
-  await expect.poll(() => find("last-panel")).not.toBeNull();
+  expect(find("last")?.getAttribute("aria-expanded")).toBe("true");
   expect(pressed).toEqual(["First"]);
 });
 
@@ -358,5 +358,5 @@ it("a tap after a rest presses the pill that took the place", async () => {
   expect(pressed).toEqual(["First", "Second"]);
   // The built-in pill has the same guard.
   await tapAt(...spot);
-  expect(find("last-panel")).toBeNull();
+  expect(find("last")?.getAttribute("aria-expanded")).toBe("false");
 });
