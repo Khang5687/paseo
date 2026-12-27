@@ -126,11 +126,13 @@ function askBody(agentId: string | null, over: object) {
 }
 
 /** This chat's sends in the line above the message box. */
-const pillOf = (page: Page) => page.getByRole("button", { name: /Shows the messages of this chat/ });
+const pillOf = (page: Page) => page.getByRole("button", { name: /(Shows|Opens) the messages? of this chat/ });
 
 /** Opens the list behind the pill, and there the row with this text as a card. */
 async function openRow(page: Page, text = "") {
+  const opensCard = await pillOf(page).getAttribute("aria-label");
   await pillOf(page).click();
+  if (opensCard?.includes("Opens the")) return expect(page.getByTestId("send-card")).toBeVisible();
   const row = page.getByTestId("work-row").filter({ hasText: text }).first();
   await expect(row).toBeVisible();
   // The second half of a double tap counts for nothing.
@@ -400,7 +402,7 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     await main.click();
     // Folded at once, and it says so.
     await expect(card).toHaveCount(0);
-    await expect(pillOf(page)).toContainText("Sending to Jordan Lee");
+    await expect(pillOf(page)).toContainText("Sending…");
     await shoot(page, "sending-phone");
     await expect(pillOf(page)).toContainText("Sent to", { timeout: 40_000 });
 
@@ -444,7 +446,8 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     await pillOf(page).click();
     await expect(page.getByTestId("work-row").filter({ hasText: " waits" })).toHaveCount(7);
     await shoot(page, "many-list-phone", "work-row");
-    await page.keyboard.press("Escape");
+    // Beside the sheet.
+    await page.mouse.click(180, 40);
     await expect(page.getByTestId("work-list")).toHaveCount(0);
     await page.setViewportSize(SCREENS.mac);
     await pillOf(page).click();
@@ -550,7 +553,7 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await askSet(agent.agentId, [{ text: "one" }, { text: "two" }, { text: "three" }]);
     await main.click();
     await expect.poll(out, { timeout: 30_000 }).toContain("one");
-    await expect(pillOf(page)).toContainText("Sending to Jordan Lee", { timeout: 30_000 });
+    await expect(pillOf(page)).toContainText("Sending…", { timeout: 30_000 });
     await openRow(page, "Sending 2 of 3 to Jordan Lee");
     await expect(card.getByTestId("send-card-mark").nth(1)).toContainText("Sending");
     await shoot(page, "set-sending-phone", "send-card-mark");
@@ -1178,7 +1181,7 @@ test("the Sends page: empty, every part, text 18, a bright background", async ({
     await card.getByTestId("send-card-extra").click();
     await card.getByTestId(CHIP("tomorrow")).click();
     await main.click();
-    await expect(pillOf(page)).toContainText("Goes out");
+    await expect(pillOf(page)).toContainText(/Send \w+ \d\d:\d\d/);
     await askSet(agent.agentId, [{ text: LONG }, { text: "See you Friday!" }], { chat_name: "Mai" });
     await expect(card).toContainText("Mai");
     await card.getByTestId("send-card-extra").click();

@@ -1,5 +1,6 @@
 import type { SendCard } from "../shared/approval";
 import { useOpenCard } from "./card-memory";
+import { takePlace, useIsCovered } from "./open-place";
 import { useCards } from "./use-cards";
 import { needsHim } from "./wording";
 
@@ -13,16 +14,23 @@ export function useChatSends(agentId: string) {
     open: openByKey,
   } = useOpenCard(mine.filter((card) => card.state !== "sent").map((card) => ({ key: keyOf(card), quiet: !needsHim(card) })));
   const chosen = mine.find((card) => keyOf(card) === openKey);
+  // His tap on Send is done with the card, so it folds at once. It keeps its turn: the next one must not come up
+  // under his finger. Trouble opens it again.
+  const full = chosen?.state === "sending" && !opened ? undefined : chosen;
   return {
     mine,
     now,
     skew,
     opened,
-    // His tap on Send is done with the card, so it folds at once. It keeps its turn: the next one must not come up
-    // under his finger. Trouble opens it again.
-    full: chosen?.state === "sending" && !opened ? undefined : chosen,
-    /** Null folds them all. */
-    open: (card: SendCard | null) => openByKey(card && keyOf(card)),
+    full,
+    /** Those the pill stands for. */
+    rest: useIsCovered(agentId) ? mine : mine.filter((card) => card !== full),
+    needs: mine.filter(needsHim).map(({ id, state }) => `${id} ${state}`),
+    foldAll: () => openByKey(null),
+    open: (card: SendCard) => {
+      openByKey(keyOf(card));
+      takePlace(agentId);
+    },
   };
 }
 

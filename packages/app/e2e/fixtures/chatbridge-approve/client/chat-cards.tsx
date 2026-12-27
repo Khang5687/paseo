@@ -10,6 +10,7 @@ import { Pressable, Text, View } from "react-native";
 import type { SendCard } from "../shared/approval";
 import { APP_BUBBLES } from "./app-icons";
 import type { OpenFile } from "./attachments";
+import { useOpenPlace, type OpenPlace } from "./open-place";
 import { SendCardView } from "./send-card";
 import { makeStyles } from "./styles";
 import { useCards } from "./use-cards";
@@ -20,10 +21,11 @@ import { needsHim } from "./wording";
 export const SENDS_SCREEN = "sends";
 
 /** The one send of this chat that needs his tap, above its message box. The others are in the pill. */
-export function ChatCards({ agentId, theme, layout, openScreen }: PluginChatFooterItemProps) {
-  const { full, opened, open, now, skew } = useChatSends(agentId);
+export function ChatCards({ agentId, theme, layout, openScreen, ...place }: PluginChatFooterItemProps & OpenPlace) {
+  const { full, needs, opened, foldAll, now, skew } = useChatSends(agentId);
+  const hasPlace = useOpenPlace(agentId, place, full !== undefined, needs);
   const workspaceId = useAgent(agentId)?.workspaceId;
-  if (!full) return null;
+  if (!full || !hasPlace) return null;
   const styles = makeStyles(theme, layout.compact);
   const draw = (openFile: OpenFile) => (
     <View style={styles.stack}>
@@ -35,7 +37,10 @@ export function ChatCards({ agentId, theme, layout, openScreen }: PluginChatFoot
         theme={theme}
         compact={layout.compact}
         openFile={openFile}
-        onFold={() => open(null)}
+        onFold={() => {
+          place.fold?.();
+          foldAll();
+        }}
         opened={opened}
         onPage={() => openScreen({ screenId: SENDS_SCREEN })}
       />

@@ -38,13 +38,24 @@ export function pillOf(groups: readonly WorkGroup[]): { label: string; icon: str
   return { label: `${first.count > 1 ? first.many : first.one}${more > 0 ? ` +${more}` : ""}`, icon: first.icon };
 }
 
-/** The list behind the pill: a sheet on a phone, a popover on a wide screen. The host gives it no edge and no scroll. */
-export function WorkList({ title, children, styles }: { title: string; children: ReactNode; styles: CardStyles }) {
+/** "18:00", "Tue 08:30" or "29 Dec 08:30": a pill cuts more than about 17 letters. */
+export function shortWhen(at: number, now: number): string {
+  const [date, today] = [new Date(at), new Date(now)];
+  const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  if (date.toDateString() === today.toDateString()) return time;
+  const [weekday, month, day] = date.toDateString().split(" ");
+  return at - now < 6 * 24 * 3_600_000 ? `${weekday} ${time}` : `${Number(day)} ${month} ${time}`;
+}
+
+/** The list behind the pill. A wide screen shows it in a popover; the sheet of a phone has its own title. */
+export function WorkList({ title, children, styles }: { title: string | null; children: ReactNode; styles: CardStyles }) {
   return (
     <ScrollView style={styles.workList} contentContainerStyle={styles.workListContent} testID="work-list">
-      <Text accessibilityRole="header" style={styles.workListTitle}>
-        {title}
-      </Text>
+      {title === null ? null : (
+        <Text accessibilityRole="header" style={styles.workListTitle}>
+          {title}
+        </Text>
+      )}
       {children}
     </ScrollView>
   );
@@ -71,7 +82,7 @@ export function WorkRow({ row, icon, tone, text, about, hint, onPress, action, b
   const { resting, finger, guard } = useRest(row, true);
   return (
     <View style={styles.workRow} {...finger} testID="work-row">
-      <Pressable accessibilityRole="button" accessibilityHint={hint} disabled={onPress === null} onPress={guard(() => onPress?.())} style={styles.workRowPress} testID="work-row-open">
+      <Pressable accessibilityRole="button" accessibilityHint={hint} disabled={onPress === null || resting} onPress={guard(() => onPress?.())} style={styles.workRowPress} testID="work-row-open">
         {tone === "busy" ? (
           <ActivityIndicator size="small" color={styles.muted.color} />
         ) : (
