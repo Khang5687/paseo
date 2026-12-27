@@ -305,6 +305,8 @@ test("the sheet lists his messages first and the notes apart, with Send now and 
   await press("composer-queue-menu-note-0");
   const items = page.getByRole("menuitem").elements();
   expect(items.map((item) => item.textContent)).toEqual(["Cancel queued message"]);
+  // The page has taken the list's place, so it says which note it is about.
+  expect(items[0]!.parentElement!.textContent).toContain("From the post card: 0");
 });
 
 test("clearing the notes leaves a message he queued meanwhile, and only a paused queue has Resume", async () => {
@@ -338,6 +340,16 @@ async function moveByKeys(index: number, ...keys: string[]) {
     });
   }
 }
+
+test("Clear takes his messages and leaves the agent its notes", async () => {
+  await screenOf(360, 792);
+  await showChat([message(0), scriptNote(1), message(2), finishNotice(3)]);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  onTestFinished(() => confirm.mockRestore());
+  await press("composer-queue-pill");
+  await press("composer-queue-clear");
+  await expect.poll(() => host.getQueue().items.map(({ id }) => id)).toEqual(["note-1", "note-3"]);
+});
 
 test("on a keyboard the grip moves a row in the open list, and Escape drops the move, not the list", async () => {
   await screenOf(1280, 800);

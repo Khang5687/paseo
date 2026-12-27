@@ -70,6 +70,9 @@ const editIcon = <ThemedPencil size={ICON_SIZE.sm} uniProps={mutedIconColorMappi
 const removeIcon = <ThemedX size={ICON_SIZE.sm} uniProps={destructiveIconColorMapping} />;
 
 const DRAG_GRIP_SIZE = 14;
+/** In the list, and on its own page, where two notes that begin alike can be told apart. */
+const ROW_MESSAGE_LINES = 2;
+const PAGE_MESSAGE_LINES = 8;
 
 interface QueueTarget {
   /** A prop, not the context: a phone's sheet is drawn at the root of the app, outside of it. */
@@ -305,7 +308,7 @@ function LineIcon({ children }: { children: ReactNode }): ReactElement {
   return <View style={styles.lineIcon}>{children}</View>;
 }
 
-function QueueRowContent({ row }: { row: QueueRowView }): ReactElement {
+function QueueRowContent({ row, lines }: { row: QueueRowView; lines: number }): ReactElement {
   return (
     <>
       {row.label ? (
@@ -323,7 +326,7 @@ function QueueRowContent({ row }: { row: QueueRowView }): ReactElement {
         </View>
       ) : null}
       {row.preview ? (
-        <Text style={styles.preview} numberOfLines={2} ellipsizeMode="tail">
+        <Text style={styles.preview} numberOfLines={lines} ellipsizeMode="tail">
           {row.preview}
         </Text>
       ) : null}
@@ -425,11 +428,11 @@ const QueueRow = memo(function QueueRow({
             onPress={handleEdit}
             testID={`composer-queue-edit-${row.id}`}
           >
-            <QueueRowContent row={row} />
+            <QueueRowContent row={row} lines={ROW_MESSAGE_LINES} />
           </PressHighlight>
         ) : (
           <View style={styles.body}>
-            <QueueRowContent row={row} />
+            <QueueRowContent row={row} lines={ROW_MESSAGE_LINES} />
           </View>
         )}
         <View style={styles.actions}>
@@ -517,6 +520,7 @@ export function useQueueRowPages({
           onMove={actions.onMove}
           onEdit={isCompact && row.canEdit ? actions.onEdit : undefined}
           onRemove={isCompact ? actions.onCancel : undefined}
+          showsMessage={isCompact}
         />
       ),
     });
@@ -536,6 +540,7 @@ function QueueRowPage({
   onMove,
   onEdit,
   onRemove,
+  showsMessage,
 }: {
   row: QueueRowView;
   /** Null when the message has nowhere to move. */
@@ -544,6 +549,8 @@ function QueueRowPage({
   onMove: (messageId: string, toIndex: number) => void;
   onEdit?: (messageId: string) => void;
   onRemove?: (messageId: string) => void;
+  /** On a phone the page takes the list's place, so it says which message it is about. */
+  showsMessage: boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const { goBack } = useMenuContext("QueueRowPage");
@@ -554,6 +561,11 @@ function QueueRowPage({
   }, [goBack, onRemove, row.id]);
   return (
     <>
+      {showsMessage ? (
+        <View style={styles.pageMessage}>
+          <QueueRowContent row={row} lines={PAGE_MESSAGE_LINES} />
+        </View>
+      ) : null}
       {onEdit ? (
         <MenuItem leading={editIcon} onSelect={handleEdit}>
           {t("composer.queue.edit")}
@@ -674,6 +686,11 @@ const styles = StyleSheet.create((theme) => {
     },
     dragHandle,
     dragHandleHidden: { ...dragHandle, opacity: 0 },
+    pageMessage: {
+      gap: theme.spacing[1],
+      paddingHorizontal: theme.spacing[3],
+      paddingBottom: theme.spacing[2],
+    },
     body: {
       flex: 1,
       minWidth: 0,

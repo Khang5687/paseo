@@ -799,8 +799,8 @@ not act on takes room of its own above the message box, so do not add a second l
   messages, finish notifications, change-request updates. They are a quiet group under your messages
   in the list. Only while none of yours wait do they get a pill, the last in the row. The host
   steers most notes within a second, so a note's pill waits that long
-  (`NOTE_SETTLE_MS`) and a passing note draws nothing. A list of notes alone has no Pause, and its
-  Clear withdraws the notes it shows, never a message of yours that came in since.
+  (`NOTE_SETTLE_MS`) and a passing note draws nothing. A list of notes alone has no Pause. Clear
+  takes what the list's title counts: your messages, or in a list of notes alone, the notes.
 
 The host's queue holds both in one order, and `moveAgentQueueItem` counts in that order:
 `hostIndexFor` turns a place among your messages into one.
