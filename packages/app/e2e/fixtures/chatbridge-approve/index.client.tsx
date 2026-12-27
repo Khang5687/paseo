@@ -1,7 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { ChatCards, NeedsYouCards, SENDS_SCREEN } from "./client/chat-cards";
 import { SendsPage } from "./client/sends-page";
-import { SendPill } from "./client/send-pill";
+import { SendsUnderWay, WaitingSends } from "./client/send-pill";
 import { SendSettings } from "./client/send-settings";
 import { useOpenCount, useSendsNote } from "./client/use-cards";
 
@@ -25,8 +25,9 @@ export default function contribute(client: PluginClientContext & NeedsYouLinks) 
     client.addChatFooterItem({ id: "send-card", Component: ChatCards });
   }
   // `asksUser` puts it at the start of the row. An older app does not know it, nor do the types of one.
-  const pill = { id: "sends", title: "Messages to send", asksUser: true, Component: SendPill };
-  client.addComposerPillItem(pill);
+  const waiting = { id: "waiting-sends", title: "Messages to send", asksUser: true, Component: WaitingSends };
+  client.addComposerPillItem(waiting);
+  client.addComposerPillItem({ id: "sends-under-way", title: "Messages to send", Component: SendsUnderWay });
   client.addNeedsYouItem({
     id: "sends",
     title: "Messages to send",
