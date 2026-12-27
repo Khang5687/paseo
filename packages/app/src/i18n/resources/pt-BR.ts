@@ -716,6 +716,7 @@ export const ptBR: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Falha em um cartão de plugin",
     sending: "Enviando…",
     diagram: {
       diagram: "Diagrama",

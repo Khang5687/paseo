@@ -718,6 +718,7 @@ export const fr: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Échec d’une carte de plugin",
     sending: "Envoi…",
     diagram: {
       diagram: "Diagramme",

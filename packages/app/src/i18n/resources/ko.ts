@@ -711,6 +711,7 @@ export const ko: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "플러그인 카드 오류",
     sending: "보내는 중…",
     diagram: {
       diagram: "다이어그램",

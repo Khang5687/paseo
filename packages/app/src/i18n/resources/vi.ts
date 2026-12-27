@@ -710,6 +710,7 @@ export const vi: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Thẻ plugin bị lỗi",
     sending: "Đang gửi…",
     diagram: {
       diagram: "Sơ đồ",

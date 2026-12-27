@@ -15,7 +15,7 @@ import { ComposerTrackBar } from "@/composer/tracks";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import { useSettings } from "@/hooks/use-settings";
-import { PluginComposerPillItems, PluginComposerPills } from "@/plugins";
+import { FailedComposerCardsPill, PluginComposerPillItems, PluginComposerPills } from "@/plugins";
 import { WaitingCommandsTrack } from "@/needs-you/waiting-commands-track";
 import { OpenQuestionsTrack } from "@/questions/questions-track";
 import { AgentHeartbeatsTrack } from "@/schedules/agent-heartbeats-track";
@@ -205,6 +205,7 @@ export const AgentTracks = memo(function AgentTracks({
             holds="asks"
             fallbackAnchorRef={trackViewportRef}
           />
+          <FailedComposerCardsPill serverId={serverId} agentId={agentId} />
           <ComposerQueuePill serverId={serverId} agentId={agentId} holds="messages" />
           <BackgroundWorkTrack
             model={backgroundModel}

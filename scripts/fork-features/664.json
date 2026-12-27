@@ -5,7 +5,7 @@
     "packages/app/src/tool-calls/presentation.test.ts",
     "packages/app/src/components/ui/menu/menu-sheet.browser.test.tsx",
     "packages/app/src/components/highlighted-code-block.browser.test.tsx",
-    "packages/app/src/agent-stream/chat-find/typing.test.ts",
+    "packages/app/src/utils/typing-in-chat.test.ts",
     "packages/app/src/components/ui/menu/menu-overlay.browser.test.tsx"
   ],
   "e2e": [

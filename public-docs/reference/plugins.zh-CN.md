@@ -2766,7 +2766,7 @@ export default function contribute(client: PluginClientContext) {
 | `fold()`           | 用户点按折叠卡片时调用。让该位置空着并撤回请求；其他请求保留。             |
 | `close()`          | 卡片处理完毕时调用。让出该位置并撤回请求。下一张请求过的卡片随后打开。     |
 
-应用运行期间，Paseo 按 Agent 记住打开的卡片和各个请求。请在 effect 中调用 `wantsOpen`；用户折叠过的卡片请传 `false`，否则下次绘制该标签页时它会再次请求。重复调用 `wantsOpen(true)` 不起作用；有新内容需要重新请求时，请先传 `false` 再传 `true`。更早的应用没有这五项，请先检查 `typeof wantsOpen === "function"`，没有时按原来的方式绘制卡片。
+应用运行期间，Paseo 按 Agent 记住打开的卡片和各个请求。请在 effect 中调用 `wantsOpen`；用户折叠过的卡片请传 `false`，否则下次绘制该标签页时它会再次请求。重复调用 `wantsOpen(true)` 不起作用；有新内容需要重新请求时，请先传 `false` 再传 `true`。下一张卡片会立即在同一位置打开，因此请让按钮在卡片打开后的片刻内忽略点按。在手机上，如果插件同时有一个带 `asksUser: true` 的胶囊，那么用户在消息框中输入时卡片会等待：`isOpen` 保持为 `false`，直到键盘收起，或你因用户点按胶囊而调用 `open()`。抛出错误的卡片会让出该位置，这一行中会有一个胶囊说明它已出错。更早的应用没有这五项，请先检查 `typeof wantsOpen === "function"`，没有时按原来的方式绘制卡片。
 
 所有固定卡片合计最多占用标题栏与底部边缘之间空间的 60%；键盘打开时按键盘上方的空间计算。超出的内容会被裁掉，因此请为根元素设置 `flexShrink: 1, minHeight: 0`，把长内容放进 `style={{ flexGrow: 0, flexShrink: 1 }}` 的 `ScrollView`，并把按钮放在它外面。宿主不添加间距：请自行设置下边距，并在无需显示时返回 `null`。Composer 全屏时，以及在 `<AgentChat />` 嵌入视图、草稿和已归档的对话中，不显示卡片。
 

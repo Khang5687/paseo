@@ -742,6 +742,7 @@ export const ar: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "تعطّلت بطاقة إضافة",
     sending: "جارٍ الإرسال…",
     diagram: {
       diagram: "مخطط",

@@ -1,9 +1,13 @@
 import type { PluginComposerCardContribution } from "@getpaseo/plugin/client";
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { toErrorMessage } from "@/utils/error-messages";
+import { useIsTyping } from "@/utils/typing-in-chat";
 import { PluginChatItemHost } from "../chat-item-host";
 import { useInstalledPlugins } from "../registry";
 import type { InstalledPlugin } from "../types";
-import { cardPlace, keepCards, useIsCardOpen } from "./place";
+import { cardFailed, forgetCardFailure } from "./failed-cards";
+import { cardIsShown, cardPlace, keepCards, useCardPlace } from "./place";
 
 /**
  * Plugin cards pinned above the message box of one agent's tab, in registration order. The composer
@@ -63,11 +67,51 @@ function ComposerCard({
   workspaceId: string;
   agentId: string;
 }) {
-  const isOpen = useIsCardOpen(chat, id);
   const place = useMemo(() => cardPlace(chat, id), [chat, id]);
+  const placeState = useCardPlace(chat, id);
+  const isTyping = useIsTyping({ serverId: plugin.serverId, agentId, field: "messageBox" });
+  // On a phone a card that comes up takes the chat from under his typing. Its plugin's pill says
+  // meanwhile that it is there; without one the card would be out of sight, so it does not wait.
+  const waits =
+    useIsCompactFormFactor() &&
+    isTyping &&
+    plugin.composerPillItems.some(({ asksUser }) => asksUser === true);
+  const isOpen = placeState === "shown" || (placeState === "next" && !waits);
+  const hasFailed = useRef(false);
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    // Its pill can still ask for the place, and there is nothing to draw there.
+    if (hasFailed.current) place.close();
+    else cardIsShown(chat, id);
+  }, [chat, id, isOpen, place]);
+
+  const handleFailed = useCallback(
+    (error: unknown) => {
+      hasFailed.current = true;
+      cardFailed({ chat, id, plugin: plugin.id, error: toErrorMessage(error) });
+      place.close();
+    },
+    [chat, id, place, plugin.id],
+  );
+  // Runs before the new installation draws, which may fail again.
+  useLayoutEffect(
+    () => () => {
+      hasFailed.current = false;
+      forgetCardFailure(chat, id);
+    },
+    [chat, Component, id, plugin],
+  );
+
   const target = useMemo(
     () => ({ workspaceId, agentId, isOpen, ...place }),
     [agentId, isOpen, place, workspaceId],
   );
-  return <PluginChatItemHost plugin={plugin} target={target} Component={Component} />;
+  return (
+    <PluginChatItemHost
+      plugin={plugin}
+      target={target}
+      Component={Component}
+      onFailed={handleFailed}
+    />
+  );
 }

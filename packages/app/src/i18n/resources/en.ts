@@ -707,6 +707,7 @@ export const en = {
     },
   },
   message: {
+    pluginCardFailed: "Plugin card failed",
     sending: "Sending…",
     diagram: {
       diagram: "Diagram",

@@ -705,6 +705,7 @@ export const zhCN: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "插件卡片出错",
     sending: "正在发送…",
     diagram: {
       diagram: "图表",

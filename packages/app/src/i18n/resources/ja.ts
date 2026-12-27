@@ -717,6 +717,7 @@ export const ja: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "プラグインカードでエラー",
     sending: "送信中…",
     diagram: {
       diagram: "図",
