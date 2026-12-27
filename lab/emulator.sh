@@ -1,0 +1,29 @@
+# Sourced: a booted Pixel with root, in Vietnamese, at 360x792.
+out=/tmp/out
+mkdir -p "$out"
+export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
+image="system-images;android-35;google_apis;x86_64"
+yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$image" > /dev/null
+export ANDROID_AVD_HOME=/tmp/avd
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n lab -k "$image" -d pixel_7 > /dev/null
+emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 3 \
+  > "$out/emulator.log" 2>&1 &
+booted() { timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'; }
+booted || exit 1
+adb root
+sleep 3
+adb wait-for-device
+# Gboard takes its languages from the phone's, so this must come before its first start.
+adb shell 'setprop persist.sys.locale vi-VN; setprop sys.boot_completed 0; stop; sleep 3; start'
+booted || exit 1
+sleep 15
+adb shell settings put global package_verifier_enable 0
+adb shell svc power stayon true
+adb shell wm dismiss-keyguard
+adb shell wm size 1080x2376
+adb shell wm density 480
+adb shell settings put secure show_ime_with_hard_keyboard 1
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+  adb shell settings get global $scale
+done

@@ -1,6 +1,6 @@
 # Throwaway lab branch: a run card in the Android app in an emulator. Never merged.
 name: Fork Check
-run-name: Run output lab ${{ inputs.build }}
+run-name: Quick send lab ${{ inputs.build }}
 on:
   workflow_dispatch:
     inputs:
@@ -16,7 +16,26 @@ permissions:
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
 jobs:
+  probe:
+    if: startsWith(inputs.build, 'probe')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp -r lab /tmp/lab
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: bash /tmp/lab/probe.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone
+          path: /tmp/out
+          retention-days: 14
   phone:
+    if: "!startsWith(inputs.build, 'probe')"
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
