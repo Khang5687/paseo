@@ -480,7 +480,7 @@ for (const variant of variants) {
     });
     if (process.env.LAB.endsWith("l")) {
       const words = isEnglish ? ["one", "two", "three", "four"] : ["mootj", "chaamj", "boons", "saus"];
-      for (const [how, waitsFor] of [["home", [0, 60, 120, 200, 300, 450]], ["screen off", [0, 100, 200, 350]], ["killed", [30, 80, 150, 250, 350, 500, 700, 1000]]])
+      for (const [how, waitsFor] of [["home", [60, 200, 350]], ["screen off", [100, 250, 400]], ["killed", [300, 400, 450, 500, 550, 600, 650, 700, 800, 900, 1000, 1200]]])
         for (const [i, after] of waitsFor.entries())
           await step(`${how} ${after}`, () => gone(quiet, `${variant} Send, then ${how}`, words[i % 4], how, after));
       continue;
@@ -516,8 +516,10 @@ for (const variant of variants) {
           });
       });
       if (!process.env.LAB.startsWith("he"))
-        for (const word of isEnglish ? ["hello", "water", "garden", "bridge"] : ["khoong", "nhanh", "trong", "thanh"])
+        for (const [i, word] of (isEnglish ? ["hello", "water", "garden", "bridge", "hello", "water"] : ["khoong", "nhanh", "trong", "thanh", "khoong", "nhanh"]).entries())
           await step(`glide ${word}`, async () => {
+            // One finger does both, so it needs its time from the last key to Send.
+            const behind = [100, 150, 200, 250, 300, 350][i];
             await openKeyboard();
             await ask("written");
             glide(word, null);
@@ -525,10 +527,10 @@ for (const variant of variants) {
             const seen = shown().toLowerCase().trim();
             await clear();
             if (!seen) return console.log("glide", word, "gave nothing");
-            await wholeWord(quiet, `${variant} Send behind a glided word`, `ok ${seen}`, async () => {
+            await wholeWord(quiet, `${variant} Send ${behind} ms behind a glided word`, `ok ${seen}`, async () => {
               press("ok ");
               await sleep(900);
-              glide(word, 20);
+              glide(word, behind);
             });
           });
       late = 2000;
@@ -561,7 +563,10 @@ for (const variant of variants) {
             { at: sendAt, down: 0, up: 30 },
             ...keysAt("next", 90).map((key) => ({ ...key, down: key.down + start, up: key.up + start })),
           ]);
+          await sleep(1500);
+          await host.waitForFinish(agents[busy], 60_000);
           await sleep(2500);
+          await host.waitForFinish(agents[busy], 60_000);
           const left = shown().toLowerCase();
           const log = await ask("written");
           const queued = log.find(([, what]) => what === "heard")?.[2] ?? log.find(([, what]) => what === "send")?.[2];

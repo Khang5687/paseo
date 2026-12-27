@@ -21,7 +21,8 @@ export function unfinished() {
 }
 
 export function nodes(flags = "") {
-  shell(`uiautomator dump ${flags} /sdcard/ui.xml > /dev/null 2>&1 || true`);
+  // It gives up on a screen that keeps moving, and the last answer would stay.
+  shell(`rm -f /sdcard/ui.xml; for i in 1 2 3 4 5 6; do uiautomator dump ${flags} /sdcard/ui.xml > /dev/null 2>&1; [ -f /sdcard/ui.xml ] && break; done`);
   const xml = shell("cat /sdcard/ui.xml");
   return [...xml.matchAll(/<node [^>]*>/g)].map(([node]) => {
     const of = (name) => node.match(new RegExp(` ${name}="([^"]*)"`))?.[1] ?? "";
