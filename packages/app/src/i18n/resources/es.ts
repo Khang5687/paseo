@@ -3228,6 +3228,7 @@ export const es: TranslationResources = {
     notWhole: "El archivo no llegó completo, así que no se guardó. Inténtalo de nuevo.",
     phoneFull: "El teléfono está lleno. Libera espacio e inténtalo de nuevo.",
     folderRefused: "Paseo no pudo escribir en esa carpeta. Prueba con otra.",
+    systemRefused: "Paseo no pudo guardar en {{where}}. Elige otra carpeta en Ajustes.",
     install: "Instalar",
     installFailed: "No se pudo abrir el instalador.",
     fileGone: "No se pudo descargar el archivo: ya no está ahí.",

@@ -3247,6 +3247,8 @@ export const fr: TranslationResources = {
     notWhole: "Le fichier n'est pas arrivé en entier, il n'a donc pas été enregistré. Réessayez.",
     phoneFull: "Le téléphone est plein. Libérez de l'espace et réessayez.",
     folderRefused: "Paseo n'a pas pu écrire dans ce dossier. Essayez-en un autre.",
+    systemRefused:
+      "Paseo n'a pas pu enregistrer dans {{where}}. Choisissez un autre dossier dans les réglages.",
     install: "Installer",
     installFailed: "Impossible d'ouvrir le programme d'installation.",
     fileGone: "Impossible de télécharger le fichier : il n’existe plus.",

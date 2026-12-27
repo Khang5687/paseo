@@ -1,7 +1,7 @@
 import type { File as FSFile } from "expo-file-system";
 import { paseoFiles } from "../../modules/paseo-files";
 import { androidTypeOf } from "./android-type";
-import { folderWriteProblem } from "./problem";
+import { systemDownloadsProblem } from "./problem";
 
 /** Names the folder in the note and in Settings. Android's own apps call it "Downloads" too. */
 export const SYSTEM_DOWNLOADS_NAME = "Downloads/Paseo";
@@ -21,6 +21,6 @@ export function saveToSystemDownloads(file: FSFile, name: string): Promise<strin
   return paseoFiles
     .saveToDownloads(file.uri, file.size, FOLDER, name, androidTypeOf(name))
     .catch((error: unknown) => {
-      throw folderWriteProblem(error);
+      throw systemDownloadsProblem(error, SYSTEM_DOWNLOADS_NAME);
     });
 }

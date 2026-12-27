@@ -3182,6 +3182,7 @@ export const vi: TranslationResources = {
     notWhole: "Tệp chưa về đủ nên chưa được lưu. Hãy thử lại.",
     phoneFull: "Điện thoại đã đầy. Hãy giải phóng bớt chỗ rồi thử lại.",
     folderRefused: "Paseo không ghi được vào thư mục đó. Hãy thử thư mục khác.",
+    systemRefused: "Paseo không lưu được vào {{where}}. Hãy chọn thư mục khác trong Cài đặt.",
     install: "Cài đặt",
     installFailed: "Không mở được trình cài đặt.",
     fileGone: "Không tải được tệp: tệp không còn ở đó.",

@@ -3205,6 +3205,7 @@ export const ar: TranslationResources = {
     notWhole: "لم يصل الملف كاملاً، لذلك لم يُحفظ. حاول مرة أخرى.",
     phoneFull: "الهاتف ممتلئ. أفرغ بعض المساحة وحاول مرة أخرى.",
     folderRefused: "تعذّر على Paseo الكتابة في هذا المجلد. جرّب مجلدًا آخر.",
+    systemRefused: "تعذّر على Paseo الحفظ في {{where}}. اختر مجلدًا آخر في الإعدادات.",
     install: "تثبيت",
     installFailed: "تعذّر فتح أداة التثبيت.",
     fileGone: "تعذّر تنزيل الملف: لم يعد موجودًا.",

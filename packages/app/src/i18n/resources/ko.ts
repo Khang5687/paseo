@@ -3190,6 +3190,7 @@ export const ko: TranslationResources = {
     notWhole: "파일이 끝까지 도착하지 않아 저장하지 않았습니다. 다시 시도하세요.",
     phoneFull: "휴대폰 저장 공간이 가득 찼습니다. 공간을 확보한 뒤 다시 시도하세요.",
     folderRefused: "이 폴더에 쓸 수 없습니다. 다른 폴더를 사용해 보세요.",
+    systemRefused: "{{where}}에 저장할 수 없습니다. 설정에서 다른 폴더를 선택하세요.",
     install: "설치",
     installFailed: "설치 프로그램을 열 수 없습니다.",
     fileGone: "파일을 다운로드하지 못했습니다. 파일이 더 이상 없습니다.",

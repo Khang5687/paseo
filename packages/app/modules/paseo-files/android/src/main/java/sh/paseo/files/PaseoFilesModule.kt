@@ -15,10 +15,20 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 class PaseoFilesModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  /**
+   * Saves run here, one at a time. Expo's own queue is one thread for every module, so a long
+   * copy there would hold up all of them, the clipboard for one.
+   */
+  private val saves = CoroutineScope(Dispatchers.IO.limitedParallelism(1) + SupervisorJob())
 
   override fun definition() = ModuleDefinition {
     Name("PaseoFiles")
@@ -50,7 +60,7 @@ class PaseoFilesModule : Module() {
         resolver.delete(target, null, null)
         throw error
       }
-    }
+    }.runOnQueue(saves)
 
     // A folder from Android's picker cannot hide a file, so what is not whole yet is called ".part".
     AsyncFunction("saveToFolder") { fileUri: String, size: Double, folderUri: String, name: String, mimeType: String ->
@@ -81,7 +91,9 @@ class PaseoFilesModule : Module() {
         runCatching { DocumentsContract.deleteDocument(resolver, target) }
         throw error
       }
-    }
+    }.runOnQueue(saves)
+
+    OnDestroy { saves.cancel() }
 
     // A chooser never goes straight to one app, unlike a plain ACTION_VIEW after "Always".
     AsyncFunction("chooseApp") { contentUri: String, mimeType: String ->
@@ -111,9 +123,10 @@ class PaseoFilesModule : Module() {
       val output = resolver.openOutputStream(target, "w") ?: throw IOException("Cannot write $target")
       output.use { input.copyTo(it, COPY_BUFFER) }
     }
-    // The size of the file that is there, not of what was sent to it.
+    // The size of the file that is there, not of what was sent to it. A place that is not on the
+    // phone may answer with a pipe, which has none (-1); there the write that gave no error counts.
     val landed = resolver.openFileDescriptor(target, "r")?.use { it.statSize } ?: 0L
-    if (landed != size) throw IOException("Only $landed of $size bytes arrived")
+    if (landed >= 0 && landed != size) throw IOException("Only $landed of $size bytes arrived")
   }
 
   private fun canRename(document: Uri): Boolean =
