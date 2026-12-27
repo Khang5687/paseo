@@ -146,6 +146,27 @@ async function openApp() {
   await sleep(6000);
 }
 const killApp = () => shell(`am force-stop ${APP}`);
+/** Adds the host the way a person does: Connect manually, host and port. */
+async function connectHost(variant) {
+  await tap("Connect manually", (node) => node.text === "Connect manually");
+  const direct = await find(id("add-host-method-direct"));
+  if (direct) {
+    tapNode(direct);
+    await sleep(1500);
+  }
+  await tap("the host field", id("direct-host-input"));
+  shell("input text localhost");
+  await sleep(800);
+  await tap("the port field", id("direct-port-input"));
+  shell("input text 6812");
+  await sleep(800);
+  shot(`${variant}-0-connect`);
+  shell("input keyevent 66");
+  await sleep(6000);
+  if (await find(id("direct-host-input"))) await tap("Connect", id("direct-host-submit"));
+  await waitFor("the app with a host", (node) => node["resource-id"] === "menu-button");
+  shot(`${variant}-0-connected`);
+}
 /** Opens a workspace from the sidebar, whatever is on screen. */
 async function openWorkspace(workspaceId) {
   const row = idStarts("sidebar-workspace-row-");
@@ -378,6 +399,17 @@ for (const variant of variants) {
   await openApp();
   await sleep(10_000);
   shot(`${variant}-0-home`);
+  try {
+    await connectHost(variant);
+  } catch (error) {
+    failed = true;
+    shot(`${variant}-connect-FAILED`);
+    await screen();
+    writeFileSync(`${out}/${variant}-connect-FAILED.xml`, lastXml);
+    say(`${variant} | connect | FAILED: ${error.message}`);
+    results.push(`| ${variant} | connect | FAILED: ${error.message} |`);
+    continue;
+  }
   for (const [name, scenario] of [
     ["new chat with a photo, app killed", newChatWithPhoto],
     ["sent offline, then online", offlineSend],
