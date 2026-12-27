@@ -124,6 +124,12 @@ read by Expo arrives under `userInfo.body`; simulator payloads must match:
 }
 ```
 
+Android makes an Activity of an app it ended again with the intent that first made it, and
+brings a new tap after that as `onNewIntent`. So an old tap can come once more, days later, and
+Expo keeps only the first of the two: he taps one chat and gets another. `SeenTaps`
+(`modules/paseo-ready-at-push`) keeps the last 20 message ids and takes an old one out of the
+intent before Expo reads it.
+
 An Android FCM launch intent needs `google.message_id` and a JSON `body` extra.
 An arbitrary Activity launch with data extras does not exercise Expo's FCM path.
 
@@ -179,3 +185,6 @@ Existing foreign pins belong to the reconciliation fix in
 [#6900](https://github.com/getpaseo/paseo/issues/6900). Desktop main-process window
 selection is tracked separately in
 [#6875](https://github.com/getpaseo/paseo/issues/6875).
+
+On Android a notification that needs the owner can have its chat built before the
+tap: [ready-at-push.md](ready-at-push.md).

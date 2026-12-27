@@ -4519,6 +4519,11 @@ export const zhCN: TranslationResources = {
         description: "发送不包含消息或命令文本的通用推送提醒",
         info: "移动推送通知会以未加密方式经过 Expo 以及 Google 或 Apple 推送服务器。开启此项可将代码、提示词、路径和插件详情保留在本地设备上。",
       },
+      readyAtPush: {
+        label: "收到通知时提前准备好聊天",
+        description:
+          "仅限提问、权限请求或失败通知，且应用已关闭时，最多每 10 分钟一次。这样聊天打开得更快。",
+      },
       events: {
         title: "事件",
         agentPermission: {
