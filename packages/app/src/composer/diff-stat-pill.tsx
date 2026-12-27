@@ -3,7 +3,7 @@ import { Pressable } from "react-native";
 import { useTranslation } from "react-i18next";
 import { DiffStat } from "@/components/diff-stat";
 import { usePillRowPress } from "@/composer/pill-row-taps";
-import { useComposerPillBody } from "@/composer/pill-styles";
+import { useComposerPillLook } from "@/composer/pill-styles";
 import { pillStyles } from "@/components/ui/pill";
 import { useVisibleWorkspaceDiffStat } from "@/composer/workspace-diff-stat";
 
@@ -18,7 +18,7 @@ export function ComposerDiffStatPill({ additions, deletions, onPress }: Composer
   const [isHovered, setIsHovered] = useState(false);
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
-  const pillBody = useComposerPillBody();
+  const { body: pillBody, isOnPicture, touchSlop } = useComposerPillLook();
   const handlePress = usePillRowPress("diff-stat", onPress);
   const bodyStyle = useMemo(
     () => [pillBody, isHovered && pillStyles.bodyActive],
@@ -34,8 +34,10 @@ export function ComposerDiffStatPill({ additions, deletions, onPress }: Composer
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
       style={bodyStyle}
+      hitSlop={touchSlop.hitSlop}
     >
-      <DiffStat additions={additions} deletions={deletions} />
+      {touchSlop.area}
+      <DiffStat additions={additions} deletions={deletions} isPlain={isOnPicture} />
     </Pressable>
   );
 }

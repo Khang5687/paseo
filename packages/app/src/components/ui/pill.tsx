@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useState, type ReactNode, type Ref } from "react";
-import { Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { PressHighlight } from "./press-highlight";
 import type { PressHighlightProps } from "./press-highlight.types";
+import type { useTouchSlop } from "./touch-slop";
 
 /** A pill's visible height. A short label would otherwise clamp the corner radius. */
 export const PILL_HEIGHT = 32;
@@ -23,6 +24,10 @@ export interface PillProps extends PillPressProps {
   raised?: boolean;
   /** Added to the pill, such as a width limit. */
   style?: StyleProp<ViewStyle>;
+  /** In place of the muted label, where the pill has no fill of its own. */
+  labelStyle?: StyleProp<TextStyle>;
+  /** Room for a finger outside the drawn pill, from `useTouchSlop`. */
+  touchSlop?: ReturnType<typeof useTouchSlop>;
 }
 
 /**
@@ -37,6 +42,8 @@ export function Pill({
   trailing,
   raised = false,
   style,
+  labelStyle,
+  touchSlop,
   onHoverIn,
   onHoverOut,
   disabled,
@@ -78,10 +85,12 @@ export function Pill({
       onHoverOut={handleHoverOut}
       style={pillStyle}
       highlightStyle={pillStyles.bodyActive}
+      hitSlop={touchSlop?.hitSlop}
     >
+      {touchSlop?.area}
       {icon ? <View style={styles.icon}>{icon}</View> : null}
       {label ? (
-        <Text numberOfLines={1} style={[pillStyles.label, styles.label]}>
+        <Text numberOfLines={1} style={[labelStyle ?? pillStyles.label, styles.label]}>
           {label}
         </Text>
       ) : null}

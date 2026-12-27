@@ -6,7 +6,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Pill, PILL_ICON_SIZE } from "@/components/ui/pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePillRowTap } from "@/composer/pill-row-taps";
-import { useComposerPillBody } from "@/composer/pill-styles";
+import { useComposerPillLook } from "@/composer/pill-styles";
 import { useToast } from "@/contexts/toast-api-context";
 import type { Theme } from "@/styles/theme";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -33,7 +33,7 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 export function ComposerPill({ icon, label, title, disabled = false, onPress }: ComposerPillProps) {
   const frame = useComposerPillItemFrame();
   const toast = useToast();
-  const pillBody = useComposerPillBody();
+  const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
   const ownName = useId();
   const allowsPress = usePillRowTap(frame?.testID ?? ownName);
   const pillStyle = useMemo(() => [pillBody, styles.pill], [pillBody]);
@@ -129,6 +129,8 @@ export function ComposerPill({ icon, label, title, disabled = false, onPress }: 
       icon={glyph}
       label={label || undefined}
       style={pillStyle}
+      labelStyle={pillLabel}
+      touchSlop={touchSlop}
     />
   );
 

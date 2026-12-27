@@ -292,6 +292,26 @@ function LeavingPill({ name, onLeave }: { name: string; onLeave: (name: string) 
 
 const LAST = [{ bucket: null, text: "Last" }];
 
+const BELOW_CHAT = { paddingTop: 40 };
+
+it("gives a pill of the phone's line 44 of height for a finger, and keeps the line at 28", async () => {
+  await mountInApp(
+    <View style={BELOW_CHAT}>
+      <LeavingRow />
+    </View>,
+  );
+  await expect.poll(() => find("last")).not.toBeNull();
+  expect(find("composer-status-line")!.getBoundingClientRect().height).toBe(28);
+  for (const pill of [pluginPill("First"), find("last")]) {
+    const { left, top, bottom } = pill!.getBoundingClientRect();
+    expect(bottom - top).toBe(28);
+    for (const y of [top - 11, bottom + 3]) {
+      expect(pill!.contains(document.elementFromPoint(left + 16, y))).toBe(true);
+    }
+    expect(pill!.contains(document.elementFromPoint(left + 16, bottom + 5))).toBe(false);
+  }
+});
+
 /** Three pills; a press on a plugin's pill takes it out of the row. */
 function LeavingRow() {
   const viewportRef = useRef<View | null>(null);

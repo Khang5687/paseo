@@ -5,7 +5,7 @@ import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { usePillRowPress } from "@/composer/pill-row-taps";
-import { useComposerPillBody } from "@/composer/pill-styles";
+import { useComposerPillLook } from "@/composer/pill-styles";
 import { pillStyles } from "@/components/ui/pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { ComposerTrackMark } from "@/composer/tracks";
@@ -34,7 +34,7 @@ export function ParentAgentPill({
   const [isHovered, setIsHovered] = useState(false);
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
-  const pillBody = useComposerPillBody();
+  const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
   const handlePress = usePillRowPress("parent-agent", open);
   const bodyStyle = useMemo(
     () => [pillBody, styles.body, isHovered && pillStyles.bodyActive],
@@ -42,12 +42,12 @@ export function ParentAgentPill({
   );
   const labelStyle = useMemo(
     () => [
-      pillStyles.label,
+      pillLabel,
       styles.label,
       isCompact ? styles.labelCompact : styles.labelWide,
       isHovered && pillStyles.labelActive,
     ],
-    [isCompact, isHovered],
+    [isCompact, isHovered, pillLabel],
   );
   const label = parentLabel ?? t("subagents.parent.backToParent");
 
@@ -61,7 +61,9 @@ export function ParentAgentPill({
       onHoverOut={handleHoverOut}
       style={bodyStyle}
       highlightStyle={pillStyles.bodyActive}
+      hitSlop={touchSlop.hitSlop}
     >
+      {touchSlop.area}
       <ThemedChevronLeft
         size={14}
         uniProps={isHovered ? foregroundColorMapping : mutedColorMapping}
