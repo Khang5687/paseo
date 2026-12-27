@@ -34,6 +34,22 @@ export function usePostMemory(key: string): PostMemory {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** The newest version before this one that has words of his, and those words. */
+export function useOlderWords({ id, version }: PostCard): { words: string; drop(): void } | null {
+  const read = () => {
+    for (let older = version - 1; older > 0; older -= 1) {
+      const kept = memory.get(`${id}-${older}`);
+      const words = kept?.typing?.text.trim() || kept?.edit;
+      if (words) return words;
+    }
+    return null;
+  };
+  const words = useSyncExternalStore(subscribe, read, read);
+  if (words === null) return null;
+  // Still older ones were offered on the version after them.
+  return { words, drop: () => forget(...Array.from({ length: version - 1 }, (_, older) => `${id}-${older + 1}`)) };
+}
+
 export const isTyping = (key: string): boolean => memory.get(key)?.typing !== undefined;
 
 export function remember(key: string, next: PostMemory): void {

@@ -194,7 +194,8 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     busy: { flexDirection: "row", gap: 8 },
     mainText: { color: c.accentForeground, fontSize: base, fontWeight: "600", textAlign: "center" },
     faded: { opacity: 0.5 },
-    workList: { flexGrow: 0, flexShrink: 1 },
+    // The sheet of a phone takes its height from a scroll area that fills it; a popover from its rows.
+    workList: compact ? { flex: 1 } : { flexGrow: 0, flexShrink: 1 },
     workListContent: { paddingHorizontal: PAD, paddingTop: 10, paddingBottom: 14 },
     workListTitle: { color: c.foreground, fontSize: base + 1, fontWeight: "600", paddingBottom: 6 },
     workRow: { flexDirection: "row", alignItems: "center", minHeight: 56, borderTopWidth: 1, borderTopColor: c.border },

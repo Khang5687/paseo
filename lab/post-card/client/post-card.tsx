@@ -27,7 +27,7 @@ import {
   type Refusal,
 } from "../shared/post";
 import { Files, type OpenFile } from "./files";
-import { editKey, forget, isTyping, remember, usePostMemory } from "./memory";
+import { editKey, forget, isTyping, remember, useOlderWords, usePostMemory } from "./memory";
 import { makePostStyles, type PostStyles } from "./post-styles";
 import { ageText, cardTitle, clockText, noteText, problemText, shortAge, shortHost } from "./wording";
 import { PostText, Quote } from "./words";
@@ -60,10 +60,7 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
   const key = editKey(card);
   const editable = card.state === "waiting" || card.state === "failed";
   const kept = usePostMemory(key);
-  // He may have answered from another device since.
-  const older = card.version > 1 ? `${card.id}-${card.version - 1}` : "";
-  const forOlder = usePostMemory(older);
-  const lost = forOlder.typing?.text.trim() || forOlder.edit;
+  const older = useOlderWords(card);
   const { typing, edit } = editable ? kept : { typing: undefined, edit: undefined };
   const text = edit ?? card.text;
   const { answer, busy, confirm, dropConfirm } = useAnswer(card, now);
@@ -141,13 +138,13 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
       ) : null}
       <Problem text={problemText(card, kept.copyFailed === true, now)} styles={styles} />
       <Body card={card} text={text} editable={editable} compact={compact} openFile={openFile} pull={pull} styles={styles} />
-      {lost ? (
+      {older ? (
         <View style={styles.changedRow}>
           <ChangeLine
-            text="Your words were for the version before"
+            text="Your words were for an older version"
             undo="Copy"
             icon="Copy"
-            onUndo={() => copyText(lost).then(() => forget(older), () => toast.error("Could not copy your words"))}
+            onUndo={() => copyText(older.words).then(older.drop, () => toast.error("Could not copy your words"))}
             styles={styles}
             testID="post-card-lost-words"
           />

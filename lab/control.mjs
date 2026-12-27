@@ -217,25 +217,32 @@ for (const variant of variants) {
       await waitFor(id.includes("Opens the") ? (kind === "post" ? "post-card" : "send-card") : "work-row");
       return id;
     };
-    /** Whether the sheet is as high as its rows, each time. */
-    const openManyTimes = async (kind, says) => {
+    /** It fails, he folds it and taps the pill at once: is the sheet as high as its rows, each time? */
+    const failManyTimes = async () => {
       const low = [];
-      for (let n = 1; n <= 20; n += 1) {
-        const { box: [x, y, w, h] } = await pillBox(kind, says);
+      for (let n = 1; n <= 16; n += 1) {
+        await tap("send-card-fold");
+        await gone("send-card");
+        const { box: [x, y, w, h] } = await pillBox("message", "Not sent");
         shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
         await box("work-row");
         await sleep(900);
-        const rows = await ask("boxes", { pattern: "^work-row$" });
-        const last = rows.at(-1).box;
+        const last = (await ask("boxes", { pattern: "^work-row$" })).at(-1).box;
         if (last[1] + last[3] > 792) {
           low.push(`${n}: ${last.join(" ")}`);
-          picture(`${variant}-low-${kind}-${n}`);
+          picture(`${variant}-low-${n}`);
+          shell("input keyevent 4");
+          await gone("work-list");
+          await tapPill("message", "Not sent");
         }
-        shell("input keyevent 4");
-        await gone("work-list");
-        await sleep(400);
+        await tap("work-row-open", 0);
+        await waitFor("send-card");
+        await sleep(700);
+        await tap("send-card-main");
+        await sleep(2500);
+        await waitFor("send-card");
       }
-      console.log(variant, "LISTS too low,", kind, low.length, "of 20", low.join(" | "));
+      console.log(variant, "LISTS too low", low.length, "of 16", low.join(" | "));
     };
     /** Through the list, or at once when the pill stands for one. */
     const openFromPill = async (kind) => {
@@ -292,10 +299,6 @@ for (const variant of variants) {
       await say("p2-three-wait-for-the-agent");
       await tapPill("post");
       await say("p3-list");
-      shell("input keyevent 4");
-      await gone("work-list");
-      await openManyTimes("post", "Agent posts");
-      await tapPill("post", "Agent posts");
       await tap("work-row-action", 0);
       await waitFor("post-card");
       await say("p4-cancelled-is-open-again");
@@ -348,7 +351,6 @@ for (const variant of variants) {
       await say("s4-list");
       shell("input keyevent 4");
       await gone("work-list");
-      await openManyTimes("message", "to send");
       await sleep(16_000);
       await say("s5-first-is-out");
       mode("blocked");
@@ -356,6 +358,7 @@ for (const variant of variants) {
       await tap("send-card-main");
       await expectWords(/Not sent\. WhatsApp said no/);
       await say("s6-failure-opens");
+      await failManyTimes();
       await tap("send-card-fold");
       await gone("send-card");
       await openFromPill("message");
