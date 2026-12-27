@@ -73,6 +73,8 @@ case "press":
       flags.insert(flag)
       key.removeFirst(name.count)
     }
+    // A real arrow key carries these two; without them an input method takes it for something else.
+    if ["left", "right", "up", "down"].contains(key) { flags.formUnion([.maskNumericPad, .maskSecondaryFn]) }
     press(codes[key]!, flags)
     usleep(80_000)
   }

@@ -530,9 +530,21 @@ async function telex() {
   const client = await connect();
   press("sources", "vietnam");
   const shot = (name) => tell("shot", `telex-${name}.png`);
+  /** The text box's own words, through the clipboard; pictures show the word being built. */
+  const copied = (name, label) => {
+    execFileSync("pbcopy", { input: "(nothing copied)" });
+    press("type", 60, " ");
+    press("press", "cmd-a", "cmd-c");
+    const text = execFileSync("sh", ["-c", "sleep 0.3; LANG=en_US.UTF-8 pbpaste"], {
+      encoding: "utf8",
+    });
+    log(`  telex ${name} ${label}: ${JSON.stringify(text.normalize("NFC"))}`);
+  };
   const lines = async (name, clear) => {
-    press("select", TELEX);
-    await sleep(1000);
+    // The first word after the switch wakes the keyboard up.
+    press("type", 140, "xin ");
+    await sleep(1500);
+    await clear();
     for (const [label, gap, keys] of TELEX_LINES) {
       // Once in the middle of a word, to see the word being built.
       press("type", gap, keys.slice(0, 4));
@@ -541,6 +553,7 @@ async function telex() {
       press("type", gap, keys.slice(4));
       await sleep(700);
       await shot(`${name}-${label}`);
+      copied(name, label);
       await clear();
     }
     // Correcting inside a word: two letters away, then on.
@@ -549,6 +562,7 @@ async function telex() {
     press("type", 90, "ngs");
     await sleep(500);
     await shot(`${name}-corrected`);
+    copied(name, "corrected");
     await clear();
     // Arrow into a finished word and add a mark there.
     press("type", 90, "viet nam ");
@@ -556,14 +570,22 @@ async function telex() {
     press("type", 90, "e");
     await sleep(500);
     await shot(`${name}-inside`);
+    copied(name, "inside");
     await clear();
   };
   const clear = async () => {
-    press("press", "cmd-a", "backspace");
+    // A space ends the word being built; only then does Select all take everything.
+    press("type", 60, " ");
+    await sleep(200);
+    press("press", "cmd-a");
+    await sleep(200);
+    press("press", "backspace");
     await sleep(400);
   };
   // TextEdit first: it shows whether this Mac's Telex works at all.
   try {
+    press("select", TELEX);
+    await sleep(1000);
     execFileSync("open", ["-a", "TextEdit"]);
     await sleep(4000);
     press("press", "cmd-n");
@@ -580,6 +602,7 @@ async function telex() {
     try {
       await quit(APPS.electron.app);
       await quit(APPS.gpui.app);
+      press("select", TELEX);
       await tell("act", "open", "-n", "-a", app);
       const win = await windowOf(app);
       await sleep(12_000);
