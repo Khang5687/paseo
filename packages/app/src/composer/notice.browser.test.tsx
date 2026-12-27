@@ -4,7 +4,7 @@ import { ComposerNotice } from "@/composer/notice";
 import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
 
 const LONG =
-  "The upload of holiday-in-da-lat.jpg failed. The file is over the limit of 100 MB. Send a smaller one, or put it in the project folder and name it here.";
+  "The upload of holiday-in-da-lat.jpg failed. The file is over the limit of 100 MB. Send a smaller one instead: requestType=send_agent_message_request_with_files";
 
 beforeEach(() => page.viewport(360, 792));
 afterEach(unmountFromApp);
@@ -22,6 +22,10 @@ it("gives a long error one line on a phone, all of it at a tap, and room for a f
 
   await page.getByText(LONG).click();
   await expect.poll(() => line().height).toBeGreaterThan(28);
+  const words = page.getByText(LONG).element().getBoundingClientRect();
+  expect(words.right).toBeLessThanOrEqual(
+    find("composer-retry-send")!.getBoundingClientRect().left,
+  );
   await page.getByText(LONG).click();
   await expect.poll(() => line().height).toBe(28);
 

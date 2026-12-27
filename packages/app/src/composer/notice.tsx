@@ -57,11 +57,13 @@ export function ComposerNotice({
         role={isError ? "alert" : "status"}
         accessibilityLiveRegion={isError ? "assertive" : "polite"}
       >
-        {isError ? (
-          <ThemedCircleX size={PILL_ICON_SIZE} uniProps={dangerIconMapping} />
-        ) : (
-          <ThemedInfo size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />
-        )}
+        <View style={styles.icon}>
+          {isError ? (
+            <ThemedCircleX size={PILL_ICON_SIZE} uniProps={dangerIconMapping} />
+          ) : (
+            <ThemedInfo size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />
+          )}
+        </View>
         <Text
           style={[look.label, styles.text]}
           numberOfLines={isOpen ? undefined : 1}
@@ -127,7 +129,9 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
   },
-  text: { flexShrink: 1 },
+  icon: { flexShrink: 0 },
+  // Without the floor, one long word would push the line over its buttons on the web.
+  text: { flexShrink: 1, minWidth: 0 },
   button: {
     flexShrink: 0,
     alignSelf: "stretch",

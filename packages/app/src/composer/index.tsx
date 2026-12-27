@@ -242,6 +242,7 @@ import { ComposerPermissionNote } from "@/composer/permission-note";
 import { returnToPlaceInQueue } from "@/composer/queue/actions";
 import { useOfferMessageBox } from "@/composer/queue/message-box";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
+import { withoutRequestDetails } from "@/utils/error-messages";
 import { chatShowsRefusal } from "@/agent-stream/turn-failure/retry";
 import type { StreamItem } from "@/types/stream";
 import { ComposerCardCap, ComposerInputCap, useBelowCardProps } from "@/composer/dock";
@@ -2921,7 +2922,7 @@ function ComposerContentImpl({
       return (
         <ComposerNotice
           kind="error"
-          text={withHeld(sendError)}
+          text={withHeld(withoutRequestDetails(sendError))}
           onRetry={canRetrySend ? handleRetrySend : undefined}
           onDismiss={dismissSendError}
         />
@@ -2940,7 +2941,7 @@ function ComposerContentImpl({
       );
     }
     if (sendFailure && !isSendFailureInChat) {
-      return <ComposerNotice kind="error" text={withHeld(sendFailure)} />;
+      return <ComposerNotice kind="error" text={withHeld(withoutRequestDetails(sendFailure))} />;
     }
     return progress ? <ComposerNotice kind="progress" text={progress} /> : null;
   }, [
