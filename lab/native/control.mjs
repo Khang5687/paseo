@@ -2395,6 +2395,33 @@ async function readySession(variant) {
       });
       shell("input keycombination 113 29; input keyevent DEL");
     });
+    // He opens the app by its icon in the moment the push comes, before or while the work starts.
+    for (const wait of [0, 0.1, 0.3])
+      await quietly("alive-early", async () => {
+        await leave();
+        const idBefore = work().at(-1)?.id;
+        const opened = adbAnyway(
+          "shell",
+          `old=$(grep lastAt ${saved}); while [ "$(grep lastAt ${saved})" = "$old" ]; do sleep 0.02; done; sleep ${wait}; am start -n ${APP}/.MainActivity ${icon.extras}`,
+        );
+        await sleep(300);
+        await sendPush(address, a, "question");
+        await opened;
+        await sleep(3000);
+        const jobsThen = jobs();
+        const last = work().at(-1);
+        shell("input keyevent HOME; sleep 2");
+        shell(`am start -n ${APP}/.MainActivity ${icon.extras}; sleep 1`);
+        const { front } = await ask("front", {});
+        record(variant, "alive-early", {
+          wait,
+          jobsThen,
+          didWork: last?.id !== idBefore,
+          last,
+          later: work().at(-1),
+          isHome: front.includes(home.workspaceId),
+        });
+      });
     // The link is open for the first chat while a second one asks: the host must still send that push.
     for (let time = 0; time < 3; time += 1)
       await quietly("alive-two", async () => {
