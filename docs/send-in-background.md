@@ -30,9 +30,10 @@ While the to-send list has work, it holds the sockets open (`holdSocketsOpen`); 
 
 ## The to-send list
 
-`composer/outbox/store.ts` holds the list and `composer/outbox/saved-list.ts` saves it on the device (AsyncStorage). One entry per message, written before the first upload and after each photo:
+`composer/outbox/store.ts` holds the list and `composer/outbox/saved-list.ts` saves it on the device (AsyncStorage). One entry per message, written at Send, before the first upload, and after each photo:
 
 - `id` is the message id on the wire, the same on every try. The optimistic timeline row uses it too.
+- `text` may miss the last letter for a moment. On a phone the tap on Send can overtake the keyboard, so the message is saved with the words he saw and leaves with the keyboard's last word (`components/ui/text-input/last-words.ts`).
 - `uploads` holds the photos already on the host, in order. A retry starts at the next photo. The daemon never prunes uploads (`packages/server/src/server/upload-location.ts`), so saved upload ids stay valid after hours.
 - `sendStarted` is set before `sendAgentMessage`. Once set, a retry first asks the host whether it took the message (`findMessageDelivery`: the agent's queue, then its history after `since`). Hosts from v0.8.0 (`agentRequestReceipts`) also run a message id only once; an older host would run a direct send twice without that question.
 

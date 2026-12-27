@@ -174,7 +174,7 @@ describe("the last word of a message", () => {
     type("Thre");
     send({ closesKeyboard: false });
     type("Three");
-    await wait(80);
+    await wait(150);
     expect(sent).toEqual(["Three"]);
     type("n");
     expect(editor.current!.getText()).toBe("n");
@@ -190,9 +190,26 @@ describe("the last word of a message", () => {
     type("Threene", 20);
     expect(editor.current!.getText()).toBe("ne");
     expect(changes).toEqual(["n", "ne"]);
-    await wait(80);
+    await wait(150);
     expect(sent).toEqual(["Three"]);
     expect(editor.current!.getText()).toBe("ne");
+    // This one was typed in the new box before "ne" was in it.
+    type("x", 10_000);
+    expect(editor.current!.getText()).toBe("nex");
+    type("next");
+    expect(editor.current!.getText()).toBe("next");
+  });
+
+  it("a tone that comes very late leaves no letter in the box", async () => {
+    type("OK châ");
+    send({ closesKeyboard: false });
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 300);
+    type("OK châm", 10);
+    expect(editor.current!.getText()).toBe("m");
+    type("OK chậm");
+    expect(editor.current!.getText()).toBe("");
+    await wait(150);
+    expect(sent).toEqual(["OK chậm"]);
   });
 
   it("a keyboard that never says it closes holds a message no longer than 0.3 seconds", async () => {

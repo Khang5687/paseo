@@ -3,8 +3,12 @@ import { KeyboardController, KeyboardEvents } from "react-native-keyboard-contro
 
 /** For a keyboard that never says it closes. */
 const CLOSE_LIMIT_MS = 300;
-/** A keyboard that stays open, or floats, gives no sign that its last letter is in. */
-const NO_SIGN_MS = 80;
+/**
+ * A keyboard that stays open, or floats, gives no sign that its last letter is in. Letters that
+ * reach the phone within this time belong to the message, later ones to the next: a finger needs
+ * longer from Send back to a key.
+ */
+const NO_SIGN_MS = 150;
 /** For an input that never says its focus is gone. */
 const FOCUS_LIMIT_MS = 100;
 
@@ -41,9 +45,10 @@ export class LastWords {
     this.subscriptions.push(AppState.addEventListener("change", this.end));
   }
 
-  /** `reportedAt` is when the phone got this change. Returns the letters of his next message. */
+  /** `reportedAt` is when the phone got this change. Returns what he has of his next message. */
   hear(text: string, reportedAt: number): string {
     const isOfNext = !this.closesKeyboard && reportedAt - this.pressedAt > NO_SIGN_MS;
+    // A tone put on the last word late is no new letter.
     if (isOfNext && text.startsWith(this.text)) return text.slice(this.text.length);
     this.text = text;
     return "";

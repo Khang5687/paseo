@@ -95,6 +95,8 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     const resetTextRef = useRef("");
     const lastWordsRef = useRef<LastWords | null>(null);
     const leftBehindTextRef = useRef("");
+    /** The start of his next message, typed into the old input, and when it went to the new one. */
+    const carriedRef = useRef({ text: "", at: 0 });
     /** When the phone got the change that JavaScript hears now. */
     const changedAtRef = useRef(0);
     // Fabric re-measures the Android input when its `text` prop changes. A native edit only
@@ -169,6 +171,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           const input = inputRef.current;
           if (isAwaitingReplacementRef.current || !input?.isFocused?.()) return null;
           lastWordsRef.current?.end();
+          carriedRef.current = { text: "", at: 0 };
           const lastWords = new LastWords(textRef.current, pressedAt, {
             blur: () => input.blur(),
             giveFocusToNext: () => inputRef.current?.focus(),
@@ -245,9 +248,10 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     const hearLastWords = useCallback(
       (text: string) => {
         leftBehindTextRef.current = text;
-        const next = lastWordsRef.current?.hear(text, changedAtRef.current);
-        if (!next) return;
+        const next = lastWordsRef.current?.hear(text, changedAtRef.current) ?? "";
+        if (next === carriedRef.current.text) return;
         replaceText(next, { start: next.length, end: next.length });
+        carriedRef.current = { text: next, at: performance.now() };
         onChangeText?.(next);
       },
       [onChangeText, replaceText],
@@ -260,8 +264,9 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
       [onBlur],
     );
     const handleChangeText = useCallback(
-      (nextText: string) => {
+      (reported: string) => {
         if (!isMountedRef.current) return;
+        let nextText = reported;
         // From the input that a reset replaces. A soft keyboard hands over its last letter late, on
         // the old text: the words he just sent would stand in the box again, and a double tap on
         // Send would send them twice.
@@ -277,6 +282,13 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
             return;
           }
         }
+        const carried = carriedRef.current;
+        if (carried.text && changedAtRef.current < carried.at) {
+          // Typed before the letters from the old input were in.
+          nextText = carried.text + nextText;
+          replaceText(nextText, { start: nextText.length, end: nextText.length });
+          carriedRef.current = { text: nextText, at: performance.now() };
+        }
         textRef.current = nextText;
         if (!lastWordsRef.current?.isLeftBehind) {
           lastWordsRef.current?.hear(nextText, changedAtRef.current);
@@ -286,7 +298,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         onChangeText?.(nextText);
         bumpTextRevision();
       },
-      [hearLastWords, onChangeText, revision],
+      [hearLastWords, onChangeText, replaceText, revision],
     );
     const handleSelectionChange = useCallback(
       (event: Parameters<NonNullable<typeof onSelectionChange>>[0]) => {
