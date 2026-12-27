@@ -1,6 +1,7 @@
 // Install runtime polyfills before any other module evaluates. Keep this the first import.
 // oxlint-disable-next-line import/no-unassigned-import -- Polyfills install on import.
 import "./src/polyfills/install-early";
+import "./src/lab-wakes";
 import { keepNativeSplash } from "./src/native-splash";
 keepNativeSplash();
 

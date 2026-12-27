@@ -413,12 +413,15 @@ async function measureBuild(input: {
       for (const { agentId } of writers) await scene.client.sendAgentMessage(agentId, "Write.");
       // Past the start of the turns, and past the seconds a hidden window takes to go quiet.
       await delay(5_000);
+      await app.page.evaluate("(__idle.start(), 0)");
       cases[item.name] = await measureUse({
         electronPid: app.pid,
         main: app.main,
         page: app.page,
         work: () => delay(WINDOW_MS),
       });
+      const wakes = await app.page.evaluate("__idle.stop()");
+      await writeFile(path.join(OUT, `wakes ${item.name}.json`), JSON.stringify(wakes, null, 1));
       if (profile) await recordProfile(app.page, `${build.name} ${item.name}`);
       for (const { agentId } of writers) await scene.client.cancelAgent(agentId);
       if (item.hidden) await app.setHidden(false);
