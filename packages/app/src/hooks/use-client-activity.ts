@@ -17,6 +17,8 @@ interface ClientActivityOptions {
   focusedAgentId: string | null;
   focusedTerminalId: string | null;
   onAppResumed?: (awayMs: number) => void;
+  /** The app has a link, and nobody looks. Its host hears nothing of him then. */
+  isUnattended?: () => boolean;
 }
 
 /**
@@ -30,7 +32,11 @@ export function useClientActivity({
   focusedAgentId,
   focusedTerminalId,
   onAppResumed,
+  isUnattended,
 }: ClientActivityOptions): void {
+  const isUnattendedRef = useRef(isUnattended);
+  isUnattendedRef.current = isUnattended;
+
   const onAppResumedRef = useRef(onAppResumed);
   onAppResumedRef.current = onAppResumed;
 
@@ -45,6 +51,7 @@ export function useClientActivity({
           return clientRef.current.isConnected;
         },
         sendHeartbeat(payload) {
+          if (!payload.appVisible && isUnattendedRef.current?.()) return;
           clientRef.current.sendHeartbeat(payload);
         },
       },

@@ -4315,7 +4315,7 @@ describe("HostRuntimeStore", () => {
     });
     await waitForHostOnline(store, hostA.serverId);
     await waitForHostOnline(store, hostB.serverId);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     return {
       store,
       clients: [clientA, clientB],
@@ -4394,6 +4394,82 @@ describe("HostRuntimeStore", () => {
       expect(world.clients.map((client) => client.suspendCalls)).toEqual([0, 0]);
       vi.advanceTimersByTime(1);
       expect(world.clients.map((client) => client.suspendCalls)).toEqual([1, 1]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  const suspends = (world: Awaited<ReturnType<typeof startTwoRelayHosts>>) =>
+    world.clients.map((client) => client.suspendCalls);
+
+  it("news at a push: opens the link of the one host and closes it again", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+    try {
+      world.changeAppState("background");
+      vi.advanceTimersByTime(60_000);
+      expect(suspends(world)).toEqual([1, 1]);
+
+      const close = world.store.openWhileHidden("srv_a");
+      expect(world.clients.map((client) => client.getConnectionState().status)).toEqual([
+        "connected",
+        "disconnected",
+      ]);
+      vi.advanceTimersByTime(12_000);
+      expect(suspends(world)).toEqual([1, 1]);
+      await close();
+      expect(suspends(world)).toEqual([2, 1]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("news at a push: does not trust a link that outlived its close, and the late close leaves the new one alone", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+    try {
+      world.changeAppState("background");
+      // Android stops the timers and not the clock.
+      vi.setSystemTime(Date.now() + 60_000);
+      expect(suspends(world)).toEqual([0, 0]);
+
+      const close = world.store.openWhileHidden("srv_a");
+      expect(suspends(world)).toEqual([1, 1]);
+      expect(world.clients[0]!.getConnectionState().status).toBe("connected");
+      vi.advanceTimersByTime(12_000);
+      expect(suspends(world)).toEqual([1, 1]);
+      await close();
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("news at a push: leaves the links alone while photos send, and when he just left", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+    try {
+      world.changeAppState("background");
+      vi.advanceTimersByTime(5_000);
+      await world.store.openWhileHidden("srv_a")();
+      expect(suspends(world)).toEqual([0, 0]);
+
+      const sent = world.store.holdSocketsOpen();
+      vi.advanceTimersByTime(60_000);
+      await world.store.openWhileHidden("srv_a")();
+      expect(suspends(world)).toEqual([0, 0]);
+      sent();
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("news at a push: keeps the link when he opens the app before the news are in", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+    try {
+      world.changeAppState("background");
+      vi.advanceTimersByTime(60_000);
+      const close = world.store.openWhileHidden("srv_a");
+      world.changeAppState("active");
+      await close();
+      vi.advanceTimersByTime(60_000);
+      expect(suspends(world)).toEqual([1, 1]);
     } finally {
       world.dispose();
     }
