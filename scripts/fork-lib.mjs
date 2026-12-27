@@ -89,6 +89,39 @@ export function everyTestFile(files, named) {
   );
 }
 
+const OUR_ANDROID_CODE =
+  /^packages\/(app\/modules\/)?[^/]+\/android\/(?!src\/(test|androidTest)\/)/;
+
+/** Whether one of the `changed` files is Android code of ours. Its tests are not compiled here. */
+export const touchesAndroidCode = (changed) => changed.some((file) => OUR_ANDROID_CODE.test(file));
+
+/**
+ * The Gradle tasks that compile that code and pack nothing. The Java task of a project waits for its
+ * Kotlin one. Autolinking names a project after its package.
+ */
+export function androidCompileTasks(gradleFiles, packageNameOf) {
+  return gradleFiles.map((file) => {
+    const name = packageNameOf(path.posix.dirname(path.posix.dirname(file)));
+    return `:${name.replace("@", "").replace("/", "-")}:compileReleaseJavaWithJavac`;
+  });
+}
+
+/**
+ * What the Kotlin and Java compilers called an error, each as "File.kt:12:5 message". Without one,
+ * what Gradle says went wrong.
+ */
+export function androidCompileErrors(log) {
+  const errors = [
+    ...log.matchAll(/^(?:e: file:\/\/)?\/\S*\/([^/\s]+\.(?:kt|java):\d+\S*) (?:error: )?(.*)$/gm),
+  ]
+    .filter(([line]) => line.startsWith("e: ") || line.includes(": error: "))
+    .map(([, place, message]) => `${place.replace(/:$/, "")} ${message}`);
+  if (errors.length > 0) return errors;
+  return [...log.matchAll(/^\* What went wrong:\n(.+)(?:\n> (.+))?/gm)].map(
+    ([, step, reason]) => reason ?? step,
+  );
+}
+
 /**
  * Groups test files into the runs fork-check makes: one Vitest run per workspace package
  * (`packages/<name>`, and `plugins`, which is one package), app browser tests through the
