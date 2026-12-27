@@ -315,9 +315,11 @@ export interface ComposerOutbox {
   /** The end of the agent's history the app has now; the message can only come after it. */
   since: OutboxEntry["since"];
   send: (entry: OutboxEntry) => Promise<OutboxSendResult>;
+  /** A message the list cannot store waits here for the ones before it. */
+  whenEarlierSendsEnd: () => Promise<boolean>;
 }
 
-/** `waiting`: the host is away, and the message goes out by itself when it is back. */
+/** `waiting`: the to-send list has it: it goes out once the host is back, or back to the box. */
 export type ComposerSendOutcome = "sent" | "waiting";
 
 /**
@@ -446,7 +448,7 @@ export async function dispatchComposerAgentMessage(
     if (outboxEntry && input.outbox) {
       const delivery = await input.outbox.send(outboxEntry);
       // The list ends the row itself.
-      if (delivery === "waiting") return "waiting";
+      if (isLeftToList(delivery)) return "waiting";
       if (delivery === "queued") input.submission.reject(input.agentId, clientMessageId);
       else input.submission.accept(input.agentId, clientMessageId);
       return "sent";
@@ -454,7 +456,7 @@ export async function dispatchComposerAgentMessage(
     const { client } = input;
     if (!client) throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
     const files = await prepareMessageFiles(
-      { client, uploadImages: input.uploadImages },
+      { client, uploadImages: input.uploadImages, outbox: input.outbox },
       wirePayload,
     );
     if (input.stagedProviderSwitch && client.switchAgentProvider) {
@@ -504,11 +506,21 @@ export async function dispatchComposerAgentMessage(
   }
 }
 
-/** Uploads the pictures of a message, and points its `[Image #N]` numbers at the uploads. */
+function isLeftToList(delivery: OutboxSendResult): boolean {
+  return delivery === "waiting" || delivery === "returned";
+}
+
+/**
+ * Readies a message the to-send list does not take, once the ones before it are there: uploads its
+ * pictures, and points its `[Image #N]` numbers at the uploads.
+ */
 async function prepareMessageFiles(
-  input: Pick<DispatchComposerAgentMessageInput, "uploadImages"> & { client: ComposerSendClient },
+  input: Pick<DispatchComposerAgentMessageInput, "uploadImages" | "outbox"> & {
+    client: ComposerSendClient;
+  },
   wirePayload: ReturnType<typeof splitComposerAttachmentsForSubmit>,
 ) {
+  await input.outbox?.whenEarlierSendsEnd();
   const { images, attachments, attachmentRefs } = wirePayload;
   const prepared = await withRetainedAttachments(images, async () => {
     if (input.uploadImages) return { attachments: await input.uploadImages(images) };
@@ -618,8 +630,8 @@ function showInQueue(
  * matters while the agent compacts: a steer still steers the answer the compaction interrupted.
  *
  * A message that waits for its host has no queue to stand in yet, so it shows in the chat until it
- * goes out. Returns the message's id once the host has it; null when it waits, or when there was
- * nothing to send.
+ * goes out. Returns the message's id once the host has it; null when it waits, when it goes back
+ * to the box, or when there was nothing to send.
  */
 export async function enqueueComposerAgentMessage(
   input: Omit<
@@ -650,11 +662,11 @@ export async function enqueueComposerAgentMessage(
     });
     if (outboxEntry && input.outbox) {
       const delivery = await input.outbox.send(outboxEntry);
-      if (delivery !== "waiting") {
+      if (!isLeftToList(delivery)) {
         optimistic?.commit();
         return messageId;
       }
-      // No queue on this device can hold it, so the list shows it in the chat.
+      // No queue on this device can hold it: the list shows it in the chat, or hands it back.
       optimistic?.rollback();
       return null;
     }
@@ -663,7 +675,10 @@ export async function enqueueComposerAgentMessage(
     const queued = {
       messageId,
       activeTurnBehavior,
-      ...(await prepareMessageFiles({ client, uploadImages: input.uploadImages }, wirePayload)),
+      ...(await prepareMessageFiles(
+        { client, uploadImages: input.uploadImages, outbox: input.outbox },
+        wirePayload,
+      )),
     };
     if (input.stagedProviderSwitch && client.switchAgentProvider) {
       await client.switchAgentProvider(input.agentId, {

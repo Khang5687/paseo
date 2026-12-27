@@ -426,6 +426,7 @@ export const ar: TranslationResources = {
     sendingPhotos_two: "جارٍ إرسال الصورة {{current}} من {{count}}…",
     sendingPhotos_few: "جارٍ إرسال الصورة {{current}} من {{count}}…",
     sendingPhotos_many: "جارٍ إرسال الصورة {{current}} من {{count}}…",
+    comesBackToEmptyBox: "سيعود «{{message}}» إلى هنا عندما يصبح هذا المربع فارغًا.",
     messageDeclinesRequest: "إرسال رسالة يرفض الطلب أعلاه.",
     sendInBackground: {
       notice_one: "جارٍ إرسال {{count}} صورة إلى {{chat}}",

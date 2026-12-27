@@ -404,6 +404,7 @@ export const es: TranslationResources = {
     },
     sendingPhotos_one: "Enviando {{count}} foto…",
     sendingPhotos_other: "Enviando foto {{current}} de {{count}}…",
+    comesBackToEmptyBox: "«{{message}}» volverá aquí cuando este cuadro esté vacío.",
     messageDeclinesRequest: "Enviar un mensaje rechaza la solicitud de arriba.",
     sendInBackground: {
       notice_one: "Enviando {{count}} foto a {{chat}}",

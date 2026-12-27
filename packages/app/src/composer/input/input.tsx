@@ -134,6 +134,7 @@ import {
   resolvePromptResetKey,
   shouldResetPromptInput,
   resolveMessageInputEnterAction,
+  resolveCaretBelow,
   resolveRetainedSelection,
   resolveSendNowBehavior,
   resolveShouldSubmitOnEnter,
@@ -248,7 +249,7 @@ export interface MessageInputProps {
   /** Optional handler used when submit button is in loading state. */
   onSubmitLoadingPress?: () => void;
   /** Told when the Send button sends, so what takes its place can ignore the rest of that press. */
-  sendTapGuard?: Pick<SendTapHandlers, "sent" | "sentByLongPress" | "allowsSend">;
+  sendTapGuard?: SendTapHandlers;
   /** Intercept key press events before default handling. Return true to prevent default. */
   onKeyPress?: (event: ComposerKeyPressEvent) => boolean;
   /** Reports selection updates from user input and programmatic replacements. */
@@ -1654,7 +1655,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       if (resetInput) {
         textInputRef.current?.reset();
       } else if (textReplacement.kind === "replace") {
-        textInputRef.current?.replaceText(textReplacement.text);
+        const caret = resolveCaretBelow(textReplacement, oldEnd, live);
+        if (caret) selectionRef.current = caret;
+        textInputRef.current?.replaceText(textReplacement.text, caret);
       }
       if (textReplacement.kind !== "replace") {
         // The editor holds this text with a fresh history, from its keys or the reset above.
@@ -2025,10 +2028,15 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     }, [alternateSendAction, handleAlternateSendAction, sendTapGuard]);
 
     // The button only. Enter leaves no finger over the button that takes the place of Send.
-    const handleSendPress = useCallback(() => {
-      if (sendTapGuard?.allowsSend() === false) return;
-      sendTapGuard?.sent();
-      handleDefaultSendAction();
+    const handleSendPress = useMemo(() => {
+      if (!sendTapGuard) return handleDefaultSendAction;
+      const press = () => {
+        if (!sendTapGuard.allowsSend()) return;
+        sendTapGuard.sent();
+        handleDefaultSendAction();
+      };
+      // A phone's keyboard may put words back in the box between the two taps of a double tap.
+      return isNative ? sendTapGuard.guardPress(press) : press;
     }, [handleDefaultSendAction, sendTapGuard]);
 
     const handlePaste = useComposerPaste({

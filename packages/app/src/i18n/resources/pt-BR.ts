@@ -404,6 +404,7 @@ export const ptBR: TranslationResources = {
     },
     sendingPhotos_one: "Enviando {{count}} foto…",
     sendingPhotos_other: "Enviando foto {{current}} de {{count}}…",
+    comesBackToEmptyBox: "“{{message}}” volta para cá quando esta caixa estiver vazia.",
     messageDeclinesRequest: "Enviar uma mensagem nega o pedido acima.",
     sendInBackground: {
       notice_one: "Enviando {{count}} foto para {{chat}}",
