@@ -47,7 +47,7 @@ import { measureUse, type WindowUse } from "./support/processor-time";
 
 const RUN = process.env.PASEO_BATTERY_METER === "1";
 const OUT = path.resolve(process.env.PASEO_BATTERY_OUT ?? "battery-meter");
-const WINDOW_MS = Number(process.env.PASEO_BATTERY_WINDOW_MS ?? 60_000);
+const WINDOW_MS = Number(process.env.PASEO_BATTERY_WINDOW_MS ?? 30_000);
 const ROUNDS = Number(process.env.PASEO_BATTERY_ROUNDS ?? 2);
 const PLUGINS = Number(process.env.PASEO_BATTERY_PLUGINS ?? 6);
 const WORKSPACES = Number(process.env.PASEO_BATTERY_WORKSPACES ?? 60);
@@ -67,6 +67,7 @@ interface Build {
 }
 
 interface Chat {
+  cwd: string;
   workspaceId: string;
   agentId: string;
 }
@@ -82,6 +83,8 @@ interface Scene {
 interface Case {
   name: string;
   hidden: boolean;
+  /** Has a terminal print in a tab of the open workspace that is behind the chat's. */
+  terminal?: boolean;
   writers: (scene: Scene) => Chat[];
 }
 
@@ -91,7 +94,12 @@ const CASES: Case[] = [
   { name: "window hidden, 2 agents write", hidden: true, writers: (scene) => scene.writers },
   { name: "2 agents write in other chats", hidden: false, writers: (scene) => scene.writers },
   { name: "1 agent writes in the open chat", hidden: false, writers: (scene) => [scene.open] },
+  { name: "a terminal prints in a hidden tab", hidden: false, terminal: true, writers: () => [] },
 ];
+
+// Thirty lines a second, about what a build or a progress bar prints.
+const PRINTING =
+  'i=0; while :; do i=$((i+1)); echo "step $i of a build that prints"; sleep 0.033; done';
 
 interface Launch {
   build: string;
@@ -149,7 +157,7 @@ async function seedScene(pluginRoot: string): Promise<Scene> {
       modeId: "load-test",
       model: HISTORY_MODEL,
     });
-    return { workspaceId, agentId: agent.id };
+    return { cwd, workspaceId, agentId: agent.id };
   };
 
   await client.patchDaemonConfig({ pluginsEnabled: true });
@@ -212,6 +220,26 @@ async function openChat(page: Page, chat: Chat): Promise<void> {
   const workspace = page.getByTestId(`workspace-deck-entry-${workspaceKey(chat)}`);
   await workspace.getByTestId(`workspace-tab-agent_${chat.agentId}`).first().click();
   await expectChatLoaded(page, chat.agentId);
+}
+
+/** Opens a printing terminal in the chat's workspace, then goes back to the chat. */
+async function openHiddenTerminal(app: DesktopApp, scene: Scene): Promise<string> {
+  const { cwd, workspaceId } = scene.open;
+  const { terminal, error } = await scene.client.createTerminal(cwd, "build", undefined, {
+    workspaceId,
+    command: "/bin/sh",
+    args: ["-c", PRINTING],
+  });
+  if (!terminal) throw new Error(error ?? "No terminal");
+  await app.drive(async (page) => {
+    const workspace = page.getByTestId(`workspace-deck-entry-${workspaceKey(scene.open)}`);
+    await workspace.getByTestId(`workspace-tab-terminal_${terminal.id}`).first().click();
+    await expect(workspace.getByTestId("terminal-surface").first()).toBeVisible();
+    // Its text is on a canvas. Long enough to have drawn some of it.
+    await page.waitForTimeout(3_000);
+    await openChat(page, scene.open);
+  });
+  return terminal.id;
 }
 
 /** Presses the workspace's row and waits, in the page, until its chat stands at its end. */
@@ -411,6 +439,7 @@ async function measureBuild(input: {
     const cases: Launch["cases"] = {};
     for (const item of CASES) {
       const writers = item.writers(scene);
+      const terminalId = item.terminal ? await openHiddenTerminal(app, scene) : null;
       if (item.hidden) await app.setHidden(true);
       for (const { agentId } of writers) await scene.client.sendAgentMessage(agentId, "Write.");
       // Past the start of the turns, and past the seconds a hidden window takes to go quiet.
@@ -423,6 +452,7 @@ async function measureBuild(input: {
       });
       if (profile) await recordProfile(app.page, `${build.name} ${item.name}`);
       for (const { agentId } of writers) await scene.client.cancelAgent(agentId);
+      if (terminalId) await scene.client.killTerminal(terminalId);
       if (item.hidden) await app.setHidden(false);
       await delay(3_000);
     }
