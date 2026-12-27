@@ -245,7 +245,7 @@ export async function preprocessImage(options: PreprocessImageOptions): Promise<
   try {
     clamped = await clampOnThread({ input, maxDimension, maxBytes }, options.limits?.timeoutMs);
   } catch (cause) {
-    logger?.error({ err: cause, width, height }, "Image could not be clamped");
+    logger?.warn({ err: cause, width, height }, "Image could not be clamped");
     throw new ImageDecodeError({ mimeType: effectiveMimeType, dimensions, cause });
   }
   if (!clamped.fits) {

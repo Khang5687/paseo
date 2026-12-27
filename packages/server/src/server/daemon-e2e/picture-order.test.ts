@@ -86,6 +86,24 @@ test("a chat archived right after a big picture stays archived", async () => {
   expect(result?.agent.archivedAt).toEqual(expect.any(String));
 });
 
+test("a workspace archived right after a big picture takes its chat with it", async () => {
+  const { workspace } = await ctx.client.createWorkspace({
+    source: { kind: "directory", path: cwd },
+  });
+  const { id } = await ctx.client.createAgent({
+    provider: "claude",
+    cwd,
+    workspaceId: workspace!.id,
+  });
+
+  const sent = ctx.client.sendMessage(id, "say picture", { images: [bigPicture()] });
+  const archived = ctx.client.archiveWorkspace(workspace!.id, undefined, { force: true });
+  await Promise.allSettled([sent, archived]);
+
+  const result = await ctx.client.fetchAgent({ agentId: id });
+  expect(result?.agent.archivedAt).toEqual(expect.any(String));
+});
+
 test("a big picture does not hold another chat", async () => {
   const [first, second] = await Promise.all([
     ctx.client.createAgent({ provider: "claude", cwd }),

@@ -10628,6 +10628,9 @@ export class Session {
           if (!existing) {
             throw new Error(`Workspace not found: ${request.workspaceId}`);
           }
+          // A message sent before this request would bring its chat back into the archive.
+          const chats = await this.agentStorage.listByWorkspace(existing.workspaceId);
+          await Promise.all(chats.map((chat) => requestsAhead(chat.id)));
           return this.createWorkspaceArchive().archive({
             scope: { kind: "workspace", workspaceId: existing.workspaceId },
             force: request.force,
