@@ -111,6 +111,8 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
     )
 
   init {
+    // After a long press the detector reports no drag until the finger lifts.
+    gestureDetector.setIsLongpressEnabled(false)
     setWillNotDraw(false)
     isClickable = true
   }
