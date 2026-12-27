@@ -54,8 +54,18 @@ export function SavedLibraryScreen(): ReactElement {
   );
 }
 
-/** One saved file, read from this device's copy. */
-export function SavedFileScreen({ serverId, path }: { serverId: string; path: string }) {
+interface SavedFileLines {
+  lineStart?: number;
+  lineEnd?: number;
+}
+
+/** One saved file, read from this device's copy, at a line when a link names one. */
+export function SavedFileScreen({
+  serverId,
+  path,
+  lineStart,
+  lineEnd,
+}: { serverId: string; path: string } & SavedFileLines) {
   const { t } = useTranslation();
   const files = useOfflineFiles();
   const entry = files?.find((file) => file.serverId === serverId && file.path === path) ?? null;
@@ -68,7 +78,7 @@ export function SavedFileScreen({ serverId, path }: { serverId: string; path: st
         <Text style={styles.path} selectable numberOfLines={2} testID="saved-file-path">
           {entry.path}
         </Text>
-        <SavedFileContext entry={entry} />
+        <SavedFileContext entry={entry} lineStart={lineStart} lineEnd={lineEnd} />
       </>
     );
   } else if (files) {
@@ -99,7 +109,7 @@ const PANE_FOCUS = createPaneFocusContextValue({ isWorkspaceFocused: true, isPan
  * The file panels expect a workspace tab around them; a saved file has none, so this is a lone
  * read-only tab that keeps its panel state while the screen is open.
  */
-function SavedFileContext({ entry }: { entry: OfflineFile }) {
+function SavedFileContext({ entry, lineStart, lineEnd }: { entry: OfflineFile } & SavedFileLines) {
   const [state, setState] = useState<JsonValue | undefined>(undefined);
   const pane = useMemo<PaneContextValue>(
     () => ({
@@ -127,7 +137,7 @@ function SavedFileContext({ entry }: { entry: OfflineFile }) {
   return (
     <PaneProvider value={pane} target={target} state={state}>
       <PaneFocusProvider value={PANE_FOCUS}>
-        <SavedFilePane entry={entry} />
+        <SavedFilePane entry={entry} lineStart={lineStart} lineEnd={lineEnd} />
       </PaneFocusProvider>
     </PaneProvider>
   );
