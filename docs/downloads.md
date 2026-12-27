@@ -45,7 +45,9 @@ The app gets a copy in the cache folder with the file's own name (`copySavedFile
 Browsers, Electron and iOS show a PDF with their own viewer. Android's WebView has none, so the app draws the pages itself: `PdfView` in `packages/app/modules/paseo-files`, on Android's `PdfRenderer`. That adds no library and no size to the app. `file-panels/pdf/support.android.ts` tells the panel resolver whether the binary has the view; without it a PDF opens like any file Paseo cannot show.
 
 - The engine allows one open page at a time and is not thread safe. `PdfDocument` owns it on one thread; the view never touches it.
-- A page is drawn once at the width of the view and kept in a 64 MB cache. While zoomed, the part on screen is drawn again sharp 120 ms after the fingers rest, so memory does not grow with the zoom.
+- A page is drawn once at the width of the view, or smaller when its picture would pass 16 MB (a phone on its side, a tablet). Where that is too coarse, zoomed or not, the part on screen is drawn again sharp 120 ms after the fingers rest, so memory does not grow with the zoom.
+- The pictures share 64 MB, but the pages on screen and the next one are never dropped for it. A cache that drops them is asked for them again at once, and the page redraws without end.
+- A hidden tab, or the app in the background, holds no pictures.
 - At zoom 1 a sideways drag belongs to the app's side panels. A vertical drag, two fingers, or any drag while zoomed calls `requestDisallowInterceptTouchEvent`.
 - A PDF with a password, or a broken one, says so and points to another app. There is no text selection, search or links.
 

@@ -36,8 +36,7 @@ class PdfDocument(context: Context, private val uri: Uri) {
             throw error
           }
         renderer = opened
-        val pages =
-          List(opened.pageCount) { index -> opened.openPage(index).use { PageSize(it.width, it.height) } }
+        val pages = sizesOf(opened)
         answer { onPages(pages) }
       } catch (error: Exception) {
         // SecurityException is the engine's word for a PDF with a password.
@@ -45,10 +44,25 @@ class PdfDocument(context: Context, private val uri: Uri) {
       }
     }
 
+  /** A page the engine cannot open takes the size of the one before it, and stays white. */
+  private fun sizesOf(opened: PdfRenderer): List<PageSize> {
+    var last: PageSize? = null
+    val sizes =
+      List(opened.pageCount) { index ->
+        try {
+          opened.openPage(index).use { PageSize(it.width, it.height) }.also { last = it }
+        } catch (error: Exception) {
+          last ?: A4
+        }
+      }
+    if (last == null) throw IllegalStateException("No page of $uri can be opened")
+    return sizes
+  }
+
   /**
    * Draws the part of page `index` that starts at (`left`, `top`) into a `width` x `height`
    * picture, with the page `scale` pixels to the point. `wanted` is asked right before the work,
-   * so a page that was scrolled past costs nothing; it answers null then.
+   * so a page that was scrolled past costs nothing; it answers null then. It runs on the worker.
    */
   fun draw(
     index: Int,
@@ -98,5 +112,9 @@ class PdfDocument(context: Context, private val uri: Uri) {
 
   private fun answer(run: () -> Unit) {
     main.post { if (!closed) run() }
+  }
+
+  private companion object {
+    val A4 = PageSize(595, 842)
   }
 }

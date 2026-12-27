@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
-import android.util.LruCache
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -19,11 +18,13 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * A PDF's pages under each other, as wide as the view. Drag scrolls, two fingers zoom, a double
- * tap zooms in and out. Each page on screen is drawn once at full width; while zoomed in, the
- * part on screen is drawn again sharp once the fingers rest.
+ * tap zooms in and out. Each page on screen is drawn once, at full width or at the largest size
+ * its picture may have; when that is too coarse for the screen, the part on screen is drawn again
+ * sharp once the fingers rest.
  */
 class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val onPage by EventDispatcher()
@@ -41,17 +42,18 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
   private var offsetY = 0f
   private var shownPage = 0
 
-  /** Whole pages at zoom 1, by page number. */
-  private val pictures =
-    object : LruCache<Int, Bitmap>(PICTURES_BYTES) {
-      override fun sizeOf(key: Int, value: Bitmap) = value.byteCount
-    }
+  /** Whole pages, by page number. */
+  private val pictures = HashMap<Int, Bitmap>()
   private val drawing = HashSet<Int>()
 
-  /** The part of one page that is on screen, at the current zoom. */
+  /** The pages worth drawing, and which set of pictures they are for. The worker reads both. */
+  @Volatile private var nearby = IntRange.EMPTY
+  @Volatile private var pictureRound = 0
+
+  /** The part of one page that is on screen, at the zoom it was drawn for. */
   private class Sharp(val page: Int, val zoom: Float, val left: Float, val top: Float, val picture: Bitmap)
   private var sharp: List<Sharp> = emptyList()
-  private var sharpRound = 0
+  @Volatile private var sharpRound = 0
   private val sharpen = Runnable { drawSharp() }
 
   private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -85,6 +87,7 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
         }
 
         override fun onScroll(start: MotionEvent?, event: MotionEvent, dx: Float, dy: Float): Boolean {
+          if (scaleDetector.isInProgress) return true
           // A sideways swipe on a page that fits belongs to the app: it opens the side panels.
           if (abs(dy) > abs(dx)) holdTouch()
           moveTo(offsetX + dx, offsetY + dy)
@@ -135,6 +138,7 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
     document = null
     uri = null
     pages = emptyList()
+    nearby = IntRange.EMPTY
     tops = FloatArray(1)
     zoom = 1f
     offsetX = 0f
@@ -144,10 +148,22 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
   }
 
   private fun clearPictures() {
-    pictures.evictAll()
+    pictures.clear()
     drawing.clear()
+    pictureRound += 1
     sharp = emptyList()
     sharpRound += 1
+  }
+
+  /** Several PDFs can be open in tabs; only the one that is seen holds pictures. */
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
+    if (isVisible) {
+      moveTo(offsetX, offsetY)
+    } else {
+      removeCallbacks(sharpen)
+      clearPictures()
+    }
   }
 
   override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
@@ -182,10 +198,12 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
   private fun moveTo(x: Float, y: Float) {
     offsetX = x.coerceIn(0f, maxX())
     offsetY = y.coerceIn(0f, maxY())
+    val visible = visiblePages()
+    nearby = if (visible.isEmpty()) IntRange.EMPTY else visible.first - 1..visible.last + 1
     tellPage()
     invalidate()
     removeCallbacks(sharpen)
-    if (zoom > 1.01f) postDelayed(sharpen, SHARPEN_AFTER_MS)
+    if (visible.any { isCoarse(pages[it]) }) postDelayed(sharpen, SHARPEN_AFTER_MS)
   }
 
   private fun zoomTo(wanted: Float, focusX: Float, focusY: Float) {
@@ -213,21 +231,32 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
   }
 
   private fun visiblePages(): IntRange {
+    if (pages.isEmpty() || width == 0) return IntRange.EMPTY
     val margin = marginTop()
     return pageAt((offsetY - margin) / zoom)..pageAt((offsetY + height - margin) / zoom)
   }
 
+  /** Pixels to the point in a page's picture: what fills the width, or less for a picture too big. */
+  private fun pictureScale(page: PageSize): Float {
+    val wide = max(page.width, 1).toFloat()
+    val high = max(page.height, 1).toFloat()
+    return minOf(width / wide, MAX_PICTURE_SIDE / high, sqrt(MAX_PICTURE_PIXELS / (wide * high)))
+  }
+
+  private fun isCoarse(page: PageSize) =
+    pictureScale(page) * 1.01f < width * zoom / max(page.width, 1)
+
   override fun onDraw(canvas: Canvas) {
     super.onDraw(canvas)
-    if (pages.isEmpty() || width == 0) return
+    val visible = visiblePages()
+    if (visible.isEmpty()) return
     // React Native's containers let a child draw outside its box: over the header, here.
     canvas.clipRect(0, 0, width, height)
-    val visible = visiblePages()
     for (index in visible) {
       val top = tops[index] * zoom - offsetY + marginTop()
       place.set(-offsetX, top, width * zoom - offsetX, top + pageHeight(pages[index]) * zoom)
       canvas.drawRect(place, paper)
-      val picture = pictures.get(index)
+      val picture = pictures[index]
       if (picture == null) drawPage(index) else canvas.drawBitmap(picture, null, place, paint)
       for (part in sharp) {
         if (part.page != index || part.zoom != zoom) continue
@@ -235,15 +264,15 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
       }
     }
     // The next page is ready before it scrolls in.
-    if (visible.last + 1 < pages.size && pictures.get(visible.last + 1) == null) drawPage(visible.last + 1)
+    if (visible.last + 1 < pages.size && visible.last + 1 !in pictures) drawPage(visible.last + 1)
   }
 
   private fun drawPage(index: Int) {
     val source = document ?: return
     if (!drawing.add(index)) return
     val page = pages[index]
-    val wide = width
-    val scale = min(wide.toFloat() / max(page.width, 1), MAX_PICTURE_SIDE / max(page.height, 1))
+    val scale = pictureScale(page)
+    val round = pictureRound
     source.draw(
       index = index,
       scale = scale,
@@ -251,21 +280,35 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
       top = 0f,
       width = (page.width * scale).roundToInt().coerceAtLeast(1),
       height = (page.height * scale).roundToInt().coerceAtLeast(1),
-      wanted = { wide == width && pages.isNotEmpty() && index in nearby() },
+      wanted = { round == pictureRound && index in nearby },
     ) { picture ->
-      if (wide != width) return@draw
+      if (round != pictureRound) return@draw
       drawing.remove(index)
       // Null: scrolled past before its turn. It is asked for again if it came back meanwhile.
-      if (picture != null) pictures.put(index, picture)
-      if (picture != null || index in nearby()) invalidate()
+      if (picture != null) keep(index, picture)
+      if (picture != null || index in nearby) invalidate()
     }
   }
 
-  private fun nearby(): IntRange = visiblePages().let { it.first - 1..it.last + 1 }
+  /**
+   * Makes room by dropping the pages farthest away, never one onDraw asks for: it would ask again
+   * at once, and two pages that do not fit together would be redrawn for as long as they show.
+   */
+  private fun keep(index: Int, picture: Bitmap) {
+    pictures[index] = picture
+    val visible = visiblePages()
+    val needed = visible.first..visible.last + 1
+    var bytes = pictures.values.sumOf { it.byteCount }
+    for (far in pictures.keys.filter { it !in needed }.sortedByDescending { abs(it - visible.first) }) {
+      if (bytes <= PICTURES_BYTES) return
+      bytes -= pictures.remove(far)?.byteCount ?: 0
+    }
+  }
 
   private fun drawSharp() {
     val source = document ?: return
-    if (pages.isEmpty()) return
+    // Turned while hidden; it is asked for again when the view is seen.
+    if (!isShown) return
     sharpRound += 1
     val round = sharpRound
     val atZoom = zoom
@@ -317,7 +360,8 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
   override fun onTouchEvent(event: MotionEvent): Boolean {
     if (event.pointerCount > 1 || zoom > 1f) holdTouch()
     scaleDetector.onTouchEvent(event)
-    if (!scaleDetector.isInProgress) gestureDetector.onTouchEvent(event)
+    // It sees the pinch too, though onScroll ignores it: a drag goes on from where the fingers are.
+    gestureDetector.onTouchEvent(event)
     return true
   }
 
@@ -331,5 +375,7 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
     const val SHARPEN_AFTER_MS = 120L
     const val PICTURES_BYTES = 64 * 1024 * 1024
     const val MAX_PICTURE_SIDE = 8192f
+    /** 16 MB, at 4 bytes a pixel. */
+    const val MAX_PICTURE_PIXELS = 4f * 1024 * 1024
   }
 }
