@@ -1101,7 +1101,8 @@ test.describe("Agent message submission", () => {
       await expectAgentReadyToInterrupt(page);
 
       gate.holdNextClientRequest("cancel_agent_request");
-      await page.getByRole("button", { name: "Stop agent", exact: true }).click();
+      // By key: the Stop button takes no press just after the list went from over it.
+      await composerLocator(page).press("Escape");
       await gate.waitForHeldClientRequest();
       await expect(
         page.getByRole("button", { name: "Canceling agent", exact: true }),
