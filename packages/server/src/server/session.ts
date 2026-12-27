@@ -8938,29 +8938,26 @@ export class Session {
       cursorToken,
     } = input;
     try {
-      const result = await this.agentDirectory.queryAgents(
-        {
-          query: filter?.query,
-          order,
-          workspaceId: filter?.workspaceId,
-          cwd: filter?.cwd,
-          statuses: filter?.statuses,
-          labels: filter?.labels,
-          projectKeys: filter?.projectKeys,
-          requiresAttention: filter?.requiresAttention,
-          thinkingOptionId: filter?.thinkingOptionId,
-          includeArchived: filter?.includeArchived,
-          archivedOnly: filter?.archivedOnly,
-          excludeSubagents: filter?.excludeSubagents,
-          includeBackground: backgroundVisibility,
-          activePlacementsByWorkspaceId,
-          requireProjectPlacement: true,
-          includeProjectless,
-          limit,
-          cursor: cursorToken,
-        },
-        (listFilter) => this.listAgentPayloads(listFilter),
-      );
+      const result = await this.agentDirectory.queryAgents({
+        query: filter?.query,
+        order,
+        workspaceId: filter?.workspaceId,
+        cwd: filter?.cwd,
+        statuses: filter?.statuses,
+        labels: filter?.labels,
+        projectKeys: filter?.projectKeys,
+        requiresAttention: filter?.requiresAttention,
+        thinkingOptionId: filter?.thinkingOptionId,
+        includeArchived: filter?.includeArchived,
+        archivedOnly: filter?.archivedOnly,
+        excludeSubagents: filter?.excludeSubagents,
+        includeBackground: backgroundVisibility,
+        activePlacementsByWorkspaceId,
+        requireProjectPlacement: true,
+        includeProjectless,
+        limit,
+        cursor: cursorToken,
+      });
       return {
         entries: result.entries,
         pageInfo: {
@@ -9023,7 +9020,7 @@ export class Session {
     const { candidates, filter, activePlacementsByWorkspaceId, includeProjectless, getPlacement } =
       input;
     const prefiltered = filter
-      ? candidates.filter((agent) => matchesAgentSnapshotFilters(agent.snapshot(), filter))
+      ? candidates.filter((agent) => matchesAgentSnapshotFilters(agent.facts, filter))
       : candidates;
 
     const projectKeys =
@@ -9057,7 +9054,7 @@ export class Session {
     for (const agent of prefiltered) {
       if (
         await this.matchesSortedAgentCandidate({
-          agent: agent.snapshot(),
+          agent: agent.facts,
           projectKeys,
           queryText,
           includeProjectless,
@@ -9084,7 +9081,7 @@ export class Session {
   }
 
   private async matchesSortedAgentCandidate(input: {
-    agent: AgentSnapshotPayload;
+    agent: AgentDirectoryCandidate["facts"];
     projectKeys: ReadonlySet<string> | null;
     queryText: string;
     includeProjectless: boolean;

@@ -448,7 +448,7 @@ function createConformanceDeps(options?: {
   const agentStorage = {
     get: async () => null,
     listActive: async () => [],
-    listByWorkspaces: async () => [],
+    listRows: async () => [],
     lastUserMessageAtByWorkspace: async () => new Map(),
     isHiddenFromAgents: () => false,
     hasHiddenChats: () => false,
@@ -456,7 +456,7 @@ function createConformanceDeps(options?: {
     AgentStorage,
     | "get"
     | "listActive"
-    | "listByWorkspaces"
+    | "listRows"
     | "lastUserMessageAtByWorkspace"
     | "isHiddenFromAgents"
     | "hasHiddenChats"

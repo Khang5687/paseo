@@ -25,10 +25,11 @@ import {
   type ImportHoldings,
   providerSessionHandles,
   type AgentHead,
-  type ChatFacts,
+  type AgentSearchMessages,
   type AgentOrderBatch,
   type AgentOrderQuery,
 } from "./agent-storage-table.js";
+import { toAgentRow, type AgentRow } from "./agent-row.js";
 import type { ManagedAgent } from "./agent-manager.js";
 import {
   type AgentCapabilityFlags,
@@ -259,11 +260,11 @@ export { agentStorageSchema, isMidTurn, providerSessionHandles };
 export type {
   AgentHead,
   AgentListRow,
-  ChatFacts,
   AgentOrderKey,
   AgentOrderPosition,
   AgentOrderQuery,
 } from "./agent-storage-table.js";
+export type { AgentRow } from "./agent-row.js";
 
 export function parseStoredAgentRecord(value: unknown): StoredAgentRecord {
   return STORED_AGENT_SCHEMA.parse(value);
@@ -458,8 +459,8 @@ export interface AgentStorageOptions {
 }
 
 /**
- * Agent records in SQLite. Only unarchived records are held in memory; archived ones are read when
- * asked for, so memory and boot time do not grow with the history.
+ * Agent records in SQLite. Unarchived records are held in memory. Of an archived one memory holds
+ * its row, from the first list or search that includes it; the record is read when asked for.
  */
 export class AgentStorage {
   private readonly recordChangeListeners = new Set<AgentRecordChangeListener>();
@@ -468,6 +469,8 @@ export class AgentStorage {
   /** Unarchived records. */
   private readonly active = new Map<string, StoredAgentRecord>();
   private readonly activeIdsByWorkspace = new Map<string, Set<string>>();
+  /** Archived agents, once a list or search has asked for them. */
+  private archivedRows: Map<string, AgentRow> | null = null;
   /** Fork (docs/hidden-chats.md): ids of records hidden from agents, archived ones included. */
   private readonly hiddenIds = new Set<string>();
   // COMPAT(forkQueueImport): queues fork daemons left on agent records, until imported.
@@ -526,10 +529,33 @@ export class AgentStorage {
     return Array.from(this.active.values());
   }
 
-  /** Fork: what message search needs of every chat, archived too, without reading the records. */
-  async listChatFacts(): Promise<ChatFacts[]> {
+  /** What `listActive` and `listByWorkspaces` select, without reading archived records. */
+  async listRows(options?: {
+    workspaceIds?: Iterable<string>;
+    includeArchived?: boolean;
+  }): Promise<AgentRow[]> {
     const table = await this.load();
-    return table.readChatFacts();
+    const selected = options?.workspaceIds && new Set(options.workspaceIds);
+    const active = selected ? await this.listByWorkspaces(selected) : this.active.values();
+    const rows = Array.from(active, toAgentRow);
+    if (!options?.includeArchived) return rows;
+    this.archivedRows ??= new Map(table.readArchivedRows().map((row) => [row.id, row]));
+    for (const row of this.archivedRows.values()) {
+      if (!selected || selected.has(row.workspaceId ?? "")) rows.push(row);
+    }
+    return rows;
+  }
+
+  /** Read synchronously, for a caller that already listed the agent. */
+  peek(agentId: string): StoredAgentRecord | null {
+    return this.table && this.read(this.table, agentId);
+  }
+
+  async readSearchableMessages(
+    agentIds: readonly string[],
+  ): Promise<ReadonlyMap<string, AgentSearchMessages>> {
+    const table = await this.load();
+    return table.readSearchableMessages(agentIds);
   }
 
   /** A batch of agents in order, without reading their records. `get` reads one. */
@@ -614,8 +640,7 @@ export class AgentStorage {
 
   /** The record's labels, read synchronously; undefined when unknown or not loaded. */
   peekLabels(agentId: string): Record<string, string> | undefined {
-    if (!this.table) return undefined;
-    return this.read(this.table, agentId)?.labels;
+    return this.peek(agentId)?.labels;
   }
 
   async get(agentId: string): Promise<StoredAgentRecord | null> {
@@ -924,7 +949,10 @@ export class AgentStorage {
 
   private cacheRecord(record: StoredAgentRecord): void {
     this.evictRecord(record.id);
-    if (record.archivedAt) return;
+    if (record.archivedAt) {
+      this.archivedRows?.set(record.id, toAgentRow(record));
+      return;
+    }
     this.active.set(record.id, record);
     if (!record.workspaceId) return;
     const ids = this.activeIdsByWorkspace.get(record.workspaceId) ?? new Set<string>();
@@ -935,6 +963,7 @@ export class AgentStorage {
   private evictRecord(agentId: string): void {
     const workspaceId = this.active.get(agentId)?.workspaceId;
     this.active.delete(agentId);
+    this.archivedRows?.delete(agentId);
     if (!workspaceId) return;
     const ids = this.activeIdsByWorkspace.get(workspaceId);
     ids?.delete(agentId);

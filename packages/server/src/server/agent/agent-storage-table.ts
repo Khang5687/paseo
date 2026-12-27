@@ -1,6 +1,7 @@
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { z } from "zod";
 
+import { toAgentRow, type AgentRow } from "./agent-row.js";
 import type { DaemonDatabase, SchemaModule, SqlValue, WriteSql } from "../database/index.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
 import type { DaemonAgentOwner } from "./agent-owner.js";
@@ -85,11 +86,11 @@ export type AgentListRow = WorkspaceAgent<
   | "lastActivityAt"
 >;
 
-/** Fork (docs/chat-search.md): what message search shows and filters a chat by. */
-export type ChatFacts = Pick<
-  StoredAgentRecord,
-  "id" | "provider" | "workspaceId" | "title" | "lastStatus" | "archivedAt" | "labels"
->;
+/** The two messages an agent is searched by. */
+export interface AgentSearchMessages {
+  firstUserMessage: string | null;
+  lastAssistantMessage: string | null;
+}
 
 /** What a list of a workspace's agents shows and orders them by. */
 export type AgentHead = WorkspaceAgent<
@@ -226,6 +227,87 @@ const LegacyImportSchema = z.object({
 
 export type AgentLegacyImport = z.infer<typeof LegacyImportSchema>;
 
+/** The fields of a row that are not columns, in the order `RowJson` names them. */
+const ROW_JSON_PATHS = [
+  "labels",
+  "requiresAttention",
+  "attentionReason",
+  "attentionTimestamp",
+  "pausedBy",
+  "config.model",
+  "config.thinkingOptionId",
+  "runtimeInfo.model",
+  "runtimeInfo.thinkingOptionId",
+]
+  .map((path) => `'$.${path}'`)
+  .join(", ");
+
+type RowJson = [
+  labels: Record<string, string> | null,
+  requiresAttention: boolean | null,
+  attentionReason: StoredAgentRecord["attentionReason"],
+  attentionTimestamp: string | null,
+  pausedBy: string | null,
+  configuredModel: string | null,
+  configuredThinkingOptionId: string | null,
+  model: string | null,
+  thinkingOptionId: string | null,
+];
+
+interface ArchivedRow {
+  id: string;
+  provider: string;
+  cwd: string;
+  workspace_id: string | null;
+  title: string | null;
+  last_status: StoredAgentRecord["lastStatus"];
+  internal: number;
+  background: number;
+  created_at: string;
+  updated_at: string;
+  last_activity_at: string | null;
+  last_user_message_at: string | null;
+  archived_at: string;
+  fields: string;
+  reports_thinking: number;
+}
+
+function archivedAgentRow(row: ArchivedRow): AgentRow {
+  const [
+    labels,
+    requiresAttention,
+    attentionReason,
+    attentionTimestamp,
+    pausedBy,
+    configuredModel,
+    configuredThinkingOptionId,
+    model,
+    thinkingOptionId,
+  ]: RowJson = JSON.parse(row.fields);
+  return toAgentRow({
+    id: row.id,
+    provider: row.provider,
+    cwd: row.cwd,
+    workspaceId: row.workspace_id ?? undefined,
+    title: row.title,
+    lastStatus: row.last_status,
+    internal: row.internal === 1,
+    background: row.background === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lastActivityAt: row.last_activity_at ?? undefined,
+    lastUserMessageAt: row.last_user_message_at,
+    archivedAt: row.archived_at,
+    labels: labels ?? {},
+    requiresAttention: requiresAttention ?? undefined,
+    attentionReason,
+    attentionTimestamp,
+    pausedBy: pausedBy ?? undefined,
+    config: { model: configuredModel, thinkingOptionId: configuredThinkingOptionId },
+    runtimeInfo: { model, ...(row.reports_thinking === 1 ? { thinkingOptionId } : {}) },
+  });
+}
+
 const HIDDEN_FIELD_JSON = '"hiddenFromAgents":true';
 
 interface RecordRow {
@@ -297,6 +379,32 @@ export class AgentStorageTable {
 
   readActive(): StoredAgentRecord[] {
     return this.readRecords("SELECT id, record_json FROM agents WHERE archived_at IS NULL");
+  }
+
+  /** Every archived agent, without decoding its record. SQLite picks the fields out of the JSON. */
+  readArchivedRows(): AgentRow[] {
+    const rows = this.database.read((sql) =>
+      sql.all<ArchivedRow>(
+        "SELECT id, provider, cwd, workspace_id, title, last_status, internal, background, " +
+          "created_at, updated_at, last_activity_at, last_user_message_at, archived_at, " +
+          `json_extract(record_json, ${ROW_JSON_PATHS}) AS fields, ` +
+          "json_type(record_json, '$.runtimeInfo.thinkingOptionId') IS NOT NULL " +
+          "AS reports_thinking FROM agents WHERE archived_at IS NOT NULL",
+      ),
+    );
+    return rows.map(archivedAgentRow);
+  }
+
+  readSearchableMessages(agentIds: readonly string[]): Map<string, AgentSearchMessages> {
+    const rows = this.database.read((sql) =>
+      sql.all<AgentSearchMessages & { id: string }>(
+        "SELECT id, json_extract(record_json, '$.firstUserMessage') AS firstUserMessage, " +
+          "json_extract(record_json, '$.lastAssistantMessage') AS lastAssistantMessage " +
+          "FROM agents WHERE id IN (SELECT value FROM json_each(?))",
+        JSON.stringify(agentIds),
+      ),
+    );
+    return new Map(rows.map((row) => [row.id, row]));
   }
 
   readByWorkspaces(workspaceIds: readonly string[]): StoredAgentRecord[] {
@@ -520,26 +628,6 @@ export class AgentStorageTable {
    */
   readHiddenIds(): string[] {
     return this.readIds("SELECT id FROM agents WHERE instr(record_json, ?) > 0", HIDDEN_FIELD_JSON);
-  }
-
-  /** Fork: every agent that is not internal, archived too. SQLite reads the labels out of the JSON. */
-  readChatFacts(): ChatFacts[] {
-    const rows = this.database.read((sql) =>
-      sql.all<Omit<ChatFacts, "labels"> & { labels: string | null }>(
-        "SELECT id, provider, workspace_id AS workspaceId, title, last_status AS lastStatus, " +
-          "archived_at AS archivedAt, json_extract(record_json, '$.labels') AS labels " +
-          "FROM agents WHERE internal = 0",
-      ),
-    );
-    return rows.map((row) => ({
-      id: row.id,
-      provider: row.provider,
-      workspaceId: row.workspaceId ?? undefined,
-      title: row.title,
-      lastStatus: row.lastStatus,
-      archivedAt: row.archivedAt,
-      labels: row.labels ? JSON.parse(row.labels) : {},
-    }));
   }
 
   count(): number {

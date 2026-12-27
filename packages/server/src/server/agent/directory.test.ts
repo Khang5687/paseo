@@ -763,8 +763,8 @@ test("a scan decodes a record only when it is loaded, and never a subagent it le
     storage: {
       get: async (id) => table.get(id),
       listOrdered: async (query) => table.readOrdered(query),
-      listActive: () => storage.listActive(),
-      listByWorkspaces: (ids) => storage.listByWorkspaces(ids),
+      peek: (id) => table.get(id),
+      listRows: (options) => storage.listRows(options),
       lastUserMessageAtByWorkspace: (ids) => storage.lastUserMessageAtByWorkspace(ids),
     },
   });
@@ -784,5 +784,14 @@ test("a scan decodes a record only when it is loaded, and never a subagent it le
   expect(decoded).toEqual(["root-a"]);
   await listed[1]!.load();
   expect(decoded).toEqual(["root-a", "root-b"]);
+
+  decoded.length = 0;
+  const query = { includeArchived: true, archivedOnly: true, limit: 1 };
+  const first = await history.queryAgents(query);
+  expect(first.entries.map(({ agent }) => agent.id)).toEqual(["child-a"]);
+  expect(first).toMatchObject({ totalCount: 4, hasMore: true });
+  const second = await history.queryAgents({ ...query, cursor: first.nextCursor! });
+  expect(second.entries.map(({ agent }) => agent.id)).toEqual(["child-b"]);
+  expect(decoded).toEqual(["child-a", "child-b"]);
   database.close();
 });

@@ -14,6 +14,7 @@ import {
   parseStoredAgentRecord,
   type StoredAgentRecord,
   type AgentOrderPosition,
+  type AgentRow,
 } from "./agent-storage.js";
 import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { buildConfigOverrides, buildSessionConfig } from "../persistence-hooks.js";
@@ -117,6 +118,68 @@ describe("AgentStorage", () => {
     await reloaded.remove("a");
     expect(await reloaded.listActive()).toEqual([]);
     expect(await reloaded.lastUserMessageAtByWorkspace(["two"])).toEqual(new Map());
+  });
+
+  test("rows of archived agents match their records, whichever way they were read", async () => {
+    // A field left out, null or false reads the same to a list.
+    const setFields = (row: AgentRow) =>
+      Object.fromEntries(Object.entries(row).filter(([, value]) => value != null && value));
+    const rowsOf = async (from: AgentStorage, workspaceIds?: string[]) =>
+      new Map(
+        (await from.listRows({ includeArchived: true, workspaceIds })).map((row) => [
+          row.id,
+          setFields(row),
+        ]),
+      );
+    const archivedAt = "2026-01-03T00:00:00.000Z";
+    const full: StoredAgentRecord = {
+      ...storedRecord("full"),
+      workspaceId: "one",
+      title: "Full",
+      archivedAt,
+      lastStatus: "error",
+      lastActivityAt: "2026-01-02T00:00:00.000Z",
+      lastUserMessageAt: "2026-01-02T00:00:00.000Z",
+      internal: true,
+      background: true,
+      labels: { topic: 'a "quoted" one' },
+      requiresAttention: true,
+      attentionReason: "error",
+      attentionTimestamp: "2026-01-02T00:00:00.000Z",
+      pausedBy: "boss",
+      config: { model: "configured", thinkingOptionId: "high" },
+      runtimeInfo: { provider: "codex", sessionId: null, model: "ran", thinkingOptionId: "low" },
+    };
+    const records = [
+      full,
+      { ...storedRecord("bare"), archivedAt },
+      { ...storedRecord("configured"), archivedAt, config: full.config },
+      {
+        ...storedRecord("ran-without-thinking"),
+        archivedAt,
+        config: full.config,
+        runtimeInfo: { provider: "codex", sessionId: null, thinkingOptionId: null },
+      },
+      { ...storedRecord("active"), workspaceId: "one" },
+    ];
+    expect(await rowsOf(storage)).toEqual(new Map());
+    for (const record of records) await storage.upsert(record);
+    const written = await rowsOf(storage);
+    expect(written.get("full")).toMatchObject({ model: "ran", effectiveThinkingOptionId: "low" });
+    expect(written.get("configured")).toMatchObject({ effectiveThinkingOptionId: "high" });
+    expect(written.get("ran-without-thinking")).not.toHaveProperty("effectiveThinkingOptionId");
+    expect(await rowsOf(openStorage())).toEqual(written);
+    expect([...(await rowsOf(storage, ["one"])).keys()].sort()).toEqual(["active", "full"]);
+
+    await storage.upsert({ ...full, labels: { topic: "changed" } });
+    await storage.upsert({ ...storedRecord("bare"), title: "Restored" });
+    await storage.upsert({ ...storedRecord("active"), archivedAt });
+    await storage.remove("configured");
+    const changed = await rowsOf(storage);
+    expect(changed.get("full")).toMatchObject({ labels: { topic: "changed" } });
+    expect([...changed.keys()].sort()).toEqual(["active", "bare", "full", "ran-without-thinking"]);
+    expect((await storage.listRows()).map((row) => row.id)).toEqual(["bare"]);
+    expect(await rowsOf(openStorage())).toEqual(changed);
   });
 
   test("record changes report the stored and the removed record once the cache holds them", async () => {

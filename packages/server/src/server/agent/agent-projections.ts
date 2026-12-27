@@ -356,7 +356,11 @@ function buildStoredOptionControls(
 type StoredActivity = Pick<AgentSnapshotPayload, "backgroundWork" | "waitingOn" | "localWaitingOn">;
 
 /** Archived and internal records need no live activity lookup, even for sorting. */
-export function projectStoredStatus(record: StoredAgentRecord, readActivity: () => StoredActivity) {
+export function projectStoredStatus(
+  record: Pick<StoredAgentRecord, "lastStatus" | "internal" | "archivedAt"> &
+    Parameters<typeof projectStoredAttention>[0],
+  readActivity: () => StoredActivity,
+) {
   const status = {
     status: record.lastStatus,
     pendingPermissions: [],

@@ -19,6 +19,7 @@ import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { DaemonDatabase } from "../../database/index.js";
 import type { AgentTimelineItem } from "../agent-sdk-types.js";
 import { searchTimeline } from "../chat-search/index.js";
+import { toAgentRow } from "../agent-row.js";
 import type { StoredAgentRecord } from "../agent-storage.js";
 import { AgentTimeline, createStoredAgentTimeline, type TimelineEntry } from "../timeline/index.js";
 import { openTestTimelineDatabase } from "../timeline/testing.js";
@@ -98,7 +99,7 @@ function fixture(copyTo?: CopyLink): Fixture {
     } as unknown as MessageSearchDeps["agentManager"],
     agentStorage: {
       listAll: async () => [...records.values()],
-      listChatFacts: async () => [...records.values()].filter((stored) => !stored.internal),
+      listRows: async () => [...records.values()].map(toAgentRow),
     } as unknown as MessageSearchDeps["agentStorage"],
     listWorkspaces: async () => [],
     listProjects: async () => [],
