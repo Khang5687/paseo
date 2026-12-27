@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, AttachmentStore } from "@/attachments/types";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
+import { getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
 import { agentMessageText } from "@/composer/spoken-text";
 import { requestDraftTabAgent, requestWorkspaceDraftAgent } from "./create-agent-request";
 
@@ -175,6 +176,8 @@ describe("requestDraftTabAgent", () => {
       createFakeStore({ img1: new Uint8Array([1]), img2: new Uint8Array([2]) }),
     );
     const host = createHost();
+    // An app in use has its settings saved already.
+    await getFileUploadLimitBytes();
     storage.isFull = true;
 
     await expect(send(host.client)).resolves.toEqual({ id: "chat_1" });
