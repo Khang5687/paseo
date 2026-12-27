@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { usePillRowPress } from "@/composer/pill-row-taps";
 import { useComposerPillBody } from "@/composer/pill-styles";
 import { pillStyles } from "@/components/ui/pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -29,11 +30,12 @@ export function ParentAgentPill({
 }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
-  const parent = useParentAgent(serverId, parentAgentId);
+  const { label: parentLabel, statusBucket, open } = useParentAgent(serverId, parentAgentId);
   const [isHovered, setIsHovered] = useState(false);
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
   const pillBody = useComposerPillBody();
+  const handlePress = usePillRowPress("parent-agent", open);
   const bodyStyle = useMemo(
     () => [pillBody, styles.body, isHovered && pillStyles.bodyActive],
     [isHovered, pillBody],
@@ -47,14 +49,14 @@ export function ParentAgentPill({
     ],
     [isCompact, isHovered],
   );
-  const label = parent.label ?? t("subagents.parent.backToParent");
+  const label = parentLabel ?? t("subagents.parent.backToParent");
 
   return (
     <PressHighlight
       testID="composer-parent-agent-pill"
       accessibilityRole="button"
       accessibilityLabel={t("subagents.parent.backTo", { label })}
-      onPress={parent.open}
+      onPress={handlePress}
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
       style={bodyStyle}
@@ -64,7 +66,7 @@ export function ParentAgentPill({
         size={14}
         uniProps={isHovered ? foregroundColorMapping : mutedColorMapping}
       />
-      <ComposerTrackMark bucket={parent.statusBucket} />
+      <ComposerTrackMark bucket={statusBucket} />
       <Text style={labelStyle} numberOfLines={1}>
         {label}
       </Text>

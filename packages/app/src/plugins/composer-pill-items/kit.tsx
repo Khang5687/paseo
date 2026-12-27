@@ -1,10 +1,11 @@
 import type { ComposerPillProps } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Text, View, type GestureResponderEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Pill, PILL_ICON_SIZE } from "@/components/ui/pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { usePillRowTap } from "@/composer/pill-row-taps";
 import { useComposerPillBody } from "@/composer/pill-styles";
 import { useToast } from "@/contexts/toast-api-context";
 import type { Theme } from "@/styles/theme";
@@ -33,6 +34,8 @@ export function ComposerPill({ icon, label, title, disabled = false, onPress }: 
   const frame = useComposerPillItemFrame();
   const toast = useToast();
   const pillBody = useComposerPillBody();
+  const ownName = useId();
+  const allowsPress = usePillRowTap(frame?.testID ?? ownName);
   const pillStyle = useMemo(() => [pillBody, styles.pill], [pillBody]);
   const pillRef = useRef<View | null>(null);
   const mountedRef = useRef(true);
@@ -63,26 +66,29 @@ export function ComposerPill({ icon, label, title, disabled = false, onPress }: 
   const isDisabled = disabled || pending;
   const isActive = Boolean(frame?.popoverOpen && frame.isAnchoredTo(pillRef.current));
 
-  const handlePress = useCallback(() => {
-    if (disabled || pendingRef.current) return;
-    frame?.anchorTo(pillRef.current);
-    try {
-      const result = onPress();
-      if (!isPromiseLike(result)) return;
-      pendingRef.current = true;
-      setPending(true);
-      void Promise.resolve(result)
-        .catch((error: unknown) => {
-          toast.error(toErrorMessage(error));
-        })
-        .finally(() => {
-          pendingRef.current = false;
-          if (mountedRef.current) setPending(false);
-        });
-    } catch (error: unknown) {
-      toast.error(toErrorMessage(error));
-    }
-  }, [disabled, frame, onPress, toast]);
+  const handlePress = useCallback(
+    (event: GestureResponderEvent) => {
+      if (disabled || pendingRef.current || !allowsPress(event)) return;
+      frame?.anchorTo(pillRef.current);
+      try {
+        const result = onPress();
+        if (!isPromiseLike(result)) return;
+        pendingRef.current = true;
+        setPending(true);
+        void Promise.resolve(result)
+          .catch((error: unknown) => {
+            toast.error(toErrorMessage(error));
+          })
+          .finally(() => {
+            pendingRef.current = false;
+            if (mountedRef.current) setPending(false);
+          });
+      } catch (error: unknown) {
+        toast.error(toErrorMessage(error));
+      }
+    },
+    [allowsPress, disabled, frame, onPress, toast],
+  );
 
   const accessibilityState = useMemo(
     () => ({ busy: pending, disabled: isDisabled }),

@@ -56,6 +56,7 @@ import {
   type ComposerPillRow,
 } from "./pill-styles";
 import { usePillRowStart } from "./pill-row-start";
+import { PillRowTaps, usePillRowTap } from "./pill-row-taps";
 import { useComposerStatusLine } from "./status-line";
 
 const ThemedClock = withUnistyles(Clock);
@@ -117,9 +118,10 @@ export function ComposerTrackBar({
   );
   const hasOnePill = pillCount === 1;
   const { showStart, scrollRef, touch } = usePillRowStart();
+  const [taps] = useState(() => new PillRowTaps());
   const pillRow = useMemo<ComposerPillRow>(
-    () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth, showStart }),
-    [addPill, hasOnePill, pillsWidth, rowWidth, showStart],
+    () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth, showStart, taps }),
+    [addPill, hasOnePill, pillsWidth, rowWidth, showStart, taps],
   );
   const pills = <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>;
   return (
@@ -368,6 +370,7 @@ function ComposerTrackPillTrigger({
   // attribute is set by hand — the same workaround header toggles use.
   const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
   const pillBody = useComposerPillBody();
+  const allowsPress = usePillRowTap(testID);
   const isCompact = useIsCompactFormFactor();
   const { width: windowWidth } = useWindowDimensions();
   const row = useContext(ComposerPillRowContext);
@@ -418,6 +421,7 @@ function ComposerTrackPillTrigger({
       accessibilityState={accessibilityState}
       {...ariaExpandedProps}
       style={pillStyle}
+      allowsPress={allowsPress}
       onLayout={isCompact && roomy ? handleLayout : undefined}
     >
       <View style={styles.segments}>
