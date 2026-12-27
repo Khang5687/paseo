@@ -168,8 +168,11 @@ const stays = (row, first) =>
 const isOpen = async () =>
   (await ask("boxes", { pattern: "-run-.*C51$" })).some((b) => b.box?.[3] > 0);
 async function sheet(s) {
-  await tap("waiting-commands-pill");
-  await sleep(1500);
+  for (let left = 4; left > 0 && !(await isOpen()); left -= 1) {
+    clearQuestion();
+    await tap("waiting-commands-pill");
+    await sleep(2500);
+  }
   picture(s("00-sheet"));
   await tap(/-run-.*C51$/);
   await sleep(800);
