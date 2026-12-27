@@ -11,7 +11,7 @@ Code: `packages/app/src/offline-files/`.
 | Opening a file in the file pane                              | `withSavedCopy` (`session.ts`) keeps the bytes the panel already read | no     |
 | Auto-save of files a chat mentions                           | `use-auto-save.ts`, off by default on web, Wi-Fi gate                 | no     |
 | Save offline, Download                                       | `addSavedFile` (`saver.ts`)                                           | yes    |
-| Open with, Share, Install on a file that is only on the host | `addSavedFile({ pinned: false })`, from `use-device-copy.ts`          | no     |
+| Open with, Share, Install on a file that is only on the host | `addSavedFile({ pinned: false })`, from `device-copy.ts`              | no     |
 | Tap on a file another device sent                            | `addSavedFile({ sent: true })`, from `send-to/send-to-host.tsx`       | yes    |
 
 Anything the user saves on purpose goes through `addSavedFile({ serverId, path, workspaceRoot?, sent?, onProgress? })`. It reads the file from that host's live session and fails with the "host disconnected" message when the host is not connected. Do not write to the store directly from a new feature. `sent` marks a file another device sent here, for the Saved screen's "Sent to me" chip; a copy marked once stays marked when it is saved again. Copies saved before the mark existed never show under "Sent to me".

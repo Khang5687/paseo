@@ -43,6 +43,13 @@ function getNoteText(download: Download, t: TFunction): string {
     return `${download.fileName} · ${download.message ?? t("common.states.downloadFailed")}`;
   }
   if (download.saved) return t("downloads.savedNote", { fileName: download.fileName });
+  if (download.savedTo && download.folderGone) {
+    return t("downloads.folderGone", { where: download.savedTo });
+  }
+  // A phone's note is one short line beside its button, so the place comes before the name.
+  if (download.savedTo && download.openWith) {
+    return `${t("downloads.savedTo", { where: download.savedTo })} · ${download.fileName}`;
+  }
   return `${download.fileName} · ${
     download.savedTo
       ? t("downloads.savedTo", { where: download.savedTo })

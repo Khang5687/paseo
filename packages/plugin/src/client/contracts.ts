@@ -695,8 +695,25 @@ export interface PluginChatFooterItemContribution {
   Component: ComponentType<PluginChatFooterItemProps>;
 }
 
+/**
+ * The one place for an open card above a chat's message box, shared by all plugins. Draw the card
+ * in full only while `isOpen`. Older apps have none of these.
+ */
+export interface PluginComposerCardPlace {
+  isOpen: boolean;
+  /** For the user's own tap: takes the place, also from another card. */
+  open(): void;
+  /**
+   * Asks for the place, or takes the ask back. The first card that asked opens when the place is
+   * free. An open card stays open until `close()`.
+   */
+  wantsOpen(wants: boolean): void;
+  /** Leaves the place, and takes the ask back. */
+  close(): void;
+}
+
 /** A card pinned above the message box of an agent's tab. */
-export interface PluginComposerCardProps extends PluginHostProps {
+export interface PluginComposerCardProps extends PluginHostProps, PluginComposerCardPlace {
   workspaceId: string;
   agentId: string;
   openScreen(input: PluginOpenScreenInput): void;

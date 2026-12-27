@@ -9,10 +9,13 @@ import {
   fillComposerDraft,
 } from "../support/helpers/composer";
 import {
+  closeQueue,
   editQueuedMessageButton,
   expectDeliveredOnce,
+  expectQueued,
+  expectQueueEmpty,
+  openQueue,
   queuedRow,
-  queuedRows,
   queuePausedNotice,
 } from "../support/helpers/composer-queue";
 import {
@@ -37,8 +40,11 @@ function compactionLine(page: Page, phase: string): Locator {
   return page.getByTestId(`compaction-line-${phase}`);
 }
 
-function waitsForCompaction(page: Page): Locator {
-  return page.getByText("Sends when compacting is done", { exact: true });
+/** The open queue says why nothing goes out. */
+async function expectWaitsForCompaction(page: Page, text: string): Promise<void> {
+  await openQueue(page);
+  await expect(page.getByText("Sends when compacting is done", { exact: true })).toBeVisible();
+  await expect(queuedRow(page, text)).toBeVisible();
 }
 
 async function press(target: Locator, touch: boolean): Promise<void> {
@@ -115,24 +121,23 @@ for (const screen of [
         await shoot(page, "1-compacting");
 
         await sendToWait(page, NEXT, touch);
-        await expect(queuedRow(page, NEXT)).toBeVisible();
-        await expect(waitsForCompaction(page)).toBeVisible();
+        await expectWaitsForCompaction(page, NEXT);
         await expect(running).toBeVisible();
         await shoot(page, "2-waiting");
 
         await press(editQueuedMessageButton(page, NEXT), touch);
         await expectComposerText(page, NEXT);
-        await expect(queuedRows(page)).toHaveCount(0);
+        await expectQueueEmpty(page);
         await sendToWait(page, EDITED, touch);
-        await expect(queuedRow(page, EDITED)).toBeVisible();
-        await expect(waitsForCompaction(page)).toBeVisible();
+        await expectWaitsForCompaction(page, EDITED);
+        await closeQueue(page);
 
         const done = compactionLine(page, "done");
         await expect(done).toHaveText(/^Context compacted · 248K to 21K tokens · 2\ds$/, {
           timeout: 40_000,
         });
         await expectDeliveredOnce(page, EDITED);
-        await expect(waitsForCompaction(page)).toHaveCount(0);
+        await expectQueueEmpty(page);
         await expectAgentIdle(page);
         await expect(done).toHaveCount(1);
         await shoot(page, "3-done");
@@ -169,14 +174,15 @@ for (const screen of [
         await send(page, "/compact", touch);
         await expect(compactionLine(page, "running")).toBeVisible();
         await sendToWait(page, NEXT, touch);
-        await expect(waitsForCompaction(page)).toBeVisible();
+        await expectWaitsForCompaction(page, NEXT);
+        await closeQueue(page);
 
         // A press this soon after Send may be the second half of a double tap, and Stop ignores it.
         await page.waitForTimeout(700);
         await press(agentStopButton(page), touch);
         await expect(compactionLine(page, "stopped")).toHaveText("Compacting stopped");
         await expect(queuePausedNotice(page)).toBeVisible();
-        await expect(queuedRow(page, NEXT)).toBeVisible();
+        await expectQueued(page, NEXT);
         await expectAgentIdle(page);
         await shoot(page, "5-stopped");
 
@@ -195,7 +201,7 @@ for (const screen of [
         await send(page, "/compact", touch);
         await expect(compactionLine(page, "running")).toBeVisible();
         await sendToWait(page, NEXT, touch);
-        await expect(waitsForCompaction(page)).toBeVisible();
+        await expectWaitsForCompaction(page, NEXT);
 
         const row = queuedRow(page, NEXT);
         await press(
@@ -204,7 +210,7 @@ for (const screen of [
         );
         await expect(compactionLine(page, "stopped")).toBeVisible();
         await expectDeliveredOnce(page, NEXT);
-        await expect(queuedRows(page)).toHaveCount(0);
+        await expectQueueEmpty(page);
       } finally {
         await agent.cleanup();
       }

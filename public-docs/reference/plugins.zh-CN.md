@@ -2756,6 +2756,17 @@ export default function contribute(client: PluginClientContext) {
 | `workspaceId`、`agentId`  | 该标签页的工作区 ID 和 Agent ID。                                       |
 | `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知界面 ID 会抛出错误。 |
 
+无论来自哪个插件，同一时间只打开一张卡片。只在 `isOpen` 为 `true` 时完整绘制卡片，其他时候返回 `null` 或使用 [Composer 胶囊](#declarative-composer-pills)：
+
+| 字段               | 含义                                                                       |
+| ------------------ | -------------------------------------------------------------------------- |
+| `isOpen`           | 你的卡片占有该位置。                                                       |
+| `open()`           | 占用该位置，即使另一张卡片正打开。仅在用户自己点按时调用。                 |
+| `wantsOpen(wants)` | 请求该位置，或撤回请求。位置空出时，最先请求的卡片会打开。它从不关闭卡片。 |
+| `close()`          | 让出该位置并撤回请求。下一张请求过的卡片随后打开。                         |
+
+应用运行期间，Paseo 按 Agent 记住打开的卡片和各个请求。请在 effect 中调用 `wantsOpen`；用户关闭过的卡片请传 `false`，否则下次绘制该标签页时它会再次打开。更早的应用没有这四项，请先检查 `typeof wantsOpen === "function"`，没有时按原来的方式绘制卡片。
+
 所有固定卡片合计最多占用标题栏与底部边缘之间空间的 60%；键盘打开时按键盘上方的空间计算。超出的内容会被裁掉，因此请为根元素设置 `flexShrink: 1, minHeight: 0`，把长内容放进 `style={{ flexGrow: 0, flexShrink: 1 }}` 的 `ScrollView`，并把按钮放在它外面。宿主不添加间距：请自行设置下边距，并在无需显示时返回 `null`。Composer 全屏时，以及在 `<AgentChat />` 嵌入视图、草稿和已归档的对话中，不显示卡片。
 
 ```tsx
