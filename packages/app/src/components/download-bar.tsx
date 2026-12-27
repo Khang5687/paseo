@@ -242,6 +242,8 @@ function DownloadNoteRow({
   const { t } = useTranslation();
   const toast = useToast();
   const { id, saved, revealPath, fileName } = download;
+  // The owner has to be able to read all of what went wrong.
+  const long = download.status === "error" || download.folderProblem !== undefined;
   const savedFile = useSavedFile(saved);
   const shownByPaseo = useHasFilePanel(download.serverId, savedFile);
   const handOff = download.openWith;
@@ -290,17 +292,13 @@ function DownloadNoteRow({
       testID="download-note"
       accessibilityRole="alert"
     >
-      <View style={download.status === "error" ? styles.errorRow : styles.row}>
+      <View style={long ? styles.longRow : styles.row}>
         {download.status === "error" ? (
           <ThemedXCircle size={14} uniProps={errorIcon} />
         ) : (
           <ThemedCheck size={14} uniProps={successIcon} />
         )}
-        <Text
-          style={styles.noteText}
-          numberOfLines={download.status === "error" || download.folderProblem ? 3 : 1}
-          testID="download-note-text"
-        >
+        <Text style={styles.noteText} numberOfLines={long ? 3 : 1} testID="download-note-text">
           {getNoteText(download, t)}
         </Text>
         {opensElsewhere ? (
@@ -372,7 +370,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingLeft: theme.spacing[4],
     paddingRight: theme.spacing[2],
   },
-  errorRow: {
+  longRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],

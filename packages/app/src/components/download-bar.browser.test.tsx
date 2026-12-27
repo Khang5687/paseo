@@ -149,7 +149,7 @@ describe("the phone's download strip", () => {
 
     const words = document.querySelector<HTMLElement>('[data-testid="download-note-text"]');
     expect(words?.textContent).toBe(
-      "The folder you picked could not be reached. Saved to Downloads/Paseo",
+      "Saved to Downloads/Paseo. The folder you picked could not be reached.",
     );
     expect(words && getComputedStyle(words).webkitLineClamp).toBe("3");
   });

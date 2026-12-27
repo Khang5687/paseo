@@ -35,10 +35,8 @@ class PaseoFilesModule : Module() {
    */
   private val saves = CoroutineScope(Dispatchers.IO.limitedParallelism(1) + SupervisorJob())
 
-  /** Picked folders wait apart: one that never answers must not hold up saves to Downloads. */
+  /** Not one at a time: a picked folder that never answers would hold up every other save. */
   private val folders = CoroutineScope(Dispatchers.IO + SupervisorJob())
-  private val folderSaves =
-    CoroutineScope(Dispatchers.IO.limitedParallelism(1) + SupervisorJob())
 
   override fun definition() = ModuleDefinition {
     Name("PaseoFiles")
@@ -79,11 +77,7 @@ class PaseoFilesModule : Module() {
       val answer = folders.async { isThere(folderIn(tree), stop) }
       val there = withTimeoutOrNull(ANSWER_MS) { answer.await() }
       if (there == null) stop.cancel()
-      when {
-        there == true -> THERE
-        there == false && isOnPhone(tree) -> GONE
-        else -> SILENT
-      }
+      if (there == true) THERE else if (there == false && isOnPhone(tree)) GONE else SILENT
     }
 
     // A folder from Android's picker cannot hide a file, so what is not whole yet is called ".part".
@@ -99,7 +93,7 @@ class PaseoFilesModule : Module() {
         try {
           newDocument("application/octet-stream", "$name.part")
         } catch (error: Exception) {
-          throw CodedException(NO_ANSWER, "The folder takes no file", error)
+          throw CodedException(NO_ANSWER, "The folder takes no file: ${error.message}", error)
         }
       // Some places that are not on the phone cannot rename; there the file gets its name at once.
       val target =
@@ -117,12 +111,11 @@ class PaseoFilesModule : Module() {
         runCatching { DocumentsContract.deleteDocument(resolver, target) }
         throw error
       }
-    }.runOnQueue(folderSaves)
+    }.runOnQueue(folders)
 
     OnDestroy {
       saves.cancel()
       folders.cancel()
-      folderSaves.cancel()
     }
 
     // A chooser never goes straight to one app, unlike a plain ACTION_VIEW after "Always".
@@ -158,23 +151,28 @@ class PaseoFilesModule : Module() {
     context.contentResolver.persistedUriPermissions.any {
       it.isWritePermission &&
         DocumentsContract.isTreeUri(it.uri) &&
-        it.uri.authority == tree.authority &&
+        authorityOf(it.uri) == authorityOf(tree) &&
         DocumentsContract.getTreeDocumentId(it.uri) == DocumentsContract.getTreeDocumentId(tree)
     }
 
-  /** A provider answers "not found" and "cannot reach it" alike: with nothing, or with an error. */
-  private fun isThere(folder: Uri, stop: CancellationSignal): Boolean =
+  /** A folder of another profile is `<user>@<authority>`, and Android may keep it without the user. */
+  private fun authorityOf(uri: Uri): String? = uri.authority?.substringAfterLast('@')
+
+  /** Null when there is no answer. "Not found" and "I cannot reach it" both come back as false. */
+  private fun isThere(folder: Uri, stop: CancellationSignal): Boolean? =
     runCatching {
-        context.contentResolver
-          .query(folder, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null, stop)
-          ?.use { it.moveToFirst() }
+        context.contentResolver.acquireUnstableContentProviderClient(folder)?.use { app ->
+          val id = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+          app.query(folder, id, null, null, null, stop)?.use { it.moveToFirst() } ?: false
+        }
       }
-      .getOrNull() ?: false
+      .getOrNull()
 
   /** In the phone's own storage "not found" is the truth. An SD card or USB stick can come back. */
   private fun isOnPhone(tree: Uri): Boolean =
-    tree.authority == "com.android.externalstorage.documents" &&
-      DocumentsContract.getTreeDocumentId(tree).substringBefore(':') in setOf("primary", "home")
+    authorityOf(tree) == "com.android.externalstorage.documents" &&
+      DocumentsContract.getTreeDocumentId(tree).substringBefore(':') in setOf("primary", "home") &&
+      Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED
 
   private fun copyWhole(fileUri: String, size: Long, target: Uri) {
     val resolver = context.contentResolver
