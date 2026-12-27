@@ -214,6 +214,28 @@ describe("PluginComposerPillItems & ComposerPill", () => {
     expect(trackRow.textContent).toBe("ws-1:agent-2");
   });
 
+  it("draws the items that can ask the user for something apart from the others", () => {
+    const pill = (id: string, asksUser?: boolean) => ({
+      id,
+      title: id,
+      asksUser,
+      Component: () => <ComposerPill icon="Inbox" label={id} onPress={noop} />,
+    });
+    setInstalledPlugins([makePlugin([pill("usage"), pill("approvals", true)])]);
+    const { toast } = makeToast();
+    const row = (holds: "asks" | "rest") =>
+      mount(
+        <PluginComposerPillItems
+          holds={holds}
+          serverId="host-a"
+          workspaceId="ws-1"
+          agentId="agent-1"
+        />,
+        toast,
+      ).textContent;
+    expect([row("asks"), row("rest")]).toEqual(["approvals", "usage"]);
+  });
+
   it("isolates throwing items behind SurfaceErrorBoundary while siblings remain visible", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const plugin = makePlugin([

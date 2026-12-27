@@ -2,23 +2,18 @@
   "pr": 693,
   "title": "feat(app): the pills stand in one order, and one plugin card is open at a time",
   "tests": [
-    "packages/app/src/agent-queue/model.test.ts",
-    "packages/app/src/composer/input/send-tap-guard.test.ts",
-    "packages/app/src/composer/queue/pill.browser.test.tsx",
-    "packages/app/src/composer/queue/track.browser.test.tsx",
-    "packages/app/src/composer/queue/view.test.ts",
+    "packages/app/src/panels/agent-tracks.browser.test.tsx",
     "packages/app/src/plugins/composer-cards/index.browser.test.tsx",
-    "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx"
+    "packages/app/src/plugins/composer-pill-items/index.browser.test.tsx",
+    "packages/app/src/plugins/evaluate.test.ts",
+    "packages/app/src/questions/answer-message.test.ts",
+    "packages/app/src/side-topics/chip.browser.test.tsx"
   ],
   "e2e": [
-    "packages/app/e2e/browser/agent-compaction.spec.ts",
-    "packages/app/e2e/browser/agent-message-submission.spec.ts",
-    "packages/app/e2e/browser/code-run.spec.ts",
-    "packages/app/e2e/browser/composer-controls-and-diff.spec.ts",
-    "packages/app/e2e/browser/composer.spec.ts",
-    "packages/app/e2e/browser/plugin-composer-and-chat.spec.ts",
-    "packages/app/e2e/browser/provider-switching.spec.ts",
-    "packages/app/e2e/browser/queue-controls.spec.ts",
-    "packages/app/e2e/browser/settings.spec.ts"
+    "packages/app/e2e/browser/agent-heartbeats-pill.spec.ts",
+    "packages/app/e2e/browser/by-the-way.spec.ts",
+    "packages/app/e2e/browser/on-hold.spec.ts",
+    "packages/app/e2e/browser/open-questions-bar.spec.ts",
+    "packages/app/e2e/browser/plugin-composer-and-chat.spec.ts"
   ]
 }
