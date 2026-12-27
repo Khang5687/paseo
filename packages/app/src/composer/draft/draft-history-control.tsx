@@ -10,13 +10,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { foregroundIconColorMapping, mutedIconColorMapping } from "@/components/ui/icon-color";
 import type { MenuTriggerState } from "@/components/ui/menu";
 import { useTouchSlop, type TouchSlop } from "@/components/ui/touch-slop";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import type { Theme } from "@/styles/theme";
 import { formatTimeAgo } from "@/utils/time";
 import { pillStyles } from "@/components/ui/pill";
-import { useComposerPillBody } from "../pill-styles";
+import { useComposerPillLook } from "../pill-styles";
+import { COMPOSER_STATUS_LINE_SLOP } from "../status-line";
 
 export interface DraftHistoryControlProps {
   history: AgentDraftSnapshotSummary[];
@@ -26,16 +27,12 @@ export interface DraftHistoryControlProps {
   isOverChat?: boolean;
 }
 
-/**
- * Takes the phone's icon-only pill (30 by 28) to a 44 pt target. Most of the height goes up: the
- * composer starts 4 pt below the line and would take a press there first.
- */
-const ICON_ONLY_SLOP: TouchSlop = { top: 12, bottom: 4, left: 7, right: 7 };
+/** Takes the phone's icon-only pill (30 by 28) to a 44 pt target. */
+const ICON_ONLY_SLOP: TouchSlop = { ...COMPOSER_STATUS_LINE_SLOP, left: 7, right: 7 };
 /** Over the chat the room above it belongs to the last message's buttons. */
 const OVER_CHAT_SLOP: TouchSlop = { ...ICON_ONLY_SLOP, top: 0 };
 
 const ThemedHistory = withUnistyles(History);
-const iconMutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 export function DraftHistoryControl({
   history,
@@ -45,7 +42,7 @@ export function DraftHistoryControl({
 }: DraftHistoryControlProps): ReactElement | null {
   const { t } = useTranslation();
   const entries = useMemo(() => [...history].sort((a, b) => b.createdAt - a.createdAt), [history]);
-  const pillBody = useComposerPillBody();
+  const { body: pillBody, isOnPicture } = useComposerPillLook();
   // On the phone the line belongs to what the chat waits on, so the word goes and the icon stays.
   const isCompact = useIsCompactFormFactor();
   const compactSlop = isOverChat ? OVER_CHAT_SLOP : ICON_ONLY_SLOP;
@@ -73,7 +70,10 @@ export function DraftHistoryControl({
         hitSlop={touchSlop.hitSlop}
       >
         {touchSlop.area}
-        <ThemedHistory size={14} uniProps={iconMutedMapping} />
+        <ThemedHistory
+          size={14}
+          uniProps={isOnPicture ? foregroundIconColorMapping : mutedIconColorMapping}
+        />
         {isCompact ? null : (
           <Text style={pillStyles.label} numberOfLines={1}>
             {label}

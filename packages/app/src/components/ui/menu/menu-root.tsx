@@ -61,6 +61,8 @@ type TriggerStyleProp = StyleProp<ViewStyle> | ((state: MenuTriggerState) => Sty
 export interface MenuTriggerProps extends Omit<PressableProps, "style" | "children"> {
   style?: TriggerStyleProp;
   children: ReactNode | ((state: MenuTriggerState) => ReactNode);
+  /** Asked at each press. A press it refuses does nothing. */
+  allowsPress?: (event: GestureResponderEvent) => boolean;
 }
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
@@ -91,10 +93,12 @@ export function useMenuTrigger({
   ref,
   disabled = false,
   onPress,
+  allowsPress,
 }: {
   ref?: Ref<View>;
   disabled?: boolean;
   onPress?: PressableProps["onPress"];
+  allowsPress?: MenuTriggerProps["allowsPress"];
 } = {}): MenuTriggerBinding {
   const ctx = useMenuContext("MenuTrigger");
   const { triggerRef, open, setOpen } = ctx;
@@ -107,21 +111,26 @@ export function useMenuTrigger({
   );
   const handlePress = useCallback(
     (event: GestureResponderEvent) => {
-      if (disabled) return;
+      if (disabled || allowsPress?.(event) === false) return;
       onPress?.(event);
       setOpen(!open);
     },
-    [disabled, onPress, open, setOpen],
+    [allowsPress, disabled, onPress, open, setOpen],
   );
   const webProps = useMemo(() => (isWeb ? ({ "aria-expanded": open } as const) : null), [open]);
   return { ref: handleRef, onPress: handlePress, open, webProps };
 }
 
 export const MenuTrigger = forwardRef<View, MenuTriggerProps>(function MenuTrigger(
-  { children, disabled, style, accessibilityState, onPress, ...props },
+  { children, disabled, style, accessibilityState, onPress, allowsPress, ...props },
   forwardedRef,
 ): ReactElement {
-  const trigger = useMenuTrigger({ ref: forwardedRef, disabled: Boolean(disabled), onPress });
+  const trigger = useMenuTrigger({
+    ref: forwardedRef,
+    disabled: Boolean(disabled),
+    onPress,
+    allowsPress,
+  });
   const pressableStyle = useCallback(
     ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => {
       if (typeof style === "function") {
