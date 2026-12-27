@@ -91,20 +91,22 @@ const commands = {
     return all.filter(Boolean);
   },
   /** Where every view whose test ID matches is, in dp: [x, y, width, height]. */
-  boxes: async ({ pattern }) => {
+  boxes: async ({ pattern, label }) => {
     const wanted = new RegExp(pattern);
+    const said = label ? new RegExp(label) : null;
+    const nameOf = (fiber) => (said ? fiber.memoizedProps?.accessibilityLabel : idOf(fiber));
     const views = [];
     inTree((fiber) => {
-      if (fiber.tag === 5 && wanted.test(idOf(fiber) ?? "")) views.push(fiber);
+      if (fiber.tag === 5 && (said ?? wanted).test(nameOf(fiber) ?? "")) views.push(fiber);
       return false;
     });
     return Promise.all(
       views.map(
         (fiber) =>
           new Promise((resolve) => {
-            setTimeout(() => resolve({ id: idOf(fiber), box: null }), 2000);
+            setTimeout(() => resolve({ id: nameOf(fiber), box: null }), 2000);
             globalThis.nativeFabricUIManager.measureInWindow(fiber.stateNode.node, (...box) =>
-              resolve({ id: idOf(fiber), box: box.map(Math.round) }),
+              resolve({ id: nameOf(fiber), box: box.map(Math.round) }),
             );
           }),
       ),

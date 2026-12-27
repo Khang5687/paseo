@@ -62,9 +62,6 @@ export function makePostStyles(theme: PluginTheme, compact: boolean, site?: stri
         justifyContent: "center",
       },
       stopText: { color: c.foreground, fontSize: base, fontWeight: "500" },
-      linePress: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10 },
-      lineButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 14 },
-      lineButtonText: { color: c.foreground, fontSize: small + 1, fontWeight: "600" },
     }),
   };
 }

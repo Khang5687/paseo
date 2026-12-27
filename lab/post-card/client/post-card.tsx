@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Pressable, Text, View } from "react-native";
+import { Animated, Pressable, Text, View } from "react-native";
 import { EditView } from "./copied/edit-view";
 import {
   BubbleList,
@@ -29,7 +29,7 @@ import {
 import { Files, type OpenFile } from "./files";
 import { editKey, forget, isTyping, remember, usePostMemory } from "./memory";
 import { makePostStyles, type PostStyles } from "./post-styles";
-import { ageText, cardTitle, clockText, isDone, lineText, noteText, problemText, shortAge, shortHost } from "./wording";
+import { ageText, cardTitle, clockText, noteText, problemText, shortAge, shortHost } from "./wording";
 import { PostText, Quote } from "./words";
 
 const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string> = {
@@ -226,7 +226,7 @@ const openPage = async (page: string): Promise<void> => openExternalUrl(page);
 type Action = DecideInput["action"];
 type Extra = Pick<DecideInput, "text" | "wish" | "confirm">;
 
-function useAnswer(card: PostCard, now: number) {
+export function useAnswer(card: PostCard, now: number) {
   const decide = useRpc(decidePost);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -295,7 +295,7 @@ function IconButton({ icon, label, onPress, styles }: { icon: string; label: str
   );
 }
 
-function useOpenPage(page: string): () => void {
+export function useOpenPage(page: string): () => void {
   const toast = useToast();
   return () => void openPage(page).catch(() => toast.error(`Could not open ${page}`));
 }
@@ -504,55 +504,4 @@ function Choices({
         />
       );
   }
-}
-
-/** A card in one line: folded, on its way, or done. */
-export function PostLine({
-  card,
-  now,
-  place,
-  styles,
-  onOpen,
-}: {
-  card: PostCard;
-  now: number;
-  /** Changes when the lines move. */
-  place: string;
-  styles: PostStyles;
-  onOpen: () => void;
-}) {
-  const { answer, busy } = useAnswer(card, now);
-  // It comes up where his finger was when he tapped Post.
-  const { resting, finger, guard } = useRest(`${card.digest} ${place}`);
-  const openLink = useOpenPage(card.link ?? card.page);
-  const done = isDone(card);
-  const moving = card.state === "ready" || card.state === "posting";
-  return (
-    <View style={styles.line} {...finger} testID={done ? "post-card-done" : "post-card-line"}>
-      <Pressable accessibilityRole="button" disabled={resting} onPress={guard(done ? openLink : onOpen)} style={styles.linePress} testID="post-card-line-open">
-        {done ? (
-          <Icon name="Check" size={18} color={styles.success.color} />
-        ) : moving ? (
-          <ActivityIndicator size="small" color={styles.muted.color} />
-        ) : (
-          <Icon name={problemText(card, false, now) ? "TriangleAlert" : "MessageSquareQuote"} size={18} color={problemText(card, false, now) ? styles.danger.color : styles.muted.color} />
-        )}
-        <Text numberOfLines={1} style={styles.lineText}>
-          {lineText(card, now)}
-        </Text>
-      </Pressable>
-      {card.state === "planned" || card.state === "ready" ? (
-        <Pressable accessibilityRole="button" disabled={busy || resting} onPress={guard(() => answer("cancel"))} style={resting ? [styles.lineButton, styles.faded] : styles.lineButton} testID="post-card-cancel">
-          <Text style={styles.lineButtonText}>Cancel</Text>
-        </Pressable>
-      ) : done ? (
-        <>
-          <IconButton icon="ExternalLink" label="Open the post" onPress={openLink} styles={styles} />
-          <IconButton icon="X" label="Close" onPress={() => (busy ? undefined : answer("close"))} styles={styles} />
-        </>
-      ) : (
-        <IconButton icon="ChevronUp" label="Show the whole card" onPress={guard(onOpen)} styles={styles} />
-      )}
-    </View>
-  );
 }

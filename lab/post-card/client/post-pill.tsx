@@ -1,0 +1,83 @@
+import type { PluginComposerPillItemProps, PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
+import { ComposerPill } from "@getpaseo/plugin/client/ui";
+import type { PostCard } from "../shared/post";
+import { pillOf, useJustNow, WorkList, WorkRow } from "./copied/work-list";
+import { useAnswer, useOpenPage } from "./post-card";
+import { makePostStyles, type PostStyles } from "./post-styles";
+import { useChatPosts } from "./use-chat-posts";
+import { aboutText, clockText, isDone, lineText, needsHim } from "./wording";
+
+const isTrouble = (card: PostCard): boolean => needsHim(card) && card.state !== "waiting" && card.state !== "copied";
+const waitsForHim = (card: PostCard): boolean => card.state === "waiting" || card.state === "copied";
+
+/** This chat's posts that are not open as a card, in the line above the message box. */
+export function PostPill({ agentId, openPopover }: PluginComposerPillItemProps) {
+  const { mine, rest, now } = useChatPosts(agentId);
+  const lastOut = Math.max(0, ...mine.filter(isDone).map(({ stateAt }) => stateAt)) || null;
+  const fresh = useJustNow(lastOut, now);
+  const inState = (is: (card: PostCard) => boolean) => rest.filter(is);
+  const trouble = inState(isTrouble);
+  const waiting = inState(waitsForHim);
+  const posting = inState(({ state }) => state === "posting");
+  const ready = inState(({ state }) => state === "ready");
+  const planned = inState(({ state }) => state === "planned");
+  const changing = inState(({ state }) => state === "changing");
+  const [bad] = trouble;
+  const pill = pillOf([
+    { count: trouble.length, one: bad?.state === "unclear" ? "Is it out?" : bad?.state === "posted" ? "Other words are out" : "Not posted", many: `${trouble.length} posts to check`, icon: "TriangleAlert" },
+    { count: waiting.length, one: "Post waits", many: `${waiting.length} posts wait`, icon: "MessageSquareQuote" },
+    { count: posting.length, one: "Posting…", many: `Posting ${posting.length}`, icon: "MessageSquareQuote" },
+    // Approved, but no agent took it yet: "posting" would not be true.
+    { count: ready.length, one: "Waits for the agent", many: `${ready.length} wait for the agent`, icon: "MessageSquareQuote" },
+    { count: planned.length, one: `Posts at ${clockText(planned[0]?.notBefore ?? now, now)}`, many: `${planned.length} posts go out later`, icon: "Clock" },
+    { count: changing.length, one: "New version comes", many: `${changing.length} new versions come`, icon: "MessageSquareQuote" },
+    { count: fresh ? 1 : 0, one: "Posted", many: "", icon: "Check" },
+  ]);
+  if (!pill) return null;
+  return <ComposerPill icon={pill.icon} label={pill.label} title={`${pill.label}. Shows the posts of this chat.`} onPress={() => openPopover(PostList)} />;
+}
+
+function PostList({ agentId, theme, layout, close }: PluginComposerPillPopoverProps) {
+  const { mine, now, open } = useChatPosts(agentId);
+  const styles = makePostStyles(theme, layout.compact);
+  return (
+    <WorkList title="Posts" styles={styles}>
+      {[...mine].sort((a, b) => weight(a) - weight(b)).map((card) => (
+        <PostRow
+          key={card.id}
+          card={card}
+          now={now}
+          styles={styles}
+          onOpen={() => {
+            open(card);
+            close();
+          }}
+        />
+      ))}
+    </WorkList>
+  );
+}
+
+const ORDER: readonly PostCard["state"][] = ["posting", "ready", "planned", "changing", "posted"];
+/** As the pill counts them. */
+const weight = (card: PostCard): number => (isTrouble(card) ? -2 : waitsForHim(card) ? -1 : ORDER.indexOf(card.state));
+
+function PostRow({ card, now, styles, onOpen }: { card: PostCard; now: number; styles: PostStyles; onOpen: () => void }) {
+  const { answer, busy } = useAnswer(card, now);
+  const openPage = useOpenPage(card.link ?? card.page);
+  const done = isDone(card);
+  return (
+    <WorkRow
+      row={`${card.id} ${card.state}`}
+      icon={done ? "Check" : isTrouble(card) ? "TriangleAlert" : card.state === "planned" ? "Clock" : "MessageSquareQuote"}
+      tone={done ? "good" : isTrouble(card) ? "bad" : card.state === "posting" ? "busy" : "quiet"}
+      text={lineText(card, now)}
+      about={aboutText(card)}
+      hint={done ? "Opens the page" : "Opens it as a card"}
+      onPress={done ? openPage : onOpen}
+      action={card.state === "planned" || card.state === "ready" ? { label: "Cancel", onPress: () => answer("cancel") } : null}
+      busy={busy}
+      styles={styles}
+    />
+  );
+}

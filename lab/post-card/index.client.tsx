@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { ChatCards, NeedsYouCards } from "./client/chat-cards";
+import { PostPill } from "./client/post-pill";
 import { useOpenCount } from "./client/use-cards";
 
 export default function contribute(client: PluginClientContext) {
@@ -9,6 +10,7 @@ export default function contribute(client: PluginClientContext) {
   } else {
     client.addChatFooterItem({ id: "post-card", Component: ChatCards });
   }
+  client.addComposerPillItem({ id: "posts", title: "Posts", Component: PostPill });
   client.addNeedsYouItem({
     id: "posts",
     title: "Posts to check",

@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Pressable, Text, View } from "react-native";
+import { Animated, Pressable, Text, View } from "react-native";
 import {
   CHECK_SAID_NO,
   OLD_AFTER_MS,
@@ -363,7 +363,7 @@ function againText(card: SendCard): string {
 type Action = DecideInput["action"];
 type Extra = Pick<DecideInput, "changes" | "confirm" | "at" | "terms">;
 
-function useAnswer(card: SendCard, now: number, onDone: (action: Action, extra: Extra) => void) {
+export function useAnswer(card: SendCard, now: number, onDone: (action: Action, extra: Extra) => void) {
   const decide = useRpc(decideCard);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -816,48 +816,4 @@ function sendLabel(card: SendCard, count: number, started: boolean): string {
   if (card.state === "failed" || checkSaidNo(card)) return "Try again";
   if (count > 1) return count === 2 ? "Send both" : `Send all ${count}`;
   return "Send";
-}
-
-export function FoldedLine({
-  card,
-  now,
-  place,
-  styles,
-  onOpen,
-}: {
-  card: SendCard;
-  now: number;
-  /** Changes when the lines move. One can come up where his finger was when he tapped Send. */
-  place: string;
-  styles: CardStyles;
-  onOpen: () => void;
-}) {
-  const { resting, finger, guard } = useRest(place);
-  return (
-    <Pressable accessibilityRole="button" disabled={resting} {...finger} onPress={guard(onOpen)} style={styles.line} testID="send-card-line">
-      {card.state === "sending" ? <ActivityIndicator size="small" color={styles.muted.color} /> : <AppIcon card={card} size={20} styles={styles} />}
-      <Text numberOfLines={2} style={styles.lineText}>
-        {lineText(card, now)}
-      </Text>
-      {problemText(card) ? <Icon name="TriangleAlert" size={16} color={styles.danger.color} /> : null}
-      <View style={styles.iconButton}>
-        <Icon name="ChevronUp" size={20} color={styles.muted.color} />
-      </View>
-    </Pressable>
-  );
-}
-
-export function DoneLine({ card, now, styles }: { card: SendCard; now: number; styles: CardStyles }) {
-  const { answer } = useAnswer(card, now, () => {});
-  return (
-    <View style={styles.line} testID="send-card-done">
-      <Icon name="Check" size={18} color={styles.success.color} />
-      <Text numberOfLines={1} style={styles.lineText}>
-        {lineText(card, now)}
-      </Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => answer("close")} style={styles.iconButton}>
-        <Icon name="X" size={18} color={styles.muted.color} />
-      </Pressable>
-    </View>
-  );
 }

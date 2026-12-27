@@ -1,6 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { ChatCards, NeedsYouCards, SENDS_SCREEN } from "./client/chat-cards";
 import { SendsPage } from "./client/sends-page";
+import { SendPill } from "./client/send-pill";
 import { SendSettings } from "./client/send-settings";
 import { useOpenCount, useSendsNote } from "./client/use-cards";
 
@@ -23,6 +24,7 @@ export default function contribute(client: PluginClientContext & NeedsYouLinks) 
   } else {
     client.addChatFooterItem({ id: "send-card", Component: ChatCards });
   }
+  client.addComposerPillItem({ id: "sends", title: "Messages to send", Component: SendPill });
   client.addNeedsYouItem({
     id: "sends",
     title: "Messages to send",

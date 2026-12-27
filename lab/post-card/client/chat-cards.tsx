@@ -4,55 +4,40 @@ import {
   type PluginChatFooterItemProps,
   type PluginNeedsYouItemProps,
 } from "@getpaseo/plugin/client";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PostCard } from "../shared/post";
+import { useOpenPlace, type OpenPlace } from "./copied/open-place";
 import type { OpenFile } from "./files";
-import { editKey, useOpenPost, usePostMemory } from "./memory";
-import { PostCardView, PostLine } from "./post-card";
+import { PostCardView } from "./post-card";
 import { makePostStyles } from "./post-styles";
 import { useCards } from "./use-cards";
-import { isDone, needsHim } from "./wording";
+import { useChatPosts } from "./use-chat-posts";
+import { needsHim } from "./wording";
 
-/** The posts one chat asked for, above its message box: one in full, the others as a line each. */
-export function ChatCards({ agentId, theme, layout }: PluginChatFooterItemProps) {
-  const { cards, now } = useCards();
+/** The one post of this chat that needs his tap, above its message box. The others are in the pill. */
+export function ChatCards({ agentId, theme, layout, ...place }: PluginChatFooterItemProps & OpenPlace) {
+  const { full, needs, opened, foldAll, now } = useChatPosts(agentId);
+  const hasPlace = useOpenPlace(agentId, place, full !== undefined, needs);
   const workspaceId = useAgent(agentId)?.workspaceId;
-  const mine = cards.filter((card) => card.agentId === agentId);
-  const open = mine.filter((card) => !isDone(card));
-  const { openId, opened, show } = useOpenPost(
-    open.map((card) => card.id),
-    open.filter(needsHim).map((card) => card.id),
-  );
-  const full = mine.find((card) => card.id === openId);
-  const { typing } = usePostMemory(full ? editKey(full) : "");
-  if (mine.length === 0) return null;
-  // While he types, the keyboard leaves room for this one card only.
-  const lines = typing === undefined ? mine.filter((card) => card !== full) : [];
+  if (!full || !hasPlace) return null;
   const styles = makePostStyles(theme, layout.compact);
-  const place = [full?.id, ...lines.map(({ id }) => id)].join(" ");
   const draw = (openFile: OpenFile) => (
     <View style={styles.stack}>
-      {lines.length > 0 ? (
-        <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={styles.lines} contentContainerStyle={styles.linesContent}>
-          {lines.map((card) => (
-            <PostLine key={card.id} card={card} now={now} place={place} styles={styles} onOpen={() => show(card.id)} />
-          ))}
-        </ScrollView>
-      ) : null}
-      {full ? (
-        <PostCardView
-          key={full.id}
-          card={full}
-          now={now}
-          theme={theme}
-          compact={layout.compact}
-          openFile={openFile}
-          onFold={() => show(null)}
-          opened={opened}
-        />
-      ) : null}
+      <PostCardView
+        key={full.id}
+        card={full}
+        now={now}
+        theme={theme}
+        compact={layout.compact}
+        openFile={openFile}
+        onFold={() => {
+          place.fold?.();
+          foldAll();
+        }}
+        opened={opened}
+      />
     </View>
   );
   return workspaceId ? <WithFiles workspaceId={workspaceId}>{draw}</WithFiles> : draw(null);
