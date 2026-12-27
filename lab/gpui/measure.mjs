@@ -275,20 +275,17 @@ async function openGpui() {
     path: DRIVER_APP,
     client,
     rects: async (prefix) =>
-      (await nodes())
-        .filter((n) => n.testID?.startsWith(prefix) && n.frame[2] && n.frame[3])
+      // The tree's frames count from the parent; a query's count from the window.
+      (await client.query("testID", prefix, { exact: false }))
+        .filter((n) => n.testID?.startsWith(prefix) && n.frame.width && n.frame.height)
         .map((n) => ({
           id: n.testID,
           tag: n.tag,
-          x: n.frame[0],
-          y: n.frame[1],
-          w: n.frame[2],
-          h: n.frame[3],
-          text: flat(n)
-            .map((c) => c.text)
-            .filter(Boolean)
-            .join(" ")
-            .slice(0, 80),
+          x: n.frame.x,
+          y: n.frame.y,
+          w: n.frame.width,
+          h: n.frame.height,
+          text: n.text.slice(0, 80),
         })),
     click: async (rect) => {
       const point = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
