@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   type ReactElement,
+  type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { withUnistyles } from "react-native-unistyles";
@@ -32,7 +33,7 @@ import { useHostFeatureAvailability } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
-import { useQueueMessageBox } from "./message-box";
+import { useQueueMessageBox, type QueueMessageBox } from "./message-box";
 import { useSettledNotes } from "./settled-notes";
 import { useQueueTapGuard } from "./tap-guard";
 import { ComposerQueueTrack, useQueueRowPages } from "./track";
@@ -79,6 +80,7 @@ function AvailableQueuePill({
   // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
   // Until the host says, rows from the last visit stand as they did then.
   const canControl = useHostFeatureAvailability(serverId, "agentQueueControls") !== false;
+  const box = useQueueMessageBox();
   const view = useQueueView({ serverId, agentId, queue, sendBehavior });
   const { rows, notes } = view;
   const settledNotes = useSettledNotes(notes, queue.status !== "loading");
@@ -86,6 +88,7 @@ function AvailableQueuePill({
   const allowsPress = useQueueTapGuard(everyRow);
   useShowOwnMessage(rows, queue.busy);
   const pages = useQueueRowPages({
+    box,
     serverId,
     agentId,
     model,
@@ -102,13 +105,14 @@ function AvailableQueuePill({
     () =>
       hasControls ? (
         <QueueControls
+          box={box}
           model={model}
           held={isPaused}
           isCompact={isCompact}
           allowsPress={allowsPress}
         />
       ) : null,
-    [allowsPress, hasControls, isCompact, isPaused, model],
+    [allowsPress, box, hasControls, isCompact, isPaused, model],
   );
   const hasFailed = queue.status === "error";
   const isShown =
@@ -153,6 +157,7 @@ function AvailableQueuePill({
       ownScroll
     >
       <ComposerQueueTrack
+        box={box}
         serverId={serverId}
         agentId={agentId}
         model={model}
@@ -236,18 +241,19 @@ function useShowOwnMessage(rows: readonly QueueRowView[], busy: ReadonlySet<stri
 }
 
 function QueueControls({
+  box,
   model,
   held,
   isCompact,
   allowsPress,
 }: {
+  box: RefObject<QueueMessageBox | null>;
   model: AgentQueueModel;
   held: boolean;
   isCompact: boolean;
   allowsPress: () => boolean;
 }): ReactElement {
   const { t } = useTranslation();
-  const box = useQueueMessageBox();
   const iconSize = paneContentToolbarIconSize(isCompact);
   const handleTogglePaused = useCallback(() => {
     if (!allowsPress()) return;
