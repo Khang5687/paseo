@@ -2,13 +2,12 @@ import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { getIsElectron, isWeb, isNative } from "@/constants/platform";
-import { readDesktopSystemIdleTimeMs } from "@/desktop/electron/idle";
-import { invokeDesktopCommand } from "@/desktop/electron/invoke";
+import { subscribeDesktopSystemIdle } from "@/desktop/electron/idle";
 import {
   type ClientActivityTracker,
   createClientActivityTracker,
-  DESKTOP_IDLE_POLL_INTERVAL_MS,
-  HEARTBEAT_INTERVAL_MS,
+  PUSH_LEASE_HEARTBEAT_INTERVAL_MS,
+  TERMINAL_VIEW_HEARTBEAT_INTERVAL_MS,
 } from "./client-activity-tracker";
 import { subscribeNativeUserActivity } from "./native-user-activity";
 
@@ -21,7 +20,7 @@ interface ClientActivityOptions {
 
 /**
  * Handles client activity reporting:
- * - Heartbeat sending every 15 seconds
+ * - A heartbeat when the user did something, moved the focus, or the app was shown or hidden
  * - App visibility tracking
  * - Records lastActivityAt only on real user activity (not on heartbeat)
  */
@@ -89,9 +88,7 @@ export function useClientActivity({
     const handleVisibilityChange = () => {
       const visible = document.visibilityState === "visible";
       const { changed } = tracker.notifyAppVisibility(visible);
-      if (changed && visible) {
-        tracker.maybeSendImmediateHeartbeat();
-      }
+      if (changed) tracker.sendHeartbeat();
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -114,22 +111,7 @@ export function useClientActivity({
   // Track OS-wide activity in Electron so backgrounded desktop windows still report presence.
   useEffect(() => {
     if (!getIsElectron()) return;
-
-    let disposed = false;
-    const pollSystemIdleTime = async () => {
-      const systemIdleMs = await readDesktopSystemIdleTimeMs(invokeDesktopCommand);
-      if (disposed) return;
-      tracker.notifySystemIdleMs(systemIdleMs);
-    };
-
-    const interval = setInterval(() => {
-      void pollSystemIdleTime();
-    }, DESKTOP_IDLE_POLL_INTERVAL_MS);
-
-    return () => {
-      disposed = true;
-      clearInterval(interval);
-    };
+    return subscribeDesktopSystemIdle(tracker.notifySystemIdleMs);
   }, [tracker]);
 
   // Send heartbeat on focused agent change.
@@ -142,34 +124,28 @@ export function useClientActivity({
     tracker.setFocusedTerminalId(focusedTerminalId);
   }, [focusedTerminalId, tracker]);
 
-  // Periodic heartbeat gated by connection status.
   useEffect(() => {
-    let intervalId: ReturnType<typeof setInterval> | null = null;
+    if (focusedTerminalId === null) return;
+    const interval = setInterval(
+      tracker.sendTerminalViewHeartbeat,
+      TERMINAL_VIEW_HEARTBEAT_INTERVAL_MS,
+    );
+    return () => clearInterval(interval);
+  }, [focusedTerminalId, tracker]);
 
-    const start = () => {
-      if (intervalId) clearInterval(intervalId);
-      tracker.sendHeartbeat();
-      intervalId = setInterval(() => tracker.sendHeartbeat(), HEARTBEAT_INTERVAL_MS);
-    };
+  // The host forgets a client's presence with its connection.
+  useEffect(
+    () =>
+      client.subscribeConnectionStatus((state) => {
+        if (state.status === "connected") tracker.sendHeartbeat();
+      }),
+    [client, tracker],
+  );
 
-    const stop = () => {
-      if (intervalId) {
-        clearInterval(intervalId);
-        intervalId = null;
-      }
-    };
+  useEffect(() => {
+    const interval = setInterval(tracker.sendHeartbeat, PUSH_LEASE_HEARTBEAT_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [tracker]);
 
-    const unsubscribe = client.subscribeConnectionStatus((state) => {
-      if (state.status === "connected") {
-        start();
-      } else {
-        stop();
-      }
-    });
-
-    return () => {
-      unsubscribe();
-      stop();
-    };
-  }, [client, tracker]);
+  useEffect(() => tracker.dispose, [tracker]);
 }
