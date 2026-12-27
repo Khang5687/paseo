@@ -2,14 +2,16 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { KeyboardEvents } from "react-native-keyboard-controller";
 import { isNative } from "@/constants/platform";
 
-interface ChatRef {
+interface ChatField {
   serverId: string;
   agentId: string;
+  /** Which of the chat's two fields: that of the find bar, or the message box. */
+  field: "find" | "messageBox";
 }
 
 let typingIn: string | null = null;
 const listeners = new Set<() => void>();
-const chatKey = ({ serverId, agentId }: ChatRef) => `${serverId}:${agentId}`;
+const fieldKey = ({ serverId, agentId, field }: ChatField) => `${field}:${serverId}:${agentId}`;
 
 function setTypingIn(next: string | null): void {
   if (next === typingIn) return;
@@ -25,11 +27,11 @@ function subscribe(listener: () => void): () => void {
 }
 
 /**
- * For the find bar: takes the focus of its field, and gives it up when the bar goes. Android's Back
- * closes the keyboard and leaves the field focused; he is reading then, not typing.
+ * For the field itself: takes its focus, and gives it up when the field goes. Android's Back closes
+ * the keyboard and leaves the field focused; he is reading then, not typing.
  */
-export function useReportChatFindTyping(chat: ChatRef): (isFocused: boolean) => void {
-  const key = chatKey(chat);
+export function useReportTyping(chatField: ChatField): (isFocused: boolean) => void {
+  const key = fieldKey(chatField);
   const isFocused = useRef(false);
   const report = useCallback(
     (isTyping: boolean) => {
@@ -59,9 +61,9 @@ export function useReportChatFindTyping(chat: ChatRef): (isFocused: boolean) => 
   );
 }
 
-/** Whether the cursor is in this chat's find field. */
-export function useIsTypingInChatFind(chat: ChatRef): boolean {
-  const key = chatKey(chat);
+/** Whether he types in this field of the chat. */
+export function useIsTyping(chatField: ChatField): boolean {
+  const key = fieldKey(chatField);
   return useSyncExternalStore(
     subscribe,
     () => typingIn === key,

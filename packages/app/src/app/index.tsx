@@ -2,7 +2,9 @@ import React, { useEffect } from "react";
 import { Redirect } from "expo-router";
 import { useRouteLocationSelector } from "@/navigation/route-location";
 import { StartupSplashScreen } from "@/screens/startup-splash-screen";
-import { letHostsIn } from "@/native-splash";
+import { endOpeningHold, letHostsIn } from "@/native-splash";
+import { useReadyChat } from "@/ready-at-push";
+import { buildHostAgentDetailRoute } from "@/utils/host-routes";
 import { useEarliestOnlineHostServerId, useHostRuntimeBootstrapState } from "@/app/_layout";
 import {
   resolveStartupRoute,
@@ -30,6 +32,7 @@ export default function Index() {
   const workspaceSelection = useLastWorkspaceSelection();
   const isWorkspaceSelectionLoaded = useIsLastWorkspaceSelectionHydrated();
   const pageToReopen = usePageToReopen();
+  const readyChat = useReadyChat();
   const workspaceSelectionServerId = workspaceSelection?.serverId ?? null;
   const workspaceSelectionWorkspaceId = workspaceSelection?.workspaceId ?? null;
   const hasHydratedWorkspaceSelectionHost = useHasHydratedWorkspaces(workspaceSelectionServerId);
@@ -66,13 +69,23 @@ export default function Index() {
     if (isNothingSaved) letHostsIn();
   }, [isNothingSaved]);
 
+  useEffect(() => {
+    // This page is back, or still here, and holds the launch surface itself.
+    if (!readyChat) endOpeningHold();
+  }, [readyChat]);
+
   const splash = <StartupSplashScreen bootstrapState={isDesktop ? bootstrapState : undefined} />;
-  if (startupRoute.kind === "redirect") {
+  // A push that needs him built the app without a window: the chat of the push comes first.
+  const isReadyChatFirst = readyChat !== null && isStorageRead;
+  const href = isReadyChatFirst
+    ? buildHostAgentDetailRoute(readyChat.serverId, readyChat.agentId)
+    : startupRoute.kind === "redirect" && !readyChat && startupRoute.href;
+  if (href) {
     // The loading screen stays up until the target route paints; a redirect alone renders nothing.
     return (
       <>
         {splash}
-        <Redirect href={startupRoute.href} />
+        <Redirect href={href} />
       </>
     );
   }

@@ -14,14 +14,8 @@ import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { dispatchComposerAgentMessage, enqueueComposerAgentMessage } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { selectAgentTimelineTurnPresentation, useSessionStore } from "@/stores/session-store";
-import {
-  cancelOutboxMessage,
-  createComposerOutbox,
-  createReturningOutbox,
-  MessageReturnedError,
-  startSendOutbox,
-} from "./index";
-import { selectMessageWait, selectReturnedEntry, useOutboxStore } from "./store";
+import { cancelOutboxMessage, createComposerOutbox, startSendOutbox } from "./index";
+import { selectMessageWait, selectReturnedEntries, useOutboxStore } from "./store";
 
 const serverId = "host";
 const agentId = "agent";
@@ -67,7 +61,8 @@ class Host {
   private readonly ids = new Set<string>();
   private readonly drops = new Set<() => void>();
   isConnected = true;
-  refuses = false;
+  /** The messages it says no to. */
+  readonly refused = new Set<string>();
 
   constructor(private readonly linkMs: number) {
     runtime.client = {
@@ -76,7 +71,7 @@ class Host {
       uploadFile: async () => ({ file: null, error: "unused" }),
       sendAgentMessage: (_agent: string, text: string, options: { messageId: string }) =>
         this.call(() => {
-          if (this.refuses) throw new Error("usage limit reached");
+          if (this.refused.has(text)) throw new Error("The disk is full");
           if (this.ids.has(options.messageId)) return;
           this.ids.add(options.messageId);
           this.taken.push(text);
@@ -123,13 +118,16 @@ class Host {
   }
 }
 
+/** The message box, which is free again once the list has the message. */
+const box = { onListed: () => {}, onReturned: () => {} };
+
 function send(text: string, forQueue = false) {
   const message = {
     client: null,
     agentId,
     text,
     attachments: [],
-    outbox: createComposerOutbox(serverId, agentId),
+    outbox: createComposerOutbox(serverId, agentId, box),
   };
   if (forQueue) return enqueueComposerAgentMessage(message);
   const submission = createMessageSubmissionWriter(serverId);
@@ -146,8 +144,7 @@ function rows() {
 
 const waitOf = (id: string | undefined) => selectMessageWait(useOutboxStore.getState(), id);
 
-beforeEach(() => {
-  vi.useFakeTimers();
+function openEmptyChat() {
   useOutboxStore.setState({ entries: {}, waiting: {}, unanswered: {} });
   const sessions = useSessionStore.getState();
   sessions.clearSession(serverId);
@@ -158,6 +155,11 @@ beforeEach(() => {
     version: null,
     features: { canonicalSubmittedPrompts: true },
   });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  openEmptyChat();
 });
 afterEach(() => vi.useRealTimers());
 
@@ -217,6 +219,106 @@ it("rule: every message reaches the agent once and in order, or he took it back"
     ),
     { numRuns: 300 },
   );
+});
+
+it("rule: a refused message comes back with every one behind it, and none is lost or passes it", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(
+        oneof(
+          { weight: 4, arbitrary: recordOf({ send: boolean(), isRefused: boolean() }) },
+          { weight: 1, arbitrary: recordOf({ connected: boolean() }) },
+          { weight: 3, arbitrary: recordOf({ pass: integer({ min: 1, max: 400 }) }) },
+        ),
+        { minLength: 2, maxLength: 12 },
+      ),
+      integer({ min: 1, max: 300 }),
+      async (steps, linkMs) => {
+        openEmptyChat();
+        const host = new Host(linkMs);
+        const sent: string[] = [];
+        for (const action of steps) {
+          if ("send" in action) {
+            const text = `message ${sent.length}`;
+            sent.push(text);
+            if (action.isRefused) host.refused.add(text);
+            void send(text, action.send);
+          } else if ("connected" in action) {
+            host.setConnected(action.connected);
+          } else {
+            await vi.advanceTimersByTimeAsync(action.pass);
+          }
+          await vi.advanceTimersByTimeAsync(0);
+        }
+        host.setConnected(true);
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        const back = selectReturnedEntries(useOutboxStore.getState(), { serverId, agentId });
+        const backTexts = back.map(({ text }) => text);
+        // Each one is with the agent or on its way back, in the order he wrote them.
+        expect([...host.taken, ...backTexts].toSorted()).toEqual(sent.toSorted());
+        expect(host.taken).toEqual(sent.filter((text) => !backTexts.includes(text)));
+        expect(backTexts).toEqual(sent.filter((text) => backTexts.includes(text)));
+        for (const { text, failure } of back) {
+          expect(failure).toBe(host.refused.has(text) && failure !== "" ? "The disk is full" : "");
+        }
+        // One that only came along stands behind a refused one.
+        expect(back[0]?.failure ?? "The disk is full").toBe("The disk is full");
+        expect(Object.keys(useOutboxStore.getState().entries)).toHaveLength(back.length);
+        // The box takes them off the list, also off the saved one.
+        for (const { id } of back) useOutboxStore.getState().remove(id);
+      },
+    ),
+    { numRuns: 100 },
+  );
+});
+
+it("tells the box at once that the list has the message, and once that the host refused it", async () => {
+  const host = new Host(100);
+  host.refused.add("first");
+  const told: string[] = [];
+  const sendFromBox = (text: string) =>
+    dispatchComposerAgentMessage({
+      client: null,
+      agentId,
+      text,
+      attachments: [],
+      outbox: createComposerOutbox(serverId, agentId, {
+        onListed: () => told.push(`${text} listed`),
+        onReturned: () => told.push(`${text} refused`),
+      }),
+      submission: createMessageSubmissionWriter(serverId),
+    });
+  const first = sendFromBox("first");
+  const second = sendFromBox("second");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(told).toEqual(["first listed", "second listed"]);
+  expect(rows().map((row) => row.text)).toEqual(["first", "second"]);
+
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(told).toEqual(["first listed", "second listed", "first refused"]);
+  await expect(Promise.all([first, second])).resolves.toEqual(["waiting", "waiting"]);
+  // Both left the chat for the box.
+  expect(rows()).toEqual([]);
+});
+
+it("answers on their way do not come back with a refused message", async () => {
+  const host = new Host(100);
+  host.refused.add("words");
+  void send("words");
+  void dispatchComposerAgentMessage({
+    client: null,
+    agentId,
+    text: "Q1 yes",
+    attachments: [],
+    questionIds: ["Q1"],
+    outbox: createComposerOutbox(serverId, agentId),
+    submission: createMessageSubmissionWriter(serverId),
+  });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(host.taken).toEqual(["Q1 yes"]);
+  const back = selectReturnedEntries(useOutboxStore.getState(), { serverId, agentId });
+  expect(back.map(({ text }) => text)).toEqual(["words"]);
 });
 
 it("shows a message sent with no host in the chat until the host has it", async () => {
@@ -302,28 +404,6 @@ it("keeps the phone's app going when he leaves it with a message on its way into
   expect(android.isServiceRunning).toBe(false);
   await vi.advanceTimersByTimeAsync(1000);
   expect(host.taken).toEqual(["words", "more words"]);
-});
-
-it("puts a refused message sent outside the box into the box, with the reason", async () => {
-  const host = new Host(20);
-  host.refuses = true;
-  const sending = dispatchComposerAgentMessage({
-    client: null,
-    agentId,
-    text: "words",
-    attachments: [],
-    submission: createMessageSubmissionWriter(serverId),
-    outbox: createReturningOutbox(serverId, agentId),
-  });
-  const refused = expect(sending).rejects.toBeInstanceOf(MessageReturnedError);
-  await vi.advanceTimersByTimeAsync(1000);
-  await refused;
-
-  expect(rows()).toEqual([]);
-  expect(selectReturnedEntry(useOutboxStore.getState(), { serverId, agentId })).toMatchObject({
-    text: "words",
-    failure: "usage limit reached",
-  });
 });
 
 it("offers no Cancel once the message may have arrived", async () => {

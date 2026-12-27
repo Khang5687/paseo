@@ -7,6 +7,8 @@ interface ComposerGeometry {
   /** A docked composer rises this much beyond the keyboard shift; see the placement. */
   keyboardGap: number;
   centered: boolean;
+  /** The keyboard lies over this much of the dock's bottom, and leaves the room to a pinned card. */
+  covered?: number;
 }
 
 export interface ComposerCapacity {
@@ -28,7 +30,7 @@ export function resolveComposerCapacity(input: ComposerGeometry): number {
       )
     : input.height -
       input.bottomInset -
-      input.keyboardShift -
+      Math.max(0, input.keyboardShift - (input.covered ?? 0)) -
       Math.min(input.keyboardGap, input.keyboardShift);
   return Math.max(0, available - 5);
 }
@@ -77,7 +79,7 @@ export function updateComposerCapacity(
     input.keyboardShift > 0 ? input.keyboardShift : (previous?.keyboardReserve ?? 0);
   return {
     keyboardReserve,
-    capacity: resolveComposerCapacity({ ...input, keyboardShift: keyboardReserve }),
+    capacity: resolveComposerCapacity({ ...input, keyboardShift: keyboardReserve, covered: 0 }),
     available: resolveComposerCapacity(input),
   };
 }

@@ -404,6 +404,7 @@ export const ptBR: TranslationResources = {
     },
     sendingPhotos_one: "Enviando {{count}} foto…",
     sendingPhotos_other: "Enviando foto {{current}} de {{count}}…",
+    comesBackToEmptyBox: "“{{message}}” volta para cá quando esta caixa estiver vazia.",
     messageDeclinesRequest: "Enviar uma mensagem nega o pedido acima.",
     sendInBackground: {
       notice_one: "Enviando {{count}} foto para {{chat}}",
@@ -718,6 +719,7 @@ export const ptBR: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Falha em um cartão de plugin",
     sending: "Enviando…",
     diagram: {
       diagram: "Diagrama",
@@ -3441,6 +3443,8 @@ export const ptBR: TranslationResources = {
   questions: {
     pill_one: "{{count}} pergunta aberta",
     pill_other: "{{count}} perguntas abertas",
+    pillShort_one: "{{count}} pergunta",
+    pillShort_other: "{{count}} perguntas",
     panelTitle: "Perguntas abertas",
     goWithPick: "Usar a sugestão",
     myPick: "Minha sugestão:",
@@ -4589,6 +4593,11 @@ export const ptBR: TranslationResources = {
         label: "Ocultar prévias de notificações",
         description: "Enviar alertas push genéricos sem texto de mensagens ou comandos",
         info: "Notificações push móveis passam sem criptografia pelos servidores da Expo e do Google ou da Apple. Ative esta opção para manter código, prompts, caminhos e detalhes de plugins no seu dispositivo.",
+      },
+      readyAtPush: {
+        label: "Preparar o chat quando chegar uma notificação",
+        description:
+          "Para uma pergunta, uma permissão ou uma falha, com o app fechado, no máximo uma vez a cada 10 minutos. O chat então abre mais rápido.",
       },
       events: {
         title: "Eventos",

@@ -188,6 +188,13 @@ header escape available when a capped draft clips all content above it, since
 iPhone has no system keyboard-dismiss button. Child controls keep their touches,
 and the stream keeps its existing flick-to-dismiss gesture.
 
+On a phone the chat's dock lifts the box with the cursor onto the keyboard, not always the message
+box (`coversForContent`, `internal/keyboard-cover.ts`). With the cursor in a card, the keyboard covers
+the message box and its rows. Two boxes and a keyboard would leave the card a slit. Nothing unmounts or
+hides, so a draft, an upload and the queue go on, and there is one movement each way. While dictation or
+voice shows in the message box, it stays above the keyboard. A new part of the message box that must stay
+in view without the cursor calls `useKeepMessageBoxInView`.
+
 The dock's private viewport and capacity model are extracted from chat. The
 app-wide `@/keyboard/shift` module owns shared motion for the dock, portals, streams,
 terminal, explorer, and dialogs. Import only its public entry point: the provider,

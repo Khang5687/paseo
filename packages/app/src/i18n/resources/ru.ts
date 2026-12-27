@@ -416,6 +416,7 @@ export const ru: TranslationResources = {
     sendingPhotos_other: "Отправка фото {{current}} из {{count}}…",
     sendingPhotos_few: "Отправка фото {{current}} из {{count}}…",
     sendingPhotos_many: "Отправка фото {{current}} из {{count}}…",
+    comesBackToEmptyBox: "«{{message}}» вернётся сюда, когда это поле опустеет.",
     messageDeclinesRequest: "Отправка сообщения отклонит запрос выше.",
     sendInBackground: {
       notice_one: "Отправка {{count}} фото в {{chat}}",
@@ -734,6 +735,7 @@ export const ru: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Сбой карточки плагина",
     sending: "Отправка…",
     diagram: {
       diagram: "Диаграмма",
@@ -3485,6 +3487,10 @@ export const ru: TranslationResources = {
     pill_other: "Открытых вопросов: {{count}}",
     pill_few: "{{count}} открытых вопроса",
     pill_many: "{{count}} открытых вопросов",
+    pillShort_one: "{{count}} вопрос",
+    pillShort_other: "Вопросов: {{count}}",
+    pillShort_few: "{{count}} вопроса",
+    pillShort_many: "{{count}} вопросов",
     panelTitle: "Открытые вопросы",
     goWithPick: "Принять вариант",
     myPick: "Моя рекомендация:",
@@ -4735,6 +4741,11 @@ export const ru: TranslationResources = {
         label: "Скрывать предпросмотр уведомлений",
         description: "Отправлять общие push-уведомления без текста сообщений и команд",
         info: "Мобильные push-уведомления проходят через серверы Expo и Google или Apple без шифрования. Включите этот параметр, чтобы код, промпты, пути и данные плагинов оставались на устройстве.",
+      },
+      readyAtPush: {
+        label: "Готовить чат, когда приходит уведомление",
+        description:
+          "Для вопроса, разрешения или сбоя, когда приложение закрыто, не чаще одного раза в 10 минут. Тогда чат открывается быстрее.",
       },
       events: {
         title: "События",

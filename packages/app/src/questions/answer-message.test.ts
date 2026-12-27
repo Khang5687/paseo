@@ -40,8 +40,11 @@ const questions = [
 ];
 
 // The real English words, filled in the way i18next does.
-const t = (key: "questions.pill" | "questions.pillNotSent", { count }: { count: number }) => {
-  const name = key === "questions.pill" ? "pill" : "pillNotSent";
+const t = (
+  key: "questions.pill" | "questions.pillShort" | "questions.pillNotSent",
+  { count }: { count: number },
+) => {
+  const name = key.slice("questions.".length) as "pill" | "pillShort" | "pillNotSent";
   const form = count === 1 ? "one" : "other";
   return en.questions[`${name}_${form}` as const].replace("{{count}}", String(count));
 };
@@ -101,8 +104,8 @@ describe("the pill above the composer", () => {
     expect(openQuestionsPillText(questions, () => undefined, t)).toBe(
       "3 open questions · Q100 · Q101 · Q104",
     );
-    expect(openQuestionsPillText(questions, () => undefined, t, { withLabels: false })).toBe(
-      "3 open questions",
+    expect(openQuestionsPillText(questions, () => undefined, t, { isShort: true })).toBe(
+      "3 questions",
     );
   });
 });

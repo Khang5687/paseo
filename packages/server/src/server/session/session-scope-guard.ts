@@ -837,6 +837,7 @@ export const INBOUND_SCOPE_CHECKERS: {
   "agent.pause.set.request": loc,
   "usage_store.get_report.request": "deny_scoped",
   "usage_store.record_taps.request": "deny_scoped",
+  "ready_at_push.record.request": "deny_scoped",
   "agent.hidden.set.request": loc,
   "agent.owner_drafts.take.request": loc,
 };
@@ -1449,6 +1450,7 @@ const OUTBOUND_FILTERS: {
   "agent.pause.set.response": "unrestricted",
   "usage_store.get_report.response": "unrestricted",
   "usage_store.record_taps.response": "unrestricted",
+  "ready_at_push.record.response": "unrestricted",
   "agent.hidden.set.response": "unrestricted",
   "agent.owner_drafts.take.response": "unrestricted",
 };

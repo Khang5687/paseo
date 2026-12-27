@@ -403,6 +403,7 @@ export const vi: TranslationResources = {
     },
     sendingPhotos_one: "Đang gửi {{count}} ảnh…",
     sendingPhotos_other: "Đang gửi ảnh {{current}}/{{count}}…",
+    comesBackToEmptyBox: "“{{message}}” sẽ trở lại đây khi ô này trống.",
     messageDeclinesRequest: "Gửi tin nhắn sẽ từ chối yêu cầu ở trên.",
     sendInBackground: {
       notice_one: "Đang gửi {{count}} ảnh tới {{chat}}",
@@ -712,6 +713,7 @@ export const vi: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Thẻ plugin bị lỗi",
     sending: "Đang gửi…",
     diagram: {
       diagram: "Sơ đồ",
@@ -3428,6 +3430,8 @@ export const vi: TranslationResources = {
   questions: {
     pill_one: "{{count}} câu hỏi đang mở",
     pill_other: "{{count}} câu hỏi đang mở",
+    pillShort_one: "{{count}} câu hỏi",
+    pillShort_other: "{{count}} câu hỏi",
     panelTitle: "Câu hỏi đang mở",
     goWithPick: "Chọn phương án này",
     myPick: "Đề xuất của tôi:",
@@ -4609,6 +4613,11 @@ export const vi: TranslationResources = {
         label: "Ẩn nội dung xem trước của thông báo",
         description: "Gửi thông báo push chung chung, không kèm nội dung tin nhắn hay lệnh",
         info: "Thông báo push trên điện thoại đi qua máy chủ push của Expo và Google hoặc Apple mà không được mã hóa. Bật mục này để giữ mã, prompt, đường dẫn và chi tiết plugin trên thiết bị của bạn.",
+      },
+      readyAtPush: {
+        label: "Chuẩn bị sẵn đoạn chat khi có thông báo",
+        description:
+          "Khi có câu hỏi, yêu cầu quyền hoặc lỗi, lúc ứng dụng đang đóng, nhiều nhất 10 phút một lần. Đoạn chat sẽ mở nhanh hơn.",
       },
       events: {
         title: "Sự kiện",

@@ -405,6 +405,7 @@ export const fr: TranslationResources = {
     },
     sendingPhotos_one: "Envoi de {{count}} photo…",
     sendingPhotos_other: "Envoi de la photo {{current}} sur {{count}}…",
+    comesBackToEmptyBox: "« {{message}} » reviendra ici quand ce champ sera vide.",
     messageDeclinesRequest: "Envoyer un message refuse la demande ci-dessus.",
     sendInBackground: {
       notice_one: "Envoi de {{count}} photo à {{chat}}",
@@ -720,6 +721,7 @@ export const fr: TranslationResources = {
     },
   },
   message: {
+    pluginCardFailed: "Échec d’une carte de plugin",
     sending: "Envoi…",
     diagram: {
       diagram: "Diagramme",
@@ -3490,6 +3492,8 @@ export const fr: TranslationResources = {
   questions: {
     pill_one: "{{count}} question ouverte",
     pill_other: "{{count}} questions ouvertes",
+    pillShort_one: "{{count}} question",
+    pillShort_other: "{{count}} questions",
     panelTitle: "Questions ouvertes",
     goWithPick: "Prendre la suggestion",
     myPick: "Ma suggestion :",
@@ -4692,6 +4696,11 @@ export const fr: TranslationResources = {
         label: "Masquer les aperçus des notifications",
         description: "Envoyer des alertes push génériques sans texte de message ni commande",
         info: "Les notifications push mobiles transitent sans chiffrement par les serveurs d’Expo et de Google ou d’Apple. Activez cette option pour garder le code, les prompts, les chemins et les détails des plugins sur votre appareil.",
+      },
+      readyAtPush: {
+        label: "Préparer le chat à l’arrivée d’une notification",
+        description:
+          "Pour une question, une autorisation ou un échec, quand l’application est fermée, au plus une fois toutes les 10 minutes. Le chat s’ouvre alors plus vite.",
       },
       events: {
         title: "Événements",

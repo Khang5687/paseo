@@ -10,7 +10,7 @@ export interface SendTapHandlers {
   /** What covered the message box went away under his finger. */
   coverLeft: () => void;
   allowsSend: () => boolean;
-  /** `press`, for a button that takes the place of Send: it ignores a press that belongs to Send. */
+  /** `press`, for Send and the buttons that take its place: a press of the same tap does nothing. */
   guardPress: (press: () => void) => () => void;
 }
 

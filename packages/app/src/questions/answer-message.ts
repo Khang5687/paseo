@@ -91,13 +91,16 @@ const PILL_LABEL_LIMIT = 3;
 export function openQuestionsPillText(
   questions: readonly AgentOpenQuestion[],
   answerFor: (question: AgentOpenQuestion) => AgentQuestionAnswer | undefined,
-  t: (key: "questions.pill" | "questions.pillNotSent", options: { count: number }) => string,
-  { withLabels = true }: { withLabels?: boolean } = {},
+  t: (
+    key: "questions.pill" | "questions.pillShort" | "questions.pillNotSent",
+    options: { count: number },
+  ) => string,
+  { isShort = false }: { isShort?: boolean } = {},
 ): string {
-  const open = t("questions.pill", { count: questions.length });
+  const open = t(isShort ? "questions.pillShort" : "questions.pill", { count: questions.length });
   const unsent = questions.filter((question) => hasUnsentAnswer(answerFor(question))).length;
   if (unsent > 0) return `${t("questions.pillNotSent", { count: unsent })} · ${open}`;
-  const labels = withLabels ? questions.flatMap((question) => question.label ?? []) : [];
+  const labels = isShort ? [] : questions.flatMap((question) => question.label ?? []);
   const tail = labels.length > PILL_LABEL_LIMIT ? " · …" : "";
   return [open, ...labels.slice(0, PILL_LABEL_LIMIT)].join(" · ") + tail;
 }

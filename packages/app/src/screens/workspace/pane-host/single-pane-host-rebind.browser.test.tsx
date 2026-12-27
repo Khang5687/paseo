@@ -1352,24 +1352,21 @@ test("rule: a second tap where Send was does not stop the chat, and a later tap 
 
   // What takes the place of Send once the message has left the box.
   const PLACES = {
-    Stop: { runs: true, atOnce: true, send: "Send and steer", next: "", label: "Stop agent" },
-    // With the next words in the box, Send spins there and stops the chat.
-    "Send, still sending": {
+    Stop: { runs: true, atOnce: true, send: "Send and steer", label: "Stop agent" },
+    "Stop, still sending": {
       runs: true,
       atOnce: false,
       send: "Send and steer",
-      next: "next",
-      label: "Interrupt agent",
+      label: "Stop agent",
     },
     "Voice mode": {
       runs: false,
       atOnce: true,
       send: "Send message",
-      next: "",
       label: "Enable Voice mode",
     },
   };
-  for (const { runs, atOnce, send: sendLabel, next, label } of Object.values(PLACES)) {
+  for (const { runs, atOnce, send: sendLabel, label } of Object.values(PLACES)) {
     takesAtOnce = atOnce;
     await act(async () => seedAgent(A, runs ? RUNNING : { status: "idle" }));
     for (const press of Object.values(PRESSES)) {
@@ -1381,7 +1378,6 @@ test("rule: a second tap where Send was does not stop the chat, and a later tap 
           const sendAt = send.getBoundingClientRect();
           await press(send);
           expect(composerText()).toBe("");
-          if (next) await setComposerText(next);
           const spot = toolbarButton(label).getBoundingClientRect();
           expect(spot.x).toBeCloseTo(sendAt.x, 0);
           for (const gap of gaps) {
@@ -1818,8 +1814,10 @@ test.each([390, 1180])(
 
     await filmOpening(B, host.answer);
     const [atNextVisit] = await filmOpening(A, host.answer);
-    // From then on it has a row of its own.
-    expect(ends[0]! - atNextVisit!).toBeGreaterThanOrEqual(32);
+    // From then on a phone's line has room of its own; the wide row floats and takes none.
+    const room = ends[0]! - atNextVisit!;
+    if (width === 390) expect(room).toBeGreaterThanOrEqual(32);
+    else expect(room).toBe(0);
   },
 );
 

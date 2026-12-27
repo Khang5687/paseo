@@ -2,6 +2,7 @@ import type { AssistantFileLinkSource } from "@/assistant-file-links";
 import { useAssistantFileLinkResolverContext } from "@/assistant-file-links/provider";
 import { classifyForResolution } from "@/assistant-file-links/resolver";
 import { useStableEvent } from "@/hooks/use-stable-event";
+import { getHostRuntimeStore, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
 import { isAbsolutePath } from "@/utils/path";
 import { fileNameFromWebUrl, findSavedLinkCopy, type SavedLinkTarget } from "./link-copy";
@@ -11,6 +12,14 @@ export interface SavedLinkCopy {
   file: OfflineFile;
   /** True for a web link, false for a host file path. */
   web: boolean;
+  /** The lines a link like `src/router.go:46` names. */
+  lineStart?: number;
+  lineEnd?: number;
+  /**
+   * The link names a line and its host is connected: a tap opens the host's file there, not this
+   * copy, whose lines may have moved since.
+   */
+  hostShowsLine: boolean;
 }
 
 /**
@@ -28,12 +37,15 @@ export function useSavedLinkCopy(): (
     const { serverId, workspaceRoot = "", relativePathBase } = context.configRef.current;
     const resolution = classifyForResolution(source, { workspaceRoot, relativePathBase });
     let target: SavedLinkTarget | null = null;
+    let lines: { lineStart?: number; lineEnd?: number } = {};
     if (resolution.kind === "needsLookup") {
+      lines = resolution.target;
       if (serverId) target = { kind: "suffix", serverId, suffix: resolution.target.path };
     } else if (resolution.value.kind === "external") {
       const fileName = fileNameFromWebUrl(resolution.value.url);
       if (fileName) target = { kind: "name", fileName };
     } else if (resolution.value.kind === "file" && serverId) {
+      lines = resolution.value.target;
       const path = buildAbsoluteExplorerPath({
         workspaceRoot,
         entryPath: resolution.value.target.path,
@@ -44,6 +56,16 @@ export function useSavedLinkCopy(): (
     }
     if (!target) return null;
     const file = findSavedLinkCopy(files, target, messageAt);
-    return file ? { file, web: target.kind === "name" } : null;
+    if (!file) return null;
+    const { lineStart, lineEnd } = lines;
+    return {
+      file,
+      web: target.kind === "name",
+      lineStart,
+      lineEnd,
+      hostShowsLine:
+        lineStart !== undefined &&
+        isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(file.serverId)),
+    };
   });
 }

@@ -1,0 +1,12 @@
+{
+  "pr": 667,
+  "title": "feat(android): a chat that needs you is ready before you tap its notification",
+  "tests": [
+    "packages/app/modules/paseo-ready-at-push/app.plugin.test.ts",
+    "packages/app/src/notification-open/model.test.ts",
+    "packages/app/src/ready-at-push/log.test.ts",
+    "packages/app/src/ready-at-push/model.test.ts",
+    "packages/protocol/tests/validation/fork-fields.test.ts",
+    "packages/server/src/server/ready-at-push/session.test.ts"
+  ]
+}
