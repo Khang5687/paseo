@@ -7,8 +7,9 @@ function background({ isOnScreen = false } = {}) {
   let settle = { taken: () => {}, failed: (_error: Error) => {} };
   let open = () => {};
   const steps: string[] = [];
-  const news = (name: string) => () => {
+  const news = (name: string) => (_chat: unknown, signal?: AbortSignal) => {
     steps.push(name);
+    signal?.addEventListener("abort", () => steps.push("stop waiting"));
     return new Promise<void>((taken, failed) => {
       settle = { taken, failed };
     });
@@ -44,15 +45,14 @@ it("opens the link first, reads the chat, gives React time to draw, and closes t
   const { alive, steps, taken } = background();
   const outcome = alive.load(CHAT);
   expect(steps).toEqual(["open host", "read"]);
-  expect(alive.isLoading("host")).toBe(true);
-  expect(alive.isLoading("other host")).toBe(false);
+  expect(alive.isLoading()).toBe(true);
   taken();
   await vi.advanceTimersByTimeAsync(299);
   expect(steps).toEqual(["open host", "read"]);
   await vi.advanceTimersByTimeAsync(1);
   expect(await outcome).toBe("ready");
-  expect(steps).toEqual(["open host", "read", "close host"]);
-  expect(alive.isLoading("host")).toBe(false);
+  expect(steps).toEqual(["open host", "read", "stop waiting", "close host"]);
+  expect(alive.isLoading()).toBe(false);
 });
 
 it("lets the chat he left the app on take its news as if he looked, and no other", async () => {
@@ -78,6 +78,7 @@ it("ends when the host does not answer, and when it answers with an error", asyn
   const late = silent.alive.load(CHAT);
   await vi.advanceTimersByTimeAsync(14_000);
   expect(await late).toBe("too long");
+  expect(silent.steps).toContain("stop waiting");
   expect(silent.steps.at(-1)).toBe("close host");
 
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -93,7 +94,7 @@ it("is over the moment he opens the app: he may leave again before the news are 
   const { alive, open } = background({ isOnScreen: true });
   const outcome = alive.load(CHAT);
   open();
-  expect(alive.isLoading("host")).toBe(false);
+  expect(alive.isLoading()).toBe(false);
   expect(alive.isCatchingUp("host")).toBe(false);
   expect(await outcome).toBe("opened");
 });

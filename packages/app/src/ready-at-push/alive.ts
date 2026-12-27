@@ -3,14 +3,14 @@ import type { ReadyChat } from "./model";
 export type AliveOutcome = "ready" | "too long" | "opened" | "failed";
 
 interface NewsWhileAliveDeps {
-  /** Opens the link of one host. The returned function closes it, unless the app is on screen or someone needs it. */
+  /** Opens the link to one host. The returned function closes it, unless the app is on screen or someone needs it. */
   openHost: (serverId: string) => () => Promise<void>;
   /** He left the app on this chat. */
   isOnScreen: (chat: ReadyChat) => boolean;
   /** Settles once the chat he left the app on has its news. It takes them while `isCatchingUp`. */
   newsTaken: (chat: ReadyChat) => Promise<void>;
-  /** Brings a chat up to date that is not on the screen. */
-  readNews: (chat: ReadyChat) => Promise<void>;
+  /** Brings a chat up to date that is not on the screen. No longer waits for its host after `signal`. */
+  readNews: (chat: ReadyChat, signal: AbortSignal) => Promise<void>;
   /** Calls back once he opens the app. Returns the end of that. */
   onOpened: (callback: () => void) => () => void;
   mostMs: number;
@@ -32,8 +32,8 @@ export function createNewsWhileAlive(deps: NewsWhileAliveDeps) {
   }
 
   return {
-    /** Nobody looks, and the link to this host is there for the news only. */
-    isLoading: (serverId: string) => current?.serverId === serverId,
+    /** Nobody looks, and the links that are open are there for the news only. */
+    isLoading: () => current !== null,
     /** The chat he left the app on takes its news as if the app were on screen. */
     isCatchingUp: (serverId: string) => current?.serverId === serverId && current.isOnScreen,
     subscribe(listener: () => void): () => void {
@@ -53,7 +53,8 @@ export function createNewsWhileAlive(deps: NewsWhileAliveDeps) {
         setCurrent(null);
         finish("opened");
       });
-      const news = isOnScreen ? deps.newsTaken(chat) : deps.readNews(chat);
+      const waiting = new AbortController();
+      const news = isOnScreen ? deps.newsTaken(chat) : deps.readNews(chat, waiting.signal);
       setCurrent({ serverId: chat.serverId, isOnScreen });
       news.then(
         () => setTimeout(() => finish("ready"), deps.drawMs),
@@ -63,6 +64,7 @@ export function createNewsWhileAlive(deps: NewsWhileAliveDeps) {
         },
       );
       const outcome = await over;
+      waiting.abort();
       clearTimeout(tooLong);
       stopWaiting();
       setCurrent(null);

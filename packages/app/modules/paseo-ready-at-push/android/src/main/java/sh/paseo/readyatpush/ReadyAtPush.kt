@@ -117,9 +117,10 @@ internal object ReadyAtPush {
 
   /** `intent` is what brought him back to an app that was open: none for the icon. */
   fun cameBack(context: Context, intent: Intent?) {
+    // Also a job that still waits for its notification.
+    ReadyJob.windowOpened()
     if (!ReadyLog.awaitsReturn) return
     try {
-      ReadyJob.windowOpened()
       ReadyLog.opened(context, null, howOpened(intent))
     } catch (error: Exception) {
       Log.w(TAG, "Could not note how the app was opened", error)

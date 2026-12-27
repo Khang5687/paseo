@@ -33,6 +33,9 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   /** The intent the activity got since it was last in front. */
   private var newIntent: Intent? = null
 
+  /** Android made a new activity, so its first intent is what brought him. */
+  private var isNewActivity = false
+
   /** Tells the host again that the activity on the screen is there. */
   private var resumeAgain: (() -> Unit)? = null
 
@@ -110,6 +113,7 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
       newActivity = context
       lostTap = context.intent?.takeIf(ReadyAtPush::isTap)
     }
+    isNewActivity = true
     val given = built
     val isFirst = !hadWindow
     built = null
@@ -137,8 +141,10 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
     isInFront = true
     val note = noteOpening
     noteOpening = null
-    if (note != null) note(newIntent ?: activity?.intent)
-    else if (activity != null) ReadyAtPush.cameBack(activity, newIntent)
+    val intent = newIntent ?: activity?.intent?.takeIf { isNewActivity }
+    isNewActivity = false
+    if (note != null) note(intent)
+    else if (activity != null) ReadyAtPush.cameBack(activity, intent)
   }
 
   private fun windowIsAway() {

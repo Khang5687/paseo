@@ -18,7 +18,7 @@ interface Links {
   holdSocketsOpen(): () => void;
   closeSocketsNow(): void;
   openWhileHidden(serverId: string): () => Promise<void>;
-  readAgentNews(serverId: string, agentId: string): Promise<void>;
+  readAgentNews(serverId: string, agentId: string, signal: AbortSignal): Promise<void>;
 }
 
 /** Calls back once the app is on the screen. Returns the end of that. */
@@ -47,12 +47,17 @@ const newsWhileAlive = createNewsWhileAlive({
   openHost: (serverId) => links?.openWhileHidden(serverId) ?? (async () => {}),
   isOnScreen: ({ serverId, agentId }) =>
     useSessionStore.getState().sessions[serverId]?.viewedTimelineSync?.isVisible(agentId) === true,
-  newsTaken: ({ serverId, agentId }) =>
-    new Promise((resolve) => {
+  newsTaken: async ({ serverId, agentId }) => {
+    await new Promise<void>((resolve) => {
       announcedNews.add(serverId, agentId);
       announcedNews.onceTaken(serverId, agentId, resolve);
-    }),
-  readNews: async ({ serverId, agentId }) => links?.readAgentNews(serverId, agentId),
+    });
+    const timelines = useSessionStore.getState().sessions[serverId]?.viewedTimelineSync;
+    const error = timelines?.getAgentTimelineError(agentId);
+    if (error) throw new Error(error);
+  },
+  readNews: async ({ serverId, agentId }, signal) =>
+    links?.readAgentNews(serverId, agentId, signal),
   onOpened: onAppOpened,
   mostMs: MOST_MS,
   drawMs: DRAW_MS,
@@ -109,11 +114,11 @@ export function isGettingReady(serverId: string): boolean {
 }
 
 /**
- * Work at a push runs, and nobody looks. The host must not hear of him then: it would take him for
- * present and send the next notification into the app, where nobody sees it.
+ * Work at a push runs, and nobody looks. No host may hear of him then: it would take him for present
+ * and send the next notification into the app, where nobody sees it.
  */
-export function isUnattended(serverId: string): boolean {
-  return readyAtPush.isGettingReady() || newsWhileAlive.isLoading(serverId);
+export function isUnattended(): boolean {
+  return readyAtPush.isGettingReady() || newsWhileAlive.isLoading();
 }
 
 function subscribeGettingReady(listener: () => void): () => void {

@@ -40,7 +40,7 @@ Android can end the app before that when it needs the memory. The tap is then a 
 
 The same receiver, the same job. It starts the headless task in the engine that is there, with the chat in the task's data, and `newsWhileAlive.load` (`alive.ts`) does the rest:
 
-1. `openWhileHidden` (`host-runtime.ts`) opens the link of the host that sent the push, and of no other.
+1. `openWhileHidden` (`host-runtime.ts`) opens the link to the host that sent the push, and to the host in between when it is reached through another one.
 2. A chat that is not on the screen you left takes its news through `readAhead`, as the chats read ahead do: into memory when it is loaded there, else into the saved copy. The answer also brings the chat's own row, which holds the question card. The chat you left the app on takes them as if you looked (`isCatchingUp`).
 3. The saved copy is written, the link is closed, the job ends. The limits are those of the closed app: 14 s here, 20 s for Android.
 
@@ -49,8 +49,8 @@ Nothing is opened, no page changes and no chat is marked read: that all needs a 
 What to know before you change it:
 
 - **The first line opens the link.** JavaScript's timers stand still in the background and go on when the task starts. The timer that closes the links 10 s after you left may still wait there. It leaves them alone once somebody holds them.
-- **A link that should be closed by now is not trusted.** Android cuts the links of an app at rest without a word, and the client needs 10 s to notice. So `openWhileHidden` closes what is past its time and opens a new one. Links held for photos stay.
-- **The host must not hear of you.** On a new link the app tells when you last touched it. For three minutes after a touch the host shows alerts in the app instead of sending a push, and a hidden app shows none: the next chat that asks would stay silent. `isUnattended` keeps that message back, in both kinds of work, until you open the app.
+- **A link that should be closed by now is not trusted.** Android cuts the links of an app at rest without a word, and the client needs 10 s to notice. So `openWhileHidden` closes what is past its time and opens a new one. Links held for photos stay. When one of those is dead, the work fails and the tap works as without it.
+- **No host may hear of you.** On a new link the app tells its host when you last touched it. For three minutes after a touch the host shows alerts in the app instead of sending a push, and a hidden app shows none: the next chat that asks would stay silent. `isUnattended` keeps that message back, in both kinds of work, until you open the app.
 - **You tap while the answer is on its way:** the opening chat asks the same question, and `fetchAgentTimelineOnce` lets it join the first one.
 
 ## Nobody has seen it yet

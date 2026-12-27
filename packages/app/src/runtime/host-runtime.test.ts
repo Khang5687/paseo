@@ -4248,7 +4248,10 @@ describe("HostRuntimeStore", () => {
     }
   });
 
-  async function startTwoRelayHosts(backgroundPolicy: HostRuntimeBackgroundPolicy) {
+  async function startTwoRelayHosts(
+    backgroundPolicy: HostRuntimeBackgroundPolicy,
+    { isBRouted = false } = {},
+  ) {
     const relay = (suffix: string): HostConnection => ({
       id: `relay:relay-${suffix}.paseo.sh:443`,
       type: "relay",
@@ -4256,7 +4259,9 @@ describe("HostRuntimeStore", () => {
       daemonPublicKeyB64: `pk_${suffix}`,
     });
     const hostAConnection = relay("a");
-    const hostBConnection = relay("b");
+    const hostBConnection: HostConnection = isBRouted
+      ? { id: "via:srv_a", type: "routed", originServerId: "srv_a" }
+      : relay("b");
     const hostA = makeHost({
       serverId: "srv_a",
       connections: [hostAConnection],
@@ -4418,6 +4423,23 @@ describe("HostRuntimeStore", () => {
       expect(suspends(world)).toEqual([1, 1]);
       await close();
       expect(suspends(world)).toEqual([2, 1]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("news at a push: opens the host in between too", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY, { isBRouted: true });
+    try {
+      world.changeAppState("background");
+      vi.advanceTimersByTime(60_000);
+      const close = world.store.openWhileHidden("srv_b");
+      expect(world.clients.map((client) => client.getConnectionState().status)).toEqual([
+        "connected",
+        "connected",
+      ]);
+      await close();
+      expect(suspends(world)).toEqual([2, 2]);
     } finally {
       world.dispose();
     }

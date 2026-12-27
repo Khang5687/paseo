@@ -211,7 +211,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     client,
     focusedAgentId,
     focusedTerminalId,
-    isUnattended: () => isUnattended(serverId),
+    isUnattended,
   });
   useEffect(
     () => startPushNotifications({ client, serverId, queryClient }),
