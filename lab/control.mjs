@@ -206,35 +206,45 @@ async function straightAway(title, key, letters, behind, gap, slow = false) {
   check(`${key} ${letters} ${behind} ${gap}`, fine);
   if (left) await clear();
 }
-/** Two different messages. Send closes the keyboard, so he taps the box `pause` ms later and types. */
+/**
+ * Two different messages. Send closes the keyboard, so he taps the box again, types, and taps Send
+ * once the word is there. The emulator is slow, so each step waits for what it needs on the glass.
+ */
 async function twoMessages(title, key, first, second, pause, slow = false) {
   const one = await type(first);
   if (slow) await sleep(late * 3 + 1500);
   const before = await received(title);
+  await ask("written");
   const start = Date.now();
-  touch([{ at: sendAt, down: 0, up: 50 }, { at: boxAt, down: pause, up: pause + 50 }]);
-  for (let i = 0; i < 20 && !keyboardUp(); i += 1) await sleep(50);
-  await sleep(350);
+  touch([{ at: sendAt, down: 0, up: 50 }, { at: sendAt, down: 100, up: 150 }]);
+  await sleep(pause);
+  await openKeyboard();
+  const log = await ask("written");
+  touch(keysAt(second, 90));
+  let word = "";
+  for (let quiet = 0, i = 0; quiet < 2 && i < 60; i += 1) {
+    await sleep(80);
+    const news = await ask("written");
+    log.push(...news);
+    const typed = news.findLast(([, what]) => what === "change");
+    if (typed) word = typed[2].trim().normalize();
+    quiet = typed || !word ? 0 : quiet + 1;
+  }
   if (slow) picture(`${key.replaceAll(" ", "-")}-typing-second`);
-  const letters = keysAt(second, 90);
-  const again = letters.at(-1).up + 120;
-  touch([...letters, { at: sendAt, down: again, up: again + 50 }]);
   const took = Date.now() - start;
+  touch([{ at: sendAt, down: 0, up: 50 }, { at: sendAt, down: 100, up: 150 }]);
   if (slow) {
-    await sleep(400);
+    await sleep(300);
     picture(`${key.replaceAll(" ", "-")}-second-sent`);
-    await sleep(3300);
-    picture(`${key.replaceAll(" ", "-")}-sending`);
   }
   await settle(title, slow);
-  const log = await ask("written");
+  log.push(...(await ask("written")));
   const got = (await received(title)).slice(before.length);
   const left = shown();
-  const sent = log.filter(([, what]) => what === "send").map(([, , text]) => text.trim().normalize());
-  console.log(`${key} pause ${pause}, second Send after about ${took} ms; "${one}" then ${second}: arrived ${JSON.stringify(got)}; box "${left}"; ${line(log)}`);
+  console.log(`${key}, second Send after ${took} ms; "${one}" then "${word}": arrived ${JSON.stringify(got)}; box "${left}"; ${line(log)}`);
   count(key, "pairs");
-  const fine = got.length === 2 && got[0] === one && sent[1] === got[1] && got[1] !== one && !left;
-  count(key, fine ? "both once, in order" : `arrived ${got.length}, box ${left ? "not empty" : "empty"}`);
+  const fine = got.length === 2 && got[0] === one && got[1] === word && !left;
+  count(key, fine ? "both once, in order, box empty" : `arrived ${got.length}, box ${left ? "not empty" : "empty"}`);
   check(`${key} ${first} ${second} ${pause}`, fine);
   if (left) await clear();
 }
@@ -251,6 +261,7 @@ let hasGlass = false;
 for (const variant of variants) {
   shift = null;
   late = 0;
+  let open = `${variant} quiet`;
   const step = async (name, run) => {
     try {
       await run();
@@ -258,13 +269,20 @@ for (const variant of variants) {
       failures.push(`${variant} ${name}`);
       console.log(variant, name, "FAILED", error.stack?.slice(0, 900));
       picture(`${variant}-${name.replaceAll(" ", "-")}-failed`);
+      // Start again from a clean app, so one failure does not spoil what follows.
+      const wasLate = late;
       late = 0;
-      await sleep(8000);
-      if (keyboardUp()) await clear();
-      await ask("written").catch(() => {});
+      await launch();
+      await ask("go", { serverId, workspaceId: chats[open] });
+      await sleep(5000);
+      if (shown()) await clear();
+      await ask("written");
+      late = wasLate;
+      await sleep(late * 2);
     }
   };
   const go = async (title) => {
+    open = title;
     if (keyboardUp()) shell("input keyevent 4");
     await sleep(800);
     await ask("go", { serverId, workspaceId: chats[title] });
@@ -310,7 +328,7 @@ for (const variant of variants) {
     const quick = pick("mootj hai ba boons nawm saus bayr tams chins muwowif", "one two three four five six seven eight nine ten");
     for (const [i, letters] of quick.entries())
       await step(`straight ${letters}`, () => straightAway(quiet, `${variant} Send straight behind the last letter`, letters, [10, 40, 80, 120, 200][i % 5], GAPS[i]));
-    for (const [i, pause] of [300, 600, 1200, 300, 600, 1200].entries())
+    for (const [i, pause] of [600, 900, 1200, 600, 900].entries())
       await step(`pair ${i}`, () => twoMessages(quiet, `${variant} two messages, normal line`, quick[i], quick[i + 1], pause));
     late = 2000;
     await sleep(3000);
@@ -318,7 +336,8 @@ for (const variant of variants) {
       await step(`slow ${letters}`, () => doubleTap(quiet, `${variant} slow line`, letters, [40, 60, 90, 120, 150][i], { slow: true }));
     for (const [i, letters] of pick("nhanh voij gaaps", "quick rush hurry").entries())
       await step(`slow straight ${letters}`, () => straightAway(quiet, `${variant} slow line, Send straight behind the last letter`, letters, [10, 60, 120][i], [40, 90, 150][i], true));
-    for (const [i, pause] of [300, 600, 1200, 300].entries())
+    late = 3000;
+    for (const [i, pause] of [600, 900, 1200, 600].entries())
       await step(`slow pair ${i}`, () => twoMessages(quiet, `${variant} two messages, slow line`, quick[i + 4], quick[i + 5], pause, true));
     await step("on its way picture", async () => {
       await type(quick[2]);
