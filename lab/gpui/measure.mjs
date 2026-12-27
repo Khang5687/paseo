@@ -376,7 +376,12 @@ async function calibrate() {
         await app.tapText("Allow").catch((e) => log(`allow: ${e.message.slice(0, 80)}`));
         await sleep(2000);
       }
-      const first = await rectOf(app, rowId("longA"));
+      let first = await rectOf(app, rowId("longA"), 6);
+      if (!first) {
+        // The GPUI app starts with the chat list closed, like a phone.
+        await app.tapId("menu-button").catch((e) => log(`list: ${e.message.slice(0, 80)}`));
+        first = await rectOf(app, rowId("longA"), 20);
+      }
       writeFileSync(path.join(out, `cal-${name}.txt`), await app.texts());
       if (!first) throw new Error("no chat rows; see the pictures");
       await app.click(first);

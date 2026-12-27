@@ -2,6 +2,5 @@ BUILD_RUN=52168551950
 ROUNDS=1
 PICTURES=1
 TELEX=1
-# our own JS with stand-ins for the phone parts
-# sign by hand
-# do not wait for idle
+LIVE=1
+# a held Mac
