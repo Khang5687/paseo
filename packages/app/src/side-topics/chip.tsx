@@ -6,6 +6,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { pillStyles } from "@/components/ui/pill";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { usePillRowPress } from "@/composer/pill-row-taps";
 import { useComposerPillBody, useSharesPillRow } from "@/composer/pill-styles";
 import { sideTopicsChip, type SideTopicsChip as SideTopicsChipState } from "./model";
 import { useAgentSideTopics, useHostSupportsSideTopics } from "./store";
@@ -55,6 +56,7 @@ function ChipPill({
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
   const pillBody = useComposerPillBody();
+  const handlePress = usePillRowPress(onPress);
   const bodyStyle = useMemo(
     () => [pillBody, isHovered && pillStyles.bodyActive],
     [isHovered, pillBody],
@@ -67,7 +69,7 @@ function ChipPill({
       testID="btw-chip"
       accessibilityRole="button"
       accessibilityLabel={chip.hasNew ? t("btw.chipNew", { label }) : label}
-      onPress={onPress}
+      onPress={handlePress}
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
       style={bodyStyle}

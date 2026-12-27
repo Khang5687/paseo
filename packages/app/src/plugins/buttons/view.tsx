@@ -36,6 +36,7 @@ import {
   iconButtonChromeStyle,
   type IconButtonChromeState,
 } from "@/components/ui/icon-button-chrome";
+import { usePillRowPress, usePillRowTap } from "@/composer/pill-row-taps";
 import { useComposerPillBody } from "@/composer/pill-styles";
 import { Pill, PILL_ICON_SIZE, type PillProps } from "@/components/ui/pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -116,7 +117,8 @@ function ButtonIcon({ view, icon }: { view: ButtonView; icon: PluginButtonIcon }
 
 /** A composer pill that opens its button's menu or popover above it. */
 function ComposerMenuPill({ ref, onPress, disabled, accessibilityState, ...props }: PillProps) {
-  const trigger = useMenuTrigger({ ref, disabled: Boolean(disabled), onPress });
+  const allowsPress = usePillRowTap();
+  const trigger = useMenuTrigger({ ref, disabled: Boolean(disabled), onPress, allowsPress });
   const state = useMemo(
     () => ({ ...accessibilityState, expanded: trigger.open }),
     [accessibilityState, trigger.open],
@@ -287,6 +289,7 @@ function ButtonControl({ view }: { view: ButtonView }) {
   if (composer) label = button.label ?? button.title;
   else if (props.layout.compact) label = undefined;
   const press = useCallback(() => pressButton(view, []), [view]);
+  const pressPill = usePillRowPress(press);
   const setOpen = useCallback(
     (open: boolean) => pluginButtonStore.setOpen(entry.key, open),
     [entry.key],
@@ -344,7 +347,7 @@ function ButtonControl({ view }: { view: ButtonView }) {
     trigger = expanded ? (
       <ComposerMenuPill {...pillProps} />
     ) : (
-      <Pill {...pillProps} onPress={press} />
+      <Pill {...pillProps} onPress={pressPill} />
     );
   } else {
     const contents = (

@@ -3,6 +3,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { PILL_HEIGHT, pillStyles } from "@/components/ui/pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { SPACING } from "@/styles/theme";
+import type { PillRowTaps } from "./pill-row-taps";
 import { COMPOSER_STATUS_LINE_HEIGHT, useComposerStatusLine } from "./status-line";
 
 export const COMPOSER_PILL_CLEARANCE = {
@@ -52,6 +53,8 @@ export interface ComposerPillRow {
   pillsWidth: number | null;
   /** Scrolls the row back to its first pills, for a pill that says what he has just done. */
   showStart: () => void;
+  /** Where he tapped the row last. */
+  taps: PillRowTaps;
 }
 
 /** The row of pills above the message box; null for a pill that stands anywhere else. */
