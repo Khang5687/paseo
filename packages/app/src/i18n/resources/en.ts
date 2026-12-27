@@ -391,6 +391,7 @@ export const en = {
     },
     sendingPhotos_one: "Sending {{count}} photo…",
     sendingPhotos_other: "Sending {{current}} of {{count}} photos…",
+    comesBackToEmptyBox: "“{{message}}” comes back here once this box is empty.",
     messageDeclinesRequest: "Sending a message says no to the request above.",
     sendInBackground: {
       notice_one: "Sending {{count}} photo to {{chat}}",

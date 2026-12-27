@@ -133,6 +133,7 @@ import {
   resolvePromptResetKey,
   shouldResetPromptInput,
   resolveMessageInputEnterAction,
+  resolveCaretBelow,
   resolveRetainedSelection,
   resolveSendNowBehavior,
   resolveShouldSubmitOnEnter,
@@ -1653,7 +1654,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       if (resetInput) {
         textInputRef.current?.reset();
       } else if (textReplacement.kind === "replace") {
-        textInputRef.current?.replaceText(textReplacement.text);
+        const caret = resolveCaretBelow(textReplacement, oldEnd, live);
+        if (caret) selectionRef.current = caret;
+        textInputRef.current?.replaceText(textReplacement.text, caret);
       }
       if (textReplacement.kind !== "replace") {
         // The editor holds this text with a fresh history, from its keys or the reset above.

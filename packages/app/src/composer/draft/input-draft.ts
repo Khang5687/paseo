@@ -152,13 +152,14 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
   );
 
   const publishTextReplacement = useCallback(
-    (kind: "hydrated" | "replace" | "remote", nextText: string) => {
+    (kind: "hydrated" | "replace" | "remote", nextText: string, isAboveCaret = false) => {
       textReplacementRevisionRef.current += 1;
       setTextReplacement({
         kind,
         key: `${draftKey}:${textReplacementRevisionRef.current}`,
         documentKey: draftKey,
         text: nextText,
+        isAboveCaret,
       });
     },
     [draftKey, setTextReplacement],
@@ -213,7 +214,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
       const held = store.getDraftInput(draftKey) ?? EMPTY_DRAFT;
       const draft = place === "above" ? joinDrafts(returned, held) : joinDrafts(held, returned);
       store.saveDraftInput({ draftKey, draft });
-      publishTextReplacement("replace", draft.text);
+      publishTextReplacement("replace", draft.text, place === "above");
     },
     [draftKey, publishTextReplacement],
   );
