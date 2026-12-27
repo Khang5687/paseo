@@ -650,6 +650,7 @@ async function varied(variant) {
   const words = async () => (await ask("texts")).map((text) => text.words);
   await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
   await ask("skin", { skin: "bright" });
+  if (LAB.startsWith("vl")) return await lineLinks();
   await step("password", async () => {
     await openFromChat("password.pdf");
     picture(at("password"));
@@ -668,10 +669,13 @@ async function varied(variant) {
     }
     console.log(at("bad-pages"), JSON.stringify((await words()).slice(-6)), "frames at rest", await framesWhileStill());
   });
-  const line = async (link, name) => {
+  async function line(link, name) {
     await tapText(new RegExp(`^${link}$`), { side: "left" });
     await sleep(5000);
     picture(at(name));
+    console.log(at(name), "frames in 4 s at rest", await framesWhileStill());
+    const row = (await nodes()).find((node) => new RegExp(`line${link.split(":")[1]} = `).test(node.text));
+    console.log(at(name), "line sits at", JSON.stringify(row));
     const shown = texts().filter((text) => /^export const line/.test(text)).map((text) => Number(text.match(/\d+/)[0]));
     const wanted = Number(link.split(":")[1]);
     console.log(at(name), "wanted", wanted, "shows", shown[0], "to", shown.at(-1), shown.includes(wanted) ? "OK" : "WRONG");
@@ -712,7 +716,9 @@ async function varied(variant) {
       console.log(shell("logcat -d -s LabCloud:I | cut -c34-").trim());
     });
   }
-  await step("lines", async () => {
+  await lineLinks();
+  async function lineLinks() {
+    await step("lines", async () => {
     await ask("forget");
     for (const [link, name] of [["long.ts:300", "line-1"], ["long.ts:20", "line-2"], ["long.ts:300", "line-3"]]) {
       await launch();
@@ -730,7 +736,9 @@ async function varied(variant) {
     shell("input swipe 540 1900 540 900 700");
     await sleep(1500);
     picture(at("line-5-dragged"));
+    console.log(at("line-5-dragged"), "frames in 4 s at rest", await framesWhileStill());
   });
+  }
 }
 async function pdfs(variant, link) {
   const at = (step) => `${variant}-${link}-pdf-${step}`;
