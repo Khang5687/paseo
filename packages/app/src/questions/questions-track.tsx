@@ -29,6 +29,7 @@ import { AllPicksButton } from "./all-picks-button";
 import { AnswersFooter } from "./answers-footer";
 import { focusFirstOpenAnswer } from "./move-on";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
+import { hostReadsGoWithPick } from "./host-reads-go-with-pick";
 import { sendQuestionAnswers } from "./send-answers";
 import { listAgentPicks } from "./take-picks";
 
@@ -226,8 +227,13 @@ function OpenQuestionsPanel({
   }, [agentId, answers, questions, serverId, settings, t, toast]);
 
   const getCopyText = useCallback(
-    () => buildAnswerMessage(questions, (question) => answers.get(question.id))?.text ?? null,
-    [answers, questions],
+    () =>
+      buildAnswerMessage(
+        questions,
+        (question) => answers.get(question.id),
+        hostReadsGoWithPick(serverId),
+      )?.text ?? null,
+    [answers, questions, serverId],
   );
 
   return (

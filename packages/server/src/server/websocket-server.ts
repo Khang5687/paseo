@@ -4140,6 +4140,8 @@ export class VoiceAssistantWebSocketServer {
         questionAnswered: true,
         // COMPAT(questionClose): fork, tools outside the chat close open questions by label.
         questionClose: true,
+        // COMPAT(questionGoWithPick): fork, a tapped pick's "go with" line answers.
+        questionGoWithPick: true,
         // COMPAT(ownerTodos): fork, the owner's to-dos from agent replies, ticked off with Done.
         ownerTodos: true,
         // COMPAT(ownerTodoCommands): fork, command to-dos make the chat wait; Run reports its exit.

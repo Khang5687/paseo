@@ -175,7 +175,10 @@ test.describe("phone width", () => {
       // instead of booting the app a second time.
       await section.getByTestId(`needs-you-open-${workspace.workspaceId}`).tap();
       const sent = page.getByTestId("user-message").filter({ hasText: "Q105" });
-      await expect(sent).toContainText("Q105 (Sidebar order and icons) yes", { timeout: 30_000 });
+      await expect(sent).toContainText(
+        `Q105 (Sidebar order and icons) go with the agent's pick "the project strip first, with square icons"`,
+        { timeout: 30_000 },
+      );
       await expect(sent).not.toContainText("Q100");
       await expect(sent).not.toContainText("round icons");
 

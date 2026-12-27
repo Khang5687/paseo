@@ -6532,6 +6532,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(questionClose): fork. Closes an agent's open questions by label from outside the
         // chat (agent.question.close). Without it, only the chat closes them.
         questionClose: z.boolean().optional(),
+        // COMPAT(questionGoWithPick): fork, added 2026-12-28, remove gate after 2027-06-28. Daemon
+        // takes `go with the agent's pick "<pick>"` as an answer. Without it the app sends
+        // `yes: the agent's pick "<pick>"`.
+        questionGoWithPick: z.boolean().optional(),
         workspaceSortTimes: z.boolean().optional(),
         // COMPAT(canonicalSubmittedPrompts): added in v0.2.6, remove gate after 2027-01-30.
         canonicalSubmittedPrompts: z.boolean().optional(),
