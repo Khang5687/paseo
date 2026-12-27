@@ -9,6 +9,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { LigaturesAddon } from "@xterm/addon-ligatures/lib/addon-ligatures.mjs";
 import { Terminal, type IBufferRange, type ITheme, type IMarker } from "@xterm/xterm";
 import type { TerminalCharacterWidths } from "../character-widths";
+import { HIDDEN_TERMINAL_OUTPUT_BEAT_MS, HIDDEN_TERMINAL_OUTPUT_LIMIT } from "../hidden-output";
 import {
   type TerminalInputModeState,
   TerminalInputModeTracker,
@@ -338,6 +339,10 @@ export class TerminalEmulatorRuntime {
   // after another barrier it's false and the barrier applies immediately, saving a parse
   // cycle of latency. Cleared when a barrier starts (it gates every write before it).
   private hasUngatedWrites = false;
+  private presented = true;
+  // Plain output that arrived while nobody could see the terminal waits in outputOperations.
+  private heldOutputBytes = 0;
+  private heldOutputTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly inputModeDecoder = new TextDecoder();
   private suppressInput = false;
   // The latest user input event the host saw; its eventPhase is NONE once dispatch ends.
@@ -353,6 +358,7 @@ export class TerminalEmulatorRuntime {
       return;
     }
 
+    if (this.presented) this.releaseHeldOutput();
     this.fitAndEmitResize?.({ forceRefresh: true, shouldClaim: false });
     if (typeof window.requestAnimationFrame === "function") {
       window.requestAnimationFrame(() => {
@@ -1020,6 +1026,40 @@ export class TerminalEmulatorRuntime {
       suppressInput: input.suppressInput ?? false,
       ...(input.onCommitted ? { onCommitted: input.onCommitted } : {}),
     });
+    if (!input.suppressInput && this.isHidden()) {
+      this.heldOutputBytes += input.data.length;
+      if (this.heldOutputBytes < HIDDEN_TERMINAL_OUTPUT_LIMIT) {
+        this.heldOutputTimer ??= setTimeout(
+          () => this.releaseHeldOutput(),
+          HIDDEN_TERMINAL_OUTPUT_BEAT_MS,
+        );
+        return;
+      }
+    }
+    this.releaseHeldOutput();
+  }
+
+  /** Whether the terminal is on screen in its window. Hidden terminals parse output in batches. */
+  setPresented(presented: boolean): void {
+    if (this.presented === presented) return;
+    this.presented = presented;
+    if (!this.isHidden()) this.releaseHeldOutput();
+  }
+
+  private isHidden(): boolean {
+    return (
+      !this.presented || (typeof document !== "undefined" && document.visibilityState === "hidden")
+    );
+  }
+
+  private clearHeldOutputTimer(): void {
+    if (this.heldOutputTimer !== null) clearTimeout(this.heldOutputTimer);
+    this.heldOutputTimer = null;
+    this.heldOutputBytes = 0;
+  }
+
+  private releaseHeldOutput(): void {
+    this.clearHeldOutputTimer();
     this.processOutputQueue();
   }
 
@@ -1030,7 +1070,7 @@ export class TerminalEmulatorRuntime {
       suppressInput: false,
       ...(input?.onCommitted ? { onCommitted: input.onCommitted } : {}),
     });
-    this.processOutputQueue();
+    this.releaseHeldOutput();
   }
 
   paste(text: string): void {
@@ -1063,7 +1103,7 @@ export class TerminalEmulatorRuntime {
       this.write({ data: event.data, suppressInput: true });
     } else {
       this.outputOperations.push({ type: "fit", data: EMPTY_TERMINAL_OUTPUT });
-      this.processOutputQueue();
+      this.releaseHeldOutput();
     }
   }
 
@@ -1081,7 +1121,7 @@ export class TerminalEmulatorRuntime {
       suppressInput: true,
       ...(input.onCommitted ? { onCommitted: input.onCommitted } : {}),
     });
-    this.processOutputQueue();
+    this.releaseHeldOutput();
   }
 
   private deferReplayResize(input?: TerminalResizeRequest): boolean {
@@ -1222,6 +1262,7 @@ export class TerminalEmulatorRuntime {
 
   unmount(): void {
     this.releaseFindOutputAnchor();
+    this.clearHeldOutputTimer();
     this.clearInFlightOutputTimeout();
     const inFlightOperation = this.inFlightOutputOperation;
     this.inFlightOutputOperation = null;

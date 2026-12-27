@@ -1,3 +1,4 @@
+import "@xterm/xterm/css/xterm.css";
 import { page, userEvent } from "@vitest/browser/context";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TerminalInputModeState } from "@getpaseo/protocol/terminal-input-mode";
@@ -1031,4 +1032,76 @@ it("defers layout fit until all replay chunks commit", async () => {
   expect(latestSize(mounted.sizes)).toMatchObject({ shouldClaim: true, forceClaim: true });
   mounted.runtime.resize({ shouldClaim: true, forceClaim: true });
   expect(getBrowserTerminal().cols).toBe(latestSize(mounted.sizes).cols);
+});
+
+describe("a hidden terminal", () => {
+  async function mountWithHistory() {
+    await page.viewport(900, 600);
+    const mounted = createTerminalHost({ width: 720, height: 360 });
+    await settleMountRefits();
+    await new Promise<void>((resolve) =>
+      mounted.runtime.write({
+        data: terminalOutput("history\r\n".repeat(100)),
+        onCommitted: resolve,
+      }),
+    );
+    const terminal = window.__paseoTerminal;
+    if (!terminal) throw new Error("Expected xterm to be exposed for browser test inspection");
+    terminal.focus();
+    await nextFrame();
+    return { mounted, terminal };
+  }
+
+  function setVisible(mounted: MountedTerminal, visible: boolean): void {
+    mounted.root.style.display = visible ? "" : "none";
+    mounted.runtime.setPresented(visible);
+  }
+
+  function linesAboveCursor(terminal: NonNullable<Window["__paseoTerminal"]>): string[] {
+    const { active } = terminal.buffer;
+    const cursorRow = active.baseY + active.cursorY;
+    return [5, 4, 3, 2, 1].map(
+      (above) => active.getLine(cursorRow - above)?.translateToString(true) ?? "",
+    );
+  }
+
+  it("parses nothing per chunk and first draws with everything it received", async () => {
+    const { mounted, terminal } = await mountWithHistory();
+    setVisible(mounted, false);
+    await nextFrame();
+    await nextFrame();
+    // xterm stops its cursor blink on blur, which the browser sends when the textarea is hidden.
+    expect(terminal.element?.classList.contains("focus")).toBe(false);
+
+    let parses = 0;
+    terminal.onWriteParsed(() => {
+      parses += 1;
+    });
+    for (let index = 0; index < 5; index += 1) {
+      mounted.runtime.write({ data: terminalOutput(`hidden ${index}\r\n`) });
+      await nextFrame();
+    }
+    expect(parses).toBe(0);
+
+    const draws: string[][] = [];
+    terminal.onRender(() => {
+      draws.push(linesAboveCursor(terminal));
+    });
+    setVisible(mounted, true);
+    await waitFor({ predicate: () => draws.length > 0 });
+    expect(draws[0]).toEqual(["hidden 0", "hidden 1", "hidden 2", "hidden 3", "hidden 4"]);
+  });
+
+  it("keeps the scroll position and selection", async () => {
+    const { mounted, terminal } = await mountWithHistory();
+    terminal.select(0, 52, 7);
+    terminal.scrollToLine(50);
+    setVisible(mounted, false);
+    mounted.runtime.write({ data: terminalOutput("hidden\r\n".repeat(5)) });
+    const bottom = terminal.buffer.active.baseY;
+    setVisible(mounted, true);
+    await waitFor({ predicate: () => terminal.buffer.active.baseY === bottom + 5 });
+    expect(terminal.buffer.active.viewportY).toBe(50);
+    expect(terminal.getSelection()).toBe("history");
+  });
 });

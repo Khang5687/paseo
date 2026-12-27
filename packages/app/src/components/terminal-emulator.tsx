@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   type CSSProperties,
@@ -54,6 +55,7 @@ export default function TerminalEmulator({
   terminalTheme,
   scrollbackLines,
   characterWidths,
+  isPresented = true,
   fontFamily,
   fontSize,
   swipeGesturesEnabled = false,
@@ -96,6 +98,8 @@ export default function TerminalEmulator({
   scrollbackLinesRef.current = scrollbackLines;
   const characterWidthsRef = useRef(characterWidths);
   characterWidthsRef.current = characterWidths;
+  const isPresentedRef = useRef(isPresented);
+  isPresentedRef.current = isPresented;
   fontFamilyRef.current = fontFamily;
   fontSizeRef.current = fontSize;
   const themeKey = useMemo(() => Object.values(terminalTheme).join("|"), [terminalTheme]);
@@ -205,6 +209,11 @@ export default function TerminalEmulator({
   useEffect(() => {
     runtimeRef.current?.setCharacterWidths({ widths: characterWidths });
   }, [characterWidths]);
+
+  // Output held while hidden has to reach xterm before the frame that shows the terminal again.
+  useLayoutEffect(() => {
+    runtimeRef.current?.setPresented(isPresented);
+  }, [isPresented]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -340,6 +349,7 @@ export default function TerminalEmulator({
     runtime.setPendingModifiers({ pendingModifiers: pendingModifiersRef.current });
     runtime.setNoteHighlights(noteHighlightsRef.current);
     runtime.setCharacterWidths({ widths: characterWidthsRef.current });
+    runtime.setPresented(isPresentedRef.current);
     runtime.mount({
       root,
       host,

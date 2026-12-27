@@ -1,5 +1,5 @@
 import { createTerminalResizePolicy, updateTerminalResizePolicy } from "./terminal-resize-policy";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import {
   createNativeHeadlessTerminal,
@@ -70,6 +70,7 @@ function createScreenRestorer(
   const frameRecorder = createFrameRecorder();
   let screen: TerminalScreenState | null = null;
   const drain = createNativeTerminalOutputDrain({
+    flushWrites: () => {},
     restoreSize: () => {},
     write: (chunk) => terminal.write(chunk),
     reset: () => terminal.reset(),
@@ -104,6 +105,7 @@ describe("native terminal output drain", () => {
     const frameRecorder = createFrameRecorder();
     const payload = "x".repeat(NATIVE_TERMINAL_PARSE_CHUNK_CHARS * 2);
     const drain = createNativeTerminalOutputDrain({
+      flushWrites: () => {},
       restoreSize: () => {},
       write: async (chunk) => {
         writes.push(chunk);
@@ -153,6 +155,7 @@ describe("native terminal output drain", () => {
     const paintedStates: TerminalViewportState[] = [];
     const frameRecorder = createFrameRecorder();
     const drain = createNativeTerminalOutputDrain({
+      flushWrites: () => {},
       restoreSize: () => {},
       write: (chunk) => terminal.write(chunk),
       reset: () => terminal.reset(),
@@ -186,6 +189,7 @@ describe("native terminal output drain", () => {
     const scheduledWork: Array<() => void> = [];
     const frameRecorder = createFrameRecorder();
     const drain = createNativeTerminalOutputDrain({
+      flushWrites: () => {},
       restoreSize: () => {},
       write: (chunk) => terminal.write(chunk),
       reset: () => terminal.reset(),
@@ -259,6 +263,7 @@ test("replays split Unicode and ANSI with one reset then live output", async () 
   const terminal = createNativeHeadlessTerminal({ rows: 4, cols: 40, scrollbackLines: 1000 });
   let resets = 0;
   const drain = createNativeTerminalOutputDrain({
+    flushWrites: () => {},
     restoreSize: () => {},
     write: (text) => terminal.write(text),
     reset: (size) => {
@@ -317,6 +322,7 @@ test("an empty replacement replay resets after an in-flight write finishes", asy
   });
   let resets = 0;
   const drain = createNativeTerminalOutputDrain({
+    flushWrites: () => {},
     restoreSize: () => {},
     write: async () => {
       started();
@@ -349,6 +355,7 @@ test("replay geometry returns to measured layout before live writes and unchange
   const policy = createTerminalResizePolicy(measured);
   const sizes: number[] = [];
   const drain = createNativeTerminalOutputDrain({
+    flushWrites: () => {},
     write: async (text) => {
       sizes.push(terminal.getViewportState().cols);
       await terminal.write(text);
@@ -409,6 +416,7 @@ test.each(["clear", "replacement", "dispose"] as const)(
     let first = true;
     let restores = 0;
     const drain = createNativeTerminalOutputDrain({
+      flushWrites: () => {},
       restoreSize: () => {
         restores++;
         terminal.resize(local);
@@ -471,6 +479,7 @@ test("holds captured geometry across mid-replay measurement changes", async () =
   expected.resize({ rows: 4, cols: 4 });
   let measured = { rows: 4, cols: 8 };
   const drain = createNativeTerminalOutputDrain({
+    flushWrites: () => {},
     write: (chunk) => terminal.write(chunk),
     reset: (size) => {
       if (size) terminal.resize(size);
@@ -504,5 +513,89 @@ test("holds captured geometry across mid-replay measurement changes", async () =
     );
   } finally {
     drain.dispose();
+  }
+});
+
+test("a hidden terminal parses output in batches and shows all of it the moment it returns", async () => {
+  vi.useFakeTimers();
+  const terminal = createNativeHeadlessTerminal({ rows: 4, cols: 20, scrollbackLines: 100 });
+  const frameRecorder = createFrameRecorder();
+  const writes: string[] = [];
+  const painted: string[][] = [];
+  const drain = createNativeTerminalOutputDrain({
+    write: (chunk) => {
+      writes.push(chunk);
+      return terminal.write(chunk);
+    },
+    flushWrites: () => terminal.flushWrites(),
+    reset: () => terminal.reset(),
+    restoreSize: () => {},
+    getViewportState: () => terminal.getViewportState(),
+    onPaint: (state) => painted.push(state.grid.map(rowText)),
+    scheduleFrame: frameRecorder.scheduleFrame,
+    cancelFrame: frameRecorder.cancelFrame,
+  });
+  try {
+    drain.setPresented(false);
+    for (const text of ["one\r\n", "two\r\n", "three"]) {
+      drain.enqueueText(text);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(writes).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(writes).toEqual(["one\r\ntwo\r\nthree"]);
+    // A panel being swiped into view shows this frame before it counts as presented.
+    expect(frameRecorder.frames).toHaveLength(1);
+    frameRecorder.frames[0]?.();
+    expect(painted).toEqual([["one", "two", "three", ""]]);
+
+    drain.enqueueText("\r\nfour");
+    drain.setPresented(true);
+    expect(painted.at(-1)).toEqual(["one", "two", "three", "four"]);
+
+    drain.enqueueText("!");
+    await vi.advanceTimersByTimeAsync(10);
+    frameRecorder.frames[1]?.();
+    expect(painted.at(-1)).toEqual(["one", "two", "three", "four!"]);
+  } finally {
+    drain.dispose();
+    terminal.dispose();
+    vi.useRealTimers();
+  }
+});
+
+test("a terminal shown in the middle of a replay keeps parsing it over turns", async () => {
+  vi.useFakeTimers();
+  const frameRecorder = createFrameRecorder();
+  const replayed = "x".repeat(NATIVE_TERMINAL_PARSE_CHUNK_CHARS * 40);
+  let parsed = 0;
+  const drain = createNativeTerminalOutputDrain({
+    write: async (chunk) => {
+      parsed += chunk.length;
+    },
+    flushWrites: () => {},
+    reset: () => {},
+    restoreSize: () => {},
+    getViewportState: () => null,
+    onPaint: () => {},
+    scheduleFrame: frameRecorder.scheduleFrame,
+    cancelFrame: frameRecorder.cancelFrame,
+  });
+  try {
+    drain.setPresented(false);
+    drain.replay({ type: "begin", rows: 4, cols: 20 });
+    await vi.advanceTimersByTimeAsync(10);
+    drain.replay({ type: "data", data: new TextEncoder().encode(replayed) });
+
+    drain.setPresented(true);
+    expect(parsed).toBe(0);
+
+    drain.replay({ type: "end" });
+    await vi.runAllTimersAsync();
+    expect(parsed).toBe(replayed.length);
+  } finally {
+    drain.dispose();
+    vi.useRealTimers();
   }
 });

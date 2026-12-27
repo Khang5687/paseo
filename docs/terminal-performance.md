@@ -12,7 +12,7 @@ pty (node-pty, forked worker process)
   → TerminalOutputCoalescer (per client stream, terminal-session-controller.ts)
   → binary ws frame (2-byte header + raw bytes)
   → client decode (daemon-client.ts) → stream router → emulator runtime
-  → xterm.write (back-to-back; xterm batches internally)
+  → xterm.write (back-to-back; xterm batches internally; held for up to 1s while hidden)
 ```
 
 Terminal frames share the daemon main event loop with all agent traffic. The `eventLoopDelay` block in the `ws_runtime_metrics` log line (every 30s in `daemon.log`) is the ground truth for "the daemon is busy" — p99/max there directly bound worst-case terminal frame delay. For a stop over 200 ms, `event_loop_stopped` says [what held the loop](event-loop-stops.md).
@@ -31,7 +31,13 @@ Terminal frames share the daemon main event loop with all agent traffic. The `ev
 - **Plugin daemon sessions report IPC queue bytes.** Their virtual socket increments `bufferedAmount` before `process.send` and decrements it only in the send callback. Text and binary frames share that ordered queue, so the normal snapshot catch-up and physical high-water gates remain valid for server-side plugin SDK traffic.
 - **Client output writes are not serialized per frame.** The emulator runtime drains contiguous plain writes straight into xterm (which buffers internally). Only barrier ops (`clear`, `snapshot`, `suppressInput` writes) wait — behind a zero-length sentinel write — so resets can't interleave with in-flight output.
 - **Find preserves the inspected xterm viewport, including at the live bottom.** Keep its output anchor inside the existing batched write path. Serializing output to preserve a search result would add terminal latency.
+<<<<<<< dcf3e2d705c52e3ec0a82483becaca19df7d60bc
 - **On desktop and browser, retained terminal tabs in the focused workspace keep their streams.** Hidden mounted terminals continue applying output, so switching tabs does not resubscribe or request a fresh snapshot. The retained-panel LRU bounds the number of live streams; terminals in an unfocused workspace detach. **On iOS and Android, only the terminal tab on screen streams, and only while the app is active.** A phone parses every byte in a JS emulator and repaints it, so hidden output costs battery; switching back reattaches and replays. The policy lives in `resolveTerminalStreamTarget` (`packages/app/src/utils/terminal-renderer-readiness.ts`).
+=======
+- **Retained terminal tabs in the focused workspace keep their streams.** Hidden mounted terminals continue applying output, so switching tabs does not resubscribe or request a fresh snapshot. The retained-panel LRU bounds the number of live streams; terminals in an unfocused workspace detach.
+- **Hidden terminals parse in batches.** `TerminalPane` passes `isPresented`, and the web runtime also checks the page's visibility. While hidden, live output waits for one parse a second, or for 32 KiB (`terminal/hidden-output.ts`), whichever comes first. The timer starts with the first held chunk, so an idle hidden terminal wakes nothing. Receiving never pauses, so the daemon's backpressure reading is unaffected. Replay and clear run at once: the web runtime parses held output before them, the native drain drops it, since both reset the screen. Every path must keep arrival order.
+- **Returning releases held output before the terminal is drawn.** Release from a layout effect, not a passive one. On web, xterm pauses drawing itself through an `IntersectionObserver` and redraws once when the terminal intersects again, so do not add a second draw gate, and do not dispose the WebGL addon: rebuilding its context and glyph atlas would delay the return. The native renderer has no such pause: its output drain paints once per batch while hidden, because a panel being swiped into view is on screen before it counts as shown. On return it parses and paints synchronously, except in the middle of a replay, which can be the whole scrollback and stays spread over turns.
+>>>>>>> fix/app-hidden-terminals
 - **Terminal size has one daemon-owned claimant.** Focus and direct interaction send a `claim`; later geometry changes from that connection send `update`. A claim transfers ownership even when the dimensions are unchanged, while an update from any other connection is ignored. This lets an owning pane follow splits and keyboard insets without allowing an idle phone or browser to steal the PTY size.
 
 ## Measuring
