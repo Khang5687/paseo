@@ -1,7 +1,16 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, createContext, memo, useContext, useState, type ReactNode } from "react";
+import {
+  act,
+  createContext,
+  createElement,
+  memo,
+  useContext,
+  useState,
+  type ReactNode,
+} from "react";
+import { useFormStatus } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -101,4 +110,34 @@ it("still brings a changed context to readers behind skipped components", () => 
     setters.b("f");
   });
   expect(container.textContent).toBe("e1 f2 e3 ");
+});
+
+it("still tells a reader behind a skipped component that its form is being sent", async () => {
+  function Status() {
+    return <i>{useFormStatus().pending ? "pending" : "idle"}</i>;
+  }
+  const Skipped = memo(function Skipped() {
+    return (
+      <p>
+        <Status />
+      </p>
+    );
+  });
+  function Form({ send }: { send: () => Promise<void> }) {
+    return (
+      <form action={send}>
+        <Skipped />
+      </form>
+    );
+  }
+  const sent = Promise.withResolvers<void>();
+  const element = createElement(Form, { send: () => sent.promise });
+  act(() => root.render(element));
+  expect(container.textContent).toBe("idle");
+
+  await act(async () => container.querySelector("form")?.requestSubmit());
+  expect(container.textContent).toBe("pending");
+
+  await act(async () => sent.resolve());
+  expect(container.textContent).toBe("idle");
 });
