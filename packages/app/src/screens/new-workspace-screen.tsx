@@ -142,7 +142,7 @@ import {
 } from "./new-workspace/setup-model";
 import { resolveCreateNotice, resolveCreateReadiness } from "./new-workspace/create-notice";
 import { CreateNoticeLine } from "./new-workspace/create-notice-line";
-import type { PickedProject } from "./new-workspace/picked-project";
+import { encodePickedProject, type PickedProject } from "./new-workspace/picked-project";
 import { useSubmitWhenReady, type HeldRequests } from "./new-workspace/use-submit-when-ready";
 import type { IsolationChoice } from "./new-workspace/form";
 import { shortenPath } from "@/utils/shorten-path";
@@ -228,6 +228,8 @@ interface NewWorkspaceScreenProps {
   draftId?: string;
   /** Start with no project, when the host supports it. */
   noProject?: boolean;
+  /** The draft the address names, when it is not the one of its project. */
+  routeDraftKey?: string;
   /** The launch target to start on, as written by `formatLaunchTarget`. */
   launch?: string;
   /** The project picked in this form before it was mounted again. */
@@ -988,6 +990,7 @@ export function NewWorkspaceScreen({
   displayName: routeDisplayName,
   noProject: routeNoProject,
   draftId,
+  routeDraftKey,
   launch,
   pickedProject,
   draftKey,
@@ -1296,6 +1299,8 @@ export function NewWorkspaceScreen({
       projectId: routeProjectId,
       displayName: routeDisplayName,
       draftId,
+      draftKey: routeDraftKey,
+      picked: pickedProject ? encodePickedProject(pickedProject) : undefined,
       noProject: routeNoProject,
       launch,
     },
