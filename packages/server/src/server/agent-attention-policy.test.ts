@@ -131,7 +131,12 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ inAppRecipientIndex: null, shouldPush: false, watchedOnIndex: 1 });
+    ).toEqual({
+      inAppRecipientIndex: null,
+      shouldPush: false,
+      watchedOnIndex: 1,
+      alsoWatchedOnPhoneIndex: 0,
+    });
   });
 
   it("treats present clients focused on different agents as eligible", () => {

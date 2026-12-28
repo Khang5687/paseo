@@ -31,6 +31,7 @@ import {
   type ForkPowerSource,
   type ForkUpdater,
 } from "../features/fork-update.js";
+import { isScreenLocked } from "../features/screen-lock.js";
 import { createForkGithubUpdater, type ForkGithubUpdater } from "../features/fork-github-update.js";
 import {
   getBundledCliShimPath,
@@ -603,6 +604,7 @@ export function createDaemonCommandHandlers(options: {
     desktop_app_logs: () => getDesktopAppLogs(),
     desktop_update_diagnostics: () => getDesktopUpdaterDiagnostics(),
     desktop_get_system_idle_time: () => powerMonitor.getSystemIdleTime() * 1000,
+    desktop_is_screen_locked: () => isScreenLocked(),
     cli_daemon_status: () => getCliDaemonStatus(),
     write_attachment_base64: (args, context) =>
       attachments.writeAttachmentBase64(args ?? {}, context?.senderWebContentsId),

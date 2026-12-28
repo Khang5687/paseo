@@ -4190,6 +4190,8 @@ export class Session {
     if (msg.type === "browser.host.register.request") return this.registerBrowserHost(msg);
     if (msg.type === "provider.installation.update.subscribe.request")
       return this.subscribeProviderUpdates(msg);
+    // The WebSocket server asked, and takes the answer.
+    if (msg.type === "client.screen.check.response") return Promise.resolve();
     if (msg.type === "browser.automation.execute.response") {
       if (source)
         this.browserToolsBroker?.receiveResponse(
@@ -14508,6 +14510,7 @@ function sessionEventCategory(message: SessionOutboundMessage): SessionEventSubs
     case "hub.execution.agent.stream":
     case "notes.fired":
     case "files.sent":
+    case "client.screen.check.request":
       return message.type;
     case "status":
       return statusEventCategory(message.payload.status);

@@ -4098,6 +4098,13 @@ export class DaemonClientCore {
     });
   }
 
+  answerScreenCheck(requestId: string, locked: boolean): void {
+    this.sendSessionMessage({
+      type: "client.screen.check.response",
+      payload: { requestId, locked },
+    });
+  }
+
   registerPushToken(token: string, preferences?: NotificationPreferences): void {
     this.sendSessionMessage({
       type: "register_push_token",

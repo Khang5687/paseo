@@ -217,6 +217,7 @@ import type { SpeechReadinessSnapshot, SpeechService } from "./speech/speech-run
 import { VoiceModeAlreadyActiveError } from "./voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
 import { parseTextQuestions } from "./agent/text-questions.js";
+import { ScreenChecks } from "./screen-checks.js";
 import { UnconfirmedAlerts } from "./unconfirmed-alerts.js";
 import { withTimeout } from "../utils/promise-timeout.js";
 import {
@@ -1245,6 +1246,12 @@ export class VoiceAssistantWebSocketServer {
   private applicationSocketLeaseInterval: ReturnType<typeof setInterval> | null = null;
   private readonly applicationSocketLease = new ApplicationSocketLease<WebSocketLike>();
   private readonly unconfirmedAlerts = new UnconfirmedAlerts<Session>();
+  private readonly screenChecks = new ScreenChecks<WebSocketLike>((ws, requestId) => {
+    this.sessions.get(ws)?.session.publishToSource(ws, {
+      type: "client.screen.check.request",
+      payload: { requestId },
+    });
+  });
   private lastAlerts: Promise<unknown> = Promise.resolve();
   private stopRecorder: StopRecorder | null = null;
   private unsubscribeSpeechReadiness: (() => void) | null = null;
@@ -2106,7 +2113,11 @@ export class VoiceAssistantWebSocketServer {
 
   public prepareForShutdown(): void {
     this.connectionLifecycle = "stopping";
-    this.lastAlerts = Promise.all([this.lastAlerts, this.unconfirmedAlerts.releaseAll()]);
+    this.lastAlerts = Promise.all([
+      this.lastAlerts,
+      this.unconfirmedAlerts.releaseAll(),
+      this.screenChecks.releaseAll(),
+    ]);
   }
 
   public beginAcceptingConnections(): void {
@@ -4094,6 +4105,8 @@ export class VoiceAssistantWebSocketServer {
         ...(this.fileCopies ? { fileCopies: true } : {}),
         // COMPAT(sendToDevice): added in v0.16.2, remove gate after 2027-06-01.
         sendToDevice: true,
+        // COMPAT(screenCheck): added in v0.23.0, remove gate after 2027-06-28.
+        screenCheck: true,
         // COMPAT(forkUpdates): fork-only, the fork update feed (docs/fork-updates.md).
         forkUpdates: true,
         // COMPAT(scriptJobs): fork-only, jobs scripts register on agents (docs/script-jobs.md).
@@ -5877,6 +5890,10 @@ export class VoiceAssistantWebSocketServer {
       noteWork("request", startedAt, message.message.type);
       await handled;
       if (message.message.type === "client_heartbeat") this.heardFromClient(ws, session);
+      if (message.message.type === "client.screen.check.response") {
+        const { requestId, locked } = message.message.payload;
+        this.screenChecks.answer(ws, requestId, locked);
+      }
     } finally {
       this.activeInflightTrackers.delete(tracker);
       this.daemonInflightRequests = Math.max(0, this.daemonInflightRequests - 1);
@@ -6085,8 +6102,9 @@ export class VoiceAssistantWebSocketServer {
   }
 
   /**
-   * Pushes an alert when the plan says so, or later when the phone that spoke against it turns out
-   * not to be open (`UnconfirmedAlerts`). A late push is only for what is still news.
+   * Pushes an alert when the plan says so, or later when the client that spoke against it turns out
+   * not to reach the user: a phone whose app is not open (`UnconfirmedAlerts`), a computer that is
+   * locked or asleep (`ScreenChecks`). A late push is only for what is still news.
    */
   private pushByPlan(
     plan: NotificationPlan,
@@ -6100,21 +6118,40 @@ export class VoiceAssistantWebSocketServer {
     }
     const index = plan.inAppRecipientIndex ?? plan.watchedOnIndex;
     const client = index === null ? undefined : clients[index];
-    if (client?.state.deviceType !== "mobile") return;
+    if (!client) return;
     const pushNews = async () => {
       if (await isNews()) await push();
     };
-    const session = this.sessions.get(client.ws)?.session;
-    if (!session) {
-      void pushNews();
+    if (client.state.deviceType === "mobile") {
+      this.pushUnlessPhoneOpen(client.ws, plan.watchedOnIndex !== null, pushNews);
       return;
     }
-    this.unconfirmedAlerts.add(session, {
-      watched: plan.watchedOnIndex !== null,
-      push: pushNews,
-    });
-    // The user can leave the app between the plan and this line.
-    this.heardFromClient(client.ws, session);
+    const session = this.sessions.get(client.ws)?.session;
+    if (
+      session?.delivery.isModern(client.ws) &&
+      session.wantsSourceEvent(client.ws, "client.screen.check.request")
+    ) {
+      const phoneIndex = plan.alsoWatchedOnPhoneIndex;
+      this.screenChecks.add(client.ws, async () => {
+        if (phoneIndex === undefined) await pushNews();
+        else this.pushUnlessPhoneOpen(clients[phoneIndex].ws, true, pushNews);
+      });
+    }
+  }
+
+  private pushUnlessPhoneOpen(
+    ws: WebSocketLike,
+    watched: boolean,
+    push: () => Promise<void>,
+  ): void {
+    const session = this.sessions.get(ws)?.session;
+    if (!session) {
+      void push();
+      return;
+    }
+    this.unconfirmedAlerts.add(session, { watched, push });
+    // The user can leave the app before this line.
+    this.heardFromClient(ws, session);
   }
 
   /** Tells later whether the user still has not read or answered what this alert is about. */
