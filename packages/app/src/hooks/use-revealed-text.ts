@@ -70,7 +70,12 @@ export function useRevealedText(text: string, phase: MarkdownPhase, liveText?: L
       return;
     }
     const waitForNextStep = () => {
-      const timerId = setTimeout(onStep, msUntilNextTextRevealStep(performance.now()));
+      const timerId = setTimeout(
+        onStep,
+        document.hasFocus()
+          ? msUntilNextTextRevealStep(performance.now())
+          : 200 - (performance.now() % 200),
+      );
       cancelNextStepRef.current = () => clearTimeout(timerId);
     };
     const onStep = () => {
