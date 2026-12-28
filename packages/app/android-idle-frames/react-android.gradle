@@ -1,0 +1,156 @@
+// Release builds take React Native's Android package with the classes of classes.jar in place of its
+// own. They stop React Native from asking for a frame 60 times a second while nothing happens
+// (react/react-native#58367). docs/android.md#idle-frames says how to update them.
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+def compiled = new JsonSlurper().parse(file("${ext.idleFramesDir}/classes.json"))
+def classesJar = file("${ext.idleFramesDir}/classes.jar")
+def reactNative = file("${ext.idleFramesReactNative}")
+def version = new JsonSlurper().parse(new File(reactNative, "package.json")).version
+
+def sha256 = { List<File> files ->
+    def digest = MessageDigest.getInstance("SHA-256")
+    files.each { digest.update(it.bytes) }
+    digest.digest().encodeHex().toString()
+}
+if (sha256([classesJar]) != compiled.classesSha256) {
+    throw new GradleException(
+        "Paseo: android-idle-frames/classes.jar and classes.json are not from the same compile: docs/android.md#idle-frames."
+    )
+}
+def sources = sha256(compiled.sources.collect { new File(reactNative, it) })
+if (version != compiled.reactNative || sources != compiled.sourcesSha256) {
+    throw new GradleException(
+        "Paseo: the compiled idle-frame classes are for React Native ${compiled.reactNative} with its patch, " +
+        "and React Native ${version} is installed or the patch changed. Without them the app wakes 60 times a second. " +
+        "Carry patches/react-native+*.patch over and compile the classes again: docs/android.md#idle-frames."
+    )
+}
+
+def patchedVersion = "${version}-idle.${compiled.classesSha256.take(12)}"
+def repository = file("${rootDir}/.react-android-idle")
+def folder = new File(repository, "com/facebook/react/react-android/${patchedVersion}")
+
+allprojects {
+    repositories {
+        exclusiveContent {
+            forRepository { maven { url = repository.toURI() } }
+            filter { includeVersion("com.facebook.react", "react-android", patchedVersion) }
+        }
+    }
+}
+
+// Copies an archive entry by entry; `replace` gets each entry's name and bytes and returns the
+// bytes to write, or null to leave the entry out.
+def rewriteZip = { File from, File to, Closure<byte[]> replace, Closure addMore ->
+    new ZipFile(from).withCloseable { zip ->
+        new ZipOutputStream(to.newOutputStream()).withCloseable { out ->
+            out.level = 1
+            def add = { String name, byte[] bytes ->
+                def entry = new ZipEntry(name)
+                entry.time = 315532800000L
+                out.putNextEntry(entry)
+                out.write(bytes)
+                out.closeEntry()
+            }
+            zip.entries().findAll { !it.directory }.each { entry ->
+                def bytes = replace(entry.name, zip.getInputStream(entry))
+                if (bytes != null) add(entry.name, bytes)
+            }
+            addMore(add)
+        }
+    }
+}
+
+def writePatchedPackage = {
+    def official = { String notation ->
+        def configuration = configurations.detachedConfiguration(
+            dependencies.create("com.facebook.react:react-android:${version}${notation}")
+        )
+        configuration.transitive = false
+        configuration.attributes.attribute(
+            Attribute.of("com.android.build.api.attributes.BuildTypeAttr", String), "release"
+        )
+        configuration.singleFile
+    }
+    folder.deleteDir()
+    folder.mkdirs()
+    def name = "react-android-${patchedVersion}"
+
+    def ours = [:]
+    new ZipFile(classesJar).withCloseable { zip ->
+        zip.entries().findAll { it.name.endsWith(".class") }.each { ours[it.name] = zip.getInputStream(it).bytes }
+    }
+    def outer = { String entry -> entry.replaceAll(/(\$.*)?\.class$/, "") }
+    def replaced = ours.keySet().collect(outer) as Set
+    def dropped = [] as Set
+    def jar = new File(folder, "classes.jar")
+    def aar = new File(folder, "${name}-release.aar")
+    rewriteZip(official(":release@aar"), aar, { entry, input ->
+        if (entry != "classes.jar") return input.bytes
+        def before = new File(folder, "before.jar")
+        before.bytes = input.bytes
+        rewriteZip(before, jar, { inner, stream ->
+            if (inner.endsWith(".class") && outer(inner) in replaced) {
+                dropped << outer(inner)
+                return null
+            }
+            return stream.bytes
+        }, { add -> ours.each { add(it.key, it.value) } })
+        def bytes = jar.bytes
+        before.delete()
+        jar.delete()
+        return bytes
+    }, { })
+    if (dropped != replaced) {
+        throw new GradleException("Paseo: React Native ${version} has no class ${replaced - dropped} to replace")
+    }
+
+    // Gradle reads the dependencies and the native libraries' variant from the .module file. Only
+    // the release variants are in this package.
+    def module = new JsonSlurper().parse(official("@module"))
+    module.component.version = patchedVersion
+    module.variants = module.variants.findAll { it.name.toLowerCase().contains("release") }
+    module.variants.each { variant ->
+        variant.files = variant.files.findAll { it.name.endsWith(".aar") }
+        variant.files.each {
+            it.name = aar.name
+            it.url = aar.name
+            ["sha512", "sha256", "sha1", "md5", "size"].each { key -> it.remove(key) }
+            it.size = aar.length()
+        }
+    }
+    module.variants = module.variants.findAll { !it.files.isEmpty() }
+    new File(folder, "${name}.module").text = groovy.json.JsonOutput.toJson(module)
+    // The pom points Gradle to the .module file, so it goes last: with it the package is whole.
+    new File(folder, "${name}.pom").text =
+        official("@pom").text.replaceFirst("<version>${version}</version>", "<version>${patchedVersion}</version>")
+    logger.lifecycle("Paseo: put ${ours.size()} idle-frame classes into React Native ${version}")
+}
+
+if (gradle.startParameter.taskNames.any { it =~ /(?i)release|(assemble|bundle|build)$/ } &&
+    !new File(folder, "react-android-${patchedVersion}.pom").exists()) {
+    writePatchedPackage()
+}
+
+project(":app") {
+    configurations.matching { it.name ==~ /(?i).*release(Compile|Runtime)Classpath/ }.configureEach {
+        // After `force`, which React Native's own plugin uses for its version.
+        resolutionStrategy.eachDependency {
+            if (it.requested.group == "com.facebook.react" && it.requested.name in ["react-android", "react-native"]) {
+                it.useTarget("com.facebook.react:react-android:${patchedVersion}")
+            }
+        }
+        incoming.afterResolve {
+            def used = it.resolutionResult.allComponents*.moduleVersion
+                .findAll { it?.group == "com.facebook.react" && it.name == "react-android" }*.version
+            if (used != [patchedVersion]) {
+                throw new GradleException("Paseo: the app would be built with React Native ${used}, not ${patchedVersion}")
+            }
+        }
+    }
+}

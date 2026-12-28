@@ -155,3 +155,316 @@ diff --git a/node_modules/react-native-reanimated/lib/module/animation/timing.js
        if (runtime >= config.duration) {
          // reset startTime to avoid reusing finished animation config in `start` method
          animation.startTime = 0;
+diff --git a/node_modules/react-native-reanimated/lib/module/core.js b/node_modules/react-native-reanimated/lib/module/core.js
+--- a/node_modules/react-native-reanimated/lib/module/core.js
++++ b/node_modules/react-native-reanimated/lib/module/core.js
+@@ -56,18 +56,7 @@
+ 
+     eventHandler(event);
+     // We call mappers here to make sure view updates can be applied in the same frame after an event.
+-    if (globalThis.__mapperRun) {
+-      globalThis.__mapperRun();
+-    } else {
+-      function runMappers() {
+-        if (globalThis.__mapperRun) {
+-          globalThis.__mapperRun();
+-        } else {
+-          requestAnimationFrame(runMappers);
+-        }
+-      }
+-      requestAnimationFrame(runMappers);
+-    }
++    globalThis.__mapperRun?.();
+   }
+   return ReanimatedModule.registerEventHandler(createSerializable(handleEvent), eventName, emitterReactTag);
+ }
+@@ -82,18 +71,7 @@
+ 
+     eventHandler(state, height);
+     // We call mappers here to make sure view updates can be applied in the same frame after an event.
+-    if (globalThis.__mapperRun) {
+-      globalThis.__mapperRun();
+-    } else {
+-      function runMappers() {
+-        if (globalThis.__mapperRun) {
+-          globalThis.__mapperRun();
+-        } else {
+-          requestAnimationFrame(runMappers);
+-        }
+-      }
+-      requestAnimationFrame(runMappers);
+-    }
++    globalThis.__mapperRun?.();
+   }
+   if (__DEV__) {
+     controlEdgeToEdgeValues({
+diff --git a/node_modules/react-native-reanimated/lib/module/layoutReanimation/animationsManager.js b/node_modules/react-native-reanimated/lib/module/layoutReanimation/animationsManager.js
+--- a/node_modules/react-native-reanimated/lib/module/layoutReanimation/animationsManager.js
++++ b/node_modules/react-native-reanimated/lib/module/layoutReanimation/animationsManager.js
+@@ -32,11 +32,8 @@
+   // Flush layout-animation progress once per frame via the frame finalizer
+   // (after all `requestAnimationFrame` callbacks), reusing the same
+   // `_maybeFlushUIUpdatesQueue` path as animated-prop updates.
+-  // This finalizer runs after the mapper run (which re-queues itself a frame
+-  // ahead, so it sits earlier in the finalizer queue). When a mapper-driven
+-  // animation is also active, its flush runs first and already commits the
+-  // layout-animation updates too, so our `_maybeFlushUIUpdatesQueue` here is a
+-  // no-op; when only layout animations run, this is the single flush.
++  // Mapper runs are requested on demand, so theirs can sit before or after this one. Running the
++  // mappers here first flushes a mapper-driven animation of the same frame together with this one.
+   // The backend drives its own flush from `runGrandCallback`, so this is non-backend only.
+   let flushRequested = false;
+   const scheduleFlush = () => {
+@@ -46,6 +43,7 @@
+     flushRequested = true;
+     globalThis.requestAnimationFrameFinalizer(() => {
+       flushRequested = false;
++      global.__mapperRun?.();
+       global._maybeFlushUIUpdatesQueue();
+     });
+   };
+diff --git a/node_modules/react-native-reanimated/lib/module/mappers.js b/node_modules/react-native-reanimated/lib/module/mappers.js
+--- a/node_modules/react-native-reanimated/lib/module/mappers.js
++++ b/node_modules/react-native-reanimated/lib/module/mappers.js
+@@ -70,6 +70,9 @@
+   let mapperRunFinalizers = [];
+   global.__requestMapperRunFinalizer = finalizer => {
+     mapperRunFinalizers.push(finalizer);
++    if (!SHOULD_BE_USE_WEB && !processingMappers) {
++      requestMapperRun();
++    }
+   };
+   let isAnyMapperDirty = false;
+   function mapperRun() {
+@@ -89,9 +92,16 @@
+             mapper.worklet();
+           }
+         }
++        if (!SHOULD_BE_USE_WEB) {
++          // A mapper may have written to an input of one that ran before it.
++          isAnyMapperDirty = sortedMappers.some((mapper) => mapper.dirty);
++        }
+       }
+     } finally {
+       processingMappers = false;
++      if (!SHOULD_BE_USE_WEB && isAnyMapperDirty) {
++        requestMapperRun();
++      }
+       const finalizers = mapperRunFinalizers;
+       mapperRunFinalizers = [];
+       for (const finalizer of finalizers) {
+@@ -99,18 +109,19 @@
+       }
+     }
+   }
+-  const schedulingFunction = SHOULD_BE_USE_WEB ? requestAnimationFrame : globalThis.requestAnimationFrameFinalizer;
+   function scheduledMapperRun() {
+     runRequested = false;
+     mapperRun();
+-    if (!SHOULD_BE_USE_WEB) {
+-      // We always run mappers on native.
+-      schedulingFunction(scheduledMapperRun);
+-    }
+   }
+-  if (!SHOULD_BE_USE_WEB) {
+-    schedulingFunction(scheduledMapperRun);
++
++  // Native: a mapper that starts, an input that changes or a flush that waits asks for one run.
++  function requestMapperRun() {
++    if (!runRequested) {
++      runRequested = true;
++      globalThis.requestAnimationFrameFinalizer(scheduledMapperRun);
++    }
+   }
++
+   global.__mapperRun = mapperRun;
+   function maybeRequestUpdates() {
+     if (IS_JEST) {
+@@ -134,7 +145,7 @@
+         // we are already in mapper-run phase, and in that case we use `requestAnimationFrame`
+         // instead of `queueMicrotask` which will schedule mapper run for the next
+         // frame instead of queuing another set of updates in the same frame.
+-        schedulingFunction(scheduledMapperRun);
++        requestAnimationFrame(scheduledMapperRun);
+       } else {
+         queueMicrotask(scheduledMapperRun);
+       }
+@@ -180,11 +191,15 @@
+           isAnyMapperDirty = true;
+           if (SHOULD_BE_USE_WEB) {
+             maybeRequestUpdates();
++          } else if (!processingMappers) {
++            requestMapperRun();
+           }
+         });
+       }
+       if (SHOULD_BE_USE_WEB) {
+         maybeRequestUpdates();
++      } else {
++        requestMapperRun();
+       }
+     },
+     stop: mapperID => {
+diff --git a/node_modules/react-native-reanimated/src/core.ts b/node_modules/react-native-reanimated/src/core.ts
+--- a/node_modules/react-native-reanimated/src/core.ts
++++ b/node_modules/react-native-reanimated/src/core.ts
+@@ -91,18 +91,7 @@
+     'worklet';
+     eventHandler(event);
+     // We call mappers here to make sure view updates can be applied in the same frame after an event.
+-    if (globalThis.__mapperRun) {
+-      globalThis.__mapperRun();
+-    } else {
+-      function runMappers() {
+-        if (globalThis.__mapperRun) {
+-          globalThis.__mapperRun();
+-        } else {
+-          requestAnimationFrame(runMappers);
+-        }
+-      }
+-      requestAnimationFrame(runMappers);
+-    }
++    globalThis.__mapperRun?.();
+   }
+   return ReanimatedModule.registerEventHandler(
+     createSerializable(handleEvent as WorkletFunction),
+@@ -125,18 +114,7 @@
+     'worklet';
+     eventHandler(state, height);
+     // We call mappers here to make sure view updates can be applied in the same frame after an event.
+-    if (globalThis.__mapperRun) {
+-      globalThis.__mapperRun();
+-    } else {
+-      function runMappers() {
+-        if (globalThis.__mapperRun) {
+-          globalThis.__mapperRun();
+-        } else {
+-          requestAnimationFrame(runMappers);
+-        }
+-      }
+-      requestAnimationFrame(runMappers);
+-    }
++    globalThis.__mapperRun?.();
+   }
+ 
+   if (__DEV__) {
+diff --git a/node_modules/react-native-reanimated/src/layoutReanimation/animationsManager.ts b/node_modules/react-native-reanimated/src/layoutReanimation/animationsManager.ts
+--- a/node_modules/react-native-reanimated/src/layoutReanimation/animationsManager.ts
++++ b/node_modules/react-native-reanimated/src/layoutReanimation/animationsManager.ts
+@@ -53,11 +53,8 @@
+   // Flush layout-animation progress once per frame via the frame finalizer
+   // (after all `requestAnimationFrame` callbacks), reusing the same
+   // `_maybeFlushUIUpdatesQueue` path as animated-prop updates.
+-  // This finalizer runs after the mapper run (which re-queues itself a frame
+-  // ahead, so it sits earlier in the finalizer queue). When a mapper-driven
+-  // animation is also active, its flush runs first and already commits the
+-  // layout-animation updates too, so our `_maybeFlushUIUpdatesQueue` here is a
+-  // no-op; when only layout animations run, this is the single flush.
++  // Mapper runs are requested on demand, so theirs can sit before or after this one. Running the
++  // mappers here first flushes a mapper-driven animation of the same frame together with this one.
+   // The backend drives its own flush from `runGrandCallback`, so this is non-backend only.
+   let flushRequested = false;
+   const scheduleFlush = () => {
+@@ -67,6 +64,7 @@
+     flushRequested = true;
+     globalThis.requestAnimationFrameFinalizer(() => {
+       flushRequested = false;
++      global.__mapperRun?.();
+       global._maybeFlushUIUpdatesQueue();
+     });
+   };
+diff --git a/node_modules/react-native-reanimated/src/mappers.ts b/node_modules/react-native-reanimated/src/mappers.ts
+--- a/node_modules/react-native-reanimated/src/mappers.ts
++++ b/node_modules/react-native-reanimated/src/mappers.ts
+@@ -89,6 +89,9 @@
+   let mapperRunFinalizers: (() => void)[] = [];
+   global.__requestMapperRunFinalizer = (finalizer: () => void) => {
+     mapperRunFinalizers.push(finalizer);
++    if (!SHOULD_BE_USE_WEB && !processingMappers) {
++      requestMapperRun();
++    }
+   };
+ 
+   let isAnyMapperDirty = false;
+@@ -110,9 +113,16 @@
+             mapper.worklet();
+           }
+         }
++        if (!SHOULD_BE_USE_WEB) {
++          // A mapper may have written to an input of one that ran before it.
++          isAnyMapperDirty = sortedMappers.some((mapper) => mapper.dirty);
++        }
+       }
+     } finally {
+       processingMappers = false;
++      if (!SHOULD_BE_USE_WEB && isAnyMapperDirty) {
++        requestMapperRun();
++      }
+       const finalizers = mapperRunFinalizers;
+       mapperRunFinalizers = [];
+       for (const finalizer of finalizers) {
+@@ -121,21 +131,17 @@
+     }
+   }
+ 
+-  const schedulingFunction = SHOULD_BE_USE_WEB
+-    ? requestAnimationFrame
+-    : globalThis.requestAnimationFrameFinalizer;
+-
+   function scheduledMapperRun() {
+     runRequested = false;
+     mapperRun();
+-    if (!SHOULD_BE_USE_WEB) {
+-      // We always run mappers on native.
+-      schedulingFunction(scheduledMapperRun);
+-    }
+   }
+ 
+-  if (!SHOULD_BE_USE_WEB) {
+-    schedulingFunction(scheduledMapperRun);
++  // Native: a mapper that starts, an input that changes or a flush that waits asks for one run.
++  function requestMapperRun() {
++    if (!runRequested) {
++      runRequested = true;
++      globalThis.requestAnimationFrameFinalizer(scheduledMapperRun);
++    }
+   }
+ 
+   global.__mapperRun = mapperRun;
+@@ -162,7 +168,7 @@
+         // we are already in mapper-run phase, and in that case we use `requestAnimationFrame`
+         // instead of `queueMicrotask` which will schedule mapper run for the next
+         // frame instead of queuing another set of updates in the same frame.
+-        schedulingFunction(scheduledMapperRun);
++        requestAnimationFrame(scheduledMapperRun);
+       } else {
+         queueMicrotask(scheduledMapperRun);
+       }
+@@ -218,11 +224,15 @@
+           isAnyMapperDirty = true;
+           if (SHOULD_BE_USE_WEB) {
+             maybeRequestUpdates();
++          } else if (!processingMappers) {
++            requestMapperRun();
+           }
+         });
+       }
+       if (SHOULD_BE_USE_WEB) {
+         maybeRequestUpdates();
++      } else {
++        requestMapperRun();
+       }
+     },
+     stop: (mapperID: number) => {
+diff --git a/node_modules/react-native-reanimated/src/privateGlobals.d.ts b/node_modules/react-native-reanimated/src/privateGlobals.d.ts
+--- a/node_modules/react-native-reanimated/src/privateGlobals.d.ts
++++ b/node_modules/react-native-reanimated/src/privateGlobals.d.ts
+@@ -78,7 +78,7 @@
+    *   future.
+    */
+   var __frameTimestamp: number | undefined;
+-  var __mapperRun: () => void;
++  var __mapperRun: (() => void) | undefined;
+   var __requestMapperRunFinalizer: (finalizer: () => void) => void;
+   var _maybeFlushUIUpdatesQueue: () => void;
+   var __UI_WORKLET_RUNTIME_HOLDER: object | undefined;
