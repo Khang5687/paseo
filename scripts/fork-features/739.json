@@ -3,7 +3,8 @@
   "title": "perf(app): rings and dots step with the words",
   "tests": [
     "packages/app/src/components/indicator-motion/loop.web.browser.test.tsx",
-    "packages/app/src/components/status-ring/status-ring.browser.test.tsx"
+    "packages/app/src/components/status-ring/status-ring.browser.test.tsx",
+    "packages/app/src/hooks/use-revealed-text.browser.test.tsx"
   ],
   "e2e": ["packages/app/e2e/browser/running-indicators.spec.ts"]
 }

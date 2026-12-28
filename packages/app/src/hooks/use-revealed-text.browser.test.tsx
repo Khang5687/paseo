@@ -2,10 +2,21 @@ import React, { act, useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { View } from "react-native";
+import { type IndicatorLoop, useIndicatorLoop } from "@/components/indicator-motion/loop.web";
 import { StreamedText } from "@/plugins/react-native/streamed-text";
 import { useRevealedText } from "./use-revealed-text";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const SLIDING: IndicatorLoop = {
+  keyframes: [
+    { transform: "translateY(0px)", easing: "steps(27)" },
+    { transform: "translateY(-378px)" },
+  ],
+  durationMs: 900,
+  phase: "shared",
+};
 
 let root: Root;
 let host: HTMLDivElement;
@@ -94,6 +105,34 @@ describe("useRevealedText", () => {
 
     expect(lengths[0] - before).toBeLessThan((text.length - before) / 2);
     expect(lengths.length).toBeGreaterThan(5);
+  });
+
+  it("moves the loops with the words, and lets them go after the last", async () => {
+    function LoopBesideText({ text }: { text: string }) {
+      const loopRef = useIndicatorLoop(SLIDING);
+      return (
+        <>
+          <View ref={loopRef} testID="loop" />
+          <StreamedText text={text} phase="streaming" />
+        </>
+      );
+    }
+    act(() => root.render(<LoopBesideText text="Hello " />));
+    const [loop] = host.querySelector('[data-testid="loop"]')!.getAnimations();
+    expect(loop.playState).toBe("running");
+
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    const text = `Hello ${"world ".repeat(40)}`;
+    const atTheWords = new Set<string>();
+    const changes = new MutationObserver(() => atTheWords.add(loop.playState));
+    changes.observe(host, { childList: true, characterData: true, subtree: true });
+    flushSync(() => root.render(<LoopBesideText text={text} />));
+    await expect.poll(() => host.textContent).toBe(text);
+    changes.disconnect();
+    expect([...atTheWords]).toEqual(["paused"]);
+
+    await expect.poll(() => loop.playState, { timeout: 3_000 }).toBe("running");
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   });
 
   it("renders only when words appear while text arrives without a render", async () => {

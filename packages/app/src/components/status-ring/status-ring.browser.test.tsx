@@ -30,23 +30,28 @@ it("shows the quarter of each step, and no other, in its window", () => {
   const path = strip.querySelector("path")!;
   const quarterLength = path.getTotalLength() / STATUS_RING_STEPS;
   const window = strip.parentElement!.getBoundingClientRect();
-  const middleOf = (step: number) =>
-    path.getPointAtLength((step + 0.5) * quarterLength).matrixTransform(path.getScreenCTM()!);
+  const pointOf = (step: number, along: number) =>
+    path.getPointAtLength((step + along) * quarterLength).matrixTransform(path.getScreenCTM()!);
+  const halfStroke = Number(path.getAttribute("stroke-width")) / 2;
   animation.pause();
 
   for (let step = 0; step < STATUS_RING_STEPS; step += 1) {
     animation.currentTime = ((step + 0.5) / STATUS_RING_STEPS) * STATUS_RING_PERIOD_MS;
-    const middle = middleOf(step);
+    const middle = pointOf(step, 0.5);
     const right = middle.x - (window.left + window.width / 2);
     const up = window.top + window.height / 2 - middle.y;
     const degrees = ((Math.atan2(right, up) * 180) / Math.PI + 360) % 360;
     const turned = Math.abs(degrees - (step * 360) / STATUS_RING_STEPS);
     expect(Math.min(turned, 360 - turned)).toBeLessThan(0.5);
 
+    // The whole stroke of a neighbour stays a pixel away, so its smoothed edge does not show.
     const others = [step - 1, step + 1].filter((other) => other >= 0 && other < STATUS_RING_STEPS);
     for (const other of others) {
-      const { y } = middleOf(other);
-      expect(y < window.top || y > window.bottom).toBe(true);
+      for (const along of [0.05, 0.25, 0.5, 0.75, 0.95]) {
+        const { y } = pointOf(other, along);
+        const away = other < step ? window.top - y : y - window.bottom;
+        expect(away - halfStroke).toBeGreaterThan(1);
+      }
     }
   }
 });
