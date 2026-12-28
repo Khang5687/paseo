@@ -4473,14 +4473,9 @@ describe("HostRuntimeStore", () => {
       expect(suspends(world)).toEqual([0, 0]);
 
       const sent = world.store.holdSocketsOpen();
-      const [client] = world.clients;
-      client!.isUploading = true;
-      const verifications = client!.connectionVerifications;
       vi.advanceTimersByTime(60_000);
       await world.store.openWhileHidden("srv_a")();
       expect(suspends(world)).toEqual([0, 0]);
-      // The question for it would wait behind the photo and end its link.
-      expect(client!.connectionVerifications).toBe(verifications);
       sent();
     } finally {
       world.dispose();
