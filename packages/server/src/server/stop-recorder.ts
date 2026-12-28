@@ -105,6 +105,8 @@ export interface LoopDelay {
   p50Ms: number;
   p99Ms: number;
   maxMs: number;
+  /** `maxMs` is the busy time of one idle second, which can be several shorter delays. */
+  maxUpTo?: boolean;
 }
 
 export interface StopRecorder {
@@ -125,7 +127,7 @@ export function startStopRecorder(
   let last = readUsage();
   let lastActive = loopActiveMs();
   let taken = { at: last.at, active: lastActive };
-  /** The longest stop of an idle beat, when the monitor is off. */
+  /** The busy time of the idle beat that ended the idle spell; the monitor was off then. */
   let idleMaxMs = 0;
   /** The beats before the stops whose report still waits for GC entries, oldest first. */
   const reporting: Usage[] = [];
@@ -197,10 +199,12 @@ export function startStopRecorder(
 
   const takeDelay = (): LoopDelay => {
     const round = (ms: number) => Math.round(ms * 10) / 10;
-    const delay = {
+    const monitorMaxMs = monitor.max / 1e6;
+    const delay: LoopDelay = {
       p50Ms: round(monitor.percentile(50) / 1e6),
       p99Ms: round(monitor.percentile(99) / 1e6),
-      maxMs: round(Math.max(monitor.max / 1e6, idleMaxMs)),
+      maxMs: round(Math.max(monitorMaxMs, idleMaxMs)),
+      ...(idleMaxMs > monitorMaxMs ? { maxUpTo: true } : {}),
     };
     const now = { at: performance.now(), active: loopActiveMs() };
     const busyShare = (now.active - taken.active) / (now.at - taken.at);

@@ -191,6 +191,27 @@ describe("the stop recorder", () => {
     expect(line.maybeSlept).toBeUndefined();
   });
 
+  it("says that several short jobs of an idle second are a sum, not one stop", async () => {
+    const lines = record();
+    const recorder = recorders[0]!;
+    // The idle beat can fall between the jobs and split them; then the next try starts over.
+    const addUp = async () => {
+      await becomeIdle(recorder);
+      lines.length = 0;
+      for (let job = 0; job < 5; job++) {
+        burnCpu(60);
+        await sleep(5);
+      }
+      await sleep(1_300);
+      expect(lines.at(0)?.upTo).toBe(true);
+    };
+    await vi.waitFor(addUp, { timeout: 12_000 });
+    expect(recorder.takeDelay()).toMatchObject({ maxUpTo: true });
+    burnCpu(100);
+    await sleep(60);
+    expect(recorder.takeDelay()).not.toHaveProperty("maxUpTo");
+  }, 15_000);
+
   it("measures the same longest delay as a monitor that never rests", async () => {
     const lines = record();
     const recorder = recorders[0]!;

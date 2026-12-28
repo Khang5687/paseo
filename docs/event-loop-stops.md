@@ -22,7 +22,7 @@ A kind can hold another: a `request` includes the `database` time of its first s
 
 Watching costs more than an idle daemon does: Node's 10 ms delay monitor and the recorder's 50 ms beat wake the process 120 times a second. When the loop was busy for less than 3% of the time between two `ws_runtime_metrics` lines, the recorder turns the monitor off and beats once a second. A second with 50 ms of work wakes it.
 
-A one-second beat that only looks at the clock misses nearly every stop, because the stop is over when the beat is due. The idle beat reads `performance.eventLoopUtilization().active` instead, which adds up the time the loop was not waiting for events. So the first stop after an idle spell still gets its line, and its length still reaches `maxMs`. Delays under 50 ms go unmeasured while idle: `p50Ms` and `p99Ms` cover only the time the daemon was awake.
+A one-second beat that only looks at the clock misses nearly every stop, because the stop is over when the beat is due. The idle beat reads `performance.eventLoopUtilization().active` instead, which adds up the time the loop was not waiting for events. So the first stop after an idle spell still gets its line, and its length still reaches `maxMs`. That number is a sum too, so `eventLoopDelay` then says `maxUpTo: true`: a phone that connects after a quiet spell does 400 ms of work in small pieces, and reads as 400. Delays under 50 ms go unmeasured while idle: `p50Ms` and `p99Ms` cover only the time the daemon was awake.
 
 ## Naming more work
 
