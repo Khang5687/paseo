@@ -496,6 +496,15 @@ async function exitSelection(page: Page) {
   await expect(page.getByTestId("workspace-selection-toast")).toHaveCount(0);
 }
 
+/** The row shows as open first; the address follows once its workspace is on screen. */
+async function addressOnceOpen(page: Page, row: Locator): Promise<string> {
+  const testId = await row.getAttribute("data-testid");
+  if (!testId) throw new Error("The row has no test id");
+  const workspaceId = testId.slice(testId.lastIndexOf(":") + 1);
+  await expect(page).toHaveURL(new RegExp(`/workspace/${escapeRegex(workspaceId)}$`));
+  return page.url();
+}
+
 async function exerciseClickMatrix(page: Page, rows: readonly Locator[]) {
   const [first, second, third, fourth] = rows;
   await first.click();
@@ -508,7 +517,7 @@ async function exerciseClickMatrix(page: Page, rows: readonly Locator[]) {
   await first.click({ modifiers: [MOD, "Shift"] });
   await expect(first).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("workspace-selection-toast")).toHaveCount(0);
-  const openWorkspaceUrl = page.url();
+  const openWorkspaceUrl = await addressOnceOpen(page, first);
 
   await third.click({ modifiers: ["Shift"] });
   await expectSelectedCount(page, 1);
@@ -568,7 +577,7 @@ async function exerciseMouseDownOpen(page: Page, rows: readonly Locator[]) {
   await page.mouse.down();
   await expect(second).toHaveAttribute("aria-current", "page");
   await expect(first).not.toHaveAttribute("aria-current", "page");
-  const openedUrl = page.url();
+  const openedUrl = await addressOnceOpen(page, second);
   await page.mouse.up();
   await expect(second).toHaveAttribute("aria-current", "page");
   expect(page.url()).toBe(openedUrl);
