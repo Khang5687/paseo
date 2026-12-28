@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# What the held Mac does now (lab/gpui/session.sh).
-# Our Electron app fetches its own update when it can: not while it is measured.
-echo "127.0.0.1 github.com api.github.com" | sudo tee -a /etc/hosts > /dev/null
-trap 'sudo sed -i "" "/github.com/d" /etc/hosts' EXIT
+# What the held Mac does now (lab/gpui/session.sh): upstream's own pair of last night.
 seed="$RUNNER_TEMP/seed.json"
-run() { node lab/gpui/measure.mjs "$1" "$seed" "$OUT" "${2:-}"; }
-rm -f "$OUT"/cal-* "$OUT"/p[0-9]* "$OUT"/extra-* "$OUT"/electron-* "$OUT"/gpui-0*
+gzip -f "$OUT"/sample-gpui-*.txt
+up="$RUNNER_TEMP/up"
+mkdir -p "$up" "$OUT/up"
+cd "$up" || exit
+if [[ ! -d "$up/gpui/Paseo GPUI.app" ]]; then
+  gh release download v0.22.5-nightly.20261226.1 -R getpaseo/paseo -p '*macOS-arm64*.dmg' -p '*-arm64.zip' --clobber
+  ls -la
+  mkdir -p gpui electron
+  hdiutil attach ./*macOS-arm64*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/updmg"
+  ls "$RUNNER_TEMP/updmg"
+  ditto "$RUNNER_TEMP/updmg" gpui
+  hdiutil detach "$RUNNER_TEMP/updmg"
+  ditto -x -k "$(ls ./Paseo-0*-arm64.zip | head -1)" electron
+  ls gpui electron
+fi
+cd "$GITHUB_WORKSPACE" || exit
 defaults write com.apple.CrashReporter DialogType none
-pkill UserNotificationCenter
-cp ~/Library/Logs/DiagnosticReports/*.ips "$OUT/"
-export PICTURES=0
-run clean
-run plugin off
-mkdir -p "$OUT/oldstore"
-find "$RUNNER_TEMP/old" -path '*storage*' -name '*.json' -exec cp {} "$OUT/oldstore/" \;
-run calibrate || exit
-run profile
-run quitting
-run measure 5
-cp ~/Library/Logs/DiagnosticReports/*.ips "$OUT/"
+PICTURES=0 node lab/gpui/measure.mjs clean "$seed" "$OUT"
+export GPUI_APP="$up/gpui/Paseo GPUI.app" ELECTRON_APP="$up/electron/Paseo.app"
+node lab/gpui/measure.mjs show "$seed" "$OUT/up"
