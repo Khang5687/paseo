@@ -362,7 +362,7 @@ const clash = ({ times }) =>
     const { usePanelStore } = require("./stores/panel-store");
     const views = [];
     findIn(frontPanel().child, ({ type, stateNode }) => {
-      if (/ScrollView$/.test(type) && stateNode?.canonical?.publicInstance) views.push([type, stateNode.canonical]);
+      if (typeof type === "string" && type.endsWith("ScrollView") && stateNode?.canonical?.publicInstance) views.push([type, stateNode.canonical]);
       return false;
     });
     const seen = views.map(() => makeMutable(0));
