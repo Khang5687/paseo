@@ -53,6 +53,8 @@ export interface AppShell {
   /** The workspace navigation last selected, which can be ahead of the route. */
   selectedWorkspace(): SidebarShortcutWorkspaceTarget | null;
   navigateToWorkspace(target: NavigateToWorkspaceInput): void;
+  /** Where a waiting workspace opens: at the chat that asks. */
+  findWaitingChat(target: SidebarShortcutWorkspaceTarget): NavigateToWorkspaceInput;
   /** The boxes a waiting workspace wants answered, in the order he goes through them. */
   findWaitingBoxes(target: SidebarShortcutWorkspaceTarget): readonly WaitingBoxAddress[];
   /** Whether the box belongs to the chat on screen. */
@@ -85,15 +87,17 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
     shell.navigateToWorkspace({ serverId: target.serverId, workspaceId: target.workspaceId });
   }
 
-  /** Opens the chat that asks, with the keyboard in the box he answers it in. */
-  function goToWaiting(
-    target: SidebarShortcutWorkspaceTarget,
-    box: WaitingBoxAddress | undefined,
-  ): void {
-    if (!box) {
-      jumpTo(target);
-      return;
-    }
+  /** Opens a waiting workspace at the chat that asks, in its box when it has one. */
+  function goToWaitingWorkspace(target: SidebarShortcutWorkspaceTarget): void {
+    const chat = shell.findWaitingChat(target);
+    const agentId = chat.target?.kind === "agent" ? chat.target.agentId : null;
+    const box = shell.findWaitingBoxes(target).find((entry) => entry.agentId === agentId);
+    if (box) goToBox(target, box);
+    else shell.navigateToWorkspace(chat);
+  }
+
+  /** Opens the chat the box is in, with the keyboard in the box. */
+  function goToBox(target: SidebarShortcutWorkspaceTarget, box: WaitingBoxAddress): void {
     shell.navigateToWorkspace({
       serverId: target.serverId,
       workspaceId: target.workspaceId,
@@ -181,11 +185,11 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
       const at = boxes.findIndex((box) => shell.isInWaitingBox(box));
       const nextHere =
         at === -1 ? (boxes.find((box) => shell.isWaitingBoxHere(box)) ?? boxes[0]) : boxes[at + 1];
-      if (current && nextHere) return goToWaiting(current, nextHere);
+      if (current && nextHere) return goToBox(current, nextHere);
       const next = nextWaitingWorkspace(waiting, current);
-      if (next) return goToWaiting(next, shell.findWaitingBoxes(next)[0]);
+      if (next) return goToWaitingWorkspace(next);
       if (!current || boxes.length < 2) return DECLINED;
-      goToWaiting(current, boxes[0]);
+      goToBox(current, boxes[0]);
     },
     "paseo/workspace.previous": () => jumpRelative(-1),
     "paseo/workspace.next": () => jumpRelative(1),

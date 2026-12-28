@@ -183,5 +183,32 @@ test.describe("Which chat asks", () => {
         await chats.workspace.cleanup();
       }
     });
+
+    test("Next for you opens the chat with the command, not the one shown last", async ({
+      page,
+    }) => {
+      const chats = await seedTwoChats(COMMAND_REPLY);
+      const other = await seedWorkspace({ repoPrefix: "who-asks-other-", title: "Other work" });
+      try {
+        await gotoAppShell(page);
+        await openChat(page, chats, chats.shownId);
+        await openMobileAgentSidebar(page);
+        await page.getByTestId(`sidebar-workspace-row-${getServerId()}:${other.workspaceId}`).tap();
+        await expect(page).toHaveURL(new RegExp(`/workspace/${other.workspaceId}`));
+
+        await openMobileAgentSidebar(page);
+        const next = page.getByTestId("sidebar-next-waiting");
+        await expect(next).toHaveText("Next for you · 1", { timeout: 30_000 });
+        await expect(page.getByTestId("sidebar-next-waiting-dot-needs_command")).toHaveCSS(
+          "background-color",
+          COMMAND_TEAL,
+        );
+        await next.tap();
+        await expect(page.getByText("The build is ready.")).toBeInViewport({ timeout: 30_000 });
+      } finally {
+        await other.cleanup();
+        await chats.workspace.cleanup();
+      }
+    });
   });
 });
