@@ -102,7 +102,7 @@ test.describe("Which chat asks", () => {
         await expect(shownTab.getByTestId("status-icon-needs_input")).toHaveCount(0);
 
         // The rest of the row still opens what the workspace shows.
-        await row.getByTestId("sidebar-workspace-title").click();
+        await rowPart(page, chats, "sidebar-workspace-title").click();
         await expect(page.getByText("All done here.")).toBeInViewport();
 
         await asker.click();
