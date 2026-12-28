@@ -23,11 +23,136 @@ const DENSITY = last(shell("wm density"), /(\d+)/g)[0] / 160;
 const swipe = (x1, y1, x2, y2, ms) => {
   const x = (value) => Math.round((value * WIDTH) / 540);
   const y = (value) => Math.round((value * HEIGHT) / 1200);
-  shell(`input swipe ${x(x1)} ${y(y1)} ${x(x2)} ${y(y2)} ${ms}`);
+  touch(x(x1), y(y1), `input swipe ${x(x1)} ${y(y1)} ${x(x2)} ${y(y2)} ${ms}`);
 };
+const LAUNCHER = isPhone
+  ? shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").trim().split("\n").at(-1).split("/")[0]
+  : "";
+function stop(reason, facts = "") {
+  console.log("STOP", new Date().toISOString(), reason, facts.replace(/\s+/g, " "));
+  save();
+  process.exit(3);
+}
+/** Which app has the screen. A locked or shaded screen counts as somebody else's. */
+function screen() {
+  const text = shell('dumpsys window | grep -E "mCurrentFocus=|mFocusedApp="; dumpsys power | grep mWakefulness=');
+  const lines = text.split("\n").filter((line) => !line.includes("=null"));
+  const windows = lines.filter((line) => line.includes("mCurrentFocus="));
+  const apps = lines.filter((line) => line.includes("mFocusedApp="));
+  const isAwake = !/mWakefulness=(Asleep|Dozing)/.test(text);
+  const all = (list, names) => list.every((line) => names.some((name) => line.includes(` ${name}/`)));
+  return {
+    text,
+    isOurs: isAwake && windows.length > 0 && apps.length > 0 && all([...windows, ...apps], [APP]),
+    // Asleep on Home or on our app, or awake there: nobody is in the middle of something.
+    isFree: all(apps, [APP, LAUNCHER]) && (!isAwake || (windows.length > 0 && all(windows, [APP, LAUNCHER]))),
+  };
+}
+/** Before our app is brought to the front of the borrowed phone. A lock screen that is just leaving gets 5 s. */
+function mayEnter() {
+  if (!isPhone) return;
+  intrude("enter");
+  let now = screen();
+  for (let time = 0; time < 10 && !now.isFree; time += 1) {
+    execFileSync("sleep", ["0.5"]);
+    now = screen();
+  }
+  if (!now.isFree) stop("somebody uses the phone, not coming back to the front", now.text);
+}
+/** The check that runs on the phone in the same command as the key or the touch: it ends that command. */
+const OURS = `ours() { f=$(dumpsys window | grep -E "mCurrentFocus=|mFocusedApp=" | grep -v "=null"); case "$f" in *mCurrentFocus=*mFocusedApp=*|*mFocusedApp=*mCurrentFocus=*) ;; *) echo "NOT OURS nothing $f"; exit 0;; esac; if echo "$f" | grep -qv " ${APP}/"; then echo "NOT OURS $f"; exit 0; fi; }`;
+const rehearse = (command, index) => {
+  const moment = command.startsWith("input keyevent") ? "key" : index === 3 ? "text" : "";
+  const comes = intruder(moment);
+  if (comes) console.log("INTRUDER", new Date().toISOString(), moment);
+  return comes;
+};
+/** Every key, touch and word goes through here. On the borrowed phone: only into our app, else the run ends. */
+function press(...commands) {
+  if (!isPhone) return void shell(commands.join("; "));
+  const steps = commands.map((command, index) => `${rehearse(command, index)} ours; ${command}; echo "SENT ${index + 1}"`);
+  const said = shell(`${OURS}; ${steps.join("; ")}`);
+  console.log("INPUT", new Date().toISOString(), commands.join("; "), "|", said.trim().replace(/\s+/g, " ").slice(0, 300));
+  if (said.includes("NOT OURS") || !said.includes(`SENT ${commands.length}`)) stop("our app is not in front, nothing sent to the other one", said);
+}
+/** The window that would get a finger here: something of another app can lie over ours without being in front. */
+function whoGets(x, y) {
+  const dump = shell("dumpsys input");
+  for (const [, name, config, region] of dump.matchAll(/^\s*\d+: name='(.*?)', id=.*?inputConfig=(.*?), alpha=.*?touchableRegion=([^,]\S*)/gm)) {
+    if (/NOT_VISIBLE|NOT_TOUCHABLE|\bSPY\b/.test(config)) continue;
+    for (const rect of region.matchAll(/\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/g)) {
+      const [left, top, right, bottom] = rect.slice(1).map(Number);
+      if (x >= left && x < right && y >= top && y < bottom) return name;
+    }
+  }
+  writeFileSync(`${out}/input-windows.txt`, dump);
+  return "nobody, or not readable";
+}
+function touch(x, y, command) {
+  if (isPhone) {
+    // A message of another app drops down here at any moment.
+    if (y < HEIGHT / 5) throw new Error("no touch in the top fifth of a borrowed phone");
+    intrude("overlay");
+    const who = whoGets(x, y);
+    if (!who.includes(` ${APP}/`)) stop("something else lies over our app there", `${who} at ${x},${y}`);
+    intrude(command.split(" ")[1]);
+  }
+  press(command);
+}
+const tap = ({ x, y }) => {
+  const [left, top] = [Math.round(x * DENSITY), Math.round(y * DENSITY)];
+  touch(left, top, `input tap ${left} ${top}`);
+};
+/** Words in pieces, so that the check comes again after each. */
+const type = (text) => press(...(isPhone ? text.split(/(?=%s)/) : [text]).map((part) => `input text '${part}'`));
+/** After our app was brought back: the lock screen may still be leaving. Sends nothing. */
+function mustBeOurs() {
+  if (!isPhone) return;
+  let now = screen();
+  for (let time = 0; time < 10 && !now.isOurs; time += 1) {
+    execFileSync("sleep", ["0.5"]);
+    now = screen();
+  }
+  if (!now.isOurs) stop("our app is not in front", now.text);
+}
+const picture = (file) => {
+  mustBeOurs();
+  writeFileSync(`${out}/${file}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+};
+/** Rehearsal only: another app comes to the front at the worst moment, INTRUDER says which. */
+const OTHER = "am start -a android.settings.SETTINGS > /dev/null; sleep 2;";
+let isStillToCome = true;
+function intruder(moment) {
+  if (!isStillToCome || process.env.INTRUDER !== moment) return "";
+  isStillToCome = false;
+  return moment === "overlay" ? "input keyevent VOLUME_UP; sleep 1;" : OTHER;
+}
+function intrude(moment) {
+  const command = intruder(moment);
+  if (!command) return;
+  console.log("INTRUDER", new Date().toISOString(), moment);
+  shell(command);
+  if (moment !== "overlay") return;
+  // The volume bar lies over the app and never comes to the front: a finger there must be refused.
+  const region = /name='[^']*Volume.*?touchableRegion=\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(shell("dumpsys input"));
+  if (!region) return void console.log("INTRUDER no volume bar found");
+  const [left, top, right, bottom] = region.slice(1).map(Number);
+  const [x, y] = [(left + right) >> 1, (top + bottom) >> 1];
+  touch(x, y, `input tap ${x} ${y}`);
+}
 /** The phone's screen goes dark after 30 s. This key keeps it lit, changes no setting, and never reaches the app. */
-let staysLit = isPhone;
-setInterval(() => staysLit && execFile("adb", ["shell", "input keyevent WAKEUP"], () => {}), 15_000).unref();
+let staysLit = false;
+setInterval(() => {
+  if (!staysLit) return;
+  execFile("adb", ["shell", `${OURS}; ours; input keyevent WAKEUP`], (_error, said) => {
+    if (staysLit && String(said).includes("NOT OURS")) stop("our app is not in front any more", String(said));
+  });
+}, 15_000).unref();
+/** Lights the screen and takes the lock screen away, when nobody uses the phone. */
+const wake = () => {
+  mayEnter();
+  shell("input keyevent WAKEUP; wm dismiss-keyguard");
+};
 /** On the phone: stops before it gets too hot, empty or full, or when somebody takes it. */
 function guard(isInFront = false) {
   if (!isPhone) return;
@@ -39,20 +164,16 @@ function guard(isInFront = false) {
   const [disk] = last(shell("df -k /data"), /\s(\d+)\s+\d+%/g);
   const facts = `${level}%, ${heat / 10} C, ${memory >> 10} MB memory, ${disk >> 10} MB disk`;
   console.log("GUARD", facts);
-  const focus = shell("dumpsys window | grep mCurrentFocus || true").trim();
   const reasons = {
     battery: level <= 34,
     heat: heat >= 430,
     memory: memory < 300 * 1024,
     disk: disk < 1100 * 1024,
     "slow answers": performance.now() - at > 10_000,
-    "somebody uses it": isInFront && !focus.includes(APP),
+    "our app is not in front": isInFront && !screen().isOurs,
   };
   const reason = Object.keys(reasons).find((name) => reasons[name]);
-  if (!reason) return;
-  console.log("STOP", reason, facts, focus);
-  save();
-  process.exit(3);
+  if (reason) stop(reason, `${facts} ${screen().text}`);
 }
 
 /** The host as the phone sees it, in a process of its own: this one stands still during each adb call. */
@@ -209,7 +330,6 @@ async function loops(variant) {
     }
   keep("all");
 }
-const tap = ({ x, y }) => shell(`input tap ${Math.round(x * DENSITY)} ${Math.round(y * DENSITY)}`);
 /** Taps chats in the sidebar one after the other, as he does, and films it. */
 async function switches(variant) {
   const film = execFile("adb", ["shell", "screenrecord", "--time-limit", "90", "/sdcard/switch.mp4"]);
@@ -239,6 +359,9 @@ async function switches(variant) {
   adb("pull", "/sdcard/switch.mp4", `${out}/${variant}-${results.length}.mp4`);
 }
 const place = async (start) => (await ask("where", { start }))[0] ?? null;
+/** On the borrowed phone by swipe: the button sits where messages of other apps drop down. */
+const openSidebar = async () =>
+  isPhone ? swipe(60, 900, 500, 900, 250) : tap((await ask("spot", { id: "menu-button" })) ?? (await place("menu-button")));
 /** What must still work: clocks, animations, gestures, the keyboard, a sheet, scrolling, coming back. */
 async function checks(variant, client) {
   const note = (name, value) => {
@@ -246,8 +369,7 @@ async function checks(variant, client) {
     console.log("CHECK", variant, name, JSON.stringify(value));
     save();
   };
-  const shot = (name) =>
-    writeFileSync(`${out}/${variant}-${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  const shot = (name) => picture(`${variant}-${name}`);
   const drawn = async (run, wait = 1500) => {
     await sleep(4000);
     shell(`dumpsys gfxinfo ${APP} reset > /dev/null`);
@@ -286,8 +408,7 @@ async function checks(variant, client) {
   await step("animations", () => ask("animations"));
   await step("sidebar by button", async () => {
     const before = await row();
-    const menu = await place("menu-button");
-    const pictures = await drawn(async () => tap(menu));
+    const pictures = await drawn(openSidebar);
     return { before, open: await row(), pictures };
   });
   await step("sidebar closed by swipe", async () => {
@@ -307,7 +428,7 @@ async function checks(variant, client) {
     const pictures = await drawn(async () => tap(button));
     const menu = await place("message-input-attachment-menu");
     shot("sheet-open");
-    shell("input keyevent BACK");
+    press("input keyevent BACK");
     await sleep(1500);
     return { open: menu, pictures, after: await place("message-input-attachment-menu") };
   });
@@ -317,10 +438,10 @@ async function checks(variant, client) {
     const pictures = await drawn(async () => tap({ x: before.x, y: before.y - 12 }), 3000);
     const shown = keyboard();
     const up = await place("message-input-root");
-    shell("input text idleframes");
+    type("idleframes");
     await sleep(1500);
     shot("keyboard-open");
-    shell("input keyevent BACK");
+    press("input keyevent BACK");
     await sleep(2500);
     const down = await place("message-input-root");
     return { shown, movedUp: Math.round(before.y - up.y), back: Math.round(before.y - down.y), hidden: !keyboard(), pictures };
@@ -335,13 +456,14 @@ async function checks(variant, client) {
   await step("back after 40 s away", async () => {
     away();
     await sleep(40_000);
+    if (isPhone) wake();
     open();
     await sleep(3000);
+    staysLit = isPhone;
     return { clocks: await ask("clocks"), animations: await ask("animations") };
   });
   await step("sidebar after coming back", async () => {
-    const menu = await place("menu-button");
-    const pictures = await drawn(async () => tap(menu));
+    const pictures = await drawn(openSidebar);
     const opened = await row();
     await drawn(async () => swipe(440, 900, 40, 900, 250));
     return { opened, closed: await row(), pictures };
@@ -418,8 +540,7 @@ async function clash(variant) {
 async function returns(variant, client) {
   const saved = `/data/data/${APP}/shared_prefs/paseo-ready-at-push.xml`;
   const pid = () => shell(`pidof ${APP} || true`).trim();
-  const shot = (name) =>
-    writeFileSync(`${out}/${variant}-${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  const shot = (name) => picture(`${variant}-${name}`);
   const newMessage = async (chat) => {
     const words = `NEWS${Date.now()}`;
     await client.sendAgentMessage(chat.agentId, `${words}: emit 1 coalesced agent stream updates`);
@@ -427,10 +548,12 @@ async function returns(variant, client) {
     return words;
   };
   const push = (chat, reason) => ({ serverId, workspaceId: chat.workspaceId, agentId: chat.agentId, reason });
-  const tapPush = (chat, reason) =>
+  const tapPush = (chat, reason) => {
+    mayEnter();
     shell(
       `am start -n ${APP}/.MainActivity --es google.message_id lab-${Date.now()} --es body '${JSON.stringify(push(chat, reason))}' > /dev/null`,
     );
+  };
   const end = async () => {
     away();
     await sleep(4000);
@@ -442,8 +565,7 @@ async function returns(variant, client) {
   const step = async (name, chat, words, enter) => {
     const row = { variant, part: `return: ${name}` };
     guard();
-    staysLit = isPhone;
-    if (isPhone && !name.startsWith("screen off")) shell("input keyevent WAKEUP; wm dismiss-keyguard");
+    if (isPhone && !name.startsWith("screen off")) wake();
     try {
       const at = phoneClock();
       await enter();
@@ -456,6 +578,8 @@ async function returns(variant, client) {
         return false;
       };
       row.rightChat = await front();
+      mustBeOurs();
+      staysLit = isPhone;
       const seen = await askSoon("shown", { words }, 40_000);
       row.newsMs = seen ? seen - at : "never";
       shot(`${name.replace(/\W+/g, "-")}-back`);
@@ -463,7 +587,7 @@ async function returns(variant, client) {
       tap({ x: box.x, y: box.y - 12 });
       await sleep(600);
       const typed = `TYPED${Date.now()}`;
-      shell(`input text '${typed}:%semit%s1%scoalesced%sagent%sstream%supdates'`);
+      type(`${typed}:%semit%s1%scoalesced%sagent%sstream%supdates`);
       const send = await askSoon("spot", { label: "Send message" }, 15_000);
       if (!send) throw new Error("no send button after typing");
       row.keyboard = /mInputShown=true/.test(shell("dumpsys input_method"));
@@ -474,18 +598,21 @@ async function returns(variant, client) {
       const shownAt = await own;
       row.sentMs = shownAt ? shownAt - sentAt : "never";
       // What stands in Android's own views, not what React believes.
-      const views = shell("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml 2>&1; cat /sdcard/u.xml || true")
-        .split("<node ")
-        .filter((node) => node.includes(typed));
-      if (views.length === 0) row.noDump = true;
-      row.onScreen = views.some((node) => !node.includes("EditText"));
-      row.boxIsEmpty = !views.some((node) => node.includes("EditText"));
-      if (/mInputShown=true/.test(shell("dumpsys input_method"))) shell("input keyevent BACK");
+      // Not on the borrowed phone: the dump leaves a file there and stops its helper apps for a moment.
+      if (!isPhone) {
+        const views = shell("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml 2>&1; cat /sdcard/u.xml || true")
+          .split("<node ")
+          .filter((node) => node.includes(typed));
+        if (views.length === 0) row.noDump = true;
+        row.onScreen = views.some((node) => !node.includes("EditText"));
+        row.boxIsEmpty = !views.some((node) => node.includes("EditText"));
+      }
+      shot(`${name.replace(/\W+/g, "-")}-sent`);
+      if (/mInputShown=true/.test(shell("dumpsys input_method"))) press("input keyevent BACK");
       await sleep(1500);
       const rows = async () =>
         (await ask("where", { start: "sidebar-workspace-row-" })).filter(({ x }) => x > 0 && x < WIDTH / DENSITY).length;
-      const menu = (await ask("spot", { id: "menu-button" })) ?? (await place("menu-button"));
-      tap(menu);
+      await openSidebar();
       await sleep(1500);
       row.sidebar = [await rows()];
       swipe(440, 900, 40, 900, 250);
@@ -521,11 +648,9 @@ async function returns(variant, client) {
   for (const seconds of [15, 120]) {
     await show(home);
     staysLit = false;
-    shell("input keyevent SLEEP");
+    press("input keyevent SLEEP");
     const words = await news(home, seconds * 1000);
-    await step(`screen off ${seconds} s`, home, words, () =>
-      shell("input keyevent WAKEUP; wm dismiss-keyguard"),
-    );
+    await step(`screen off ${seconds} s`, home, words, wake);
   }
   for (const chat of [a, b]) {
     await show(home);
@@ -561,7 +686,7 @@ async function returns(variant, client) {
   let latest = await news(home, 15_000);
   await sleep(3000);
   shot("dialog-above");
-  await step("dialog above closed", home, latest, () => shell("input keyevent BACK"));
+  await step("dialog above closed", home, latest, () => press("input keyevent BACK"));
   // Turned, news while it is, and turned back.
   await show(home);
   shell("settings put system accelerometer_rotation 0; settings put system user_rotation 1");
@@ -595,12 +720,17 @@ async function returns(variant, client) {
   }
   await show(home);
   away();
-  staysLit = false;
   const words = await news(home, 600_000);
   await step("10 minutes away", home, words, () => open());
 }
-const open = () => shell(`am start -n ${APP}/.MainActivity > /dev/null`);
-const away = () => shell("input keyevent HOME");
+const open = () => {
+  mayEnter();
+  shell(`am start -n ${APP}/.MainActivity > /dev/null`);
+};
+const away = () => {
+  staysLit = false;
+  press("input keyevent HOME");
+};
 const phoneClock = () => Number(shell("date +%s%3N"));
 
 function countFrames(variant) {
@@ -619,6 +749,8 @@ async function session(variant, client) {
   const stop = (chats) =>
     Promise.all(chats.map(({ agentId }) => client.cancelAgent(agentId).catch(() => {})));
 
+  staysLit = false;
+  mayEnter();
   shell(`pm uninstall ${APP} || true`);
   adb("install", "-g", `${process.env.APKS ?? "/tmp/apk"}/${variant}.apk`);
   adb("reverse", "tcp:6900", "tcp:6900");
@@ -626,8 +758,10 @@ async function session(variant, client) {
   const hello = new Promise((resolve) => {
     onHello = resolve;
   });
+  if (isPhone) wake();
   open();
   if (!(await Promise.race([hello, sleep(90_000)]))) throw new Error("the app never said hello");
+  staysLit = isPhone;
   await sleep(4000);
   await ask("addHost", { serverId, endpoint: "localhost:6812" });
   await sleep(8000);
@@ -647,12 +781,18 @@ async function session(variant, client) {
   if (looks) return look(variant);
   if (variant.startsWith("loops")) return loops(variant);
   if (isPhone) {
+    if (process.env.INTRUDER === "idle") {
+      console.log("INTRUDER", new Date().toISOString(), "idle");
+      shell(OTHER);
+      await sleep(40_000);
+    }
+    if (process.env.INTRUDER) return returns(variant, client);
     await sleep(20_000);
     for (let time = 0; time < 3; time += 1) await minute(variant, "in front, idle");
-    countFrames(variant);
     if (variant === "before") return;
-    await checks(variant, client);
-    return returns(variant, client);
+    // Before the checks: the last of them leaves the chat scrolled up.
+    await returns(variant, client);
+    return checks(variant, client);
   }
   if (process.env.PART === "send") {
     // How long his message takes to the host: over the lab's in-between line, and without it.
@@ -671,7 +811,7 @@ async function session(variant, client) {
         tap({ x: box.x, y: box.y - 12 });
         await sleep(800);
         const typed = `TYPED${Date.now()}`;
-        shell(`input text '${typed}:%semit%s1%scoalesced%sagent%sstream%supdates'`);
+        type(`${typed}:%semit%s1%scoalesced%sagent%sstream%supdates`);
         const send = await askSoon("spot", { label: "Send message" }, 15_000);
         await ask("sendLog");
         const at = Date.now();
@@ -687,7 +827,7 @@ async function session(variant, client) {
         const log = (await ask("sendLog")).map(([when, ...words]) => [Math.round(when - phoneAt), ...words].join(" "));
         console.log("SEND", variant, way, time, arrivedMs, "ms", JSON.stringify(log));
         results.push({ variant, part: `send, ${way}`, arrivedMs });
-        if (/mInputShown=true/.test(shell("dumpsys input_method"))) shell("input keyevent BACK");
+        if (/mInputShown=true/.test(shell("dumpsys input_method"))) press("input keyevent BACK");
         await sleep(3000);
       }
     }

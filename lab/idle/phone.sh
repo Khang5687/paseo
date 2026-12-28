@@ -4,7 +4,9 @@ set -uo pipefail
 out=/tmp/out
 mkdir -p "$out"
 export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
-image="system-images;android-35;google_apis;x86_64"
+# The borrowed phone runs Android 16.
+[ "${PART:-}" = hour ] && level=36 || level=35
+image="system-images;android-$level;google_apis;x86_64"
 yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$image" > /dev/null
 export ANDROID_AVD_HOME=/tmp/avd
 mkdir -p "$ANDROID_AVD_HOME"
@@ -14,6 +16,12 @@ emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshad
 timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || exit 1
 if [ "${PART:-}" = hour ]; then
   # The rehearsal of the hour on a real phone: the same script, without root.
+  export ANDROID_SERIAL=emulator-5554
+  sleep 90 # Android's own first start still writes settings and shows things
+  adb shell "input keyevent WAKEUP; wm dismiss-keyguard; input keyevent HOME"
+  adb shell dumpsys input > "$out/dumpsys-input.txt"
+  mkdir -p "$out/intruders"
+  bash /tmp/lab/idle/intruders.sh /tmp/apk "$PWD" "$out/intruders" 2>&1 | tee "$out/intruders.log"
   bash /tmp/lab/idle/phone-hour.sh emulator-5554 /tmp/apk "$PWD" "$out/hour" 2>&1 | tee "$out/hour.log"
   rm -rf "$out/hour/home" "$out/hour/projects"
   exit 0
