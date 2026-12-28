@@ -11,9 +11,10 @@ const reactNative = path.dirname(
 
 describe("Android idle frames", () => {
   it("has classes compiled from the installed, patched React Native", () => {
-    const compiled = JSON.parse(
-      readFileSync(path.join(__dirname, "../android-idle-frames/classes.json"), "utf8"),
-    );
+    const folder = path.join(__dirname, "../android-idle-frames");
+    const compiled = JSON.parse(readFileSync(path.join(folder, "classes.json"), "utf8"));
+    const jar = readFileSync(path.join(folder, "classes.jar"));
+    expect(createHash("sha256").update(jar).digest("hex")).toBe(compiled.classesSha256);
     const digest = createHash("sha256");
     for (const source of compiled.sources)
       digest.update(readFileSync(path.join(reactNative, source)));

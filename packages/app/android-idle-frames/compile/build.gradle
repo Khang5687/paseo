@@ -99,6 +99,7 @@ tasks.register("idleFrameClasses", Jar) {
             reactNative: version,
             sourcesSha256: digest.digest().encodeHex().toString(),
             sources: sources,
+            classesSha256: MessageDigest.getInstance("SHA-256").digest(archiveFile.get().asFile.bytes).encodeHex().toString(),
         ])) + "\n"
     }
 }

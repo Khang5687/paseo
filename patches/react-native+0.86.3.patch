@@ -697,7 +697,7 @@ diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/r
        synchronized(timerGuard) {
          while (!timers.isEmpty() && timers.peek()!!.targetTime < frameTimeMillis) {
            var timer = timers.poll()
-@@ -309,12 +357,30 @@
+@@ -309,12 +357,31 @@
              timerIdsToTimers.remove(timer.timerId)
            }
          }
@@ -708,7 +708,8 @@ diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/r
 +          frameCallbackPosted = false
 +        } else {
 +          hasPendingTimers = true
-+          sleepMillis = next.targetTime - frameTimeMillis - FRAME_DURATION_MS.toLong()
++          // From now, not from the frame: after a slow frame the difference would come on top.
++          sleepMillis = next.targetTime - nanoTime() / 1000000 - FRAME_DURATION_MS.toLong()
 +          wakeAtMillis = if (sleepMillis > FRAME_DURATION_MS) next.targetTime else 0L
 +        }
        }
@@ -732,7 +733,15 @@ diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/r
 diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/uimanager/events/FabricEventDispatcher.kt b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/uimanager/events/FabricEventDispatcher.kt
 --- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/uimanager/events/FabricEventDispatcher.kt
 +++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/uimanager/events/FabricEventDispatcher.kt
-@@ -115,43 +115,28 @@
+@@ -21,6 +21,7 @@
+ import kotlin.concurrent.Volatile
+ 
+ private const val TAG = "FabricEventDispatcher"
++private const val FRAMES_AFTER_REQUEST = 2
+ 
+ /**
+  * A singleton class that overrides [EventDispatcher] with no-op methods, to be used by callers that
+@@ -115,43 +116,34 @@
  
    override fun onHostResume() {
      scheduleDispatchOfBatchedEvents()
@@ -767,6 +776,12 @@ diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/r
    private inner class ScheduleDispatchFrameCallback : Choreographer.FrameCallback {
      @Volatile private var isFrameCallbackDispatchScheduled = false
 -    private var shouldStop = false
++
++    /**
++     * Frames to run after the last request. C++ asks once per beat and forgets it when a frame
++     * clears its mark at that moment (AndroidEventBeat::request); the frame after picks that up.
++     */
++    @Volatile private var framesLeft = 0
  
      override fun doFrame(frameTimeNanos: Long) {
        UiThreadUtil.assertOnUiThread()
@@ -776,24 +791,36 @@ diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/r
 -      } else {
 -        dispatchBatchedEvents()
 -      }
-+      // One frame per request: events are dispatched as they are emitted, so the frame only has to
-+      // tell the batch listeners once. The next event, from Java or C++, asks for its own frame.
++      // Events are dispatched as they are emitted, so a frame only has to tell the batch listeners.
++      // The next event, from Java or C++, asks for its own frame.
 +      isFrameCallbackDispatchScheduled = false
  
        Systrace.beginSection(Systrace.TRACE_TAG_REACT, "BatchEventDispatchedListeners")
        try {
-@@ -163,14 +148,6 @@
+@@ -161,14 +153,10 @@
+       } finally {
+         Systrace.endSection(Systrace.TRACE_TAG_REACT)
        }
-     }
- 
+-    }
+-
 -    fun stop() {
 -      shouldStop = true
 -    }
 -
 -    fun resume() {
 -      shouldStop = false
--    }
--
++      if (framesLeft > 0) {
++        framesLeft--
++        maybeDispatchBatchedEvents()
++      }
+     }
+ 
      fun maybeDispatchBatchedEvents() {
-       if (!isFrameCallbackDispatchScheduled) {
-         isFrameCallbackDispatchScheduled = true
+@@ -184,6 +172,7 @@
+     }
+ 
+     fun maybeScheduleDispatchOfBatchedEvents() {
++      framesLeft = FRAMES_AFTER_REQUEST
+       if (isFrameCallbackDispatchScheduled) {
+         return
+       }

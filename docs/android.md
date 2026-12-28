@@ -50,6 +50,21 @@ Alternative: run `adb reverse tcp:8081 tcp:8081` and `adb reverse tcp:$PASEO_SER
 - **View preallocation (`src/view-preallocation`):** Prevents [react-native#60018](https://github.com/facebook/react-native/issues/60018) by keeping plain `View`s out of the queue. Three things bypass it: view transitions (flag off), `useTraitHiddenOnAndroid`/`enableViewCulling` (both off), and toggling `display: "contents"` on a non-plain component. On React Native upgrades, break on `PreAllocateViewMountItem.execute` and verify `fabricComponentName` is never `RCTView`. Delete once upgraded past [react-native#60019](https://github.com/facebook/react-native/pull/60019).
 - **React version lockstep:** Keep `react` and `react-dom` pinned to the exact React version embedded by `react-native-renderer` in the installed `react-native` release. A newer patch can build cleanly and crash on Android startup with `Incompatible React versions`.
 
+## Idle frames
+
+React Native's Android code asks for the next frame from inside every frame, in four places (timers, native animations, events, mounting), and react-native-worklets does the same. An app that shows a still screen wakes its main thread 60 times a second for it, and one loop left costs nearly as much as all five. The switches React Native has for this are off and cover three of the four (react/react-native#58367).
+
+- **Worklets and Reanimated** are JavaScript: plain patches in `patches/`, for Android and the iPhone.
+- **React Native** arrives compiled, so a patch of its sources changes nothing in the app. `patches/react-native+<version>.patch` holds the source change, `packages/app/android-idle-frames/classes.jar` the classes compiled from it, and `react-android.gradle` puts them into the published package when Gradle first builds a release. It takes a few seconds and needs no compiler. Debug builds keep the loops, and F-Droid builds too, because F-Droid takes no compiled classes from a repository.
+- **A frame must be asked for.** Code that queues work for the next frame without asking waits until something else moves. The patch asks for the known ones: timers that are not due yet, native animation operations with no view change, layout events from C++, view commands.
+
+The build stops with "the compiled idle-frame classes are for React Native …" when the version or the patched sources differ from what was compiled, and `with-android-idle-frames.test.ts` fails for the same reason. After an upgrade of React Native:
+
+1. Look whether the new version stops all four by itself. If so, delete `packages/app/android-idle-frames/`, its plugin, workflow and test, and the `ReactAndroid` hunks.
+2. Otherwise carry the `ReactAndroid` hunks over to the new patch file. Look for new code that waits for a frame: `ReactChoreographer` in Java and Kotlin, `drain` and `tick` in `ReactAndroid/src/main/jni/react/fabric`.
+3. Push the branch. The `Android idle frames` workflow compiles the classes and fails until you commit the two files of its artifact into `packages/app/android-idle-frames/`. It also fails when a method that other classes call is gone.
+4. Check on an emulator: timers, a native and a Reanimated animation, a drag, the keyboard, a sheet, and coming back after a minute away, each after a few seconds without a touch. An idle app draws fewer than 10 `Choreographer#doFrame` in `atrace -t 10 view`.
+
 ## F-Droid source-only builds
 
 `expo prebuild` edits `packages/app/package.json` in place under F-Droid mode, and `--clean` does not undo it. Always build in a disposable clone (`git clone --local --no-hardlinks`), and pass `PASEO_FDROID_BUILD=1` to **install, prebuild, and Gradle**:
@@ -76,18 +91,3 @@ F-Droid reads `fastlane/metadata/android/<locale>/` at the repo root (`en` becom
 `npm run fdroid:changelogs` (wired into the npm `version` lifecycle) writes four ABI-coded entries per stable release and aborts if `CHANGELOG.md` lacks the version heading. It must run before tagging because fdroidserver reads metadata from the tag commit. Beta releases are a no-op.
 
 See [release.md](release.md) for EAS store submissions and [release.md#nightly](release.md#nightly) for Android Nightly.
-
-## Idle frames
-
-React Native's Android code asks for the next frame from inside every frame, in four places (timers, native animations, events, mounting), and react-native-worklets does the same. An app that shows a still screen wakes its main thread 60 times a second for it, and one loop left costs nearly as much as all five. The switches React Native has for this are off and cover three of the four (react/react-native#58367).
-
-- **Worklets and Reanimated** are JavaScript: plain patches in `patches/`, for Android and the iPhone.
-- **React Native** arrives compiled, so a patch of its sources changes nothing in the app. `patches/react-native+<version>.patch` holds the source change, `packages/app/android-idle-frames/classes.jar` the classes compiled from it, and `react-android.gradle` puts them into the published package when Gradle first builds a release. It takes a few seconds and needs no compiler. Debug builds keep the loops, and F-Droid builds too, because F-Droid takes no compiled classes from a repository.
-- **A frame must be asked for.** Code that queues work for the next frame without asking waits until something else moves. The patch asks for the known ones: timers that are not due yet, native animation operations with no view change, layout events from C++, view commands.
-
-The build stops with "the compiled idle-frame classes are for React Native …" when the version or the patched sources differ from what was compiled, and `with-android-idle-frames.test.ts` fails for the same reason. After an upgrade of React Native:
-
-1. Look whether the new version stops all four by itself. If so, delete `packages/app/android-idle-frames/`, its plugin, workflow and test, and the `ReactAndroid` hunks.
-2. Otherwise carry the `ReactAndroid` hunks over to the new patch file. Look for new code that waits for a frame: `ReactChoreographer` in Java and Kotlin, `drain` and `tick` in `ReactAndroid/src/main/jni/react/fabric`.
-3. Push the branch. The `Android idle frames` workflow compiles the classes and fails until you commit the two files of its artifact into `packages/app/android-idle-frames/`. It also fails when a method that other classes call is gone.
-4. Check on an emulator: timers, a native and a Reanimated animation, a drag, the keyboard, a sheet, and coming back after a minute away, each after a few seconds without a touch. An idle app draws fewer than 10 `Choreographer#doFrame` in `atrace -t 10 view`.

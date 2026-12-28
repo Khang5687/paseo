@@ -12,9 +12,17 @@ def classesJar = file("${ext.idleFramesDir}/classes.jar")
 def reactNative = file("${ext.idleFramesReactNative}")
 def version = new JsonSlurper().parse(new File(reactNative, "package.json")).version
 
-def digest = MessageDigest.getInstance("SHA-256")
-compiled.sources.each { digest.update(new File(reactNative, it).bytes) }
-def sources = digest.digest().encodeHex().toString()
+def sha256 = { List<File> files ->
+    def digest = MessageDigest.getInstance("SHA-256")
+    files.each { digest.update(it.bytes) }
+    digest.digest().encodeHex().toString()
+}
+if (sha256([classesJar]) != compiled.classesSha256) {
+    throw new GradleException(
+        "Paseo: android-idle-frames/classes.jar and classes.json are not from the same compile: docs/android.md#idle-frames."
+    )
+}
+def sources = sha256(compiled.sources.collect { new File(reactNative, it) })
 if (version != compiled.reactNative || sources != compiled.sourcesSha256) {
     throw new GradleException(
         "Paseo: the compiled idle-frame classes are for React Native ${compiled.reactNative} with its patch, " +
@@ -23,7 +31,7 @@ if (version != compiled.reactNative || sources != compiled.sourcesSha256) {
     )
 }
 
-def patchedVersion = "${version}-idle.${sources.take(12)}"
+def patchedVersion = "${version}-idle.${compiled.classesSha256.take(12)}"
 def repository = file("${rootDir}/.react-android-idle")
 def folder = new File(repository, "com/facebook/react/react-android/${patchedVersion}")
 
