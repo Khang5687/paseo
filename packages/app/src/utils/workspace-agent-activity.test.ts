@@ -1,6 +1,8 @@
 import { UNSEEN_AGENT_LABEL } from "@getpaseo/protocol/agent-labels";
 import { describe, expect, it } from "vitest";
-import type { Agent } from "@/stores/session-store";
+import type { Agent, SessionState, WorkspaceDescriptor } from "@/stores/session-store";
+import { buildThreadAgentIndex } from "@/subagents/policies";
+import { findAskingChat, selectAgentBucketInput } from "@/workspace-status/asking-chats";
 import { buildWorkspaceAgentActivityIndex } from "./workspace-agent-activity";
 
 function agent(input: {
@@ -736,5 +738,111 @@ describe("workspace agent activity index", () => {
 
     expect(waiting(true)).toBe("Fork build");
     expect(waiting(false)).toBeNull();
+  });
+});
+
+describe("the chat behind a row's asking mark", () => {
+  const older = "2026-06-01T10:00:00.000Z";
+  const newer = "2026-06-02T10:00:00.000Z";
+
+  function openQuestion(askedAt: string) {
+    return { id: "q", label: "Q24", title: "Ready?", body: "", pick: "yes", askedAt };
+  }
+
+  function chat(id: string, askedAt: string, asks: Partial<Agent> = {}): Agent {
+    return {
+      ...agent({ id, workspaceId: "ws", status: "closed", updatedAt: askedAt }),
+      title: `Chat ${id}`,
+      ...asks,
+    };
+  }
+
+  function asksQuestion(id: string, askedAt: string, extra: Partial<Agent> = {}): Agent {
+    return chat(id, askedAt, { openQuestions: [openQuestion(askedAt)], ...extra });
+  }
+
+  function wantsCommand(id: string, askedAt: string): Agent {
+    const commands = [{ label: "C1", code: "echo hello", info: "bash" }];
+    return chat(id, askedAt, {
+      ownerTodos: [{ id: "t", text: "run C1", listedAt: askedAt, commands }],
+    });
+  }
+
+  function session(chats: Agent[], workspace: Partial<WorkspaceDescriptor> = {}): SessionState {
+    const agents = new Map(chats.map((entry) => [entry.id, entry]));
+    return {
+      agents,
+      threadAgents: buildThreadAgentIndex(agents),
+      serverInfo: { features: { ownerTodoCommands: true } },
+      workspaces: new Map([["ws", { id: "ws", status: "needs_input", ...workspace }]]),
+    } as unknown as SessionState;
+  }
+
+  function named(
+    chats: Agent[],
+    options: {
+      shown?: string[];
+      commandsOnly?: boolean;
+      workspace?: Partial<WorkspaceDescriptor>;
+    } = {},
+  ) {
+    return findAskingChat({
+      session: session(chats, options.workspace),
+      workspaceId: "ws",
+      commandsOnly: options.commandsOnly ?? false,
+      shownAgentIds: options.shown ?? [],
+    });
+  }
+
+  it("names the closed chat that asks behind the open one, which only waits on a command", () => {
+    const chats = [wantsCommand("open", older), asksQuestion("behind", newer)];
+    expect(named(chats, { shown: ["open"] })).toEqual({
+      agentId: "behind",
+      title: "Chat behind",
+      more: 0,
+    });
+  });
+
+  it("names nothing when the chat on screen asks, or is the only one there", () => {
+    const chats = [asksQuestion("open", newer), asksQuestion("behind", older)];
+    expect(named(chats, { shown: ["open"] })).toBeNull();
+    expect(named([asksQuestion("only", older)])).toBeNull();
+  });
+
+  it("names the one that waits longest and counts the others that ask", () => {
+    const held = { ...openQuestion(older), hold: { reason: "later", heldAt: older } };
+    const chats = [
+      asksQuestion("late", newer),
+      asksQuestion("early", older),
+      chat("held", older, { openQuestions: [held] }),
+      wantsCommand("runs", older),
+    ];
+    expect(named(chats)).toMatchObject({ agentId: "early", more: 1 });
+  });
+
+  it("names a chat that waits on a command when that is what the mark says", () => {
+    const chats = [wantsCommand("runs", older), chat("quiet", older)];
+    expect(named(chats, { commandsOnly: true })).toMatchObject({ agentId: "runs", more: 0 });
+  });
+
+  it("names a chat the host counts and this app has not loaded, until it is answered", () => {
+    const askedBy = { agentIds: ["far"], terminal: false };
+    const quiet = [chat("quiet", older)];
+    expect(named(quiet, { workspace: { askedBy } })).toEqual({
+      agentId: "far",
+      title: null,
+      more: 0,
+    });
+    expect(named(quiet, { workspace: { askedBy, answeredAgentIds: ["far"] } })).toBeNull();
+  });
+
+  it("leaves a subagent's question to its parent, on the row and on the tab", () => {
+    const helper = asksQuestion("helper", older, { parentAgentId: "parent" });
+    const others = [chat("parent", older), chat("other", older)];
+    expect(named([helper, ...others])).toBeNull();
+    expect(selectAgentBucketInput(session([helper, ...others]), helper).openQuestionCount).toBe(0);
+
+    const root = asksQuestion("root", older);
+    expect(selectAgentBucketInput(session([root]), root).openQuestionCount).toBe(1);
   });
 });

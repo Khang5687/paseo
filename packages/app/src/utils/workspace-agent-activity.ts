@@ -81,7 +81,7 @@ export function toAgentStateBucketInput(
 }
 
 /** Since when the agent is in its state; a read chat waits since its newest open ask, as on the host. */
-function stateEnteredAt(agent: Agent, status: WorkspaceDescriptor["status"]): Date {
+export function stateEnteredAt(agent: Agent, status: WorkspaceDescriptor["status"]): Date {
   if (agent.attentionTimestamp) return agent.attentionTimestamp;
   if (status !== "needs_input") return agent.updatedAt;
   const questions = (agent.openQuestions ?? []).filter((question) => !isQuestionHeld(question));
@@ -95,7 +95,7 @@ function stateEnteredAt(agent: Agent, status: WorkspaceDescriptor["status"]): Da
 }
 
 /** A visible root agent of its workspace: the agents whose state the workspace row shows. */
-function isWorkspaceActivityRoot(
+export function isWorkspaceActivityRoot(
   agent: Agent,
   agents: ReadonlyMap<string, Agent>,
 ): agent is Agent & { workspaceId: string } {
@@ -267,14 +267,26 @@ export function markAnsweredAsks(
   return next;
 }
 
+/** Whether the host names this chat as one that asks, and it has not been answered here since. */
+export function hostNamesAsker(
+  workspace: Pick<WorkspaceDescriptor, "status" | "askedBy" | "answeredAgentIds"> | undefined,
+  agentId: string,
+): boolean {
+  return (
+    workspace?.status === "needs_input" &&
+    workspace.askedBy?.agentIds.includes(agentId) === true &&
+    !workspace.answeredAgentIds?.includes(agentId)
+  );
+}
+
 /** Whether the host's `needs_input` still holds: something it names has not been answered here. */
 export function hostStillAsks(
   workspace: Pick<WorkspaceDescriptor, "status" | "askedBy" | "answeredAgentIds">,
 ): boolean {
   if (workspace.status !== "needs_input") return false;
-  const { askedBy, answeredAgentIds } = workspace;
+  const { askedBy } = workspace;
   if (!askedBy || askedBy.terminal || askedBy.agentIds.length === 0) return true;
-  return askedBy.agentIds.some((agentId) => !answeredAgentIds?.includes(agentId));
+  return askedBy.agentIds.some((agentId) => hostNamesAsker(workspace, agentId));
 }
 
 /**

@@ -2023,6 +2023,11 @@ export const fr: TranslationResources = {
       statusReorderHint: "Groupez par projet pour réorganiser",
       reorderRow: "Réorganiser {{name}}",
       newAgent: "Nouveau",
+      asker: {
+        asksYou: "vous pose une question",
+        hasCommand: "a une commande pour vous",
+        unnamed: "Un chat",
+      },
       status: {
         serviceRunning: "Service {{name}} en cours d’exécution",
         serviceUnhealthy: "Service {{name}} en échec",

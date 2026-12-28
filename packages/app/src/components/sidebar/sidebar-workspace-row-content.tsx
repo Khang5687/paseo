@@ -21,6 +21,7 @@ import { bySizing } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { OpenRowAnchor } from "@/components/sidebar/open-row-anchor";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
+import { RowAskerMark, type RowAsker } from "@/components/sidebar/row-asker";
 
 import { useSidebarSurfaceBackdrops } from "@/components/sidebar-surface";
 import { knockoutRing, type SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
@@ -267,6 +268,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   leadingProjectName = null,
   leadingProjectIconDataUri = null,
   serviceSummary = null,
+  asker = null,
   backdrop,
   isHovered,
   isLoading,
@@ -288,6 +290,8 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   leadingProjectName?: string | null;
   leadingProjectIconDataUri?: string | null;
   serviceSummary?: WorkspaceServiceSummary | null;
+  /** The chat behind the asking mark, when the row has to say which one it is. */
+  asker?: RowAsker | null;
   /** The row's current background, so the project status badge can knock out of it. */
   backdrop: SidebarSurfaceBackdrop;
   isHovered: boolean;
@@ -337,24 +341,27 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
     isArchiving: showArchiveIndicator,
   });
 
+  const leadingVisual = (
+    <WorkspaceRowLeadingVisual
+      workspace={workspace}
+      isSelectionMode={isSelectionMode}
+      isBulkSelected={isBulkSelected}
+      leadingProjectName={leadingProjectName}
+      leadingProjectIconDataUri={leadingProjectIconDataUri}
+      backdrop={backdrop}
+      isLoading={isLoading}
+      isWaiting={isWaiting}
+      hasUnsentDraft={hasUnsentDraft}
+      isArchived={isArchived}
+      reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
+    />
+  );
   return (
     <View style={styles.workspaceRowContent}>
       <OpenRowAnchor workspaceKey={workspace.workspaceKey} />
       <View style={styles.workspaceRowMain}>
         <View style={leadingStyle}>
-          <WorkspaceRowLeadingVisual
-            workspace={workspace}
-            isSelectionMode={isSelectionMode}
-            isBulkSelected={isBulkSelected}
-            leadingProjectName={leadingProjectName}
-            leadingProjectIconDataUri={leadingProjectIconDataUri}
-            backdrop={backdrop}
-            isLoading={isLoading}
-            isWaiting={isWaiting}
-            hasUnsentDraft={hasUnsentDraft}
-            isArchived={isArchived}
-            reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
-          />
+          {asker ? <RowAskerMark asker={asker}>{leadingVisual}</RowAskerMark> : leadingVisual}
         </View>
         <View style={styles.workspaceContentColumn}>
           <View style={styles.workspaceTitleRow}>
@@ -395,6 +402,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
           </View>
           <View style={metaStyle}>
             <WorkspaceMetaRow
+              asker={asker}
               currentBranch={workspace.currentBranch}
               projectName={leadingProjectName}
               hostBadge={hostBadge ?? null}

@@ -297,6 +297,7 @@ export function SidebarWorkspaceContextMenu({
   leadingProjectName,
   hostBadgeLabel,
   serviceSummary,
+  askerLabel,
   actions,
   openInFileManagerPath,
   accessibilityLabel,
@@ -312,6 +313,7 @@ export function SidebarWorkspaceContextMenu({
     leadingProjectName?: string | null;
     hostBadgeLabel?: string | null;
     serviceSummary?: WorkspaceServiceSummary | null;
+    askerLabel?: string | null;
     highlightStyle: ComponentProps<typeof ContextMenuTrigger>["highlightStyle"];
   }
 >) {
@@ -336,6 +338,7 @@ export function SidebarWorkspaceContextMenu({
     serviceLabel: serviceSummary
       ? t(workspaceServiceLabelKey(serviceSummary), { name: serviceSummary.name })
       : null,
+    askerLabel,
     hasUnsentDraft,
     noteLabels: chatNoteBadgeLabels(noteBadge, t),
     t,

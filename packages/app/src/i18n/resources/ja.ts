@@ -2011,6 +2011,11 @@ export const ja: TranslationResources = {
       statusReorderHint: "並べ替えるにはプロジェクトでグループ化してください",
       reorderRow: "{{name}} を並べ替え",
       newAgent: "新規",
+      asker: {
+        asksYou: "が質問しています",
+        hasCommand: "に実行待ちのコマンドがあります",
+        unnamed: "チャット",
+      },
       status: {
         serviceRunning: "サービス {{name}} 実行中",
         serviceUnhealthy: "サービス {{name}} 異常",

@@ -5,8 +5,14 @@ import { useProviderIcon } from "@/components/provider-icons";
 import type { PanelDescriptor } from "@/panels/panel-registry";
 import { resolveAgentLabel } from "@/panels/tab-labels";
 import { useSessionStore, selectAgentTurnPresentation, type Agent } from "@/stores/session-store";
-import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
-import { deriveSidebarStateBucket } from "@/utils/sidebar-agent-state";
+import {
+  countedBackgroundWork,
+  deriveAgentStateBucket,
+  isAgentWaitingOnlyOnCommands,
+  type AgentStateBucketInput,
+} from "@getpaseo/protocol/agent-state-bucket";
+import type { StatusDotBucket } from "@/utils/status-dot-color";
+import { selectAgentBucketInput } from "@/workspace-status/asking-chats";
 
 export { resolveAgentLabel };
 
@@ -37,21 +43,21 @@ export function useAgentDescriptor(
       const session = state.sessions[context.serverId];
       const agent = findAgent(session, target.agentId);
       return {
+        status: null,
+        ...(session && agent ? selectAgentBucketInput(session, agent) : null),
         provider: agent?.provider ?? "codex",
         title: agent?.title ?? null,
-        status: agent?.status ?? null,
-        backgroundWork: agent?.backgroundWork,
-        waitingOn: agent?.waitingOn,
-        pendingPermissionCount: agent?.pendingPermissions.length ?? 0,
-        requiresAttention: agent?.requiresAttention ?? false,
-        attentionReason: agent?.attentionReason ?? null,
-        onHold: Boolean(agent?.pausedBy),
         isTurnActive: selectAgentTurnPresentation(session, target.agentId).isActive,
       };
     }),
   );
   const icon = useProviderIcon(descriptorState.provider, context.serverId);
   return buildAgentDescriptor({ ...descriptorState, icon });
+}
+
+/** The chat's own dot, by the rule and in the colours of its workspace's row. */
+function deriveDotBucket(input: AgentStateBucketInput): StatusDotBucket {
+  return isAgentWaitingOnlyOnCommands(input) ? "needs_command" : deriveAgentStateBucket(input);
 }
 
 /**
@@ -64,31 +70,20 @@ function describeWaiting(backgroundWork: Agent["backgroundWork"]): string {
     : i18n.t("message.waitingOnAgents");
 }
 
-export function buildAgentDescriptor(input: {
-  provider: Agent["provider"];
-  title: string | null;
-  status: Agent["status"] | null;
-  backgroundWork?: Agent["backgroundWork"];
-  waitingOn?: Agent["waitingOn"];
-  pendingPermissionCount: number;
-  requiresAttention: boolean;
-  attentionReason: Agent["attentionReason"];
-  onHold?: boolean;
-  isTurnActive: boolean;
-  icon: PanelDescriptor["icon"];
-}): PanelDescriptor {
+export function buildAgentDescriptor(
+  input: Omit<AgentStateBucketInput, "status"> & {
+    provider: Agent["provider"];
+    title: string | null;
+    /** Null while the chat is not loaded. */
+    status: Agent["status"] | null;
+    isTurnActive: boolean;
+    icon: PanelDescriptor["icon"];
+  },
+): PanelDescriptor {
   const provider = input.provider;
   const label = resolveAgentLabel(input.title);
   const statusBucket = input.status
-    ? deriveSidebarStateBucket({
-        status: input.isTurnActive ? "running" : input.status,
-        backgroundWork: input.backgroundWork,
-        waitingOn: input.waitingOn,
-        pendingPermissionCount: input.pendingPermissionCount,
-        requiresAttention: input.requiresAttention,
-        attentionReason: input.attentionReason,
-        onHold: input.onHold,
-      })
+    ? deriveDotBucket({ ...input, status: input.isTurnActive ? "running" : input.status })
     : null;
 
   return {

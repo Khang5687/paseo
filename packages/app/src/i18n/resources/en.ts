@@ -2002,6 +2002,12 @@ export const en = {
       statusReorderHint: "Group by project to reorder",
       reorderRow: "Reorder {{name}}",
       newAgent: "New",
+      // Each follows the name of a chat: "Checkout asks you".
+      asker: {
+        asksYou: "asks you",
+        hasCommand: "has a command for you",
+        unnamed: "A chat",
+      },
       status: {
         serviceRunning: "Service {{name}} running",
         serviceUnhealthy: "Service {{name}} unhealthy",

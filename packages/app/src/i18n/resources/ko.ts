@@ -2006,6 +2006,11 @@ export const ko: TranslationResources = {
       statusReorderHint: "순서를 바꾸려면 프로젝트별로 그룹화하세요",
       reorderRow: "{{name}} 순서 변경",
       newAgent: "신규",
+      asker: {
+        asksYou: "질문이 있어요",
+        hasCommand: "실행할 명령이 있어요",
+        unnamed: "채팅",
+      },
       status: {
         serviceRunning: "서비스 {{name}} 실행 중",
         serviceUnhealthy: "서비스 {{name}} 비정상",

@@ -2012,6 +2012,11 @@ export const ptBR: TranslationResources = {
       statusReorderHint: "Agrupe por projeto para reordenar",
       reorderRow: "Reordenar {{name}}",
       newAgent: "Novo",
+      asker: {
+        asksYou: "pergunta a você",
+        hasCommand: "tem um comando para você",
+        unnamed: "Um chat",
+      },
       status: {
         serviceRunning: "Serviço {{name}} em execução",
         serviceUnhealthy: "Serviço {{name}} com falha",

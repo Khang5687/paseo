@@ -20,6 +20,7 @@ import { page } from "vitest/browser";
 import { fireEvent } from "@testing-library/react";
 import { UnistylesRuntime } from "react-native-unistyles";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { takeLatest } from "@/navigation/open-latest";
 import { createMemoryRouteLocationStore, RouteLocationProvider } from "@/navigation/route-location";
 import { CoreActionsProvider } from "@/core-actions";
 import {
@@ -47,11 +48,12 @@ import { createRecordingSwitchCover } from "@/test/switch-cover";
 import { SettledPanelContext, createSettledPanelStore } from "@/mobile-panels/settled-panel";
 import { AgentPanelContent, type ConversationSurface } from "@/panels/agent-panel";
 import { PaneFocusProvider } from "@/panels/pane-context";
+import { getFocusedAgentId } from "@/plugins/command-center/context";
 import { getHostRuntimeStore, type HostRuntimeController } from "@/runtime/host-runtime";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSidebarSelectionStore } from "@/sidebar-selection";
-import type { MobilePanelSelection } from "@/stores/panel-store";
+import { usePanelStore, type MobilePanelSelection } from "@/stores/panel-store";
 import {
   useSessionStore,
   useSessionStreamStore,
@@ -62,6 +64,7 @@ import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sec
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useSidebarQuietFoldStore } from "@/stores/sidebar-quiet-fold-store";
 import { useSidebarViewStore, type SidebarGroupMode } from "@/stores/sidebar-view-store";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { seedRuntimeWorkspaces, seedSessionWorkspaces } from "@/test/seed-session";
 import { PENDING_VIEWED_TIMELINE } from "@/test/viewed-timeline";
 import type { HostProfile } from "@/types/host-connection";
@@ -262,6 +265,8 @@ afterEach(() => {
     useSidebarViewStore.setState({ hostFilters: [], projectFilters: [], groupMode: "project" });
     useSidebarQuietFoldStore.setState({ open: false });
     useSidebarSelectionStore.getState().exit();
+    usePanelStore.setState(usePanelStore.getInitialState());
+    useWorkspaceLayoutStore.setState({ layoutByWorkspace: {} });
   });
 });
 
@@ -918,6 +923,67 @@ describe("shared workspace row parity across grouping modes", () => {
         expectedServiceText,
       );
     }
+  });
+
+  it("names the chat that asks and opens it with one tap on its name or on the mark", async () => {
+    const opened: string[] = [];
+    const container = await mountSidebarWithCommand({
+      compact: true,
+      hosts: [
+        {
+          serverId: SERVER_A,
+          label: "Host A",
+          workspaces: [
+            makeWorkspace({ id: "ws-2", name: "School manager", status: "needs_input" }),
+          ],
+        },
+      ],
+      groupMode: "project",
+      command: { openWorkspace: (dest) => opened.push(dest.workspaceId) },
+      readyTestId: `sidebar-workspace-row-${SERVER_A}:ws-2`,
+    });
+    const row = container.querySelector<HTMLElement>(
+      `[data-testid="sidebar-workspace-row-${SERVER_A}:ws-2"]`,
+    )!;
+    const part = (id: string) =>
+      row.querySelector<HTMLElement>(`[data-testid="${id}-${SERVER_A}:ws-2"]`);
+    const seedChats = (...chats: Agent[]) => {
+      const agents = new Map<string, Agent>();
+      for (const chat of chats) agents.set(chat.id, chat);
+      act(() => useSessionStore.getState().setAgents(SERVER_A, agents));
+    };
+    const askedAt = "2026-12-10T00:00:00.000Z";
+    const asking: Agent = {
+      ...makeAgent("asks"),
+      title: "COSC2539 tutorial",
+      openQuestions: [{ id: "q", label: "Q24", title: "Ready?", body: "", pick: "yes", askedAt }],
+    };
+
+    seedChats(asking);
+    expect(part("sidebar-workspace-asker")).toBeNull();
+    seedChats(makeAgent("quiet"), asking);
+    await expect.poll(() => part("sidebar-workspace-asker")).not.toBeNull();
+    expect(row.getAttribute("aria-label")).toContain("COSC2539 tutorial asks you");
+
+    const mark = part("sidebar-workspace-asker-mark")!.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    expect(mark.height).toBeGreaterThanOrEqual(44);
+    expect(mark.top).toBeGreaterThanOrEqual(box.top);
+    expect(mark.bottom).toBeLessThanOrEqual(box.bottom);
+
+    for (const id of ["sidebar-workspace-asker", "sidebar-workspace-asker-mark"]) {
+      act(() => {
+        useWorkspaceLayoutStore.setState({ layoutByWorkspace: {} });
+      });
+      act(() => part(id)!.click());
+      const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[`${SERVER_A}:ws-2`];
+      expect(getFocusedAgentId(layout ?? null)).toBe("asks");
+      expect(takeLatest(SERVER_A, "ws-2", "asks")).toBe(true);
+    }
+    expect(opened).toEqual([]);
+
+    act(() => part("sidebar-workspace-title")!.click());
+    expect(opened).toEqual(["ws-2"]);
   });
 
   it("toggles bulk selection without firing openWorkspace across modes", async () => {

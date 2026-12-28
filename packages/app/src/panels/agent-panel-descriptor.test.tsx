@@ -155,6 +155,21 @@ describe("shared agent descriptor", () => {
     );
   });
 
+  it("keeps the asks-you mark for a question left open, not the green of a finished turn", () => {
+    const finished = { requiresAttention: true, attentionReason: "finished" } as const;
+    expect(describeAgent({ ...finished, openQuestionCount: 1 }).statusBucket).toBe("needs_input");
+    expect(describeAgent({ status: "closed", openQuestionCount: 1 }).statusBucket).toBe(
+      "needs_input",
+    );
+  });
+
+  it("takes the command mark while only commands wait on you", () => {
+    expect(describeAgent({ waitingCommandCount: 1 }).statusBucket).toBe("needs_command");
+    expect(describeAgent({ waitingCommandCount: 1, openQuestionCount: 1 }).statusBucket).toBe(
+      "needs_input",
+    );
+  });
+
   it.each([
     ["finished", "attention"],
     ["error", "failed"],

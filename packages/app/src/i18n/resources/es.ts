@@ -2018,6 +2018,11 @@ export const es: TranslationResources = {
       statusReorderHint: "Agrupa por proyecto para reordenar",
       reorderRow: "Reordenar {{name}}",
       newAgent: "Nuevo",
+      asker: {
+        asksYou: "te pregunta",
+        hasCommand: "tiene un comando para ti",
+        unnamed: "Un chat",
+      },
       status: {
         serviceRunning: "Servicio {{name}} en ejecución",
         serviceUnhealthy: "Servicio {{name}} con fallos",
