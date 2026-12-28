@@ -57,6 +57,7 @@ React Native's Android code asks for the next frame from inside every frame, in 
 - **Worklets and Reanimated** are JavaScript: plain patches in `patches/`, for Android and the iPhone.
 - **React Native** arrives compiled, so a patch of its sources changes nothing in the app. `patches/react-native+<version>.patch` holds the source change, `packages/app/android-idle-frames/classes.jar` the classes compiled from it, and `react-android.gradle` puts them into the published package when Gradle first builds a release. It takes a few seconds and needs no compiler. Debug builds keep the loops, and F-Droid builds too, because F-Droid takes no compiled classes from a repository.
 - **A frame must be asked for.** Code that queues work for the next frame without asking waits until something else moves. The patch asks for the known ones: timers that are not due yet, native animation operations with no view change, layout events from C++, view commands.
+- **Only the main thread asks `ReactChoreographer`.** It holds its lock for a whole frame, and that frame may wait for the UI runtime. A thread that holds the runtime (`runOnUISync`) and asks directly waits for the frame while the frame waits for it, and the app stands still for ever. Hand the request over with `UiThreadUtil.runOnUiThread`.
 
 The build stops with "the compiled idle-frame classes are for React Native …" when the version or the patched sources differ from what was compiled, and `with-android-idle-frames.test.ts` fails for the same reason. After an upgrade of React Native:
 

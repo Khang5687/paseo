@@ -234,3 +234,38 @@ diff --git a/node_modules/react-native-worklets/src/runLoop/uiRuntime/requestAni
  
    // TODO: Remove it after support for Reanimated 4.3 is dropped.
    globalThis.__flushAnimationFrame = (eventTimestamp: number) => {
+diff --git a/node_modules/react-native-worklets/android/src/main/java/com/swmansion/worklets/runloop/AnimationFrameQueue.kt b/node_modules/react-native-worklets/android/src/main/java/com/swmansion/worklets/runloop/AnimationFrameQueue.kt
+--- a/node_modules/react-native-worklets/android/src/main/java/com/swmansion/worklets/runloop/AnimationFrameQueue.kt
++++ b/node_modules/react-native-worklets/android/src/main/java/com/swmansion/worklets/runloop/AnimationFrameQueue.kt
+@@ -2,6 +2,7 @@
+ 
+ import android.os.SystemClock
+ import com.facebook.react.bridge.ReactApplicationContext
++import com.facebook.react.bridge.UiThreadUtil
+ import com.facebook.react.modules.core.ReactChoreographer
+ import com.facebook.react.uimanager.GuardedFrameCallback
+ import java.util.concurrent.atomic.AtomicBoolean
+@@ -26,6 +27,7 @@
+     private val mCallbackPosted = AtomicBoolean()
+     private val mPaused = AtomicBoolean()
+     private val mFrameCallbacks = mutableListOf<AnimationFrameCallback>()
++    private val mScheduleQueueExecution = Runnable { scheduleQueueExecution() }
+ 
+     fun resume() {
+         if (mPaused.getAndSet(false)) {
+@@ -48,7 +50,14 @@
+         synchronized(mFrameCallbacks) {
+             mFrameCallbacks.add(animationFrameCallback)
+         }
+-        scheduleQueueExecution()
++        // ReactChoreographer holds its lock for a whole frame, and that frame may wait for the UI
++        // runtime. Another thread asks from inside the runtime (runOnUISync), so it must not wait
++        // for that lock: both would wait for ever.
++        if (UiThreadUtil.isOnUiThread()) {
++            scheduleQueueExecution()
++        } else {
++            UiThreadUtil.runOnUiThread(mScheduleQueueExecution)
++        }
+     }
+ 
+     fun enableSlowAnimations(

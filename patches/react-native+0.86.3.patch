@@ -737,7 +737,7 @@ diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/r
  import kotlin.concurrent.Volatile
  
  private const val TAG = "FabricEventDispatcher"
-+private const val FRAMES_AFTER_REQUEST = 2
++private const val FRAMES_AFTER_REQUEST = 15
  
  /**
   * A singleton class that overrides [EventDispatcher] with no-op methods, to be used by callers that
