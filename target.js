@@ -13,20 +13,31 @@ globalThis.log=[];document.addEventListener("visibilitychange",()=>log.push([Mat
 
 app.whenReady().then(async () => {
   mkdirSync("out", { recursive: true });
-  for (const kind of ["paseo", "plain"]) {
+  for (const kind of ["paseo", "big", "big-hidden-once"]) {
     const win = new BrowserWindow({
       x: 100,
       y: 60,
       width: 800,
       height: 560,
       backgroundColor: "#ffffff",
-      ...(kind === "paseo"
+      ...(kind !== "plain"
         ? { show: false, titleBarStyle: "hidden", titleBarOverlay: true, trafficLightPosition: { x: 16, y: 14 } }
         : {}),
-      webPreferences: { webviewTag: kind === "paseo" },
+      webPreferences: { webviewTag: kind !== "plain" },
     });
     await win.loadURL(`data:text/html,${encodeURIComponent(PAGE)}`);
     win.show();
+    if (kind.startsWith("big")) {
+      win.setPosition(0, 31);
+      win.setContentSize(1440, 900);
+    }
+    if (kind === "big-hidden-once") {
+      await wait(2000);
+      win.hide();
+      await wait(3000);
+      win.show();
+    }
+    console.log("BOUNDS", kind, JSON.stringify(win.getBounds()));
     app.focus({ steal: true });
     win.focus();
     await wait(3000);
@@ -38,14 +49,10 @@ app.whenReady().then(async () => {
     };
     await look("alone");
     for (const cover of [
-      "electron-frameless",
-      "electron-titled",
-      "electron-square",
-      "electron-half",
-      "native-titled",
-      "native-borderless",
-      "native-same-size",
-      "electron-fullscreen",
+      ...(kind === "paseo" ? ["electron-frameless"] : []),
+      "electron-huge",
+      "native-huge",
+      "electron-screen",
     ]) {
       const child = cover.startsWith("native")
         ? spawn("./cover", [cover], { stdio: "inherit" })

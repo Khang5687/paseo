@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15, macos-27]
+        os: [macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -23,7 +23,7 @@ jobs:
           echo '{"name":"cover","main":"main.js"}' > cover/package.json
           swiftc cover.swift -o cover-app && mv cover-app cover/native
           sed -i '' 's#"./cover", \[cover\]#"./cover/native", [cover]#' target.js
-          npx electron target.js
+          npx electron --inspect=9331 --remote-debugging-port=9332 target.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
