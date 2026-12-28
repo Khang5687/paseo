@@ -23,6 +23,9 @@ const variants = {
   "no delay monitor": noMonitor,
   "no recorder beat": noBeat,
   neither: () => (noMonitor(), noBeat()),
+  fixed: () => {
+    for (const file of originals.keys()) writeFileSync(file, readFileSync(path.join(process.argv[4], path.basename(file)), "utf8"));
+  },
 };
 
 function seconds(text) {
@@ -94,7 +97,7 @@ for (const round of [1, 2])
       env: { ...process.env, PASEO_HOME: home, PASEO_LISTEN: "127.0.0.1:6899", PASEO_RELAY_ENABLED: "false", PASEO_DICTATION_ENABLED: "false", GITHUB_ACTIONS: "", CI: "" },
       stdio: "ignore",
     });
-    await sleep(60_000);
+    await sleep(100_000);
     const before = family(host.pid);
     const at = performance.now();
     await sleep(120_000);
@@ -104,7 +107,7 @@ for (const round of [1, 2])
       const row = { name, round, msPerMinute: Math.round(((cpu - (before.get(pid)?.cpu ?? 0)) * 1000) / minutes), args };
       rows.push(row);
       console.log(JSON.stringify(row));
-      if (round === 1 && row.msPerMinute > 20 && (name === "live" || name === "neither"))
+      if (round === 1 && row.msPerMinute > 20 && name === "neither")
         await profile(pid, `${out}/${name}-${pid}.cpuprofile`).catch((error) => console.log("profile", pid, String(error)));
     }
     host.kill("SIGTERM");

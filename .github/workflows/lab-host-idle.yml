@@ -17,15 +17,29 @@ jobs:
         os: [macos-latest, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - run: NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+      # The fixed server's two files, built from the same tree with the fix on top.
+      - run: |
+          git config user.email lab@example.com && git config user.name lab
+          cp -r packages/server/dist "$RUNNER_TEMP/live"
+          git fetch -q origin perf/server-idle-host
+          git cherry-pick f1b1221a29 dca7b281c6
+          NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+          mkdir "$RUNNER_TEMP/fixed"
+          cp packages/server/dist/server/server/{websocket-server,stop-recorder}.js "$RUNNER_TEMP/fixed/"
+          grep -c maxUpTo "$RUNNER_TEMP/fixed/stop-recorder.js"
+          rm -rf packages/server/dist && mv "$RUNNER_TEMP/live" packages/server/dist
+          ! grep -q maxUpTo packages/server/dist/server/server/stop-recorder.js
       - run: |
           mkdir -p "$RUNNER_TEMP/out"
           cp lab/host/measure.mjs packages/server/lab-host-idle.mjs
           ls packages/server/dist packages/server/dist/scripts | head -40
-          node packages/server/lab-host-idle.mjs packages/server/dist "$RUNNER_TEMP/out"
+          node packages/server/lab-host-idle.mjs packages/server/dist "$RUNNER_TEMP/out" "$RUNNER_TEMP/fixed"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
