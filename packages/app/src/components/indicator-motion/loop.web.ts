@@ -15,6 +15,9 @@ export interface IndicatorLoop {
   phase: "shared" | "own";
 }
 
+/** How many steps the script goes on with the loops after the last words, before it lets go. */
+const STEPS_AFTER_WORDS = 15;
+
 // The start of the step of the indicator step grid the document timeline is in now.
 function currentStepStartMs(): number {
   const sinceOrigin = Number(document.timeline.currentTime ?? 0) - STEP_GRID_ORIGIN_MS;
@@ -25,6 +28,10 @@ interface MountedLoop {
   element: HTMLElement;
   run(): void;
   pause(): void;
+  /** Stands still at the place it has at a time of the document timeline. */
+  showAt(timelineMs: number): void;
+  /** Runs on by itself from where it would be had it never stood still. */
+  resume(): void;
 }
 
 const LOOK_INTERVAL_MS = 3_000;
@@ -86,6 +93,52 @@ function runLoops(): void {
   if (mountedLoops.size > 0) lookTimer = setTimeout(look, LOOK_INTERVAL_MS);
 }
 
+let ledStep: number | null = null;
+let stepsWithoutWords = 0;
+let leadTimer: ReturnType<typeof setTimeout> | undefined;
+
+function stopLeading(): void {
+  clearTimeout(leadTimer);
+  ledStep = null;
+}
+
+function leadOneStep(): void {
+  clearTimeout(leadTimer);
+  const now = performance.now() - STEP_GRID_ORIGIN_MS;
+  const step = Math.floor(now / INDICATOR_STEP_MS);
+  if (step !== ledStep && !resting) {
+    ledStep = step;
+    // The middle of the step, far from both of its ends and their rounding.
+    const timelineMs = STEP_GRID_ORIGIN_MS + (step + 0.5) * INDICATOR_STEP_MS;
+    for (const loop of mountedLoops) loop.showAt(timelineMs);
+  }
+  // Words come right at the start of a step, so past it they are not coming.
+  leadTimer = setTimeout(stepWithoutWords, (step + 1.25) * INDICATOR_STEP_MS - now);
+}
+
+function stepWithoutWords(): void {
+  stepsWithoutWords += 1;
+  if (stepsWithoutWords <= STEPS_AFTER_WORDS && document.visibilityState === "visible") {
+    leadOneStep();
+    return;
+  }
+  stopLeading();
+  if (!resting) for (const loop of mountedLoops) loop.resume();
+}
+
+/**
+ * Moves every loop to the current step from the script, instead of on the browser's own clock, so
+ * that a change of the page made right after it is drawn in the same frame. Call it once for each
+ * step in which the page changes anyway; the loops run by themselves again half a second after the
+ * last call. A step costs one style change for each loop, in a frame that lays out and paints
+ * anyway.
+ */
+export function leadLoops(): void {
+  if (mountedLoops.size === 0) return;
+  stepsWithoutWords = 0;
+  leadOneStep();
+}
+
 function mountLoop(loop: MountedLoop): () => void {
   mountedLoops.add(loop);
   loop.run();
@@ -95,6 +148,7 @@ function mountLoop(loop: MountedLoop): () => void {
     mountedLoops.delete(loop);
     if (mountedLoops.size > 0) return;
     stopLooking();
+    stopLeading();
     resting = false;
   };
 }
@@ -122,13 +176,22 @@ export function useIndicatorLoop(loop: IndicatorLoop | null): RefObject<View | n
       duration: loop.durationMs,
       iterations: Number.POSITIVE_INFINITY,
     });
+    let startMs = STEP_GRID_ORIGIN_MS;
     const unmountLoop = mountLoop({
       element,
       run() {
+        if (loop.phase === "own") startMs = currentStepStartMs();
         // An explicit start also keeps loops that start in the same commit exactly together.
-        animation.startTime = loop.phase === "shared" ? STEP_GRID_ORIGIN_MS : currentStepStartMs();
+        animation.startTime = startMs;
       },
       pause: () => animation.pause(),
+      showAt(timelineMs) {
+        if (animation.playState !== "paused") animation.pause();
+        animation.currentTime = Math.max(0, timelineMs - startMs);
+      },
+      resume() {
+        animation.startTime = startMs;
+      },
     });
     return () => {
       unmountLoop();
