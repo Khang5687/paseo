@@ -2204,6 +2204,17 @@ describe("WorkspaceGitServiceImpl D2 read methods", () => {
     expect(reads.map(canonical)).toEqual([a, b, a].map(canonical));
   });
 
+  test("a directory that becomes a repository is no longer refused", async () => {
+    const { root, service } = worktreeFixture();
+    const directory = join(root, "becomes-git");
+    mkdirSync(directory);
+    await expect(service.resolveRepoRoot(directory)).rejects.toThrow(
+      "Create worktree requires a git repository",
+    );
+    execFileSync("git", ["init", "-b", "main"], { cwd: directory, stdio: "pipe" });
+    await expect(service.resolveRepoRoot(directory)).resolves.toBe(realpathSync.native(directory));
+  });
+
   test("listWorktrees rejects a non-git directory instead of degrading", async () => {
     const { root, service } = worktreeFixture();
     writeFileSync(join(root, ".git"), "gitdir: missing\n");
