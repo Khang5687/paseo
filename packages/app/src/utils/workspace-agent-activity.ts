@@ -80,17 +80,19 @@ export function toAgentStateBucketInput(
   };
 }
 
+/** When each question and command that waits on you was asked, the oldest first. */
+export function openAskTimes(agent: Agent): string[] {
+  const questions = (agent.openQuestions ?? []).filter((question) => !isQuestionHeld(question));
+  return [
+    ...questions.map((question) => question.askedAt),
+    ...waitingCommandTodos(agent.ownerTodos).map((todo) => todo.listedAt),
+  ].sort();
+}
+
 /** Since when the agent is in its state; a read chat waits since its newest open ask, as on the host. */
 export function stateEnteredAt(agent: Agent, status: WorkspaceDescriptor["status"]): Date {
   if (agent.attentionTimestamp) return agent.attentionTimestamp;
-  if (status !== "needs_input") return agent.updatedAt;
-  const questions = (agent.openQuestions ?? []).filter((question) => !isQuestionHeld(question));
-  const lastAsked = [
-    ...questions.map((question) => question.askedAt),
-    ...waitingCommandTodos(agent.ownerTodos).map((todo) => todo.listedAt),
-  ]
-    .sort()
-    .at(-1);
+  const lastAsked = status === "needs_input" ? openAskTimes(agent).at(-1) : undefined;
   return lastAsked ? new Date(lastAsked) : agent.updatedAt;
 }
 

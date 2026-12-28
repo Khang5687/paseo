@@ -8,6 +8,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { selectVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
+import { useWorkspaceSelectionPress } from "@/sidebar-selection";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
 import {
@@ -81,26 +82,35 @@ export function useRowAsker(input: {
   );
 
   const agentId = chat?.agentId ?? null;
+  const openChat = useCallback(() => {
+    if (agentId === null || consumeDidDrag()) return;
+    navigateToWorkspace({
+      serverId,
+      workspaceId,
+      target: { kind: "agent", agentId },
+      latest: true,
+    });
+  }, [agentId, consumeDidDrag, serverId, workspaceId]);
+  // Shift+click picks the row here too, as anywhere else on it.
+  const { onPress: selectOrOpen, onPressIn: selectOrPressIn } = useWorkspaceSelectionPress({
+    workspaceKey,
+    onNavigate: openChat,
+    onPressIn,
+  });
   const handlePress = useCallback(
     (event: GestureResponderEvent) => {
       event.stopPropagation();
-      if (agentId === null || consumeDidDrag()) return;
-      navigateToWorkspace({
-        serverId,
-        workspaceId,
-        target: { kind: "agent", agentId },
-        latest: true,
-      });
+      selectOrOpen(event);
     },
-    [agentId, consumeDidDrag, serverId, workspaceId],
+    [selectOrOpen],
   );
   // A docked row opens on mouse-down; this press is not the row's.
   const handlePressIn = useCallback(
     (event: GestureResponderEvent) => {
       event.stopPropagation();
-      onPressIn();
+      selectOrPressIn(event);
     },
-    [onPressIn],
+    [selectOrPressIn],
   );
 
   return useMemo(() => {

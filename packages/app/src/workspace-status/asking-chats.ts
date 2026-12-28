@@ -8,6 +8,7 @@ import type { Agent, SessionState, WorkspaceDescriptor } from "@/stores/session-
 import {
   hostNamesAsker,
   isWorkspaceActivityRoot,
+  openAskTimes,
   stateEnteredAt,
   toAgentStateBucketInput,
 } from "@/utils/workspace-agent-activity";
@@ -25,8 +26,8 @@ export interface AskingChat {
 
 /**
  * One chat's state as its workspace's row counts it. A chat the row leaves out (a subagent, which
- * asks its parent) keeps its own state but asks you nothing, so its tab never shows a mark the row
- * does not have.
+ * asks its parent) keeps its own state, a permission box too, but its questions and commands do not
+ * mark its tab: the row would not have that mark.
  */
 export function selectAgentBucketInput(
   session: Pick<AskingSession, "agents" | "serverInfo" | "workspaces">,
@@ -102,8 +103,10 @@ function askOf(
   if (!agent) return { commandsOnly: workspace.commandsOnly === true, since: Infinity };
   const bucketInput = selectAgentBucketInput(session, agent);
   if (deriveAgentStateBucket(bucketInput) !== "needs_input") return null;
+  const [firstAsked] = openAskTimes(agent);
+  const since = firstAsked ? new Date(firstAsked) : stateEnteredAt(agent, "needs_input");
   return {
     commandsOnly: isAgentWaitingOnlyOnCommands(bucketInput),
-    since: stateEnteredAt(agent, "needs_input").getTime(),
+    since: since.getTime(),
   };
 }

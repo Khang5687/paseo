@@ -984,6 +984,10 @@ describe("shared workspace row parity across grouping modes", () => {
 
     act(() => part("sidebar-workspace-title")!.click());
     expect(opened).toEqual(["ws-2"]);
+
+    fireEvent.click(part("sidebar-workspace-asker-mark")!, { shiftKey: true });
+    expect(useSidebarSelectionStore.getState().active).toBe(true);
+    expect(takeLatest(SERVER_A, "ws-2", "asks")).toBe(false);
   });
 
   it("toggles bulk selection without firing openWorkspace across modes", async () => {

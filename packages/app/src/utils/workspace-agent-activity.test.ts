@@ -813,7 +813,8 @@ describe("the chat behind a row's asking mark", () => {
     const held = { ...openQuestion(older), hold: { reason: "later", heldAt: older } };
     const chats = [
       asksQuestion("late", newer),
-      asksQuestion("early", older),
+      // It ran again since, and that turn ended just now.
+      asksQuestion("early", older, { attentionTimestamp: new Date("2026-06-03T10:00:00.000Z") }),
       chat("held", older, { openQuestions: [held] }),
       wantsCommand("runs", older),
     ];
