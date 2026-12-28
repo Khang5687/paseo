@@ -7,7 +7,6 @@ import { isWorkspaceAttachment } from "@/attachments/workspace-attachment-utils"
 import { buildWorkspaceAttachmentScopeKey } from "@/attachments/workspace-attachments-store";
 import type { DismissToast, ToastApi } from "@/components/toast-host";
 import { ActionUndoToast } from "@/components/ui/action-undo-toast";
-import { agentComposer } from "@/composer/agent-composer";
 import { holdsFilesOfItsHost, moveDraft, type WorkspaceQuotes } from "@/composer/draft/move-draft";
 import { useToast } from "@/contexts/toast-context";
 import { dictationStore, selectDictation } from "@/dictation";
@@ -20,16 +19,6 @@ import { toErrorMessage } from "@/utils/error-messages";
 import type { SubagentRecipient } from "./use-recipient";
 
 const UNDO_WINDOW_MS = 8_000;
-
-/** Behind the last word: an offset is clamped to the text the box shows by then. */
-const AT_THE_END = { start: Number.MAX_SAFE_INTEGER, end: Number.MAX_SAFE_INTEGER };
-
-/** Opens a chat with the cursor in its box. The words are there even when the cursor is not. */
-function openBox(serverId: string, agentId: string): void {
-  agentComposer(serverId, agentId)
-    .focus({ selection: AT_THE_END })
-    .catch(() => undefined);
-}
 
 function isArchived(serverId: string, agentId: string): boolean {
   const session = useSessionStore.getState().sessions[serverId];
@@ -104,9 +93,12 @@ export function useMoveToParent({
   const needsHim = voice === "failed" || voice === "empty";
   const press = useRef({ failures: 0, lastWord: Promise.resolve(), parent: recipient?.parent });
 
+  // A second press before the other chat is on screen would move the same words again.
+  const isMoving = useRef(false);
+
   const run = useStableEvent(async () => {
     const parent = recipient?.parent;
-    if (!parent || attachFailures.current !== press.current.failures) return;
+    if (!parent || isMoving.current || attachFailures.current !== press.current.failures) return;
     await press.current.lastWord;
     const name = parent.name ?? t("subagents.recipient.parent");
     if (!isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(parent.serverId))) {
@@ -130,13 +122,15 @@ export function useMoveToParent({
       toast.error(t("subagents.recipient.reviewStays", { name }));
       return;
     }
+    isMoving.current = true;
     const undo = await moveDraft({
       from,
       to: parent,
       fromCwd: parent.cwd === cwd ? null : cwd,
       quotes: quotesMove ? quotes : null,
+    }).finally(() => {
+      isMoving.current = false;
     });
-    openBox(parent.serverId, parent.agentId);
     if (!undo) return;
     onMoved();
     const dismiss = showMovedToast(toast, name, () => {
@@ -145,8 +139,7 @@ export function useMoveToParent({
         toast.error(t("subagents.recipient.undoArchived", { name }));
         return;
       }
-      undo();
-      openBox(serverId, agentId);
+      undo().catch((error: unknown) => toast.error(toErrorMessage(error)));
     });
   });
 

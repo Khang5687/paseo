@@ -193,6 +193,8 @@ const shown = (agentId: string) => window.__readComposerText?.(box(agentId)!) ??
 const line = () => find("subagent-recipient")?.textContent ?? null;
 const button = () => find("subagent-recipient-move");
 const undo = () => find("move-to-parent-undo");
+/** A move to a chat that never comes on screen waits a while for it. */
+const undoOffered = () => expect.poll(undo, { timeout: 5_000 }).not.toBeNull();
 const message = () => find("app-toast-message")?.textContent;
 const archive = (agentId: string) =>
   useSessionStore.getState().setAgents(HOST, (agents) => {
@@ -315,8 +317,8 @@ it("moves words, photo and file under what the other box held, with the cursor b
   await expect.poll(() => shown("manager")).toBe(joined);
   // The parent works in another folder, so the files keep their place.
   expect(draftOf(PARENT)).toEqual({ text: joined, holds: ["cat", "dog", "/repo/side/src/a.ts"] });
-  expect(draftOf(CHILD)).toEqual(EMPTY);
-  expect(shown("battery")).toBe("");
+  await expect.poll(() => draftOf(CHILD)).toEqual(EMPTY);
+  await expect.poll(() => shown("battery")).toBe("");
   await expect.poll(() => box("manager")!.contains(document.activeElement)).toBe(true);
   await userEvent.keyboard("!");
   await expect.poll(() => shown("manager")).toBe(`${joined}!`);
@@ -329,7 +331,7 @@ it("takes the letter he typed right before the press", async () => {
   await pressMove();
   await expect.poll(() => shown("manager")).toBe("look");
   await settle();
-  expect(draftOf(CHILD)).toEqual(EMPTY);
+  await expect.poll(() => draftOf(CHILD)).toEqual(EMPTY);
 });
 
 it("Undo puts both boxes back", async () => {
@@ -338,7 +340,7 @@ it("Undo puts both boxes back", async () => {
   await open(["battery", "manager"]);
   await pressMove();
   await expect.poll(() => shown("manager")).toBe("ship it\n\nlook [Image #1]");
-  await expect.poll(undo).not.toBeNull();
+  await undoOffered();
   await act(async () => undo()!.click());
   await expect.poll(() => shown("battery")).toBe("look [Image #1]");
   await expect.poll(() => shown("manager")).toBe("ship it");
@@ -350,7 +352,7 @@ it("Undo leaves no second copy after the host took a copy of the photo", async (
   seed(CHILD, "look [Image #1]", [onHost("dog")]);
   await open(["battery"]);
   await pressMove();
-  await expect.poll(undo).not.toBeNull();
+  await undoOffered();
   const key = buildDraftStoreKey(PARENT);
   const [moved] = useDraftStore.getState().getDraftInput(key)!.attachments;
   // The subagent's copy on the host goes with the subagent's draft.
@@ -392,7 +394,7 @@ it("takes a quote to the other workspace, and back with Undo", async () => {
   await pressMove();
   await expect.poll(() => quotesIn("main")).toEqual([QUOTE]);
   expect(quotesIn("side")).toEqual([]);
-  await expect.poll(undo).not.toBeNull();
+  await undoOffered();
   await act(async () => undo()!.click());
   expect(quotesIn("main")).toEqual([]);
   expect(quotesIn("side")).toEqual([QUOTE]);
@@ -421,12 +423,12 @@ it("Undo leaves the words with the main agent when the subagent is archived by t
   seed(CHILD, "look");
   await open(["battery"]);
   await pressMove();
-  await expect.poll(undo).not.toBeNull();
+  await undoOffered();
   archive("battery");
   await act(async () => undo()!.click());
   await expect.poll(message).toContain("The subagent is archived");
   expect(draftOf(PARENT).text).toBe("look");
-  expect(draftOf(CHILD)).toEqual(EMPTY);
+  await expect.poll(() => draftOf(CHILD)).toEqual(EMPTY);
 });
 
 it("Undo never takes away what he wrote in the other box since", async () => {
@@ -447,7 +449,31 @@ it("reaches a chat that is not on screen, and opens it", async () => {
   await pressMove();
   await expect.poll(() => opened).toEqual(["manager"]);
   expect(draftOf(PARENT)).toEqual({ text: "look", holds: [] });
-  expect(draftOf(CHILD)).toEqual(EMPTY);
+  await undoOffered();
+  await expect.poll(() => draftOf(CHILD)).toEqual(EMPTY);
+});
+
+it("moves the words once for two presses", async () => {
+  seed(CHILD, "look");
+  await open(["battery"]);
+  await pressMove();
+  await expect.poll(() => draftOf(PARENT).text).toBe("look");
+  await pressMove();
+  await undoOffered();
+  expect(draftOf(PARENT).text).toBe("look");
+});
+
+it("empties the box only once the cursor is in the other one", async () => {
+  seed(CHILD, "look");
+  await open(["battery", "manager"]);
+  await expect.poll(() => shown("battery")).toBe("look");
+  let leftBehind: string | null = null;
+  box("manager")!.addEventListener("focusin", () => (leftBehind = shown("battery")), {
+    once: true,
+  });
+  await pressMove();
+  await expect.poll(() => leftBehind).toBe("look");
+  await expect.poll(() => shown("battery")).toBe("");
 });
 
 it("an empty box only opens the other chat", async () => {

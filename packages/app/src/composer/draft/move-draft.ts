@@ -2,12 +2,10 @@ import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import equal from "fast-deep-equal";
 import type { UserComposerAttachment, WorkspaceComposerAttachment } from "@/attachments/types";
 import { moveWorkspaceAttachments } from "@/attachments/workspace-attachments-store";
-import { focusedTextInput } from "@/components/ui/text-input/focused-input";
 import { agentComposer } from "@/composer/agent-composer";
 import { hasDraftContent } from "@/composer/draft/input-draft-core";
 import { joinDrafts } from "@/composer/draft/join-drafts";
 import { mapFileMentions, mentionsFile } from "@/rich-text";
-import { isNative } from "@/constants/platform";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore, type DraftInput } from "@/stores/draft-store";
 
@@ -21,12 +19,24 @@ function readDraft(chat: AgentAddress): DraftInput {
   return store.getDraftInput(draftKey) ?? EMPTY;
 }
 
+/** Behind the last word: an offset is clamped to the text the box shows by then. */
+const AT_THE_END = { start: Number.MAX_SAFE_INTEGER, end: Number.MAX_SAFE_INTEGER };
+
+/** A chat that takes longer to come on screen gets the cursor later; the move does not wait on. */
+const OPEN_WAIT_MS = 2_000;
+
 /**
- * A phone swaps an emptied input for a new one that takes the focus it had. That comes late enough
- * to take it from the box the words went to, and what he types next would land in the wrong chat.
+ * Opens a chat with the cursor in its box. The words are there even when the cursor is not.
+ *
+ * The box he comes from is emptied only after this. A phone swaps an emptied input for a new one
+ * that takes the focus it had: that would take it from the box he goes to, and what he types next
+ * would land in the wrong chat. Letting go of the focus instead closes the keyboard under him.
  */
-function letGoOfFocus(): void {
-  if (isNative) focusedTextInput()?.blur();
+async function openBox({ serverId, agentId }: AgentAddress): Promise<void> {
+  const opened = agentComposer(serverId, agentId)
+    .focus({ selection: AT_THE_END })
+    .catch(() => undefined);
+  await Promise.race([opened, new Promise((resolve) => setTimeout(resolve, OPEN_WAIT_MS))]);
 }
 
 /** Works for a box on screen and for one that is not. */
@@ -91,10 +101,15 @@ export interface WorkspaceQuotes {
   toScopeKey: string;
 }
 
+/** Whether a box still holds this, and he wrote nothing in it since. */
+function stillHolds(chat: AgentAddress, draft: DraftInput): boolean {
+  return equal(withoutUploads(readDraft(chat)), withoutUploads(draft));
+}
+
 /**
  * Moves the unsent message of one chat to the end of another's message box: text, photos, files
- * and quotes. Nothing is sent, and what the other box held stays above it. Returns what puts it
- * back, or null when there was nothing to move.
+ * and quotes, and opens that chat. Nothing is sent, and what the other box held stays above it.
+ * Returns what puts it back and opens the first chat, or null when there was nothing to move.
  */
 export async function moveDraft(input: {
   from: AgentAddress;
@@ -103,25 +118,28 @@ export async function moveDraft(input: {
   fromCwd: string | null;
   /** What `from` shows of its workspace, when `to` belongs to another one. */
   quotes: WorkspaceQuotes | null;
-}): Promise<(() => void) | null> {
+}): Promise<(() => Promise<void>) | null> {
   const { from, to, fromCwd, quotes } = input;
   // A saved draft in an older format is read in first, so neither box loses what it had.
   for (const chat of [from, to]) {
     await useDraftStore.getState().hydrateDraftInput({ draftKey: buildDraftStoreKey(chat) });
   }
   const moved = withoutUploads(readDraft(from));
-  if (!hasDraftContent(moved) && !quotes) return null;
+  if (!hasDraftContent(moved) && !quotes) {
+    await openBox(to);
+    return null;
+  }
   const held = readDraft(to);
   const joined = joinDrafts(held, fromCwd === null ? moved : withFullPaths(moved, fromCwd));
   const returnQuotes = quotes && moveWorkspaceAttachments(quotes);
-  letGoOfFocus();
   writeDraft(to, joined);
-  writeDraft(from, EMPTY);
-  return () => {
+  await openBox(to);
+  if (stillHolds(from, moved)) writeDraft(from, EMPTY);
+  return async () => {
     returnQuotes?.();
-    letGoOfFocus();
-    // He may have edited or sent it there since. His newer words stay; this one gets a copy back.
-    if (equal(withoutUploads(readDraft(to)), withoutUploads(joined))) writeDraft(to, held);
     writeDraft(from, joinDrafts(moved, readDraft(from)));
+    await openBox(from);
+    // He may have edited or sent it there since. His newer words stay; this one gets a copy back.
+    if (stillHolds(to, joined)) writeDraft(to, held);
   };
 }
