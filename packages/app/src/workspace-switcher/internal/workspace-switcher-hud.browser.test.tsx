@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { normalizeWorkspaceDescriptor, useSessionStore } from "@/stores/session-store";
+import { seedSessionWorkspaces } from "@/test/seed-session";
 import { WorkspaceSwitcherHud } from "./workspace-switcher-hud";
 import { workspaceSwitcherSession } from "./runtime";
 import type { SwitcherWorkspaceCandidate } from "./candidates";
@@ -110,6 +112,54 @@ describe("WorkspaceSwitcherHud focus and ARIA composite-widget behavior", () => 
     expect(row2?.id).toBeTruthy();
     expect(hud?.getAttribute("aria-activedescendant")).toBe(row2?.id);
     expect(row0?.getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("marks a workspace that waits only on a command as its sidebar row does", async () => {
+    const waiting = (id: string, commandsOnly: boolean) =>
+      normalizeWorkspaceDescriptor({
+        id,
+        projectId: "proj-1",
+        projectDisplayName: "Paseo",
+        projectRootPath: "/tmp/paseo",
+        workspaceDirectory: "/tmp/paseo",
+        projectKind: "git",
+        workspaceKind: "local_checkout",
+        name: id,
+        status: "needs_input",
+        ...(commandsOnly ? { commandsOnly } : {}),
+        activityAt: null,
+        archivingAt: null,
+        diffStat: null,
+        scripts: [],
+      });
+    act(() => {
+      useSessionStore.getState().initializeSession("srv-local", null, 1);
+      seedSessionWorkspaces(
+        "srv-local",
+        new Map([
+          ["ws-1", waiting("ws-1", false)],
+          ["ws-2", waiting("ws-2", true)],
+        ]),
+      );
+      workspaceSwitcherSession.openSticky({
+        currentWorkspace: { serverId: "srv-local", workspaceId: "ws-1" },
+        getItems: () => [makeCandidate("ws-1", "Asks"), makeCandidate("ws-2", "Has a command")],
+      });
+    });
+    await nextFrame();
+    await nextFrame();
+
+    const mark = (id: string) =>
+      document
+        .querySelector(`[data-testid="workspace-switcher-row-srv-local:${id}"]`)
+        ?.querySelector('[data-testid^="status-icon-"]')
+        ?.getAttribute("data-testid");
+    try {
+      expect(mark("ws-1")).toBe("status-icon-needs_input");
+      expect(mark("ws-2")).toBe("status-icon-needs_command");
+    } finally {
+      act(() => useSessionStore.getState().clearSession("srv-local"));
+    }
   });
 
   it("shows a workspace with no project without a project icon or name", async () => {

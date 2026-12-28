@@ -62,7 +62,8 @@ export type Mark =
       /** Fork: every chat that asks you wants only commands run: the command colour. */
       commandsOnly?: boolean;
     }
-  | { kind: "bucket"; bucket: StatusBucket }
+  /** Fork: `commandsOnly` as above, for the "Needs you" group. */
+  | { kind: "bucket"; bucket: StatusBucket; commandsOnly?: boolean }
   | { kind: "folder" };
 
 export type ProjectHeaderMenu = Pick<SidebarProjectEntry, "viewKey" | "hosts" | "projectName">;

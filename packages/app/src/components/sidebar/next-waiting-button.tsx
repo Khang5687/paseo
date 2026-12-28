@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { countOtherWaiting, nextWaitingWorkspace } from "@/components/sidebar/jump-targets";
+import { listOtherWaiting, nextWaitingWorkspace } from "@/components/sidebar/jump-targets";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useWaitingWorkspaces } from "@/hooks/use-waiting-workspaces";
 import {
@@ -22,7 +22,7 @@ export function NextWaitingButton({ onNavigate }: { onNavigate: () => void }) {
   const { t } = useTranslation();
   const waiting = useWaitingWorkspaces();
   const openWorkspace = useLastWorkspaceSelection();
-  const count = useMemo(() => countOtherWaiting(waiting, openWorkspace), [openWorkspace, waiting]);
+  const others = useMemo(() => listOtherWaiting(waiting, openWorkspace), [openWorkspace, waiting]);
   const handlePress = useCallback(() => {
     const target = nextWaitingWorkspace(waiting, openWorkspace);
     if (!target) return;
@@ -30,8 +30,9 @@ export function NextWaitingButton({ onNavigate }: { onNavigate: () => void }) {
     onNavigate();
   }, [onNavigate, openWorkspace, waiting]);
 
-  if (count === 0) return null;
-  const label = t("sidebar.projectStrip.nextWaiting", { count });
+  if (others.length === 0) return null;
+  const label = t("sidebar.projectStrip.nextWaiting", { count: others.length });
+  const commandsOnly = others.every((entry) => entry.commandsOnly);
   return (
     <View style={styles.container}>
       <PressHighlight
@@ -43,7 +44,10 @@ export function NextWaitingButton({ onNavigate }: { onNavigate: () => void }) {
         style={styles.button}
         testID="sidebar-next-waiting"
       >
-        <View style={styles.dot} />
+        <View
+          style={[styles.dot, commandsOnly && styles.commandDot]}
+          testID={`sidebar-next-waiting-dot-${commandsOnly ? "needs_command" : "needs_input"}`}
+        />
         <Text style={styles.label}>{label}</Text>
       </PressHighlight>
     </View>
@@ -75,6 +79,9 @@ const styles = StyleSheet.create((theme) => ({
     height: 8,
     borderRadius: theme.borderRadius.full,
     backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? theme.colors.accent,
+  },
+  commandDot: {
+    backgroundColor: getStatusDotColor({ theme, bucket: "needs_command" }) ?? theme.colors.accent,
   },
   label: {
     fontSize: theme.fontSize.base,

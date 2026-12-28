@@ -51,6 +51,8 @@ export interface NeedsYouChat {
    * They are run from "Your to-dos", not from a card here.
    */
   waitingCommands: string[];
+  /** The agent that waits without a question or a box: for a command, or on a plain reply. */
+  askingAgentId?: string;
   /** What each of `waitingCommands` does, or its C-number; absent when it waits on none. */
   waitingCommandNames?: string[];
   /** He is typing here, or a card holds words he has not sent: the chat keeps its place. */
@@ -85,12 +87,16 @@ export function questionKey(serverId: string, agentId: string, questionId: strin
 
 /**
  * Where "Open chat" goes: a chat can hold several agents, so to the one that asks, at the end of
- * its chat, where the question is.
+ * its chat, where the question or the command is.
  */
 export function openChatInput(
-  chat: Pick<NeedsYouChat, "serverId" | "workspaceId" | "questionGroups" | "permissions">,
+  chat: Pick<
+    NeedsYouChat,
+    "serverId" | "workspaceId" | "questionGroups" | "permissions" | "askingAgentId"
+  >,
 ): NavigateToWorkspaceInput {
-  const agentId = chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId;
+  const agentId =
+    chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId ?? chat.askingAgentId;
   return {
     serverId: chat.serverId,
     workspaceId: chat.workspaceId,
@@ -271,6 +277,20 @@ function waitingCommandsOf(
   );
 }
 
+/** Whose command has waited longest, as on the sidebar row; else who ended on a plain question. */
+function askingAgentIdOf(session: NeedsYouSessionInput, workspaceId: string): string | undefined {
+  const agentIds = askingAgentIds(session, workspaceId);
+  let first: { agentId: string; listedAt: string } | undefined;
+  if (hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) {
+    for (const agentId of agentIds) {
+      for (const { listedAt } of waitingCommandTodos(session.agents.get(agentId)?.ownerTodos)) {
+        if (!first || listedAt < first.listedAt) first = { agentId, listedAt };
+      }
+    }
+  }
+  return first?.agentId ?? agentIds.find((agentId) => session.agents.get(agentId)?.awaitingAnswer);
+}
+
 /** When the newest of the questions was asked, in ms. */
 function lastAskedAt(groups: readonly NeedsYouQuestionGroup[]): number | null {
   const times = groups.flatMap((group) =>
@@ -321,6 +341,7 @@ export function listNeedsYouChats(
       if (!waiting && !inHand) continue;
       const inChat = new Set(askingAgentIds(session, workspaceId));
       const commands = waitingCommandsOf(session, workspaceId);
+      const askingAgentId = askingAgentIdOf(session, workspaceId);
       chats.push({
         key: `${serverId}:${workspaceId}`,
         serverId,
@@ -333,6 +354,7 @@ export function listNeedsYouChats(
         permissions: [...session.pendingPermissions.values()].filter((permission) =>
           inChat.has(permission.agentId),
         ),
+        ...(askingAgentId ? { askingAgentId } : {}),
         waitingCommands: commands.map((command) => command.label),
         ...(commands.length > 0 ? { waitingCommandNames: commands.map(commandName) } : {}),
         ...(inHand ? { inHand } : {}),

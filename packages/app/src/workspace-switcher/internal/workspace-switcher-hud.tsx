@@ -46,7 +46,7 @@ import type { Theme } from "@/styles/theme";
 import { formatShortcut } from "@/utils/format-shortcut";
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import { getShortcutOs } from "@/utils/shortcut-platform";
-import { useWorkspaceStatus } from "@/workspace-status";
+import { useWorkspaceDotBucket } from "@/workspace-status";
 import type { SwitcherWorkspaceCandidate } from "./candidates";
 import { resolveSwitcherHudKeyAction } from "./hud-key-action";
 import {
@@ -385,7 +385,7 @@ const WorkspaceSwitcherRow = memo(function WorkspaceSwitcherRow({
   onCommit: (index: number) => void;
 }) {
   const [isHovered, setIsHovered] = useState(false);
-  const statusBucket = useWorkspaceStatus(item.serverId, item.workspaceId);
+  const statusBucket = useWorkspaceDotBucket(item.serverId, item.workspaceId);
 
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);

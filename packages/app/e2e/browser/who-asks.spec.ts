@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
+import { openCommandCenterWithShortcut } from "../support/helpers/command-center";
 import { openAgentChat } from "../support/helpers/mock-agent";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
@@ -109,6 +110,36 @@ test.describe("Which chat asks", () => {
         // The chat that gives the mark is on screen now.
         await expect(asker).toHaveCount(0);
         await expect(row.getByTestId("workspace-status-indicator-needs_input")).toBeVisible();
+      } finally {
+        await chats.workspace.cleanup();
+      }
+    });
+  });
+
+  test.describe("beside the row", () => {
+    test.use({ viewport: { width: 1280, height: 800 } });
+
+    test("the palette marks a waiting command teal, and Open chat on Needs you goes to it", async ({
+      page,
+    }) => {
+      const chats = await seedTwoChats(COMMAND_REPLY);
+      const rowKey = `${getServerId()}:${chats.workspace.workspaceId}`;
+      try {
+        await gotoAppShell(page);
+        await openChat(page, chats, chats.shownId);
+        await expect(rowPart(page, chats, "sidebar-workspace-asker")).toContainText(
+          "has a command for you",
+          { timeout: 30_000 },
+        );
+
+        await openCommandCenterWithShortcut(page);
+        const result = page.getByTestId(`command-center-workspace-${rowKey}`);
+        await expect(result.getByTestId("status-icon-needs_command")).toBeVisible();
+        await page.keyboard.press("Escape");
+
+        await page.goto("/needs-you");
+        await page.getByTestId(`needs-you-open-${chats.workspace.workspaceId}`).click();
+        await expect(page.getByText("The build is ready.")).toBeInViewport({ timeout: 30_000 });
       } finally {
         await chats.workspace.cleanup();
       }

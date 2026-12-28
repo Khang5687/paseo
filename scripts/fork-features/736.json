@@ -1,0 +1,12 @@
+{
+  "pr": 736,
+  "title": "fix(app): a waiting command is teal everywhere, and Open chat goes to it",
+  "tests": [
+    "packages/app/src/command-center/command-center-search.browser.test.tsx",
+    "packages/app/src/components/sidebar/jump-targets.test.ts",
+    "packages/app/src/components/sidebar/workspaces/internal/projection.test.ts",
+    "packages/app/src/needs-you/model.test.ts",
+    "packages/app/src/workspace-switcher/internal/workspace-switcher-hud.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/who-asks.spec.ts"]
+}

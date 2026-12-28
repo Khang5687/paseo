@@ -484,6 +484,65 @@ test("rule: Open chat goes to the agent whose question or box waits, also beside
 
 const minute = (count: number) => new Date(Date.UTC(2026, 0, 1, 0, count)).toISOString();
 
+describe("Open chat, when no card says who waits", () => {
+  const command = (listedAt: string, extra: Partial<AgentOwnerTodo> = {}): AgentOwnerTodo => ({
+    id: `run-${listedAt}`,
+    text: "run C1",
+    commands: [{ label: "C1", code: "ls", info: "bash" }],
+    listedAt,
+    ...extra,
+  });
+
+  function openChatAgent(agents: Record<string, Partial<Agent>>): string | null {
+    const omen = session({
+      workspaces: [workspace("w", "needs_input", minute(9))],
+      agents: Object.fromEntries(Object.keys(agents).map((id) => [id, { workspaceId: "w" }])),
+    });
+    omen.agents = new Map(
+      Object.entries(agents).map(([id, agent]) => [id, { id, ...agent } as Agent]),
+    );
+    omen.serverInfo = {
+      serverId: "omen",
+      hostname: null,
+      version: null,
+      features: { ownerTodos: true, ownerTodoCommands: true },
+    };
+    const [chat] = listNeedsYouChats({ omen });
+    const target = openChatInput(chat).target;
+    return target?.kind === "agent" ? target.agentId : null;
+  }
+
+  test("it goes to the agent whose command waits longest", () => {
+    expect(
+      openChatAgent({
+        shown: {},
+        ran: {
+          ownerTodos: [
+            command(minute(1), {
+              commands: [{ label: "C1", code: "ls", info: "bash", ranAt: minute(2) }],
+            }),
+          ],
+        },
+        newer: { ownerTodos: [command(minute(5))] },
+        older: { ownerTodos: [command(minute(3))] },
+      }),
+    ).toBe("older");
+  });
+
+  test("a question goes before a command", () => {
+    expect(
+      openChatAgent({
+        command: { ownerTodos: [command(minute(1))] },
+        question: { openQuestions: [question("Q1")] },
+      }),
+    ).toBe("question");
+  });
+
+  test("it goes to the agent whose reply ends in a question", () => {
+    expect(openChatAgent({ shown: {}, asks: { awaitingAnswer: true } })).toBe("asks");
+  });
+});
+
 test("answers on their way to a host that is away take their cards, and only those, off the list", () => {
   const omen = session({
     workspaces: [
