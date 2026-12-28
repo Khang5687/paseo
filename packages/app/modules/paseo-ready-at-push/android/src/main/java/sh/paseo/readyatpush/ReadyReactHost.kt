@@ -30,8 +30,11 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   /** Notes how he opened the app, until that is known. */
   private var noteOpening: ((Intent?) -> Unit)? = null
 
-  /** The intent the activity got after it was made. */
+  /** The intent the activity got since it was last in front. */
   private var newIntent: Intent? = null
+
+  /** Android made a new activity, so its first intent is what brought him. */
+  private var isNewActivity = false
 
   /** Tells the host again that the activity on the screen is there. */
   private var resumeAgain: (() -> Unit)? = null
@@ -51,6 +54,17 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   /** Since the process started. From then on the app itself is there, and nothing is built ahead. */
   internal var hadWindow = false
     private set
+
+  private var isInFront = false
+
+  /** What a push may do now. */
+  internal fun workNow() =
+    ReadyRules.work(
+      hadWindow = hadWindow,
+      isInFront = isInFront,
+      hasEngine = currentReactContext != null,
+      hasBuilt = built != null,
+    )
 
   /** An older screen goes first, so this can end later than the call. */
   internal fun build(context: Context, chat: Chat, onError: (Exception) -> Unit) = letGo {
@@ -99,6 +113,7 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
       newActivity = context
       lostTap = context.intent?.takeIf(ReadyAtPush::isTap)
     }
+    isNewActivity = true
     val given = built
     val isFirst = !hadWindow
     built = null
@@ -123,8 +138,19 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
    * with the intent it had, often that of the icon, and brings its own as a new one before the resume.
    */
   private fun windowIsThere(activity: Activity?) {
-    noteOpening?.invoke(newIntent ?: activity?.intent)
+    isInFront = true
+    val note = noteOpening
     noteOpening = null
+    val intent = newIntent ?: activity?.intent?.takeIf { isNewActivity }
+    isNewActivity = false
+    if (note != null) note(intent)
+    else if (activity != null) ReadyAtPush.cameBack(activity, intent)
+  }
+
+  private fun windowIsAway() {
+    isInFront = false
+    newIntent = null
+    resumeAgain = null
   }
 
   override fun onHostResume(activity: Activity?, defaultBackButtonImpl: DefaultHardwareBackBtnHandler?) {
@@ -140,12 +166,12 @@ class ReadyReactHost(private val host: ReactHost) : ReactHost by host {
   }
 
   override fun onHostPause(activity: Activity?) {
-    resumeAgain = null
+    windowIsAway()
     host.onHostPause(activity)
   }
 
   override fun onHostPause() {
-    resumeAgain = null
+    windowIsAway()
     host.onHostPause()
   }
 
