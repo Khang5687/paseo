@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/isolated-bottom-sheet-modal";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { ScrollView } from "@/components/ui/scroll-view";
+import { useMoreBelow } from "@/components/ui/more-below-fade";
 import { useSheetReveal, type SheetReveal } from "@/components/ui/sheet-reveal";
 import { useDragScrollContainer } from "@/dnd";
 import { isWeb } from "@/constants/platform";
@@ -696,6 +697,11 @@ interface AdaptiveModalSheetBaseProps {
   desktopAnchor?: DesktopAnchor;
   /** Scrolls the body to something in it the user has to see. */
   bodyRef?: Ref<SheetReveal>;
+  /**
+   * Fades the body out at its bottom edge while there is more to scroll to. For a body with choices
+   * he has to see before he presses the footer's button. Needs a body the sheet scrolls.
+   */
+  showsMoreBelow?: boolean;
   presentation?: "push" | "replace";
   /** Full body viewport below the header, including space beyond the content. */
   bodyStyle?: StyleProp<ViewStyle>;
@@ -759,6 +765,7 @@ function CompactSheetBody({
   footer,
   scrollable,
   bodyRef,
+  showsMoreBelow,
   bodyStyle,
   contentStyle,
   children,
@@ -770,6 +777,7 @@ function CompactSheetBody({
   footer: ReactNode;
   scrollable: boolean;
   bodyRef?: Ref<SheetReveal>;
+  showsMoreBelow?: boolean;
   bodyStyle?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   children: ReactNode;
@@ -786,6 +794,10 @@ function CompactSheetBody({
     axis: "vertical",
     disabled: !scrollable,
   });
+  const { moreBelowFade, scrollProps } = useMoreBelow(
+    dragScrollProps,
+    showsMoreBelow && scrollable,
+  );
   return (
     <SheetVisibleFrame footer={footer} safeAreaInset={scrollable ? "footer" : "frame"}>
       {header ? (
@@ -800,7 +812,7 @@ function CompactSheetBody({
         {scrollable ? (
           <ScrollView
             ref={scrollRef}
-            {...dragScrollProps}
+            {...scrollProps}
             style={styles.bottomSheetVisibleScroll}
             contentContainerStyle={SCROLL_CONTENT_GROW}
             keyboardShouldPersistTaps="handled"
@@ -821,6 +833,7 @@ function CompactSheetBody({
             </SheetContent>
           </View>
         )}
+        {moreBelowFade}
       </View>
     </SheetVisibleFrame>
   );
@@ -1028,6 +1041,7 @@ function AdaptiveModalSheetPresentation({
   desktopHeight,
   scrollable = true,
   bodyRef,
+  showsMoreBelow,
   presentation,
   contentStyle,
   bodyStyle,
@@ -1150,6 +1164,10 @@ function AdaptiveModalSheetPresentation({
       axis: "vertical",
       disabled: surface !== "dialog" || !scrollable,
     });
+  const desktopMoreBelow = useMoreBelow(
+    desktopDragScrollProps,
+    [showsMoreBelow, scrollable, dialog.present].every(Boolean),
+  );
 
   if (surface === "sheet") {
     return (
@@ -1183,6 +1201,7 @@ function AdaptiveModalSheetPresentation({
               footer={footerView}
               scrollable={scrollable}
               bodyRef={bodyRef}
+              showsMoreBelow={showsMoreBelow}
               bodyStyle={bodyStyle}
               contentStyle={contentStyle}
             >
@@ -1210,7 +1229,7 @@ function AdaptiveModalSheetPresentation({
         {scrollable ? (
           <ScrollView
             ref={desktopScrollRef}
-            {...desktopDragScrollProps}
+            {...desktopMoreBelow.scrollProps}
             style={styles.desktopScroll}
             contentContainerStyle={SCROLL_CONTENT_GROW}
             keyboardShouldPersistTaps="handled"
@@ -1228,6 +1247,7 @@ function AdaptiveModalSheetPresentation({
         ) : (
           <SheetContent style={[desktopStaticStyle, contentStyle]}>{children}</SheetContent>
         )}
+        {desktopMoreBelow.moreBelowFade}
       </View>
       {footerView}
       {header || !dismissible ? null : (

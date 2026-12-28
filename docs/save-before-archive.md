@@ -76,7 +76,9 @@ there, and the row reads "Not handed over" with the reason.
 
 Archiving several selected workspaces asks once. The box lists the open work of every selected
 chat. Save hands the open ones to their hosts as one press and archives the clean ones at once,
-with the usual Undo toast. Archive all now archives every one.
+with the usual Undo toast. Archive all now archives every one. While part of the list is below the
+sheet's edge, its bottom fades out (`showsMoreBelow` of `AdaptiveModalSheet`), so a second main agent
+is not archived unseen.
 
 ## The save
 
