@@ -942,8 +942,11 @@ function UsedModalSheet(props: AdaptiveModalSheetProps) {
 
   // A web portal escapes its hidden panel. Unmount its presentation in the inactive commit
   // so a chat that freezes on the next commit cannot strand the overlay above another screen.
+  // Keyed by surface: a dialog loses its place among the open overlays with its card, so the
+  // bottom sheet it becomes in a narrower window has to take its own, or Escape does nothing.
   return panelActive && (mounted || visible || dialog.present) ? (
     <AdaptiveModalSheetPresentation
+      key={layout.surface}
       {...props}
       layout={layout}
       dialog={dialog}
