@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { StreamedText } from "@/plugins/react-native/streamed-text";
+import { useRevealedText } from "./use-revealed-text";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -93,5 +94,46 @@ describe("useRevealedText", () => {
 
     expect(lengths[0] - before).toBeLessThan((text.length - before) / 2);
     expect(lengths.length).toBeGreaterThan(5);
+  });
+
+  it("renders only when words appear while text arrives without a render", async () => {
+    let now = "Hello ";
+    let renders = 0;
+    const listeners = new Set<() => void>();
+    const liveText = {
+      read: () => now,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const arrive = (chunk: string) => {
+      now += chunk;
+      for (const listener of listeners) listener();
+    };
+    function Reply({ text, phase }: { text: string; phase: "streaming" | "complete" }) {
+      renders += 1;
+      return <>{useRevealedText(text, phase, liveText)}</>;
+    }
+    act(() => root.render(<Reply text={now} phase="streaming" />));
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    let changes = 0;
+    const observer = new MutationObserver(() => {
+      changes += 1;
+    });
+    observer.observe(host, { childList: true, characterData: true, subtree: true });
+    renders = 0;
+    for (let index = 0; index < 12; index += 1) {
+      arrive("again and again ");
+      await new Promise((resolve) => setTimeout(resolve, 7));
+    }
+    await expect.poll(() => host.textContent).toBe(now);
+    observer.disconnect();
+    expect(renders).toBe(changes);
+
+    // A render for another reason brings the text the row was first rendered with.
+    flushSync(() => root.render(<Reply text="Hello " phase="streaming" />));
+    expect(host.textContent).toBe(now);
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   });
 });
