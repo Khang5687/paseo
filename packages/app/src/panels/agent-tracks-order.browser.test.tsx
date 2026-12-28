@@ -1,10 +1,13 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { act } from "react";
 import { Text, View } from "react-native";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import type * as AgentQueueModule from "@/agent-queue";
 import type { AgentQueueSnapshot } from "@/agent-queue";
+import { applyAppearance } from "@/appearance/apply";
+import { DEFAULT_CODE_FONT_SIZE } from "@/hooks/use-settings/storage";
+import { DEFAULT_CONTENT_MAX_WIDTH, DEFAULT_DOT_COLORS } from "@/styles/theme";
 import { QueueMessageBoxProvider } from "@/composer/queue/message-box";
 import { ComposerStatusLine } from "@/composer/status-line";
 import { ComposerTrackBar } from "@/composer/tracks";
@@ -151,15 +154,38 @@ const PILLS = {
   plugin: "plugin-rest",
 };
 
+const textSize = (size: number) =>
+  act(async () =>
+    applyAppearance({
+      uiFontFamily: "",
+      monoFontFamily: "",
+      uiBaseFontSize: size,
+      contentFontSize: size,
+      codeFontSize: DEFAULT_CODE_FONT_SIZE,
+      contentMaxWidth: DEFAULT_CONTENT_MAX_WIDTH,
+      syntaxTheme: "github",
+      dotColors: DEFAULT_DOT_COLORS,
+      moreLineSpace: false,
+      biggerButtons: false,
+    }),
+  );
+/** The button for earlier drafts, which stands at the end of the row on a phone. */
+const EARLIER_DRAFTS = <View style={{ width: 32, height: 32 }} />;
+const CHAT_MARGIN = { paddingHorizontal: 16 };
+/** The end of the row fades out while more pills are behind it. */
+const FADE = 24;
+
 async function rowOf(width: number, unread: boolean, parentAgentId: string | null = null) {
   await page.viewport(width, 792);
   topics(unread);
   await mountInApp(
     <PaneProvider value={PANE} target={TARGET}>
       <QueueMessageBoxProvider>
-        <ComposerStatusLine trailing={null}>
-          <AgentTracks agentId={AGENT} parentAgentId={parentAgentId} />
-        </ComposerStatusLine>
+        <View style={CHAT_MARGIN}>
+          <ComposerStatusLine trailing={parentAgentId ? EARLIER_DRAFTS : null}>
+            <AgentTracks agentId={AGENT} parentAgentId={parentAgentId} />
+          </ComposerStatusLine>
+        </View>
       </QueueMessageBoxProvider>
     </PaneProvider>,
   );
@@ -194,14 +220,16 @@ it("puts the way back to the main agent before all of them, with his queue next 
       ["manager", parent],
     ]),
   );
+  onTestFinished(() => textSize(15));
   for (const width of [360, 1280]) {
     expect(await rowOf(width, false, "manager")).toEqual(["parent", ...ORDER]);
+    await textSize(18);
     const row = find("composer-track-scroll")!.getBoundingClientRect();
     expect(find("composer-parent-agent-pill")!.getBoundingClientRect().left).toBeGreaterThanOrEqual(
       row.left,
     );
     expect(find("composer-queue-pill")!.getBoundingClientRect().right).toBeLessThanOrEqual(
-      row.right,
+      row.right - FADE,
     );
   }
 });

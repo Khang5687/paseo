@@ -89,8 +89,9 @@ const styles = StyleSheet.create((theme) => ({
   label: {
     flexShrink: 1,
   },
+  // Leaves room for the queue's pill, also at the biggest usual text size.
   labelCompact: {
-    maxWidth: 140,
+    maxWidth: 112,
   },
   labelWide: {
     maxWidth: 240,
