@@ -221,18 +221,22 @@ const styles = StyleSheet.create((theme) => {
     text: {
       color: theme.colors.foreground,
       fontSize: theme.fontSize.sm,
-      fontWeight: theme.fontWeight.medium,
       lineHeight: metrics.metaLine,
+      // The title's own strength at rest, so the line under it does not shout over it.
+      opacity: 0.76,
       flexShrink: 0,
     },
     name: {
-      flexShrink: 1000,
+      // So much that the words after it lose nothing at all: a hundredth of a pixel already cuts
+      // them to "asks y…".
+      flexShrink: 100_000,
       minWidth: 48,
     },
     does: {
       flexShrink: 1,
     },
     hovered: {
+      opacity: 1,
       textDecorationLine: "underline",
     },
   };
