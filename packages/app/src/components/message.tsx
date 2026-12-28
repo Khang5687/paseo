@@ -23,6 +23,7 @@ import { MessageNoteControls } from "@/chat-notes/add-note-button";
 import { useMessageHasWaitingNote } from "@/chat-notes/context";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { MarkdownBlockStack } from "@/components/markdown/block-stack";
+import { StillView } from "@/components/still-view";
 import { splitQuestionLines } from "@/questions/question-lines";
 import { AnsweredQuestionLine } from "@/questions/answered-line";
 import { HeldQuestionLines, HeldQuestionsContext, HeldQuestionTag } from "@/questions/held-line";
@@ -1519,7 +1520,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
   const split = segments.some((segment) => segment.kind !== "markdown") ? segments : null;
   return (
-    <View
+    <StillView
       testID="assistant-message"
       dataSet={revealDataSet}
       style={assistantContainerStyle}
@@ -1574,7 +1575,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           {t("agentStream.messageCapped")}
         </Text>
       ) : null}
-    </View>
+    </StillView>
   );
 });
 

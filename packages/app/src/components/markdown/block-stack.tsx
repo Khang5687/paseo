@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
-import { View } from "react-native";
+import { type ReactNode, useMemo } from "react";
 import { StyleSheet } from "react-native-unistyles";
 import { markdownCopyImageSourcesDataSet } from "@/assistant-selection-copy/markup";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { StillView } from "@/components/still-view";
 import { isWeb } from "@/constants/platform";
 import { MARKDOWN_BLOCK_GAP } from "@/styles/density";
 
@@ -15,13 +15,14 @@ export function MarkdownBlockStack({
   children: ReactNode;
 }) {
   const isCompact = useIsCompactFormFactor();
+  const dataSet = useMemo(
+    () => (isWeb && imageSources ? markdownCopyImageSourcesDataSet(imageSources) : undefined),
+    [imageSources],
+  );
   return (
-    <View
-      style={isCompact ? styles.stackCompact : styles.stackWide}
-      dataSet={isWeb && imageSources ? markdownCopyImageSourcesDataSet(imageSources) : undefined}
-    >
+    <StillView style={isCompact ? styles.stackCompact : styles.stackWide} dataSet={dataSet}>
       {children}
-    </View>
+    </StillView>
   );
 }
 
