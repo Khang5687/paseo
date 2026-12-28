@@ -39,10 +39,13 @@ export const SubagentRecipientLine = memo(function SubagentRecipientLine({
     [t],
   );
   return (
-    <View style={styles.line} testID="subagent-recipient">
-      <Text style={styles.to} numberOfLines={1}>
-        {name ? t("subagents.recipient.to", { name }) : t("subagents.recipient.toUnnamed")}
-      </Text>
+    // Beside the button a press falls through to the box, which takes the cursor.
+    <View style={styles.line} pointerEvents="box-none" testID="subagent-recipient">
+      <View style={styles.to} pointerEvents="none">
+        <Text style={styles.toWords} numberOfLines={1}>
+          {name ? t("subagents.recipient.to", { name }) : t("subagents.recipient.toUnnamed")}
+        </Text>
+      </View>
       {parent && onMove ? (
         <PressHighlight
           testID="subagent-recipient-move"
@@ -78,6 +81,8 @@ const styles = StyleSheet.create((theme) => ({
   to: {
     flexShrink: 1,
     minWidth: 0,
+  },
+  toWords: {
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
   },

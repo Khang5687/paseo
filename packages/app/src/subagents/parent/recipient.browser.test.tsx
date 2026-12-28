@@ -262,6 +262,21 @@ it("names the subagent in the empty box, and above the words while he types", as
   expect(line()).toContain(`To subagent: ${NAME}`);
 });
 
+it("puts the cursor in the box for a press on the words of the line", async () => {
+  await open(["battery"]);
+  await expect.poll(line).not.toBeNull();
+  await settle();
+  box("battery")!.blur();
+  const frame = find("message-input-root")!;
+  const edges = frame.getBoundingClientRect();
+  const words = find("subagent-recipient")!.firstElementChild!.getBoundingClientRect();
+  await userEvent.click(frame, {
+    position: { x: words.left - edges.left + 10, y: words.top - edges.top + words.height / 2 },
+  });
+  await expect.poll(() => box("battery")!.contains(document.activeElement)).toBe(true);
+  expect(opened).toEqual([]);
+});
+
 it("says it short on a phone", async () => {
   await page.viewport(360, 792);
   await open(["battery"]);
