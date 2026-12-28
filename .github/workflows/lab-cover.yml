@@ -1,0 +1,31 @@
+# Lab only, never merged: when does macOS tell a covered Electron window that it is hidden?
+name: Lab cover
+on:
+  push:
+    branches: ["lab/cover"]
+permissions:
+  contents: read
+jobs:
+  cover:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15, macos-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers
+          npm init -y > /dev/null
+          npm install --no-save electron@44.12.2
+          node node_modules/electron/install.js || true
+          echo '{"name":"cover","main":"main.js"}' > cover/package.json
+          swiftc cover.swift -o cover-app && mv cover-app cover/native
+          sed -i '' 's#"./cover", \[cover\]#"./cover/native", [cover]#' target.js
+          npx electron target.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cover-${{ matrix.os }}
+          path: out
