@@ -451,6 +451,25 @@ describe("AdaptiveModalSheet focus in a dialog with a field", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(behindTheDialog()));
   });
 
+  it("stays open when a wider window turns its bottom sheet into a dialog", async () => {
+    await page.viewport(390, 844);
+    const onDismiss = vi.fn();
+    mountSheet(dialogSheet(true, onDismiss));
+    const backdrop = () => document.querySelector('[aria-label="Bottom sheet backdrop"]');
+    await vi.waitFor(() => expect(backdrop()).not.toBeNull());
+    // Lets the sheet finish sliding in, so it has to slide away again.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    await page.viewport(1024, 768);
+    await vi.waitFor(() => expect(card()).not.toBeNull());
+    await vi.waitFor(() => expect(backdrop()).toBeNull(), { timeout: 3_000 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    mountSheet(dialogSheet(false, onDismiss));
+    await vi.waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+  });
+
   it("closes on Escape after a narrower window turned it into a bottom sheet", async () => {
     await page.viewport(1024, 768);
     const onClose = vi.fn();
