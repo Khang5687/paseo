@@ -64,7 +64,7 @@ function deriveDotBucket(input: AgentStateBucketInput): StatusDotBucket {
  * What a waiting agent waits on. It counts its own running background work plus the agents it
  * awaits, so with none of the first running, it is waiting on agents.
  */
-function describeWaiting(backgroundWork: Agent["backgroundWork"]): string {
+function describeWaiting(backgroundWork: AgentStateBucketInput["backgroundWork"]): string {
   return countedBackgroundWork(backgroundWork) > 0
     ? i18n.t("message.backgroundWork.running")
     : i18n.t("message.waitingOnAgents");
