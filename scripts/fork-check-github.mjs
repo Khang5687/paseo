@@ -7,9 +7,9 @@
 //
 //   node scripts/fork-check-github.mjs --pr 58            fork main with #58 merged into it
 //   node scripts/fork-check-github.mjs --pr 58 --pr 61    both, in this order
-//   node scripts/fork-check-github.mjs --full             every test of fork main but the browser
-//                                                         specs, also those no fork PR lists; --pr
-//                                                         adds PRs to it
+//   node scripts/fork-check-github.mjs --full             every test of fork main, also those no
+//                                                         fork PR lists, but the browser specs one
+//                                                         does list; --pr adds PRs to it
 //   ... --force            check even when this exact tree already passed
 //   ... --workflow-ref b   take the workflow file from branch b instead of main (to try a change to
 //                          it); such a run never counts as proof for a build
@@ -222,7 +222,7 @@ const deleteBranch = (branch) => ["push", "--quiet", "origin", "--delete", branc
  * `{ kind: "fallback", reason }` or `{ kind: "started", handle }`; a check of this tree that is still
  * going is joined, not started twice. A pass covers every file but not the history, so on "proven"
  * the caller still runs `fork-check --job list`. `first` is for a fork build's own check: the checks
- * that can wait are stopped. `full` runs every unit test; it is no proof for a tree, so it names none.
+ * that can wait are stopped. `full` is no proof for a tree, so it names none.
  * The handle's `cleanup()` deletes the throwaway branch and cancels an unfinished run; it is
  * synchronous and idempotent so the caller can run it from a process exit handler. `onStart` gets
  * the handle before anything reaches GitHub, so a stop during the start leaves no run behind.
@@ -719,7 +719,8 @@ async function main() {
   const fetchMain = () =>
     git("fetch", "--quiet", "origin", "main", ...prs.map(({ pr }) => `refs/pull/${pr}/head`));
   fetchMain();
-  const merged = practiceMerge({ root, base: git("rev-parse", "origin/main"), prs });
+  const mergeOnMain = () => practiceMerge({ root, base: git("rev-parse", "origin/main"), prs });
+  const merged = mergeOnMain();
   if (merged.conflict !== undefined) {
     process.stdout.write(`${merged.conflict}\n`);
     return 2;
@@ -741,8 +742,10 @@ async function main() {
     } catch (error) {
       log(`checking the main this machine knows: ${error.message}`);
     }
-    const commit = describe(git("rev-parse", "origin/main"));
-    // A full run starts no spec, so a feature with nothing else has no say in it.
+    const { sha, conflict } = mergeOnMain();
+    if (conflict !== undefined) throw new Error(conflict);
+    const commit = describe(sha);
+    // A full run starts no listed spec, so a feature with nothing else has no say in it.
     const features = commit.features.flatMap(({ pr, title, tests, retired }) =>
       tests.length > 0 ? [{ pr, title, tests, retired }] : [],
     );

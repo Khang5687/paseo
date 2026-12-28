@@ -25,6 +25,7 @@ import {
   playwrightRetried,
   riskReport,
   touchesAndroidCode,
+  unlistedSpecs,
   validateFeatures,
   vitestFailure,
   vitestFileResults,
@@ -129,6 +130,20 @@ test("a full run takes every test that needs only the code, and the named ones t
     "",
   ];
   assert.deepEqual(everyTestFile([...other, ...unit, ...named], named), [...unit, ...named]);
+});
+
+test("a full run takes the browser specs no PR lists, but none that needs a login or measures speed", () => {
+  const spec = (name) => `packages/app/e2e/browser/${name}.spec.ts`;
+  const files = [
+    spec("welcome"),
+    spec("composer"),
+    spec("rewind-flow.claude.real"),
+    spec("terminal-performance"),
+    "packages/app/e2e/support/global-setup.ts",
+    "packages/desktop/e2e/renderer.spec.ts",
+    "packages/app/src/a.test.ts",
+  ];
+  assert.deepEqual(unlistedSpecs(files, [spec("composer")]), [spec("welcome")]);
 });
 
 test("the website, and scripts written for Vitest, run at the root; node --test takes its own files", () => {
