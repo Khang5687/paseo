@@ -1,49 +1,8 @@
 diff --git a/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-dev.js b/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-dev.js
-index daab0e3..b997c35 100644
+index daab0e3..d3a629c 100644
 --- a/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-dev.js
 +++ b/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-dev.js
-@@ -3133,6 +3133,18 @@ __DEV__ &&
-       isDisallowedContextReadInDEV = !1;
-     }
-     function pushProvider(providerFiber, context, nextValue) {
-+      var current = providerFiber.alternate;
-+      push(
-+        changedProviderCountCursor,
-+        changedProviderCountCursor.current +
-+          (10 === providerFiber.tag &&
-+          null !== current &&
-+          null !== current.memoizedProps &&
-+          !objectIs(nextValue, current.memoizedProps.value)
-+            ? 1
-+            : 0),
-+        providerFiber
-+      );
-       push(valueCursor, context._currentValue2, providerFiber);
-       context._currentValue2 = nextValue;
-       push(renderer2CursorDEV, context._currentRenderer2, providerFiber);
-@@ -3150,6 +3162,7 @@ __DEV__ &&
-       pop(renderer2CursorDEV, providerFiber);
-       context._currentRenderer2 = currentRenderer2;
-       pop(valueCursor, providerFiber);
-+      pop(changedProviderCountCursor, providerFiber);
-     }
-     function scheduleContextWorkOnParentPath(
-       parent,
-@@ -3243,6 +3256,13 @@ __DEV__ &&
-       renderLanes,
-       forcePropagateEntireTree
-     ) {
-+      if (
-+        0 === changedProviderCountCursor.current &&
-+        null === hostTransitionProviderCursor.current
-+      ) {
-+        workInProgress.flags |= 262144;
-+        return;
-+      }
-       current = null;
-       for (
-         var parent = workInProgress, isInsidePropagationBailout = !1;
-@@ -16214,12 +16234,21 @@ __DEV__ &&
+@@ -16214,12 +16214,21 @@ __DEV__ &&
            else if (
              "topTouchEnd" === topLevelType ||
              "topTouchCancel" === topLevelType
@@ -71,7 +30,7 @@ index daab0e3..b997c35 100644
                for (
                  topLevelType = 0;
                  topLevelType < touchBank.length;
-@@ -16236,6 +16265,7 @@ __DEV__ &&
+@@ -16236,6 +16245,7 @@ __DEV__ &&
                (null != topLevelType && topLevelType.touchActive) ||
                  console.error("Cannot find single active touch.");
              }
@@ -79,7 +38,7 @@ index daab0e3..b997c35 100644
          },
          touchHistory: touchHistory
        },
-@@ -16314,12 +16344,18 @@ __DEV__ &&
+@@ -16314,12 +16324,18 @@ __DEV__ &&
            nativeEvent,
            nativeEventTarget
          ) {
@@ -100,18 +59,8 @@ index daab0e3..b997c35 100644
              else
                return (
                  console.warn(
-@@ -16814,7 +16850,8 @@ __DEV__ &&
-       needsEscaping = /["'&<>\n\t]|^\s|\s$/,
-       hydrationDiffRootDEV = null,
-       hydrationErrors = null,
--      valueCursor = createCursor(null);
-+      valueCursor = createCursor(null),
-+      changedProviderCountCursor = createCursor(0);
-     var renderer2CursorDEV = createCursor(null);
-     var rendererSigil = {};
-     var currentlyRenderingFiber$1 = null,
 diff --git a/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-prod.js b/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-prod.js
-index 2625bf6..1230729 100644
+index 2625bf6..3d85e32 100644
 --- a/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-prod.js
 +++ b/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-prod.js
 @@ -546,12 +546,21 @@ var instrumentationCallback,
@@ -171,51 +120,8 @@ index 2625bf6..1230729 100644
          else return null;
        ResponderTouchHistoryStore.recordTouchTrack(topLevelType, nativeEvent);
        if (
-@@ -1843,15 +1859,28 @@ function upgradeHydrationErrorsToRecoverable() {
-   return queuedErrors;
- }
- var valueCursor = createCursor(null),
-+  changedProviderCountCursor = createCursor(0),
-   currentlyRenderingFiber$1 = null,
-   lastContextDependency = null;
- function pushProvider(providerFiber, context, nextValue) {
-+  var current = providerFiber.alternate;
-+  push(
-+    changedProviderCountCursor,
-+    changedProviderCountCursor.current +
-+      (10 === providerFiber.tag &&
-+      null !== current &&
-+      null !== current.memoizedProps &&
-+      !objectIs(nextValue, current.memoizedProps.value)
-+        ? 1
-+        : 0)
-+  );
-   push(valueCursor, context._currentValue2);
-   context._currentValue2 = nextValue;
- }
- function popProvider(context) {
-   context._currentValue2 = valueCursor.current;
-   pop(valueCursor);
-+  pop(changedProviderCountCursor);
- }
- function scheduleContextWorkOnParentPath(parent, renderLanes, propagationRoot) {
-   for (; null !== parent; ) {
-@@ -1933,6 +1962,13 @@ function propagateParentContextChanges(
-   renderLanes,
-   forcePropagateEntireTree
- ) {
-+  if (
-+    0 === changedProviderCountCursor.current &&
-+    null === hostTransitionProviderCursor.current
-+  ) {
-+    workInProgress.flags |= 262144;
-+    return;
-+  }
-   current = null;
-   for (
-     var parent = workInProgress, isInsidePropagationBailout = !1;
 diff --git a/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-profiling.js b/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-profiling.js
-index 544c754..1e09771 100644
+index 544c754..4d5ec08 100644
 --- a/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-profiling.js
 +++ b/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-profiling.js
 @@ -611,12 +611,21 @@ var instrumentationCallback,
@@ -275,49 +181,6 @@ index 544c754..1e09771 100644
          else return null;
        ResponderTouchHistoryStore.recordTouchTrack(topLevelType, nativeEvent);
        if (
-@@ -2103,15 +2119,28 @@ function upgradeHydrationErrorsToRecoverable() {
-   return queuedErrors;
- }
- var valueCursor = createCursor(null),
-+  changedProviderCountCursor = createCursor(0),
-   currentlyRenderingFiber$1 = null,
-   lastContextDependency = null;
- function pushProvider(providerFiber, context, nextValue) {
-+  var current = providerFiber.alternate;
-+  push(
-+    changedProviderCountCursor,
-+    changedProviderCountCursor.current +
-+      (10 === providerFiber.tag &&
-+      null !== current &&
-+      null !== current.memoizedProps &&
-+      !objectIs(nextValue, current.memoizedProps.value)
-+        ? 1
-+        : 0)
-+  );
-   push(valueCursor, context._currentValue2);
-   context._currentValue2 = nextValue;
- }
- function popProvider(context) {
-   context._currentValue2 = valueCursor.current;
-   pop(valueCursor);
-+  pop(changedProviderCountCursor);
- }
- function scheduleContextWorkOnParentPath(parent, renderLanes, propagationRoot) {
-   for (; null !== parent; ) {
-@@ -2193,6 +2222,13 @@ function propagateParentContextChanges(
-   renderLanes,
-   forcePropagateEntireTree
- ) {
-+  if (
-+    0 === changedProviderCountCursor.current &&
-+    null === hostTransitionProviderCursor.current
-+  ) {
-+    workInProgress.flags |= 262144;
-+    return;
-+  }
-   current = null;
-   for (
-     var parent = workInProgress, isInsidePropagationBailout = !1;
 diff --git a/node_modules/react-native/src/private/renderer/events/ReactNativeResponder.js b/node_modules/react-native/src/private/renderer/events/ReactNativeResponder.js
 index da29336..7167a2f 100644
 --- a/node_modules/react-native/src/private/renderer/events/ReactNativeResponder.js
