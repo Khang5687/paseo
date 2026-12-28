@@ -7,7 +7,7 @@ on:
     branches-ignore: [main]
     paths:
       - patches/react-native+*.patch
-      - packages/app/android-idle-frames/compile/**
+      - packages/app/android-idle-frames/**
       - .github/workflows/android-idle-frames.yml
 permissions:
   contents: read
