@@ -48,6 +48,8 @@ export function TakerPicker({
   const handleLayout = useCallback(() => {
     if (viewRef.current) onReturn?.(viewRef.current);
   }, [onReturn]);
+  // Not at module scope: styles read there are made before the saved theme loads.
+  const findRowStyle = useMemo(() => [styles.row, settingsStyles.rowBorder], []);
   const label = t("saveBeforeArchive.whoTakesOver");
   return (
     <View ref={viewRef} onLayout={handleLayout} collapsable={false} style={styles.picker}>
@@ -98,7 +100,7 @@ export function TakerPicker({
           />
         ) : null}
         <PressHighlight
-          style={FIND_ROW_STYLE}
+          style={findRowStyle}
           highlightStyle={styles.rowPressed}
           onPress={findOther}
           accessibilityRole="button"
@@ -229,5 +231,3 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.accent,
   },
 }));
-
-const FIND_ROW_STYLE = [styles.row, settingsStyles.rowBorder];
