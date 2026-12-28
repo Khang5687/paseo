@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// Fork-only. An Android app builds a chat's screen when a push says that it needs the owner, and
+// Fork-only. An Android app gets a chat ready when a push says that it needs the owner, and
 // tells the host that sent the push what the work cost. See docs/ready-at-push.md.
 
 /** One piece of work. An entry comes again when more of it is known; the last one counts. */
@@ -27,6 +27,8 @@ export const ReadyAtPushEntrySchema = z.object({
   openedAfterMs: z.number().optional(),
   /** The window got the screen that was built. */
   used: z.boolean().optional(),
+  /** The app was open in the background and loaded the chat's news. Absent: it was closed. */
+  alive: z.boolean().optional(),
 });
 export type ReadyAtPushEntry = z.infer<typeof ReadyAtPushEntrySchema>;
 
