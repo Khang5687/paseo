@@ -759,7 +759,7 @@ function mergeCheckResults(results) {
  * `results` is every job's `fork-check --results` JSON that could be downloaded. Passes only when
  * every job succeeded. Failed spec and unit files are mapped back to fork PRs through `features`,
  * in the report shape fork-check prints, so the summary reads the same as a local check. `full` is a
- * run of every unit test, which starts no spec.
+ * run of every test but the listed specs.
  */
 export function githubCheckOutcome({ runUrl, head, jobs, results, features, full = false }) {
   const { files, staticFailures, listErrors, flaky } = mergeCheckResults(results);

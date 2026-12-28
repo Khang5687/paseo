@@ -27,7 +27,8 @@
 //   node scripts/fork-check.mjs --shard 3/8      the same as --job "e2e 3/8"
 //   node scripts/fork-check.mjs --all            every unit, browser, daemon and CLI test of the
 //                                                repo, listed or not (with --job "unit 2/8" on
-//                                                GitHub)
+//                                                GitHub); a --job "e2e 1/4" then takes the specs
+//                                                no PR lists
 //
 // Workspace declarations must be built first (npm run build:server && npm run build:plugin).
 import { spawn, spawnSync } from "node:child_process";
@@ -60,6 +61,7 @@ import {
   playwrightFileSeconds,
   playwrightRetried,
   touchesAndroidCode,
+  unlistedSpecs,
   validateFeatures,
   vitestFailure,
   vitestFileResults,
@@ -184,13 +186,11 @@ const listedFiles = (field) =>
 
 const unitFiles = () => {
   const listed = listedFiles("tests");
-  if (!args.all) return listed;
-  const tracked = spawnSync("git", ["ls-files"], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 2 ** 26,
-  });
-  return everyTestFile(tracked.stdout.split("\n"), listed);
+  return args.all ? everyTestFile(gitLines("ls-files"), listed) : listed;
+};
+const specFiles = () => {
+  const listed = listedFiles("e2e");
+  return args.all ? unlistedSpecs(gitLines("ls-files"), listed) : listed;
 };
 const isNodeTest = (file) =>
   file.endsWith(".mjs") &&
@@ -437,8 +437,8 @@ function chooseE2eWorkers(reserveGb) {
 }
 
 async function e2eStep({ reserveGb }) {
-  const listed = listedFiles("e2e");
-  const specs = job === null ? listed : jobFiles(listed);
+  const files = specFiles();
+  const specs = job === null ? files : jobFiles(files);
   if (specs.length === 0) return;
   if (!(await installBrowser()).ok) {
     progress("e2e: not run (playwright install chromium failed); every spec counts as failed");
@@ -456,6 +456,8 @@ async function e2eStep({ reserveGb }) {
       "test",
       "--project=browser",
       "--retries=1",
+      // Nobody watches the weekly run, so the first failure of a shaky test has to explain itself.
+      ...(args.all ? ["--trace=retain-on-failure"] : []),
       // A few spec files hold minutes of tests; kept on one worker, the longest would set the time
       // of the whole check while the job's other workers sit idle.
       ...(job === null ? [] : ["--fully-parallel"]),

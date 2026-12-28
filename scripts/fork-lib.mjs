@@ -94,6 +94,26 @@ export function everyTestFile(files, named) {
   });
 }
 
+const APP_SPEC = /^packages\/app\/e2e\/browser\/.*\.spec\.ts$/;
+// They measure speed, and skip themselves unless an environment variable asks for them.
+const SPEED_SPEC =
+  /\/(agent-update-cost|(diff|replica-cache|terminal)-performance|terminal-keystroke-stress)\.spec\.ts$/;
+
+/**
+ * The app's browser specs among the repo's `files` that no fork PR lists. Every check runs the
+ * listed ones. `*.real.spec.ts` need a provider's or GitHub's login.
+ */
+export function unlistedSpecs(files, listed) {
+  const known = new Set(listed);
+  return files.filter(
+    (file) =>
+      APP_SPEC.test(file) &&
+      !file.endsWith(".real.spec.ts") &&
+      !SPEED_SPEC.test(file) &&
+      !known.has(file),
+  );
+}
+
 const OUR_ANDROID_CODE =
   /^packages\/(app\/modules\/)?[^/]+\/android\/(?!src\/(test|androidTest)\/)/;
 

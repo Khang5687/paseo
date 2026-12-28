@@ -12,7 +12,7 @@
 # must contain the scripts this file calls. Tags and pushes never trigger it.
 #
 # With `full` it runs every unit, browser, daemon, CLI and desktop test instead of the listed ones,
-# and no browser specs. The name then carries no tree, so such a run never spares another check
+# and the specs no PR lists. The name then carries no tree, so such a run never spares another check
 # (scripts/fork-check-weekly.mjs).
 name: Fork Check
 
@@ -39,7 +39,7 @@ on:
         type: string
 
       full:
-        description: "Every test of the repo but the browser specs, also those no fork PR lists"
+        description: "Every test of the repo, also those no fork PR lists, but the listed specs"
         required: false
         default: false
         type: boolean
@@ -64,7 +64,7 @@ jobs:
         job: >-
           ${{ fromJSON(inputs.full && '[
             "unit 1/8", "unit 2/8", "unit 3/8", "unit 4/8", "unit 5/8", "unit 6/8", "unit 7/8",
-            "unit 8/8", "desktop"
+            "unit 8/8", "desktop", "e2e 1/4", "e2e 2/4", "e2e 3/4", "e2e 4/4"
           ]' || '[
             "static", "unit 1/5", "unit 2/5", "unit 3/5", "unit 4/5", "unit 5/5", "e2e 1/14",
             "e2e 2/14", "e2e 3/14", "e2e 4/14", "e2e 5/14", "e2e 6/14", "e2e 7/14", "e2e 8/14",
