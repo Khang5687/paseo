@@ -56,7 +56,7 @@ interface ComposerQueuePillProps {
   serverId: string;
   agentId: string;
   /**
-   * His own messages have their pill near the start of the row. Notes that scripts and other
+   * His own messages have the first pill of the row. Notes that scripts and other
    * agents queued get one of their own only while he has none waiting; it stands last.
    */
   holds: "messages" | "notes";

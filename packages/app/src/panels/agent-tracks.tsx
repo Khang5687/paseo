@@ -341,7 +341,14 @@ const AgentTracksContent = memo(function AgentTracksContent({
       {/* Track instances stay mounted across agent switches; each pill resets its own panel on
           targetKey. The pills keyed here hold more of one chat than their panel, so a switch
           starts them anew. */}
-      {/* By who has to act: what waits for him, his own queue, what runs by itself, then the rest. */}
+      {/* His own queue first: behind the others a waiting message is scrolled out of sight. Then by
+          who has to act: what waits for him, what runs by itself, then the rest. */}
+      <ComposerQueuePill
+        key={`queue:${trackTargetKey}`}
+        serverId={serverId}
+        agentId={agentId}
+        holds="messages"
+      />
       <SideTopicsChip serverId={serverId} agentId={agentId} onPress={handleOpenSideTopics}>
         <OpenQuestionsTrack
           key={`questions:${trackTargetKey}`}
@@ -365,12 +372,6 @@ const AgentTracksContent = memo(function AgentTracksContent({
           key={`failed-cards:${trackTargetKey}`}
           serverId={serverId}
           agentId={agentId}
-        />
-        <ComposerQueuePill
-          key={`queue:${trackTargetKey}`}
-          serverId={serverId}
-          agentId={agentId}
-          holds="messages"
         />
         <BackgroundWorkTrack
           targetKey={trackTargetKey}

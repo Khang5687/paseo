@@ -417,8 +417,9 @@ The queue track shows the messages the host holds for the open agent
 wait; tap it for the list, in a sheet on a phone and a popover on a wide window. Nothing you need
 not act on takes room of its own above the message box, so do not add a second lane for the queue.
 
-- **Your messages** (what you typed, and what a hidden chat passed on for you) have a pill after
-  the open questions and waiting commands. One waiting message shows its words ("Next: ..."), more
+- **Your messages** (what you typed, and what a hidden chat passed on for you) have the first pill
+  of the row, before open questions and waiting commands: further along, a long pill pushes them out
+  of sight and you miss that they wait. One waiting message shows its words ("Next: ..."), more
   show their number. A held queue says "Paused · N" there, so you see it without opening the list.
 - **Notes for the agent** are the rest: what scripts and plugins send in your name, agent
   messages, finish notifications, change-request updates. They are a quiet group under your messages

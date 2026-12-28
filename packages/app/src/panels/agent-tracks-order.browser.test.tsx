@@ -170,23 +170,24 @@ async function rowOf(width: number, unread: boolean) {
 }
 
 const ORDER = [
+  "queue",
   "question",
   "plugin that asks",
-  "queue",
   "work",
   "subagents",
   "side topic",
   "plugin",
 ];
 
-it("puts what waits for him first, then his queue, then what runs, then the rest", async () => {
+it("puts his queue first, then what waits for him, then what runs, then the rest", async () => {
   for (const width of [360, 1280]) expect(await rowOf(width, false)).toEqual(ORDER);
 });
 
-it("puts a side topic first while its answer is unread", async () => {
+it("puts a side topic right after his queue while its answer is unread", async () => {
   expect(await rowOf(360, true)).toEqual([
+    "queue",
     "side topic",
-    ...ORDER.filter((n) => n !== "side topic"),
+    ...ORDER.filter((n) => n !== "queue" && n !== "side topic"),
   ]);
 });
 
