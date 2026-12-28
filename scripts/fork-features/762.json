@@ -1,0 +1,9 @@
+{
+  "pr": 762,
+  "title": "perf(server): the changes status no longer waits for the forge",
+  "tests": [
+    "packages/server/src/server/session.workspace-git-watch.test.ts",
+    "packages/server/src/server/session/checkout/checkout-session.test.ts",
+    "packages/server/src/server/workspace-git-service.test.ts"
+  ]
+}
