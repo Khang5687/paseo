@@ -4,9 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { AdaptiveModalSheet, FULL_SHEET_SNAP_POINTS } from "@/components/adaptive-modal-sheet";
-import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
-import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
 import { ProjectIconView } from "@/components/project-icon-view";
+import { DragHandle, SortableList, type SortableListRenderItemInfo } from "@/dnd";
 import type { SidebarProjectEntry } from "@/hooks/use-sidebar-workspaces-list";
 import type { Theme } from "@/styles/theme";
 import {
@@ -70,11 +69,11 @@ function ReorderProjectsList({
 }) {
   const { t } = useTranslation();
 
-  const handleDragEnd = useCallback((reordered: SidebarProjectEntry[]) => {
+  const handleReorder = useCallback((reordered: SidebarProjectEntry[]) => {
     saveProjectStripOrder(reordered.map((project) => project.viewKey));
   }, []);
   const renderItem = useCallback(
-    ({ item }: DraggableRenderItemInfo<SidebarProjectEntry>) => (
+    ({ item }: SortableListRenderItemInfo<SidebarProjectEntry>) => (
       <ReorderProjectRow
         project={item}
         label={formatProjectNameWithHint(item.projectName, nameHints.get(item.viewKey))}
@@ -87,15 +86,13 @@ function ReorderProjectsList({
   return (
     <View style={styles.body}>
       <Text style={styles.hint}>{t("sidebar.projectStrip.reorderHint")}</Text>
-      <DraggableList
+      <SortableList
         testID="reorder-projects-list"
         data={projects}
         keyExtractor={projectViewKeyExtractor}
         renderItem={renderItem}
-        onDragEnd={handleDragEnd}
-        extraData={iconByViewKey}
-        scrollEnabled={false}
-        useDragHandle
+        onReorder={handleReorder}
+        handleOnly
       />
     </View>
   );
@@ -106,7 +103,7 @@ function projectViewKeyExtractor(project: SidebarProjectEntry): string {
 }
 
 // The whole row is the handle: a finger held anywhere on it picks the project up, and a quick
-// swipe still scrolls the sheet (docs/drag-reorder.md).
+// swipe still scrolls the sheet (docs/design.md, Dragging rows).
 function ReorderProjectRow({
   project,
   label,
@@ -117,7 +114,7 @@ function ReorderProjectRow({
   iconDataUri: string | null;
 }) {
   return (
-    <DraggableListHandle
+    <DragHandle
       accessibilityLabel={label}
       style={styles.row}
       testID={`reorder-projects-row-${project.viewKey}`}
@@ -135,7 +132,7 @@ function ReorderProjectRow({
         {label}
       </Text>
       <ThemedGripVertical size={16} uniProps={gripIconMapping} />
-    </DraggableListHandle>
+    </DragHandle>
   );
 }
 

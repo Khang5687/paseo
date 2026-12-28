@@ -19,9 +19,12 @@ vi.mock("@/plugins/needs-you-items", () => ({
   PluginNeedsYouItems: () => null,
   usePluginNeedsYouCount: () => 0,
 }));
+// Not `importActual`: this store and the navigation above import each other, and would wait forever.
 vi.mock("@/stores/navigation-active-workspace-store", () => ({
   navigateToWorkspace: vi.fn(),
   registerBeforeNavigateToWorkspaceListener: vi.fn(),
+  useIsLastWorkspaceSelectionHydrated: () => true,
+  useLastWorkspaceServerId: () => null,
 }));
 vi.mock("./watch-column", () => ({ WatchColumnShowButton: () => null }));
 vi.mock("./send-every-chat", () => ({

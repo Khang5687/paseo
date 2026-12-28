@@ -111,6 +111,6 @@ it("changes its version whenever a request changes", () => {
     "A terminal worker's requests changed. A worker of the old shape outlives the update and " +
       "ignores what it does not know, so its terminals would miss the change without a word. " +
       "Raise TERMINAL_WORKER_PROTOCOL_VERSION, then replace the entry here with the new " +
-      'version and this digest. See "Protocol versions" in docs/terminal-worker.md.',
+      'version and this digest. See "Worker protocol" in docs/terminal.md.',
   ).toBe(REQUESTS_BY_VERSION[TERMINAL_WORKER_PROTOCOL_VERSION]);
 });

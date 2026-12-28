@@ -1,3 +1,4 @@
+import { INDICATOR_STEP_MS, STEP_GRID_ORIGIN_MS } from "@/components/indicator-motion/steps";
 import { createMarkdownParser } from "@/utils/markdown-parser";
 
 /**
@@ -21,9 +22,6 @@ import { createMarkdownParser } from "@/utils/markdown-parser";
 // Backlog is drained over this horizon. Shorter feels more like the raw arrival
 // pattern; longer adds lag the user can notice at the end of a turn.
 export const TEXT_REVEAL_HORIZON_MS = 150;
-
-/** Reveal at most once per 60Hz frame, even on high-refresh displays. */
-export const TEXT_REVEAL_FRAME_INTERVAL_MS = 1000 / 60;
 
 // A frame's elapsed time is clamped to this before it is used, so a long stall
 // (backgrounded tab, blocked main thread) doesn't produce a wild step from one
@@ -98,28 +96,35 @@ export function clampToSafeRevealBoundary(text: string, index: number): number {
   return segment?.index ?? 0;
 }
 
-export interface TextRevealFrame {
-  elapsedMs: number;
-  frameAtMs: number;
+/**
+ * The reveal moves on the running indicators' step grid, thirty times a second. Text on any other
+ * beat makes the window draw frames of its own between those of the ring that turns beside it.
+ */
+function textRevealStepAt(timestampMs: number): number {
+  return Math.floor((timestampMs - STEP_GRID_ORIGIN_MS) / INDICATOR_STEP_MS);
 }
 
-/**
- * Keep reveal commits at 60Hz while carrying timing remainder forward so a
- * high-refresh display does not make the reveal render at hardware frame rate.
- */
+/** How long until the next step, during which there is no reason to ask for a frame. */
+export function msUntilNextTextRevealStep(nowMs: number): number {
+  const nextStepAtMs = STEP_GRID_ORIGIN_MS + (textRevealStepAt(nowMs) + 1) * INDICATOR_STEP_MS;
+  return nextStepAtMs - nowMs;
+}
+
+export interface TextRevealFrame {
+  step: number;
+  elapsedMs: number;
+}
+
+/** What a frame may reveal, or null when the step it falls in had its reveal already. */
 export function nextTextRevealFrame(
-  previousFrameAtMs: number | null,
+  previousStep: number | null,
   timestampMs: number,
 ): TextRevealFrame | null {
-  const elapsedMs =
-    previousFrameAtMs === null ? TEXT_REVEAL_FRAME_INTERVAL_MS : timestampMs - previousFrameAtMs;
-  if (elapsedMs < TEXT_REVEAL_FRAME_INTERVAL_MS) {
+  const step = textRevealStepAt(timestampMs);
+  if (step === previousStep) {
     return null;
   }
-  return {
-    elapsedMs,
-    frameAtMs: timestampMs - (elapsedMs % TEXT_REVEAL_FRAME_INTERVAL_MS),
-  };
+  return { step, elapsedMs: (previousStep === null ? 1 : step - previousStep) * INDICATOR_STEP_MS };
 }
 
 export interface TextRevealState {

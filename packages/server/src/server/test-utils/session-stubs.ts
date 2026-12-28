@@ -7,6 +7,9 @@ import { randomUUID } from "node:crypto";
 import { afterEach, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AccessService } from "../access/index.js";
+import type { ResolvedDaemonAuthConfig } from "../auth.js";
+import { DaemonPasswordStore } from "../auth/daemon-password-store.js";
 import { CreationService } from "../creation/index.js";
 import { closeAfterTest, openTestReceiptDatabase } from "./receipt-stores.js";
 import { FileObserver } from "../file-explorer/observer.js";
@@ -30,6 +33,8 @@ import {
   GLOBAL_PROVIDER_SNAPSHOT_KEY,
   ProviderSnapshotManager,
 } from "../agent/provider-snapshot-manager.js";
+import { toAgentRow } from "../agent/agent-row.js";
+import type { AgentStorage, StoredAgentRecord } from "../agent/agent-storage.js";
 import type { SessionOptions } from "../session.js";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { asInternals, createStub } from "./class-mocks.js";
@@ -67,10 +72,38 @@ export function asAgentManager(stub: {
   });
 }
 
+/** The row reads of a storage whose stub lists whole records. */
+export function rowReadsFromRecordLists(
+  lists: () => Pick<AgentStorage, "listActive" | "listByWorkspaces">,
+): Pick<AgentStorage, "listRows" | "peek" | "readSearchableMessages"> {
+  const listed = new Map<string, StoredAgentRecord>();
+  return {
+    listRows: async (options) => {
+      const records = options?.workspaceIds
+        ? await lists().listByWorkspaces(options.workspaceIds, options)
+        : await lists().listActive(options);
+      for (const record of records) listed.set(record.id, record);
+      return records.map(toAgentRow);
+    },
+    peek: (agentId) => listed.get(agentId) ?? null,
+    readSearchableMessages: async (agentIds) =>
+      new Map(
+        agentIds.map((id) => [
+          id,
+          {
+            firstUserMessage: listed.get(id)?.firstUserMessage ?? null,
+            lastAssistantMessage: listed.get(id)?.lastAssistantMessage ?? null,
+          },
+        ]),
+      ),
+  };
+}
+
 export function asAgentStorage(stub: {
   [K in keyof SessionOptions["agentStorage"]]?: unknown;
 }): SessionOptions["agentStorage"] {
-  return createStub<SessionOptions["agentStorage"]>({
+  const storage: SessionOptions["agentStorage"] = createStub<SessionOptions["agentStorage"]>({
+    ...rowReadsFromRecordLists(() => storage),
     listAll: async () => [],
     listActive: async function (options) {
       return (await this.listAll()).filter(
@@ -92,6 +125,7 @@ export function asAgentStorage(stub: {
     onRecordChange: () => () => {},
     ...stub,
   });
+  return storage;
 }
 
 export function asDownloadTokenStore(): SessionOptions["downloadTokenStore"] {
@@ -106,8 +140,32 @@ export function asPushNotifications(
   return createStub<SessionOptions["pushNotifications"]>(stub);
 }
 
-export function asScheduleService(): SessionOptions["scheduleService"] {
-  return createStub<SessionOptions["scheduleService"]>({});
+export function asScheduleService(
+  stub: Partial<SessionOptions["scheduleService"]> = {},
+): SessionOptions["scheduleService"] {
+  return createStub<SessionOptions["scheduleService"]>({
+    listLiveAgentHeartbeats: async () => [],
+    onLiveHeartbeatsChanged: () => () => {},
+    ...stub,
+  });
+}
+
+export function asLiveHeartbeats(
+  stub: Partial<SessionOptions["liveHeartbeats"]> = {},
+): SessionOptions["liveHeartbeats"] {
+  return createStub<SessionOptions["liveHeartbeats"]>({
+    read: async () => ({
+      mode: "snapshot",
+      epoch: "test-epoch",
+      headSeq: 0,
+      reason: "no_cursor",
+      snapshot: { items: [], meta: null },
+    }),
+    subscribe: () => () => {},
+    flush: async () => {},
+    close: () => {},
+    ...stub,
+  });
 }
 
 export function asCheckoutDiffManager(stub: {
@@ -413,6 +471,34 @@ export function createTestCreationService(): SessionOptions["creationService"] {
 /** The host resources `VoiceAssistantWebSocketServer` takes in its config. */
 export function createTestServerResources() {
   return { ...createTestProjectConfigResources(), database: openTestReceiptDatabase() };
+}
+
+/** A real `AccessService` + `DaemonPasswordStore` backed by the test database. */
+export function createTestServerAuth(options?: {
+  database?: ReturnType<typeof openTestReceiptDatabase>;
+  password?: string;
+  passwordStore?: DaemonPasswordStore;
+  paseoHome?: string;
+  serverId?: string;
+}): ResolvedDaemonAuthConfig {
+  const database = options?.database ?? openTestReceiptDatabase();
+  const passwordStore =
+    options?.passwordStore ??
+    new DaemonPasswordStore({
+      initialHash: options?.password || undefined,
+    });
+  const accessService = new AccessService({
+    database,
+    paseoHome: options?.paseoHome ?? "/tmp/paseo-test",
+    serverId: options?.serverId ?? "srv-test",
+    daemonPublicKeyB64: Buffer.alloc(32, 1).toString("base64"),
+    passwordStore,
+  });
+  return {
+    ...(options?.password ? { password: options.password } : {}),
+    passwordStore,
+    accessService,
+  };
 }
 
 /** Session fixtures without agent-originated sends still own the delivery lifetime. */

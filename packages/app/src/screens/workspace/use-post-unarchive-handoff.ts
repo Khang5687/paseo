@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
+import {
+  selectAgentTimelineState,
+  useSessionStore,
+  useSessionStreamStore,
+} from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { WorkspaceRef } from "@/workspace/ref";
 import type { WorkspaceRouteState } from "@/screens/workspace/workspace-route-state";
@@ -224,7 +228,7 @@ export function usePostUnarchiveWorkspaceRouteState(input: {
   const viewedTimelineSync = useSessionStore(
     (state) => state.sessions[serverId]?.viewedTimelineSync ?? null,
   );
-  const visibleAgentsTimelineSynced = useSessionStore((state) => {
+  const visibleAgentsTimelineSynced = useSessionStreamStore((state) => {
     if (visibleAgentIds.length === 0) return true;
     const session = state.sessions[serverId];
     return visibleAgentIds.every(

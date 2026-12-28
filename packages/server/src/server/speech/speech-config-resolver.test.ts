@@ -125,8 +125,8 @@ describe("resolveSpeechConfig", () => {
       voice: "pt",
     });
     expect(result.openai?.stt?.apiKey).toBe("persisted-key");
-    expect(result.openai?.tts?.apiKey).toBe("env-key");
-    expect(result.openai?.stt?.model).toBe("gpt-4o-transcribe");
+    expect(result.openai?.tts).toBeUndefined();
+    expect(result.openai?.stt?.model).toBe("gpt-transcribe");
   });
 
   test("resolves the local TTS thread count: env over config, absent when unset, bounded", () => {

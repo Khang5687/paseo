@@ -183,7 +183,10 @@ export async function startAgentQueueDaemon(options: { features?: Record<string,
       }),
     ],
   });
-  const client = await connectDaemonClient(host, undefined);
+  // Longer than any test, so a sync request after a failure is one the test itself caused.
+  const client = await connectDaemonClient(host, undefined, {
+    syncBackoff: { initialMs: 60_000, maxMs: 60_000 },
+  });
   const commandTypes = new Set([
     "agent.queue.withdraw.request",
     "agent.queue.promote.request",

@@ -85,11 +85,11 @@ export type AgentListRow = WorkspaceAgent<
   | "lastActivityAt"
 >;
 
-/** Fork (docs/chat-search.md): what message search shows and filters a chat by. */
-export type ChatFacts = Pick<
-  StoredAgentRecord,
-  "id" | "provider" | "workspaceId" | "title" | "lastStatus" | "archivedAt" | "labels"
->;
+/** The two messages an agent is searched by. */
+export interface AgentSearchMessages {
+  firstUserMessage: string | null;
+  lastAssistantMessage: string | null;
+}
 
 /** What a list of a workspace's agents shows and orders them by. */
 export type AgentHead = WorkspaceAgent<
@@ -226,6 +226,11 @@ const LegacyImportSchema = z.object({
 
 export type AgentLegacyImport = z.infer<typeof LegacyImportSchema>;
 
+/** Leaves out a damaged record. SQLite's JSON functions fail the whole query on one. */
+function ifReadable(condition: string): string {
+  return `CASE WHEN json_valid(record_json) THEN ${condition} ELSE 0 END`;
+}
+
 const HIDDEN_FIELD_JSON = '"hiddenFromAgents":true';
 
 interface RecordRow {
@@ -299,6 +304,34 @@ export class AgentStorageTable {
     return this.readRecords("SELECT id, record_json FROM agents WHERE archived_at IS NULL");
   }
 
+  readArchivedIds(): string[] {
+    const rows = this.database.read((sql) =>
+      sql.all<{ id: string }>("SELECT id FROM agents WHERE archived_at IS NOT NULL"),
+    );
+    return rows.map((row) => row.id);
+  }
+
+  /** Those of `agentIds` that are archived and that this daemon can read. */
+  readArchived(agentIds: readonly string[]): StoredAgentRecord[] {
+    return this.readRecords(
+      "SELECT id, record_json FROM agents " +
+        "WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NOT NULL",
+      JSON.stringify(agentIds),
+    );
+  }
+
+  readSearchableMessages(agentIds: readonly string[]): Map<string, AgentSearchMessages> {
+    const rows = this.database.read((sql) =>
+      sql.all<AgentSearchMessages & { id: string }>(
+        "SELECT id, json_extract(record_json, '$.firstUserMessage') AS firstUserMessage, " +
+          "json_extract(record_json, '$.lastAssistantMessage') AS lastAssistantMessage " +
+          "FROM agents WHERE id IN (SELECT value FROM json_each(?)) AND json_valid(record_json)",
+        JSON.stringify(agentIds),
+      ),
+    );
+    return new Map(rows.map((row) => [row.id, row]));
+  }
+
   readByWorkspaces(workspaceIds: readonly string[]): StoredAgentRecord[] {
     return this.readRecords(
       "SELECT id, record_json FROM agents " +
@@ -350,14 +383,18 @@ export class AgentStorageTable {
     }
     for (const [key, value] of Object.entries(query.labels ?? {})) {
       conditions.push(
-        "EXISTS (SELECT 1 FROM json_each(record_json, '$.labels') WHERE key = ? AND value = ?)",
+        ifReadable(
+          "EXISTS (SELECT 1 FROM json_each(record_json, '$.labels') WHERE key = ? AND value = ?)",
+        ),
       );
       params.push(key, value);
     }
     if (query.excludeSubagents) {
       conditions.push(
-        "NOT EXISTS (SELECT 1 FROM json_each(record_json, '$.labels') " +
-          "WHERE key = ? AND trim(value, ?) <> '')",
+        ifReadable(
+          "NOT EXISTS (SELECT 1 FROM json_each(record_json, '$.labels') " +
+            "WHERE key = ? AND trim(value, ?) <> '')",
+        ),
       );
       params.push(PARENT_AGENT_ID_LABEL, TRIMMED_BY_JS);
     }
@@ -520,26 +557,6 @@ export class AgentStorageTable {
    */
   readHiddenIds(): string[] {
     return this.readIds("SELECT id FROM agents WHERE instr(record_json, ?) > 0", HIDDEN_FIELD_JSON);
-  }
-
-  /** Fork: every agent that is not internal, archived too. SQLite reads the labels out of the JSON. */
-  readChatFacts(): ChatFacts[] {
-    const rows = this.database.read((sql) =>
-      sql.all<Omit<ChatFacts, "labels"> & { labels: string | null }>(
-        "SELECT id, provider, workspace_id AS workspaceId, title, last_status AS lastStatus, " +
-          "archived_at AS archivedAt, json_extract(record_json, '$.labels') AS labels " +
-          "FROM agents WHERE internal = 0",
-      ),
-    );
-    return rows.map((row) => ({
-      id: row.id,
-      provider: row.provider,
-      workspaceId: row.workspaceId ?? undefined,
-      title: row.title,
-      lastStatus: row.lastStatus,
-      archivedAt: row.archivedAt,
-      labels: row.labels ? JSON.parse(row.labels) : {},
-    }));
   }
 
   count(): number {

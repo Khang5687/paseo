@@ -31,6 +31,11 @@ function recordSentMessageImages(serverId: string, agentId: string, message: Use
   });
 }
 
+/** Words of a chat that is not on screen wait to be committed. A message sent now comes after them. */
+function commitWaitingRows(serverId: string, agentId: string) {
+  useSessionStore.getState().sessions[serverId]?.viewedTimelineSync?.flushStreamAgent(agentId);
+}
+
 function forgetSentMessageImages(serverId: string, agentId: string, clientMessageId: string) {
   useSentMessageImagesStore.getState().remove({ serverId, agentId, messageId: clientMessageId });
 }
@@ -97,6 +102,7 @@ function changeText(
 function createUntrackedMessageSubmissionWriter(serverId: string): MessageSubmissionWriter {
   return {
     begin: (agentId, message, options) => {
+      commitWaitingRows(serverId, agentId);
       recordSentMessageImages(serverId, agentId, message);
       appendUntrackedSubmission(serverId, agentId, message, options);
     },
@@ -120,6 +126,7 @@ export function createMessageSubmissionWriter(serverId: string): MessageSubmissi
   }
   return {
     begin: (agentId, message, options) => {
+      commitWaitingRows(serverId, agentId);
       recordSentMessageImages(serverId, agentId, message);
       useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message, options);
     },

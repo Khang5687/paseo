@@ -12,10 +12,11 @@ import { FilePathMenu, type FilePathMenuPoint, useFilePathMenuPaths } from "@/fi
 import { useRevealedText } from "@/hooks/use-revealed-text";
 import { useToolCallExpanded, useToolCallExpansion } from "@/tool-calls/expansion-context";
 import { type CallDescription, describeCallItem } from "@/tool-calls/open-call";
-import { buildToolCallPresentation } from "@/tool-calls/presentation";
-import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
+import {
+  useToolCallPresentation,
+  type ToolCallRowPresentation,
+} from "@/tool-calls/use-tool-call-presentation";
 import type { StreamItem } from "@/types/stream";
-import { resolveToolCallIcon } from "@/utils/tool-call-icon";
 import { useOverviewSummaryLabel } from "./label";
 import type { OverviewSummary, OverviewToolCallGroup } from "./model";
 import { OverviewToolCallGroupSheet } from "./sheet";
@@ -50,7 +51,7 @@ function resolveBadgeDisplay(input: {
   group: OverviewToolCallGroup | undefined;
   aggregateSummary: string;
   loneDescriptor: CallDescription;
-  lonePresentation: ReturnType<typeof buildToolCallPresentation>;
+  lonePresentation: ToolCallRowPresentation;
   isCompact: boolean;
 }) {
   if (input.group) {
@@ -58,6 +59,7 @@ function resolveBadgeDisplay(input: {
       testID: "tool-call-group",
       label: input.aggregateSummary,
       secondaryLabel: undefined,
+      renderQualifier: undefined,
       icon: Wrench,
       isLoading: input.group.isLoading,
       isError: false,
@@ -70,6 +72,7 @@ function resolveBadgeDisplay(input: {
     secondaryLabel: input.isCompact
       ? input.lonePresentation.narrowSummary
       : input.lonePresentation.summary,
+    renderQualifier: input.lonePresentation.renderQualifier,
     icon: input.lonePresentation.icon,
     isLoading:
       input.loneDescriptor.status === "running" || input.loneDescriptor.status === "executing",
@@ -93,27 +96,16 @@ function useToolCallRunPresentation(input: {
     () => describeCallItem(item, revealedThoughtText),
     [item, revealedThoughtText],
   );
-  const targetAgentTitle = useTargetAgentTitle({
+  const lonePresentation = useToolCallPresentation({
     serverId,
     toolName: loneDescriptor.toolName,
     mcp: loneDescriptor.mcp,
+    status: loneDescriptor.status,
+    error: loneDescriptor.error ?? null,
     detail: loneDescriptor.detail,
+    metadata: loneDescriptor.metadata,
+    cwd,
   });
-  const lonePresentation = useMemo(
-    () =>
-      buildToolCallPresentation({
-        toolName: loneDescriptor.toolName,
-        mcp: loneDescriptor.mcp,
-        status: loneDescriptor.status,
-        error: loneDescriptor.error ?? null,
-        detail: loneDescriptor.detail,
-        metadata: loneDescriptor.metadata,
-        cwd,
-        targetAgentTitle,
-        resolveIcon: resolveToolCallIcon,
-      }),
-    [cwd, loneDescriptor, targetAgentTitle],
-  );
   const aggregateSummary = useOverviewSummaryLabel(group?.summary ?? EMPTY_SUMMARY);
   return {
     loneDescriptor,
@@ -291,6 +283,7 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
       testID={badge.testID}
       label={badge.label}
       secondaryLabel={badge.secondaryLabel}
+      renderQualifier={badge.renderQualifier}
       icon={badge.icon}
       isLoading={badge.isLoading}
       isError={badge.isError}

@@ -28,7 +28,7 @@ const QUESTIONS_REPLY = [
 
 // What Send would send for Q100 (picked) and Q104 (typed), which Copy answers must match.
 const EXPECTED_COPY = [
-  'Q100 (Strip icons) yes: the agent\'s pick "square icons with the project letter"',
+  'Q100 (Strip icons) go with the agent\'s pick "square icons with the project letter"',
   "Q104 (Sidebar order) round chips first",
 ].join("\n");
 
@@ -141,7 +141,7 @@ test.describe("phone width", () => {
       await page.getByTestId("open-questions-send").tap();
       const sent = page.getByTestId("user-message").filter({ hasText: "Q100 (Strip icons)" });
       await expect(sent).toContainText(
-        'Q100 (Strip icons) yes: the agent\'s pick "square icons with the project letter"',
+        'Q100 (Strip icons) go with the agent\'s pick "square icons with the project letter"',
       );
       await expect(sent).toContainText("Q104 (Sidebar order) round chips first");
       await expect(sent).not.toContainText("Q101");
@@ -187,7 +187,7 @@ test.describe("phone width, All picks", () => {
 
       await page.getByTestId("open-questions-send").tap();
       const sent = page.getByTestId("user-message").filter({ hasText: "Q100 (Strip icons)" });
-      await expect(sent).toContainText("Q101 (Needs you icon) yes: the agent's pick \"top of");
+      await expect(sent).toContainText("Q101 (Needs you icon) go with the agent's pick \"top of");
       await expect(sent).toContainText("Q104 (Sidebar order) round chips first");
     } finally {
       await workspace.cleanup();

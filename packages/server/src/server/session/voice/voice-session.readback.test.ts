@@ -59,6 +59,7 @@ function setup(options: { registerThrows?: boolean } = {}) {
   let played = 0;
 
   const tts: TextToSpeechProvider = {
+    id: "fake",
     async synthesizeSpeech(text: string) {
       synthesized.push(text);
       return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };

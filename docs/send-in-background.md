@@ -57,7 +57,9 @@ The client's own backoff grows to 30 s. `reconnectNow` (`packages/app/src/runtim
 
 `sendAndConfirm` (`composer/submission/send-and-confirm.ts`) carries them. The composer stays busy until they end, and they wait for the messages before them; the app's own commands that end or copy the chat (`/clear`, `/exit`, `/fork`) wait too. With the host away they fail at once and the composer keeps the words. When the answer is lost it asks the host whether it took the message once the connection is back. A host that does not show the message may still be working on it: starting an agent process takes up to 20 seconds, and nothing is in the history before that. So the app repeats the send with the same message id. The host makes the repeat wait for the first try and answers with its real outcome. Hosts without `agentRequestReceipts` get no repeat.
 
-"Paseo could not confirm that your message was sent" is left for a host that stays away for 5 minutes or cannot account for the message itself. Retry then uses a new message id, so the app first asks the host about the earlier one.
+The first message of a new chat has no agent to go to, so it is not on the list either. The box empties at Send, but the saved draft keeps the words and photos until the host has made the chat (`keepDraftOnDevice` in `stores/draft-store`). An app closed before that opens with them in the box. Sending the same words again makes no second chat, because the creation key is the same (`composer/draft/creation-key.ts`); photos get new upload ids, so with them it does.
+
+"Connection lost. Reconnect to check if your message was sent." is left for a host that stays away for 5 minutes or cannot account for the message itself. Retry then uses a new message id, so the app first asks the host about the earlier one.
 
 A steer the agent process took counts as sent even when the turn ended while it answered. A steer it did not take starts its own turn when the chat is idle by then.
 

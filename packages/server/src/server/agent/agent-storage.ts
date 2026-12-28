@@ -1,8 +1,9 @@
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { z } from "zod";
 import type { Logger } from "pino";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 
-import type { DaemonDatabase } from "../database/index.js";
+import { DatabaseClosedError, type DaemonDatabase } from "../database/index.js";
 import { moveToBackup } from "../file-backup.js";
 import {
   AgentAttachmentSchema,
@@ -25,10 +26,11 @@ import {
   type ImportHoldings,
   providerSessionHandles,
   type AgentHead,
-  type ChatFacts,
+  type AgentSearchMessages,
   type AgentOrderBatch,
   type AgentOrderQuery,
 } from "./agent-storage-table.js";
+import { toAgentRow, type AgentRow } from "./agent-row.js";
 import type { ManagedAgent } from "./agent-manager.js";
 import {
   type AgentCapabilityFlags,
@@ -259,11 +261,11 @@ export { agentStorageSchema, isMidTurn, providerSessionHandles };
 export type {
   AgentHead,
   AgentListRow,
-  ChatFacts,
   AgentOrderKey,
   AgentOrderPosition,
   AgentOrderQuery,
 } from "./agent-storage-table.js";
+export type { AgentRow } from "./agent-row.js";
 
 export function parseStoredAgentRecord(value: unknown): StoredAgentRecord {
   return STORED_AGENT_SCHEMA.parse(value);
@@ -457,9 +459,12 @@ export interface AgentStorageOptions {
   database: DaemonDatabase;
 }
 
+/** Archived records decoded between two turns of the event loop. */
+const ROW_BATCH_SIZE = 50;
+
 /**
- * Agent records in SQLite. Only unarchived records are held in memory; archived ones are read when
- * asked for, so memory and boot time do not grow with the history.
+ * Agent records in SQLite. Unarchived records are held in memory. Of an archived one memory holds
+ * its row, from the first list or search that includes it; the record is read when asked for.
  */
 export class AgentStorage {
   private readonly recordChangeListeners = new Set<AgentRecordChangeListener>();
@@ -468,6 +473,9 @@ export class AgentStorage {
   /** Unarchived records. */
   private readonly active = new Map<string, StoredAgentRecord>();
   private readonly activeIdsByWorkspace = new Map<string, Set<string>>();
+  /** The archived agents this daemon can read, all of them once `archivedRowsLoad` is done. */
+  private readonly archivedRows = new Map<string, AgentRow>();
+  private archivedRowsLoad: Promise<void> | null = null;
   /** Fork (docs/hidden-chats.md): ids of records hidden from agents, archived ones included. */
   private readonly hiddenIds = new Set<string>();
   // COMPAT(forkQueueImport): queues fork daemons left on agent records, until imported.
@@ -526,10 +534,54 @@ export class AgentStorage {
     return Array.from(this.active.values());
   }
 
-  /** Fork: what message search needs of every chat, archived too, without reading the records. */
-  async listChatFacts(): Promise<ChatFacts[]> {
+  /** What `listActive` and `listByWorkspaces` select, without reading archived records. */
+  async listRows(options?: {
+    workspaceIds?: Iterable<string>;
+    includeArchived?: boolean;
+  }): Promise<AgentRow[]> {
     const table = await this.load();
-    return table.readChatFacts();
+    if (options?.includeArchived) await this.loadArchivedRows(table);
+    // No await from here: an agent archived in between would be in both lists.
+    const selected = options?.workspaceIds && new Set(options.workspaceIds);
+    const active = selected ? this.activeInWorkspaces(selected) : this.active.values();
+    const rows = Array.from(active, toAgentRow);
+    if (!options?.includeArchived) return rows;
+    for (const row of this.archivedRows.values()) {
+      if (!selected || selected.has(row.workspaceId ?? "")) rows.push(row);
+    }
+    return rows;
+  }
+
+  private loadArchivedRows(table: AgentStorageTable): Promise<void> {
+    // A failed load is retried by the next caller.
+    this.archivedRowsLoad ??= this.readArchivedRows(table).catch((error) => {
+      this.archivedRowsLoad = null;
+      throw error;
+    });
+    return this.archivedRowsLoad;
+  }
+
+  /** Decodes each archived record once, a few at a time. Writes in between keep their rows current. */
+  private async readArchivedRows(table: AgentStorageTable): Promise<void> {
+    const ids = table.readArchivedIds();
+    for (let start = 0; start < ids.length; start += ROW_BATCH_SIZE) {
+      await yieldToEventLoop();
+      for (const record of table.readArchived(ids.slice(start, start + ROW_BATCH_SIZE))) {
+        this.archivedRows.set(record.id, toAgentRow(record));
+      }
+    }
+  }
+
+  /** Read synchronously, for a caller that already listed the agent. */
+  peek(agentId: string): StoredAgentRecord | null {
+    return this.table && this.read(this.table, agentId);
+  }
+
+  async readSearchableMessages(
+    agentIds: readonly string[],
+  ): Promise<ReadonlyMap<string, AgentSearchMessages>> {
+    const table = await this.load();
+    return table.readSearchableMessages(agentIds);
   }
 
   /** A batch of agents in order, without reading their records. `get` reads one. */
@@ -562,7 +614,11 @@ export class AgentStorage {
     const table = await this.load();
     const selected = Array.from(new Set(workspaceIds));
     if (options?.includeArchived) return this.preferCached(table.readByWorkspaces(selected));
-    return selected.flatMap((workspaceId) =>
+    return this.activeInWorkspaces(selected);
+  }
+
+  private activeInWorkspaces(workspaceIds: Iterable<string>): StoredAgentRecord[] {
+    return Array.from(workspaceIds).flatMap((workspaceId) =>
       Array.from(this.activeIdsByWorkspace.get(workspaceId) ?? [], (id) => this.active.get(id)!),
     );
   }
@@ -614,13 +670,23 @@ export class AgentStorage {
 
   /** The record's labels, read synchronously; undefined when unknown or not loaded. */
   peekLabels(agentId: string): Record<string, string> | undefined {
-    if (!this.table) return undefined;
-    return this.read(this.table, agentId)?.labels;
+    return this.peek(agentId)?.labels;
   }
 
   async get(agentId: string): Promise<StoredAgentRecord | null> {
     const table = await this.load();
     return this.read(table, agentId);
+  }
+
+  /** A synchronous read, or undefined when the database is not loaded or has closed. */
+  peekSync(agentId: string): StoredAgentRecord | null | undefined {
+    if (!this.table) return undefined;
+    try {
+      return this.read(this.table, agentId);
+    } catch (error) {
+      if (error instanceof DatabaseClosedError) return undefined;
+      throw error;
+    }
   }
 
   async listByProviderSession(
@@ -734,9 +800,12 @@ export class AgentStorage {
     // editing its record from editing the stored one. A record no read could parse, say from a
     // provider's stray value, is kept as written rather than failing the write.
     const copy: StoredAgentRecord = JSON.parse(encodeAgentRecord(record));
-    const next = STORED_AGENT_SCHEMA.safeParse(copy).data ?? copy;
+    const parsed = STORED_AGENT_SCHEMA.safeParse(copy).data;
+    const next = parsed ?? copy;
     if (!table.writeIfChanged(next)) return;
-    this.cacheRecord(next);
+    // Later reads of an archived record come from the database and skip one they cannot parse.
+    if (parsed || !next.archivedAt) this.cacheRecord(next);
+    else this.evictRecord(next.id);
     this.indexHidden(next);
     this.emitRecordChange({ previous, next });
   }
@@ -924,7 +993,10 @@ export class AgentStorage {
 
   private cacheRecord(record: StoredAgentRecord): void {
     this.evictRecord(record.id);
-    if (record.archivedAt) return;
+    if (record.archivedAt) {
+      this.archivedRows.set(record.id, toAgentRow(record));
+      return;
+    }
     this.active.set(record.id, record);
     if (!record.workspaceId) return;
     const ids = this.activeIdsByWorkspace.get(record.workspaceId) ?? new Set<string>();
@@ -935,6 +1007,7 @@ export class AgentStorage {
   private evictRecord(agentId: string): void {
     const workspaceId = this.active.get(agentId)?.workspaceId;
     this.active.delete(agentId);
+    this.archivedRows.delete(agentId);
     if (!workspaceId) return;
     const ids = this.activeIdsByWorkspace.get(workspaceId);
     ids?.delete(agentId);

@@ -208,7 +208,7 @@ function ArchivedChatHeader({
   const wideLeading = useMemo(
     () => (
       <>
-        <SidebarMenuToggle />
+        <SidebarMenuToggle pill />
         <VisitHistoryButtons onBack={onBack} />
       </>
     ),

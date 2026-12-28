@@ -1,0 +1,6 @@
+{
+  "pr": 721,
+  "title": "test(desktop): battery meter that runs on GitHub",
+  "untested": "a measurement that takes an hour, not a check; it runs through fork-battery-meter.yml on a push to meter/<name>",
+  "tests": []
+}

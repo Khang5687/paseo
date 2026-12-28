@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 
+import { isWeb } from "@/constants/platform";
 import {
   advanceTextReveal,
   beginTextReveal,
   completeTextReveal,
   isTextRevealPacingSupported,
   isTextRevealSettled,
+  msUntilNextTextRevealStep,
   nextTextRevealFrame,
   retargetTextReveal,
   type TextRevealState,
@@ -18,21 +20,22 @@ export type MarkdownPhase = "streaming" | "complete";
  * Binds the paced reveal in @/agent-stream/text-reveal to a frame clock.
  *
  * All of the policy — what is revealed when, and where it is safe to cut — lives
- * in that module and is tested there. This hook only owns the requestAnimationFrame
- * wiring.
+ * in that module and is tested there. This hook only owns the wiring: it sleeps until the next
+ * step and reveals from the timer. React commits after the callback that set the state, so a reveal
+ * from an animation frame would draw the window twice: that frame, and the one with the text in it.
  */
 export function useRevealedText(text: string, phase: MarkdownPhase): string {
   const pacingSupported = isTextRevealPacingSupported();
   const stateRef = useRef<TextRevealState>(beginTextReveal(text));
   const [, forceRender] = useState(0);
-  const frameRef = useRef<number | null>(null);
-  const lastFrameAtRef = useRef<number | null>(null);
+  const lastStepRef = useRef<number | null>(null);
+  const cancelNextStepRef = useRef<(() => void) | null>(null);
 
   stateRef.current = retargetTextReveal(stateRef.current, text);
 
   useEffect(() => {
     const settle = () => {
-      lastFrameAtRef.current = null;
+      lastStepRef.current = null;
       const next = completeTextReveal(stateRef.current);
       if (next !== stateRef.current) {
         stateRef.current = next;
@@ -45,41 +48,57 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       return;
     }
     if (isTextRevealSettled(stateRef.current)) {
-      lastFrameAtRef.current = null;
+      lastStepRef.current = null;
       return;
     }
-    if (typeof requestAnimationFrame !== "function") {
-      settle();
-      return;
-    }
+    // A step that is waited for goes on with the new text as its target.
+    if (cancelNextStepRef.current) return;
 
-    const tick = (timestamp: number) => {
-      frameRef.current = null;
-      const frame = nextTextRevealFrame(lastFrameAtRef.current, timestamp);
-      if (!frame) {
-        frameRef.current = requestAnimationFrame(tick);
+    const waitForNextStep = () => {
+      const timerId = setTimeout(onStep, msUntilNextTextRevealStep(performance.now()));
+      cancelNextStepRef.current = () => clearTimeout(timerId);
+    };
+    const onStep = () => {
+      if (isWeb && document.visibilityState === "hidden") {
+        // The first frame drawn once the window shows again.
+        const frameId = requestAnimationFrame(reveal);
+        cancelNextStepRef.current = () => cancelAnimationFrame(frameId);
         return;
       }
-      lastFrameAtRef.current = frame.frameAtMs;
+      reveal();
+    };
+    const reveal = () => {
+      cancelNextStepRef.current = null;
+      const frame = nextTextRevealFrame(lastStepRef.current, performance.now());
+      if (!frame) {
+        waitForNextStep();
+        return;
+      }
+      lastStepRef.current = frame.step;
 
       const next = advanceTextReveal(stateRef.current, frame.elapsedMs);
       if (next !== stateRef.current) {
         stateRef.current = next;
         forceRender((count) => count + 1);
       }
-      if (!isTextRevealSettled(stateRef.current)) {
-        frameRef.current = requestAnimationFrame(tick);
+      if (isTextRevealSettled(stateRef.current)) {
+        // The pause until more text arrives is not time the reveal has to catch up on.
+        lastStepRef.current = null;
+      } else {
+        waitForNextStep();
       }
     };
 
-    frameRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (frameRef.current !== null) {
-        cancelAnimationFrame(frameRef.current);
-        frameRef.current = null;
-      }
-    };
+    waitForNextStep();
   }, [text, pacingSupported, phase]);
+
+  useEffect(
+    () => () => {
+      cancelNextStepRef.current?.();
+      cancelNextStepRef.current = null;
+    },
+    [pacingSupported, phase],
+  );
 
   if (pacingSupported) {
     if (phase !== "streaming") {

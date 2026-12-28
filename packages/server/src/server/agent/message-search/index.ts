@@ -10,10 +10,10 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { findPattern } from "@getpaseo/protocol/search/find-text";
 import type { z } from "zod";
-import { SearchPageBuilder, type SearchPage } from "../chat-search/index.js";
+import { SearchPageBuilder, type SearchPage } from "../timeline/index.js";
 import { openDaemonDatabase, type DaemonDatabase } from "../../database/index.js";
 import type { AgentManager } from "../agent-manager.js";
-import type { AgentStorage, ChatFacts } from "../agent-storage.js";
+import type { AgentRow, AgentStorage } from "../agent-storage.js";
 import { readHistoryInBackground } from "../agent-loading.js";
 import {
   resolveProjectDisplayName,
@@ -400,7 +400,7 @@ export class MessageSearch {
   }
 
   /** The chat as search shows it. Internal chats never get here. */
-  private localChat(record: ChatFacts, context: SearchContext): CopiedChatFields {
+  private localChat(record: AgentRow, context: SearchContext): CopiedChatFields {
     const workspace = record.workspaceId ? context.workspaces.get(record.workspaceId) : undefined;
     const project = workspace?.projectId ? context.projects.get(workspace.projectId) : undefined;
     return {
@@ -429,12 +429,12 @@ export class MessageSearch {
 
   private async loadContext(): Promise<SearchContext> {
     const [chats, workspaces, projects] = await Promise.all([
-      this.deps.agentStorage.listChatFacts(),
+      this.deps.agentStorage.listRows({ includeArchived: true }),
       this.deps.listWorkspaces(),
       this.deps.listProjects(),
     ]);
     return {
-      chats: new Map(chats.map((chat) => [chat.id, chat])),
+      chats: new Map(chats.filter((chat) => !chat.internal).map((chat) => [chat.id, chat])),
       workspaces: new Map(workspaces.map((workspace) => [workspace.workspaceId, workspace])),
       projects: new Map(projects.map((project) => [project.projectId, project])),
     };
@@ -504,7 +504,7 @@ export class MessageSearch {
 type SearchChat = CopiedChatFields;
 
 interface SearchContext {
-  chats: Map<string, ChatFacts>;
+  chats: Map<string, AgentRow>;
   workspaces: Map<string, PersistedWorkspaceRecord>;
   projects: Map<string, PersistedProjectRecord>;
 }

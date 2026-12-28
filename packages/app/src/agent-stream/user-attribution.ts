@@ -5,14 +5,11 @@ import {
   type UserMessageItem,
 } from "@/types/stream";
 
-/** An account as its host lists it now. */
-export type AttributionAccount = AccessAccountSummary;
-
 export interface UserAttributionInput {
   /** Every prompt of the thread, so the thread can be told apart as solo or shared. */
   messages: readonly UserMessageItem[];
-  /** The host's account list, null when it has none or has not answered. */
-  accounts: readonly AttributionAccount[] | null;
+  /** The accounts on the host, null while that is not known yet. */
+  accounts: readonly AccessAccountSummary[] | null;
   /** The account signed in on this device, who owns a prompt the host has not confirmed yet. */
   self: ResolvedAuthor | null;
 }
@@ -84,7 +81,7 @@ export function createThreadAttribution(): ThreadAttribution {
 /** One account list, looked up by id. */
 interface ListedAccounts {
   accounts: UserAttributionInput["accounts"];
-  byId: ReadonlyMap<string, AttributionAccount>;
+  byId: ReadonlyMap<string, AccessAccountSummary>;
   /** Accounts that are people: service accounts do not make a solo daemon shared. */
   people: number;
 }
@@ -110,7 +107,7 @@ function stampedAuthor(
 
 /**
  * A thread of one person, on a host with one person's account, draws no author and keeps the
- * spacing it always had.
+ * spacing it always had. While the host's accounts are not known, only the thread can tell.
  */
 function isSharedThread(
   messages: readonly UserMessageItem[],
@@ -122,10 +119,11 @@ function isSharedThread(
     const author = stampedAuthor(message, self);
     if (author) authorIds.add(author.accountId);
   }
+  if (authorIds.size > 1) return true;
+  if (listed.accounts === null) return false;
   // A service account that writes in a thread is an author.
-  const everyAuthorListed =
-    listed.accounts === null || [...authorIds].every((accountId) => listed.byId.has(accountId));
-  return listed.people > 1 || authorIds.size > 1 || !everyAuthorListed;
+  const everyAuthorListed = [...authorIds].every((accountId) => listed.byId.has(accountId));
+  return listed.people > 1 || !everyAuthorListed;
 }
 
 /**

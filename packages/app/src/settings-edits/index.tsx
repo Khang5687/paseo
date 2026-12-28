@@ -1,27 +1,21 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useTranslation } from "react-i18next";
+import { useEditorUnsavedChanges } from "@/components/settings/unsaved-changes";
 import { useToast } from "@/contexts/toast-context";
 import { i18n } from "@/i18n/i18next";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { createSettingsEdits, type SettingsEdit } from "./model";
+import { createSettingsEdits } from "./model";
+
+const discardQuestion = (t: (key: string) => string) => ({
+  title: t("settingsHelp.unsaved.title"),
+  message: t("settingsHelp.unsaved.message"),
+  confirmLabel: t("settingsHelp.unsaved.discard"),
+  cancelLabel: t("settingsHelp.unsaved.keep"),
+});
 
 /** Asks before typed words are thrown away. */
 export function askToDiscard(): Promise<boolean> {
-  return confirmDialog({
-    title: i18n.t("settingsHelp.unsaved.title"),
-    message: i18n.t("settingsHelp.unsaved.message"),
-    confirmLabel: i18n.t("settingsHelp.unsaved.discard"),
-    cancelLabel: i18n.t("settingsHelp.unsaved.keep"),
-    destructive: true,
-  });
+  return confirmDialog({ ...discardQuestion((key) => i18n.t(key)), destructive: true });
 }
 
 const edits = createSettingsEdits(askToDiscard);
@@ -29,38 +23,24 @@ const edits = createSettingsEdits(askToDiscard);
 export const peekSettingsEdit = edits.peek;
 export const dropSettingsEdit = edits.drop;
 
-/** What the Settings screen asks before it leaves a page with an open editor. */
-export type SettingsLeaveGuard = Pick<
-  SettingsEdit<unknown>,
-  "isDirty" | "confirmDiscard" | "subscribeDirty"
->;
-
-type RegisterSettingsLeaveGuard = (guard: SettingsLeaveGuard | null) => void;
-
-const LeaveGuardContext = createContext<RegisterSettingsLeaveGuard>(() => {});
-
-export function SettingsLeaveGuardProvider({
-  register,
-  children,
-}: {
-  register: RegisterSettingsLeaveGuard;
-  children: ReactNode;
-}) {
-  return <LeaveGuardContext.Provider value={register}>{children}</LeaveGuardContext.Provider>;
-}
-
 /** An open settings editor: its value, and the question asked before the value can be lost. */
 export function useSettingsEdit<Value>(key: string, saved: Value) {
   const [edit] = useState(() => edits.open(key, saved));
   const [value, setValue] = useState(edit.read);
   const hasChanges = useSyncExternalStore(edit.subscribeDirty, edit.isDirty, edit.isDirty);
-  const register = useContext(LeaveGuardContext);
+  const wouldLoseWords = useSyncExternalStore(
+    edit.subscribeDirty,
+    edit.wouldLoseWords,
+    edit.wouldLoseWords,
+  );
+  const { t } = useTranslation();
   const toast = useToast();
 
-  useEffect(() => {
-    register(edit);
-    return () => register(null);
-  }, [edit, register]);
+  const discard = useCallback(() => {
+    edit.discard();
+    setValue(edit.read());
+  }, [edit]);
+  useEditorUnsavedChanges({ isDirty: wouldLoseWords, ...discardQuestion(t), onDiscard: discard });
 
   const isOpen = useRef(true);
   useEffect(() => {
@@ -87,6 +67,14 @@ export function useSettingsEdit<Value>(key: string, saved: Value) {
     [edit],
   );
 
+  const settle = useCallback(
+    (stored: Value, draft?: Value) => {
+      edit.settle(stored, draft);
+      setValue(edit.read());
+    },
+    [edit],
+  );
+
   const confirmDiscard = useCallback(async () => {
     const discarded = await edit.confirmDiscard();
     if (discarded) setValue(edit.read());
@@ -100,7 +88,7 @@ export function useSettingsEdit<Value>(key: string, saved: Value) {
     change,
     saveStarted: edit.saveStarted,
     saveFailed,
-    settle: edit.settle,
+    settle,
     confirmDiscard,
   };
 }

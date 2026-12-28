@@ -6,7 +6,7 @@ import { resolveSendNowBehavior } from "@/composer/input/state";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
 import { goesOutText } from "@/hosts/goes-out-text";
-import { answerOnCard, buildAnswerMessage, isQuestionAnswered } from "@/questions/answer-message";
+import { answerOnCard, isQuestionAnswered } from "@/questions/answer-message";
 import {
   answerKey,
   questionAnswerScopeKey,
@@ -89,7 +89,9 @@ export async function sendEveryChat(input: {
             const answerFor = (question: AgentOpenQuestion) =>
               input.answerFor(chat.serverId, group.agentId, question);
             // Read before sending: a sent message clears this device's copies.
-            const ids = buildAnswerMessage(group.questions, answerFor)?.questionIds ?? [];
+            const ids = group.questions
+              .filter((question) => isQuestionAnswered(answerFor(question)))
+              .map((question) => question.id);
             const outcome = await sendQuestionAnswers({
               serverId: chat.serverId,
               agentId: group.agentId,

@@ -376,7 +376,16 @@ function createConformanceDeps(options?: {
   const agentManager = {
     getAgent: (id) => agents.get(id) ?? null,
     listAgents: () => [...agents.values()],
-    getTimeline: async () => [],
+    describeTimeline: async () => ({
+      epoch: "epoch-conformance",
+      seq: 0,
+      size: 0,
+      retirementCount: 0,
+      activeSegmentStartSeq: 0,
+      rewind: null,
+      providerSwitch: null,
+    }),
+    walkTimelineBack: async function* () {},
     getPluginTools: () => [],
     canSteer: () => true,
     hasInFlightRun: () => false,
@@ -415,7 +424,8 @@ function createConformanceDeps(options?: {
     AgentManager,
     | "getAgent"
     | "listAgents"
-    | "getTimeline"
+    | "describeTimeline"
+    | "walkTimelineBack"
     | "getPluginTools"
     | "canSteer"
     | "hasInFlightRun"
@@ -448,7 +458,7 @@ function createConformanceDeps(options?: {
   const agentStorage = {
     get: async () => null,
     listActive: async () => [],
-    listByWorkspaces: async () => [],
+    listRows: async () => [],
     lastUserMessageAtByWorkspace: async () => new Map(),
     isHiddenFromAgents: () => false,
     hasHiddenChats: () => false,
@@ -456,7 +466,7 @@ function createConformanceDeps(options?: {
     AgentStorage,
     | "get"
     | "listActive"
-    | "listByWorkspaces"
+    | "listRows"
     | "lastUserMessageAtByWorkspace"
     | "isHiddenFromAgents"
     | "hasHiddenChats"

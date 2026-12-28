@@ -319,7 +319,7 @@ async function withAgentQueryDirectory(run: (directory: AgentDirectory) => Promi
         if (!ws) return null;
         return {
           projectKey: ws.projectId,
-          projectName: ws.projectId === "prj_1" ? "Paseo Repo" : "Other Repo",
+          projectName: ws.projectId === "prj_1" ? "Paseo Repo" : "Quartz Ledger",
           workspaceName: ws.displayName,
           checkout: {
             isGit: true,
@@ -378,7 +378,7 @@ test("queryAgents filters by workspaceId, cwd, statuses, labels, archived, and b
       (await queryDir.queryAgents({ query: "feat/sub" })).entries.map((e) => e.agent.id),
     ).toEqual(["ag-running"]);
     expect(
-      (await queryDir.queryAgents({ query: "Other Repo" })).entries.map((e) => e.agent.id),
+      (await queryDir.queryAgents({ query: "Quartz Ledger" })).entries.map((e) => e.agent.id),
     ).toEqual(["ag-sibling"]);
   });
 });
@@ -763,8 +763,8 @@ test("a scan decodes a record only when it is loaded, and never a subagent it le
     storage: {
       get: async (id) => table.get(id),
       listOrdered: async (query) => table.readOrdered(query),
-      listActive: () => storage.listActive(),
-      listByWorkspaces: (ids) => storage.listByWorkspaces(ids),
+      peek: (id) => table.get(id),
+      listRows: (options) => storage.listRows(options),
       lastUserMessageAtByWorkspace: (ids) => storage.lastUserMessageAtByWorkspace(ids),
     },
   });
@@ -784,5 +784,14 @@ test("a scan decodes a record only when it is loaded, and never a subagent it le
   expect(decoded).toEqual(["root-a"]);
   await listed[1]!.load();
   expect(decoded).toEqual(["root-a", "root-b"]);
+
+  decoded.length = 0;
+  const query = { includeArchived: true, archivedOnly: true, limit: 1 };
+  const first = await history.queryAgents(query);
+  expect(first.entries.map(({ agent }) => agent.id)).toEqual(["child-a"]);
+  expect(first).toMatchObject({ totalCount: 4, hasMore: true });
+  const second = await history.queryAgents({ ...query, cursor: first.nextCursor! });
+  expect(second.entries.map(({ agent }) => agent.id)).toEqual(["child-b"]);
+  expect(decoded).toEqual(["child-a", "child-b"]);
   database.close();
 });

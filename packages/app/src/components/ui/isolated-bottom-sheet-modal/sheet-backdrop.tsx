@@ -11,10 +11,10 @@ export interface SheetBackdropProps extends BottomSheetBackdropProps {
   opacity?: number;
   pressBehavior: SheetBackdropPress;
   /** Hears a press the backdrop itself does nothing with (`pressBehavior: "none"`). */
-  onInertPress?: () => void;
+  onPress?: () => void;
 }
 
-export function SheetBackdrop({ pressBehavior, onInertPress, ...props }: SheetBackdropProps) {
+export function SheetBackdrop({ pressBehavior, onPress, ...props }: SheetBackdropProps) {
   // Gorhom's native backdrop closes its own sheet, which here is always the top one. An inert one
   // attaches no tap gesture at all, so what hears the press sits inside it.
   return (
@@ -24,8 +24,8 @@ export function SheetBackdrop({ pressBehavior, onInertPress, ...props }: SheetBa
       disappearsOnIndex={-1}
       pressBehavior={pressBehavior === "none" ? "none" : "close"}
     >
-      {pressBehavior === "none" && onInertPress ? (
-        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onInertPress} />
+      {pressBehavior === "none" && onPress ? (
+        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onPress} />
       ) : null}
     </BottomSheetBackdrop>
   );

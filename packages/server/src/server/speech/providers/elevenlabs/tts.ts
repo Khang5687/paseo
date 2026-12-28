@@ -39,6 +39,7 @@ export interface ElevenLabsTtsOptions {
 }
 
 export class ElevenLabsTTS implements TextToSpeechProvider {
+  readonly id = "elevenlabs" as const;
   private readonly logger: pino.Logger;
   private readonly fetchImpl: typeof fetch;
   private readonly firstByteTimeoutMs: number;

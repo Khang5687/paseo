@@ -8,11 +8,14 @@ import React, {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   Pressable,
+  ScrollView,
   Text,
   View,
   type LayoutChangeEvent,
@@ -28,14 +31,22 @@ import X from "lucide-react-native/icons/x";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Animated from "react-native-reanimated";
 import { useTranslation } from "react-i18next";
-import { SortableInlineList } from "@/components/sortable-inline-list";
-import type { WorkspaceTabDragData } from "@/components/workspace-tab-drag-session";
-import type {
-  DraggableListDragHandleProps,
-  DraggableRenderItemInfo,
-} from "@/components/draggable-list.types";
+import {
+  useWorkspaceTabDrag,
+  type WorkspaceTabPayload,
+} from "@/components/workspace-tab-drag-context";
+import {
+  SortableList,
+  useDragScrollContainer,
+  type DragPayload,
+  type ScrollableRef,
+  type SortableExternalDrop,
+  type SortableListRenderItemInfo,
+} from "@/dnd";
 import { isNative, isWeb } from "@/constants/platform";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
+import { useRetainedPanelActive } from "@/components/retained-panel";
+import { withContentDrag } from "@/components/ui/content-drag";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -101,6 +112,12 @@ const TAB_ROW_PADDING_HORIZONTAL = 4;
 const TAB_ICON_WIDTH = 14;
 const TAB_DROP_INDICATOR_WIDTH = 4;
 const TAB_MODIFIED_DOT_SIZE = 8;
+const TAB_CLOSE_BUTTON_SIZE = 18;
+const TAB_CLOSE_BUTTON_RIGHT = 4;
+// When the close button stays visible without hover, reserve its width plus one internal gap so
+// short labels and the modified dot stop before the button instead of sitting underneath it.
+const TAB_CLOSE_OVERLAY_RESERVED_WIDTH = TAB_CLOSE_BUTTON_RIGHT + TAB_CLOSE_BUTTON_SIZE;
+const TAB_CLOSE_RESERVED_PADDING_RIGHT = TAB_CLOSE_OVERLAY_RESERVED_WIDTH + SPACING[1];
 // The tab rail only renders in the wide layout, so the device alone picks its glyph size.
 const TAB_RAIL_GLYPH_SIZE = paneContentToolbarIconSize(false);
 const TAB_MIN_WIDTH = 64;
@@ -108,8 +125,6 @@ const TAB_MAX_WIDTH = 160;
 /** A name is not cut beside an empty tab bar. */
 const TAB_ROOMY_WIDTH = 280;
 const TAB_TRAILING_WIDTH = 48;
-const TAB_CLOSE_SIZE = 18;
-const TAB_CLOSE_INSET = 4;
 const TAB_CLOSE_TOUCH_WIDTH = { normal: 36, bigger: TOUCH_TARGET };
 /** From this tab width up, the widest close reach leaves the near half of the tab free. */
 const TAB_FULL_CLOSE_REACH_WIDTH = TAB_CLOSE_TOUCH_WIDTH.bigger * 2;
@@ -119,12 +134,12 @@ const TAB_FULL_CLOSE_REACH_WIDTH = TAB_CLOSE_TOUCH_WIDTH.bigger * 2;
  * the near half of a narrow tab still opens the tab.
  */
 function tabCloseSlop(tabWidth: number): TouchSlop {
-  const vertical = (TOUCH_TARGET - TAB_CLOSE_SIZE) / 2;
+  const vertical = (TOUCH_TARGET - TAB_CLOSE_BUTTON_SIZE) / 2;
   const edgesFor = (touchWidth: number) => ({
     top: vertical,
     bottom: vertical,
-    left: Math.min(touchWidth, tabWidth / 2) - TAB_CLOSE_SIZE - TAB_CLOSE_INSET,
-    right: TAB_CLOSE_INSET,
+    left: Math.min(touchWidth, tabWidth / 2) - TAB_CLOSE_BUTTON_SIZE - TAB_CLOSE_BUTTON_RIGHT,
+    right: TAB_CLOSE_BUTTON_RIGHT,
   });
   return {
     ...edgesFor(TAB_CLOSE_TOUCH_WIDTH.normal),
@@ -346,15 +361,6 @@ export function tabKeyExtractor(item: TabStripItem) {
   return `${item.tab.key}:${item.tab.kind}`;
 }
 
-/** A drag names its tab by id; the list names its items by key. */
-export function resolveTabItemKey(
-  tabs: readonly TabStripItem[],
-  tabId: string | null,
-): string | null {
-  const match = tabs.find((item) => item.tab.tabId === tabId);
-  return match ? tabKeyExtractor(match) : null;
-}
-
 export interface TabStripProps {
   tabs: TabStripItem[];
   /** Resolves one tab's presentation synchronously during render so chips mount on Commit 1. */
@@ -371,9 +377,6 @@ export interface TabStripProps {
   /** A richer tooltip body than the tab's name, or null to show the name. */
   renderTooltip?: (tab: WorkspaceTabDescriptor, name: string) => ReactNode;
   renderNewTabMenu: () => ReactNode;
-  externalDndContext?: boolean;
-  activeDragTabId?: string | null;
-  tabDropPreviewIndex?: number | null;
   showPaneSplitActions?: boolean;
   showPaneMaximizeAction?: boolean;
   paneMaximized?: boolean;
@@ -501,7 +504,6 @@ function TabChip({
   onClose,
   renderMenu,
   renderTooltip,
-  dragHandleProps,
 }: {
   tab: WorkspaceTabDescriptor;
   index: number;
@@ -519,7 +521,6 @@ function TabChip({
   onClose: TabStripProps["onClose"];
   renderMenu: TabStripProps["renderMenu"];
   renderTooltip: TabStripProps["renderTooltip"];
-  dragHandleProps: DraggableListDragHandleProps | undefined;
 }) {
   const { t } = useTranslation();
   const middleClickRef = useMiddleClickClose(
@@ -548,33 +549,23 @@ function TabChip({
     isFilled,
   });
   const showCloseButton = allowCloseButton && presentation.showCloseButton;
-  const hasOwnCloseRoom = useNameEndsBeforeClose(isClosingTab) && showCloseButton;
-  const showCloseControl = showCloseButton && (hovered || hasOwnCloseRoom || isClosingTab);
+  const reserveCloseButtonSpace = useNameEndsBeforeClose(isClosingTab) && showCloseButton;
+  const showCloseControl = showCloseButton && (hovered || reserveCloseButtonSpace || isClosingTab);
   // Capped, so only a tab too narrow for the full reach renders again after its first layout.
   const [closeReachWidth, setCloseReachWidth] = useState(TAB_FULL_CLOSE_REACH_WIDTH);
   const handleChipLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
     setCloseReachWidth(Math.min(nativeEvent.layout.width, TAB_FULL_CLOSE_REACH_WIDTH));
   }, []);
   const closeSlop = useTouchSlop(useMemo(() => tabCloseSlop(closeReachWidth), [closeReachWidth]));
-  const closeButtonDragBlockers = isWeb
-    ? ({
-        onPointerDown: (event: { stopPropagation?: () => void }) => {
-          event.stopPropagation?.();
-        },
-        onMouseDown: (event: { stopPropagation?: () => void }) => {
-          event.stopPropagation?.();
-        },
-      } as const)
-    : undefined;
 
   const tabChipStyle = useCallback(
     () => [
       styles.tab,
-      hasOwnCloseRoom && styles.tabWithCloseRoom,
+      reserveCloseButtonSpace && styles.tabWithReservedCloseButton,
       isFilled && styles.tabFill(chipBackdrop),
       isWeb && isDragging && ({ cursor: "grabbing" } as object),
     ],
-    [chipBackdrop, hasOwnCloseRoom, isDragging, isFilled],
+    [chipBackdrop, isDragging, isFilled, reserveCloseButtonSpace],
   );
 
   const handleTabPointerEnter = useCallback(() => {
@@ -608,34 +599,18 @@ function TabChip({
   }, []);
 
   const tabAccessibilityState = useMemo(() => ({ selected: isActive }), [isActive]);
-  // The chip is a tab, so dnd-kit's button role, its "sortable" description and its pressed state
-  // stay off it. Its focus stop and the instructions it points at for keyboard reordering stay.
-  const dragAttributes = useMemo(() => {
-    const {
-      role: _role,
-      "aria-roledescription": _roleDescription,
-      "aria-pressed": _pressed,
-      ...attributes
-    } = dragHandleProps?.attributes ?? {};
-    return attributes;
-  }, [dragHandleProps?.attributes]);
   // react-native-web presses a Pressable on Space only for role="button", so the tab handles Space
-  // itself to keep the press it had as a button. dnd-kit's own key handler still runs first.
-  const dragListeners = dragHandleProps?.listeners;
-  const tabListeners = useMemo(() => {
-    if (!isWeb) return dragListeners;
-    const dragKeyDown = dragListeners?.onKeyDown;
-    return {
-      ...dragListeners,
-      onKeyDown: (event: TabKeyDownEvent) => {
-        if (typeof dragKeyDown === "function") dragKeyDown(event);
-        if (event.target !== event.currentTarget) return;
-        if (event.key !== " " && event.key !== "Spacebar") return;
-        event.preventDefault?.();
-        if (!event.repeat) handleSelect();
-      },
-    };
-  }, [dragListeners, handleSelect]);
+  // itself. Where the tab can be moved, the drag list takes Space first to pick it up.
+  const handleChipKeyDown = useCallback(
+    (event: TabKeyDownEvent) => {
+      if (event.target !== event.currentTarget) return;
+      if (event.key !== " " && event.key !== "Spacebar") return;
+      event.preventDefault?.();
+      if (!event.repeat) handleSelect();
+    },
+    [handleSelect],
+  );
+  const chipKeyProps = isWeb ? { onKeyDown: handleChipKeyDown } : undefined;
   const testIdentity =
     tab.target.kind === "new_tab" ? tab.tabId : buildDeterministicWorkspaceTabId(tab.target);
   const tabLabelSkeletonStyle = styles.tabLabelSkeleton;
@@ -656,11 +631,10 @@ function TabChip({
         <Tooltip delayDuration={400} enabledOnDesktop enabledOnMobile={false}>
           <TooltipTrigger asChild triggerRefProp="triggerRef">
             <ContextMenuTrigger
-              {...dragAttributes}
-              {...(tabListeners as object | undefined)}
+              {...(chipKeyProps as object | undefined)}
               dataSet={TAB_CHIP_DATASET}
               testID={`workspace-tab-${testIdentity}`}
-              triggerRef={dragHandleProps?.setActivatorNodeRef as unknown as undefined}
+              enabled={!isDragging}
               style={tabChipStyle}
               onPress={handleSelect}
               accessibilityRole="tab"
@@ -694,12 +668,20 @@ function TabChip({
             pointerEvents={showCloseControl ? "box-none" : "none"}
             style={[
               styles.tabTrailingOverlay,
+              reserveCloseButtonSpace && styles.tabTrailingOverlayReserved,
               showCloseControl ? styles.tabTrailingOverlayShown : styles.tabTrailingOverlayHidden,
             ]}
           >
-            <TabNameFade backdrop={chipBackdrop} hidden={hasOwnCloseRoom} />
+            {reserveCloseButtonSpace ? null : (
+              <View style={styles.tabTrailingScrim} pointerEvents="none">
+                <TrailingActionScrim
+                  backdrop={chipBackdrop}
+                  testID={`tab-trailing-scrim-${testIdentity}`}
+                />
+              </View>
+            )}
             <Pressable
-              {...(closeButtonDragBlockers as object | undefined)}
+              {...(CLOSE_BUTTON_DRAG_BLOCKERS as object)}
               testID={getCloseButtonTestId(tab)}
               accessibilityRole="button"
               accessibilityLabel={t("workspace.tabs.menu.close")}
@@ -732,16 +714,6 @@ function TabChip({
   );
 }
 
-/** Fades a tab's name into the chip under a close button that lies over it. */
-function TabNameFade({ backdrop, hidden }: { backdrop: SurfaceBackdrop; hidden: boolean }) {
-  if (hidden) return null;
-  return (
-    <View style={styles.tabTrailingScrim} pointerEvents="none">
-      <TrailingActionScrim backdrop={backdrop} />
-    </View>
-  );
-}
-
 function buildWorkspaceTabLayoutMetrics(input: {
   focusModeEnabled: boolean;
   showPaneSplitActions: boolean;
@@ -764,6 +736,32 @@ function buildWorkspaceTabLayoutMetrics(input: {
   };
 }
 
+const CLOSE_BUTTON_DRAG_BLOCKERS = {
+  dataSet: { dndIgnore: "true" },
+  onPointerDown: (event: { stopPropagation?: () => void }) => {
+    event.stopPropagation?.();
+  },
+  onMouseDown: (event: { stopPropagation?: () => void }) => {
+    event.stopPropagation?.();
+  },
+  onKeyDown: (event: { stopPropagation?: () => void }) => {
+    event.stopPropagation?.();
+  },
+} as const;
+
+type OverflowTabScrollProps = Omit<
+  ComponentProps<typeof Animated.ScrollView>,
+  "scrollEnabled" | "ref"
+> & {
+  scrollEnabled?: boolean;
+};
+
+const ContentDragAnimatedScrollView = withContentDrag<OverflowTabScrollProps, ScrollView>(
+  Animated.ScrollView as React.ComponentType<
+    OverflowTabScrollProps & { ref?: React.Ref<ScrollView> }
+  >,
+);
+
 /**
  * Owns its own scroll-boundary state so transitioning back into overflow mode always starts
  * with a clean zero scroll offset instead of carrying stale fades from an earlier
@@ -776,16 +774,51 @@ function OverflowTabScrollView({
   scroll: WorkspaceTabsScrollHandle;
   children: ReactNode;
 }) {
+  const {
+    scrollProps: dndScrollProps,
+    reportScrollMetrics,
+    ScrollScope,
+  } = useDragScrollContainer({
+    scrollRef: scroll.ref as RefObject<ScrollableRef | null>,
+    axis: "horizontal",
+  });
+  const handleScrollMetrics = useCallback(
+    (offset: number, contentWidth: number, viewportWidth: number) => {
+      reportScrollMetrics({
+        offset,
+        contentSize: contentWidth,
+        viewportSize: viewportWidth,
+      });
+    },
+    [reportScrollMetrics],
+  );
   const tabScrollBoundary = useHorizontalScrollBoundary({
     onViewportChange: scroll.onViewportChange,
+    onScrollMetrics: handleScrollMetrics,
   });
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      tabScrollBoundary.onLayout(event);
+      dndScrollProps.onLayout(event);
+    },
+    [dndScrollProps, tabScrollBoundary],
+  );
+  const handleContentSizeChange = useCallback(
+    (width: number, height: number) => {
+      tabScrollBoundary.onContentSizeChange(width);
+      dndScrollProps.onContentSizeChange(width, height);
+    },
+    [dndScrollProps, tabScrollBoundary],
+  );
+
   return (
     <HorizontalScrollFade
       hidden={tabScrollBoundary.hidden}
       style={[styles.tabsScroll, styles.tabsScrollOverflow]}
     >
       {(fade) => (
-        <Animated.ScrollView
+        <ContentDragAnimatedScrollView
           {...fade.props}
           ref={scroll.ref}
           horizontal
@@ -794,17 +827,19 @@ function OverflowTabScrollView({
           style={[styles.tabsScroll, styles.tabsScrollOverflow, fade.style]}
           contentContainerStyle={styles.tabsContent}
           showsHorizontalScrollIndicator={false}
-          onLayout={tabScrollBoundary.onLayout}
-          onContentSizeChange={tabScrollBoundary.onContentSizeChange}
+          onLayout={handleLayout}
+          onContentSizeChange={handleContentSizeChange}
           onScroll={tabScrollBoundary.onScroll}
           scrollEventThrottle={16}
         >
-          {children}
-        </Animated.ScrollView>
+          <ScrollScope>{children}</ScrollScope>
+        </ContentDragAnimatedScrollView>
       )}
     </HorizontalScrollFade>
   );
 }
+
+const NOOP_REORDER = () => {};
 
 export function TabStrip({
   tabs,
@@ -817,9 +852,6 @@ export function TabStrip({
   renderMenu,
   renderTooltip,
   renderNewTabMenu,
-  externalDndContext = false,
-  activeDragTabId = null,
-  tabDropPreviewIndex = null,
   showPaneSplitActions = false,
   showPaneMaximizeAction = false,
   paneMaximized = false,
@@ -831,7 +863,9 @@ export function TabStrip({
   availableWidth: tabsContainerWidth,
 }: TabStripProps) {
   const isCompact = useIsCompactFormFactor();
+  const panelActive = useRetainedPanelActive();
   const newTabKeys = useShortcutKeys("paseo/workspace.tab.menu.open");
+  const tabDrag = useWorkspaceTabDrag();
 
   const layoutMetrics = useMemo(
     () =>
@@ -860,23 +894,57 @@ export function TabStrip({
     activeTabKey,
     tabKeys,
   );
-  const activeDragKey = useMemo(
-    () => resolveTabItemKey(tabs, activeDragTabId),
-    [activeDragTabId, tabs],
+
+  const dragDisabled = !paneId || !tabDrag || !panelActive;
+  const dragAxis = tabDrag?.allowCrossPane ? "both" : "horizontal";
+
+  const getTabPayload = useMemo(() => {
+    if (!paneId) return undefined;
+    return (item: TabStripItem): WorkspaceTabPayload => ({
+      kind: "workspace-tab",
+      paneId,
+      tabId: item.tab.tabId,
+    });
+  }, [paneId]);
+
+  const handleReorder = useCallback(
+    (nextTabs: TabStripItem[]) => {
+      if (!paneId || !tabDrag) return;
+      tabDrag.reorderTabsInPane(
+        paneId,
+        nextTabs.map((item) => item.tab.tabId),
+      );
+    },
+    [paneId, tabDrag],
   );
 
-  const getTabDragData = useMemo(() => {
-    if (!paneId) return undefined;
-    return (tab: TabStripItem) =>
-      ({
-        kind: "workspace-tab",
-        paneId,
-        tabId: tab.tab.tabId,
-      }) satisfies WorkspaceTabDragData;
-  }, [paneId]);
+  const externalDrop = useMemo<SortableExternalDrop<"workspace-tab"> | undefined>(() => {
+    if (!paneId || !tabDrag || !tabDrag.allowCrossPane) return undefined;
+    return {
+      accepts: (payload: DragPayload): payload is WorkspaceTabPayload =>
+        payload.kind === "workspace-tab" &&
+        payload.paneId !== paneId &&
+        tabDrag.canDropTabInPane(payload, paneId, "tab-strip"),
+      onDrop: (payload, insertionIndex) => {
+        tabDrag.dropTabInPaneStrip(payload, paneId, insertionIndex);
+      },
+    };
+  }, [paneId, tabDrag]);
+
+  const renderTabPreview = useCallback(
+    (item: TabStripItem) => tabDrag?.renderTabPreview(item.tab.tabId) ?? null,
+    [tabDrag],
+  );
+
+  const renderTabInsertionIndicator = useCallback(
+    () => <View style={styles.tabDropIndicator} />,
+    [],
+  );
 
   const sortableItemStyle = useMemo(
     () => ({
+      flexDirection: "row" as const,
+      flexGrow: 0,
       minWidth: TAB_MIN_WIDTH,
       maxWidth: layout.maxTabWidth,
       flexShrink: allowShrink ? 1 : 0,
@@ -889,38 +957,26 @@ export function TabStrip({
   const onSidebar = rail === "sidebar";
 
   const renderTab = useCallback(
-    ({ item, index, dragHandleProps, isActive }: DraggableRenderItemInfo<TabStripItem>) => {
-      const showDropIndicatorBefore = activeDragTabId !== null && tabDropPreviewIndex === index;
-      const showDropIndicatorAfter =
-        activeDragTabId !== null &&
-        tabDropPreviewIndex === tabs.length &&
-        index === tabs.length - 1;
-
-      return (
-        <TabSlot
-          key={`${item.tab.key}:${item.tab.kind}`}
-          tab={item.tab}
-          isActive={item.isActive}
-          isClosing={item.isClosing}
-          resolvePresentation={resolvePresentation}
-          isFocused={isFocused}
-          isDragging={isActive}
-          index={index}
-          tabCount={tabs.length}
-          allowCloseButton={layout.closeButtonPolicy === "all"}
-          rail={rail}
-          onSelect={onSelect}
-          onClose={onClose}
-          renderMenu={renderMenu}
-          renderTooltip={renderTooltip}
-          dragHandleProps={dragHandleProps}
-          showDropIndicatorBefore={showDropIndicatorBefore}
-          showDropIndicatorAfter={showDropIndicatorAfter}
-        />
-      );
-    },
+    ({ item, index, isDragging }: SortableListRenderItemInfo<TabStripItem>) => (
+      <TabSlot
+        key={`${item.tab.key}:${item.tab.kind}`}
+        tab={item.tab}
+        isActive={item.isActive}
+        isClosing={item.isClosing}
+        resolvePresentation={resolvePresentation}
+        isFocused={isFocused}
+        isDragging={isDragging}
+        index={index}
+        tabCount={tabs.length}
+        allowCloseButton={layout.closeButtonPolicy === "all"}
+        rail={rail}
+        onSelect={onSelect}
+        onClose={onClose}
+        renderMenu={renderMenu}
+        renderTooltip={renderTooltip}
+      />
+    ),
     [
-      activeDragTabId,
       isFocused,
       layout.closeButtonPolicy,
       onClose,
@@ -929,7 +985,6 @@ export function TabStrip({
       renderMenu,
       renderTooltip,
       resolvePresentation,
-      tabDropPreviewIndex,
       tabs.length,
     ],
   );
@@ -953,22 +1008,20 @@ export function TabStrip({
     return () => window.removeEventListener("blur", clearPointer);
   }, [clearPointer]);
 
-  const tabItems = (
-    <View
-      accessibilityRole="tablist"
-      style={[styles.tabsList, allowShrink && styles.tabsListFitContent]}
-    >
-      <SortableInlineList
-        data={tabs}
-        keyExtractor={tabKeyExtractor}
-        externalDndContext={externalDndContext}
-        activeId={activeDragKey}
-        getItemData={getTabDragData}
-        itemStyle={sortableItemStyle}
-        onItemLayout={tabsScroll.onItemLayout}
-        renderItem={renderTab}
+  const inlineAddButton = useMemo(
+    () => (
+      <WorkspaceNewTabButton
+        renderMenu={renderNewTabMenu}
+        placement="inline"
+        shortcutKeys={newTabKeys}
       />
-    </View>
+    ),
+    [newTabKeys, renderNewTabMenu],
+  );
+
+  const fittingListStyle = useMemo(
+    () => [styles.tabsScroll, styles.tabsScrollFitContent, styles.tabsContent, styles.tabsList],
+    [],
   );
 
   const row = (
@@ -982,19 +1035,47 @@ export function TabStrip({
       <WorkspaceExitFocusModeButton visible={focusModeEnabled} onPress={onExitFocusMode} />
       <View style={styles.tabsScrollContainer}>
         {layout.requiresHorizontalScrollFallback ? (
-          <OverflowTabScrollView scroll={tabsScroll}>{tabItems}</OverflowTabScrollView>
-        ) : (
-          <View
-            testID="workspace-tabs-scroll"
-            style={[styles.tabsScroll, styles.tabsScrollFitContent, styles.tabsContent]}
-          >
-            {tabItems}
-            <WorkspaceNewTabButton
-              renderMenu={renderNewTabMenu}
-              placement="inline"
-              shortcutKeys={newTabKeys}
+          <OverflowTabScrollView scroll={tabsScroll}>
+            <SortableList
+              accessibilityRole="tablist"
+              data={tabs}
+              keyExtractor={tabKeyExtractor}
+              onReorder={dragDisabled ? NOOP_REORDER : handleReorder}
+              axis="horizontal"
+              dragAxis={dragAxis}
+              feedback="indicator"
+              disabled={dragDisabled}
+              getItemPayload={getTabPayload}
+              externalDrop={externalDrop}
+              onItemLayout={tabsScroll.onItemLayout}
+              renderPreview={tabDrag ? renderTabPreview : undefined}
+              renderInsertionIndicator={renderTabInsertionIndicator}
+              style={styles.tabsList}
+              itemStyle={sortableItemStyle}
+              renderItem={renderTab}
             />
-          </View>
+          </OverflowTabScrollView>
+        ) : (
+          <SortableList
+            accessibilityRole="tablist"
+            data={tabs}
+            keyExtractor={tabKeyExtractor}
+            onReorder={dragDisabled ? NOOP_REORDER : handleReorder}
+            axis="horizontal"
+            dragAxis={dragAxis}
+            feedback="indicator"
+            disabled={dragDisabled}
+            getItemPayload={getTabPayload}
+            externalDrop={externalDrop}
+            onItemLayout={tabsScroll.onItemLayout}
+            footer={inlineAddButton}
+            renderPreview={tabDrag ? renderTabPreview : undefined}
+            renderInsertionIndicator={renderTabInsertionIndicator}
+            style={fittingListStyle}
+            itemStyle={sortableItemStyle}
+            testID="workspace-tabs-scroll"
+            renderItem={renderTab}
+          />
         )}
       </View>
       <WorkspacePaneToolbarActions
@@ -1033,9 +1114,6 @@ const TabSlot = React.memo(function TabSlot({
   onClose,
   renderMenu,
   renderTooltip,
-  dragHandleProps,
-  showDropIndicatorBefore,
-  showDropIndicatorAfter,
 }: {
   tab: WorkspaceTabDescriptor;
   isActive: boolean;
@@ -1051,15 +1129,9 @@ const TabSlot = React.memo(function TabSlot({
   onClose: TabStripProps["onClose"];
   renderMenu: TabStripProps["renderMenu"];
   renderTooltip: TabStripProps["renderTooltip"];
-  dragHandleProps: DraggableListDragHandleProps | undefined;
-  showDropIndicatorBefore: boolean;
-  showDropIndicatorAfter: boolean;
 }) {
   return (
     <View style={styles.tabSlot}>
-      {showDropIndicatorBefore ? (
-        <View style={[styles.tabDropIndicator, styles.tabDropIndicatorBefore]} />
-      ) : null}
       {resolvePresentation(tab, (presentation, name) => (
         <TabChip
           tab={tab}
@@ -1077,12 +1149,8 @@ const TabSlot = React.memo(function TabSlot({
           onClose={onClose}
           renderMenu={renderMenu}
           renderTooltip={renderTooltip}
-          dragHandleProps={dragHandleProps}
         />
       ))}
-      {showDropIndicatorAfter ? (
-        <View style={[styles.tabDropIndicator, styles.tabDropIndicatorAfter]} />
-      ) : null}
     </View>
   );
 });
@@ -1112,9 +1180,8 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "stretch",
   },
   tabsScrollFitContent: {
-    flexGrow: 0,
-    flexShrink: 1,
-    maxWidth: "100%",
+    flex: 1,
+    minWidth: 0,
   },
   tabsScrollOverflow: {
     flex: 1,
@@ -1130,10 +1197,6 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     paddingLeft: TAB_ROW_PADDING_HORIZONTAL,
-  },
-  tabsListFitContent: {
-    flexShrink: 1,
-    minWidth: 0,
   },
   exitFocusModeSlot: {
     alignSelf: "stretch",
@@ -1159,20 +1222,21 @@ const styles = StyleSheet.create((theme) => ({
   },
   tab: {
     height: CONTROL_HEIGHTS.sm,
-    paddingHorizontal: TAB_CHIP_HORIZONTAL_PADDING,
+    paddingLeft: TAB_CHIP_HORIZONTAL_PADDING,
+    paddingRight: TAB_CHIP_HORIZONTAL_PADDING,
     borderRadius: theme.borderRadius.md,
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[1],
     // Neither the chip nor its wrappers may set `flexGrow`. React Native's Yoga lets a growing child
-    // fill a content-sized parent up to its `maxWidth`, which makes every short tab as wide as the widest
-    // wide. The minimum sits here so the painted pill reaches it, not only the slot around it.
+    // fill a content-sized parent up to its `maxWidth`, which makes every short tab as wide as the
+    // widest. The minimum sits here so the painted pill reaches it, not only the slot around it.
     flexShrink: 1,
     minWidth: TAB_MIN_WIDTH,
     userSelect: "none",
   },
-  tabWithCloseRoom: {
-    paddingRight: TAB_CLOSE_SIZE + TAB_CLOSE_INSET * 2,
+  tabWithReservedCloseButton: {
+    paddingRight: TAB_CLOSE_RESERVED_PADDING_RIGHT,
   },
   tabFill: (backdrop: SurfaceBackdrop) => ({
     backgroundColor: theme.colors[backdrop],
@@ -1205,23 +1269,15 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  // The chip box stops at the slot's padding box, so the gap between two chips runs from
-  // -TAB_CHIP_GAP to 0. Centre a TAB_DROP_INDICATOR_WIDTH pill in it.
+  // Centre a TAB_DROP_INDICATOR_WIDTH pill at the indicator's x offset in the gap between chips.
   tabDropIndicator: {
-    position: "absolute",
-    top: theme.spacing[0.5],
-    bottom: theme.spacing[0.5],
+    flex: 1,
     width: TAB_DROP_INDICATOR_WIDTH,
+    marginVertical: theme.spacing[0.5],
+    transform: [{ translateX: -TAB_DROP_INDICATOR_WIDTH / 2 }],
     borderRadius: theme.borderRadius.full,
     backgroundColor: theme.colors.accent,
-    zIndex: 10,
     pointerEvents: "none",
-  },
-  tabDropIndicatorBefore: {
-    left: -TAB_CHIP_GAP / 2 - TAB_DROP_INDICATOR_WIDTH / 2,
-  },
-  tabDropIndicatorAfter: {
-    right: -TAB_CHIP_GAP / 2 - TAB_DROP_INDICATOR_WIDTH / 2,
   },
   tabLabel: {
     flexShrink: 1,
@@ -1266,6 +1322,9 @@ const styles = StyleSheet.create((theme) => ({
     borderBottomRightRadius: theme.borderRadius.md,
     overflow: "hidden",
   },
+  tabTrailingOverlayReserved: {
+    width: TAB_CLOSE_OVERLAY_RESERVED_WIDTH,
+  },
   tabTrailingOverlayShown: {
     opacity: 1,
   },
@@ -1274,9 +1333,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   tabCloseButton: {
     position: "absolute",
-    right: TAB_CLOSE_INSET,
-    width: TAB_CLOSE_SIZE,
-    height: TAB_CLOSE_SIZE,
+    right: TAB_CLOSE_BUTTON_RIGHT,
+    width: TAB_CLOSE_BUTTON_SIZE,
+    height: TAB_CLOSE_BUTTON_SIZE,
     borderRadius: theme.borderRadius.sm,
     alignItems: "center",
     justifyContent: "center",

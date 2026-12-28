@@ -307,6 +307,12 @@ function getStatusBadgeBackdropStyle(backdrop: SidebarSurfaceBackdrop): ViewStyl
   switch (backdrop) {
     case "canvasSidebar":
       return styles.statusBadgeOnCanvas;
+    case "surface0":
+      return styles.statusBadgeOnSurface0;
+    case "surfaceHover":
+      return styles.statusBadgeOnSurfaceHover;
+    case "surfaceSelected":
+      return styles.statusBadgeOnSurfaceSelected;
     case "surfaceSidebar":
       return styles.statusBadgeOnSidebar;
     case "surfaceSidebarHover":
@@ -406,6 +412,9 @@ const styles = StyleSheet.create((theme) => {
       bottom: getStatusRingOffset(STATUS_BADGE_OFFSET, STATUS_BADGE_SIZE),
     },
     statusBadgeOnCanvas: { backgroundColor: theme.colors.canvasSidebar },
+    statusBadgeOnSurface0: { backgroundColor: theme.colors.surface0 },
+    statusBadgeOnSurfaceHover: { backgroundColor: theme.colors.surfaceHover },
+    statusBadgeOnSurfaceSelected: { backgroundColor: theme.colors.surfaceSelected },
     statusBadgeOnSidebar: { backgroundColor: theme.colors.surfaceSidebar },
     statusBadgeOnSidebarHover: { backgroundColor: theme.colors.surfaceSidebarHover },
     statusBadgeOnSidebarSelected: { backgroundColor: theme.colors.surfaceSidebarSelected },

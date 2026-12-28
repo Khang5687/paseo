@@ -1,0 +1,9 @@
+{
+  "pr": 716,
+  "title": "fix(app): a new workspace sent again after a closed app is made once",
+  "tests": [
+    "packages/app/src/composer/draft/create-agent-request.test.ts",
+    "packages/app/src/screens/new-workspace/create-workspace.test.ts",
+    "packages/app/src/screens/new-workspace/use-creation-identity.test.ts"
+  ]
+}

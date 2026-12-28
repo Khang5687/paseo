@@ -21,6 +21,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { lucideIcon } from "@/components/ui/icon";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useAppSettings, type SidebarShortcutsStyle } from "@/hooks/use-settings";
 import { useGetCurrentRouteLocation } from "@/navigation/route-location";
@@ -230,7 +231,7 @@ function SidebarNotesRow({ onBeforeNavigate }: SidebarNavRowProps) {
 
   return (
     <SidebarHeaderRow
-      icon={builtinSidebarNavIcon("notes")}
+      icon={lucideIcon(builtinSidebarNavIcon("notes"))}
       label={t(builtinSidebarNavLabelKey("notes"))}
       onPress={handlePress}
       isActive={pathname === buildNotesRoute()}
@@ -250,7 +251,7 @@ function SidebarSpendRow({ onBeforeNavigate }: SidebarNavRowProps) {
 
   return (
     <SidebarHeaderRow
-      icon={builtinSidebarNavIcon("spend")}
+      icon={lucideIcon(builtinSidebarNavIcon("spend"))}
       label={t(builtinSidebarNavLabelKey("spend"))}
       onPress={handlePress}
       isActive={pathname === buildSpendRoute()}
@@ -273,7 +274,7 @@ function SidebarAgentUsageRow({ onBeforeNavigate }: SidebarNavRowProps) {
   if (!host) return null;
   return (
     <SidebarHeaderRow
-      icon={builtinSidebarNavIcon("agent-usage")}
+      icon={lucideIcon(builtinSidebarNavIcon("agent-usage"))}
       label={t(builtinSidebarNavLabelKey("agent-usage"))}
       onPress={handlePress}
       isActive={pathname === buildAgentUsageRoute()}

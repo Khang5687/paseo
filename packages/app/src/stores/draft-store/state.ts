@@ -9,6 +9,11 @@ import { z } from "zod";
 
 export const DRAFT_STORE_VERSION = 5;
 export const FINALIZED_DRAFT_TTL_MS = 5 * 60 * 1000;
+/**
+ * How long an emptied draft waits for a host that has not heard of it. A limit, so records of chats
+ * that are gone do not pile up; a chat still there after it gets its old words back once.
+ */
+const UNHEARD_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface LegacyDraftImage {
   uri: string;
@@ -38,6 +43,11 @@ export interface DraftRecord {
   syncedVersion?: number;
 }
 
+/** A sent or abandoned draft keeps its record, and its text must not come back. */
+export function activeDraftText(record: DraftRecord | undefined): string {
+  return record?.lifecycle === "active" ? record.input.text : "";
+}
+
 export function editDraftRecordText(
   record: DraftRecord | undefined,
   text: string,
@@ -54,6 +64,7 @@ export function editDraftRecordText(
     lifecycle: text.length > 0 || attachments.length > 0 ? "active" : "abandoned",
     updatedAt: now,
     version: (record?.version ?? 0) + 1,
+    syncedVersion: record?.syncedVersion,
   };
 }
 
@@ -251,11 +262,20 @@ export function collectReferencedAttachmentIdsFromState(state: DraftStoreState):
 export function pruneFinalizedDraftRecords(input: {
   drafts: Record<string, DraftRecord>;
   nowMs: number;
+  isKept?: (draftKey: string) => boolean;
 }): Record<string, DraftRecord> {
   let changed = false;
   const next: Record<string, DraftRecord> = {};
   for (const [draftKey, record] of Object.entries(input.drafts)) {
-    if (record.lifecycle !== "active" && input.nowMs - record.updatedAt >= FINALIZED_DRAFT_TTL_MS) {
+    // The host still holds the words of a synced draft whose emptying it has not heard of. Without
+    // the record here, they would come back into the box.
+    const isUnheard = record.syncedVersion !== undefined && record.syncedVersion !== record.version;
+    const ttlMs = isUnheard ? UNHEARD_DRAFT_TTL_MS : FINALIZED_DRAFT_TTL_MS;
+    if (
+      record.lifecycle !== "active" &&
+      input.nowMs - record.updatedAt >= ttlMs &&
+      !input.isKept?.(draftKey)
+    ) {
       changed = true;
       continue;
     }
@@ -273,11 +293,14 @@ export function applyClearDraftRecord(input: {
     return null;
   }
 
+  // A send empties the box first and marks the draft sent once the host has it. The mark keeps the
+  // time the box was emptied: with a later one it would beat words typed in another window or on
+  // another device meanwhile, however long the send took.
   return {
     ...input.record,
     input: { text: "", attachments: [] },
     lifecycle: input.lifecycle,
-    updatedAt: input.nowMs,
+    updatedAt: input.record.lifecycle === "active" ? input.nowMs : input.record.updatedAt,
     version: input.record.version + 1,
   };
 }

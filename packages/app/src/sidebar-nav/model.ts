@@ -1,12 +1,4 @@
-import type { LucideIcon } from "lucide-react-native";
-import CalendarClock from "lucide-react-native/icons/calendar-clock";
-import ChartColumn from "lucide-react-native/icons/chart-column";
-import CircleGauge from "lucide-react-native/icons/circle-gauge";
-import HardDriveDownload from "lucide-react-native/icons/hard-drive-download";
-import NotebookPen from "lucide-react-native/icons/notebook-pen";
-import Plus from "lucide-react-native/icons/plus";
-import Search from "lucide-react-native/icons/search";
-import Wallet from "lucide-react-native/icons/wallet";
+import type { IconName } from "@/components/ui/icon";
 import type { PluginFooterSidebarGroup, PluginSidebarGroup } from "@/plugins/sidebar-groups";
 import type { PluginSidebarSection } from "@/plugins/types";
 
@@ -72,18 +64,18 @@ export function builtinSidebarNavLabelKey(id: BuiltinSidebarItemId): string {
 }
 
 /** Each built-in's icon, wherever the item is drawn or named: the sidebar, More, and Settings. */
-const BUILTIN_ICONS: Record<BuiltinSidebarItemId, LucideIcon> = {
-  "new-workspace": Plus,
-  search: Search,
-  schedules: CalendarClock,
-  notes: NotebookPen,
-  spend: Wallet,
-  "agent-usage": ChartColumn,
-  usage: CircleGauge,
-  saved: HardDriveDownload,
-};
+const BUILTIN_ICONS = {
+  "new-workspace": "plus",
+  search: "search",
+  schedules: "schedules",
+  notes: "notes",
+  spend: "spend",
+  "agent-usage": "agent-usage",
+  usage: "usage",
+  saved: "saved",
+} as const satisfies Record<BuiltinSidebarItemId, IconName>;
 
-export function builtinSidebarNavIcon(id: BuiltinSidebarItemId): LucideIcon {
+export function builtinSidebarNavIcon(id: BuiltinSidebarItemId): IconName {
   return BUILTIN_ICONS[id];
 }
 

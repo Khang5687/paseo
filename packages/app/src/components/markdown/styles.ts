@@ -10,6 +10,21 @@ const WEB_CONTAINER = { userSelect: "text", WebkitUserSelect: "text" } as const;
 /** The height of a picture's box, and the most a picture of a known size takes. */
 export const IMAGE_BOX_HEIGHT = 320;
 
+export interface MarkdownStylesResult {
+  markdownStyle: MarkdownStyle & { paragraph: { color: string } };
+  selectionColor: string;
+  containerStyle?: typeof WEB_CONTAINER;
+}
+
+const markdownStylesCache = new WeakMap<Theme, Map<string, MarkdownStylesResult>>();
+
+/** How Paseo draws a link it recognizes itself, in prose of this color. */
+export function markdownLinkLook(theme: Theme, proseColor: string) {
+  const color = theme.colors.accentBright;
+  // Zinc's bright accent is white, the color of the words around a link.
+  return { color, underline: looksAlike(color, proseColor) };
+}
+
 export function createMarkdownStyles(
   theme: Theme,
   {
@@ -17,7 +32,12 @@ export function createMarkdownStyles(
     muted = false,
     blockGap,
   }: { compact?: boolean; muted?: boolean; blockGap: number },
-): { markdownStyle: MarkdownStyle; selectionColor: string; containerStyle?: typeof WEB_CONTAINER } {
+): MarkdownStylesResult {
+  let byVariant = markdownStylesCache.get(theme);
+  const cacheKey = `${compact ? 1 : 0}:${muted ? 1 : 0}:${blockGap}`;
+  const cached = byVariant?.get(cacheKey);
+  if (cached) return cached;
+
   const fontSize = compact ? theme.fontSize.base : theme.fontSize.content;
   // Every block is followed by the same gap; the library drops it after the last block.
   const block = { marginTop: 0, marginBottom: blockGap };
@@ -28,15 +48,14 @@ export function createMarkdownStyles(
     color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
     ...block,
   };
-  // Zinc's bright accent is white, the color of the words around a link.
-  const underline = looksAlike(theme.colors.accentBright, paragraph.color);
+  const link = markdownLinkLook(theme, paragraph.color);
   const heading = (scale: number) => ({
     ...paragraph,
     fontSize: Math.round(fontSize * scale),
     lineHeight: Math.round(fontSize * scale * 1.3),
     fontWeight: "bold",
   });
-  return {
+  const result: MarkdownStylesResult = {
     containerStyle: isWeb ? WEB_CONTAINER : undefined,
     selectionColor: theme.colors.terminal.selectionBackground,
     markdownStyle: {
@@ -71,11 +90,11 @@ export function createMarkdownStyles(
           caution: { color: theme.colors.statusDanger, backgroundColor: theme.colors.surface2 },
         },
       },
-      link: { color: theme.colors.accentBright, underline },
+      link,
       linkVariants: {
         "^(?!https?://).+": {
-          color: theme.colors.accentBright,
-          ...(underline ? { underline } : null),
+          color: link.color,
+          ...(link.underline ? { underline: true } : null),
         },
       },
       code: {
@@ -125,4 +144,10 @@ export function createMarkdownStyles(
       },
     },
   };
+  if (!byVariant) {
+    byVariant = new Map();
+    markdownStylesCache.set(theme, byVariant);
+  }
+  byVariant.set(cacheKey, result);
+  return result;
 }

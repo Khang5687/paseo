@@ -99,11 +99,13 @@ function backgroundWorkSegments(
 }
 
 export function BackgroundWorkTrack({
+  targetKey,
   model,
   summary,
   bucket,
   steps,
 }: {
+  targetKey?: string;
   model: BackgroundWorkModel;
   summary: AgentBackgroundWorkSummary | undefined;
   /**
@@ -156,6 +158,7 @@ export function BackgroundWorkTrack({
     <>
       {summary?.waitingOn ? (
         <BackgroundWorkWaitingPill
+          targetKey={targetKey}
           waitingOn={summary.waitingOn}
           item={items?.find((item) => item.id === summary.waitingOn?.itemId) ?? null}
           model={model}
@@ -166,6 +169,7 @@ export function BackgroundWorkTrack({
       ) : null}
       {jobPills}
       <ComposerTrackPill
+        targetKey={targetKey}
         testID="background-work"
         panelTitle={t("message.backgroundWork.title")}
         segments={segments}
@@ -241,6 +245,7 @@ function withoutScriptJobs(summary: AgentBackgroundWorkSummary): AgentBackground
  * Tapping it opens that job's details directly.
  */
 function BackgroundWorkWaitingPill({
+  targetKey,
   waitingOn,
   item,
   model,
@@ -248,6 +253,7 @@ function BackgroundWorkWaitingPill({
   stops,
   steps,
 }: {
+  targetKey?: string;
   waitingOn: NonNullable<AgentBackgroundWorkSummary["waitingOn"]>;
   item: PaseoAgentBackgroundWorkItem | null;
   model: BackgroundWorkModel;
@@ -260,6 +266,7 @@ function BackgroundWorkWaitingPill({
   const withSteps = (text: string) => (steps ? `${text} · ${steps}` : text);
   return (
     <ComposerTrackPill
+      targetKey={targetKey}
       testID="background-work-waiting"
       panelTitle={formatWaitingLabel(waitingOn.title)}
       accessibilityLabel={withSteps(formatWaitingLabel(waitingOn.title))}

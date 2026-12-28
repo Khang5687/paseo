@@ -11,7 +11,11 @@ export function useSaveDestination(): SavePreferences {
       askWhere: downloadAskWhere,
       folderUri: downloadFolderUri,
       onFolderPicked: (folderUri) => void updateSettings({ downloadFolderUri: folderUri }),
-      onFolderGone: () => void updateSettings({ downloadFolderUri: null }),
+      // By then the owner may have picked another folder.
+      onFolderGone: () =>
+        void updateSettings((current) =>
+          current.downloadFolderUri === downloadFolderUri ? { downloadFolderUri: null } : {},
+        ),
     }),
     [downloadAskWhere, downloadFolderUri, updateSettings],
   );

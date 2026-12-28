@@ -137,7 +137,7 @@ export class CreationService {
       if (observer) this.notify(observer, record.snapshot);
       return { kind: "running", completion: running };
     }
-    if (record) await this.adoptSavedAgent(identity, record, input);
+    if (record) await this.recoverStoppedAgent(identity, record, input);
     if (record?.snapshot.phase === "completed" || record?.snapshot.outcomeUnknown) {
       return { kind: "settled", snapshot: record.snapshot };
     }
@@ -264,10 +264,11 @@ export class CreationService {
   }
 
   /**
-   * An agent saved before its creation finished is the creation's outcome when no prompt was
-   * requested: nothing else was attempted, so the retry returns that agent instead of a failure.
+   * Settles a creation that stopped while it made the agent. No prompt has gone out at that step, so
+   * with no agent stored the retry starts one. An agent saved before its creation finished is the
+   * outcome when no prompt was requested: the retry returns it instead of a failure.
    */
-  private async adoptSavedAgent(
+  private async recoverStoppedAgent(
     identity: string,
     record: CreationReceipt,
     input: CreationInput,
@@ -275,7 +276,16 @@ export class CreationService {
     const stoppedAtAgent =
       record.inFlight === "agent" ||
       (record.snapshot.outcomeUnknown === true && record.snapshot.failedStage === "agent");
-    if (input.kind !== "agent" || input.hasPrompt || !stoppedAtAgent) return;
+    if (!stoppedAtAgent) return;
+    if (!(await input.exists("agent", record.snapshot.agentId!))) {
+      // The user may have deleted it, and storage takes no more writes for a deleted id. So the
+      // retry gets a new one. An id the client picked cannot change, so that one stays refused.
+      if (input.agentId) return;
+      record.inFlight = null;
+      record.snapshot = { ...record.snapshot, agentId: randomUUID(), outcomeUnknown: undefined };
+      return;
+    }
+    if (input.kind !== "agent" || input.hasPrompt) return;
     const agent = await input.readAgent(record.snapshot.agentId!);
     if (!agent) return;
     record.inFlight = null;
@@ -291,7 +301,7 @@ export class CreationService {
   }
 
   // COMPAT(agentRequestReceipts): added in v0.8.0, remove after 2027-03-11 once old creation receipts can expire.
-  // Import the previous receipt format; it is never a second execution path.
+  // Import the previous receipt format. It starts again only as recoverStoppedAgent allows.
   private async readLegacyAgent(
     identity: string,
     input: CreationInput,

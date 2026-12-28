@@ -4,18 +4,17 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 
 export interface TerminalPasteActionProps {
-  /** Clipboard holds text or an image, so a paste attempt can do something. */
-  hasClipboardContent: boolean;
+  disabled: boolean;
   onPaste: () => void;
 }
 
-export function TerminalPasteAction({ hasClipboardContent, onPaste }: TerminalPasteActionProps) {
+export function TerminalPasteAction({ disabled, onPaste }: TerminalPasteActionProps) {
   return (
     <TerminalActionButton
       label="Paste"
       accessibilityLabel="Paste"
       testID="terminal-paste"
-      disabled={!hasClipboardContent}
+      disabled={disabled}
       onPress={onPaste}
       variant="key"
     />

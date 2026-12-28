@@ -666,6 +666,63 @@ test.each([
   60000,
 );
 
+/** Leaves the queue as a crash does between the provider taking a message and its removal. */
+async function saveInterruptedDispatch(
+  paseoHome: string,
+  message: { recipientId: string; id: string; text: string },
+): Promise<void> {
+  const database = openDaemonDatabase({
+    path: path.join(paseoHome, "paseo.db"),
+    modules: [agentMessageQueueSchema],
+    logger: createTestLogger(),
+  });
+  try {
+    const store = createSqliteAgentMessageQueueStore(database);
+    const enqueuedAt = new Date().toISOString();
+    await store.enqueue({
+      ...message,
+      enqueuedAt,
+      attachments: [],
+      source: null,
+      unarchive: true,
+      clearPendingPermissions: false,
+      urgency: null,
+      held: false,
+    });
+    await store.markDispatching(message.recipientId, [message.id], enqueuedAt);
+  } finally {
+    database.close();
+  }
+}
+
+test("after a crash only the dispatch missing from the history is sent again", async () => {
+  await withDaemons(async ({ root, start, connect }) => {
+    const first = await start();
+    const client = await connect(first.port);
+    const agent = await client.createAgent({
+      provider: "claude",
+      cwd: first.cwd,
+      modeId: "full-access",
+    });
+    await client.sendMessage(agent.id, "DELIVERED_NOTE", { messageId: "delivered" });
+    await client.waitForFinish(agent.id, SETTLE.timeout);
+    await client.close();
+    await stopFixture(first.child, true);
+    for (const [id, text] of [
+      ["delivered", "DELIVERED_NOTE"],
+      ["lost", "LOST_NOTE"],
+    ]) {
+      await saveInterruptedDispatch(first.paseoHome, { recipientId: agent.id, id, text });
+    }
+
+    await start();
+    await expect.poll(() => readSavedQueue(first.paseoHome, agent.id), SETTLE).toEqual([]);
+    await expect.poll(() => promptsContaining(root, "LOST_NOTE"), SETTLE).toHaveLength(1);
+
+    expect(await promptsContaining(root, "DELIVERED_NOTE")).toHaveLength(1);
+  });
+}, 60000);
+
 test("Stop holds the queue and its finish notice across a restart until the next prompt", async () => {
   await withDaemons(async ({ root, start, connect }) => {
     const first = await start();
@@ -783,32 +840,6 @@ test("a retried queued message is delivered once across a restart, with its imag
 }, 60000);
 
 /** What a daemon leaves when it dies with a queued message on its way to the provider. */
-async function saveMidDispatch(paseoHome: string, agentId: string, id: string, text: string) {
-  const database = openDaemonDatabase({
-    path: path.join(paseoHome, "paseo.db"),
-    modules: [agentMessageQueueSchema],
-    logger: createTestLogger(),
-  });
-  try {
-    const store = createSqliteAgentMessageQueueStore(database);
-    await store.enqueue({
-      id,
-      recipientId: agentId,
-      enqueuedAt: new Date().toISOString(),
-      text,
-      attachments: [],
-      source: null,
-      unarchive: true,
-      clearPendingPermissions: false,
-      urgency: null,
-      held: false,
-    });
-    await store.markDispatching(agentId, [id], new Date().toISOString());
-  } finally {
-    database.close();
-  }
-}
-
 test("the message on its way when the daemon crashed twice is not sent again until someone writes", async () => {
   await withDaemons(async ({ root, start, connect }) => {
     const first = await start(HOLDING_RESUME);
@@ -820,7 +851,11 @@ test("the message on its way when the daemon crashed twice is not sent again unt
     });
     await client.close();
     await stopFixture(first.child, false);
-    await saveMidDispatch(first.paseoHome, agentId, "crasher", "CRASHES_THE_DAEMON");
+    await saveInterruptedDispatch(first.paseoHome, {
+      recipientId: agentId,
+      id: "crasher",
+      text: "CRASHES_THE_DAEMON",
+    });
     await withHomeAgentStorage(first.paseoHome, (storage) =>
       storage.writeDaemonRun("running-after-crash"),
     );
@@ -856,7 +891,11 @@ test("a message the saved timeline holds is not sent again after a crash mid-dis
     await client.close();
     await stopFixture(first.child, false);
     expect(existsSync(path.join(first.paseoHome, "agent-queues"))).toBe(false);
-    await saveMidDispatch(first.paseoHome, agent.id, "crashed-delivery", text);
+    await saveInterruptedDispatch(first.paseoHome, {
+      recipientId: agent.id,
+      id: "crashed-delivery",
+      text,
+    });
 
     const second = await start();
     const restarted = await connect(second.port);

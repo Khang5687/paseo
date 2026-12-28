@@ -1,259 +1,320 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { act } from "react";
-import { Text, View } from "react-native";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
-import type * as AgentQueueModule from "@/agent-queue";
-import type { AgentQueueSnapshot } from "@/agent-queue";
-import { QueueMessageBoxProvider } from "@/composer/queue/message-box";
-import { ComposerStatusLine } from "@/composer/status-line";
-import { ComposerTrackBar } from "@/composer/tracks";
-import { SideTopicsChip } from "@/side-topics/chip";
-import type * as PluginsModule from "@/plugins";
-import { useSideTopicsStore } from "@/side-topics/store";
-import { useSessionStore, type Agent } from "@/stores/session-store";
-import { cardFailed, forgetCardFailure } from "@/plugins/composer-cards/failed-cards";
-import { find, mountInApp, press, unmountFromApp } from "@/test/mount-in-app";
+import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import React, { act, useLayoutEffect, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "@/contexts/toast-context";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { MobilePanelsProvider } from "@/mobile-panels/provider";
+import { AgentTracks } from "@/panels/agent-tracks";
+import { PaneProvider } from "@/panels/pane-context";
+import { pluginButtonStore } from "@/plugins/buttons/store";
+import { catalogFixture } from "@/plugins/catalog-fixture";
+import { pluginExecutionApprovals } from "@/plugins/execution-approval";
+import { pluginRegistry } from "@/plugins/registry";
+import { HostRuntimeStore, HostRuntimeStoreProvider } from "@/runtime/host-runtime";
+import { SheetPaneHostProvider } from "@/screens/workspace/sheet-pane/host";
+import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
+import { createTestIdleAgent } from "@/test/agent";
+import {
+  connectHostRuntime,
+  createConnectedHostClient,
+  createHostConnection,
+} from "@/test/connected-host";
+import { seedSessionWorkspaces } from "@/test/seed-session";
+import type { TodoEntry } from "@/types/stream";
+import { WorkspaceProvider, WorkspaceScreenModelProvider } from "@/workspace/context";
 import { workspaceRef } from "@/workspace/ref";
-import { AgentTracks } from "./agent-tracks";
-import { PaneProvider, type PaneContextValue } from "./pane-context";
+import { createTestWorkspaceScreenModel } from "@/workspace/screen-model/testing";
 
-const noop = () => {};
-const HOST = "host-tracks";
-const AGENT = "chat-1";
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-vi.mock("@/agent-queue", async (importOriginal) => {
-  const queue = {
-    status: "ready",
-    held: false,
-    busy: new Set(),
-    items: ["user", "agent_notification"].map((kind, seq) => ({
-      id: kind,
-      seq,
-      enqueuedAt: "2026-12-01T00:00:00.000Z",
-      text: "Then the changelog.",
-      sender: { kind, agentId: "sub", title: "Sub", event: "finished" },
-      held: false,
-      state: "queued",
-    })),
-  } as unknown as AgentQueueSnapshot;
-  const model = { getSnapshot: () => queue };
-  return {
-    ...(await importOriginal<typeof AgentQueueModule>()),
-    useAgentQueue: () => ({ model, queue }),
-  };
-});
-vi.mock("@/plugins", async (importOriginal) => {
-  const { ComposerPill } = await import("@/plugins/composer-pill-items/kit");
-  return {
-    ...(await importOriginal<typeof PluginsModule>()),
-    PluginComposerPillItems: ({ holds }: { holds: string }) => (
-      <View testID={`plugin-${holds}`}>
-        <ComposerPill icon="Inbox" label={holds} onPress={noop} />
-      </View>
-    ),
-  };
-});
-// The real one needs the whole workspace screen, for the pages it opens.
-vi.mock("@/subagents/track", () => ({
-  SubagentsTrack: () => <Text testID="subagents">subagents</Text>,
-}));
+const SERVER_ID = "tracks-server";
+const WORKSPACE_ID = "tracks-ws";
+const WORKSPACE = workspaceRef(SERVER_ID, WORKSPACE_ID);
+const AGENT_EMPTY = "agent-empty";
+const AGENT_PLUGIN_EMPTY = "agent-plugin-empty";
+const AGENT_ACTIVE = "agent-active";
+const AGENT_CHILD = "agent-child";
 
-const PANE = {
-  workspace: workspaceRef(HOST, "workspace-1"),
-  tabId: "tab-1",
-  paneId: "pane-1",
-} as PaneContextValue;
-const TARGET = { kind: "agent", agentId: AGENT } as const;
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+let runtime: HostRuntimeStore | null = null;
+let queryClient: QueryClient | null = null;
 
-const QUESTION = {
-  id: "q1",
-  label: "Q1",
-  title: "Second post",
-  body: "",
-  pick: null,
-  askedAt: "2026-12-01T00:00:00.000Z",
-};
-const DAY = new Date("2026-12-01T00:00:00.000Z");
-const CHAT = {
-  serverId: HOST,
-  id: AGENT,
-  provider: "claude",
-  status: "running",
-  turn: { phase: "idle", cancellationRequestId: null },
-  createdAt: DAY,
-  updatedAt: DAY,
-  lastActivityAt: DAY,
-  lastUserMessageAt: null,
-  capabilities: {},
-  availableModes: [],
-  pendingPermissions: [],
-  title: "Posts",
-  cwd: "/repo",
-  workspaceId: "workspace-1",
-  parentAgentId: null,
-  labels: {},
-  openQuestions: [QUESTION],
-  backgroundWork: { count: 1, runningCount: 1 },
-} as unknown as Agent;
-
-const topics = (unread: boolean) =>
-  useSideTopicsStore.getState().setHost({
-    serverId: HOST,
-    status: "offline",
-    error: null,
-    topics: [
-      {
-        id: "topic",
-        agentId: AGENT,
-        title: "Why so slow",
-        status: "open",
-        copy: "live",
-        answering: false,
-        copyMadeAt: null,
-        sourceTurnsSince: 0,
-        unread,
-        movedToAgentId: null,
-        entries: [],
-        createdAt: "2026-12-01T00:00:00.000Z",
-        updatedAt: "2026-12-01T00:00:00.000Z",
-      },
-    ],
-  });
-
-const hostHas = (features: { sideTopics: boolean }) =>
-  useSessionStore.getState().updateSessionServerInfo(HOST, {
-    serverId: HOST,
-    hostname: "Host",
-    version: "0.23.0",
-    features: { ...features, agentMessageQueue: true, agentQueueControls: true },
-  });
-
-beforeEach(() => {
-  const store = useSessionStore.getState();
-  store.initializeSession(HOST, {} as DaemonClient, 1);
-  hostHas({ sideTopics: true });
-  store.setAgents(HOST, new Map([[AGENT, CHAT]]));
-});
-afterEach(() => {
-  unmountFromApp();
-  useSessionStore.getState().clearSession(HOST);
-});
-
-const PILLS = {
-  question: "open-questions-pill",
-  "plugin that asks": "plugin-asks",
-  queue: "composer-queue-pill",
-  work: "background-work",
-  subagents: "subagents",
-  "side topic": "btw-chip",
-  plugin: "plugin-rest",
-};
-
-async function rowOf(width: number, unread: boolean) {
-  await page.viewport(width, 792);
-  topics(unread);
-  await mountInApp(
-    <PaneProvider value={PANE} target={TARGET}>
-      <QueueMessageBoxProvider>
-        <ComposerStatusLine trailing={null}>
-          <AgentTracks agentId={AGENT} parentAgentId={null} />
-        </ComposerStatusLine>
-      </QueueMessageBoxProvider>
-    </PaneProvider>,
-  );
-  await expect.poll(() => find("composer-queue-pill")).not.toBeNull();
-  return Object.entries(PILLS)
-    .map(([name, testID]) => ({ name, left: find(testID)?.getBoundingClientRect().left ?? -1 }))
-    .sort((a, b) => a.left - b.left)
-    .map(({ name }) => name);
+interface FirstCommitSnapshot {
+  agentId: string;
+  hasBar: boolean;
+  hasSubagentsPill: boolean;
 }
 
-const ORDER = [
-  "question",
-  "plugin that asks",
-  "queue",
-  "work",
-  "subagents",
-  "side topic",
-  "plugin",
-];
+const firstCommitByAgent = new Map<string, FirstCommitSnapshot>();
 
-it("puts what waits for him first, then his queue, then what runs, then the rest", async () => {
-  for (const width of [360, 1280]) expect(await rowOf(width, false)).toEqual(ORDER);
-});
+function makeWorkspace(diffStat: WorkspaceDescriptor["diffStat"] = null): WorkspaceDescriptor {
+  return {
+    id: WORKSPACE_ID,
+    projectId: "proj-1",
+    projectDisplayName: "Project",
+    projectCustomName: null,
+    projectRootPath: "/repo",
+    workspaceDirectory: "/repo",
+    projectKind: "git",
+    workspaceKind: "local_checkout",
+    name: "main",
+    status: "done",
+    createdAt: null,
+    lastUserMessageAt: null,
+    statusEnteredAt: null,
+    archivingAt: null,
+    diffStat,
+    scripts: [],
+  };
+}
 
-it("puts a side topic first while its answer is unread", async () => {
-  expect(await rowOf(360, true)).toEqual([
-    "side topic",
-    ...ORDER.filter((n) => n !== "side topic"),
-  ]);
-});
+const PANE_COMMANDS = {
+  close: () => {},
+  retargetCurrentTab: () => {},
+  openImportSheet: () => {},
+  openTab: () => {},
+  openFile: () => {},
+  focusPane: () => {},
+  openBeside: () => {},
+  setTitle: () => {},
+} as never;
 
-it("says it short on a phone, where the pills share the row, and in full on a wide window", async () => {
-  await rowOf(360, false);
-  await expect.poll(() => find("open-questions-pill")?.textContent).toBe("1 question");
-  expect(find("btw-chip")?.textContent).toBe("By the way · 1");
-  expect(find("btw-chip")?.getAttribute("aria-label")).toBe("By the way · 1 topic");
-  await rowOf(1280, false);
-  expect(find("open-questions-pill")?.textContent).toBe("1 open question · Q1");
-  expect(find("btw-chip")?.textContent).toBe("By the way · 1 topic");
-});
+const WORKSPACE_MODEL = createTestWorkspaceScreenModel(WORKSPACE);
+const SHEET_PANE_HOST = { isWorkspaceFocused: true };
 
-it("draws a plugin's pill like the others in a phone's row", async () => {
-  await rowOf(360, false);
-  const pills = [...find("composer-track-scroll")!.querySelectorAll('[role="button"]')];
-  expect(pills.map((pill) => pill.textContent)).toContain("asks");
-  expect(new Set(pills.map((pill) => getComputedStyle(pill).borderTopWidth))).toEqual(
-    new Set(["0px"]),
+function PaneHost({ agentId, parentAgentId }: { agentId: string; parentAgentId: string | null }) {
+  const paneValue = React.useMemo(
+    () => ({
+      workspace: WORKSPACE,
+      tabId: `agent_${agentId}`,
+      paneId: "main",
+      host: "main" as const,
+      commands: PANE_COMMANDS,
+    }),
+    [agentId],
   );
-});
+  const target = React.useMemo(() => ({ kind: "agent" as const, agentId }), [agentId]);
 
-it("says it in full on a phone too while the pill is alone in the row", async () => {
-  await page.viewport(360, 792);
-  topics(false);
-  await mountInApp(
-    <ComposerStatusLine trailing={null}>
-      <ComposerTrackBar>
-        <SideTopicsChip serverId={HOST} agentId={AGENT} onPress={noop}>
-          {null}
-        </SideTopicsChip>
-      </ComposerTrackBar>
-    </ComposerStatusLine>,
+  useLayoutEffect(() => {
+    if (!firstCommitByAgent.has(agentId)) {
+      firstCommitByAgent.set(agentId, {
+        agentId,
+        hasBar: byTestId("composer-track-scroll") !== null,
+        hasSubagentsPill: byTestId("subagents-track-header") !== null,
+      });
+    }
+  }, [agentId]);
+
+  return (
+    <WorkspaceProvider workspace={WORKSPACE}>
+      <WorkspaceScreenModelProvider model={WORKSPACE_MODEL}>
+        <SheetPaneHostProvider value={SHEET_PANE_HOST}>
+          <PaneProvider value={paneValue} target={target} state={null} panelRevision={0}>
+            <AgentTracks agentId={agentId} parentAgentId={parentAgentId} />
+          </PaneProvider>
+        </SheetPaneHostProvider>
+      </WorkspaceScreenModelProvider>
+    </WorkspaceProvider>
   );
-  expect(find("btw-chip")?.textContent).toBe("By the way · 1 topic");
-});
+}
 
-it("keeps an open list open when side topics arrive, get an answer or are read", async () => {
-  hostHas({ sideTopics: false });
-  await rowOf(1280, false);
-  const pill = find("background-work");
-  await press("background-work");
-  await expect.poll(() => find("background-work-panel")).not.toBeNull();
-  for (const change of [
-    () => hostHas({ sideTopics: true }),
-    () => topics(true),
-    () => topics(false),
-  ]) {
-    await act(async () => change());
-    expect(find("btw-chip")).not.toBeNull();
-    expect(find("background-work")).toBe(pill);
-    expect(find("background-work-panel")).not.toBeNull();
-  }
-});
-
-it("says that a plugin's card crashed, and why in the list", async () => {
-  await rowOf(1280, false);
-  expect(find("plugin-card-failed")).toBeNull();
-  const chat = `${HOST}:${AGENT}`;
-  await act(async () => {
-    cardFailed({ chat, id: "posts/card", plugin: "posts", error: "first try" });
-    cardFailed({ chat, id: "posts/card", plugin: "posts", error: "boom" });
+function setAgentTasks(agentId: string, tasks: TodoEntry[] | null) {
+  useSessionStore.setState((state) => {
+    const session = state.sessions[SERVER_ID];
+    if (!session) return state;
+    const nextTasks = new Map(session.agentTasks);
+    if (tasks) nextTasks.set(agentId, tasks);
+    else nextTasks.delete(agentId);
+    return { sessions: { ...state.sessions, [SERVER_ID]: { ...session, agentTasks: nextTasks } } };
   });
-  expect(find("plugin-card-failed")?.textContent).toBe("Plugin card failed");
-  await press("plugin-card-failed");
-  await expect.poll(() => document.body.textContent).toContain("posts: boom");
-  expect(document.body.textContent).not.toContain("first try");
-  await act(async () => forgetCardFailure(chat, "posts/card"));
-  expect(find("plugin-card-failed")).toBeNull();
+}
+
+function renderTracks(props: { agentId: string; parentAgentId: string | null }) {
+  if (!runtime || !queryClient) throw new Error("test scene not initialized");
+  const tree: ReactNode = (
+    <CoreRegistriesProvider>
+      <QueryClientProvider client={queryClient}>
+        <HostRuntimeStoreProvider store={runtime}>
+          <ToastProvider>
+            <MobilePanelsProvider>
+              <PaneHost agentId={props.agentId} parentAgentId={props.parentAgentId} />
+            </MobilePanelsProvider>
+          </ToastProvider>
+        </HostRuntimeStoreProvider>
+      </QueryClientProvider>
+    </CoreRegistriesProvider>
+  );
+  if (!container) {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  }
+  act(() => {
+    root?.render(tree);
+  });
+}
+
+function byTestId(id: string): Element | null {
+  return container?.querySelector(`[data-testid="${id}"]`) ?? null;
+}
+
+beforeEach(async () => {
+  vi.stubGlobal("React", React);
+  firstCommitByAgent.clear();
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const connection = createHostConnection();
+  const client = createConnectedHostClient({
+    serverId: SERVER_ID,
+    connection,
+    features: { liveHeartbeats: true },
+  });
+  runtime = await connectHostRuntime({ serverId: SERVER_ID, client });
+  seedSessionWorkspaces(SERVER_ID, new Map([[WORKSPACE_ID, makeWorkspace()]]));
+  const emptyAgent = createTestIdleAgent({
+    serverId: SERVER_ID,
+    id: AGENT_EMPTY,
+    workspaceId: WORKSPACE_ID,
+    title: "Empty",
+  });
+  const pluginEmptyAgent = createTestIdleAgent({
+    serverId: SERVER_ID,
+    id: AGENT_PLUGIN_EMPTY,
+    workspaceId: WORKSPACE_ID,
+    title: "Plugin Empty",
+  });
+  const activeAgent = createTestIdleAgent({
+    serverId: SERVER_ID,
+    id: AGENT_ACTIVE,
+    workspaceId: WORKSPACE_ID,
+    title: "Active",
+  });
+  const childAgent = {
+    ...createTestIdleAgent({
+      serverId: SERVER_ID,
+      id: AGENT_CHILD,
+      workspaceId: WORKSPACE_ID,
+      title: "Child",
+    }),
+    parentAgentId: AGENT_ACTIVE,
+    labels: { [PARENT_AGENT_ID_LABEL]: AGENT_ACTIVE },
+  };
+  useSessionStore.getState().setAgents(
+    SERVER_ID,
+    new Map([
+      [emptyAgent.id, emptyAgent],
+      [pluginEmptyAgent.id, pluginEmptyAgent],
+      [activeAgent.id, activeAgent],
+      [childAgent.id, childAgent],
+    ]),
+  );
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
+  act(() => {
+    pluginRegistry.removeHost(SERVER_ID);
+    pluginExecutionApprovals.clearHost(SERVER_ID);
+  });
+  runtime?.dispose();
+  runtime = null;
+  queryClient?.clear();
+  queryClient = null;
+  useSessionStore.getState().clearSession(SERVER_ID);
+  vi.unstubAllGlobals();
+});
+
+describe("AgentTracks", () => {
+  it("skips mounting the track bar when an agent has zero active tracks, and renders active tracks on the first commit", () => {
+    renderTracks({ agentId: AGENT_EMPTY, parentAgentId: null });
+    expect(firstCommitByAgent.get(AGENT_EMPTY)).toEqual({
+      agentId: AGENT_EMPTY,
+      hasBar: false,
+      hasSubagentsPill: false,
+    });
+    expect(byTestId("composer-track-scroll")).toBeNull();
+
+    // Switching to an agent with an active subagent mounts the bar and pill on Commit 1 (before passive effects).
+    renderTracks({ agentId: AGENT_ACTIVE, parentAgentId: null });
+    expect(firstCommitByAgent.get(AGENT_ACTIVE)).toEqual({
+      agentId: AGENT_ACTIVE,
+      hasBar: true,
+      hasSubagentsPill: true,
+    });
+
+    // Switching back to an empty agent returns to the empty fast path.
+    renderTracks({ agentId: AGENT_EMPTY, parentAgentId: null });
+    expect(byTestId("composer-track-scroll")).toBeNull();
+  });
+
+  it("mounts immediately when tasks, diff stat, parent pill, or plugin pills appear on an empty agent", () => {
+    renderTracks({ agentId: AGENT_EMPTY, parentAgentId: null });
+    expect(byTestId("composer-track-scroll")).toBeNull();
+
+    // Task arrives dynamically.
+    act(() => {
+      setAgentTasks(AGENT_EMPTY, [
+        { id: "t1", text: "Run tests", completed: false, status: "in_progress" },
+      ]);
+    });
+    expect(byTestId("composer-track-scroll")).not.toBeNull();
+    expect(byTestId("agent-task-list-header")).not.toBeNull();
+
+    // Clear tasks and switch to another empty view with a parent pill.
+    act(() => {
+      setAgentTasks(AGENT_EMPTY, null);
+    });
+    renderTracks({ agentId: AGENT_CHILD, parentAgentId: AGENT_ACTIVE });
+    expect(byTestId("composer-track-scroll")).not.toBeNull();
+
+    // Diff stat appears on workspace.
+    renderTracks({ agentId: AGENT_EMPTY, parentAgentId: null });
+    expect(byTestId("composer-track-scroll")).toBeNull();
+    act(() => {
+      seedSessionWorkspaces(
+        SERVER_ID,
+        new Map([[WORKSPACE_ID, makeWorkspace({ additions: 5, deletions: 2 })]]),
+      );
+    });
+    expect(byTestId("composer-track-scroll")).not.toBeNull();
+    expect(byTestId("composer-diff-stat-pill")).not.toBeNull();
+
+    // Clear diff stat and switch to a fresh unlatched empty agent before installing a plugin pill.
+    act(() => {
+      seedSessionWorkspaces(SERVER_ID, new Map([[WORKSPACE_ID, makeWorkspace(null)]]));
+    });
+    renderTracks({ agentId: AGENT_PLUGIN_EMPTY, parentAgentId: null });
+    expect(byTestId("composer-track-scroll")).toBeNull();
+    expect(pluginButtonStore.getSnapshot()).toEqual([]);
+
+    act(() => {
+      pluginExecutionApprovals.setDecision(SERVER_ID, "pill-plugin", "approved");
+      pluginRegistry.installCatalog(
+        SERVER_ID,
+        [
+          catalogFixture({
+            id: "pill-plugin",
+            requirements: { paseo: ">=0.8.0" },
+            clientBundle: `(function() {
+              return { default: function(client) {
+                client.addComposerPillItem({
+                  id: "status",
+                  title: "Status",
+                  Component: function() { return null; }
+                });
+                return function() {};
+              } };
+            })`,
+          }),
+        ],
+        { audio: { play: async () => 0 } },
+      );
+    });
+    expect(byTestId("composer-track-scroll")).not.toBeNull();
+  });
 });

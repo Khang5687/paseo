@@ -434,8 +434,8 @@ test("a drop lands where he put it when a message goes out during the drag", asy
   await moveByKeys(3, " ", "{ArrowUp}");
   // What a screen reader hears: he has put it at the place of Message 2.
   await expect
-    .poll(() => document.querySelector('[id^="DndLiveRegion"]')?.textContent)
-    .toContain("moved over droppable area message-2");
+    .poll(() => find("composer-queue-list-live-region")?.textContent)
+    .toBe("Moved to position 3 of 4.");
   await hold(host.getQueue().items.slice(1));
   await act(async () => userEvent.keyboard(" "));
   await expect

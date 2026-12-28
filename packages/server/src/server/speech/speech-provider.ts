@@ -42,6 +42,12 @@ export interface StreamingTranscriptionSession {
    */
   requiredSampleRate: number;
 
+  /**
+   * Preferred interval (in seconds) between automatic segment commits while streaming.
+   * Defaults to 15s when omitted. Set to 0 to disable automatic commits.
+   */
+  preferredAutoCommitSeconds?: number;
+
   connect(): Promise<void>;
   appendPcm16(pcm16le: Buffer): void;
   commit(): void;
@@ -75,6 +81,7 @@ export interface SpeechSynthesisOptions {
 }
 
 export interface TextToSpeechProvider {
+  readonly id: "openai" | "local" | (string & {});
   synthesizeSpeech(text: string, options?: SpeechSynthesisOptions): Promise<SpeechStreamResult>;
   /**
    * Which voice the next sentence would use, for a provider that switches voices by itself.

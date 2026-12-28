@@ -33,6 +33,8 @@ interface SeedProjectDescriptor {
 export interface SeedDaemonClient {
   fetchAgentTimeline: import("@getpaseo/client/internal/daemon-client").DaemonClient["fetchAgentTimeline"];
   addAgentRunResult: import("@getpaseo/client/internal/daemon-client").DaemonClient["addAgentRunResult"];
+  listAgentQueue: import("@getpaseo/client/internal/daemon-client").DaemonClient["listAgentQueue"];
+  withdrawAgentQueueItem: import("@getpaseo/client/internal/daemon-client").DaemonClient["withdrawAgentQueueItem"];
   patchDaemonConfig(
     config: import("@getpaseo/protocol/messages").MutableDaemonConfigPatch,
   ): Promise<{ config: import("@getpaseo/protocol/messages").MutableDaemonConfig }>;
@@ -212,7 +214,6 @@ export interface SeedDaemonClient {
       activeTurnBehavior?: "interrupt" | "steer" | "queue";
     },
   ): Promise<void>;
-  listAgentQueue(agentId: string): Promise<import("@getpaseo/client").PaseoAgentQueueState>;
   listAgentBackgroundWork(
     agentId: string,
   ): Promise<import("@getpaseo/client").PaseoAgentBackgroundWorkItem[]>;
@@ -275,6 +276,7 @@ export interface SeedDaemonClient {
   onTerminalStreamEvent(
     handler: (event: { terminalId: string; type: string; data?: Uint8Array }) => void,
   ): () => void;
+  restartServer(reason?: string): Promise<unknown>;
   killTerminal(terminalId: string): Promise<{ error: string | null }>;
   /** Writes the agent's synced draft, as a client's composer does. A cleared draft leaves a snapshot. */
   setAgentDraft(input: {

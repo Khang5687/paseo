@@ -7,6 +7,7 @@ import { ElevenLabsRequestError } from "../elevenlabs/tts.js";
 
 function voice(name: string) {
   return {
+    id: "fake",
     synthesizeSpeech: vi.fn(async (text: string) => ({
       stream: Readable.from([Buffer.from(`${name}:${text}`)]),
       format: name,

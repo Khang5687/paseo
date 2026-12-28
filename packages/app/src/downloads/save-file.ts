@@ -4,17 +4,14 @@ import { Platform } from "react-native";
 import { i18n } from "@/i18n/i18next";
 import { paseoFiles } from "../../modules/paseo-files";
 import { androidTypeOf } from "./android-type";
+import { saveToChosenFolder } from "./chosen-folder";
 import { discardDownloadTargetFile, resolveDownloadTargetFile } from "./cache-file";
 import { sanitizeDownloadFileName, uniqueFileName } from "./file-names";
 import { pickDirectory } from "./folder";
 import { folderWriteProblem } from "./problem";
 import { shareFileUri } from "./share-file";
-import {
-  canSaveToSystemDownloads,
-  saveToSystemDownloads,
-  SYSTEM_DOWNLOADS_NAME,
-} from "./system-downloads";
-import type { SaveOutcome, SaveRequest } from "./types";
+import { saveToSystemDownloads, SYSTEM_DOWNLOADS_NAME } from "./system-downloads";
+import type { FolderProblem, SaveOutcome, SaveRequest } from "./types";
 import { writeWhole } from "./write-whole";
 
 /** The folder inside the app's Documents that the Files app shows on iOS (Info.plist sharing keys). */
@@ -78,22 +75,20 @@ async function saveToAndroidFolder(file: FSFile, request: SaveRequest): Promise<
   const { preferences } = request;
   if (!preferences.askWhere) {
     const stored = preferences.folderUri ? new Directory(preferences.folderUri) : null;
+    const native = paseoFiles;
+    if (native) {
+      if (!stored) return saveToDownloadsFolder(file, request);
+      return saveToChosenFolder({
+        find: () => native.findFolder(stored.uri),
+        save: () => writeIntoFolder(stored, file, request),
+        saveElsewhere: (problem) => saveToDownloadsFolder(file, request, problem),
+        forget: () => preferences.onFolderGone?.(),
+      });
+    }
+    // A binary without the module has no shared folder to fall back to: choose one below.
     if (stored && directoryIsUsable(stored)) {
       return writeIntoFolder(stored, file, request);
     }
-    if (canSaveToSystemDownloads) {
-      const uri = await saveToSystemDownloads(file, sanitizeDownloadFileName(request.fileName));
-      // The folder was deleted or its permission was revoked. Say it once, then stay here.
-      if (stored) preferences.onFolderGone?.();
-      return {
-        kind: "saved",
-        where: SYSTEM_DOWNLOADS_NAME,
-        revealPath: null,
-        openWith: { uri, mimeType: request.mimeType },
-        ...(stored ? { folderGone: true } : {}),
-      };
-    }
-    // A binary without the shared folder: choose one below.
   }
   const picked = await pickDirectory();
   if (!picked) {
@@ -103,6 +98,23 @@ async function saveToAndroidFolder(file: FSFile, request: SaveRequest): Promise<
     preferences.onFolderPicked?.(picked.uri);
   }
   return writeIntoFolder(picked, file, request);
+}
+
+async function saveToDownloadsFolder(
+  file: FSFile,
+  { fileName, mimeType }: SaveRequest,
+  folderProblem?: FolderProblem,
+): Promise<SaveOutcome> {
+  return {
+    kind: "saved",
+    where: SYSTEM_DOWNLOADS_NAME,
+    revealPath: null,
+    openWith: {
+      uri: await saveToSystemDownloads(file, sanitizeDownloadFileName(fileName)),
+      mimeType,
+    },
+    ...(folderProblem ? { folderProblem } : {}),
+  };
 }
 
 function directoryIsUsable(directory: Directory): boolean {

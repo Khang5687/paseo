@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, type ReactElement, type Ref } from "react";
+import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Text, View, type PointerEvent } from "react-native";
@@ -14,7 +14,6 @@ import ImageIcon from "lucide-react-native/icons/image";
 import LayoutDashboard from "lucide-react-native/icons/layout-dashboard";
 import Settings from "lucide-react-native/icons/settings";
 import Trash2 from "lucide-react-native/icons/trash";
-import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
 import { NoProjectFolderIcon } from "@/components/icons/no-project-folder-icon";
 import { PieCircleIcon } from "@/components/icons/pie-circle-icon";
 import {
@@ -38,13 +37,15 @@ import {
 } from "@/components/sidebar/sidebar-group-header";
 import { sectionActionSlot } from "@/components/sidebar/sidebar-metrics";
 import {
-  getSidebarRowBackdrop,
+  getSidebarBackdropStyle,
   useSidebarSurface,
-} from "@/components/sidebar/sidebar-row-backdrop";
-import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
+  useSidebarSurfaceBackdrops,
+  useSidebarSurfaceStyles,
+} from "@/components/sidebar-surface";
+import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { SidebarRowGrip } from "@/components/sidebar/sidebar-row-grip";
 import { swallowTouchRelease } from "@/components/sidebar/swallow-touch-release";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
-import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
 import { WaitingRingIcon } from "@/components/status-ring/waiting";
 import {
   ContextMenu,
@@ -60,6 +61,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { getIsElectron, isWeb as platformIsWeb } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
+import { DragHandle } from "@/dnd";
 import { getDesktopHost } from "@/desktop/host";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
@@ -82,6 +84,7 @@ import { getStatusDotColor } from "@/utils/status-dot-color";
 import { OpenInFileManagerMenuItem } from "@/workspace/open-in-file-manager/menu-item";
 import { useSidebarModelStores } from "./model-provider";
 import { resolveNoProjectCreateServerId } from "./projection";
+import { useSidebarDragPressGuard } from "./sidebar-drag-sequence";
 import type { CreateTarget, Fold, Header, Mark, ProjectHeaderMenu } from "./types";
 
 const ThemedExternalLink = withUnistyles(ExternalLink);
@@ -184,9 +187,8 @@ export interface SidebarHeaderProps {
   onToggleFold: (fold: Fold) => void;
   onExpand?: () => void;
   onBeforeCreateNavigate?: () => void;
-  drag?: () => void;
+  draggable?: boolean;
   isDragging?: boolean;
-  dragHandleProps?: DraggableListDragHandleProps;
 }
 
 /**
@@ -200,9 +202,8 @@ export const SidebarHeader = memo(function SidebarHeader({
   onToggleFold,
   onExpand,
   onBeforeCreateNavigate,
-  drag,
+  draggable = false,
   isDragging = false,
-  dragHandleProps,
 }: SidebarHeaderProps) {
   if (header.level === "section") {
     return <SectionLevelHeader header={header} peek={peek} onToggleFold={onToggleFold} />;
@@ -213,9 +214,8 @@ export const SidebarHeader = memo(function SidebarHeader({
       onToggleFold={onToggleFold}
       onExpand={onExpand}
       onBeforeCreateNavigate={onBeforeCreateNavigate}
-      drag={drag}
+      draggable={draggable}
       isDragging={isDragging}
-      dragHandleProps={dragHandleProps}
     />
   );
 });
@@ -254,17 +254,15 @@ function GroupLevelHeader({
   onToggleFold,
   onExpand,
   onBeforeCreateNavigate,
-  drag,
+  draggable,
   isDragging,
-  dragHandleProps,
 }: {
   header: Header;
   onToggleFold: (fold: Fold) => void;
   onExpand?: () => void;
   onBeforeCreateNavigate?: () => void;
-  drag?: () => void;
+  draggable: boolean;
   isDragging: boolean;
-  dragHandleProps?: DraggableListDragHandleProps;
 }) {
   if (header.menu) {
     return (
@@ -274,9 +272,8 @@ function GroupLevelHeader({
         onToggleFold={onToggleFold}
         onExpand={onExpand}
         onBeforeCreateNavigate={onBeforeCreateNavigate}
-        drag={drag}
+        draggable={draggable}
         isDragging={isDragging}
-        dragHandleProps={dragHandleProps}
       />
     );
   }
@@ -286,9 +283,8 @@ function GroupLevelHeader({
       onToggleFold={onToggleFold}
       onExpand={onExpand}
       onBeforeCreateNavigate={onBeforeCreateNavigate}
-      drag={drag}
+      draggable={draggable}
       isDragging={isDragging}
-      dragHandleProps={dragHandleProps}
     />
   );
 }
@@ -304,22 +300,23 @@ function GroupHeaderWithMenu({
   onToggleFold,
   onExpand,
   onBeforeCreateNavigate,
-  drag,
+  draggable,
   isDragging,
-  dragHandleProps,
 }: {
   header: Header;
   menu: ProjectHeaderMenu;
   onToggleFold: (fold: Fold) => void;
   onExpand?: () => void;
   onBeforeCreateNavigate?: () => void;
-  drag?: () => void;
+  draggable: boolean;
   isDragging: boolean;
-  dragHandleProps?: DraggableListDragHandleProps;
 }) {
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const sidebarSurface = useSidebarSurface();
+  const restBackdrop = useSidebarSurfaceBackdrops().base;
+  const surfaceStyles = useSidebarSurfaceStyles();
   const localDaemonServerId = useLocalDaemonServerId();
   const projectPath = resolveProjectLocalPath(menu, localDaemonServerId);
   const settingsTarget = menu.hosts[0] ?? null;
@@ -334,40 +331,15 @@ function GroupHeaderWithMenu({
   // drag there; its Move to top, Move to bottom and Reorder projects… rows move the project. A
   // mouse keeps the drag and opens the menu with a right click.
   const { finePointer } = usePointerCapabilities();
-  const headerDragHandleProps = finePointer ? dragHandleProps : undefined;
-  const headerDrag = finePointer ? drag : undefined;
-  // Fork: desktop rows carry a grip on hover or focus (docs/drag-reorder.md); the grip is then the
-  // drag activator, which is what lets the keyboard pick the row up. Phone rows stay as they were.
-  const { grip, rowActivatorRef } = sidebarRowGripParts({
-    dragHandleProps: headerDragHandleProps,
-    enabled: !isCompact,
-    rowHovered: isHovered,
-    dragging: isDragging,
-    accessibilityLabel: t("sidebar.workspace.reorderRow", {
-      name: formatProjectNameWithHint(header.title, header.titleHint),
-    }),
-    testID: `sidebar-project-grip-${menu.viewKey}`,
-  });
+  const headerDrags = draggable && finePointer;
 
-  const interaction = useLongPressDragInteraction({
-    drag: headerDrag,
-    menuController: null,
-  });
-  const {
-    role: _dragRole,
-    tabIndex: _dragTabIndex,
-    "aria-roledescription": _dragRoleDescription,
-    ...dragAttributes
-  } = headerDragHandleProps?.attributes ?? {};
+  const { onPressIn: handlePressIn, consumeDidDrag } = useSidebarDragPressGuard(isDragging);
 
   const handlePress = useCallback(() => {
-    if (interaction.didLongPressRef.current) {
-      interaction.didLongPressRef.current = false;
-      return;
-    }
+    if (consumeDidDrag()) return;
     if (header.collapsed) onExpand?.();
     onToggleFold(header.fold);
-  }, [header.collapsed, header.fold, interaction.didLongPressRef, onExpand, onToggleFold]);
+  }, [consumeDidDrag, header.collapsed, header.fold, onExpand, onToggleFold]);
 
   const handlePointerEnter = useCallback(
     (event: PointerEvent) => {
@@ -393,61 +365,74 @@ function GroupHeaderWithMenu({
     handleContextMenuOpenChange(true);
   }, [handleContextMenuOpenChange]);
 
-  const rowStyle = useMemo(
-    () => [
-      sidebarGroupStyles.header,
-      styles.groupHeaderWithMenu,
-      isDragging && styles.groupHeaderDragging,
-      isHovered && sidebarGroupStyles.headerHovered,
-    ],
-    [isDragging, isHovered],
-  );
-  const sidebarSurface = useSidebarSurface();
+  const restingBackdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
+    isDragging,
+    selected: false,
+    isHovered,
+  });
   const backdrop = getSidebarRowBackdrop({
-    sidebar: sidebarSurface,
+    surface: sidebarSurface,
     isDragging,
     isHighlighted,
     selected: false,
     isHovered,
   });
+  const fillStyle =
+    restingBackdrop === restBackdrop ? undefined : getSidebarBackdropStyle(restingBackdrop);
+  const rowStyle = useMemo(
+    () => [
+      sidebarGroupStyles.header,
+      styles.groupHeaderWithMenu,
+      isDragging && styles.groupHeaderDragging,
+      fillStyle,
+    ],
+    [fillStyle, isDragging],
+  );
+
+  const headerTrigger = (
+    <View onPointerEnter={handlePointerEnter} onPointerLeave={handlePointerLeave}>
+      <ContextMenuTrigger
+        accessibilityRole="button"
+        aria-expanded={!header.collapsed}
+        style={rowStyle}
+        highlightStyle={surfaceStyles.selected}
+        onHighlightChange={setIsHighlighted}
+        onPressIn={handlePressIn}
+        onPress={handlePress}
+        // A phone browser opens the menu while the finger is still down; the lift must not
+        // click the sheet's backdrop and close it again.
+        onContextMenu={swallowTouchRelease}
+        testID={header.testID}
+      >
+        <GroupHeaderBody
+          header={header}
+          isHovered={isHovered}
+          backdrop={backdrop}
+          isArchiving={isRemoving}
+          onBeforeCreateNavigate={onBeforeCreateNavigate}
+          onOpenPage={openProjectPage}
+          onNameLongPress={handleNameLongPress}
+          pageTestID={`sidebar-project-name-${menu.viewKey}`}
+        />
+      </ContextMenuTrigger>
+      {/* Fork: desktop rows carry a grip on hover or focus (docs/design.md "Dragging rows"). */}
+      {headerDrags && !isCompact ? (
+        <SidebarRowGrip
+          rowHovered={isHovered}
+          dragging={isDragging}
+          accessibilityLabel={t("sidebar.workspace.reorderRow", {
+            name: formatProjectNameWithHint(header.title, header.titleHint),
+          })}
+          testID={`sidebar-project-grip-${menu.viewKey}`}
+        />
+      ) : null}
+    </View>
+  );
 
   return (
     <ContextMenu open={contextMenuOpen} onOpenChange={handleContextMenuOpenChange}>
-      <View
-        {...dragAttributes}
-        {...headerDragHandleProps?.listeners}
-        ref={rowActivatorRef}
-        onPointerEnter={handlePointerEnter}
-        onPointerLeave={handlePointerLeave}
-      >
-        <ContextMenuTrigger
-          accessibilityRole="button"
-          aria-expanded={!header.collapsed}
-          style={rowStyle}
-          highlightStyle={sidebarGroupStyles.headerPressed}
-          onHighlightChange={setIsHighlighted}
-          onPressIn={headerDrag ? interaction.handlePressIn : undefined}
-          onTouchMove={headerDrag ? interaction.handleTouchMove : undefined}
-          onPressOut={headerDrag ? interaction.handlePressOut : undefined}
-          onPress={handlePress}
-          // A phone browser opens the menu while the finger is still down; the lift must not
-          // click the sheet's backdrop and close it again.
-          onContextMenu={swallowTouchRelease}
-          testID={header.testID}
-        >
-          <GroupHeaderBody
-            header={header}
-            isHovered={isHovered}
-            backdrop={backdrop}
-            isArchiving={isRemoving}
-            onBeforeCreateNavigate={onBeforeCreateNavigate}
-            onOpenPage={openProjectPage}
-            onNameLongPress={handleNameLongPress}
-            pageTestID={`sidebar-project-name-${menu.viewKey}`}
-          />
-        </ContextMenuTrigger>
-        {grip}
-      </View>
+      {headerDrags ? <DragHandle variant="container">{headerTrigger}</DragHandle> : headerTrigger}
       <ContextMenuContent
         align="start"
         width={220}
@@ -472,40 +457,29 @@ function PlainGroupHeader({
   onToggleFold,
   onExpand,
   onBeforeCreateNavigate,
-  drag,
+  draggable,
   isDragging,
-  dragHandleProps,
 }: {
   header: Header;
   onToggleFold: (fold: Fold) => void;
   onExpand?: () => void;
   onBeforeCreateNavigate?: () => void;
-  drag?: () => void;
+  draggable: boolean;
   isDragging: boolean;
-  dragHandleProps?: DraggableListDragHandleProps;
 }) {
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
+  const sidebarSurface = useSidebarSurface();
+  const restBackdrop = useSidebarSurfaceBackdrops().base;
+  const surfaceStyles = useSidebarSurfaceStyles();
 
-  const interaction = useLongPressDragInteraction({
-    drag,
-    menuController: null,
-  });
-  const {
-    role: _dragRole,
-    tabIndex: _dragTabIndex,
-    "aria-roledescription": _dragRoleDescription,
-    ...dragAttributes
-  } = dragHandleProps?.attributes ?? {};
+  const { onPressIn: handlePressIn, consumeDidDrag } = useSidebarDragPressGuard(isDragging);
 
   const handlePress = useCallback(() => {
-    if (interaction.didLongPressRef.current) {
-      interaction.didLongPressRef.current = false;
-      return;
-    }
+    if (consumeDidDrag()) return;
     if (header.collapsed) onExpand?.();
     onToggleFold(header.fold);
-  }, [header.collapsed, header.fold, interaction.didLongPressRef, onExpand, onToggleFold]);
+  }, [consumeDidDrag, header.collapsed, header.fold, onExpand, onToggleFold]);
 
   const handlePointerEnter = useCallback((event: PointerEvent) => {
     if (isHoverPointer(event)) setIsHovered(true);
@@ -514,47 +488,42 @@ function PlainGroupHeader({
     if (isHoverPointer(event)) setIsHovered(false);
   }, []);
 
-  const rowStyle = useMemo(
-    () => [
-      sidebarGroupStyles.header,
-      isDragging && styles.groupHeaderDragging,
-      isHovered && sidebarGroupStyles.headerHovered,
-    ],
-    [isDragging, isHovered],
-  );
-  const sidebarSurface = useSidebarSurface();
+  const restingBackdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
+    isDragging,
+    selected: false,
+    isHovered,
+  });
   const backdrop = getSidebarRowBackdrop({
-    sidebar: sidebarSurface,
+    surface: sidebarSurface,
     isDragging,
     isHighlighted,
     selected: false,
     isHovered,
   });
+  const fillStyle =
+    restingBackdrop === restBackdrop ? undefined : getSidebarBackdropStyle(restingBackdrop);
+  const rowStyle = useMemo(
+    () => [sidebarGroupStyles.header, isDragging && styles.groupHeaderDragging, fillStyle],
+    [fillStyle, isDragging],
+  );
   const hasExplicitLabel = header.label !== header.title;
   const accessibilityState = useMemo(
     () => (hasExplicitLabel ? { expanded: !header.collapsed } : undefined),
     [hasExplicitLabel, header.collapsed],
   );
 
-  return (
-    <View
-      {...dragAttributes}
-      {...dragHandleProps?.listeners}
-      ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
-      onPointerEnter={handlePointerEnter}
-      onPointerLeave={handlePointerLeave}
-    >
+  const headerButton = (
+    <View onPointerEnter={handlePointerEnter} onPointerLeave={handlePointerLeave}>
       <PressHighlight
         accessibilityRole={hasExplicitLabel && platformIsWeb ? undefined : "button"}
         accessibilityLabel={hasExplicitLabel ? header.label : undefined}
         accessibilityState={accessibilityState}
         aria-expanded={!header.collapsed}
         style={rowStyle}
-        highlightStyle={sidebarGroupStyles.headerPressed}
+        highlightStyle={surfaceStyles.selected}
         onHighlightChange={setIsHighlighted}
-        onPressIn={drag ? interaction.handlePressIn : undefined}
-        onTouchMove={drag ? interaction.handleTouchMove : undefined}
-        onPressOut={drag ? interaction.handlePressOut : undefined}
+        onPressIn={draggable ? handlePressIn : undefined}
         onPress={handlePress}
         testID={header.testID}
       >
@@ -568,6 +537,8 @@ function PlainGroupHeader({
       </PressHighlight>
     </View>
   );
+
+  return draggable ? <DragHandle variant="container">{headerButton}</DragHandle> : headerButton;
 }
 
 function GroupHeaderBody({
@@ -858,7 +829,6 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "space-between",
   },
   groupHeaderDragging: {
-    backgroundColor: theme.colors.surfaceSidebarSelected,
     borderWidth: 1,
     borderColor: theme.colors.border,
     transform: [{ scale: 1.02 }],

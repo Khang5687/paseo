@@ -23,6 +23,7 @@ function makeSession(schedule: { [K in keyof ScheduleService]?: unknown }) {
     view: { isAgentFacing: () => false, hides: () => false },
     findAgent: async () => ({ ok: true }),
     logger: pino({ level: "silent" }),
+    flushLiveHeartbeats: async () => {},
   });
   return { session, emitted };
 }

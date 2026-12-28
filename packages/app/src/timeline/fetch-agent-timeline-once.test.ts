@@ -12,6 +12,7 @@ import {
   DaemonClient,
   type DaemonTransport,
   type FetchAgentTimelineOptions,
+  type FetchAgentTimelinePayload,
 } from "@getpaseo/client/internal/daemon-client";
 import { fetchAgentTimelineOnce } from "./fetch-agent-timeline-once";
 import { planTimelineCatchUpAfter, planTimelineTailFetch } from "./timeline-sync-plan";
@@ -210,4 +211,27 @@ test("a lost connection drops the waiting asks, so the next one starts with noth
   await vi.advanceTimersByTimeAsync(PAGE_MS);
   await fresh;
   expect(host.requests.map((request) => request.cursor?.seq)).toEqual([4, 9]);
+});
+
+test("a fresh read never joins an open one, and later identical reads share it", async () => {
+  const answers: Array<(page: FetchAgentTimelinePayload) => void> = [];
+  const client = {
+    fetchAgentTimeline: () =>
+      new Promise<FetchAgentTimelinePayload>((resolve) => answers.push(resolve)),
+  };
+  const request = { direction: "tail" as const, limit: 100, projection: "projected" as const };
+  const page = (requestId: string) => ({ requestId }) as FetchAgentTimelinePayload;
+
+  const earlier = fetchAgentTimelineOnce(client, "agent", request);
+  const fresh = fetchAgentTimelineOnce(client, "agent", request, { fresh: true });
+  expect(answers).toHaveLength(1);
+  answers[0](page("earlier"));
+  await expect(earlier).resolves.toEqual(page("earlier"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(answers).toHaveLength(2);
+
+  const later = fetchAgentTimelineOnce(client, "agent", request);
+  expect(answers).toHaveLength(2);
+  answers[1](page("fresh"));
+  await expect(Promise.all([fresh, later])).resolves.toEqual([page("fresh"), page("fresh")]);
 });

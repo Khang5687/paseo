@@ -33,6 +33,7 @@ const CHAT = { flex: 1, justifyContent: "flex-end" } as const;
 
 const keyboard = {
   shift: makeMutable(0),
+  rawHeight: makeMutable(0),
   layoutShift: makeMutable(0),
   isMoving: makeMutable(false),
   bottomInset: makeMutable(0),

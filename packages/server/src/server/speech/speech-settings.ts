@@ -1,3 +1,7 @@
+import {
+  classifyOpenAiBaseUrl,
+  hasOpenAiBaseUrlOriginChanged,
+} from "@getpaseo/protocol/speech/openai-endpoint";
 import type { SpeechSettings, SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
 
 import {
@@ -23,6 +27,7 @@ import {
 } from "./speech-config-resolver.js";
 import type { SpeechService } from "./speech-runtime.js";
 import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/models.js";
+import { resolveOpenAiEndpoint } from "./providers/openai/config.js";
 import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
 import {
@@ -88,6 +93,7 @@ interface SpeechRead {
 // semantics. The store never assembles or merges provider objects itself.
 export interface SpeechSettingsOwner {
   read(persisted: PersistedConfig): SpeechRead;
+  merge(persisted: PersistedConfig, patch: SpeechSettingsPatch): PersistedConfig;
   apply(persisted: PersistedConfig): void;
   cleanupApiKey(): string | undefined;
 }
@@ -100,6 +106,7 @@ export function createSpeechSettingsOwner(params: {
   const { paseoHome, env, speechService } = params;
   return {
     read: (persisted) => readSpeechSettings(persisted, env),
+    merge: (persisted, patch) => mergeSpeechSettingsPatch(persisted, patch, env),
     apply: (persisted) => {
       const resolved = resolveSpeechConfig({ paseoHome, env, persisted });
       speechService.reconfigure({ openaiConfig: resolved.openai, speechConfig: resolved.speech });
@@ -173,6 +180,29 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
     "PASEO_VOICE_TURN_DETECTION_PROVIDER",
   ]);
 
+  /** Records where the OpenAI key and address come from; tells whether the address is a custom one. */
+  function readOpenAiEndpoint(
+    configured: Record<string, unknown> | undefined,
+    path: string,
+    kind: "stt" | "tts",
+  ): boolean {
+    const endpoint = resolveOpenAiEndpoint(
+      kind,
+      {
+        apiKey: typeof configured?.apiKey === "string" ? configured.apiKey : undefined,
+        baseUrl: typeof configured?.baseUrl === "string" ? configured.baseUrl : undefined,
+      },
+      env,
+    );
+    if (endpoint.apiKeyEnv) {
+      envOverrides[`${path}.apiKey`] = endpoint.apiKeyEnv;
+    }
+    if (endpoint.baseUrlEnv) {
+      envOverrides[`${path}.baseUrl`] = endpoint.baseUrlEnv;
+    }
+    return classifyOpenAiBaseUrl(endpoint.baseUrl) === "custom_compatible";
+  }
+
   function readSite(
     site: Record<string, unknown> | undefined,
     provider: string,
@@ -195,20 +225,14 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
           : ["PASEO_VOICE_LANGUAGE", "PASEO_DICTATION_LANGUAGE"];
       recordOverride(`${path}.language`, languageVars);
     }
+    let hasCustomBaseUrl: boolean | undefined;
     if (provider === "openai") {
-      for (const [field, suffix] of [
-        ["apiKey", "API_KEY"],
-        ["baseUrl", "BASE_URL"],
-      ] as const) {
-        recordOverride(
-          `${path}.${field}`,
-          [`OPENAI_${kind.toUpperCase()}_${suffix}`, `OPENAI_${suffix}`],
-          configured?.[field],
-        );
-      }
+      hasCustomBaseUrl = readOpenAiEndpoint(configured, path, kind);
       if (kind === "stt") {
         recordOverride(`${path}.confidenceThreshold`, ["STT_CONFIDENCE_THRESHOLD"]);
-      } else recordOverride(`${path}.voice`, ["TTS_VOICE"]);
+      } else {
+        recordOverride(`${path}.voice`, ["TTS_VOICE"]);
+      }
     } else if (provider === "elevenlabs") {
       if (kind === "tts") recordOverride(`${path}.voice`, ["ELEVENLABS_VOICE_ID"]);
     } else if (provider === "local" && kind === "tts") {
@@ -216,7 +240,12 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       recordOverride(`${path}.speed`, ["PASEO_VOICE_LOCAL_TTS_SPEED"]);
       recordOverride(`${path}.numThreads`, ["PASEO_VOICE_LOCAL_TTS_THREADS"]);
     }
-    return { ...fields, provider, ...cloudSiteStatus(provider, kind, apiKey, env) };
+    return {
+      ...fields,
+      provider,
+      ...cloudSiteStatus(provider, kind, apiKey, env),
+      ...(hasCustomBaseUrl !== undefined ? { hasCustomBaseUrl } : {}),
+    };
   }
 
   return {
@@ -286,10 +315,45 @@ const SITE_SCHEMAS = {
   tts: SpeechTtsConfigSchema,
 } as const;
 
+function optionalText(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function clearApiKeyOnHostChange(
+  current: Record<string, unknown> | undefined,
+  next: Record<string, unknown>,
+  patch: Record<string, unknown>,
+  kind: "stt" | "tts",
+  env: NodeJS.ProcessEnv,
+): void {
+  if (
+    next.provider !== "openai" ||
+    patch.baseUrl === undefined ||
+    patch.apiKey !== undefined ||
+    !optionalText(current?.apiKey)?.trim()
+  ) {
+    return;
+  }
+  const beforeEndpoint = resolveOpenAiEndpoint(
+    kind,
+    { apiKey: optionalText(current?.apiKey), baseUrl: optionalText(current?.baseUrl) },
+    env,
+  );
+  const afterEndpoint = resolveOpenAiEndpoint(
+    kind,
+    { apiKey: optionalText(next.apiKey), baseUrl: optionalText(next.baseUrl) },
+    env,
+  );
+  if (hasOpenAiBaseUrlOriginChanged(beforeEndpoint.baseUrl, afterEndpoint.baseUrl)) {
+    delete next.apiKey;
+  }
+}
+
 function mergeSite(
   current: Record<string, unknown> | undefined,
   patch: Record<string, unknown>,
   site: keyof typeof SITE_SCHEMAS,
+  env: NodeJS.ProcessEnv,
 ) {
   const kind = site === "tts" ? "tts" : "stt";
   // Unset dictation follows voice mode; every other unset site is local.
@@ -298,6 +362,9 @@ function mergeSite(
     patch.provider !== undefined && patch.provider !== (current?.provider ?? defaultProvider);
   const next = mergeFields(providerChanged ? undefined : current, patch);
   next.provider ??= defaultProvider;
+  if (!providerChanged) {
+    clearApiKeyOnHostChange(current, next, patch, kind, env);
+  }
   const parsed = SITE_SCHEMAS[site].parse(next);
   if (parsed.provider === "local" && parsed.model !== undefined) {
     const schema = kind === "stt" ? LocalSttModelIdSchema : LocalTtsModelIdSchema;
@@ -313,20 +380,21 @@ function mergeSite(
 export function mergeSpeechSettingsPatch(
   persisted: PersistedConfig,
   patch: SpeechSettingsPatch,
+  env: NodeJS.ProcessEnv = {},
 ): PersistedConfig {
   const features = { ...persisted.features };
   if (patch.dictation) {
     const { stt, ...rest } = patch.dictation;
     const next = mergeFields(features.dictation, rest);
-    if (stt) next.stt = mergeSite(features.dictation?.stt, stt, "dictationStt");
+    if (stt) next.stt = mergeSite(features.dictation?.stt, stt, "dictationStt", env);
     features.dictation = PersistedConfigSchema.shape.features.unwrap().shape.dictation.parse(next);
   }
   if (patch.voiceMode) {
     const { stt, tts, llm, turnDetection, cleanup, ...rest } = patch.voiceMode;
     const next = mergeFields(features.voiceMode, rest);
     if (cleanup) next.cleanup = mergeFields(features.voiceMode?.cleanup, cleanup);
-    if (stt) next.stt = mergeSite(features.voiceMode?.stt, stt, "stt");
-    if (tts) next.tts = mergeSite(features.voiceMode?.tts, tts, "tts");
+    if (stt) next.stt = mergeSite(features.voiceMode?.stt, stt, "stt", env);
+    if (tts) next.tts = mergeSite(features.voiceMode?.tts, tts, "tts", env);
     if (llm) next.llm = mergeFields(features.voiceMode?.llm, llm);
     if (turnDetection)
       next.turnDetection = mergeFields(features.voiceMode?.turnDetection, turnDetection);

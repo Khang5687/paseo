@@ -69,7 +69,7 @@ function SpendWarningHostCard({
   );
   const handleEnabled = useCallback((enabled: boolean) => void save({ enabled }), [save]);
 
-  if (!isConnected || !config) return null;
+  if (!config) return null;
 
   return (
     <View style={styles.hostBlock}>
@@ -87,14 +87,19 @@ function SpendWarningHostCard({
           <Switch
             value={resolved.enabled}
             onValueChange={handleEnabled}
+            disabled={!isConnected}
             accessibilityLabel={t("spend.settings.enabled")}
             testID="spend-warning-enabled-switch"
           />
         </SettingsRow>
-        <SpendAmountRow value={resolved.amountUsd} disabled={!resolved.enabled} onSave={save} />
+        <SpendAmountRow
+          value={resolved.amountUsd}
+          disabled={!isConnected || !resolved.enabled}
+          onSave={save}
+        />
         <SpendWindowRow
           minutes={resolved.windowMinutes}
-          disabled={!resolved.enabled}
+          disabled={!isConnected || !resolved.enabled}
           onSave={save}
         />
       </SettingsCard>

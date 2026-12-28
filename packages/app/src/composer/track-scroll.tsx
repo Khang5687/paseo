@@ -11,6 +11,7 @@ import {
 import { getScrollOffsetToRevealItem } from "@/components/ui/scroll-reveal";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { focusedTextInput } from "@/components/ui/text-input/focused-input";
+import { useDragScrollContainer } from "@/dnd";
 import { SPACING } from "@/styles/theme";
 
 /** Shown over and under the text field: its frame and focus ring are drawn around the text. */
@@ -34,6 +35,10 @@ export function ComposerTrackScroll({
   testID?: string;
 }): ReactElement {
   const scrollRef = useRef<NativeScrollView>(null);
+  const { scrollProps: dragScrollProps, ScrollScope } = useDragScrollContainer({
+    scrollRef,
+    axis: "vertical",
+  });
   const contentRef = useRef<View>(null);
   const fieldRef = useRef<View | null>(null);
   const fieldHeight = useRef(0);
@@ -69,12 +74,13 @@ export function ComposerTrackScroll({
   }, []);
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
+      dragScrollProps.onLayout(event);
       const start = offset.current;
       const end = start + viewHeight.current;
       viewHeight.current = event.nativeEvent.layout.height;
       showField((top, height) => top < end && top + height > start);
     },
-    [showField],
+    [dragScrollProps, showField],
   );
   const handleContentLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -83,14 +89,19 @@ export function ComposerTrackScroll({
     },
     [showField],
   );
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    offset.current = event.nativeEvent.contentOffset.y;
-  }, []);
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      offset.current = event.nativeEvent.contentOffset.y;
+      dragScrollProps.onScroll(event);
+    },
+    [dragScrollProps],
+  );
 
   return (
     <ScrollView
       ref={scrollRef}
       onLayout={handleLayout}
+      onContentSizeChange={dragScrollProps.onContentSizeChange}
       onScroll={handleScroll}
       scrollEventThrottle={16}
       bounces={false}
@@ -106,7 +117,7 @@ export function ComposerTrackScroll({
         style={contentStyle}
         testID={testID}
       >
-        {children}
+        <ScrollScope>{children}</ScrollScope>
       </View>
     </ScrollView>
   );

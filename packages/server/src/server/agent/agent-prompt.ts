@@ -76,8 +76,6 @@ export class AgentTurnStartTimeoutError extends Error {
 
 export interface StartAgentRunOptions {
   idleOnly?: boolean;
-  /** Skip plugin-reload lifecycle checks when caller already holds the agent lifecycle lock. */
-  skipPluginReload?: boolean;
   admit?: () => boolean;
   /** Called after selecting the run, before consuming its events. */
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
@@ -96,8 +94,6 @@ export interface StartAgentRunOptions {
   clearPendingPermissions?: boolean;
   /** See {@link AgentPromptSubmissionOptions.keptBy}. */
   keptBy?: PromptKeeper;
-  /** Exclusive switch reservation token handed off from `switchAgentProvider` into `streamAgent`. */
-  switchReservationToken?: string;
 }
 
 /** What the daemon records about a prompt's rows in the timeline; never forwarded to providers. */
@@ -257,9 +253,6 @@ async function startAgentRunWithPluginRecovery(
   options: StartAgentRunOptions | undefined,
   promptStart: ForegroundPromptStart,
 ): Promise<PromptDispatchResult> {
-  if (options?.skipPluginReload) {
-    return await startAgentRunInner(agentManager, agentId, prompt, logger, options, promptStart);
-  }
   try {
     await agentManager.reloadStalePluginSession(agentId);
     return await startAgentRunInner(agentManager, agentId, prompt, logger, options, promptStart);
@@ -323,7 +316,7 @@ export async function startAgentRun(
     return { disposition: "out_of_band" };
   }
   throwIfPaused(agentManager, agentId);
-  const promptStart = new ForegroundPromptStart(agentId, admit, options?.switchReservationToken);
+  const promptStart = new ForegroundPromptStart(agentId, admit);
   try {
     return await startAgentRunWithPluginRecovery(
       agentManager,
@@ -357,12 +350,7 @@ async function startAgentRunInner(
   const steered = options?.idleOnly
     ? null
     : await steerOrReplaceActiveRun(agentManager, agentId, prompt, options, promptStart);
-  if (
-    options?.idleOnly &&
-    agentManager.hasInFlightRun(agentId, {
-      ignoreSwitchReservationToken: options.switchReservationToken,
-    })
-  ) {
+  if (options?.idleOnly && agentManager.hasInFlightRun(agentId)) {
     throw new AgentTurnBusyError(`Agent ${agentId} is running`);
   }
   if (steered?.disposition === "steered") {
@@ -482,15 +470,14 @@ export interface SendPromptToAgentParams {
 /** A prompt that does not wait its turn. */
 export interface SendDirectPromptParams extends Omit<SendPromptToAgentParams, "caller"> {
   agentMessages: Pick<AgentMessageDelivery, "sendDirect">;
-  /** Single caller identity; delivery derives the persisted sender if the prompt queues. */
+  /** Single caller identity; delivery derives the prompt's author. */
   identity?: PromptCallerIdentity;
-  /** Raw message text when the caller has it, used if queueing behind a boundary. */
+  /** The message as written, for a prompt that has to queue while the agent compacts its context. */
   text?: string;
-  /** Raw message attachments when the caller has them, used if queueing behind a boundary. */
   attachments?: readonly AgentAttachment[];
   /** Fork: inline labels on `attachments` if queued. */
   attachmentRefs?: readonly InlineAttachmentRef[];
-  /** The sender's identity for retries of `messageId` when queued behind a boundary. */
+  /** The sender's identity for retries of `messageId`. */
   fingerprint?: string;
   /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
   resumesTurn?: boolean;
@@ -644,9 +631,9 @@ export async function sendPromptToAgent(
       sessionMode: params.sessionMode,
       activeTurnBehavior: params.activeTurnBehavior === "steer" ? "steer" : "interrupt",
       clearPendingPermissions: params.clearPendingPermissions,
+      onDispatch: params.onDispatch,
       fingerprint,
       unarchive: params.unarchive,
-      onDispatch: params.onDispatch,
       resumesTurn,
     },
     (joined) =>

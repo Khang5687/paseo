@@ -52,6 +52,9 @@ export type {
   PluginComposerCardPlace,
   PluginComposerCardProps,
   PluginComposerCardContribution,
+  PluginCodeBlockContext,
+  PluginCodeBlockRenderInput,
+  PluginCodeBlockRendererContribution,
   PluginTimelineTransformerContribution,
   PluginTimelineItemProps,
   PluginTimelineRendererContribution,
@@ -64,6 +67,9 @@ export type {
   PluginClientSlashCommandContribution,
   PluginSkinContribution,
   PluginSkinImage,
+  PluginMarkdownMatcherStyle,
+  PluginMarkdownMatcherPressContext,
+  PluginMarkdownMatcherContribution,
   SettingsState,
 } from "./contracts.js";
 export type {

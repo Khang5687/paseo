@@ -13,6 +13,11 @@ interface HostNavigationOwner {
   /** Puts the text in a new draft's composer before its tab opens; returns the draft ID. */
   createDraft(input: { serverId: string; text: string }): string;
   focusHost(serverId: string): void;
+  /**
+   * Runs after each navigation that succeeds, so the caller can dismiss what covers the
+   * destination. A rejected target throws first, and the plugin can show the error where it is.
+   */
+  onNavigate?(): void;
 }
 
 function validDraftLabels(
@@ -42,10 +47,12 @@ export function createPluginHostNavigation(
     openAgent: ({ agentId, serverId: targetServerId, focusHost }) => {
       const route = owner.openAgent({ serverId: targetServerId ?? serverId, agentId });
       if (focusHost) focusRouteHost(route);
+      owner.onNavigate?.();
     },
     openWorkspace: ({ workspaceId, serverId: targetServerId, focusHost }) => {
       const route = owner.openWorkspace({ serverId: targetServerId ?? serverId, workspaceId });
       if (focusHost) focusRouteHost(route);
+      owner.onNavigate?.();
     },
     openBrowser: owner.browserAvailable
       ? ({ url, workspaceId, serverId: targetServerId }) => {
@@ -64,6 +71,7 @@ export function createPluginHostNavigation(
             workspaceId: destinationWorkspaceId,
             target: { kind: "browser", browserId },
           });
+          owner.onNavigate?.();
         }
       : undefined,
     openAgentDraft: ({ workspaceId, serverId: targetServerId, text = "", labels }) => {
@@ -83,6 +91,7 @@ export function createPluginHostNavigation(
         workspaceId: destinationWorkspaceId,
         target: { kind: "draft", draftId, ...(draftLabels ? { labels: draftLabels } : {}) },
       });
+      owner.onNavigate?.();
     },
   };
 }

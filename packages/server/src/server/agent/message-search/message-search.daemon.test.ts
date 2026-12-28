@@ -33,7 +33,7 @@ test("searches every chat on the host over the WebSocket API", async () => {
     const timeline = await ctx.client.fetchAgentTimeline(agent.id);
     expect(result.hit.epoch).toBe(timeline.epoch);
 
-    const everyRow = vi.spyOn(ctx.daemon.daemon.agentManager, "getTimelineRows");
+    const everyRow = vi.spyOn(ctx.daemon.daemon.agentManager, "searchTimeline");
     const inChat = await ctx.client.searchAgentTimeline({ agentId: agent.id, query: "desk" });
     expect(inChat).toMatchObject({
       epoch: timeline.epoch,

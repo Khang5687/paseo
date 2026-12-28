@@ -1080,19 +1080,8 @@ export class MockLoadTestAgentSession implements AgentSession {
     const scheduleTurn = () => {
       if (shouldEmitTurnFailure(prompt)) {
         this.scheduleFailedTurn(turn);
-      } else if (promptToText(prompt) === "Stream separate Thinking paragraphs.") {
-        this.emitTurnStarted(turn);
-        this.emitTimeline(turn.turnId, { type: "reasoning", text: "Diagnostic first paragraph." });
-        turn.timer = setTimeout(() => {
-          this.emitTimeline(turn.turnId, { type: "reasoning", text: "\n\n" });
-          turn.timer = setTimeout(() => {
-            this.emitTimeline(turn.turnId, {
-              type: "reasoning",
-              text: "Diagnostic second paragraph.",
-            });
-            turn.timer = setTimeout(() => this.emitSettledAssistantTurn(turn, "Done."), 1500);
-          }, 1000);
-        }, 1000);
+      } else if (this.startScriptedTurn(turn, promptToText(prompt))) {
+        return;
       } else if (heldToolCallMs !== null) {
         this.scheduleHeldToolCallTurn(turn, heldToolCallMs);
       } else if (backgroundShellMs !== null) {
@@ -1196,6 +1185,40 @@ export class MockLoadTestAgentSession implements AgentSession {
     userMessageTimer.unref?.();
     if (userMessageDelayMs === 0) scheduleTurn();
     return { turnId };
+  }
+
+  /** Plays the turn written for this exact prompt; false when there is none. */
+  private startScriptedTurn(turn: ActiveTurn, text: string): boolean {
+    if (this.assistantResponse !== null && text === "Speak a short reply.") {
+      this.emitTurnStarted(turn);
+      this.emitTimeline(
+        turn.turnId,
+        createToolCall({
+          callId: `${turn.turnId}:speak`,
+          name: "speak",
+          status: "completed",
+          detail: { type: "unknown", input: this.assistantResponse, output: null },
+        }),
+      );
+      this.emitSettledAssistantTurn(turn, "Done.");
+      return true;
+    }
+    if (text === "Stream separate Thinking paragraphs.") {
+      this.emitTurnStarted(turn);
+      this.emitTimeline(turn.turnId, { type: "reasoning", text: "Diagnostic first paragraph." });
+      turn.timer = setTimeout(() => {
+        this.emitTimeline(turn.turnId, { type: "reasoning", text: "\n\n" });
+        turn.timer = setTimeout(() => {
+          this.emitTimeline(turn.turnId, {
+            type: "reasoning",
+            text: "Diagnostic second paragraph.",
+          });
+          turn.timer = setTimeout(() => this.emitSettledAssistantTurn(turn, "Done."), 1500);
+        }, 1000);
+      }, 1000);
+      return true;
+    }
+    return false;
   }
 
   async listCommands(): Promise<AgentSlashCommand[]> {

@@ -18,10 +18,10 @@ import { createTempDirSync, removeTempDirSync } from "../../../test-utils/temp-d
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { DaemonDatabase } from "../../database/index.js";
 import type { AgentTimelineItem } from "../agent-sdk-types.js";
-import { searchTimeline } from "../chat-search/index.js";
+import { toAgentRow } from "../agent-row.js";
 import type { StoredAgentRecord } from "../agent-storage.js";
 import { AgentTimeline, createStoredAgentTimeline, type TimelineEntry } from "../timeline/index.js";
-import { openTestTimelineDatabase } from "../timeline/testing.js";
+import { openTestTimelineDatabase, readAllTimelineRows } from "../timeline/testing.js";
 import type { AgentMessagesCopyPut } from "@getpaseo/client/internal/daemon-client";
 import { MessageSearch, type MessageCopyTarget, type MessageSearchDeps } from "./index.js";
 
@@ -98,7 +98,7 @@ function fixture(copyTo?: CopyLink): Fixture {
     } as unknown as MessageSearchDeps["agentManager"],
     agentStorage: {
       listAll: async () => [...records.values()],
-      listChatFacts: async () => [...records.values()].filter((stored) => !stored.internal),
+      listRows: async () => [...records.values()].map(toAgentRow),
     } as unknown as MessageSearchDeps["agentStorage"],
     listWorkspaces: async () => [],
     listProjects: async () => [],
@@ -291,8 +291,8 @@ describe("MessageSearch find in one chat", () => {
 
   /** What the slow road says: every row read, every reply parsed. */
   async function wholeTimeline(f: Fixture, query: string, anyAccent: boolean, cursor?: number) {
-    const rows = await f.timeline.readRows(scope);
-    return await searchTimeline({ rows, query, anyAccent, cursor });
+    const { locations, nextCursor } = await f.timeline.search(scope, { query, anyAccent, cursor });
+    return { locations, nextCursor };
   }
 
   // Pieces of real replies, cut where a stream could cut them.
@@ -408,7 +408,8 @@ describe("MessageSearch find in one chat", () => {
               sent = [];
             } else if (step.kind === "replaceHistory") {
               const entries: TimelineEntry[] = [];
-              for (const { item } of await f.timeline.readRows(scope)) entries.push(entry(item));
+              for (const { item } of await readAllTimelineRows(f.timeline, scope))
+                entries.push(entry(item));
               await f.timeline.create(scope, { entries: entries.slice(1) });
               sent = [];
             } else {

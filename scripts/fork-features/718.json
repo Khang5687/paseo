@@ -1,0 +1,8 @@
+{
+  "pr": 718,
+  "title": "fix(app): stop spinners and skeletons nobody sees from drawing 60 frames a second",
+  "tests": [
+    "packages/app/src/components/ui/skeleton.web.browser.test.tsx",
+    "packages/app/src/mobile-panels/switch-cover.browser.test.tsx"
+  ]
+}

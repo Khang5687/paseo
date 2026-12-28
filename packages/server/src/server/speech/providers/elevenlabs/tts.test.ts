@@ -260,6 +260,7 @@ describe("ElevenLabsTTS through OpenRouter", () => {
       const fetchMock = vi.fn(async () => (working ? audioResponse([pcm]) : failure()));
       let clock = 0;
       const local = {
+        id: "fake",
         synthesizeSpeech: vi.fn(async () => ({ stream: Readable.from([]), format: "local" })),
       };
       const tts = new CloudWithLocalFallbackTts(

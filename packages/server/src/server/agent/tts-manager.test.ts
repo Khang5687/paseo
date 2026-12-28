@@ -13,6 +13,8 @@ function isAudioOutputMessage(message: SessionOutboundMessage): message is Audio
 }
 
 class FakeTts implements TextToSpeechProvider {
+  public readonly id = "fake";
+
   async synthesizeSpeech(): Promise<{ stream: Readable; format: string }> {
     return {
       stream: Readable.from([Buffer.from("a"), Buffer.from("b")]),
@@ -55,6 +57,7 @@ describe("TTSManager", () => {
   it("splits long text into safe synthesis segments", async () => {
     const calls: string[] = [];
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech(text: string): Promise<{ stream: Readable; format: string }> {
         calls.push(text);
         return {
@@ -91,6 +94,7 @@ describe("TTSManager", () => {
     const started: string[] = [];
     const gateResolvers = new Map<string, () => void>();
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech(text: string): Promise<{ stream: Readable; format: string }> {
         started.push(text);
         await new Promise<void>((resolve) => {
@@ -174,6 +178,7 @@ describe("TTSManager", () => {
 
     try {
       const tts: TextToSpeechProvider = {
+        id: "fake",
         async synthesizeSpeech(): Promise<{ stream: Readable; format: string }> {
           const stream = Readable.from(
             (async function* () {
@@ -243,6 +248,7 @@ describe("TTSManager", () => {
   it("synthesizes a speech clip once per provider and plays it from memory after that", async () => {
     const calls: string[] = [];
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech(text: string) {
         calls.push(text);
         return { stream: Readable.from([Buffer.from("one "), Buffer.from("sec")]), format: "pcm" };
@@ -273,6 +279,7 @@ describe("TTSManager", () => {
   it("makes the speech clip again when the speed changes, and only then", async () => {
     const calls: Array<{ text: string; speed: number | undefined }> = [];
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech(text, options) {
         calls.push({ text, speed: options?.speed });
         return { stream: Readable.from([Buffer.from("clip")]), format: "pcm" };
@@ -297,6 +304,7 @@ describe("TTSManager", () => {
     const calls: string[] = [];
     let voice = "cloud";
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech(text) {
         calls.push(`${voice}:${text}`);
         return { stream: Readable.from([Buffer.from("clip")]), format: "pcm" };
@@ -319,6 +327,7 @@ describe("TTSManager", () => {
   it("reads the speed again for every sentence, so a change applies mid-answer", async () => {
     const speeds: Array<number | undefined> = [];
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech(_text, options) {
         speeds.push(options?.speed);
         return { stream: Readable.from([Buffer.from("x")]), format: "pcm" };
@@ -347,6 +356,7 @@ describe("TTSManager", () => {
   it("forgets a failed speech clip so the next play synthesizes again", async () => {
     let attempts = 0;
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         attempts += 1;
         if (attempts === 1) throw new Error("model not loaded");
@@ -386,6 +396,7 @@ describe("TTSManager playback pipelining", () => {
   it("destroys the unread third stream after abort", async () => {
     const streams = new Map<string, Readable>();
     const { abort, task, waitForAudio } = start(true, "One. Two. Three.", {
+      id: "fake",
       async synthesizeSpeech(text) {
         const audio = await new FakeTts().synthesizeSpeech();
         streams.set(text, audio.stream);
@@ -421,6 +432,7 @@ describe("TTSManager playback pipelining", () => {
     const gate = Promise.withResolvers<void>();
     const failure = new Error("second sentence failed");
     const { manager, ids, task, waitForAudio } = start(true, "One. Two.", {
+      id: "fake",
       async synthesizeSpeech(text) {
         if (text === "Two.") {
           await gate.promise;

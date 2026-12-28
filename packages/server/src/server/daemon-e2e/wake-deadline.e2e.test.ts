@@ -6,6 +6,7 @@ import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClient } from "../test-utils/fake-agent-client.js";
 import { ownerRequest } from "../test-utils/owner-request.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { readAllAgentTimelineItems } from "../agent/test-utils/read-timeline.js";
 
 const CHECK_MS = 300;
 /** Both tries of the check, and room for a slow test machine. */
@@ -137,7 +138,8 @@ test("a frozen host answers every caller with an error, and the next message wak
   // The chat shows the failure, and the agent that wrote hears about each message once.
   await expect
     .poll(
-      async () => (await agentManager.getTimeline(asleep)).map((item) => JSON.stringify(item)),
+      async () =>
+        (await readAllAgentTimelineItems(agentManager, asleep)).map((item) => JSON.stringify(item)),
       { timeout: BOUND_MS },
     )
     .toContainEqual(expect.stringMatching(/could not wake up/));

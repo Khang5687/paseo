@@ -1,0 +1,5 @@
+{
+  "pr": 707,
+  "title": "fix(app): words typed while a send from another window ends stay in the box",
+  "tests": ["packages/app/src/stores/draft-store/state.test.ts"]
+}

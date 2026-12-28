@@ -22,6 +22,7 @@ import {
   useIsCompactFormFactor,
 } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
+import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -138,6 +139,7 @@ function SidebarFullRow({
 }: SidebarHeaderRowProps) {
   const onLongPress = useContext(SidebarRowLongPressContext) ?? undefined;
   const isCompact = useIsCompactFormFactor();
+  const surfaceStyles = useSidebarSurfaceStyles();
   const [isHovered, setIsHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
@@ -159,12 +161,12 @@ function SidebarFullRow({
           accessible={false}
           focusable={false}
           style={styles.trailing}
-          highlightStyle={styles.rowPressed}
+          highlightStyle={surfaceStyles.selected}
         >
           {right}
         </PressHighlight>
       ),
-    [right, onPress],
+    [right, onPress, surfaceStyles.selected],
   );
 
   return (
@@ -173,7 +175,7 @@ function SidebarFullRow({
         style={[
           styles.row,
           variant === "compact" && styles.rowCompact,
-          isHighlighted && styles.rowHighlighted,
+          isHighlighted && surfaceStyles.hover,
         ]}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
@@ -190,7 +192,7 @@ function SidebarFullRow({
         accessibilityState={isActive && !isWeb ? SELECTED_STATE : undefined}
         aria-current={isActive && isWeb ? "page" : undefined}
         pressTargetStyle={styles.pressTarget}
-        highlightStyle={styles.rowPressed}
+        highlightStyle={surfaceStyles.selected}
         contentStyle={[styles.button, variant === "compact" && styles.buttonCompact]}
         actions={actionSlot}
       >
@@ -283,13 +285,6 @@ const styles = StyleSheet.create((theme) => {
       // the strip's bottom separator.
       minHeight: SIDEBAR_ONE_LINE_ROW_HEIGHT,
       borderRadius: theme.borderRadius.lg,
-    },
-    rowHighlighted: {
-      backgroundColor: theme.colors.surfaceSidebarHover,
-    },
-    // The workspace rows' pressed fill.
-    rowPressed: {
-      backgroundColor: theme.colors.surfaceSidebarSelected,
     },
     // The press target follows the row's corners, so the fill and the Android ripple do too.
     pressTarget: {

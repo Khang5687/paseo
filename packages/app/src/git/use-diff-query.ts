@@ -2,8 +2,9 @@ import { shareCheckoutDiff } from "./diff-sharing";
 import { useSessionStore } from "@/stores/session-store";
 import { useMemo } from "react";
 import { useRetainedPanelActive, useRetainedPanelOpensNext } from "@/components/retained-panel";
-import { useReplicaQuery } from "@/data/query";
 import { useFirstScreenAhead } from "./first-screen-ahead";
+import { skipToken } from "@tanstack/react-query";
+import { useHostQuery } from "@/data/host-query";
 import { checkoutDiffPushRoute } from "@/data/push-router";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
@@ -96,11 +97,15 @@ export function useCheckoutDiffQuery({
     queryEnabled && isConnected && cwd && !requiresUpdate && !comparisonError,
   );
 
-  const query = useReplicaQuery<CheckoutDiffQueryPayload>({
+  const query = useHostQuery<CheckoutDiffQueryPayload>({
+    serverId,
     queryKey,
+    read: skipToken,
+    dataShape: "value",
+    staleTimeMs: "untilInvalidated",
+    gcTime: Infinity,
     structuralSharing: shareCheckoutDiff,
     enabled: routeEnabled,
-    pushEvent: "checkout_diff_update",
     meta: checkoutDiffPushRoute({
       enabled: routeEnabled,
       serverId,

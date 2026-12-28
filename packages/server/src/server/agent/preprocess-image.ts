@@ -1,15 +1,14 @@
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import type { PhotonImage } from "@silvia-odwyer/photon-node";
+import { Worker } from "node:worker_threads";
+import pLimit from "p-limit";
 import type { Logger } from "pino";
-import { applyExifOrientation } from "./exif-orientation.js";
+import type { ClampedImage, ClampImageJob } from "./clamp-image-worker.js";
 import {
   isAnimatedContainer,
   readImageDimensions,
   sniffRasterMimeType,
   type ImageDimensions,
 } from "./image-dimensions.js";
-
-type Photon = typeof import("@silvia-odwyer/photon-node");
 
 export const MAX_IMAGE_DIMENSION = 2000;
 // Base64 length budget under the 5 MB provider ceiling.
@@ -18,10 +17,9 @@ export const MAX_IMAGE_BYTES = 4.5 * 1024 * 1024;
 export const MAX_SOURCE_PIXELS = 50_000_000;
 export const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 export const MAX_IMAGES_PER_PROMPT = 100;
+// The chat waits for its picture, so a thread that never answers must end. 48 MP takes 5 s.
+const CLAMP_TIMEOUT_MS = 60_000;
 
-const JPEG_QUALITIES = [80, 70, 55, 40];
-const SCALE_STEP = 0.75;
-const MIN_DIMENSION = 320;
 const PASSTHROUGH_MIME_TYPES = new Set(["image/gif", "image/svg+xml"]);
 
 export interface ImageAttachment {
@@ -32,6 +30,7 @@ export interface ImageAttachment {
 export interface ImageLimits {
   maxDimension?: number;
   maxBytes?: number;
+  timeoutMs?: number;
 }
 
 export interface ImageTooLargeErrorOptions {
@@ -115,139 +114,44 @@ function withCorrectedMimeType(
   return { data: image.data, mimeType: sniffedMimeType };
 }
 
-let photonLoad: Promise<Photon> | undefined;
+const FROM_SOURCE = import.meta.url.endsWith(".ts");
+const CLAMP_ENTRY = new URL(
+  FROM_SOURCE ? "./clamp-image-worker.ts" : "./clamp-image-worker.js",
+  import.meta.url,
+);
 
-// Pure-WASM codec (Electron builds with npmRebuild: false); lazy-loaded on first resize.
-function loadPhoton(): Promise<Photon> {
-  photonLoad ??= import("@silvia-odwyer/photon-node").then(
-    (mod) => (mod as { default?: Photon }).default ?? mod,
-  );
-  return photonLoad;
+// tsx registers itself on main threads only, so a source run brings its own loader.
+function sourceExecArgv(): string[] {
+  const loaderUrl = new URL("../../terminal/terminal-ts-loader.mjs", import.meta.url).href;
+  const importSource = `import { register } from "node:module"; register(${JSON.stringify(loaderUrl)});`;
+  return [
+    "--experimental-strip-types",
+    "--import",
+    `data:text/javascript,${encodeURIComponent(importSource)}`,
+  ];
 }
 
-function base64Length(byteLength: number): number {
-  return Math.ceil(byteLength / 3) * 4;
-}
-
-interface Encoded {
-  bytes: Uint8Array;
-  mimeType: string;
-}
-
-interface Clamped extends Encoded {
-  width: number;
-  height: number;
-}
-
-type EncodeAttempt = { fits: true; encoded: Encoded } | { fits: false; smallest: Encoded };
-
-function encodeWithinBudget(image: PhotonImage, maxBytes: number): EncodeAttempt {
-  const png = image.get_bytes();
-  if (base64Length(png.byteLength) <= maxBytes) {
-    return { fits: true, encoded: { bytes: png, mimeType: "image/png" } };
-  }
-  let jpeg: Uint8Array | undefined;
-  for (const quality of JPEG_QUALITIES) {
-    jpeg = image.get_bytes_jpeg(quality);
-    if (base64Length(jpeg.byteLength) <= maxBytes) {
-      return { fits: true, encoded: { bytes: jpeg, mimeType: "image/jpeg" } };
-    }
-  }
-  return { fits: false, smallest: { bytes: jpeg!, mimeType: "image/jpeg" } };
-}
-
-function fitWithin(width: number, height: number, max: number): [number, number] {
-  if (width <= max && height <= max) {
-    return [width, height];
-  }
-  const scale = max / Math.max(width, height);
-  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
-}
-
-function clampToBudget(options: {
-  photon: Photon;
-  decoded: PhotonImage;
-  target: [number, number];
-  maxBytes: number;
-  logger?: Logger;
-}): Clamped {
-  const { photon, decoded, maxBytes, logger } = options;
-  let [targetWidth, targetHeight] = options.target;
-  let smallest: Clamped | undefined;
-  let source = decoded;
-  try {
-    for (;;) {
-      const scaled =
-        source.get_width() === targetWidth && source.get_height() === targetHeight
-          ? source
-          : photon.resize(source, targetWidth, targetHeight, photon.SamplingFilter.Lanczos3);
-      if (source !== decoded && source !== scaled) {
-        source.free();
-      }
-      source = scaled;
-      const width = scaled.get_width();
-      const height = scaled.get_height();
-      const attempt = encodeWithinBudget(scaled, maxBytes);
-      if (attempt.fits) {
-        return { ...attempt.encoded, width, height };
-      }
-      if (!smallest || attempt.smallest.bytes.byteLength < smallest.bytes.byteLength) {
-        smallest = { ...attempt.smallest, width, height };
-      }
-      const nextWidth = Math.floor(targetWidth * SCALE_STEP);
-      const nextHeight = Math.floor(targetHeight * SCALE_STEP);
-      if (Math.min(nextWidth, nextHeight) < MIN_DIMENSION) {
-        break;
-      }
-      targetWidth = nextWidth;
-      targetHeight = nextHeight;
-    }
-  } finally {
-    if (source !== decoded) {
-      source.free();
-    }
-  }
-  const result = smallest!;
-  logger?.warn(
-    { bytes: result.bytes.byteLength, maxBytes },
-    "Image stays over the byte budget at the minimum size, sending it anyway",
-  );
-  return result;
-}
-
-function decodeAndClamp(options: {
-  photon: Photon;
-  input: Buffer;
-  dimensions: ImageDimensions;
-  mimeType: string;
-  maxDimension: number;
-  maxBytes: number;
-  logger?: Logger;
-}): Clamped {
-  const { photon, input } = options;
-  let decoded: PhotonImage | undefined;
-  try {
-    const raw = photon.PhotonImage.new_from_byteslice(input);
-    decoded = applyExifOrientation({ photon, image: raw, originalBytes: input });
-    if (decoded !== raw) {
-      raw.free();
-    }
-    return clampToBudget({
-      photon,
-      decoded,
-      target: fitWithin(decoded.get_width(), decoded.get_height(), options.maxDimension),
-      maxBytes: options.maxBytes,
-      logger: options.logger,
+/**
+ * Decoding and encoding a big picture takes about a second of computing, so it runs on a thread of
+ * its own. The thread ends with the picture, which gives back up to 200 MB of WASM memory.
+ */
+function clampOnThread(job: ClampImageJob, timeoutMs = CLAMP_TIMEOUT_MS): Promise<ClampedImage> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(CLAMP_ENTRY, {
+      workerData: job,
+      execArgv: FROM_SOURCE ? sourceExecArgv() : [],
     });
-  } catch (error) {
-    throw new ImageDecodeError({
-      mimeType: options.mimeType,
-      dimensions: options.dimensions,
-      cause: error,
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    const timer = setTimeout(() => {
+      reject(new Error(`Image worker took over ${timeoutMs} ms`));
+      void worker.terminate();
+    }, timeoutMs);
+    worker.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Image worker exited with ${code}`));
     });
-  } finally {
-    decoded?.free();
-  }
+  });
 }
 
 function assertPassthroughWithinLimits(params: {
@@ -337,16 +241,19 @@ export async function preprocessImage(options: PreprocessImageOptions): Promise<
     return withCorrectedMimeType(image, sniffedMimeType);
   }
 
-  const photon = await loadPhoton();
-  const clamped = decodeAndClamp({
-    photon,
-    input,
-    dimensions,
-    mimeType: effectiveMimeType,
-    maxDimension,
-    maxBytes,
-    logger,
-  });
+  let clamped: ClampedImage;
+  try {
+    clamped = await clampOnThread({ input, maxDimension, maxBytes }, options.limits?.timeoutMs);
+  } catch (cause) {
+    logger?.warn({ err: cause, width, height }, "Image could not be clamped");
+    throw new ImageDecodeError({ mimeType: effectiveMimeType, dimensions, cause });
+  }
+  if (!clamped.fits) {
+    logger?.warn(
+      { bytes: clamped.bytes.byteLength, maxBytes },
+      "Image stays over the byte budget at the minimum size, sending it anyway",
+    );
+  }
 
   logger?.info(
     {
@@ -370,6 +277,9 @@ export interface PreprocessImagesOptions {
   limits?: ImageLimits;
 }
 
+// One picture at a time, for memory.
+const inLine = pLimit(1);
+
 export async function preprocessImages(
   options: PreprocessImagesOptions,
 ): Promise<Array<ImageAttachment> | undefined> {
@@ -383,11 +293,13 @@ export async function preprocessImages(
   const processed: Array<ImageAttachment> = [];
   for (const image of images) {
     if (processed.length > 0) {
-      // Yield between synchronous WASM decodes so one prompt does not starve the daemon loop.
+      // Each picture's base64 is decoded here, so one prompt gives the daemon loop a turn between.
       await yieldToEventLoop();
     }
     processed.push(
-      await preprocessImage({ image, logger: options.logger, limits: options.limits }),
+      await inLine(() =>
+        preprocessImage({ image, logger: options.logger, limits: options.limits }),
+      ),
     );
   }
   return processed;

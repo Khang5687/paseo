@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
 import { act } from "react";
 import { makeMutable } from "react-native-reanimated";
@@ -10,7 +11,7 @@ import { Composer } from "@/composer";
 import { useAgentInputDraft } from "@/composer/draft/input-draft";
 import { useOutboxStore } from "@/composer/outbox/store";
 import { KeyboardShiftContext } from "@/keyboard/shift/internal/context";
-import { useDraftStore } from "@/stores/draft-store";
+import { keepDraftOnDevice, useDraftStore } from "@/stores/draft-store";
 import { useSessionStore } from "@/stores/session-store";
 import { makeChat, workFields } from "@/test/chat-family";
 import { createConnectedHostClient, createHostConnection } from "@/test/connected-host";
@@ -30,6 +31,7 @@ const FINISHED_RUN = { id: "run-1", label: "C1", exitCode: 0, lines: ["hello"], 
 
 const NO_KEYBOARD = {
   shift: makeMutable(0),
+  rawHeight: makeMutable(0),
   layoutShift: makeMutable(0),
   isMoving: makeMutable(false),
   bottomInset: makeMutable(0),
@@ -79,17 +81,26 @@ beforeAll(async () => {
 });
 afterAll(unmountFromApp);
 
+const DRAFT_KEY = `agent:${HOST}:${CHAT}`;
+const DICTATION_TARGET = { key: DRAFT_KEY, sendsTo: DRAFT_KEY, open: null };
+/** What the host does with the first message of a new chat, when the box is one of a new chat. */
+let makeNewChat: (() => Promise<void>) | null = null;
+const keepDraft = () => keepDraftOnDevice(DRAFT_KEY);
+
 function Chat() {
-  draft = useAgentInputDraft({ draftKey: `agent:${HOST}:${CHAT}` });
+  draft = useAgentInputDraft({ draftKey: DRAFT_KEY });
   return (
     <Composer
       agentId={CHAT}
       serverId={HOST}
+      dictationTarget={DICTATION_TARGET}
       isPaneFocused
       textSource={draft.textSource}
       onChangeText={draft.editText}
       onReplaceText={draft.replaceText}
       onReturnDraft={draft.returnDraft}
+      onKeepDraft={makeNewChat ? keepDraft : undefined}
+      onSubmitMessage={makeNewChat ?? undefined}
       textReplacement={draft.textReplacement}
       attachments={draft.attachments}
       onChangeAttachments={draft.setAttachments}
@@ -131,6 +142,7 @@ beforeEach(async () => {
   await page.viewport(1280, 800);
   sends = [];
   commands = [];
+  makeNewChat = null;
   connection.reconnect();
   useOutboxStore.setState({ entries: {}, waiting: {}, unanswered: {} });
   useDraftStore.setState({ drafts: {}, textReplacementRequestByDraftKey: {} });
@@ -441,4 +453,43 @@ it("a phone sends the second message with the button at once too", async () => {
   sends[0]!.accept();
   await waitForSends(2);
   expect(reached()).toEqual(["first", "second"]);
+});
+
+describe("the first message of a new chat", () => {
+  /** What the box holds when the app opens again. */
+  const saved = async () => {
+    const { state } = JSON.parse((await AsyncStorage.getItem("paseo-drafts"))!);
+    const record = state.drafts[DRAFT_KEY];
+    return record?.lifecycle === "active" ? record.input.text : "";
+  };
+  let end: { accept: () => void; refuse: (error: Error) => void };
+
+  async function send(text: string) {
+    makeNewChat = () =>
+      new Promise((accept, refuse) => {
+        end = { accept, refuse };
+      });
+    await openChat();
+    await enter(text);
+    await expect.poll(shown).toBe("");
+    // The store waits 200 ms between two writes.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
+  }
+
+  it("is still on the device until the host has the chat", async () => {
+    await send("first");
+    expect(await saved()).toBe("first");
+    await act(async () => end.accept());
+    await expect.poll(saved).toBe("");
+    expect(shown()).toBe("");
+  });
+
+  it("comes back once when the host makes no chat", async () => {
+    await send("first");
+    await act(async () => end.refuse(new Error("The disk is full")));
+    await expect.poll(shown).toBe("first");
+    expect(await saved()).toBe("first");
+    await settle();
+    expect(await saved()).toBe("first");
+  });
 });

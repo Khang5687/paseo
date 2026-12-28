@@ -56,6 +56,8 @@ vi.mock("@mattermost/react-native-paste-input", async () => {
 });
 
 const NOTHING: [] = [];
+const getNothing = () => NOTHING;
+const DICTATION_TARGET = { key: "draft", sendsTo: "draft", open: null };
 const LINES = { lineHeight: 20 };
 const noop = () => {};
 
@@ -99,7 +101,9 @@ function Screen({ height, text, room }: { height: number; text: string; room?: n
                   onChangeText={noop}
                   onSubmit={noop}
                   attachments={NOTHING}
-                  attachmentMenuItems={NOTHING}
+                  getAttachmentMenuItems={getNothing}
+                  dictationTarget={DICTATION_TARGET}
+                  muteAudioWhileDictating={false}
                   cwd="/workspace"
                   client={null}
                   sendShortcut="enter"

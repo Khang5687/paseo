@@ -26,6 +26,7 @@ import { availableCommandCenterTabs } from "@/command-center/tabs";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { ToastProvider } from "@/contexts/toast-context";
 import { CoreActionsProvider } from "@/core-actions";
+import { DragProvider } from "@/dnd";
 import { i18n } from "@/i18n/i18next";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
@@ -499,10 +500,12 @@ function OverlayHosts({ children }: { children: React.ReactNode }) {
     <CoreActionsProvider>
       <ToastProvider>
         <PortalProvider>
-          <BottomSheetModalProvider>
-            {children}
-            <PortalHost name="modal" />
-          </BottomSheetModalProvider>
+          <DragProvider>
+            <BottomSheetModalProvider>
+              {children}
+              <PortalHost name="modal" />
+            </BottomSheetModalProvider>
+          </DragProvider>
         </PortalProvider>
       </ToastProvider>
     </CoreActionsProvider>

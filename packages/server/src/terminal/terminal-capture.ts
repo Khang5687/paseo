@@ -1,5 +1,4 @@
 import stripAnsi from "strip-ansi";
-import type { IBuffer } from "@xterm/headless";
 
 export interface CaptureTerminalLinesOptions {
   start?: number;
@@ -42,8 +41,7 @@ function resolveCaptureLineIndex(
 }
 
 /**
- * Where capture reads its text from. Both VT engines present their rows this way, so one
- * policy decides which rows a capture returns.
+ * Where capture reads its text from, so one policy decides which rows a capture returns.
  */
 export interface TerminalRowSource {
   /** Rows in history plus the screen. */
@@ -94,50 +92,4 @@ export function lastOutputLines(logicalLines: readonly string[], limit: number):
     last -= 1;
   }
   return logicalLines.slice(first, last).slice(-limit);
-}
-
-export function bufferRowSource(buffer: IBuffer): TerminalRowSource {
-  return {
-    totalRows: buffer.length,
-    readRows(startRow, endRow, joinWrapped) {
-      if (joinWrapped) {
-        return bufferLogicalLines(buffer, startRow, endRow).map((line) => line.trimEnd());
-      }
-      const rows: string[] = [];
-      for (let row = startRow; row <= endRow; row++) {
-        rows.push(buffer.getLine(row)!.translateToString(true).trimEnd());
-      }
-      return rows;
-    },
-  };
-}
-
-/** Screen rows with each soft-wrapped continuation joined onto the row it continues. */
-export function bufferLogicalLines(
-  buffer: IBuffer,
-  startRow = 0,
-  endRow = buffer.length - 1,
-): string[] {
-  const logicalLines: string[] = [];
-  for (let row = startRow; row <= endRow; row++) {
-    const line = buffer.getLine(row);
-    if (!line) {
-      continue;
-    }
-
-    const text = line.translateToString(true);
-    if (line.isWrapped && logicalLines.length > 0) {
-      logicalLines[logicalLines.length - 1] += text;
-      continue;
-    }
-    logicalLines.push(text);
-  }
-  return logicalLines;
-}
-
-export function hasBufferOutput(buffer: IBuffer): boolean {
-  for (let row = 0; row < buffer.length; row++) {
-    if (buffer.getLine(row)?.translateToString(true).trim()) return true;
-  }
-  return false;
 }

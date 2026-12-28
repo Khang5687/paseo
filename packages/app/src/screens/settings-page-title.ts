@@ -42,5 +42,7 @@ export function settingsPageTitleKey(view: SettingsView): string {
       return HOST_SECTION_TITLE_KEYS.projects;
     case "provider":
       return HOST_SECTION_TITLE_KEYS.providers;
+    case "agentProfile":
+      return HOST_SECTION_TITLE_KEYS["agent-profiles"];
   }
 }

@@ -10,10 +10,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { SidebarModelProvider, SidebarWorkspaceList } from "@/components/sidebar/workspaces";
-import type { DraggableListProps } from "@/components/draggable-list.types";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { ToastProvider } from "@/contexts/toast-context";
 import { CoreActionsProvider } from "@/core-actions";
+import type * as Dnd from "@/dnd";
+import { DragProvider, type SortableListProps } from "@/dnd";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -24,29 +25,24 @@ import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { seedRuntimeWorkspaces, seedSessionWorkspaces } from "@/test/seed-session";
 import { WindowChromeProvider } from "@/utils/desktop-window";
 
-// Rows the drag lists went over. A list that renders asks every row for its key, whether or not the
-// row's own content is memoized; the wrappers around each row are what made this slow.
+// Rows the drag lists rendered, whether or not the row's own content is memoized; the wrappers
+// around each row are what made this slow.
 const rows = vi.hoisted(() => ({ visited: 0 }));
 
-// Phones build the sidebar from the native list and its patched source, so this file runs those in
-// the browser instead of the web list. The package's web entry is the unpatched build.
-vi.mock("react-native-draggable-flatlist", () =>
-  vi.importActual("react-native-draggable-flatlist/src"),
-);
 vi.mock("expo-haptics", () => ({ selectionAsync: async () => {}, impactAsync: async () => {} }));
-vi.mock("@/components/draggable-list", async () => {
-  const { DraggableList } = await import("@/components/draggable-list.native");
-  function CountedDraggableList<T>({ keyExtractor, ...props }: DraggableListProps<T>) {
-    const counted = React.useCallback<DraggableListProps<T>["keyExtractor"]>(
-      (item, index) => {
+vi.mock("@/dnd", async (importOriginal) => {
+  const dnd = await importOriginal<typeof Dnd>();
+  function CountedSortableList<T>({ renderItem, ...props }: SortableListProps<T>) {
+    const counted = React.useCallback<SortableListProps<T>["renderItem"]>(
+      (info) => {
         rows.visited += 1;
-        return keyExtractor(item, index);
+        return renderItem(info);
       },
-      [keyExtractor],
+      [renderItem],
     );
-    return <DraggableList {...props} keyExtractor={counted} />;
+    return <dnd.SortableList {...props} renderItem={counted} />;
   }
-  return { DraggableList: CountedDraggableList };
+  return { ...dnd, SortableList: CountedSortableList };
 });
 
 const SERVER = "srv-open-close";
@@ -128,7 +124,9 @@ function PhoneScreen({ children }: PropsWithChildren) {
       <ViewportProvider>
         <CompactViewportContext.Provider value>
           <WindowChromeProvider>
-            <PortalProvider>{children}</PortalProvider>
+            <PortalProvider>
+              <DragProvider>{children}</DragProvider>
+            </PortalProvider>
           </WindowChromeProvider>
         </CompactViewportContext.Provider>
       </ViewportProvider>

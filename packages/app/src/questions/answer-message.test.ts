@@ -79,7 +79,7 @@ it("rule: an answer I take back is not sent, on any of my devices, and my files 
         expect(card.files).toEqual(files);
         // This device against the host's older copy, and another device's older copy against it.
         for (const shown of [card, resolveAnswer(card, before), resolveAnswer(before, card)]) {
-          const lines = buildAnswerMessage([question("Q1", "Shape", "square")], () => shown);
+          const lines = buildAnswerMessage([question("Q1", "Shape", "square")], () => shown, true);
           if (answer === "") {
             expect(lines).toBeNull();
             continue;
@@ -147,11 +147,11 @@ describe("buildAnswerMessage", () => {
         files: [{ id: "u1", fileName: "order.png", mimeType: "image/png", size: 3, path: "/u1" }],
       },
     };
-    const message = buildAnswerMessage(questions, (entry) => answers[entry.id]);
+    const message = buildAnswerMessage(questions, (entry) => answers[entry.id], true);
     expect(message?.text).toBe(
       [
         "Q100 (Strip icons) round, like the avatars",
-        'Q104 (Sidebar order) yes: the agent\'s pick "newest first" [files: order.png]',
+        'Q104 (Sidebar order) go with the agent\'s pick "newest first" [files: order.png]',
       ].join("\n"),
     );
     // The skipped card stays open: the message does not name it.
@@ -161,16 +161,20 @@ describe("buildAnswerMessage", () => {
 
   it("sends nothing while no card is answered, and treats blank text as unanswered", () => {
     expect(
-      buildAnswerMessage(questions, () => ({ pick: false, text: "  ", updatedAt: 1 })),
+      buildAnswerMessage(questions, () => ({ pick: false, text: "  ", updatedAt: 1 }), true),
     ).toBeNull();
   });
 
   it("names a question without a label by its title", () => {
-    const message = buildAnswerMessage([question("ship-it", "Ship it", null, null)], () => ({
-      pick: true,
-      text: "",
-      updatedAt: 1,
-    }));
+    const message = buildAnswerMessage(
+      [question("ship-it", "Ship it", null, null)],
+      () => ({
+        pick: true,
+        text: "",
+        updatedAt: 1,
+      }),
+      true,
+    );
     expect(message?.text).toBe("(Ship it) yes");
   });
 });
@@ -187,18 +191,18 @@ describe("buildCopyAnswersText", () => {
     const other = [question("Q200", "Beta layout", "grid")];
     expect(
       buildCopyAnswersText([
-        { title: "Alpha chat", messages: [buildAnswerMessage(questions, answerFor)] },
-        { title: "Quiet chat", messages: [buildAnswerMessage(other, () => undefined)] },
-        { title: "Beta chat", messages: [buildAnswerMessage(other, answerFor)] },
+        { title: "Alpha chat", messages: [buildAnswerMessage(questions, answerFor, true)] },
+        { title: "Quiet chat", messages: [buildAnswerMessage(other, () => undefined, true)] },
+        { title: "Beta chat", messages: [buildAnswerMessage(other, answerFor, true)] },
       ]),
     ).toBe(
       [
         "Alpha chat",
         "Q100 (Strip icons) round, like the avatars",
-        'Q104 (Sidebar order) yes: the agent\'s pick "newest first"',
+        'Q104 (Sidebar order) go with the agent\'s pick "newest first"',
         "",
         "Beta chat",
-        'Q200 (Beta layout) yes: the agent\'s pick "grid"',
+        'Q200 (Beta layout) go with the agent\'s pick "grid"',
       ].join("\n"),
     );
   });
@@ -218,7 +222,7 @@ describe("taking an answer back", () => {
     expect(cleared).toEqual({ pick: false, text: "", files: [file] });
     const answer = { ...togglePick(picked), updatedAt: 2 };
     expect(isQuestionAnswered(answer)).toBe(false);
-    expect(buildAnswerMessage(questions, () => answer)).toBeNull();
+    expect(buildAnswerMessage(questions, () => answer, true)).toBeNull();
   });
 
   it("a lit pick tapped again is taken back; an unlit one is picked", () => {

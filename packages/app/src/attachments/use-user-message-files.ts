@@ -6,7 +6,7 @@ import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention
 import { persistAttachmentFromBytes } from "@/attachments/service";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { createPreviewAttachmentId, getFileNameFromPath } from "@/attachments/utils";
-import { useFetchQueries } from "@/data/query";
+import { useHostQueries } from "@/data/host-query";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import type { DaemonUploadedImageAttachment, UserMessageImageAttachment } from "@/types/stream";
 
@@ -45,7 +45,6 @@ export function chooseMessageImages(sources: {
  */
 export function useUserMessageFiles(input: {
   serverId?: string;
-  client?: Pick<DaemonClient, "readFile"> | null;
   localImages: readonly AttachmentMetadata[];
   hasLocalAttachments: boolean;
   attachmentFiles: readonly UserMessageAttachmentFile[] | undefined;
@@ -68,7 +67,6 @@ export function useUserMessageFiles(input: {
   const hasLocalImages = localImages.length > 0;
   const hostImages = useHostMessageImages({
     serverId: input.serverId,
-    client: input.client,
     files: hasLocalImages ? NO_FILES : imageFiles,
   });
   const shown: ReadonlyArray<AttachmentMetadata | null> = hasLocalImages ? localImages : hostImages;
@@ -92,17 +90,16 @@ export function useUserMessageFiles(input: {
 /** One entry per file, in order: its local copy once read, or null while loading or missing. */
 function useHostMessageImages(input: {
   serverId?: string;
-  client?: Pick<DaemonClient, "readFile"> | null;
   files: readonly UserMessageAttachmentFile[];
 }): Array<AttachmentMetadata | null> {
-  const { serverId, client, files } = input;
+  const { serverId, files } = input;
   const reads = useMemo(
     () =>
       files.map((file) => {
         const key = `host-message-image:${serverId ?? "unknown-server"}:${file.path}`;
         const target = resolveFilePreviewReadTarget({ path: file.path });
-        const locate = async (): Promise<AttachmentMetadata> => {
-          if (!client || !target) throw new Error("Image unavailable");
+        const locate = async (client: DaemonClient): Promise<AttachmentMetadata> => {
+          if (!target) throw new Error("Image unavailable");
           const read = await client.readFile(target.cwd, target.path);
           if (read.kind !== "image") throw new Error("Image unavailable");
           return await persistAttachmentFromBytes({
@@ -121,17 +118,16 @@ function useHostMessageImages(input: {
         };
         return { key, locate };
       }),
-    [client, files, serverId],
+    [files, serverId],
   );
-  const results = useFetchQueries(
+  const results = useHostQueries(
     reads.map((read) => ({
+      serverId,
       queryKey: ["hostMessageImage", read.key],
-      // The key holds no client, so wait for one: a read that failed without it would not rerun.
-      enabled: client != null,
       immutableWhen: () => true,
-      dataShape: "value",
+      dataShape: "value" as const,
       gcTime: 0,
-      queryFn: () => hostImageCopies.acquire(read.key, read.locate),
+      read: (client) => hostImageCopies.acquire(read.key, () => read.locate(client)),
     })),
   );
   useEffect(() => {

@@ -11,7 +11,6 @@ import {
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import X from "lucide-react-native/icons/x";
 import { useTranslation } from "react-i18next";
 import type { AttachmentMetadata } from "@/attachments/types";
 import {
@@ -20,6 +19,10 @@ import {
 } from "@/attachments/use-attachment-preview-url";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { Button } from "@/components/ui/button";
+import { FLOATING_RAIL } from "@/components/ui/floating-control";
+import { Icon } from "@/components/ui/icon";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
+import { ToolbarChrome, ToolbarPill } from "@/components/ui/toolbar-chrome";
 import { isWeb } from "@/constants/platform";
 import { SPACING } from "@/styles/theme";
 import { WindowChromeRootRegion } from "@/utils/desktop-window";
@@ -46,7 +49,27 @@ interface AttachmentLightboxProps {
   bottomAction?: LightboxBottomAction;
 }
 
+function LightboxTopRow({ label, onClose }: { label: string; onClose: () => void }) {
+  return (
+    <View pointerEvents="box-none" style={styles.topRow} testID="attachment-lightbox-top-row">
+      <ToolbarChrome bareChromeScope="header-island">
+        <ToolbarPill testID="attachment-lightbox-close-pill">
+          <LightboxCloseButton label={label} onClose={onClose} />
+        </ToolbarPill>
+      </ToolbarChrome>
+    </View>
+  );
+}
+
 const LIGHTBOX_FIT = { padding: SPACING[4], maxWidth: 960, maxHeight: 640 };
+
+function LightboxCloseButton({ label, onClose }: { label: string; onClose: () => void }) {
+  return (
+    <ToolbarButton size="large" label={label} onPress={onClose} testID="attachment-lightbox-close">
+      <Icon name="close" bareTone="onDarkBackdrop" />
+    </ToolbarButton>
+  );
+}
 
 export function AttachmentLightbox({ source, onClose, bottomAction }: AttachmentLightboxProps) {
   const { t } = useTranslation();
@@ -93,18 +116,6 @@ export function AttachmentLightbox({ source, onClose, bottomAction }: Attachment
     onKeyDown: handleOverlayKeyDown,
   });
 
-  const actions = useMemo(
-    () => [
-      {
-        icon: X,
-        label: t("message.attachments.closeImage"),
-        onPress: onClose,
-        testID: "attachment-lightbox-close",
-      },
-    ],
-    [onClose, t],
-  );
-
   const handleImageError = useCallback(() => setErrored(true), []);
 
   if (!open) {
@@ -121,14 +132,17 @@ export function AttachmentLightbox({ source, onClose, bottomAction }: Attachment
         onPress={onClose}
         style={styles.backdrop}
       />
-      <LightboxImageArea bottomAction={!failed && url ? bottomAction : undefined}>
+      <LightboxImageArea
+        closeLabel={t("message.attachments.closeImage")}
+        onClose={onClose}
+        bottomAction={!failed && url ? bottomAction : undefined}
+      >
         {failed ? (
           <Text style={styles.errorText}>{t("message.attachments.imageLoadFailed")}</Text>
         ) : null}
         {!failed && url ? (
           <ZoomableImage
             accessibilityLabel={t("composer.attachments.openImage")}
-            actions={actions}
             contentSize={contentSize}
             fit={LIGHTBOX_FIT}
             onError={handleImageError}
@@ -159,9 +173,13 @@ export function AttachmentLightbox({ source, onClose, bottomAction }: Attachment
 }
 
 function LightboxImageArea({
+  closeLabel,
+  onClose,
   children,
   bottomAction,
 }: {
+  closeLabel: string;
+  onClose: () => void;
   children: ReactNode;
   bottomAction: LightboxBottomAction | undefined;
 }) {
@@ -180,6 +198,7 @@ function LightboxImageArea({
   );
   return (
     <View pointerEvents="box-none" style={style}>
+      <LightboxTopRow label={closeLabel} onClose={onClose} />
       <View pointerEvents="box-none" style={styles.imageArea}>
         {children}
       </View>
@@ -219,6 +238,14 @@ const styles = StyleSheet.create((theme) => ({
     left: 0,
     right: 0,
     bottom: 0,
+  },
+  topRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    paddingHorizontal: FLOATING_RAIL,
+    paddingTop: theme.spacing[2],
+    flexShrink: 0,
   },
   imageArea: {
     flex: 1,
