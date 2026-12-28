@@ -12,6 +12,15 @@ cp ~/Library/Logs/DiagnosticReports/*.ips "$OUT/"
 export PICTURES=0
 run clean
 run plugin off
+run list
+find ~/Library -maxdepth 4 -iname '*paseo*' -not -path '*/Caches/com.apple*' 2> /dev/null
+find ~/Library/Application\ Support -ipath '*gpui*' -maxdepth 4 -exec ls -lad {} + 2> /dev/null | head -40
+# The native app starts from nothing again.
+mkdir -p "$RUNNER_TEMP/old"
+for dir in ~/Library/Application\ Support/*gpui* ~/Library/Preferences/sh.paseo.gpui* ~/Library/Caches/*gpui*; do
+  [[ -e $dir ]] && mv "$dir" "$RUNNER_TEMP/old/$RANDOM"
+done
+run list
 run calibrate || exit
 run profile
 run quitting

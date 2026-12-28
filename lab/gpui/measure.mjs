@@ -850,7 +850,46 @@ async function clean() {
   await client.close();
 }
 
+/** Opens apps we have no driver for: what do they show, and does their address open a chat? */
+async function show() {
+  for (const name of ["gpui", "electron"]) {
+    const { app } = APPS[name];
+    try {
+      await tell("act", "open", "-n", "-a", app);
+      await windowOf(app);
+      await sleep(15_000);
+      await tell("shot", `show-${name}.png`);
+      execFileSync("open", [
+        "-a",
+        app,
+        `paseo://h/${seed.serverId}/workspace/${seed.chats.writerOpen.workspaceId}`,
+      ]);
+      await sleep(6000);
+      await tell("shot", `show-${name}-chat.png`);
+      log(`show ${name} ${JSON.stringify(memory(app))}`);
+      await quit(app);
+    } catch (error) {
+      log(`show ${name}: ${error.stack}`);
+    }
+  }
+}
+
+/** The native app's chat list after a restart: how many chats, and what its log says. */
+async function list() {
+  for (const wait of [15_000, 45_000]) {
+    const app = await openGpui();
+    await sleep(wait);
+    const rows = (await app.rects("sidebar-workspace-row-")).length;
+    log(`  chats in the list after ${wait / 1000} s: ${rows}`);
+    await app.shot(path.join(out, `list-${wait}.png`));
+    writeFileSync(path.join(out, `list-${wait}.json`), JSON.stringify(await app.logs(), null, 1));
+    await app.close();
+  }
+}
+
 const phases = {
+  show,
+  list,
   clean,
   quitting,
   calibrate,
