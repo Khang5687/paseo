@@ -394,6 +394,11 @@ async function calibrate() {
       if (!first) throw new Error("no chat rows; see the pictures");
       await app.click(first);
       await sleep(5000);
+      if (!(await rectOf(app, "agent-chat-scroll", 4))) {
+        log(`${name}: the first click opened no chat, once more`);
+        await app.tapId(rowId("longA"));
+        await sleep(5000);
+      }
       places[name] = {};
       for (const key of Object.keys(seed.chats))
         places[name][key] = await rectOf(app, rowId(key), 2);
