@@ -153,8 +153,8 @@ test("runs an untagged one-liner by tap and reattaches after reload", async ({ p
   const agent = await openSeededChat(page);
   try {
     const runButtons = page.getByTestId("code-block-run");
-    // Two untagged commands, four sh and two bash; the output block and the ts fence get no Run.
-    await expect(runButtons).toHaveCount(8);
+    // Two untagged commands, five sh and two bash; the output block and the ts fence get no Run.
+    await expect(runButtons).toHaveCount(9);
     await expect(page.getByTestId("code-run-risk")).toHaveText("Runs as admin");
     const firstRun = await runButtons.first().boundingBox();
     expect(firstRun?.height).toBeGreaterThanOrEqual(44);
