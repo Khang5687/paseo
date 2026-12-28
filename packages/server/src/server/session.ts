@@ -606,6 +606,11 @@ type FetchAgentsResponsePayload = Extract<
   { type: "fetch_agents_response" }
 >["payload"];
 type FetchAgentsResponseEntry = FetchAgentsResponsePayload["entries"][number];
+/** An entry of a page, with the agent as it was listed: the next page continues from that. */
+interface MatchedAgent {
+  listed: ListedAgent;
+  entry: FetchAgentsResponseEntry;
+}
 type FetchAgentsResponsePageInfo = FetchAgentsResponsePayload["pageInfo"];
 type AgentUpdatesFilter = FetchAgentsRequestFilter;
 type CreateAgentRequestMessage = Extract<SessionInboundMessage, { type: "create_agent_request" }>;
@@ -8718,12 +8723,12 @@ export class Session {
     filter: AgentUpdatesFilter | undefined;
     includeProjectless: boolean;
     search?: string;
-  }): Promise<FetchAgentsResponseEntry[]> {
+  }): Promise<MatchedAgent[]> {
     const { candidates, limit, getPlacement, filter, includeProjectless, search } = params;
     const matchesSearch = search
       ? prepareAgentHistoryQuery(search, { oneWorkspace: Boolean(filter?.workspaceId) })
       : null;
-    const matchedEntries: FetchAgentsResponseEntry[] = [];
+    const matchedEntries: MatchedAgent[] = [];
     let start = 0;
     let archivedReads = 0;
     while (start < candidates.length && matchedEntries.length <= limit) {
@@ -8744,30 +8749,30 @@ export class Session {
             if (!matchesSearch({ agent: named, project: resolved.project, workspace })) return null;
           }
           const agent = await candidate.load();
-          return agent && { agent, project: resolved.project };
+          return agent && { listed: candidate, entry: { agent, project: resolved.project } };
         }),
       );
       // Archived records come from the database, so a long page of them lets other work in between.
       // Active agents are in memory. Their list is a sequenced snapshot, which a pause could reorder.
-      archivedReads += batchEntries.filter((entry) => entry?.agent.archivedAt).length;
+      archivedReads += batchEntries.filter((match) => match?.entry.agent.archivedAt).length;
       if (archivedReads >= 25) {
         archivedReads = 0;
         await yieldToEventLoop();
       }
-      for (const entry of batchEntries) {
-        if (!entry) {
+      for (const match of batchEntries) {
+        if (!match) {
           continue;
         }
         if (
           !matchesAgentUpdatesFilter({
-            agent: entry.agent,
-            project: entry.project,
+            agent: match.entry.agent,
+            project: match.entry.project,
             filter,
           })
         ) {
           continue;
         }
-        matchedEntries.push(entry);
+        matchedEntries.push(match);
         if (matchedEntries.length > limit) {
           break;
         }
@@ -8872,7 +8877,7 @@ export class Session {
       firstBatchSize: limit + 1,
     });
     const getPlacement = this.createAgentPlacementLookup(null);
-    const matched: FetchAgentsResponseEntry[] = [];
+    const matched: MatchedAgent[] = [];
     for await (const candidates of scan) {
       const found = await this.collectFetchAgentsEntries({
         candidates,
@@ -8890,22 +8895,20 @@ export class Session {
 
   /** `matched` holds one entry more than `limit` when there is a next page. */
   private fetchAgentsPage(input: {
-    matched: FetchAgentsResponseEntry[];
+    matched: MatchedAgent[];
     limit: number;
     sort: SortSpec<FetchAgentsRequestSort["key"]>[];
     cursorToken: string | undefined;
     totalCount?: number;
   }): { entries: FetchAgentsResponseEntry[]; pageInfo: FetchAgentsResponsePageInfo } {
     const { matched, limit, sort, cursorToken, totalCount } = input;
-    const entries = matched.slice(0, limit);
+    const page = matched.slice(0, limit);
     const hasMore = matched.length > limit;
+    const last = page.at(-1);
     return {
-      entries,
+      entries: page.map(({ entry }) => entry),
       pageInfo: {
-        nextCursor:
-          hasMore && entries.length > 0
-            ? this.agentsPager.encode(entries[entries.length - 1].agent, sort)
-            : null,
+        nextCursor: hasMore && last ? this.agentsPager.encode(last.listed, sort) : null,
         prevCursor: cursorToken ?? null,
         hasMore,
         ...(totalCount !== undefined ? { totalCount } : {}),

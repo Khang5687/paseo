@@ -3698,7 +3698,11 @@ function databaseAgentSession(
   return { session, store };
 }
 
-async function historySession(ids: string[], registeredProviders: string[]) {
+async function historySession(
+  ids: string[],
+  registeredProviders: string[],
+  onProjected?: (id: string) => void,
+) {
   const emitted: SessionOutboundMessage[] = [];
 
   const historyCwd = path.resolve("/tmp/history");
@@ -3723,7 +3727,10 @@ async function historySession(ids: string[], registeredProviders: string[]) {
 
   const projected: string[] = [];
   const { session, store } = databaseAgentSession(registeredProviders, {
-    onStoredProjection: (id) => projected.push(id),
+    onStoredProjection: (id) => {
+      projected.push(id);
+      onProjected?.(id);
+    },
   });
   await store(
     ...ids.map((id) => ({
@@ -3809,6 +3816,43 @@ test("a sorted page of archived agents lets other work in between, a page of act
   expect(archivedPage.ids).toEqual(archived);
   expect(Math.max(...archivedPage.reads)).toBeLessThanOrEqual(25);
   expect(await readsPerTurn({})).toEqual({ reads: [60], ids: active });
+});
+
+test("the next page follows on when the last agent of a page is unarchived before it is read", async () => {
+  const ids = Array.from({ length: 60 }, (_, i) => String(i).padStart(3, "0"));
+  let unarchived: Promise<void> | undefined;
+  // The page reads 25 records, pauses, and reads its last one, 029, after the pause.
+  const { session, emitted, store } = await historySession(ids, ["codex"], (id) => {
+    if (id !== "024") return;
+    unarchived ??= store(
+      makeStoredAgent({
+        id: "029",
+        workspaceId: "ws-history",
+        cwd: path.resolve("/tmp/history"),
+        updatedAt: "2026-03-03T12:00:00.000Z",
+        status: "idle",
+      }),
+    );
+  });
+  session.updateClientCapabilities({ [CLIENT_CAPS.projectlessWorkspaces]: true });
+  async function page(cursor?: string) {
+    await session.handleMessage({
+      type: "fetch_agent_history_request",
+      requestId: "page",
+      page: { limit: 30, ...(cursor ? { cursor } : {}) },
+      sort: [{ key: "updated_at", direction: "desc" }],
+    });
+    const response = emitted.pop();
+    if (response?.type !== "fetch_agent_history_response") throw Error(JSON.stringify(response));
+    return response.payload;
+  }
+
+  const first = await page();
+  await unarchived;
+  expect(first.entries.map(({ agent }) => agent.id)).toEqual(ids.slice(0, 30));
+  expect(first.entries.at(-1)?.agent.archivedAt).toBeFalsy();
+  const second = await page(first.pageInfo.nextCursor!);
+  expect(second.entries.map(({ agent }) => agent.id)).toEqual(ids.slice(30));
 });
 
 test("fetch_agent_history_request pages tied archives from an unavailable provider", async () => {
