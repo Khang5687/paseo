@@ -44,6 +44,7 @@ import { getDefaultMarkdownClipboardEnvironment } from "@/utils/rich-clipboard-d
 import { formatDuration, formatMessageTimestamp } from "@/utils/time";
 import { useToolCallExpanded } from "@/tool-calls/expansion-context";
 import { useToolCallPresentation } from "@/tool-calls/use-tool-call-presentation";
+import { useIsReallyRunning } from "@/tool-calls/running-context";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type {
@@ -1905,7 +1906,7 @@ export const ExpandableBadge = memo(function ExpandableBadge({
   onToggle,
   onOpenFile,
   renderDetails,
-  isLoading = false,
+  isLoading: saysLoading = false,
   isError = false,
   isLastInSequence = false,
   disableOuterSpacing,
@@ -1913,6 +1914,7 @@ export const ExpandableBadge = memo(function ExpandableBadge({
   testID,
 }: ExpandableBadgeProps) {
   const { t } = useTranslation();
+  const isLoading = useIsReallyRunning(saysLoading);
   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
   const { finePointer } = usePointerCapabilities();
   const [isHovered, setIsHovered] = useState(false);

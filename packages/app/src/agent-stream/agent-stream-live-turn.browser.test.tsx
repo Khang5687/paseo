@@ -298,6 +298,23 @@ describe("AgentStreamView flat live turn", () => {
     });
   });
 
+  it("stops the shimmer of a call that never reported its end once the chat stops working", async () => {
+    const agentId = "agent-stopped-call";
+    const prompt = userPrompt("u1", "Fix webhook timeout");
+    const finished = shellTool("c1", "npm test");
+    const data = { ...finished.payload.data, status: "running" as const };
+    const call: ToolCallItem = { ...finished, payload: { source: "agent", data } };
+    const shimmer = () => container.querySelector('[data-testid="label-shimmer"]');
+
+    mountStream(<AgentStreamView {...baseProps(agentId, [prompt, call], [], true)} />);
+    await vi.waitFor(() => expect(shimmer()).not.toBeNull());
+
+    renderLive(baseProps(agentId, [prompt, call], [], false));
+
+    expect(container.textContent).toContain("npm test");
+    expect(shimmer()).toBeNull();
+  });
+
   it("leaves a turn as it ran when the reader had a tool call open at turn end", async () => {
     const agentId = "agent-flat-open-call";
     const prompt = userPrompt("u1", "Fix webhook timeout");
