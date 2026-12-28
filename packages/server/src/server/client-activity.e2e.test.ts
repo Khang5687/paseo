@@ -10,6 +10,7 @@ import {
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "./test-utils/paseo-daemon.js";
 import { DaemonClient } from "./test-utils/daemon-client.js";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
+import { SCREEN_CHECK_DELAY_MS, SCREEN_CHECK_TIMEOUT_MS } from "./screen-checks.js";
 import type { AgentSnapshotPayload } from "./messages.js";
 import {
   createPushNotifications,
@@ -83,6 +84,25 @@ describe("client activity tracking", () => {
     await client.connect();
     await client.observeEvents(["agent_attention_required"], { notifications: true }).ready;
     return client;
+  }
+
+  /** A desktop app; null does not answer. Returns the questions it got. */
+  async function answerScreenChecks(
+    client: DaemonClient,
+    locked: boolean | null,
+  ): Promise<string[]> {
+    const asked: string[] = [];
+    const feed = client.observeEvents(["client.screen.check.request"]);
+    feed.subscribe({
+      snapshot: () => {},
+      update: (message) => {
+        if (message.type !== "client.screen.check.request") return;
+        asked.push(message.payload.requestId);
+        if (locked !== null) client.answerScreenCheck(message.payload.requestId, locked);
+      },
+    });
+    await feed.ready;
+    return asked;
   }
 
   async function createAgent(params: {
@@ -596,50 +616,36 @@ describe("client activity tracking", () => {
       120000,
     );
 
-    test("pushes an alert that went to a computer when its screen turns out to be off", async () => {
-      client1 = await createClient(); // the sender, never a recipient: no heartbeat
-      client2 = await createClient(); // desktop app
+    test.each([
+      { screen: "is locked", locked: true, watching: false, pushes: 1 },
+      { screen: "is locked with the chat open", locked: true, watching: true, pushes: 1 },
+      { screen: "can be seen", locked: false, watching: false, pushes: 0 },
+      { screen: "does not answer", locked: null, watching: false, pushes: 1 },
+    ])(
+      "$pushes push for an alert that went to a computer whose screen $screen",
+      async ({ locked, watching, pushes }) => {
+        client1 = await createClient(); // the sender, never a recipient: no heartbeat
+        client2 = await createClient();
+        const asked = await answerScreenChecks(client2, locked);
+        const agent = await createAgent({ client: client1, title: "Screen Check Test" });
+        client2.sendHeartbeat({
+          deviceType: "web",
+          focusedAgentId: watching ? agent.id : null,
+          lastActivityAt: new Date().toISOString(),
+          appVisible: true,
+        });
+        await wait(100);
 
-      const agent = await createAgent({ client: client1, title: "Screen Off Test" });
-      const computer = {
-        deviceType: "web" as const,
-        focusedAgentId: null,
-        lastActivityAt: new Date().toISOString(),
-        appVisible: true,
-      };
-      client2.sendHeartbeat(computer);
-      await wait(100);
-
-      const attentionPromise = waitForAttentionRequired(client2, agent.id);
-      await client1.sendMessage(agent.id, "Say 'hello' and nothing else");
-      expect((await attentionPromise).shouldNotify).toBe(true);
-      expect(pushNotifications.sent).toEqual([]);
-
-      client2.sendHeartbeat({ ...computer, screenOff: true });
-      await expectOnePush(pushNotifications);
-    }, 120000);
-
-    test("does not push again when a computer that showed the alert closes the app", async () => {
-      client1 = await createClient(); // the sender, never a recipient: no heartbeat
-      client2 = await createClient(); // desktop app
-
-      const agent = await createAgent({ client: client1, title: "Closed App Test" });
-      client2.sendHeartbeat({
-        deviceType: "web",
-        focusedAgentId: null,
-        lastActivityAt: new Date().toISOString(),
-        appVisible: true,
-      });
-      await wait(100);
-
-      const attentionPromise = waitForAttentionRequired(client2, agent.id);
-      await client1.sendMessage(agent.id, "Say 'hello' and nothing else");
-      expect((await attentionPromise).shouldNotify).toBe(true);
-
-      await client2.close();
-      await wait(300);
-      expect(pushNotifications.sent).toEqual([]);
-    }, 120000);
+        const attentionPromise = waitForAttentionRequired(client2, agent.id);
+        await client1.sendMessage(agent.id, "Say 'hello' and nothing else");
+        expect((await attentionPromise).shouldNotify).toBe(!watching);
+        await wait(SCREEN_CHECK_DELAY_MS + 500);
+        expect(asked).toHaveLength(1);
+        if (locked === null) await wait(SCREEN_CHECK_TIMEOUT_MS);
+        expect(pushNotifications.sent).toHaveLength(pushes);
+      },
+      120000,
+    );
 
     test("does not push an alert he read on the phone before he left the app", async () => {
       client1 = await createClient(); // the sender, never a recipient: no heartbeat

@@ -9,7 +9,6 @@ import {
 function state(overrides: Partial<ClientPresenceState>): ClientPresenceState {
   return {
     deviceType: "web",
-    screenOff: false,
     appVisible: true,
     focusedAgentId: null,
     focusedTerminalId: null,
@@ -106,16 +105,6 @@ describe("computeNotificationPlan", () => {
         nowMs,
       }),
     ).toEqual({ inAppRecipientIndex: 1, shouldPush: false, watchedOnIndex: null });
-  });
-
-  it("pushes when the only computer has its screen off, also with the chat open on it", () => {
-    const plan = computeNotificationPlan({
-      allStates: [state({ screenOff: true, focusedAgentId: "agent-1", lastActivityAtMs: nowMs })],
-      focusTarget: { kind: "agent", id: "agent-1" },
-      pushEligible: true,
-      nowMs,
-    });
-    expect(plan).toEqual({ inAppRecipientIndex: null, shouldPush: true, watchedOnIndex: null });
   });
 
   it("does not push while the user has the app open on a phone", () => {

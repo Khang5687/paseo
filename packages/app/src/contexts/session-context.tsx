@@ -1,7 +1,7 @@
 import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { Buffer } from "buffer";
 import { AppState } from "react-native";
-import { isNative } from "@/constants/platform";
+import { getIsElectron, isNative } from "@/constants/platform";
 import { observeOpenWorkspaceAgentIds } from "@/stores/workspace-layout-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -37,6 +37,7 @@ import type { AudioPlaybackSource } from "@/audio";
 import { runAfterActiveSwitch } from "@/mobile-panels/switch-activity";
 import { toDaemonServerInfo, useSessionStore } from "@/stores/session-store";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
+import { answerScreenChecks } from "@/desktop/electron/screen-check";
 import { sendOsNotification } from "@/utils/os-notifications";
 import { noteNotificationData } from "@/notes/notification";
 import { getIsAppVisible } from "@/utils/app-visibility";
@@ -513,6 +514,16 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         .catch((error) => console.warn("[Session] Failed to release send-to feed", error));
     };
   }, [client, serverId, supportsSendToDevice]);
+
+  // The host asks the desktop app whether the computer is locked. Hosts that predate it reject the
+  // unknown event name, so this feed is separate too.
+  const supportsScreenCheck = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.screenCheck === true,
+  );
+  useEffect(() => {
+    if (!supportsScreenCheck || !getIsElectron()) return;
+    return answerScreenChecks(client);
+  }, [client, supportsScreenCheck]);
 
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {

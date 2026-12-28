@@ -4086,7 +4086,6 @@ export class DaemonClientCore {
     lastActivityAt: string;
     appVisible: boolean;
     appVisibilityChangedAt?: string;
-    screenOff?: boolean;
   }): void {
     this.sendSessionMessage({
       type: "client_heartbeat",
@@ -4096,7 +4095,13 @@ export class DaemonClientCore {
       lastActivityAt: params.lastActivityAt,
       appVisible: params.appVisible,
       appVisibilityChangedAt: params.appVisibilityChangedAt,
-      ...(params.screenOff === undefined ? {} : { screenOff: params.screenOff }),
+    });
+  }
+
+  answerScreenCheck(requestId: string, locked: boolean): void {
+    this.sendSessionMessage({
+      type: "client.screen.check.response",
+      payload: { requestId, locked },
     });
   }
 

@@ -217,6 +217,7 @@ import type { SpeechReadinessSnapshot, SpeechService } from "./speech/speech-run
 import { VoiceModeAlreadyActiveError } from "./voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
 import { parseTextQuestions } from "./agent/text-questions.js";
+import { ScreenChecks } from "./screen-checks.js";
 import { UnconfirmedAlerts } from "./unconfirmed-alerts.js";
 import { withTimeout } from "../utils/promise-timeout.js";
 import {
@@ -398,14 +399,6 @@ type HelloAnswer = AccessHelloAnswer<SessionAdmission>;
 interface SocketClose {
   code: number;
   reason: string;
-}
-
-/**
- * A client that leaves was alive until then. One that gives up a dead connection says 1001 too, but
- * with a reason, which a browser that closes a page never gives.
- */
-function closedInOrder({ code, reason }: SocketDetachDetails): boolean {
-  return code === 1000 || (code === 1001 && !stringifyCloseReason(reason));
 }
 
 interface SocketDetachDetails {
@@ -1253,6 +1246,12 @@ export class VoiceAssistantWebSocketServer {
   private applicationSocketLeaseInterval: ReturnType<typeof setInterval> | null = null;
   private readonly applicationSocketLease = new ApplicationSocketLease<WebSocketLike>();
   private readonly unconfirmedAlerts = new UnconfirmedAlerts<Session>();
+  private readonly screenChecks = new ScreenChecks<WebSocketLike>((ws, requestId) => {
+    this.sessions.get(ws)?.session.publishToSource(ws, {
+      type: "client.screen.check.request",
+      payload: { requestId },
+    });
+  });
   private lastAlerts: Promise<unknown> = Promise.resolve();
   private stopRecorder: StopRecorder | null = null;
   private unsubscribeSpeechReadiness: (() => void) | null = null;
@@ -2114,7 +2113,11 @@ export class VoiceAssistantWebSocketServer {
 
   public prepareForShutdown(): void {
     this.connectionLifecycle = "stopping";
-    this.lastAlerts = Promise.all([this.lastAlerts, this.unconfirmedAlerts.releaseAll()]);
+    this.lastAlerts = Promise.all([
+      this.lastAlerts,
+      this.unconfirmedAlerts.releaseAll(),
+      this.screenChecks.releaseAll(),
+    ]);
   }
 
   public beginAcceptingConnections(): void {
@@ -4102,6 +4105,8 @@ export class VoiceAssistantWebSocketServer {
         ...(this.fileCopies ? { fileCopies: true } : {}),
         // COMPAT(sendToDevice): added in v0.16.2, remove gate after 2027-06-01.
         sendToDevice: true,
+        // COMPAT(screenCheck): added in v0.23.0, remove gate after 2027-06-28.
+        screenCheck: true,
         // COMPAT(forkUpdates): fork-only, the fork update feed (docs/fork-updates.md).
         forkUpdates: true,
         // COMPAT(scriptJobs): fork-only, jobs scripts register on agents (docs/script-jobs.md).
@@ -5259,7 +5264,6 @@ export class VoiceAssistantWebSocketServer {
     this.connectedClientsNotifier.notify();
 
     if (connection.sockets.size === 0) {
-      this.unconfirmedAlerts.gone(connection.session, closedInOrder(details));
       if (connection.lifecycle === "ephemeral-plugin") {
         this.pluginSockets.delete(ws);
         await this.cleanupConnection(connection, "Plugin session disconnected", "disconnect");
@@ -5272,6 +5276,7 @@ export class VoiceAssistantWebSocketServer {
       }
       // Shutdown owns cleanup of reconnectable sessions, including sockets closed by close().
       if (this.connectionLifecycle === "stopping") return;
+      this.unconfirmedAlerts.gone(connection.session);
       this.incrementRuntimeCounter("sessionDisconnectedWaitingReconnect");
       if (connection.externalDisconnectCleanupTimeout) {
         clearTimeout(connection.externalDisconnectCleanupTimeout);
@@ -5885,6 +5890,10 @@ export class VoiceAssistantWebSocketServer {
       noteWork("request", startedAt, message.message.type);
       await handled;
       if (message.message.type === "client_heartbeat") this.heardFromClient(ws, session);
+      if (message.message.type === "client.screen.check.response") {
+        const { requestId, locked } = message.message.payload;
+        this.screenChecks.answer(ws, requestId, locked);
+      }
     } finally {
       this.activeInflightTrackers.delete(tracker);
       this.daemonInflightRequests = Math.max(0, this.daemonInflightRequests - 1);
@@ -6068,7 +6077,6 @@ export class VoiceAssistantWebSocketServer {
       return {
         deviceType: "web",
         appVisible: false,
-        screenOff: false,
         focusedAgentId: null,
         focusedTerminalId: null,
         lastActivityAtMs: null,
@@ -6078,7 +6086,6 @@ export class VoiceAssistantWebSocketServer {
     return {
       deviceType: activity.deviceType,
       appVisible: activity.appVisible,
-      screenOff: activity.screenOff,
       focusedAgentId: activity.focusedAgentId,
       focusedTerminalId: activity.focusedTerminalId,
       lastActivityAtMs: activity.lastActivityAt.getTime(),
@@ -6096,7 +6103,8 @@ export class VoiceAssistantWebSocketServer {
 
   /**
    * Pushes an alert when the plan says so, or later when the client that spoke against it turns out
-   * not to reach the user (`UnconfirmedAlerts`). A late push is only for what is still news.
+   * not to reach the user: a phone whose app is not open (`UnconfirmedAlerts`), a computer that is
+   * locked or asleep (`ScreenChecks`). A late push is only for what is still news.
    */
   private pushByPlan(
     plan: NotificationPlan,
@@ -6119,11 +6127,19 @@ export class VoiceAssistantWebSocketServer {
       void pushNews();
       return;
     }
+    if (
+      session.delivery.isModern(client.ws) &&
+      session.wantsSourceEvent(client.ws, "client.screen.check.request")
+    ) {
+      this.screenChecks.add(client.ws, pushNews);
+      return;
+    }
+    if (client.state.deviceType !== "mobile") return;
     this.unconfirmedAlerts.add(session, {
-      shown: plan.watchedOnIndex !== null || client.state.deviceType === "web",
+      watched: plan.watchedOnIndex !== null,
       push: pushNews,
     });
-    // The user can leave between the plan and this line.
+    // The user can leave the app between the plan and this line.
     this.heardFromClient(client.ws, session);
   }
 

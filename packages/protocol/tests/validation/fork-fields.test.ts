@@ -589,7 +589,6 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
   },
   { direction: "inbound", type: "directory_suggestions_request", paths: ["includeIgnored"] },
   { direction: "inbound", type: "create_terminal_request", paths: ["ownerAgentId"] },
-  { direction: "inbound", type: "client_heartbeat", paths: ["screenOff"] },
 ];
 
 // Owned subscriptions add `subscriptionId` to every message they deliver

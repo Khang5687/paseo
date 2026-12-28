@@ -2,22 +2,18 @@
 const CROSSING_MS = 2_000;
 
 export interface UnconfirmedAlert {
-  /**
-   * He had it before his eyes: he watched the chat there, or the computer showed a notification.
-   * Unless he left at that very moment, he has seen it.
-   */
-  shown: boolean;
+  /** The user had the chat open there, so nothing alerted him: a moment later he has seen it. */
+  watched: boolean;
   push: () => Promise<void>;
 }
 
 /**
- * Alerts that were not pushed because the user is at a client. The daemon hears late that he left
- * it, or that the connection is dead, so each alert waits for the client's next word:
+ * Alerts that were not pushed because the user has the app open on a phone. The daemon hears late
+ * that he left it, or that the connection is dead, so each alert waits for the phone's next word:
  *
- * - He is away (a phone's app is not open, a computer's screen is off), or the connection ends: the
- *   push goes out after all. An alert that was shown needs "away" to cross it, or a connection that
- *   did not close in order; else he left after he saw it.
- * - He is there, said after the alert: he has it, and the alert is settled.
+ * - "The app is away", or the connection ends: the push goes out after all. Only for a chat he was
+ *   watching does "away" have to cross the alert; later he left after he saw it.
+ * - "The app is open", sent after the alert: he has it, and the alert is settled.
  */
 export class UnconfirmedAlerts<TClient extends object> {
   private readonly waiting = new Map<TClient, Array<UnconfirmedAlert & { sentAt: number }>>();
@@ -35,21 +31,19 @@ export class UnconfirmedAlerts<TClient extends object> {
       const crossed = now - alert.sentAt < CROSSING_MS;
       if (canReachUser) {
         if (crossed) this.waiting.set(client, [...(this.waiting.get(client) ?? []), alert]);
-      } else if (crossed || !alert.shown) void alert.push();
+      } else if (crossed || !alert.watched) void alert.push();
     }
   }
 
-  gone(client: TClient, closedInOrder = false): void {
-    for (const alert of this.take(client)) {
-      if (!closedInOrder || !alert.shown) void alert.push();
-    }
+  gone(client: TClient): void {
+    for (const alert of this.take(client)) void alert.push();
   }
 
-  /** The daemon stops and hears no more words. What was shown, he has seen. */
+  /** The daemon stops and hears no more words. What he was watching, he has seen. */
   async releaseAll(): Promise<void> {
     const alerts = [...this.waiting.values()].flat();
     this.waiting.clear();
-    await Promise.all(alerts.filter((alert) => !alert.shown).map((alert) => alert.push()));
+    await Promise.all(alerts.filter((alert) => !alert.watched).map((alert) => alert.push()));
   }
 
   private take(client: TClient): Array<UnconfirmedAlert & { sentAt: number }> {

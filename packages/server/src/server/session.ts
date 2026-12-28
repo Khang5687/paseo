@@ -1080,7 +1080,6 @@ interface ClientActivity {
   lastActivityAt: Date;
   appVisible: boolean;
   appVisibilityChangedAt: Date;
-  screenOff: boolean;
 }
 
 function resolveAgentSubscriptionSnapshotIds(
@@ -4191,6 +4190,8 @@ export class Session {
     if (msg.type === "browser.host.register.request") return this.registerBrowserHost(msg);
     if (msg.type === "provider.installation.update.subscribe.request")
       return this.subscribeProviderUpdates(msg);
+    // The WebSocket server asked, and takes the answer.
+    if (msg.type === "client.screen.check.response") return Promise.resolve();
     if (msg.type === "browser.automation.execute.response") {
       if (source)
         this.browserToolsBroker?.receiveResponse(
@@ -8217,7 +8218,6 @@ export class Session {
     lastActivityAt: string;
     appVisible: boolean;
     appVisibilityChangedAt?: string;
-    screenOff?: boolean;
   }): void {
     const focusedTerminalId = msg.focusedTerminalId?.trim() || null;
     const appVisibilityChangedAt = msg.appVisibilityChangedAt
@@ -8226,9 +8226,8 @@ export class Session {
     const metadata = this.currentClientMetadata();
     const previousFocusedAgentId = metadata.activity?.focusedAgentId ?? null;
     const previousFocusedTerminalId = metadata.activity?.focusedTerminalId ?? null;
-    // After a change of network, or a sleep, the old connection lingers and still says what he did
-    // then. Browser tabs share a session too, so an awake computer keeps what each of them said.
-    if (msg.deviceType === "mobile" || msg.screenOff) {
+    // After a change of network the phone's old connection lingers and still says what he did then.
+    if (msg.deviceType === "mobile") {
       for (const other of this.clientSources.values()) other.activity = null;
     }
     metadata.activity = {
@@ -8238,7 +8237,6 @@ export class Session {
       lastActivityAt: new Date(msg.lastActivityAt),
       appVisible: msg.appVisible,
       appVisibilityChangedAt,
-      screenOff: msg.screenOff === true,
     };
     if (
       previousFocusedAgentId !== msg.focusedAgentId ||
@@ -14512,6 +14510,7 @@ function sessionEventCategory(message: SessionOutboundMessage): SessionEventSubs
     case "hub.execution.agent.stream":
     case "notes.fired":
     case "files.sent":
+    case "client.screen.check.request":
       return message.type;
     case "status":
       return statusEventCategory(message.payload.status);

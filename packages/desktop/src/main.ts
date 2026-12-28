@@ -49,7 +49,6 @@ import {
   setupDefaultContextMenu,
   buildStandardContextMenuItems,
 } from "./window/window-manager.js";
-import { registerScreenOff } from "./features/screen-off.js";
 import { setupDarwinCompositorWatchdog } from "./window/compositor-watchdog/index.js";
 import { reloadWhenRendererExits } from "./window/renderer-recovery.js";
 import { showWindowWhenReady } from "./window/show-when-ready.js";
@@ -1212,11 +1211,7 @@ async function bootstrap(): Promise<void> {
     onQuitShortcut,
   });
   ensureNotificationCenterRegistration();
-  registerDaemonManager({
-    attachments: desktopAttachments,
-    outputMute,
-    isScreenOff: registerScreenOff(),
-  });
+  registerDaemonManager({ attachments: desktopAttachments, outputMute });
   registerWindowManager({ mode: DESKTOP_WINDOW_CHROME_MODE });
   registerDialogHandlers();
   registerFileSaveHandlers();

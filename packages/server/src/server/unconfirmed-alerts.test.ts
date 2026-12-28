@@ -6,9 +6,9 @@ function setup() {
   const phone = {};
   const pushed: string[] = [];
   const alerts = new UnconfirmedAlerts<object>(() => now);
-  const add = (name: string, shown: boolean) =>
+  const add = (name: string, watched: boolean) =>
     alerts.add(phone, {
-      shown,
+      watched,
       push: async () => {
         pushed.push(name);
       },
@@ -18,16 +18,16 @@ function setup() {
     phone,
     pushed,
     alert: (name: string) => add(name, false),
-    shownAlert: (name: string) => add(name, true),
+    watchedAlert: (name: string) => add(name, true),
     wait: (ms: number) => (now += ms),
   };
 }
 
 describe("UnconfirmedAlerts", () => {
   it("pushes what crossed the news that the user left the app, once", () => {
-    const { alerts, phone, pushed, alert, shownAlert, wait } = setup();
+    const { alerts, phone, pushed, alert, watchedAlert, wait } = setup();
     alert("one");
-    shownAlert("two");
+    watchedAlert("two");
     wait(300);
     alerts.heardFrom(phone, false);
     alerts.heardFrom(phone, false);
@@ -46,9 +46,9 @@ describe("UnconfirmedAlerts", () => {
   });
 
   it("pushes nothing for an app that stayed open", () => {
-    const { alerts, phone, pushed, alert, shownAlert, wait } = setup();
+    const { alerts, phone, pushed, alert, watchedAlert, wait } = setup();
     alert("one");
-    shownAlert("two");
+    watchedAlert("two");
     wait(5_000);
     alerts.heardFrom(phone, true);
     wait(1_000);
@@ -56,30 +56,22 @@ describe("UnconfirmedAlerts", () => {
     expect(pushed).toEqual([]);
   });
 
-  it("pushes nothing that was shown before he left, but does push what was not", () => {
-    const { alerts, phone, pushed, alert, shownAlert, wait } = setup();
-    shownAlert("shown");
-    alert("not shown");
+  it("pushes nothing for a chat he watched and left later, but does for another chat", () => {
+    const { alerts, phone, pushed, alert, watchedAlert, wait } = setup();
+    watchedAlert("watched");
+    alert("other chat");
     wait(3_000);
     alerts.heardFrom(phone, false);
-    expect(pushed).toEqual(["not shown"]);
+    expect(pushed).toEqual(["other chat"]);
   });
 
   it("pushes everything when the connection ends without a word", () => {
-    const { alerts, phone, pushed, alert, shownAlert, wait } = setup();
+    const { alerts, phone, pushed, alert, watchedAlert, wait } = setup();
     alert("one");
-    shownAlert("two");
+    watchedAlert("two");
     wait(45_000);
     alerts.gone(phone);
     expect(pushed).toEqual(["one", "two"]);
-  });
-
-  it("pushes nothing that was shown when the client closes in order", () => {
-    const { alerts, phone, pushed, alert, shownAlert } = setup();
-    alert("not shown");
-    shownAlert("shown");
-    alerts.gone(phone, true);
-    expect(pushed).toEqual(["not shown"]);
   });
 
   it("keeps a new alert when an older one is settled", () => {
@@ -100,9 +92,9 @@ describe("UnconfirmedAlerts", () => {
   });
 
   it("pushes what he has not seen when the daemon stops", async () => {
-    const { alerts, phone, pushed, alert, shownAlert } = setup();
+    const { alerts, phone, pushed, alert, watchedAlert } = setup();
     alert("one");
-    shownAlert("two");
+    watchedAlert("two");
     await alerts.releaseAll();
     alerts.gone(phone);
     expect(pushed).toEqual(["one"]);

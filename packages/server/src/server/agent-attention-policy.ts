@@ -9,8 +9,6 @@ export const ERROR_ALERT_USER_MESSAGE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export interface ClientPresenceState {
   deviceType: "web" | "mobile";
   appVisible: boolean;
-  // Computers only: the screen is locked, or nobody touched the computer since it slept.
-  screenOff: boolean;
   lastActivityAtMs: number | null;
   focusedAgentId: string | null;
   focusedTerminalId: string | null;
@@ -39,12 +37,11 @@ interface ComputeNotificationPlanInput {
 }
 
 /**
- * Browsers and the desktop app raise a system notification, hidden or not, which nobody sees while
- * the screen is off. A phone shows alerts only as pushes, and it stays connected for a while after
- * the user leaves its app.
+ * Browsers and the desktop app raise a system notification, hidden or not. A phone shows alerts
+ * only as pushes, and it stays connected for a while after the user leaves its app.
  */
 export function canReachUser(state: ClientPresenceState): boolean {
-  return state.deviceType === "mobile" ? state.appVisible : !state.screenOff;
+  return state.deviceType !== "mobile" || state.appVisible;
 }
 
 function isFocusedOnTarget(
