@@ -11,8 +11,8 @@ import { INDICATOR_STEP_MS } from "./steps";
 // the timeline's origin and one from the step it started in.
 const RING: IndicatorLoop = {
   keyframes: [
-    { transform: "rotate(0deg)", easing: `steps(${STATUS_RING_STEPS})` },
-    { transform: "rotate(360deg)" },
+    { transform: "translateY(0px)", easing: `steps(${STATUS_RING_STEPS})` },
+    { transform: "translateY(-378px)" },
   ],
   durationMs: STATUS_RING_PERIOD_MS,
   phase: "shared",
