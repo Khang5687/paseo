@@ -1,0 +1,15 @@
+#!/bin/sh
+dir=/tmp/lab-agent-home
+mkdir -p "$dir"
+echo "$*" >> "$dir/calls"
+if [ "$1" = retire ]; then echo sure; exit 0; fi
+if [ "$1" = handover ]; then
+  case "$2" in
+    check) out="$dir/handover-$3"; none='{"open":false,"items":[],"suggest":[]}';;
+    start|status) out="$dir/stage-$3"; none='{"stage":"writing"}';;
+    *) exit 2;;
+  esac
+  if [ -f "$out" ]; then cat "$out"; else echo "$none"; fi
+  exit 0
+fi
+exit 2
