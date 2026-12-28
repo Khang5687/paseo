@@ -1,0 +1,10 @@
+{
+  "pr": 766,
+  "title": "fix: a hidden chat's queue stays hidden, and three missing texts",
+  "tests": [
+    "packages/app/src/components/sidebar/workspace-meta-row/service-summary.test.ts",
+    "packages/app/src/components/sidebar/workspaces/internal/switch-regression.browser.test.tsx",
+    "packages/server/src/server/hidden-chats/session-view.test.ts",
+    "packages/server/src/server/session.test.ts"
+  ]
+}
