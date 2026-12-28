@@ -51,7 +51,14 @@ end() {
   trap - EXIT
   trap '' INT TERM
   # First whoever could still send a key.
-  [ -z "$run" ] || { kill "$run"; wait "$run"; } 2> /dev/null
+  if [ -n "$run" ]; then
+    helpers=$(pgrep -P "$run")
+    { kill "$run"; wait "$run"; } 2> /dev/null
+    # An "adb install" would go on without it.
+    # shellcheck disable=SC2086
+    [ -z "$helpers" ] || kill $helpers 2> /dev/null
+  fi
+  [ "${INTRUDER:-}" != end ] || { echo "INTRUDER end"; adb shell "am start -a android.settings.SETTINGS; sleep 2"; }
   [ -z "$host" ] || kill "$host"
   [ -n "$phone" ] || exit 1
   left=$((to - $(date +%s) - 60))
@@ -62,7 +69,17 @@ end() {
   if grep -q '^STOP.*somebody' "$out/control.log"; then echo "somebody uses the phone, no key sent"; else adb shell "$front"; fi
   keeper=$(grep -oP '^GUARD PID \K\d+' "$out/control.log" | tail -1)
   [ -z "$keeper" ] || adb shell "grep -q $app /proc/$keeper/cmdline 2> /dev/null && kill $keeper"
+  was=$(has_app && echo there)
   adb shell pm uninstall "$app"
+  # An install that a question of Google Play still holds back would put the app there after us.
+  if [ -z "$was" ] && grep -E '^INSTALL(ING|ED) ' "$out/control.log" | tail -1 | grep -q ING; then
+    for _ in $(seq 36); do
+      [ "$(date +%s)" -lt "$((to - 90))" ] || break
+      if has_app; then adb shell pm uninstall "$app"; late=gone; break; fi
+      sleep 5
+    done
+    [ -n "${late:-}" ] || echo "THE INSTALL NEVER ENDED: look again later whether $app is there"
+  fi
   adb reverse --remove tcp:6900
   adb reverse --remove tcp:6812
   rm -f "$tree/packages/app/scripts/lab-idle-phone.mjs"
@@ -102,11 +119,15 @@ launcher=$(adb shell cmd package resolve-activity --brief -a android.intent.acti
 launcher=${launcher%%/*}
 [ -n "$launcher" ] || exit 1
 phone=yes
+# The owner's yes for "Don't send" in Google Play's question about our app (Q698). Anything but yes: no tap there.
+export PLAY_TAP=${PLAY_TAP:-yes}
+: > "$out/control.log"
 # In the background, so that a stop from outside reaches it at once.
 # shellcheck disable=SC2086
-node packages/app/scripts/lab-idle-phone.mjs "$out" 1 ${BUILDS:-after before} > "$out/control.log" 2>&1 &
+node packages/app/scripts/lab-idle-phone.mjs "$out" 1 ${BUILDS:-after before} >> "$out/control.log" 2>&1 &
 run=$!
-( sleep "$((UNTIL - $(date +%s)))"; kill "$run" 2> /dev/null ) &
+# Its output goes nowhere else: a pipe would stay open until that sleep ends.
+( sleep "$((UNTIL - $(date +%s)))"; echo "STOP the time is over" >> "$out/control.log"; kill "$run" ) > /dev/null 2>&1 &
 watchdog=$!
 tail -n +1 -f --pid="$run" "$out/control.log" &
 wait "$run"

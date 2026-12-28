@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="sh.paseo.standin">
+  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+  <application android:label="Stand-in" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+    <activity android:name="com.google.android.finsky.protectdialogs.activity.PlayProtectDialogsActivity" android:exported="true" />
+  </application>
+</manifest>

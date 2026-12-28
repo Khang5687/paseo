@@ -26,6 +26,7 @@ if [ "${PART:-}" = hour ]; then
     adb shell "$tables -I OUTPUT -m owner --uid-owner 10000-19999 -j REJECT; $tables -I OUTPUT -o lo -j ACCEPT; $tables -S OUTPUT | head -4"
   done
   adb unroot; sleep 3; adb wait-for-device
+  bash /tmp/lab/idle/standin/build.sh || exit 1
   mkdir -p "$out/intruders"
   bash /tmp/lab/idle/intruders.sh /tmp/apk "$PWD" "$out/intruders" 2>&1 | tee "$out/intruders.log"
   bash /tmp/lab/idle/phone-hour.sh emulator-5554 /tmp/apk "$PWD" "$out/hour" 2>&1 | tee "$out/hour.log"

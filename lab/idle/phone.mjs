@@ -16,8 +16,8 @@ const adb = (...args) =>
   execFileSync("adb", args, {
     encoding: "utf8",
     maxBuffer: 1 << 26,
-    // On the borrowed phone nothing may hang: an install that waits for an answer, a cable that is out.
-    timeout: process.env.PART === "phone" ? (args[0] === "install" ? 180_000 : 60_000) : 0,
+    // On the borrowed phone nothing may hang, also with the cable out.
+    timeout: process.env.PART === "phone" ? 60_000 : 0,
   });
 const shell = (command) => adb("shell", command);
 /** A borrowed phone (lab/idle/phone-hour.sh): no root, none of its settings changed, and it stops by itself. */
@@ -127,10 +127,20 @@ const picture = (file) => {
 };
 /** Rehearsal only: another app comes to the front at the worst moment, INTRUDER says which. */
 const OTHER = "am start -a android.settings.SETTINGS > /dev/null; sleep 2;";
+/** Rehearsal only: what the stand-in for Google's window says (lab/idle/standin). */
+const PLAY_SAYS = {
+  play: ["Send app for a security check?", "Paseo Debug"],
+  playother: ["Send app for a security check?", "Some Bank"],
+  playwords: ["Unsafe app blocked", "Paseo Debug"],
+};
 let isStillToCome = true;
 function intruder(moment) {
   if (!isStillToCome || process.env.INTRUDER !== moment) return "";
   isStillToCome = false;
+  if (PLAY_SAYS[moment]) {
+    const [title, app] = PLAY_SAYS[moment];
+    return `am start -n ${PLAY}/com.google.android.finsky.protectdialogs.activity.${PLAY_WINDOW} --es title '${title}' --es app '${app}'; sleep 2;`;
+  }
   return moment === "overlay" ? "input keyevent VOLUME_UP; sleep 1;" : OTHER;
 }
 function intrude(moment) {
@@ -159,6 +169,116 @@ const wake = () => {
   mayEnter();
   shell("input keyevent WAKEUP; wm dismiss-keyguard");
 };
+/**
+ * After an install Google Play can ask "Send app for a security check?". The owner's yes (Q698) is for one button,
+ * "Don't send", in that one window, and only when it names our app. Anything else there ends the run without a tap.
+ * The checks are those of Lykhoyda/QaReN#1561, tried on a real phone, plus the title and the name.
+ */
+const PLAY = process.env.PLAY ?? "com.android.vending";
+const PLAY_WINDOW = "PlayProtectDialogsActivity";
+const PLAY_DUMP = "/data/local/tmp/paseo-debug-window.xml";
+const DECLINE = /^don['’]t send$/i;
+const SEND = /^(send|send this time|always send unknown apps)$/i;
+/** The mark of Google's window when it is in front, else null. */
+function playWindow() {
+  const text = shell("dumpsys window | grep mCurrentFocus=; true");
+  const line = text.split("\n").find((each) => !each.includes("=null")) ?? "";
+  const [, token, name, activity] = /mCurrentFocus=Window\{([0-9a-f]+) u0 ([\w.]+)\/([\w.$]+)\}/.exec(line) ?? [];
+  return name === PLAY && activity.split(".").at(-1) === PLAY_WINDOW ? token : null;
+}
+/** Where "Don't send" stands, only when everything in the window is as it must be. Keeps none of its words. */
+function readPlay() {
+  const xml = shell(`rm -f ${PLAY_DUMP}; timeout 8 uiautomator dump ${PLAY_DUMP} > /dev/null 2>&1; cat ${PLAY_DUMP}; rm -f ${PLAY_DUMP}`);
+  const nodes = [...xml.matchAll(/<node\b((?:[^>"]|"[^"]*")*)>/g)].map(([, text]) => {
+    const of = Object.fromEntries([...text.matchAll(/([\w-]+)="([^"]*)"/g)].map((pair) => pair.slice(1)));
+    const words = of.text.replaceAll("&apos;", "'").replaceAll("&#8217;", "’").trim();
+    const [left, top, right, bottom] = (of.bounds.match(/-?\d+/g) ?? []).map(Number);
+    return { words, owner: of.package, isButton: of.clickable === "true" && of.enabled === "true", left, top, right, bottom, x: (left + right) >> 1, y: (top + bottom) >> 1 };
+  });
+  const declines = nodes.filter(({ words }) => DECLINE.test(words));
+  const [decline] = declines;
+  const covers = (box, { x, y }) => x >= box.left && x < box.right && y >= box.top && y < box.bottom;
+  const buttons = decline ? nodes.filter((node) => node.isButton && covers(node, decline)) : [];
+  const facts = {
+    onlyGoogle: nodes.length > 0 && nodes.every(({ owner }) => owner === PLAY),
+    title: nodes.some(({ words }) => words === "Send app for a security check?"),
+    namesUs: nodes.some(({ words }) => /(^|[\s"“'‘])Paseo Debug($|[\s"”'’.,])/.test(words)),
+    oneDecline: declines.length === 1,
+    canSend: nodes.some(({ words }) => SEND.test(words)),
+    // The button under that point holds no other words.
+    ownButton: buttons.length > 0 && !nodes.some((node) => node.words && node !== decline && buttons.some((button) => covers(button, node))),
+  };
+  return { facts, decline: Object.values(facts).every(Boolean) ? decline : null };
+}
+/** One command on the phone: the same window still in front, read again, one "Don't send" in the same place, then the tap. */
+function declinePlay(token, { left, top, right, bottom, x, y }) {
+  const front = `f() { case "$(dumpsys window | grep mCurrentFocus=)" in *"{${token} "*" ${PLAY}/"*"${PLAY_WINDOW}}"*) return 0;; esac; return 1; }`;
+  const forms = ["Don't send", "Don’t send", "DON'T SEND", "DON’T SEND", "Don&apos;t send", "DON&apos;T SEND", "Don&#8217;t send"];
+  const same = `grep -F ${forms.map((form) => `-e "text=\\"${form}\\""`).join(" ")}`;
+  const lines = `tr '>' '\\n' < ${PLAY_DUMP} 2> /dev/null | ${same}`;
+  return shell(
+    `${front}; if f; then rm -f ${PLAY_DUMP}; timeout 8 uiautomator dump ${PLAY_DUMP} > /dev/null 2>&1; ` +
+      `a=$(${lines} | wc -l); n=$(${lines} | grep -cF 'bounds="[${left},${top}][${right},${bottom}]"'); rm -f ${PLAY_DUMP}; ` +
+      `if [ $a = 1 ] && [ $n = 1 ] && f; then input tap ${x} ${y}; echo PRESSED; else echo "MOVED $a $n"; fi; else echo "MOVED away"; fi`,
+  );
+}
+const declined = new Map();
+/** Comes back when that window is not there (any more). */
+async function answerPlay() {
+  let since = performance.now();
+  for (let token = playWindow(); token; token = playWindow()) {
+    if (process.env.PLAY_TAP !== "yes") stop("Google Play asks something, no tap: the switch is off");
+    if (declined.has(token)) {
+      if (performance.now() - declined.get(token) > 6000) stop("Google Play's window stays after Don't send");
+      await sleep(300);
+      continue;
+    }
+    const { facts, decline } = readPlay();
+    if (decline && declined.size < 6) {
+      const who = whoGets(decline.x, decline.y);
+      if (!who.includes(` ${PLAY}/`)) stop("something else lies over Google Play's window, no tap", who);
+      const said = declinePlay(token, decline).trim();
+      console.log("PLAY", new Date().toISOString(), said, JSON.stringify(facts));
+      if (said === "PRESSED") {
+        declined.set(token, performance.now());
+        since = performance.now();
+        continue;
+      }
+    }
+    if (performance.now() - since > 10_000) stop("Google Play's window is not that question about our app, no tap", JSON.stringify(facts));
+    await sleep(500);
+  }
+}
+/** Answers that window whenever it comes up before the promise is settled. */
+async function mindPlay(promise) {
+  let isOver = false;
+  const over = () => (isOver = true);
+  promise.then(over, over);
+  for (let time = 0; !isOver; time += 1) {
+    await answerPlay();
+    // Behind a dark screen the question would wait unseen. Only while nobody uses the phone.
+    if (time % 15 === 14 && screen().isFree) shell("input keyevent WAKEUP");
+    await sleep(1000);
+  }
+  await answerPlay();
+  return promise;
+}
+async function installOnPhone(file) {
+  wake();
+  console.log("INSTALLING", new Date().toISOString());
+  let said = "";
+  const child = spawn("adb", ["install", "-g", file]);
+  // A stop must not leave it running.
+  process.on("exit", () => child.kill());
+  for (const pipe of [child.stdout, child.stderr]) pipe.on("data", (data) => (said += data));
+  const end = new Promise((resolve) => child.on("exit", resolve));
+  for (const moment of Object.keys(PLAY_SAYS)) intrude(moment);
+  const code = await mindPlay(Promise.race([end, sleep(180_000, "no end after 180 s")]));
+  if (code !== 0) stop("the install did not end well", `${code} ${said.slice(-200)} ${screen().text}`);
+  console.log("INSTALLED", new Date().toISOString());
+  // The question can come a moment after the install.
+  await mindPlay(sleep(3000));
+}
 const LEAST_MEMORY_KB = Number(process.env.LEAST_MB ?? 1100) * 1024;
 /**
  * Runs on the phone itself, because memory can go within a second, and also with the cable out: ends our app when
@@ -843,14 +963,9 @@ async function session(variant, client) {
   staysLit = false;
   mayEnter();
   shell(`pm uninstall ${APP} || true`);
-  try {
-    adb("install", "-g", `${process.env.APKS ?? "/tmp/apk"}/${variant}.apk`);
-  } catch (error) {
-    // Google Play can ask something about a new app, in a window of its own. That one is not ours to answer.
-    if (isPhone) stop("the install did not end", `${error.message.slice(0, 200)} ${screen().text}`);
-    throw error;
-  }
-  if (isPhone) console.log("INSTALLED", new Date().toISOString(), variant);
+  const file = `${process.env.APKS ?? "/tmp/apk"}/${variant}.apk`;
+  if (isPhone) await installOnPhone(file);
+  else adb("install", "-g", file);
   adb("reverse", "tcp:6900", "tcp:6900");
   adb("reverse", "tcp:6812", "tcp:6813");
   const hello = new Promise((resolve) => {
@@ -858,7 +973,8 @@ async function session(variant, client) {
   });
   if (isPhone) wake();
   open();
-  if (!(await Promise.race([hello, sleep(90_000)]))) throw new Error("the app never said hello");
+  const isThere = Promise.race([hello, sleep(90_000)]);
+  if (!(await (isPhone ? mindPlay(isThere) : isThere))) throw new Error("the app never said hello");
   staysLit = isPhone;
   if (isPhone) {
     // Another Android may write its windows down differently: better known now than after ten minutes.

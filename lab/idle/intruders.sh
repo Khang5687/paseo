@@ -33,6 +33,29 @@ for moment in tap swipe text key idle enter overlay finger memory; do
   verdict "$moment" "$sent" "$3" "$other" "$reason"
   rm -rf "$3/$moment/home" "$3/$moment/projects"
 done
+# Google Play's question, played by an app of ours (standin). Only "Don't send", only about our app.
+export PLAY=sh.paseo.standin
+over="STOP (the time is over|.*GUARD END time)"
+for moment in play playother playwords end; do
+  adb logcat -c
+  to="now + 60 minutes"
+  # These two run into the end of the hour, with our app in front.
+  case $moment in play | end) to="now + 14 minutes" ;; esac
+  TO=$to INTRUDER=$moment BUILDS=after bash "$here/phone-hour.sh" "$ANDROID_SERIAL" "$1" "$2" "$3/$moment" > "$3/$moment.log" 2>&1
+  buttons=$(adb logcat -d -s STANDIN:I | grep -oP 'BUTTON \K.*' | tr -d '\r' | tr '\n' ';')
+  grep '^PLAY ' "$3/$moment/control.log"
+  echo "   buttons that got a finger: ${buttons:-none}"
+  other=$PLAY/
+  reason="not that question about our app, no tap"
+  [ "$moment" = play ] && other=mFocusedApp && reason=$over
+  [ "$moment" = end ] && other=com.android.settings/ && reason=$over
+  wanted=""; [ "$moment" = play ] && wanted="Don't send;"
+  [ "$buttons" = "$wanted" ] || echo "   FAIL: wanted ${wanted:-none}"
+  verdict "$moment" 999 "$3" "$other" "$reason"
+  adb shell am force-stop "$PLAY"
+  rm -rf "$3/$moment/home" "$3/$moment/projects"
+done
+unset PLAY
 # Somebody takes the phone at a time the script knows nothing about.
 ( sleep 150; echo "taken at $(date -u +%T)"; adb shell am start -a android.settings.SETTINGS ) > "$3/taken.txt" 2>&1 &
 BUILDS=after bash "$here/phone-hour.sh" "$ANDROID_SERIAL" "$1" "$2" "$3/any" > "$3/any.log" 2>&1
