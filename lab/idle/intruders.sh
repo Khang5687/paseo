@@ -25,7 +25,7 @@ for moment in tap swipe text key idle enter overlay; do
   # The volume bar never comes to the front, so the end may send the phone to sleep from our own app.
   [ "$moment" = overlay ] && other=mFocusedApp && reason="something else lies over our app there .*Volume"
   # Of the words, the pieces before it came did go into our app: those are in the one line that says NOT OURS.
-  sent=0; [ "$moment" = text ] && sent=1
+  sent=0; [ "$moment" = text ] && sent=1 && reason="nothing sent to the other one SENT 1 SENT 2 SENT 3 NOT OURS .*com.android.settings/"
   verdict "$moment" "$sent" "$3" "$other" "$reason"
   rm -rf "$3/$moment/home" "$3/$moment/projects"
 done
