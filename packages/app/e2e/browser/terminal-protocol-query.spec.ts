@@ -183,7 +183,7 @@ process.stdin.on("data", (chunk) => {
     process.stdout.write("PASTED:" + pasted + "\r\n");
     for (const [, path] of paste[1].matchAll(/'([^']*)'/g)) {
       const digest = crypto.createHash("sha256").update(fs.readFileSync(path)).digest("hex");
-      const location = /[\\/]uploads[\\/]upload_/.test(path) ? "upload" : "local";
+      const location = /[\\/]uploads[\\/]\d{4}-\d{2}-\d{2}[\\/]/.test(path) ? "upload" : "local";
       process.stdout.write("FILE_READ:" + digest + ":" + location + "\r\n");
     }
     buffer = buffer.slice(0, paste.index) + buffer.slice(paste.index + paste[0].length);

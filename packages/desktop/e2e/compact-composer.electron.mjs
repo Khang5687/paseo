@@ -7,7 +7,10 @@ export async function runCompactComposerRegression(page) {
   const composer = page
     .getByRole("textbox", { name: "Message agent..." })
     .filter({ visible: true });
-  await expect(page.getByTestId("workspace-header-menu-trigger")).toBeVisible();
+  // Workspaces visited before stay mounted behind this one, each with its own header.
+  await expect(
+    page.getByTestId("workspace-header-menu-trigger").filter({ visible: true }),
+  ).toBeVisible();
 
   await composer.fill(prompt);
   await composer.press("Shift+Enter");
@@ -15,5 +18,7 @@ export async function runCompactComposerRegression(page) {
 
   await composer.press("Enter");
   await expectComposerText(composer, "");
-  await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toBeVisible();
+  await expect(
+    page.getByTestId("user-message").filter({ hasText: prompt, visible: true }),
+  ).toBeVisible();
 }

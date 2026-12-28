@@ -1064,8 +1064,9 @@ test("project.remove.request neither warns nor disposes a worktree shared with a
     const worktreePath = created.workspace!.workspaceDirectory;
 
     // A second workspace pointing at the same worktree under a different project.
+    const other = await capable.addProject(createGitRepo());
     const outside = await capable.createWorkspace({
-      source: { kind: "directory", path: worktreePath },
+      source: { kind: "directory", path: worktreePath, projectId: other.project!.projectId },
     });
     const wsOutside = outside.workspace!.id;
     expect(outside.workspace!.projectId).not.toBe(projectId);
