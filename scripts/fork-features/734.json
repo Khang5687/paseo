@@ -1,0 +1,9 @@
+{
+  "pr": 734,
+  "title": "fix: copied answers pasted behind other words answer their questions",
+  "tests": [
+    "packages/app/src/composer/insert-text.test.ts",
+    "packages/server/src/server/agent/text-questions.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/open-questions-bar.spec.ts"]
+}
