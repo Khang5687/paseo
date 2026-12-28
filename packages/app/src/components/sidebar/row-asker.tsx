@@ -16,7 +16,6 @@ import {
   selectExplorerSidebarPaneId,
   useWorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
-import { getStatusDotColor } from "@/utils/status-dot-color";
 import { findAskingChat } from "@/workspace-status/asking-chats";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 
@@ -26,9 +25,8 @@ const NO_AGENT_IDS: string[] = [];
 export interface RowAsker {
   workspaceKey: string;
   name: string;
-  /** "asks you", or "has a command for you" in the command colour. */
+  /** "asks you", or "has a command for you". */
   does: string;
-  commandsOnly: boolean;
   /** Other chats there that ask too. */
   more: number;
   onPress: (event: GestureResponderEvent) => void;
@@ -121,7 +119,6 @@ export function useRowAsker(input: {
       does: t(
         commandsOnly ? "sidebar.workspace.asker.hasCommand" : "sidebar.workspace.asker.asksYou",
       ),
-      commandsOnly,
       more: chat.more,
       onPress: handlePress,
       onPressIn: handlePressIn,
@@ -130,14 +127,14 @@ export function useRowAsker(input: {
 }
 
 /**
- * The start of the row's second line: the asking chat, in its mark's colour. The name gives way
- * before the words after it, so a cut line still says what the colour means.
+ * The start of the row's second line: the asking chat. The name gives way before the words after
+ * it, so a cut line still says what it is about. The mark beside it has the colour: as words, the
+ * purple and the teal are too faint on a selected row.
  */
 export function RowAskerText({ asker }: { asker: RowAsker }) {
   const [isHovered, setIsHovered] = useState(false);
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
-  const color = asker.commandsOnly ? styles.command : styles.asks;
   const underline = isHovered && styles.hovered;
   return (
     <PressHighlight
@@ -150,14 +147,15 @@ export function RowAskerText({ asker }: { asker: RowAsker }) {
       style={textTargetStyle}
       testID={`sidebar-workspace-asker-${asker.workspaceKey}`}
     >
-      <Text style={[styles.text, styles.name, color, underline]} numberOfLines={1}>
+      <Text style={[styles.text, styles.name, underline]} numberOfLines={1}>
         {asker.name}
       </Text>
-      <Text style={[styles.text, styles.does, color, underline]} numberOfLines={1}>
-        {asker.does}
+      {/* The space is text, so the underline runs through it. */}
+      <Text style={[styles.text, styles.does, underline]} numberOfLines={1}>
+        {`\u00A0${asker.does}`}
       </Text>
       {asker.more > 0 ? (
-        <Text style={[styles.text, color]} numberOfLines={1}>{`+${asker.more}`}</Text>
+        <Text style={styles.text} numberOfLines={1}>{`\u00A0+${asker.more}`}</Text>
       ) : null}
     </PressHighlight>
   );
@@ -202,7 +200,6 @@ const styles = StyleSheet.create((theme) => {
     textTarget: {
       flexDirection: "row",
       alignItems: "center",
-      gap: theme.spacing[1],
       flexShrink: 0,
       maxWidth: "100%",
       paddingTop: textAbove,
@@ -222,6 +219,7 @@ const styles = StyleSheet.create((theme) => {
       opacity: 0.82,
     },
     text: {
+      color: theme.colors.foreground,
       fontSize: theme.fontSize.sm,
       fontWeight: theme.fontWeight.medium,
       lineHeight: metrics.metaLine,
@@ -236,12 +234,6 @@ const styles = StyleSheet.create((theme) => {
     },
     hovered: {
       textDecorationLine: "underline",
-    },
-    asks: {
-      color: getStatusDotColor({ theme, bucket: "needs_input" }) ?? theme.colors.foreground,
-    },
-    command: {
-      color: getStatusDotColor({ theme, bucket: "needs_command" }) ?? theme.colors.foreground,
     },
   };
 });

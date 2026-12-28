@@ -67,7 +67,8 @@ On a phone the page opens with the first three chats and builds the rest right a
 A row's purple or teal mark stands for any chat of its workspace, also a closed one behind the chat
 on screen. When the chat on screen is not the one, the row's second line starts with the name:
 "Tutorial helper asks you", or "has a command for you". The longest waiting chat is named, and
-"+1" counts the others. One tap on the words or on the mark opens that chat at its end; a tap on the
+"+1" counts the others. The words are in the text color, since the purple and the teal are too faint
+to read on a selected row. One tap on the words or on the mark opens that chat at its end; a tap on the
 rest of the row opens the workspace as before.
 
 - `findAskingChat` (`packages/app/src/workspace-status/asking-chats.ts`) picks the chat. It names
