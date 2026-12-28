@@ -205,10 +205,17 @@ export function toPersistedSyncState(entry: CachedSyncEntry): PersistedSyncState
   };
 }
 
+/** Lists one host keeps in memory. */
+const MAX_RECENT_SYNC_ENTRIES = 64;
+
 /**
  * Adapts `ReplicaCache` to `@getpaseo/client`'s `SyncPersistence` interface for one host.
  * `save` and `delete` enqueue synchronously onto `ReplicaCache` so call order per key is preserved
  * before the debounced persist timer flushes.
+ *
+ * The lists saved last also stay in memory. IndexedDB can only be read asynchronously, and the
+ * client asks for a whole list when `load` does not answer at once, so without them every reopened
+ * list would be sent in full.
  */
 export function createReplicaSyncPersistence(options: {
   replicaCache: ReplicaCache;
@@ -216,10 +223,13 @@ export function createReplicaSyncPersistence(options: {
   getAccountId: () => string | null;
 }): SyncPersistence {
   const { replicaCache, getServerId, getAccountId } = options;
+  const recent = new Map<string, CachedSyncEntry>();
   return {
     load(key) {
       const serverId = getServerId();
       if (!serverId) return null;
+      const entry = recent.get(key);
+      if (entry && entry.accountId === getAccountId()) return toPersistedSyncState(entry);
       const sync = replicaCache.readSyncRowSync(serverId, key);
       if (sync !== undefined) return sync ? toPersistedSyncState(sync) : null;
       return replicaCache
@@ -229,14 +239,22 @@ export function createReplicaSyncPersistence(options: {
     save(key, value) {
       const serverId = getServerId();
       if (!serverId || !isCollectionSnapshot(value.state)) return;
-      replicaCache.commitSyncRow(serverId, key, {
+      const entry: CachedSyncEntry = {
         accountId: getAccountId(),
         cursor: value.cursor,
         hasOlder: value.hasOlder,
         state: value.state,
-      });
+      };
+      replicaCache.commitSyncRow(serverId, key, entry);
+      if (!SYNC_PERSIST_RESOURCES.has(parseSyncPartitionPrefix(key) ?? "")) return;
+      recent.delete(key);
+      recent.set(key, entry);
+      if (recent.size <= MAX_RECENT_SYNC_ENTRIES) return;
+      const oldest = recent.keys().next();
+      if (!oldest.done) recent.delete(oldest.value);
     },
     delete(key) {
+      recent.delete(key);
       const serverId = getServerId();
       if (!serverId) return;
       replicaCache.deleteSyncRow(serverId, key);

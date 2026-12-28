@@ -204,6 +204,8 @@ interface Entry extends Partition {
   view: SyncView | null;
   /** The view builds on a saved copy: no snapshot has replaced it and no bad fold discarded it. */
   hydrated: boolean;
+  /** The saved copy is still being read and may be shown when it arrives. */
+  awaitingCopy: boolean;
   sub: OwnedSubscription<SubscribedResponse> | null;
   unobserve: (() => void) | null;
   /**
@@ -431,6 +433,7 @@ export class SyncedStoreRegistry {
       this.detachSubscription(entry);
       entry.view = null;
       entry.hydrated = false;
+      entry.awaitingCopy = false;
       this.reproject(entry, {
         status: "loading",
         hasOlder: false,
@@ -485,6 +488,7 @@ export class SyncedStoreRegistry {
       snapshot,
       view: null,
       hydrated: false,
+      awaitingCopy: false,
       sub: null,
       unobserve: null,
       pending: null,
@@ -497,17 +501,21 @@ export class SyncedStoreRegistry {
   }
 
   private hydrateAndStart(entry: Entry): void {
-    const generation = entry.generation;
     const loaded = this.persistence.load(entry.key);
     if (!(loaded instanceof Promise)) {
       this.hydrate(entry, loaded);
       this.start(entry);
       return;
     }
+    // The read can take most of a second while an app starts, and other updates of the host would
+    // show before this partition. So the host is asked for a snapshot now, without the cursor of
+    // the copy, and the copy only shows until it answers.
+    entry.awaitingCopy = true;
+    this.start(entry);
     void loaded.then((value) => {
-      if (generation !== entry.generation || this.entries.get(entry.key) !== entry) return;
+      if (!entry.awaitingCopy || this.entries.get(entry.key) !== entry) return;
+      entry.awaitingCopy = false;
       if (!entry.view) this.hydrate(entry, value);
-      this.start(entry);
       return undefined;
     });
   }
@@ -528,7 +536,10 @@ export class SyncedStoreRegistry {
       ...(persisted.startSeq !== undefined ? { startSeq: persisted.startSeq } : {}),
     };
     entry.hydrated = true;
-    this.reproject(entry, { status: "stale", hasOlder: persisted.hasOlder });
+    this.reproject(entry, {
+      status: entry.snapshot.status === "retrying" ? "retrying" : "stale",
+      hasOlder: persisted.hasOlder,
+    });
   }
 
   private start(entry: Entry): void {
@@ -901,6 +912,7 @@ export class SyncedStoreRegistry {
 
   private discardView(entry: Entry): void {
     entry.view = null;
+    entry.awaitingCopy = false;
     void this.persistence.delete(entry.key);
   }
 

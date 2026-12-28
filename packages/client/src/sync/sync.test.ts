@@ -586,6 +586,106 @@ describe("agent queue", () => {
     expect(store.getSnapshot().data?.items.map((item) => item.title)).toEqual(["Fresh Alpha"]);
   });
 
+  describe("with a saved copy that is slow to read", () => {
+    const answer = (...titles: string[]): AnyResponse => ({
+      requestId: "req",
+      subscriptionId: "sub-1",
+      sync: { mode: "snapshot", epoch: "e1", headSeq: 7 },
+      snapshot: {
+        items: titles.map((title, index) => ({
+          seq: index + 1,
+          value: { id: title, title, provider: "claude" },
+        })),
+        meta: null,
+      },
+      error: null,
+    });
+
+    function openWithSlowCopy() {
+      const read = Promise.withResolvers<PersistedSyncState<unknown>>();
+      const finishRead = () =>
+        read.resolve({
+          cursor: { epoch: "e1", afterSeq: 5 },
+          hasOlder: false,
+          state: {
+            items: [{ seq: 5, value: { id: "saved", title: "saved", provider: "claude" } }],
+            meta: null,
+          },
+        });
+      const fake = createDeferredHost({ updateType: TestDirectory.updateType });
+      const registry = new SyncedStoreRegistry({
+        host: fake.host,
+        persistence: { load: () => read.promise, save: () => {}, delete: () => {} },
+      });
+      const store = registry.store(TestDirectory, {});
+      cleanups.push(
+        store.subscribe(() => {}),
+        () => registry.clear(),
+      );
+      const shown = () => ({
+        status: store.getSnapshot().status,
+        titles: store.getSnapshot().data?.items.map((item) => item.title) ?? null,
+      });
+      return { fake, finishRead, registry, shown };
+    }
+
+    test("asks the host at once and shows the copy until the host answers", async () => {
+      const { fake, finishRead, shown } = openWithSlowCopy();
+      expect(fake.requestCount).toBe(1);
+
+      finishRead();
+      await expect.poll(shown).toEqual({ status: "stale", titles: ["saved"] });
+
+      (await fake.request(1)).resolve(answer("fresh"));
+      await expect.poll(shown).toEqual({ status: "ready", titles: ["fresh"] });
+      expect(fake.requestCount).toBe(1);
+    });
+
+    test("ignores a copy that is read after the host answered", async () => {
+      const { fake, finishRead, shown } = openWithSlowCopy();
+      (await fake.request(1)).resolve(answer());
+      await expect.poll(shown).toEqual({ status: "ready", titles: [] });
+
+      finishRead();
+      await fake.flush();
+      expect(shown()).toEqual({ status: "ready", titles: [] });
+    });
+
+    test("shows the copy when the first request fails, and resumes from it", async () => {
+      const { fake, finishRead, shown } = openWithSlowCopy();
+      (await fake.request(1)).resolve({ requestId: "req", error: "busy" } as AnyResponse);
+      await expect.poll(shown).toEqual({ status: "retrying", titles: null });
+
+      finishRead();
+      await expect.poll(shown).toEqual({ status: "retrying", titles: ["saved"] });
+      const retry = await fake.request(2);
+      expect(retry.message.sync).toMatchObject({ epoch: "e1", afterSeq: 5 });
+    });
+
+    test("ignores a copy that is read after the host refused the list", async () => {
+      const { fake, finishRead, shown } = openWithSlowCopy();
+      (await fake.request(1)).resolve({
+        requestId: "req",
+        error: "denied",
+        errorCode: "forbidden",
+      } as AnyResponse);
+      await expect.poll(shown).toEqual({ status: "error", titles: null });
+
+      finishRead();
+      await fake.flush();
+      expect(shown()).toEqual({ status: "error", titles: null });
+    });
+
+    test("ignores a copy that is read after the account changed", async () => {
+      const { fake, finishRead, registry, shown } = openWithSlowCopy();
+      registry.resetPartitions();
+
+      finishRead();
+      await fake.flush();
+      expect(shown()).toEqual({ status: "loading", titles: null });
+    });
+  });
+
   test("resetPartitions clears active views and pending overlays without deleting persisted rows, and restarts without cursor", async () => {
     const storage = jsonPersistence();
     const fake = createDeferredHost({ updateType: TestDirectory.updateType });
