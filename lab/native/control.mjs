@@ -2345,6 +2345,8 @@ async function readySession(variant) {
         await sleep(500);
         await press(part, seen, tap(chat), { ...facts, linkAtPush, link, memory: memory() }, film);
       });
+    const isRest = process.env.LABEL.includes("aliverest");
+    if (!isRest) {
     // The twenty that count: a chat he had open before, his links closed as ten seconds after he left.
     for (let time = 0; time < 10; time += 1) await tapped("alive-tap", targets[time % targets.length]);
     await tapped("alive-film", a, { film: true });
@@ -2366,12 +2368,55 @@ async function readySession(variant) {
         await sleep(isWorking ? wait : 500);
         await press("alive-during", seen, tap(chat), { ...facts, wait });
       });
+    }
+    // Photo on its way and a voice recording, also without the work: does it change what happens to them?
+    await quietly("alive-photo", async () => {
+      const before = () => {
+        slowUp = 150_000;
+        return ask("sendPhoto", { serverId, bytes: 4_500_000 });
+      };
+      await leave(home, { away: 3000, isClosed: false, before });
+      await sleep(9000);
+      const linkBefore = await ask("link", { serverId });
+      await newMessage(a);
+      const facts = await arrive(a);
+      await ended();
+      const during = await ask("photo", {});
+      const linkAfter = await ask("link", { serverId });
+      let photo = during;
+      for (let time = 0; time < 60 && !photo.tookMs && !photo.error; time += 1) {
+        await sleep(3000);
+        photo = await ask("photo", {});
+      }
+      await sleep(1000);
+      const linkEnd = await ask("link", { serverId });
+      record(variant, "alive-photo", { ...facts, linkBefore, during, linkAfter, photo, linkEnd, work: work().at(-1) });
+    });
+    slowUp = 0;
+    await quietly("alive-voice", async () => {
+      let inFront = null;
+      const before = async () => {
+        await ask("record", {});
+        await sleep(3000);
+        inFront = await ask("recorded", {});
+      };
+      await leave(home, { before });
+      const start = await ask("recorded", {});
+      await newMessage(b);
+      const facts = await arrive(b);
+      await ended();
+      const middle = await ask("recorded", {});
+      await sleep(5000);
+      const end = await ask("recorded", {});
+      await ask("recordEnd", {});
+      record(variant, "alive-voice", { ...facts, inFront, start, middle, end, work: work().at(-1) });
+    });
     if (!isWorking) return;
 
     // He opens the app by its icon: his page, his draft and where his cursor stood stay.
     await quietly("alive-icon", async () => {
       const before = async () => {
-        shell("input tap 200 1130; sleep 2; input text half%sa%sthought; input keyevent DPAD_LEFT; sleep 1");
+        shell("input tap 200 1068; sleep 2; input text half%sa%sthought; input keyevent DPAD_LEFT; sleep 1");
         picture("alive-icon-before");
       };
       await leave(home, { before });
@@ -2422,7 +2467,10 @@ async function readySession(variant) {
           isHome: front.includes(home.workspaceId),
         });
       });
-    // The link is open for the first chat while a second one asks: the host must still send that push.
+    // The link is up for the first chat while a second one asks: the host must still choose a push.
+    // This phone takes no push for a finished chat, so the choice is read in the host's log.
+    const choices = () =>
+      readFileSync(`${out}/daemon.log`, "utf8").split("\n").filter((line) => line.includes("Sending push notification")).length;
     for (let time = 0; time < 3; time += 1)
       await quietly("alive-two", async () => {
         const [one, two] = [targets[time], targets[time + 3]];
@@ -2432,56 +2480,20 @@ async function readySession(variant) {
           await newMessage(one);
           await sleep(4000);
           await arrive(one);
-          await sleep(1000);
-          const link = await ask("link", { serverId });
-          const was = notes();
-          const start = performance.now();
-          await newMessage(two);
+          for (let look = 0; look < 100 && (await ask("link", { serverId })) !== "connected"; look += 1) await sleep(50);
+          const was = choices();
+          await client.sendAgentMessage(two.agentId, "Second: emit 1 coalesced agent stream updates");
+          await client.waitForFinish(two.agentId, 60_000);
           const outcome = work().at(-1)?.outcome;
-          let secondMs = null;
-          while (!secondMs && performance.now() - start < 30_000)
-            if (notes() > was) secondMs = Math.round(performance.now() - start);
-            else await sleep(200);
+          const link = await ask("link", { serverId });
+          await sleep(500);
+          const pushes = choices() - was;
           await ended();
-          record(variant, "alive-two", { link, outcome, secondMs, work: work().at(-1) });
+          record(variant, "alive-two", { link, outcome, pushes, work: work().at(-1) });
         } finally {
           roundTrip = 150;
         }
       });
-    await quietly("alive-photo", async () => {
-      const before = () => {
-        slowUp = 150_000;
-        return ask("sendPhoto", { serverId, bytes: 9_000_000 });
-      };
-      await leave(home, { away: 3000, isClosed: false, before });
-      await sleep(12_000);
-      const linkBefore = await ask("link", { serverId });
-      await newMessage(a);
-      const facts = await arrive(a);
-      await ended();
-      const during = await ask("photo", {});
-      await sleep(60_000);
-      record(variant, "alive-photo", {
-        ...facts,
-        linkBefore,
-        during,
-        photo: await ask("photo", {}),
-        work: work().at(-1),
-      });
-    });
-    slowUp = 0;
-    await quietly("alive-voice", async () => {
-      await leave(home, { before: () => ask("record", {}) });
-      const start = await ask("recorded", {});
-      await newMessage(b);
-      const facts = await arrive(b);
-      await ended();
-      const middle = await ask("recorded", {});
-      await sleep(5000);
-      const end = await ask("recorded", {});
-      await ask("recordEnd", {});
-      record(variant, "alive-voice", { ...facts, start, middle, end, work: work().at(-1) });
-    });
     // No tap: the link goes again, and the chat still asks.
     await quietly("alive-no-tap", async () => {
       await leave();
@@ -2513,6 +2525,10 @@ async function readySession(variant) {
     await none("alive-finished", null, "finished");
     await none("alive-saver", () => shell("dumpsys battery unplug; cmd power set-mode 1"));
     shell("cmd power set-mode 0; dumpsys battery reset");
+    const metered = (is) =>
+      shell(`cmd netpolicy set metered-network AndroidWifi ${is}; cmd netpolicy set restrict-background ${is}; cmd netpolicy get restrict-background; cmd netpolicy list wifi-networks`);
+    await none("alive-data-saver", () => console.log("data saver", metered(true)));
+    console.log("data saver", metered(false));
     await none("alive-off", null, "question", { before: () => ask("settings", { readyAtPush: false }) });
     await ask("settings", { readyAtPush: true });
     await none("alive-in-front", () => shell(`am start -n ${APP}/.MainActivity ${icon.extras}; sleep 2`));
@@ -2545,6 +2561,7 @@ async function readySession(variant) {
         }
       });
     // The app after all that: a tap still works.
+    if (isRest) return;
     await tapped("alive-last", b);
     // Closed at last, the push builds the screen as before.
     await quietly("alive-then-closed", async () => {
