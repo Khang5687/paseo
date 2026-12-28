@@ -1508,6 +1508,42 @@ describe("AgentStreamView history row renders", () => {
     expect(promptRowRenders()).toBe(rendersBeforeGrowth);
   });
 
+  it("reveals the reply being written without a render of its row for each arrival", async () => {
+    const agentId = "agent-live-reply";
+    const history = [userPrompt("u1", "Fix webhook timeout")];
+    const write = (text: string) =>
+      useSessionStore
+        .getState()
+        .setAgentStreamState(HOST, agentId, { head: [assistantReply("a1", text)] });
+    const showTurn = (isActive: boolean) =>
+      show({
+        ...baseProps(agentId, history, [], isActive),
+        serverId: HOST,
+        streamHead: undefined,
+      });
+    const rowRenders = () =>
+      globalThis.__PASEO_RENDER_PROFILE_REASONS__?.["StreamRow:assistant_message"]?.render ?? 0;
+    act(() => {
+      useSessionStore.getState().setAgentStreamState(HOST, agentId, { tail: history });
+      write("Looking.");
+    });
+    showTurn(true);
+    await expect.poll(() => container.textContent).toContain("Looking.");
+    await receiveAccounts([OWNER]);
+    const rendersBefore = rowRenders();
+    expect(rendersBefore).toBeGreaterThan(0);
+
+    write("Looking. Found");
+    write("Looking. Found it.");
+    await expect.poll(() => container.textContent).toContain("Found it.");
+    expect(rowRenders()).toBe(rendersBefore);
+
+    // The turn ends in the same moment as its last words.
+    act(() => write("Looking. Found it. Mended."));
+    showTurn(false);
+    expect(container.textContent).toContain("Mended.");
+  });
+
   it("estimates a collapsed long prompt at the height its row draws", async () => {
     const prompt = userPrompt("u1", "Check the retry limit.\n\n".repeat(60));
     show(thread([prompt, assistantReply("a1", "Done.")], []));
