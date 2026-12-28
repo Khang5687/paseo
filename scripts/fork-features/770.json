@@ -1,0 +1,9 @@
+{
+  "pr": 770,
+  "title": "feat(app): a subagent's row says how many subagents it has itself",
+  "tests": [
+    "packages/app/src/subagents/select.test.ts",
+    "packages/app/src/subagents/track-presentation.test.ts",
+    "packages/app/src/subagents/track.browser.test.tsx"
+  ]
+}
