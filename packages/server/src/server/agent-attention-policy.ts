@@ -22,6 +22,8 @@ export interface NotificationPlan {
   // The client on which the user is looking at the target, so nothing alerts him. Having nobody to
   // notify is not suppression. A computer comes before a phone, which he may just have put away.
   watchedOnIndex: number | null;
+  // A phone on which he looks at it too, in case that computer turns out to be locked.
+  alsoWatchedOnPhoneIndex?: number;
 }
 
 interface ComputeNotificationPlanInput {
@@ -69,7 +71,8 @@ export function computeNotificationPlan({
   }
   let mostRecentPresentIndex: number | null = null;
   let mostRecentPresentAtMs = Number.NEGATIVE_INFINITY;
-  let watchedOnIndex: number | null = null;
+  let watchedOnComputer: number | null = null;
+  let watchedOnPhone: number | null = null;
 
   for (const [clientIndex, state] of allStates.entries()) {
     const clampedActivityAtMs =
@@ -82,7 +85,8 @@ export function computeNotificationPlan({
     }
 
     if (state.appVisible && isFocusedOnTarget(state, focusTarget)) {
-      if (watchedOnIndex === null || state.deviceType !== "mobile") watchedOnIndex = clientIndex;
+      if (state.deviceType === "mobile") watchedOnPhone ??= clientIndex;
+      else watchedOnComputer = clientIndex;
     }
 
     if (clampedActivityAtMs > mostRecentPresentAtMs) {
@@ -91,8 +95,16 @@ export function computeNotificationPlan({
     }
   }
 
+  const watchedOnIndex = watchedOnComputer ?? watchedOnPhone;
   if (watchedOnIndex !== null) {
-    return { inAppRecipientIndex: null, shouldPush: false, watchedOnIndex };
+    return {
+      inAppRecipientIndex: null,
+      shouldPush: false,
+      watchedOnIndex,
+      ...(watchedOnComputer !== null && watchedOnPhone !== null
+        ? { alsoWatchedOnPhoneIndex: watchedOnPhone }
+        : {}),
+    };
   }
 
   if (mostRecentPresentIndex !== null) {

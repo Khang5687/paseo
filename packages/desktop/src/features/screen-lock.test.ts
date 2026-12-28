@@ -1,8 +1,25 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+const execFile = vi.hoisted(() => vi.fn());
 vi.mock("electron", () => ({ powerMonitor: {} }));
+vi.mock("node:child_process", () => ({ execFile }));
 
-import { isSessionLocked } from "./screen-lock";
+import { isScreenLocked, isSessionLocked } from "./screen-lock";
+
+describe("isScreenLocked on macOS", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["took too long", Object.assign(new Error("timeout"), { killed: true }), null],
+    ["cannot run", Object.assign(new Error("ENOENT"), { killed: false }), false],
+  ])("when ioreg %s: %s", async (_case, error, locked) => {
+    vi.stubGlobal("process", { ...process, platform: "darwin", getuid: () => 501 });
+    execFile.mockImplementation((_file, _args, _options, done) => done(error, ""));
+    expect(await isScreenLocked()).toBe(locked);
+  });
+});
 
 describe("isSessionLocked", () => {
   const session = (userId: number, locked: boolean) =>

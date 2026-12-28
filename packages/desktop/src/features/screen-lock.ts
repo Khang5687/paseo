@@ -15,19 +15,22 @@ export function isSessionLocked(registry: string, userId: number): boolean {
 
 // On macOS getSystemIdleState does not ask the system: it repeats the last lock event it heard, and
 // macOS may hold those back while another app is in front.
-function isMacLocked(): Promise<boolean> {
+function isMacLocked(): Promise<boolean | null> {
   return new Promise((resolve) => {
     execFile(
       "/usr/sbin/ioreg",
       ["-n", "Root", "-d1", "-a"],
       { timeout: 2_000, maxBuffer: 8 * 1024 * 1024 },
-      (error, stdout) => resolve(!error && isSessionLocked(stdout, process.getuid?.() ?? -1)),
+      (error, stdout) => {
+        if (error?.killed) resolve(null);
+        else resolve(!error && isSessionLocked(stdout, process.getuid?.() ?? -1));
+      },
     );
   });
 }
 
-/** False when the system does not say. */
-export async function isScreenLocked(): Promise<boolean> {
+/** False when the system does not say. Null when it is too slow, as just after a wake-up. */
+export async function isScreenLocked(): Promise<boolean | null> {
   if (process.platform === "darwin") return isMacLocked();
   return powerMonitor.getSystemIdleState(1) === "locked";
 }

@@ -647,6 +647,35 @@ describe("client activity tracking", () => {
       120000,
     );
 
+    test.each([
+      { stays: true, pushes: 0 },
+      { stays: false, pushes: 1 },
+    ])(
+      "$pushes push when the computer is locked and he watches the chat on his phone (stays: $stays)",
+      async ({ stays, pushes }) => {
+        client1 = await createClient(); // the sender, never a recipient: no heartbeat
+        client2 = await createClient(); // desktop app
+        const phone = await createClient();
+        const asked = await answerScreenChecks(client2, true);
+        const agent = await createAgent({ client: client1, title: "Both Watch Test" });
+        const watching = {
+          focusedAgentId: agent.id,
+          lastActivityAt: new Date().toISOString(),
+          appVisible: true,
+        };
+        client2.sendHeartbeat({ deviceType: "web", ...watching });
+        phone.sendHeartbeat({ deviceType: "mobile", ...watching });
+        await wait(100);
+        await alertedBy(agent.id, "Say 'hello' and nothing else");
+        if (!stays) phone.sendHeartbeat({ deviceType: "mobile", ...watching, appVisible: false });
+        await wait(SCREEN_CHECK_DELAY_MS + 500);
+        expect(asked).toHaveLength(1);
+        expect(pushNotifications.sent).toHaveLength(pushes);
+        await phone.close();
+      },
+      120000,
+    );
+
     test("does not push an alert he read on the phone before he left the app", async () => {
       client1 = await createClient(); // the sender, never a recipient: no heartbeat
       client2 = await createClient(); // mobile

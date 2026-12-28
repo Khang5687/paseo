@@ -6122,25 +6122,36 @@ export class VoiceAssistantWebSocketServer {
     const pushNews = async () => {
       if (await isNews()) await push();
     };
-    const session = this.sessions.get(client.ws)?.session;
-    if (!session) {
-      void pushNews();
+    if (client.state.deviceType === "mobile") {
+      this.pushUnlessPhoneOpen(client.ws, plan.watchedOnIndex !== null, pushNews);
       return;
     }
+    const session = this.sessions.get(client.ws)?.session;
     if (
-      session.delivery.isModern(client.ws) &&
+      session?.delivery.isModern(client.ws) &&
       session.wantsSourceEvent(client.ws, "client.screen.check.request")
     ) {
-      this.screenChecks.add(client.ws, pushNews);
+      const phoneIndex = plan.alsoWatchedOnPhoneIndex;
+      this.screenChecks.add(client.ws, async () => {
+        if (phoneIndex === undefined) await pushNews();
+        else this.pushUnlessPhoneOpen(clients[phoneIndex].ws, true, pushNews);
+      });
+    }
+  }
+
+  private pushUnlessPhoneOpen(
+    ws: WebSocketLike,
+    watched: boolean,
+    push: () => Promise<void>,
+  ): void {
+    const session = this.sessions.get(ws)?.session;
+    if (!session) {
+      void push();
       return;
     }
-    if (client.state.deviceType !== "mobile") return;
-    this.unconfirmedAlerts.add(session, {
-      watched: plan.watchedOnIndex !== null,
-      push: pushNews,
-    });
-    // The user can leave the app between the plan and this line.
-    this.heardFromClient(client.ws, session);
+    this.unconfirmedAlerts.add(session, { watched, push });
+    // The user can leave the app before this line.
+    this.heardFromClient(ws, session);
   }
 
   /** Tells later whether the user still has not read or answered what this alert is about. */

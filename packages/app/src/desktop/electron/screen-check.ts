@@ -1,11 +1,12 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { invokeDesktopCommand } from "./invoke";
 
-async function isScreenLocked(): Promise<boolean> {
+/** Null when the computer is too slow to say. */
+async function isScreenLocked(): Promise<boolean | null> {
   try {
-    return (await invokeDesktopCommand<unknown>("desktop_is_screen_locked")) === true;
+    return await invokeDesktopCommand<boolean | null>("desktop_is_screen_locked");
   } catch (error) {
-    // The host must get an answer: without one it takes the computer for asleep.
+    // A desktop app that cannot read the lock must not turn every alert into a push.
     console.warn("[ScreenCheck] Failed to read the screen lock", error);
     return false;
   }
@@ -18,7 +19,9 @@ export function answerScreenChecks(client: DaemonClient): () => void {
     snapshot: () => {},
     update: async (message) => {
       if (message.type !== "client.screen.check.request") return;
-      client.answerScreenCheck(message.payload.requestId, await isScreenLocked());
+      const locked = await isScreenLocked();
+      // Without an answer the host takes the computer for asleep, and pushes.
+      if (locked !== null) client.answerScreenCheck(message.payload.requestId, locked);
     },
   });
   return () => {
