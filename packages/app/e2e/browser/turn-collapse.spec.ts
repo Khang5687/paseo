@@ -189,7 +189,8 @@ export default function contribute(client) {
       await expandAndCollapseLongPrompt(page);
 
       const summary = page.getByTestId("turn-summary").last().getByRole("button");
-      await expect(summary).toHaveText(/^Edited 1 file/);
+      // The line counts the replies folded behind it, then the work.
+      await expect(summary).toHaveText(/^\d+ messages?, edited 1 file/);
       // Text chunks that stream back to back merge into one message, so the reply holds
       // at least the stream's last chunk.
       await expect(page.getByTestId("assistant-message").last()).toHaveText(

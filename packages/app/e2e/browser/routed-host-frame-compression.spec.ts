@@ -167,6 +167,7 @@ const PROTOCOL_DIST_DIR = path.resolve(__dirname, "../../../protocol/dist");
 const SERVED_PROTOCOL_FILES = new Set([
   "web-frame-codec.js",
   "frame-transport.js",
+  "background-window.js",
   "websocket-message-limit.js",
   "binary-frames/host-route.js",
 ]);
@@ -368,7 +369,7 @@ test.describe("Routed host frame compression in browser", () => {
         expect(traffic.outerHelloCodecs.length).toBeGreaterThan(0);
         expect(new Set(traffic.outerHelloCodecs)).toEqual(new Set([null]));
         await expectRoutedHelloAdvertises(traffic, "deflate-raw");
-        await routedProjectGroup.getByRole("button", { name: "main" }).click();
+        await routedProjectGroup.getByRole("button", { name: "main", exact: true }).click();
         await waitForTabBar(page);
       });
 
