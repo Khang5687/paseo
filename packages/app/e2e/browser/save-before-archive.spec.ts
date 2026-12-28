@@ -722,7 +722,7 @@ const DEVICES = {
   mac: { size: { width: 1440, height: 900 }, keyboard: 0, text: 14, touch: false },
 };
 for (const [device, { size, keyboard, text, touch }] of Object.entries(DEVICES).filter(
-  ([name]) => name === "mac",
+  ([name]) => name !== "ipad",
 )) {
   test.describe(`pictures ${device}`, () => {
     test.use({ viewport: size, isMobile: touch, hasTouch: true, deviceScaleFactor: 2 });
@@ -814,7 +814,9 @@ for (const [device, { size, keyboard, text, touch }] of Object.entries(DEVICES).
           await page.mouse.move(0, 0);
           await shoot("picked");
           if (!touch) {
+            await page.keyboard.press("Shift");
             await other(release.id).click();
+            await expect(search).toBeFocused();
             await page.keyboard.press("ArrowDown");
             await page.keyboard.press("ArrowDown");
             await shoot("arrow-keys");
