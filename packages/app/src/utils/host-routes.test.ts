@@ -282,6 +282,12 @@ describe("global routes", () => {
     ).toBe("/new?serverId=local&dir=%2Frepo%2Fproject&draftId=draft-1");
   });
 
+  it("buildNewWorkspaceRoute carries the draft the form shows", () => {
+    expect(buildNewWorkspaceRoute({ serverId: "local", draftKey: "new-workspace" })).toBe(
+      "/new?serverId=local&draftKey=new-workspace",
+    );
+  });
+
   it("buildNewWorkspaceRoute carries what to launch", () => {
     expect(buildNewWorkspaceRoute({ serverId: "local", launch: "terminal:claude code" })).toBe(
       "/new?serverId=local&launch=terminal%3Aclaude+code",

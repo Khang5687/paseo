@@ -29,6 +29,7 @@ export default function NewWorkspaceRoute() {
     name?: string;
     projectId?: string;
     draftId?: string;
+    draftKey?: string;
     noProject?: string;
     picked?: string;
     launch?: string;
@@ -39,6 +40,7 @@ export default function NewWorkspaceRoute() {
   const displayName = textParam(params.name);
   const projectId = textParam(params.projectId);
   const draftId = textParam(params.draftId);
+  const routeDraftKey = textParam(params.draftKey);
   const noProject = params.noProject === "1";
   const launch = textParam(params.launch);
   // Picking a project writes it into this address, which keeps the form. A project's "+" opens an
@@ -58,6 +60,7 @@ export default function NewWorkspaceRoute() {
     displayName ?? null,
     projectId ?? null,
     draftId ?? null,
+    routeDraftKey ?? null,
     noProject,
     form.opened,
     launch ?? null,
@@ -65,9 +68,10 @@ export default function NewWorkspaceRoute() {
 
   // The shell remounts this route when the viewport crosses the compact breakpoint;
   // the draft's editing session (fullscreen, retained caret) lives above the shell.
-  const draftKey = buildNewWorkspaceDraftKey(
-    pickedProject ?? { draftId, serverId, sourceDirectory, projectId },
-  );
+  const draftKey = pickedProject
+    ? buildNewWorkspaceDraftKey(pickedProject)
+    : (routeDraftKey ??
+      buildNewWorkspaceDraftKey({ draftId, serverId, sourceDirectory, projectId }));
   const sessionTabIds = useMemo(() => [draftKey], [draftKey]);
   const handlePickProject = useCallback(
     (project: PickedProject) => {
@@ -91,6 +95,7 @@ export default function NewWorkspaceRoute() {
             displayName={displayName}
             projectId={projectId}
             draftId={draftId}
+            routeDraftKey={routeDraftKey}
             noProject={noProject}
             pickedProject={pickedProject}
             draftKey={draftKey}
