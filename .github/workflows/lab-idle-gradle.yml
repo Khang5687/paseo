@@ -1,0 +1,42 @@
+name: Lab idle gradle
+on:
+  push:
+    branches: [lab/idle-gradle*]
+permissions:
+  contents: read
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+jobs:
+  gradle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs || npm run build:client
+      - working-directory: packages/app
+        run: |
+          export APP_VARIANT=development NODE_ENV=production
+          npx expo prebuild --platform android --no-install --clean
+          tail -20 android/build.gradle
+      - working-directory: packages/app/android
+        run: |
+          export APP_VARIANT=development NODE_ENV=production JAVA_HOME=$JAVA_HOME_21_X64
+          go() { echo "=== $*"; ./gradlew "$@" --no-daemon --max-workers=4 -PreactNativeArchitectures=x86_64 2>&1 | grep -v '^> Task\|^$\|DEBUG' | tail -45; }
+          time go :app:checkReleaseAarMetadata
+          find .react-android-idle -type f | xargs ls -la
+          time go :app:checkReleaseAarMetadata
+          go :app:dependencyInsight --configuration releaseRuntimeClasspath --dependency react-android | head -60
+          go :app:dependencyInsight --configuration debugRuntimeClasspath --dependency react-android | head -30
+          aar=$(find .react-android-idle -name '*.aar'); unzip -p "$aar" classes.jar > /tmp/c.jar; unzip -l /tmp/c.jar | grep -c class
+          unzip -l /tmp/c.jar | grep 'FabricUIManager\|JavaTimerManager'
+          time go :app:minifyReleaseWithR8
+          echo '=== a changed patch must stop the build'
+          echo '// x' >> ../../../node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/modules/core/JavaTimerManager.kt
+          go :app:checkReleaseAarMetadata | grep -A4 'went wrong'
+          echo '=== and a debug build too'
+          go :app:checkDebugAarMetadata | grep -A4 'went wrong'
