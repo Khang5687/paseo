@@ -1,7 +1,8 @@
 import { assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
-import { act, useMemo, useRef, useState } from "react";
+import { act, useMemo, useRef, useState, type RefCallback } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
+import { useOverlayRegistration } from "@/keyboard";
 import { mountInApp, unmountFromApp } from "@/test/mount-in-app";
 import { focusWaitingBox, isInWaitingBox, useWaitingBox } from "./index";
 import { WaitingPermissionBox } from "./permission-box";
@@ -71,6 +72,65 @@ describe("the keyboard on its way to a box that is not there yet", () => {
       }),
       { numRuns: 20 },
     );
+  });
+});
+
+function Palette() {
+  const { ref } = useOverlayRegistration({
+    keys: ["Enter"],
+    active: true,
+    layer: 20,
+    onKeyDown: () => false,
+  });
+  return (
+    <div ref={ref as RefCallback<HTMLDivElement>} tabIndex={-1}>
+      <input id="search" />
+    </div>
+  );
+}
+
+let showPalette = (_open: boolean) => {};
+
+function ChatUnderPalette() {
+  const [open, setOpen] = useState(false);
+  showPalette = setOpen;
+  return (
+    <>
+      <button type="button" id="opener" />
+      <Chat shown />
+      {open ? <Palette /> : null}
+    </>
+  );
+}
+
+describe("a Command Center that takes the keyboard back while it closes", () => {
+  async function pressEnterInPalette() {
+    await mountInApp(<ChatUnderPalette />);
+    document.getElementById("opener")?.focus();
+    act(() => showPalette(true));
+    document.getElementById("search")?.focus();
+    focusWaitingBox(ADDRESS, doNothing);
+    expect(document.activeElement?.id).toBe("box");
+    await Promise.resolve();
+    expect(document.activeElement?.id).toBe("search");
+  }
+
+  it("leaves the keyboard in the box once it is gone, and is then done with it", async () => {
+    await pressEnterInPalette();
+    act(() => showPalette(false));
+    await settle();
+    expect(document.activeElement?.id).toBe("box");
+    document.getElementById("message")?.focus();
+    await settle();
+    expect(document.activeElement?.id).toBe("message");
+  });
+
+  it("leaves the keyboard where he clicked in the meantime", async () => {
+    await pressEnterInPalette();
+    act(() => showPalette(false));
+    await userEvent.click(document.getElementById("message") as HTMLElement);
+    await settle();
+    expect(document.activeElement?.id).toBe("message");
   });
 });
 
