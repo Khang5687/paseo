@@ -4839,6 +4839,11 @@ export const FileExplorerRequestSchema = z.object({
   acceptBinary: z.boolean().optional(),
   maxBytes: z.number().int().positive().optional(),
   ifRevision: z.string().optional(),
+  // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29. Reads one part of the
+  // file as file-transfer frames whose `size` is the part's. Older daemons send the whole file.
+  range: z
+    .object({ offset: z.number().int().nonnegative(), length: z.number().int().positive() })
+    .optional(),
 });
 
 export const FileVersionSchema = z.discriminatedUnion("status", [
@@ -6440,6 +6445,8 @@ export const ServerInfoStatusPayloadSchema = z
         directorySuggestionsIncludeIgnored: z.boolean().optional(),
         // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
         fileByteWrites: z.boolean().optional(),
+        // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29.
+        fileRangeReads: z.boolean().optional(),
         // COMPAT(fsDirectorySubscriptions): added after v0.17.4, remove gate after 2027-05-25.
         fsDirectorySubscriptions: z.boolean().optional(),
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.

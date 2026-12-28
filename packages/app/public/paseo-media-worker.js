@@ -1,0 +1,74 @@
+// Gives the browser's video player an address with Range support for a file on a host. The page
+// that opened the file answers each request; this worker only carries it. The app's side is
+// src/media-stream/address.web.ts.
+const PREFIX = "/__paseo_media__/";
+
+self.addEventListener("install", (event) => {
+  self.skipWaiting();
+  // Everything else goes to the network without waking this worker.
+  event.addRoutes?.({
+    condition: { not: { urlPattern: { pathname: `${PREFIX}*` } } },
+    source: "network",
+  });
+});
+
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
+// A page that was reloaded with Shift has no worker until it asks.
+self.addEventListener("message", (event) => {
+  if (event.data === "claim") event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener("fetch", (event) => {
+  const { pathname } = new URL(event.request.url);
+  if (pathname.startsWith(PREFIX)) {
+    event.respondWith(answer(event, pathname.slice(PREFIX.length)));
+  }
+});
+
+/** Asks only the page the player is in, so an address opens nothing in another tab. */
+async function answer(event, path) {
+  const page = await self.clients.get(event.clientId);
+  if (!page) return new Response(null, { status: 404 });
+  const { port1: port, port2 } = new MessageChannel();
+  return new Promise((resolve) => {
+    let body;
+    port.addEventListener("message", ({ data }) => {
+      if (data.type === "head") {
+        const stream = new ReadableStream(
+          {
+            start(controller) {
+              body = controller;
+            },
+            pull() {
+              port.postMessage("pull");
+            },
+            cancel() {
+              port.postMessage("cancel");
+              port.close();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        const { status, headers, hasBody } = data;
+        resolve(new Response(hasBody ? stream : null, { status, headers }));
+      } else if (data.type === "chunk") {
+        body.enqueue(data.bytes);
+      } else {
+        port.close();
+        if (data.type === "end") body.close();
+        else body.error(new Error("The host stopped sending the file."));
+      }
+    });
+    port.start();
+    const { method, headers } = event.request;
+    page.postMessage(
+      {
+        type: "paseo-media",
+        path,
+        request: { method, range: headers.get("range"), ifRange: headers.get("if-range") },
+      },
+      [port2],
+    );
+  });
+}

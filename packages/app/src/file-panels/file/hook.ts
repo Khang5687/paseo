@@ -27,6 +27,10 @@ export function useFileHandle(input: {
   const fileByteWrites = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.fileByteWrites === true,
   );
+  // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29.
+  const fileRangeReads = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.fileRangeReads === true,
+  );
   const cwd = target?.cwd ?? null;
   const path = target?.path ?? null;
   const [handle, setHandle] = useState<{ key: string; handle: FileHandle } | null>(null);
@@ -39,7 +43,11 @@ export function useFileHandle(input: {
       session = createOfflineFileSession(offlineCopy);
     } else if (cwd && path && client) {
       session = withSavedCopy(
-        createDaemonFileSession(client, { workspaceFileEditing, fileByteWrites }, { serverId }),
+        createDaemonFileSession(
+          client,
+          { workspaceFileEditing, fileByteWrites, fileRangeReads },
+          { serverId },
+        ),
         { serverId, path: absolutePath },
       );
     } else {
@@ -54,6 +62,7 @@ export function useFileHandle(input: {
     client,
     cwd,
     fileByteWrites,
+    fileRangeReads,
     offlineCopy,
     path,
     serverId,

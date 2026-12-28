@@ -1,4 +1,4 @@
-import { useWorkspace, useFileUrl, type PluginFile } from "@getpaseo/plugin/client";
+import { useWorkspace, useFileUrl } from "@getpaseo/plugin/client";
 import type { BuiltinFilePanelProps } from "./panels";
 import { useCallback, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
@@ -11,6 +11,7 @@ import { FilePanelLoading } from "./loading";
 import { LIVE_MARKDOWN_EDITOR_SUPPORTED, MarkdownLiveEditor } from "./markdown-editor";
 import { FileMarkdownPreview } from "./markdown-preview";
 import { MediaPlayer } from "./media-player";
+import { useMediaUrl } from "./media-player/use-media-url";
 import { PdfPages } from "./pdf";
 import { TextFilePanel, type TextFilePreviewProps } from "./source/panel";
 import type { RenderingFilePanel, SourceFilePanel } from "./catalog";
@@ -79,30 +80,33 @@ function ImagePanel({ file }: BuiltinFilePanelProps) {
   return <ZoomableImage uri={url.url} testID="image-file-preview" />;
 }
 
-function VideoPanel({ file }: BuiltinFilePanelProps) {
-  return <MediaPanel file={file} kind="video" />;
+function VideoPanel({ file, openStream }: BuiltinFilePanelProps) {
+  return <MediaPanel file={file} openStream={openStream} kind="video" />;
 }
 
-function AudioPanel({ file }: BuiltinFilePanelProps) {
-  return <MediaPanel file={file} kind="audio" />;
+function AudioPanel({ file, openStream }: BuiltinFilePanelProps) {
+  return <MediaPanel file={file} openStream={openStream} kind="audio" />;
 }
 
-/** Loads the whole file, then plays it with the device's player. */
-function MediaPanel({ file, kind }: { file: PluginFile; kind: "video" | "audio" }) {
+/** Plays the file with the device's player, while it is still on its way where that works. */
+function MediaPanel({
+  file,
+  openStream,
+  kind,
+}: Pick<BuiltinFilePanelProps, "file" | "openStream"> & { kind: "video" | "audio" }) {
   const { t } = useTranslation();
-  const url = useFileUrl(file);
-  const [unplayableUrl, setUnplayableUrl] = useState<string | null>(null);
-  if (url.status === "loading") return <FilePanelLoading />;
-  if (url.status === "error") return <FilePanelError message={url.error.message} />;
-  if (unplayableUrl === url.url) {
+  const { media, reportUnplayable } = useMediaUrl(file, openStream);
+  if (media.status === "loading") return <FilePanelLoading />;
+  if (media.status === "error") return <FilePanelError message={media.error.message} />;
+  if (media.status === "unplayable") {
     return <FilePanelError message={t("panels.file.failedToLoadPreview")} />;
   }
   return (
     <MediaPlayer
-      url={url.url}
+      url={media.url}
       kind={kind}
       testID={`${kind}-file-preview`}
-      onError={setUnplayableUrl}
+      onError={reportUnplayable}
     />
   );
 }

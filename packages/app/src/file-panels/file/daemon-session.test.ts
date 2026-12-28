@@ -37,6 +37,7 @@ it.each([
   const session = createDaemonFileSession(client, {
     workspaceFileEditing: true,
     fileByteWrites: true,
+    fileRangeReads: true,
   });
 
   await session.create({ cwd: "/repo", path });

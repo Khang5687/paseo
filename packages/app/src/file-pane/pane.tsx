@@ -172,6 +172,7 @@ export function FilePane({
           file={handle.file}
           params={panelLocation}
           revision={navigationRevision}
+          openStream={handle.openStream}
           suspendPendingSave={handle.holdWrites}
         />
       </View>
@@ -304,6 +305,7 @@ export function SavedFilePane({
           file={handle.file}
           params={params}
           revision={0}
+          openStream={handle.openStream}
         />
       </>
     );

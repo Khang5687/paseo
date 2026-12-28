@@ -393,6 +393,56 @@ describe("WorkspaceFilesSession", () => {
     ]);
   });
 
+  test("streams only the asked part of a file", async () => {
+    const cwd = makeDir("workspace-files-range-");
+    writeFileSync(join(cwd, "clip.mp4"), "hello world");
+    const { subsystem, emitted, binary } = makeSubsystem({ hasBinaryChannel: true });
+
+    await subsystem.handleFileExplorerRequest({
+      type: "file_explorer_request",
+      cwd,
+      path: "clip.mp4",
+      mode: "file",
+      acceptBinary: true,
+      range: { offset: 6, length: 3 },
+      requestId: "req-range",
+    });
+
+    expect(emitted).toEqual([]);
+    const frames = binary.map((frame) => decodeFileTransferFrame(frame));
+    expect(frames[0]).toMatchObject({
+      opcode: FileTransferOpcode.FileBegin,
+      metadata: { size: 3, mime: "video/mp4" },
+    });
+    const text = frames
+      .flatMap((frame) => (frame?.opcode === FileTransferOpcode.FileChunk ? [frame.payload] : []))
+      .map((payload) => new TextDecoder().decode(payload))
+      .join("");
+    expect(text).toBe("wor");
+  });
+
+  test("never answers a part with the whole file", async () => {
+    const cwd = makeDir("workspace-files-range-inline-");
+    writeFileSync(join(cwd, "clip.mp4"), "hello world");
+    const { subsystem, emitted, binary } = makeSubsystem({ hasBinaryChannel: false });
+
+    await subsystem.handleFileExplorerRequest({
+      type: "file_explorer_request",
+      cwd,
+      path: "clip.mp4",
+      mode: "file",
+      acceptBinary: true,
+      range: { offset: 6, length: 3 },
+      requestId: "req-range",
+    });
+
+    expect(binary).toEqual([]);
+    expect(emitted[0]).toMatchObject({
+      type: "file_explorer_response",
+      payload: { file: null, error: "A part of a file needs the binary channel" },
+    });
+  });
+
   test("rejects an over-budget file before opening a binary transfer", async () => {
     const cwd = makeDir("workspace-files-read-budget-");
     writeFileSync(join(cwd, "notes.txt"), "hello world");
@@ -789,6 +839,7 @@ describe("WorkspaceFilesSession daemon state", () => {
     emitted: SessionOutboundMessage[],
     cwd: string,
     path: string,
+    range?: { offset: number; length: number },
   ) {
     emitted.length = 0;
     await subsystem.handleFileExplorerRequest({
@@ -796,6 +847,7 @@ describe("WorkspaceFilesSession daemon state", () => {
       cwd,
       path,
       mode: "file",
+      ...(range ? { acceptBinary: true, range } : {}),
       requestId: "req-read",
     });
     const message = emitted[0];
@@ -1088,6 +1140,8 @@ describe("WorkspaceFilesSession daemon state", () => {
       const payload = await readFile(subsystem, emitted, cwd, secretPath);
       expect(payload.file).toBeNull();
       expect(payload.error).toBe(DENIED);
+      const part = await readFile(subsystem, emitted, cwd, secretPath, { offset: 0, length: 8 });
+      expect(part.error).toBe(DENIED);
     }
 
     // Owner cannot create or rename onto a secret path

@@ -442,40 +442,46 @@ export class WorkspaceFilesSession {
           throw new Error("File is too large to display");
         }
       }
-      if (request.acceptBinary && this.host.hasBinaryChannel()) {
-        await streamExplorerFile({ root: cwd, relativePath: requestedPath }, async (file) => {
-          await this.host.emitBinary(
-            encodeFileTransferFrame({
-              opcode: FileTransferOpcode.FileBegin,
-              requestId,
-              metadata: {
-                mime: file.mimeType,
-                size: file.size,
-                encoding: file.encoding,
-                modifiedAt: file.modifiedAt,
-                revision: file.revision,
-              },
-            }),
-            source,
-          );
-          for await (const chunk of file.chunks) {
+      const { range } = request;
+      const binary = request.acceptBinary && this.host.hasBinaryChannel();
+      if (range && !binary) throw new Error("A part of a file needs the binary channel");
+      if (binary) {
+        await streamExplorerFile(
+          { root: cwd, relativePath: requestedPath, range },
+          async (file) => {
             await this.host.emitBinary(
               encodeFileTransferFrame({
-                opcode: FileTransferOpcode.FileChunk,
+                opcode: FileTransferOpcode.FileBegin,
                 requestId,
-                payload: chunk,
+                metadata: {
+                  mime: file.mimeType,
+                  size: file.size,
+                  encoding: file.encoding,
+                  modifiedAt: file.modifiedAt,
+                  revision: file.revision,
+                },
               }),
               source,
             );
-          }
-          await this.host.emitBinary(
-            encodeFileTransferFrame({
-              opcode: FileTransferOpcode.FileEnd,
-              requestId,
-            }),
-            source,
-          );
-        });
+            for await (const chunk of file.chunks) {
+              await this.host.emitBinary(
+                encodeFileTransferFrame({
+                  opcode: FileTransferOpcode.FileChunk,
+                  requestId,
+                  payload: chunk,
+                }),
+                source,
+              );
+            }
+            await this.host.emitBinary(
+              encodeFileTransferFrame({
+                opcode: FileTransferOpcode.FileEnd,
+                requestId,
+              }),
+              source,
+            );
+          },
+        );
       } else {
         const file = await readExplorerFile({
           root: cwd,
