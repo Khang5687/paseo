@@ -6263,7 +6263,7 @@ export const ko: TranslationResources = {
     freshChatWhy: "같은 모델과 폴더를 쓰는 새 채팅",
     otherChat: "다른 채팅…",
     otherChatWhy: "이름으로 검색하거나 ID 붙여넣기",
-    noChatFound: "그 이름의 채팅이 없습니다",
+    noChatFound: "채팅을 찾을 수 없습니다",
     takerOnHold: "보류 중입니다. 먼저 재개하세요.",
     takerPaused: "일시 중지되었습니다. 먼저 재개하세요.",
     takerHidden: "에이전트에게 숨겨져 있어 이어받을 수 없습니다.",

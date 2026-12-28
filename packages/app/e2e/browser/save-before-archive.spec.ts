@@ -614,39 +614,6 @@ test.describe("wide screen", () => {
     await runHeldHandover(page, fakeAgentHome, 1440);
   });
 
-  test("the keyboard finds and picks another chat, and Escape goes back to the box", async ({
-    page,
-    fakeAgentHome,
-  }) => {
-    const manager = await seedManager({ prefix: "handover-keys-", title: "Release manager" });
-    const takers = await seedTakers("handover-keys-");
-    await fakeAgentHome.setHandoverCheck(manager.agentId, MANAGER_CHECK);
-    const other = page.getByTestId(`archive-handover-other-${manager.agentId}`);
-    try {
-      await gotoAppShell(page);
-      await waitForSidebarHydration(page);
-      await (await openArchiveFromMenu(page, manager.workspaceId)).tap();
-      await other.click();
-      const search = page.getByTestId("archive-handover-search");
-      await expect(search).toBeFocused();
-      await page.keyboard.press("Escape");
-      await expect(other).toBeVisible();
-
-      await other.click();
-      await expect(search).toBeFocused();
-      await search.fill("paseo manager");
-      await expect(page.getByTestId(`archive-handover-chat-${takers.paseo}`)).toBeVisible();
-      await page.keyboard.press("Enter");
-      await expect(page.getByTestId(`archive-handover-taker-${takers.paseo}`)).toHaveAttribute(
-        "aria-checked",
-        "true",
-      );
-    } finally {
-      await manager.cleanup();
-      await takers.cleanup();
-    }
-  });
-
   test("a handed-over chat's row stays while its subagent works there, then goes by itself", async ({
     page,
     fakeAgentHome,
@@ -697,6 +664,47 @@ test.describe("wide screen", () => {
       await expectWorkspaceAbsentFromSidebar(page, manager.workspaceId);
     } finally {
       await manager.cleanup();
+    }
+  });
+});
+
+// A touch screen counts as having no keyboard, so this one has a mouse.
+test.describe("wide screen with a mouse", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("the keyboard finds and picks another chat, and Escape goes back to the box", async ({
+    page,
+    fakeAgentHome,
+  }) => {
+    const manager = await seedManager({ prefix: "handover-keys-", title: "Release manager" });
+    const takers = await seedTakers("handover-keys-");
+    await fakeAgentHome.setHandoverCheck(manager.agentId, MANAGER_CHECK);
+    const other = page.getByTestId(`archive-handover-other-${manager.agentId}`);
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      const key = rowKey(manager.workspaceId);
+      await page.getByTestId(`sidebar-workspace-row-${key}`).hover();
+      await page.getByTestId(`sidebar-workspace-kebab-${key}`).click();
+      await page.getByTestId(`sidebar-workspace-menu-archive-${key}`).click();
+      await other.click();
+      const search = page.getByTestId("archive-handover-search");
+      await expect(search).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(other).toBeVisible();
+
+      await other.click();
+      await expect(search).toBeFocused();
+      await search.fill("paseo manager");
+      await expect(page.getByTestId(`archive-handover-chat-${takers.paseo}`)).toBeVisible();
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId(`archive-handover-taker-${takers.paseo}`)).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+    } finally {
+      await manager.cleanup();
+      await takers.cleanup();
     }
   });
 });

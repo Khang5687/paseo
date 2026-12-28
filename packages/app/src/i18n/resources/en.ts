@@ -6350,7 +6350,7 @@ export const en = {
     freshChatWhy: "A new chat with the same model and folder",
     otherChat: "Another chat…",
     otherChatWhy: "Search by name or paste an id",
-    noChatFound: "No chat with that name",
+    noChatFound: "No chat found",
     takerOnHold: "On hold. Resume it first.",
     takerPaused: "Paused. Resume it first.",
     takerHidden: "Hidden from agents, so it cannot take over.",

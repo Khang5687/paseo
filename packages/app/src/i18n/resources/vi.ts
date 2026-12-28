@@ -6268,7 +6268,7 @@ export const vi: TranslationResources = {
     freshChatWhy: "Một chat mới với cùng model và thư mục",
     otherChat: "Chat khác…",
     otherChatWhy: "Tìm theo tên hoặc dán id",
-    noChatFound: "Không có chat nào tên như vậy",
+    noChatFound: "Không tìm thấy chat nào",
     takerOnHold: "Đang tạm hoãn. Hãy tiếp tục chat này trước.",
     takerPaused: "Đang tạm dừng. Hãy tiếp tục chat này trước.",
     takerHidden: "Đang ẩn với agent nên không thể tiếp quản.",

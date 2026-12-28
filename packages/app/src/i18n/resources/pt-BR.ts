@@ -6242,7 +6242,7 @@ export const ptBR: TranslationResources = {
     freshChatWhy: "Um chat novo com o mesmo modelo e pasta",
     otherChat: "Outro chat…",
     otherChatWhy: "Busque pelo nome ou cole um id",
-    noChatFound: "Nenhum chat com esse nome",
+    noChatFound: "Nenhum chat encontrado",
     takerOnHold: "Em espera. Retome-o primeiro.",
     takerPaused: "Pausado. Retome-o primeiro.",
     takerHidden: "Oculto para os agentes, então não pode assumir.",

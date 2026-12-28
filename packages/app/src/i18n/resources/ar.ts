@@ -6452,7 +6452,7 @@ export const ar: TranslationResources = {
     freshChatWhy: "محادثة جديدة بالنموذج والمجلد نفسيهما",
     otherChat: "محادثة أخرى…",
     otherChatWhy: "ابحث بالاسم أو الصق معرّفًا",
-    noChatFound: "لا توجد محادثة بهذا الاسم",
+    noChatFound: "لم يتم العثور على محادثة",
     takerOnHold: "مؤجلة. استأنفها أولًا.",
     takerPaused: "متوقفة مؤقتًا. استأنفها أولًا.",
     takerHidden: "مخفية عن الوكلاء، لذا لا يمكنها تولي العمل.",

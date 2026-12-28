@@ -6440,7 +6440,7 @@ export const ru: TranslationResources = {
     freshChatWhy: "Новый чат с той же моделью и папкой",
     otherChat: "Другой чат…",
     otherChatWhy: "Найдите по имени или вставьте id",
-    noChatFound: "Нет чата с таким именем",
+    noChatFound: "Чат не найден",
     takerOnHold: "Отложен. Сначала возобновите его.",
     takerPaused: "На паузе. Сначала возобновите его.",
     takerHidden: "Скрыт от агентов, поэтому не может принять работу.",

@@ -6269,7 +6269,7 @@ export const es: TranslationResources = {
     freshChatWhy: "Un chat nuevo con el mismo modelo y carpeta",
     otherChat: "Otro chat…",
     otherChatWhy: "Busca por nombre o pega un id",
-    noChatFound: "No hay ningún chat con ese nombre",
+    noChatFound: "No se encontró ningún chat",
     takerOnHold: "En espera. Reanúdalo primero.",
     takerPaused: "En pausa. Reanúdalo primero.",
     takerHidden: "Oculto para los agentes, así que no puede tomar el relevo.",
