@@ -1,0 +1,6 @@
+{
+  "pr": 749,
+  "title": "test(app): the questions tests measure the row with Send at rest",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/open-questions-bar.spec.ts"]
+}
