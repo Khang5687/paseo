@@ -81,7 +81,10 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
         stateRef.current = next;
         forceRender((count) => count + 1);
       }
-      if (!isTextRevealSettled(stateRef.current)) {
+      if (isTextRevealSettled(stateRef.current)) {
+        // The pause until more text arrives is not time the reveal has to catch up on.
+        lastStepRef.current = null;
+      } else {
         waitForNextStep();
       }
     };
