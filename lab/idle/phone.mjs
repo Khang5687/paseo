@@ -537,7 +537,7 @@ async function clash(variant) {
   return result;
 }
 /** Long away, screen off, and taps on a push; after each he types at once and sends. */
-async function returns(variant, client) {
+async function returns(variant, client, onlyBuilt = false) {
   const saved = `/data/data/${APP}/shared_prefs/paseo-ready-at-push.xml`;
   const pid = () => shell(`pidof ${APP} || true`).trim();
   const shot = (name) => picture(`${variant}-${name}`);
@@ -645,40 +645,44 @@ async function returns(variant, client) {
     return newMessage(chat);
   };
 
-  for (const seconds of [15, 120]) {
+  for (const seconds of onlyBuilt ? [] : [15, 120]) {
     await show(home);
     staysLit = false;
     press("input keyevent SLEEP");
     const words = await news(home, seconds * 1000);
     await step(`screen off ${seconds} s`, home, words, wake);
   }
-  for (const chat of [a, b]) {
+  for (const chat of onlyBuilt ? [] : [a, b]) {
     await show(home);
     away();
     const words = await news(chat, 20_000);
     await step(`push tap warm ${chat === a ? 1 : 2}`, chat, words, () => tapPush(chat, "finished"));
   }
-  for (const chat of [c, a]) {
+  for (const chat of onlyBuilt ? [] : [c, a]) {
     await show(home);
     await end();
     const words = await newMessage(chat);
     await step(`push tap cold ${chat === c ? 1 : 2}`, chat, words, () => tapPush(chat, "finished"));
   }
-  for (const chat of isPhone ? [] : [b, c]) {
+  for (const [index, chat] of (isPhone ? [] : onlyBuilt ? [b, c, a, b, c] : [b, c]).entries()) {
     await show(home);
     await sleep(6000);
+    // The app builds a chat only when a notification stands there: it plans one, and is closed when it comes.
+    await ask("noteSoon", { seconds: 30, title: `LAB NOTE ${index}` });
     await end();
     shell(`rm -f ${saved}`);
     const words = await newMessage(chat);
+    if (pid()) throw new Error("the app runs again before the notification");
     shell(
-      `am broadcast -a com.google.android.c2dm.intent.RECEIVE -n ${APP}/sh.paseo.readyatpush.PushReceiver --es body '${JSON.stringify(push(chat, "permission"))}' > /dev/null`,
+      `for i in $(seq 900); do dumpsys notification --noredact | grep -q "LAB NOTE ${index}" && break; sleep 0.1; done; am broadcast -a com.google.android.c2dm.intent.RECEIVE -n ${APP}/sh.paseo.readyatpush.PushReceiver --es body '${JSON.stringify(push(chat, "permission"))}' > /dev/null`,
     );
     await sleep(25_000);
     console.log("BUILT", variant, Boolean(pid()));
     readyLog();
-    await step(`push tap, built before ${chat === b ? 1 : 2}`, chat, words, () => tapPush(chat, "question"));
+    await step(`push tap, built before ${index + 1}`, chat, words, () => tapPush(chat, "question"));
     readyLog();
   }
+  if (onlyBuilt) return;
   if (!isPhone) {
   // A dialog above the app: it is paused, and still to be seen.
   await show(home);
@@ -850,6 +854,7 @@ async function session(variant, client) {
     writeFileSync(`${out}/${variant}-logcat.txt`, shell("logcat -d -t 4000"));
     return;
   }
+  if (process.env.PART === "built") return returns(variant, client, true);
   if (process.env.PART) {
     const result = await clash(variant);
     if (process.env.PART === "clash") return;

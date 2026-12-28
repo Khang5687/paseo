@@ -464,6 +464,14 @@ const commands = {
   watchSends,
   sendLog: () => sendLog.splice(0),
   spot,
+  noteSoon: async ({ seconds, title }) => {
+    const Notifications = require("expo-notifications");
+    await Notifications.setNotificationChannelAsync("lab", { name: "lab", importance: 4 });
+    return Notifications.scheduleNotificationAsync({
+      content: { title, body: "lab" },
+      trigger: { type: "timeInterval", seconds, repeats: false, channelId: "lab" },
+    });
+  },
   front: () => String(frontPanel()?.memoizedProps.testID ?? "none"),
   clocks,
   animations,
