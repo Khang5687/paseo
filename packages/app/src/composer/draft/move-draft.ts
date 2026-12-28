@@ -2,10 +2,12 @@ import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import equal from "fast-deep-equal";
 import type { UserComposerAttachment, WorkspaceComposerAttachment } from "@/attachments/types";
 import { moveWorkspaceAttachments } from "@/attachments/workspace-attachments-store";
+import { focusedTextInput } from "@/components/ui/text-input/focused-input";
 import { agentComposer } from "@/composer/agent-composer";
 import { hasDraftContent } from "@/composer/draft/input-draft-core";
 import { joinDrafts } from "@/composer/draft/join-drafts";
 import { mapFileMentions, mentionsFile } from "@/rich-text";
+import { isNative } from "@/constants/platform";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore, type DraftInput } from "@/stores/draft-store";
 
@@ -17,6 +19,14 @@ function readDraft(chat: AgentAddress): DraftInput {
   const store = useDraftStore.getState();
   store.flushDraftText(draftKey);
   return store.getDraftInput(draftKey) ?? EMPTY;
+}
+
+/**
+ * A phone swaps an emptied input for a new one that takes the focus it had. That comes late enough
+ * to take it from the box the words went to, and what he types next would land in the wrong chat.
+ */
+function letGoOfFocus(): void {
+  if (isNative) focusedTextInput()?.blur();
 }
 
 /** Works for a box on screen and for one that is not. */
@@ -104,10 +114,12 @@ export async function moveDraft(input: {
   const held = readDraft(to);
   const joined = joinDrafts(held, fromCwd === null ? moved : withFullPaths(moved, fromCwd));
   const returnQuotes = quotes && moveWorkspaceAttachments(quotes);
+  letGoOfFocus();
   writeDraft(to, joined);
   writeDraft(from, EMPTY);
   return () => {
     returnQuotes?.();
+    letGoOfFocus();
     // He may have edited or sent it there since. His newer words stay; this one gets a copy back.
     if (equal(withoutUploads(readDraft(to)), withoutUploads(joined))) writeDraft(to, held);
     writeDraft(from, joinDrafts(moved, readDraft(from)));
