@@ -42,11 +42,11 @@ const keyboard = {
   bottomInset: makeMutable(0),
 };
 
-function show() {
-  return render(
+function chatWithDrawer({ compact }: { compact: boolean }) {
+  return (
     <CoreRegistriesProvider>
       <KeyboardShiftContext.Provider value={keyboard}>
-        <CompactViewportContext.Provider value={false}>
+        <CompactViewportContext.Provider value={compact}>
           <View style={ROOM}>
             <ChatTerminalDrawerHost agentId="agent-1">
               <View testID="chat" />
@@ -54,8 +54,12 @@ function show() {
           </View>
         </CompactViewportContext.Provider>
       </KeyboardShiftContext.Provider>
-    </CoreRegistriesProvider>,
+    </CoreRegistriesProvider>
   );
+}
+
+function show() {
+  return render(chatWithDrawer({ compact: false }));
 }
 
 const drawerHeight = () =>
@@ -112,6 +116,16 @@ it("rule: with the keyboard up the terminal he touched last fills the room, else
       }
     }),
   );
+});
+
+it("keeps the chat mounted when the window crosses the compact width, both ways", () => {
+  const { rerender, getByTestId } = show();
+  const chat = getByTestId("chat");
+  rerender(chatWithDrawer({ compact: true }));
+  expect(getByTestId("terminal-drawer-grabber")).toBeTruthy();
+  expect(getByTestId("chat")).toBe(chat);
+  rerender(chatWithDrawer({ compact: false }));
+  expect(getByTestId("chat")).toBe(chat);
 });
 
 it("fills the room when he types in the terminal, and gives it back after", async () => {

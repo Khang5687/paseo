@@ -12,7 +12,7 @@ import { blurFocusedTextInput } from "@/keyboard";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import { DrawerContent } from "./drawer-content";
 import { clampDesktopDrawerHeight, resolveDrawerToggle } from "./model";
-import { PhoneTerminalDrawer } from "./phone-drawer";
+import { PhoneTerminalDrawer, usePhoneDrawerSheet } from "./phone-drawer";
 import { useTerminalDrawerStore } from "./store";
 import { useChatTerminalDrawer, type ChatTerminalDrawer } from "./use-chat-terminal-drawer";
 import { useKeyboardOpen } from "./use-keyboard-open";
@@ -103,29 +103,40 @@ function DrawerLayout({
   const handleDrawerFocus = useCallback(() => setFocused(true), [setFocused]);
   const handleDrawerBlur = useCallback(() => setFocused(false), [setFocused]);
 
-  if (compact) {
-    return (
-      <PhoneTerminalDrawer
-        drawer={drawer}
-        open={open}
-        focused={focused}
-        onDrawerTouch={handleDrawerFocus}
-        onChatTouch={handleDrawerBlur}
+  const [containerHeight, setContainerHeight] = useState(0);
+  const handleLayout = useCallback((event: LayoutChangeEvent) => {
+    setContainerHeight(event.nativeEvent.layout.height);
+  }, []);
+  const sheet = usePhoneDrawerSheet({ drawer, open, focused, containerHeight });
+
+  // The chat keeps its place in the tree on both layouts. A window that crosses the compact width
+  // must not remount it, which would drop its focus, keyboard and scroll position.
+  return (
+    <View style={styles.root} onLayout={handleLayout}>
+      <View
+        style={[styles.chat, { paddingBottom: compact ? sheet.chatInset : 0 }]}
+        onTouchStart={handleDrawerBlur}
       >
         {children}
-      </PhoneTerminalDrawer>
-    );
-  }
-  return (
-    <DesktopTerminalDrawer
-      drawer={drawer}
-      open={open}
-      focused={focused}
-      onFocusIn={handleDrawerFocus}
-      onFocusOut={handleDrawerBlur}
-    >
-      {children}
-    </DesktopTerminalDrawer>
+      </View>
+      {compact ? (
+        <PhoneTerminalDrawer
+          drawer={drawer}
+          focused={focused}
+          sheet={sheet}
+          onDrawerTouch={handleDrawerFocus}
+        />
+      ) : (
+        <DesktopTerminalDrawer
+          drawer={drawer}
+          open={open}
+          focused={focused}
+          containerHeight={containerHeight}
+          onFocusIn={handleDrawerFocus}
+          onFocusOut={handleDrawerBlur}
+        />
+      )}
+    </View>
   );
 }
 
@@ -133,28 +144,24 @@ function DesktopTerminalDrawer({
   drawer,
   open,
   focused,
+  containerHeight,
   onFocusIn,
   onFocusOut,
-  children,
 }: {
   drawer: ChatTerminalDrawer;
   open: boolean;
   focused: boolean;
+  containerHeight: number;
   onFocusIn: () => void;
   onFocusOut: () => void;
-  children: ReactNode;
 }) {
   const desktopHeight = useTerminalDrawerStore((state) => state.desktopHeight);
   const setDesktopHeight = useTerminalDrawerStore((state) => state.setDesktopHeight);
-  const [containerHeight, setContainerHeight] = useState(0);
   const [previewHeight, setPreviewHeight] = useState<number | null>(null);
   // The soft keyboard leaves no room for the chat and the terminal both, so the terminal he types
   // in takes it all. The split comes back when the keyboard goes; see `resolveShownPhoneDrawerSnap`.
   const keyboardOpen = useKeyboardOpen();
   const fillsPane = drawer.view.maximized || (keyboardOpen && focused);
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    setContainerHeight(event.nativeEvent.layout.height);
-  }, []);
   const height = clampDesktopDrawerHeight(previewHeight ?? desktopHeight, containerHeight);
   const sizes = useMemo(() => {
     const drawerShare = containerHeight > 0 ? height / containerHeight : 0.5;
@@ -180,12 +187,10 @@ function DesktopTerminalDrawer({
     [setDesktopHeight, toHeight],
   );
 
+  if (!open) return null;
   return (
-    <View style={styles.root} onLayout={handleLayout}>
-      <View style={styles.chat} onTouchStart={onFocusOut}>
-        {children}
-      </View>
-      {open && !fillsPane ? (
+    <>
+      {fillsPane ? null : (
         <SplitResizeHandle
           direction="vertical"
           groupId="terminal-drawer"
@@ -196,19 +201,17 @@ function DesktopTerminalDrawer({
           onPreviewResizeSplit={handlePreview}
           testID="terminal-drawer-resize"
         />
-      ) : null}
-      {open ? (
-        <View
-          style={fillsPane ? styles.desktopDrawerMaximized : [styles.desktopDrawer, { height }]}
-          onTouchStart={onFocusIn}
-          onFocus={onFocusIn}
-          onBlur={onFocusOut}
-          testID="terminal-drawer"
-        >
-          <DrawerContent drawer={drawer} focused={focused} />
-        </View>
-      ) : null}
-    </View>
+      )}
+      <View
+        style={fillsPane ? styles.desktopDrawerMaximized : [styles.desktopDrawer, { height }]}
+        onTouchStart={onFocusIn}
+        onFocus={onFocusIn}
+        onBlur={onFocusOut}
+        testID="terminal-drawer"
+      >
+        <DrawerContent drawer={drawer} focused={focused} />
+      </View>
+    </>
   );
 }
 
