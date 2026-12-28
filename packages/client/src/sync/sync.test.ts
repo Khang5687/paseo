@@ -651,6 +651,31 @@ describe("agent queue", () => {
       expect(shown()).toEqual({ status: "ready", titles: [] });
     });
 
+    test("shows the copy when the first request fails, and resumes from it", async () => {
+      const { fake, finishRead, shown } = openWithSlowCopy();
+      (await fake.request(1)).resolve({ requestId: "req", error: "busy" } as AnyResponse);
+      await expect.poll(shown).toEqual({ status: "retrying", titles: null });
+
+      finishRead();
+      await expect.poll(shown).toEqual({ status: "retrying", titles: ["saved"] });
+      const retry = await fake.request(2);
+      expect(retry.message.sync).toMatchObject({ epoch: "e1", afterSeq: 5 });
+    });
+
+    test("ignores a copy that is read after the host refused the list", async () => {
+      const { fake, finishRead, shown } = openWithSlowCopy();
+      (await fake.request(1)).resolve({
+        requestId: "req",
+        error: "denied",
+        errorCode: "forbidden",
+      } as AnyResponse);
+      await expect.poll(shown).toEqual({ status: "error", titles: null });
+
+      finishRead();
+      await fake.flush();
+      expect(shown()).toEqual({ status: "error", titles: null });
+    });
+
     test("ignores a copy that is read after the account changed", async () => {
       const { fake, finishRead, registry, shown } = openWithSlowCopy();
       registry.resetPartitions();
