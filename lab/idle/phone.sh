@@ -20,6 +20,12 @@ if [ "${PART:-}" = hour ]; then
   sleep 90 # Android's own first start still writes settings and shows things
   adb shell "input keyevent WAKEUP; wm dismiss-keyguard; input keyevent HOME"
   adb shell dumpsys input > "$out/dumpsys-input.txt"
+  # Like the borrowed phone's firewall: no app has the network, only what comes over the cable.
+  adb root; sleep 3; adb wait-for-device
+  for tables in iptables ip6tables; do
+    adb shell "$tables -I OUTPUT -m owner --uid-owner 10000-19999 -j REJECT; $tables -I OUTPUT -o lo -j ACCEPT; $tables -S OUTPUT | head -4"
+  done
+  adb unroot; sleep 3; adb wait-for-device
   mkdir -p "$out/intruders"
   bash /tmp/lab/idle/intruders.sh /tmp/apk "$PWD" "$out/intruders" 2>&1 | tee "$out/intruders.log"
   bash /tmp/lab/idle/phone-hour.sh emulator-5554 /tmp/apk "$PWD" "$out/hour" 2>&1 | tee "$out/hour.log"

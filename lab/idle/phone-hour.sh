@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One hour on a borrowed real phone. Only after the owner's yes.
-#   phone-hour.sh <adb serial> <folder with before.apk and after.apk> <built checkout> <output folder>
+#   [FROM=11:15] [TO=12:15] phone-hour.sh <adb serial> <folder with before.apk and after.apk> <built checkout> <output folder>
+# The host starts at once; nothing asks the phone anything before FROM. At TO it is off the phone, finished or not.
 # An app of its own beside everything else, a throwaway host with made-up chats over the USB cable, no root, no
 # setting changed. It stops by itself (guard in phone.mjs), always removes the app, and leaves the phone asleep on Home.
 # Each key, touch and word is sent only while our app is in front, checked on the phone in the same command (press in
@@ -26,42 +27,52 @@ if exec 3<> "/dev/tcp/127.0.0.1/$port"; then
   ours=$(printf 'OKAY0004%04x' "$(adb version | sed -n 's/.*version 1\.0\.//p')")
   [ "$theirs" = "$ours" ] || { echo "the running adb server is another version: $theirs, ours $ours"; exit 1; }
 fi 2> /dev/null
-[ "$(adb get-state)" = device ] || exit 1
+# Nothing may hang past the hour.
+adb() { timeout 60 adb "$@"; }
+from=$(date -d "${FROM:-now}" +%s)
+to=$(date -d "${TO:-now + 60 minutes}" +%s)
+[ "$to" -gt "$from" ] || { echo "TO is not after FROM"; exit 1; }
+# Seven minutes to clean up, also after a cable that was out.
+export UNTIL=$((to - 420))
+for taken in 6812 6813 6900; do
+  if (exec 3<> "/dev/tcp/127.0.0.1/$taken") 2> /dev/null; then echo "port $taken is in use on this computer"; exit 1; fi
+done
 has_app() { adb shell pm list packages "$app" | tr -d '\r' | grep -qx "package:$app"; }
 has_link() { adb reverse --list | grep -qE 'tcp:(6900|6812) '; }
-if has_app; then
-  echo "$app is on this phone already, not ours to remove"
-  exit 1
-fi
-if has_link; then
-  echo "somebody links port 6900 or 6812 already"
-  exit 1
-fi
 for file in "$apks/before.apk" "$apks/after.apk" "$tree/packages/server/dist/scripts/supervisor-entrypoint.js"; do
   [ -f "$file" ] || { echo "missing: $file"; exit 1; }
 done
 settings() { for kind in system secure global; do adb shell settings list "$kind"; done | sort; }
-settings > "$out/settings-before.txt"
-launcher=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
-launcher=${launcher%%/*}
 host=
 run=
+# Set once the phone is ours to clean up.
+phone=
 end() {
   trap - EXIT
   trap '' INT TERM
   # First whoever could still send a key.
   [ -z "$run" ] || { kill "$run"; wait "$run"; } 2> /dev/null
   [ -z "$host" ] || kill "$host"
-  timeout 600 adb wait-for-device
+  [ -n "$phone" ] || exit 1
+  left=$((to - $(date +%s) - 60))
+  timeout "$((left > 5 ? left : 5))" adb wait-for-device || echo "THE PHONE IS NOT THERE: the app may still be on it"
   # Home and asleep, but only out of our own app or from Home: another app in front means somebody uses the phone.
   front="f=\$(dumpsys window | grep mFocusedApp= | grep -v =null); if echo \"\$f\" | grep -qvE ' ($app|$launcher)/'; then echo \"another app is in front, no key sent: \$f\"; else input keyevent HOME; input keyevent SLEEP; echo 'asleep on Home'; fi"
-  adb shell "$front"
+  # Somebody holds the phone: no key, the app just goes, and the screen goes dark by itself.
+  if grep -q '^STOP.*somebody' "$out/control.log"; then echo "somebody uses the phone, no key sent"; else adb shell "$front"; fi
+  keeper=$(grep -oP '^GUARD PID \K\d+' "$out/control.log" | tail -1)
+  [ -z "$keeper" ] || adb shell "grep -q $app /proc/$keeper/cmdline 2> /dev/null && kill $keeper"
   adb shell pm uninstall "$app"
   adb reverse --remove tcp:6900
   adb reverse --remove tcp:6812
   rm -f "$tree/packages/app/scripts/lab-idle-phone.mjs"
-  settings | diff "$out/settings-before.txt" - && echo "settings as before"
-  adb shell dumpsys battery | grep -E "level|temperature"
+  # Names only: what stands in a setting is nobody's business here.
+  settings | diff "$out/settings-before.txt" - | cut -d= -f1 | grep . || echo "settings as before"
+  rm -f "$out/settings-before.txt"
+  adb shell "dumpsys battery | grep -E '^ *(level|temperature):'; grep MemAvailable /proc/meminfo; dumpsys power | grep mWakefulness=; ps -A | grep -E 'getevent|$app' || echo 'nothing of ours runs'"
+  date
+  # The next run needs the ports of this computer again.
+  for _ in $(seq 20); do (exec 3<> /dev/tcp/127.0.0.1/6812) 2> /dev/null || break; sleep 1; done
   if has_app || has_link || { [ -n "$run" ] && kill -0 "$run" 2> /dev/null; }; then echo "NOT CLEAN"; else echo "CLEAN: app, link and driver are gone"; fi
 }
 trap end EXIT
@@ -75,11 +86,27 @@ export LINE="$here/line.mjs" WORLD="$out/world.json" APKS="$apks" PART=phone
 node "$seed" --url http://127.0.0.1:6812 --projects "$out/projects" --world "$WORLD" \
   --client "$tree/packages/client/dist/daemon-client.js" || exit 1
 cp "$here/phone.mjs" packages/app/scripts/lab-idle-phone.mjs
+echo "host ready $(date +%T)"
+while [ "$(date +%s)" -lt "$from" ]; do sleep 1; done
+[ "$(adb get-state)" = device ] || exit 1
+if has_app; then
+  echo "$app is on this phone already, not ours to remove"
+  exit 1
+fi
+if has_link; then
+  echo "somebody links port 6900 or 6812 already"
+  exit 1
+fi
+settings > "$out/settings-before.txt"
+launcher=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
+launcher=${launcher%%/*}
+[ -n "$launcher" ] || exit 1
+phone=yes
 # In the background, so that a stop from outside reaches it at once.
 # shellcheck disable=SC2086
-node packages/app/scripts/lab-idle-phone.mjs "$out" 1 ${BUILDS:-before after} > "$out/control.log" 2>&1 &
+node packages/app/scripts/lab-idle-phone.mjs "$out" 1 ${BUILDS:-after before} > "$out/control.log" 2>&1 &
 run=$!
-( sleep 3300; kill "$run" 2> /dev/null ) &
+( sleep "$((UNTIL - $(date +%s)))"; kill "$run" 2> /dev/null ) &
 watchdog=$!
 tail -n +1 -f --pid="$run" "$out/control.log" &
 wait "$run"

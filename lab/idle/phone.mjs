@@ -1,5 +1,5 @@
 // Lab only. phone.mjs <out> <rounds> <variant...>: processor time of the Android app per minute while nobody touches it.
-import { execFile, execFileSync, fork } from "node:child_process";
+import { execFile, execFileSync, fork, spawn } from "node:child_process";
 import { randomFillSync } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -12,7 +12,13 @@ const APP = "sh.paseo.debug";
 const MINUTE = 60_000;
 const { serverId, made, streams } = JSON.parse(readFileSync(process.env.WORLD ?? "/tmp/world.json", "utf8"));
 const home = made[3];
-const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
+const adb = (...args) =>
+  execFileSync("adb", args, {
+    encoding: "utf8",
+    maxBuffer: 1 << 26,
+    // On the borrowed phone nothing may hang: an install that waits for an answer, a cable that is out.
+    timeout: process.env.PART === "phone" ? (args[0] === "install" ? 180_000 : 60_000) : 0,
+  });
 const shell = (command) => adb("shell", command);
 /** A borrowed phone (lab/idle/phone-hour.sh): no root, none of its settings changed, and it stops by itself. */
 const isPhone = process.env.PART === "phone";
@@ -153,6 +159,58 @@ const wake = () => {
   mayEnter();
   shell("input keyevent WAKEUP; wm dismiss-keyguard");
 };
+const LEAST_MEMORY_KB = Number(process.env.LEAST_MB ?? 1100) * 1024;
+/**
+ * Runs on the phone itself, because memory can go within a second, and also with the cable out: ends our app when
+ * the phone gets short of memory, empty or hot, or when the time is over. It sends no input.
+ */
+const guardLoop = (leastKb) => `trap '' HUP PIPE; echo "GUARD PID $$ ${APP}"; n=0; low=99999999
+while [ $(date +%s) -lt ${process.env.UNTIL ?? 0} ]; do
+  v=0; while read -r k v u; do [ "$k" = MemAvailable: ] && break; done < /proc/meminfo
+  [ "$v" -lt $low ] && low=$v
+  why=; [ "$v" -lt ${leastKb} ] && why=memory
+  if [ $((n % 10)) = 0 ]; then
+    set -- $(dumpsys battery | grep -E '^ *(level|temperature):')
+    [ "\${2:-0}" -le 34 ] && why=battery; [ "\${4:-999}" -ge 430 ] && why=heat
+  fi
+  if [ -n "$why" ]; then am force-stop ${APP}; echo "GUARD END $why: $((v >> 10)) MB free, $2%, $4 tenths C"; exit 0; fi
+  [ $((n % 60)) = 0 ] && echo "GUARD LOW $((low >> 10)) MB at the lowest, now $((v >> 10)), $2%, $4 tenths C"
+  n=$((n + 1)); sleep 1
+done
+am force-stop ${APP}; echo "GUARD END time"`;
+/** A real finger or button on the borrowed phone. What this script sends never shows up there. */
+const FINGER = /EV_KEY\s+(BTN_TOUCH|BTN_TOOL_FINGER|KEY_(POWER|VOLUMEUP|VOLUMEDOWN|HOMEPAGE|WINK|BACK|APPSELECT))\s+DOWN|ABS_MT_TRACKING_ID\s+(?!f{8})\S/;
+async function watchPhone() {
+  const lines = (child, each) => {
+    let rest = "";
+    child.stdout.on("data", (data) => {
+      const parts = (rest + data).split(/\r?\n/);
+      rest = parts.pop();
+      parts.forEach(each);
+    });
+  };
+  // Shown working first: with a limit no phone can meet it must end at once.
+  const shown = shell(guardLoop(99_999_998));
+  if (!shown.includes("GUARD END memory")) stop("the guard on the phone does not work", shown);
+  console.log("GUARD shown working:", shown.trim().split("\n").at(-1));
+  const keeper = spawn("adb", ["shell", guardLoop(LEAST_MEMORY_KB)], { stdio: ["ignore", "pipe", "inherit"] });
+  lines(keeper, (text) => {
+    console.log(text);
+    if (text.startsWith("GUARD END")) stop(`guard on the phone, ${text}`);
+  });
+  keeper.on("exit", () => stop("the guard on the phone is gone, cable or phone"));
+  let devices = 0;
+  // A terminal of its own (-tt): each line comes at once, and the reader on the phone ends with this process.
+  const fingers = spawn("adb", ["shell", "-tt", "getevent -l"], { stdio: ["pipe", "pipe", "inherit"] });
+  lines(fingers, (text) => {
+    if (text.startsWith("add device")) devices += 1;
+    if (FINGER.test(text)) stop("somebody touched the phone", text);
+  });
+  fingers.on("exit", () => stop("no longer sees whether somebody touches the phone"));
+  await sleep(4000);
+  if (devices === 0) stop("cannot see whether somebody touches the phone");
+  console.log("Watches", devices, "input devices for a finger or a button");
+}
 /** On the phone: stops before it gets too hot, empty or full, or when somebody takes it. */
 function guard(isInFront = false) {
   if (!isPhone) return;
@@ -167,7 +225,7 @@ function guard(isInFront = false) {
   const reasons = {
     battery: level <= 34,
     heat: heat >= 430,
-    memory: memory < 300 * 1024,
+    memory: memory < LEAST_MEMORY_KB,
     disk: disk < 1100 * 1024,
     "slow answers": performance.now() - at > 10_000,
     "our app is not in front": isInFront && !screen().isOurs,
@@ -745,10 +803,16 @@ async function returns(variant, client, onlyBuilt = false) {
     console.log("PHOTO", variant, time, JSON.stringify(await ask("photo")));
   }
   }
-  await show(home);
+  // On the borrowed phone the long wait comes last, in another chat: the checks leave this one scrolled up.
+  const waiting = isPhone ? b : home;
+  if (isPhone) {
+    await show(home);
+    await checks(variant, client);
+  }
+  await show(waiting);
   away();
-  const words = await news(home, 600_000);
-  await step("10 minutes away", home, words, () => open());
+  const words = await news(waiting, 600_000);
+  await step("10 minutes away", waiting, words, () => open());
 }
 const open = () => {
   mayEnter();
@@ -773,13 +837,20 @@ async function session(variant, client) {
     Promise.all(
       chats.map(({ agentId }) => client.sendAgentMessage(agentId, "Keep going until I stop you.")),
     );
-  const stop = (chats) =>
+  const stopChats = (chats) =>
     Promise.all(chats.map(({ agentId }) => client.cancelAgent(agentId).catch(() => {})));
 
   staysLit = false;
   mayEnter();
   shell(`pm uninstall ${APP} || true`);
-  adb("install", "-g", `${process.env.APKS ?? "/tmp/apk"}/${variant}.apk`);
+  try {
+    adb("install", "-g", `${process.env.APKS ?? "/tmp/apk"}/${variant}.apk`);
+  } catch (error) {
+    // Google Play can ask something about a new app, in a window of its own. That one is not ours to answer.
+    if (isPhone) stop("the install did not end", `${error.message.slice(0, 200)} ${screen().text}`);
+    throw error;
+  }
+  if (isPhone) console.log("INSTALLED", new Date().toISOString(), variant);
   adb("reverse", "tcp:6900", "tcp:6900");
   adb("reverse", "tcp:6812", "tcp:6813");
   const hello = new Promise((resolve) => {
@@ -815,6 +886,12 @@ async function session(variant, client) {
   if (looks) return look(variant);
   if (variant.startsWith("loops")) return loops(variant);
   if (isPhone) {
+    if (process.env.INTRUDER === "finger") {
+      // The emulator's own finger, not adb's: it comes through the screen like a real one.
+      console.log("INTRUDER", new Date().toISOString(), "finger");
+      adb("emu", "event", "mouse", "500", "1500", "0", "1");
+      await sleep(10_000);
+    }
     if (process.env.INTRUDER === "idle") {
       console.log("INTRUDER", new Date().toISOString(), "idle");
       shell(OTHER);
@@ -824,9 +901,7 @@ async function session(variant, client) {
     await sleep(20_000);
     for (let time = 0; time < 3; time += 1) await minute(variant, "in front, idle");
     if (variant === "before") return;
-    // Before the checks: the last of them leaves the chat scrolled up.
-    await returns(variant, client);
-    return checks(variant, client);
+    return returns(variant, client);
   }
   if (process.env.PART === "send") {
     // How long his message takes to the host: over the lab's in-between line, and without it.
@@ -908,7 +983,7 @@ async function session(variant, client) {
   away();
   await minute(variant, "away, minute 1, 2 write");
   await minute(variant, "away, minute 2, 2 write");
-  await stop(others);
+  await stopChats(others);
   if (isRecording(variant)) {
     open();
     await sleep(3000);
@@ -947,7 +1022,7 @@ async function session(variant, client) {
   await write([streams[0]]);
   await sleep(5000);
   await minute(variant, "in front, the open chat writes");
-  await stop([streams[0]]);
+  await stopChats([streams[0]]);
   await go(home);
   await sleep(10_000);
   await checks(variant, client);
@@ -960,6 +1035,7 @@ const client = new DaemonClient({
   appVersion: "0.99.0",
 });
 await client.connect();
+if (isPhone) await watchPhone();
 for (let round = 0; round < Number(rounds); round += 1) {
   for (const variant of round % 2 ? variants.toReversed() : variants) {
     if (round > 0 && isRecording(variant)) continue;

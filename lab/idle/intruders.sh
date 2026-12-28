@@ -16,12 +16,16 @@ verdict() {
   adb shell "am force-stop com.android.settings; input keyevent HOME"
   sleep 3
 }
-for moment in tap swipe text key idle enter overlay; do
-  INTRUDER=$moment BUILDS=after bash "$here/phone-hour.sh" "$ANDROID_SERIAL" "$1" "$2" "$3/$moment" > "$3/$moment.log" 2>&1
+for moment in tap swipe text key idle enter overlay finger memory; do
+  least=1100; [ "$moment" = memory ] && least=99999
+  LEAST_MB=$least INTRUDER=$moment BUILDS=after bash "$here/phone-hour.sh" "$ANDROID_SERIAL" "$1" "$2" "$3/$moment" > "$3/$moment.log" 2>&1
   other=com.android.settings/
   reason="nothing sent to the other one NOT OURS .*com.android.settings/"
   [ "$moment" = idle ] && reason="not in front any more NOT OURS .*com.android.settings/"
   [ "$moment" = enter ] && reason="somebody uses the phone.*com.android.settings/"
+  # The app is gone from under the finger, nothing else came.
+  [ "$moment" = finger ] && other=mFocusedApp && reason="somebody touched the phone"
+  [ "$moment" = memory ] && other=mFocusedApp && reason="guard on the phone, GUARD END memory"
   # The volume bar never comes to the front, so the end may send the phone to sleep from our own app.
   [ "$moment" = overlay ] && other=mFocusedApp && reason="something else lies over our app there .*Volume"
   # Of the words, the pieces before it came did go into our app: those are in the one line that says NOT OURS.
