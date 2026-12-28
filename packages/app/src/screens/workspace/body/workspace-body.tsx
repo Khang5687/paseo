@@ -42,12 +42,13 @@ export interface WorkspaceBodyProps {
   renderCompactHeader: (paneTabs: WorkspaceCompactHeaderTabs | null) => ReactNode;
 }
 
-/** Whether the body is a split layout whose panes draw the workspace header themselves. */
-export function rendersSplitPanes(input: {
-  hasLayout: boolean;
-  isMissingWorkspaceDirectory: boolean;
-}): boolean {
-  return supportsDesktopPaneSplits() && input.hasLayout && !input.isMissingWorkspaceDirectory;
+/**
+ * Whether the body is a split layout whose panes draw the workspace header themselves. A workspace
+ * without a layout yet counts too: a header that moved into the pane when its tabs arrive would
+ * mount again and close the menu open in it.
+ */
+export function rendersSplitPanes(input: { isMissingWorkspaceDirectory: boolean }): boolean {
+  return supportsDesktopPaneSplits() && !input.isMissingWorkspaceDirectory;
 }
 
 const SWITCH_EMPTY_CONTENT: FirstContent = { kind: "fallthrough", view: "empty" };
@@ -72,6 +73,35 @@ function resolveBodySwitchReport(input: {
     return SWITCH_EMPTY_CONTENT;
   }
   return null;
+}
+
+/**
+ * What the body shows without a tab. The saved tabs come from local storage. Without them, the
+ * tabs wait on the host's agents and terminals.
+ */
+function NoTabsBody({
+  switchDestination,
+  hasHydratedLayout,
+  hasHydratedTabs,
+}: {
+  switchDestination: SwitchDestination | null;
+  hasHydratedLayout: boolean;
+  hasHydratedTabs: boolean;
+}) {
+  if (!hasHydratedLayout || !hasHydratedTabs) {
+    return (
+      <SwitchDestinationProvider value={switchDestination}>
+        <WorkspaceLoading waitingFor={hasHydratedLayout ? "workspace" : "cache"} />
+      </SwitchDestinationProvider>
+    );
+  }
+  return (
+    <View style={styles.emptyState}>
+      <Text style={styles.emptyStateText}>
+        No tabs are available yet. Use New tab to create an agent or terminal.
+      </Text>
+    </View>
+  );
 }
 
 /**
@@ -115,11 +145,20 @@ export const WorkspaceBody = memo(function WorkspaceBody({
     }),
   );
 
-  if (layout && rendersSplitPanes({ hasLayout: true, isMissingWorkspaceDirectory })) {
+  const placeholder = activeTab ? null : (
+    <NoTabsBody
+      switchDestination={contentSwitchDestination}
+      hasHydratedLayout={hasHydratedLayout}
+      hasHydratedTabs={hasHydratedAgents && hasLoadedTerminals}
+    />
+  );
+
+  if (rendersSplitPanes({ isMissingWorkspaceDirectory })) {
     return (
       <SplitPanes
         key={workspaceKey}
         layout={layout}
+        placeholder={layout ? null : placeholder}
         isWorkspaceFocused={isPaneFocused}
         focusModeEnabled={focusModeEnabled}
         compact={compact}
@@ -138,31 +177,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
       </View>
     );
   }
-  // The saved tabs come from local storage. Without them, the tabs wait on the host's agents
-  // and terminals.
-  if (!activeTab && !hasHydratedLayout) {
-    return (
-      <SwitchDestinationProvider value={contentSwitchDestination}>
-        <WorkspaceLoading waitingFor="cache" />
-      </SwitchDestinationProvider>
-    );
-  }
-  if (!activeTab && (!hasHydratedAgents || !hasLoadedTerminals)) {
-    return (
-      <SwitchDestinationProvider value={contentSwitchDestination}>
-        <WorkspaceLoading waitingFor="workspace" />
-      </SwitchDestinationProvider>
-    );
-  }
-  if (!activeTab) {
-    return (
-      <View style={styles.emptyState}>
-        <Text style={styles.emptyStateText}>
-          No tabs are available yet. Use New tab to create an agent or terminal.
-        </Text>
-      </View>
-    );
-  }
+  if (!activeTab) return placeholder;
   return (
     <PaneHost
       presentation="single"

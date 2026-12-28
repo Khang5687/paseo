@@ -754,6 +754,30 @@ test.describe("Workspace archived agents", () => {
     });
   });
 
+  test("a header menu opened on a first visit stays open when the tabs arrive", async ({
+    page,
+  }) => {
+    const gate = await installDaemonWebSocketGate(page);
+    // The tabs of a first visit wait for the terminals, which come as a reply and as an update.
+    const terminals = gate.routeClientRequests(
+      ({ type }) =>
+        type === "list_terminals_request" || type === "subscribe_terminals_request" ? "hold" : null,
+      "Terminals held",
+    );
+    await page.goto(buildHostWorkspaceRoute(getServerId(), workspaceId));
+    await terminals.waitForHeldRequest();
+    await expect(page.getByTestId("workspace-loading")).toBeVisible();
+
+    await page.getByTestId("workspace-header-menu-trigger").filter({ visible: true }).click();
+    const menu = page.getByTestId("workspace-header-menu");
+    await expect(menu).toBeVisible();
+
+    terminals.remove();
+    terminals.release();
+    await expect(page.locator('[data-testid^="workspace-tab-"]:visible').first()).toBeVisible();
+    await expect(menu).toBeVisible();
+  });
+
   test("the list stays through a failed refresh and catches up on the retry", async ({ page }) => {
     const nonce = randomUUID().slice(0, 6);
     const workspace = { cwd: repo.path, workspaceId };
