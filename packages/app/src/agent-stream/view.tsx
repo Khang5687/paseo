@@ -73,6 +73,7 @@ import {
   useAgentUserMessageExpansion,
 } from "@/components/user-message/expansion-context";
 import { ToolCallSheetProvider } from "@/components/tool-call-sheet";
+import { useLiveHead, useLiveHeadRows } from "./live-head";
 import { createStreamPresentation } from "./presentation";
 import { useUserAttribution } from "./use-user-attribution";
 import { isGroupableToolCall } from "@/tool-calls/detail-level/grouping";
@@ -584,9 +585,16 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         selectCompactingAgent(state.sessions[resolvedServerId], agentId)?.compactingSince !==
         undefined,
     );
-    const sessionStreamHead = useSessionStreamStore((state) =>
-      state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId),
-    );
+    const isActive = useRetainedPanelActive();
+    const liveHead = useLiveHead({
+      serverId: resolvedServerId,
+      agentId,
+      shown: isActive,
+      // A turn that ends shows its whole text at once, so the rows bring it.
+      textApart: turnPresentation.isActive && transformTimelineItem === undefined,
+    });
+    const sessionStreamHead = useLiveHeadRows(liveHead);
+    const getLiveReplies = useStableEvent(() => (providedStreamHead ? undefined : liveHead));
     const streamHead = providedStreamHead ?? sessionStreamHead;
     const forkAgent = useForkAgent({ serverId: resolvedServerId, toast, readOnly });
     const supportsAgentForkContextCursor = useSessionStore(
@@ -642,7 +650,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       toast,
     });
 
-    const isActive = useRetainedPanelActive();
     const openInlineFile = useStableEvent(
       (location: WorkspaceFileLocation, disposition: OpenFileDisposition) => {
         if (onOpenWorkspaceFile) {
@@ -1058,6 +1065,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   client={client}
                   spacing={layoutItem.assistantSpacing}
                   phase={layoutItem.phase}
+                  itemId={item.id}
+                  liveReplies={layoutItem.phase === "streaming" ? getLiveReplies() : undefined}
                 />
               </ChatNoteRowProvider>
             )}
@@ -1096,6 +1105,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         client,
         codeRunWorkspaceId,
         handleInlinePathPress,
+        getLiveReplies,
         openCodeRunTerminal,
         resolvedServerId,
         toast,
