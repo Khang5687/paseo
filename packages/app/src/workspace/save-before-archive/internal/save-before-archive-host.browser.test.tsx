@@ -1,6 +1,6 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 // Drawn without gorhom's slide, with less room than two main agents need.
 vi.mock("@gorhom/bottom-sheet", async () => {
@@ -43,6 +43,19 @@ const TWO_MAIN_AGENTS: SaveBeforeArchiveAsk = {
     { ...workspace("website", "website"), chats: [mainAgent("site", "Website manager")] },
   ],
   archiving: [workspace("releases", "releases"), workspace("website", "website")],
+};
+const shortAgent = (agentId: string, title: string) => ({
+  agentId,
+  title,
+  items: ["Me: open the upstream PR."],
+  handover: { suggest: [], error: null },
+});
+const TWO_SHORT_AGENTS: SaveBeforeArchiveAsk = {
+  ...TWO_MAIN_AGENTS,
+  workspaces: [
+    { ...workspace("releases", "releases"), chats: [shortAgent("release", "Release manager")] },
+    { ...workspace("website", "website"), chats: [shortAgent("site", "Website manager")] },
+  ],
 };
 const ONE_SHORT_CHAT: SaveBeforeArchiveAsk = {
   workspaces: [
@@ -89,6 +102,26 @@ it("the box fades out at its bottom edge until you reach the end", async () => {
   await expect.poll(fade).toBeNull();
 
   box.scrollTop = 0;
+  await expect.poll(fade).not.toBeNull();
+});
+
+it("the box fades again after a visit to the list of other chats from its end", async () => {
+  await openBox(TWO_SHORT_AGENTS);
+  await expect.poll(fade).not.toBeNull();
+  const box = scroller();
+  box.scrollTop = box.scrollHeight;
+  await expect.poll(fade).toBeNull();
+  // React Native Web reports a scroll once more when it has ended, 100 ms later. That event would
+  // clear the measures if the scroller were gone by then.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  act(() => find("archive-handover-other-release")?.click());
+  await expect.poll(() => find("archive-handover-search")).not.toBeNull();
+  expect(fade()).toBeNull();
+  await userEvent.click(find("archive-handover-search")!);
+  await userEvent.keyboard("{Escape}");
+
+  await expect.poll(() => find("save-before-archive-save")).not.toBeNull();
   await expect.poll(fade).not.toBeNull();
 });
 

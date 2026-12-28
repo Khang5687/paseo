@@ -794,7 +794,10 @@ function CompactSheetBody({
     axis: "vertical",
     disabled: !scrollable,
   });
-  const { moreBelowFade, scrollProps } = useMoreBelow(dragScrollProps, showsMoreBelow);
+  const { moreBelowFade, scrollProps } = useMoreBelow(
+    dragScrollProps,
+    showsMoreBelow && scrollable,
+  );
   return (
     <SheetVisibleFrame footer={footer} safeAreaInset={scrollable ? "footer" : "frame"}>
       {header ? (
@@ -1161,7 +1164,10 @@ function AdaptiveModalSheetPresentation({
       axis: "vertical",
       disabled: surface !== "dialog" || !scrollable,
     });
-  const desktopMoreBelow = useMoreBelow(desktopDragScrollProps, showsMoreBelow);
+  const desktopMoreBelow = useMoreBelow(
+    desktopDragScrollProps,
+    [showsMoreBelow, scrollable, dialog.present].every(Boolean),
+  );
 
   if (surface === "sheet") {
     return (
