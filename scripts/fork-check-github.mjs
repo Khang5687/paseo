@@ -184,7 +184,10 @@ async function letBuildPass({ repo, full, log, runGh, pause, wayFile }) {
     const { build, others } = checksByTurn(runs ?? [], readWay(wayFile).build);
     const first = full ? (others[0] ?? null) : build;
     if (first === null) return;
-    if (!waited) log(`${full ? "another" : "a fork build's"} check goes first: ${first.url}`);
+    if (!waited) {
+      const whose = full ? "another check" : "a fork build's check";
+      log(`waiting behind ${whose} (not yours, leave it; yours starts after it): ${first.url}`);
+    }
     waited = true;
     await pause(60_000);
   }
@@ -196,7 +199,7 @@ async function earlierRun({ repo, tree, first, log, workflowRef, runGh, wayFile 
   if (passed) return { kind: "proven", runUrl: passed.url };
   if (first) await makeWay({ repo, keep: going?.databaseId, log, runGh, wayFile });
   if (going) {
-    log(`these exact files are being checked already: ${going.url}`);
+    log(`these exact files are being checked already (not your run, leave it): ${going.url}`);
     const joined = { repo, runId: going.databaseId, runUrl: going.url, finished: false, log };
     // Whoever started it owns its branch and may still want its result.
     return { kind: "started", joined: true, handle: { ...joined, cleanup: () => {} } };
@@ -211,7 +214,8 @@ async function earlierRun({ repo, tree, first, log, workflowRef, runGh, wayFile 
  * the caller still runs `fork-check --job list`. `first` is for a fork build's own check: the checks
  * that can wait are stopped. `full` runs every unit test; it is no proof for a tree, so it names none.
  * The handle's `cleanup()` deletes the throwaway branch and cancels an unfinished run; it is
- * synchronous and idempotent so the caller can run it from a process exit handler.
+ * synchronous and idempotent so the caller can run it from a process exit handler. `onStart` gets
+ * the handle before anything reaches GitHub, so a stop during the start leaves no run behind.
  */
 export async function startGithubCheck({
   root,
@@ -225,7 +229,10 @@ export async function startGithubCheck({
   full = false,
   wayFile = WAY_FILE,
   workflowRef = "main",
+  onStart = () => {},
   runGh = gh,
+  runGhNow,
+  lookAgainMs,
   runGit = (args) => spawnSync("git", args, { cwd: root, encoding: "utf8" }),
   pause = sleep,
 }) {
@@ -237,27 +244,22 @@ export async function startGithubCheck({
   if (!full && !first) await makeWay({ repo, onlyFull: true, log, runGh, wayFile });
 
   const branch = `fork-check/${stamp}`;
-  const handle = { repo, sha, stamp, branch, runId: null, runUrl: null, finished: false, log };
-  let cleaned = false;
-  handle.cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    if (handle.runId !== null && !handle.finished) {
-      gh(["run", "cancel", String(handle.runId), "--repo", repo]);
-    }
-    const git = runGit(["push", "--quiet", "origin", "--delete", branch]);
-    if (git.status !== 0) log(`could not delete ${branch}: ${git.stderr.trim()}`);
-  };
+  const seams = { wayFile, runGit, runGhNow, lookAgainMs };
+  const handle = newHandle({ repo, sha, stamp, branch, log, ...seams });
+  onStart(handle);
 
   const push = runGit(["push", "--quiet", "origin", `${sha}:refs/heads/${branch}`]);
   if (push.status !== 0) {
-    cleaned = true;
+    // GitHub may have taken the branch of a push that a stop ended.
+    handle.cleaned = !push.signal;
     return {
       kind: "fallback",
       reason: `push of ${branch} failed: ${dispatchFailureReason(push.stderr)}`,
     };
   }
   const dispatchedAt = Date.now();
+  // Set before the call: a stop ends the call too, and GitHub may have taken it by then.
+  handle.dispatched = true;
   // The workflow file comes from main (as fork-release-windows.yml does) and checks out `sha`, so a
   // change to the workflow takes effect once it is on main, not on the build that merges it.
   const dispatch = await runGh([
@@ -278,6 +280,7 @@ export async function startGithubCheck({
     `times=${timesInput(readTimes())}`,
   ]);
   if (!dispatch.ok) {
+    handle.dispatched = false;
     handle.cleanup();
     return { kind: "fallback", reason: dispatchFailureReason(dispatch.err) };
   }
@@ -292,16 +295,54 @@ export async function startGithubCheck({
     runGh,
     pause,
   });
-  if (found) {
-    handle.runId = found.databaseId;
-    handle.runUrl = found.url;
-  }
-  if (handle.runId === null) {
+  if (found === null) {
+    handle.dispatched = false;
     handle.cleanup();
     return { kind: "fallback", reason: `the run for ${stamp} never appeared in ${repo} Actions` };
   }
-  log(`GitHub check run: ${handle.runUrl}`);
+  handle.runId = found.databaseId;
+  handle.runUrl = found.url;
+  log(`your run: ${handle.runUrl}`);
   return { kind: "started", handle };
+}
+
+function newHandle({ wayFile, runGit, runGhNow = gh, lookAgainMs = 3_000, ...check }) {
+  const { repo, stamp, branch, log } = check;
+  const handle = { ...check, runId: null, runUrl: null, finished: false };
+  handle.dispatched = false;
+  handle.cleaned = false;
+  handle.cleanup = () => {
+    if (handle.cleaned) return;
+    handle.cleaned = true;
+    if (handle.dispatched && !handle.finished) {
+      const runId = handle.runId ?? runIdNow({ repo, stamp, log, runGhNow, lookAgainMs });
+      if (runId !== null && readWay(wayFile).build === runId) {
+        log(`run ${runId} goes on: a fork build has joined it`);
+        return;
+      }
+      if (runId !== null) runGhNow(["run", "cancel", String(runId), "--repo", repo]);
+    }
+    const git = runGit(["push", "--quiet", "origin", "--delete", branch]);
+    if (git.status !== 0) log(`could not delete ${branch}: ${git.stderr.trim()}`);
+  };
+  return handle;
+}
+
+/**
+ * The id of the run with this stamp, for a process that is ending: it blocks, and gives up long
+ * before systemd's 90 seconds. GitHub lists a new run only after some seconds.
+ */
+function runIdNow({ repo, stamp, log, runGhNow, lookAgainMs }) {
+  const which = ["--repo", repo, "--workflow", GITHUB_CHECK_WORKFLOW, "--limit", "20"];
+  for (let look = 1; look <= 5; look += 1) {
+    if (look > 1) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, lookAgainMs);
+    const listed = runGhNow(["run", "list", ...which, "--json", "databaseId,displayTitle"]);
+    const runs = listed.ok ? JSON.parse(listed.out) : [];
+    const run = runs.find(({ displayTitle }) => displayTitle.includes(stamp));
+    if (run) return run.databaseId;
+  }
+  log(`stopped, but GitHub lists no run for ${stamp}: if one shows up, cancel it by hand`);
+  return null;
 }
 
 /**
@@ -572,7 +613,6 @@ export async function checkCommit({
   full = false,
   log,
   newLogDir,
-  onStart = () => {},
   runGh = gh,
   pause = sleep,
   now = Date.now,
@@ -600,7 +640,6 @@ export async function checkCommit({
     if (started.kind === "fallback") {
       return { code: 3, output: `Not checked: ${started.reason}\n` };
     }
-    onStart(started.handle);
     const result = await waitGithubCheck(started.handle, {
       features,
       logDir: newLogDir(),

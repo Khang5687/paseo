@@ -515,9 +515,9 @@ if (dryRun) {
     stamp,
     log,
     first: true,
+    // The throwaway branch and a running check never outlive this process, whatever finish() does.
+    onStart: (handle) => process.on("exit", handle.cleanup),
   });
-  // The throwaway branch and a running check never outlive this process, whatever finish() does.
-  if (githubStart.kind === "started") process.on("exit", githubStart.handle.cleanup);
   if (githubStart.kind !== "fallback") builds = await startBuildsOnGithub();
 
   let status = null;

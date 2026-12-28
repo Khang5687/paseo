@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   checkVerdict,
   openEntries,
@@ -202,6 +204,44 @@ function createFork(t) {
     );
   return { root, handoff, git, commit, branch, ready };
 }
+
+test("a stopped check ends only once its run is cancelled, and tells nobody it failed", async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "fork-ready-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const inHome = (name) => path.join(home, name);
+  const program = (name, lines) => {
+    writeFileSync(inHome(name), `#!/bin/sh\n${lines}\n`);
+    chmodSync(inHome(name), 0o755);
+  };
+  // The check, which needs a moment to cancel its run on GitHub.
+  program(
+    "node",
+    `trap 'sleep 0.5; touch "${inHome("cancelled")}"; exit 130' TERM\ntouch "${inHome("checking")}"\nwhile :; do sleep 0.1; done`,
+  );
+  program("paseo", `echo "$1" >> "${inHome("paseo-calls")}"; echo '{}'`);
+  writeFileSync(inHome("job.json"), JSON.stringify({ pr: 7, prs: [7], notify: "someone" }));
+  const worker = spawn(
+    process.execPath,
+    [path.join(import.meta.dirname, "fork-ready.mjs"), "--worker", home],
+    {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        HOME: home,
+        PASEO_CLI: inHome("paseo"),
+        PATH: `${home}${path.delimiter}${process.env.PATH}`,
+      },
+    },
+  );
+  const ended = once(worker, "exit");
+  while (!existsSync(inHome("checking"))) await sleep(50);
+  // As systemd does: everything at once, and again what is left when the first process ended.
+  process.kill(-worker.pid, "SIGTERM");
+  await ended;
+  assert.ok(existsSync(inHome("cancelled")), "it ended before the run was cancelled");
+  assert.ok(!existsSync(inHome("message.md")));
+});
 
 const PASSED_ON = /has no PR yet/;
 

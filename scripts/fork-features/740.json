@@ -1,0 +1,5 @@
+{
+  "pr": 740,
+  "title": "fix(fork): a waiting check names whose run it waits behind, and a stopped one cancels its own",
+  "tests": ["scripts/fork-check-github.test.mjs", "scripts/fork-ready.test.mjs"]
+}

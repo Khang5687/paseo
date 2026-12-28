@@ -11,6 +11,7 @@ import {
   makeWay,
   planNextBuild,
   practiceMerge,
+  startGithubCheck,
 } from "./fork-check-github.mjs";
 import { checksByTurn } from "./fork-build-lib.mjs";
 import { runUrl } from "./fork-ready-lib.mjs";
@@ -464,6 +465,7 @@ function fakeGithub(
       log: (line) => github.logs.push(line),
       newLogDir: () => mkdtempSync(path.join(dir, "check-")),
       runGh: github.runGh,
+      runGhNow: github.runGh,
       runGit: (args) => ({
         status: 0,
         stdout: args[0] === "rev-parse" ? `${treeUnderTest}\n` : "",
@@ -529,6 +531,71 @@ test("rule: whatever stops or refuses a check, it ends with what the tests of th
       }
     }),
   );
+});
+
+test("the log says which run is the build's, to be left alone, and which is ours", async (t) => {
+  const github = fakeGithub(t, { ...calmGithub, building: true });
+  await github.check();
+  const [builds, ours] = ["Fork check 2026-", "yield-"].map((title) =>
+    github.runs.find((run) => run.title.includes(title)),
+  );
+  const line = (url) => github.logs.find((one) => one.endsWith(url));
+  assert.match(line(builds.url), /a fork build's check \(not yours, leave it/);
+  assert.match(line(ours.url), /^your run: /);
+});
+
+/** What a check asks of GitHub when it is stopped right after its start, before its run is found. */
+async function stopEarly(t, { lists, build = null }) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "fork-way-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const wayFile = path.join(dir, "way.json");
+  writeFileSync(wayFile, JSON.stringify({ build }));
+  const cancelled = [];
+  const deleted = [];
+  let handle = null;
+  await startGithubCheck({
+    root: "/",
+    repo: "o/r",
+    sha: "a",
+    stamp,
+    log: () => {},
+    force: true,
+    wayFile,
+    findAttempts: 1,
+    onStart: (started) => (handle = started),
+    runGh: (args) => {
+      // The stop ends the call that starts the run, which GitHub has taken already.
+      if (args[0] === "workflow") handle.cleanup();
+      return { ok: true, out: "[]", err: "" };
+    },
+    pause: () => {},
+    lookAgainMs: 1,
+    runGhNow: (args) => {
+      if (args[1] === "cancel") cancelled.push(Number(args[2]));
+      return { ok: true, out: JSON.stringify(lists.shift() ?? []), err: "" };
+    },
+    runGit: (args) => {
+      if (args.includes("--delete")) deleted.push(args.at(-1));
+      return { status: 0, stdout: "", stderr: "" };
+    },
+  });
+  return { cancelled, deleted };
+}
+
+test("a check stopped before its run is known cancels that run, and no other", async (t) => {
+  const { cancelled, deleted } = await stopEarly(t, {
+    lists: [[olderRun], [ourRun, olderRun]],
+  });
+  assert.deepEqual(cancelled, [ourRun.databaseId]);
+  assert.deepEqual(deleted, [`fork-check/${stamp}`]);
+});
+
+test("a stopped check leaves its run and branch to the fork build that has joined it", async (t) => {
+  const { cancelled, deleted } = await stopEarly(t, {
+    lists: [[ourRun]],
+    build: ourRun.databaseId,
+  });
+  assert.deepEqual([cancelled, deleted], [[], []]);
 });
 
 test("rule: a full run is beside no other check, and ends with what its tests said", async (t) => {
