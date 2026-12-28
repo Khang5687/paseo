@@ -42,17 +42,21 @@ dependencies {
     compileOnly("com.facebook.infer.annotation:infer-annotation:0.18.0")
 }
 
-// `internal` names carry the module's name, and only a friend may use them.
+def publishedClasses = {
+    configurations.releaseCompileClasspath.incoming.artifactView {
+        attributes { attribute(Attribute.of("artifactType", String), "android-classes-jar") }
+    }.files.files.find { it.path.contains("react-android") }
+}
+
+// `internal` names carry the module's name, with "_release" added by the plugin, and only a friend may
+// use them.
 kotlin {
     jvmToolchain(17)
     compilerOptions {
-        moduleName = "ReactAndroid_release"
+        moduleName = "ReactAndroid"
         freeCompilerArgs.add("-Xjvm-default=all")
         freeCompilerArgs.addAll(provider {
-            def jars = configurations.releaseCompileClasspath.incoming.artifactView {
-                attributes { attribute(Attribute.of("artifactType", String), "android-classes-jar") }
-            }.files.files.findAll { it.path.contains("react-android") }
-            ["-Xfriend-paths=" + jars.join(",")]
+            ["-Xfriend-paths=" + publishedClasses()]
         })
     }
 }
@@ -75,6 +79,19 @@ tasks.register("idleFrameClasses", Jar) {
     preserveFileTimestamps = false
     reproducibleFileOrder = true
     doLast {
+        // React Native's other classes call these by name, so nothing they can call may be missing.
+        def callable = { File jar, String name ->
+            def output = new ByteArrayOutputStream()
+            def result = ["javap", "-package", "-s", "-cp", jar.path, name].execute()
+            result.waitForProcessOutput(output, System.err)
+            assert result.exitValue() == 0 : "javap found no ${name} in ${jar}"
+            output.toString().readLines().findAll { it.contains("(") }.collect { it.trim() } as Set
+        }
+        def official = publishedClasses()
+        patched.collect { it.replaceAll(/\.\w+$/, "").replace("/", ".") }.each { name ->
+            def missing = callable(official, name) - callable(archiveFile.get().asFile, name)
+            if (missing) throw new GradleException("${name} lost ${missing}")
+        }
         def sources = patched.collect { "${sourceRoot}/${it}".toString() }
         def digest = MessageDigest.getInstance("SHA-256")
         sources.each { digest.update(new File(reactNative, it).bytes) }
