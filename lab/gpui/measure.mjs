@@ -296,6 +296,7 @@ async function openGpui() {
           y: n.frame.y,
           w: n.frame.width,
           h: n.frame.height,
+          hidden: !n.visible,
           text: n.text.slice(0, 80),
         })),
     click: async (rect) => {
@@ -388,9 +389,10 @@ async function calibrate() {
       await app.go("/new").catch((e) => log(`new: ${e.message.slice(0, 80)}`));
       await sleep(3000);
       let first = await rectOf(app, rowId("longA"), 6);
-      if (!first) {
+      if (!first || first.hidden) {
         // The GPUI app starts with the chat list closed, like a phone.
         await app.tapId("menu-button").catch((e) => log(`list: ${e.message.slice(0, 80)}`));
+        await sleep(2000);
         first = await rectOf(app, rowId("longA"), 20);
       }
       writeFileSync(path.join(out, `cal-${name}.txt`), await app.texts());
