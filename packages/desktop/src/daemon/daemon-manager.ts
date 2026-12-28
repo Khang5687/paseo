@@ -38,6 +38,7 @@ import {
   installCli,
   uninstallCli,
 } from "../integrations/cli-install/index.js";
+import { isAppInFront } from "../window/app-in-front.js";
 import { windowTransport } from "./local-transport.js";
 import { createNodeEntrypointInvocation, resolveDaemonRunnerEntrypoint } from "./runtime-paths.js";
 import {
@@ -600,6 +601,7 @@ export function createDaemonCommandHandlers(options: {
         disabled: app.commandLine.hasSwitch("no-sandbox"),
         launcherReason: process.env.PASEO_DESKTOP_SANDBOX_REASON,
       }),
+    desktop_is_app_in_front: () => isAppInFront(),
     desktop_app_logs: () => getDesktopAppLogs(),
     desktop_update_diagnostics: () => getDesktopUpdaterDiagnostics(),
     desktop_get_system_idle_time: () => powerMonitor.getSystemIdleTime() * 1000,

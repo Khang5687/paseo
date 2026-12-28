@@ -14,6 +14,7 @@ function loopOf(cycle: PulseCycle): IndicatorLoop {
     keyframes: [...opacities, opacities[0]].map((opacity) => ({ opacity, easing: "step-end" })),
     durationMs: periodMs,
     phase: "shared",
+    standsAtMs: (opacities.indexOf(Math.max(...opacities)) / opacities.length) * periodMs,
   };
   loopByCycle.set(cycle, loop);
   return loop;

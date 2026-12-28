@@ -3,6 +3,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { View } from "react-native";
 import { afterEach, expect, it, vi } from "vitest";
 import { STATUS_RING_PERIOD_MS, STATUS_RING_STEPS } from "@/components/status-ring/geometry";
+import { StatusBlink } from "@/components/sidebar/status-blink/index.web";
+import { setAppBehind } from "@/desktop/app-behind/state";
 import { type IndicatorLoop, leadLoops, useIndicatorLoop } from "./loop.web";
 import { stepTogether } from "./step-together.web";
 import { INDICATOR_STEP_MS } from "./steps";
@@ -57,6 +59,7 @@ afterEach(() => {
   root = null;
   document.body.innerHTML = "";
   vi.useRealTimers();
+  setAppBehind(false);
 });
 
 /** Lets the loops look whether one of them is on screen, and waits for the answer. */
@@ -295,4 +298,52 @@ it("leaves loops that nobody sees at rest when words come", async () => {
   act(() => root!.unmount());
   root = null;
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("stands still behind another app, words or not, and goes on in step in front", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { ring, shimmer } = mountIndicators();
+  const starts = [ring.startTime, shimmer.startTime];
+  const states = () => [ring.playState, shimmer.playState];
+  leadLoops();
+
+  setAppBehind(true);
+  await Promise.all([ring.ready, shimmer.ready]);
+  const places = [ring.currentTime, shimmer.currentTime];
+  // Nothing is left to wake the page: no look, no step.
+  expect(vi.getTimerCount()).toBe(0);
+  leadLoops();
+  await letLoopsLook();
+  expect(states()).toEqual(["paused", "paused"]);
+  expect([ring.currentTime, shimmer.currentTime]).toEqual(places);
+
+  setAppBehind(false);
+  expect([ring.startTime, shimmer.startTime]).toEqual(starts);
+  expect(states()).toEqual(["running", "running"]);
+  // It looks again whether they are on screen.
+  document.body.firstElementChild!.setAttribute("style", "display: none");
+  await letLoopsLook();
+  expect(states()).toEqual(["paused", "paused"]);
+});
+
+it("draws a mark that appears behind another app, and a fading one at its full strength", async () => {
+  setAppBehind(true);
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() =>
+    root!.render(
+      <>
+        <Indicators />
+        <StatusBlink testID="blink">{null}</StatusBlink>
+      </>,
+    ),
+  );
+  const loops = container.getAnimations({ subtree: true });
+  expect(loops.map((loop) => loop.playState)).toEqual(["paused", "paused", "paused"]);
+  const blink = container.querySelector('[data-testid="blink"]')!;
+  expect(getComputedStyle(blink).opacity).toBe("1");
+
+  setAppBehind(false);
+  expect(loops.map((loop) => loop.playState)).toEqual(["running", "running", "running"]);
 });

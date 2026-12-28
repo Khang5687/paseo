@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { View } from "react-native";
+import { isAppBehind, subscribeToAppBehind } from "@/desktop/app-behind/state";
 import { INDICATOR_STEP_MS, STEP_GRID_ORIGIN_MS } from "./steps";
 
 export interface IndicatorLoop {
@@ -13,6 +14,11 @@ export interface IndicatorLoop {
    * over with every other; see `steps.ts`.
    */
   phase: "shared" | "own";
+  /**
+   * The place in the cycle to stand still at behind another app. Give it to a loop that fades, which
+   * would look off at its faintest; any other stands where it is.
+   */
+  standsAtMs?: number;
 }
 
 /** How many steps the script goes on with the loops after the last words, before it lets go. */
@@ -28,6 +34,8 @@ interface MountedLoop {
   element: HTMLElement;
   run(): void;
   pause(): void;
+  /** Pauses where it still looks like it runs. */
+  standStill(): void;
   /** Stands still at the place it has at a time of the document timeline. */
   showAt(timelineMs: number): void;
   /** Runs on by itself from where it would be had it never stood still. */
@@ -134,16 +142,34 @@ function stepWithoutWords(): void {
  * anyway.
  */
 export function leadLoops(): void {
-  if (mountedLoops.size === 0) return;
+  if (mountedLoops.size === 0 || isAppBehind()) return;
   stepsWithoutWords = 0;
   leadOneStep();
 }
 
+/**
+ * Behind another Mac app every loop stands still where it is drawn, and none is looked for or led.
+ * Back in front they all go on from where they would be had they never stood still.
+ */
+subscribeToAppBehind(() => {
+  if (mountedLoops.size === 0) return;
+  if (isAppBehind()) {
+    stopLooking();
+    stopLeading();
+    for (const loop of mountedLoops) loop.standStill();
+    return;
+  }
+  for (const loop of mountedLoops) loop.resume();
+  resting = false;
+  runLoops();
+});
+
 function mountLoop(loop: MountedLoop): () => void {
   mountedLoops.add(loop);
   loop.run();
+  if (isAppBehind()) loop.standStill();
   // A look under way did not see this one.
-  if (looker || mountedLoops.size === 1) runLoops();
+  else if (looker || mountedLoops.size === 1) runLoops();
   return () => {
     mountedLoops.delete(loop);
     if (mountedLoops.size > 0) return;
@@ -185,6 +211,10 @@ export function useIndicatorLoop(loop: IndicatorLoop | null): RefObject<View | n
         animation.startTime = startMs;
       },
       pause: () => animation.pause(),
+      standStill() {
+        animation.pause();
+        if (loop.standsAtMs !== undefined) animation.currentTime = loop.standsAtMs;
+      },
       showAt(timelineMs) {
         if (animation.playState !== "paused") animation.pause();
         animation.currentTime = Math.max(0, timelineMs - startMs);
