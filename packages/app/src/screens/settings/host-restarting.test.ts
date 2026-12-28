@@ -48,6 +48,32 @@ function startRestart(host: string): (works: boolean) => Promise<unknown> {
   };
 }
 
+const REFUSAL = {
+  code: "auth_required",
+  reason: "Password required",
+  retryable: false,
+  accepts: ["password"],
+} as const;
+
+it("shows one notice at a time: a refusal, then the lost connection, then the page's own", () => {
+  const offline = { connectionStatus: "offline" as const, helloRejection: null, lastError: null };
+  const noticeOf = (patch: object, restarting = false, hasFallback = true) =>
+    describeHostConnection({ ...offline, ...patch }, restarting, hasFallback).notice;
+
+  expect(noticeOf({ helloRejection: REFUSAL, lastError: "Transport closed" })).toEqual({
+    kind: "refused",
+    rejection: REFUSAL,
+  });
+  expect(noticeOf({ lastError: "  Transport closed (code 1006)  " })).toEqual({
+    kind: "error",
+    message: "Transport closed (code 1006)",
+  });
+  expect(noticeOf({ lastError: "Transport closed" }, true)).toEqual({ kind: "restarting" });
+  expect(noticeOf({})).toEqual({ kind: "fallback" });
+  expect(noticeOf({ lastError: "   " })).toEqual({ kind: "fallback" });
+  expect(noticeOf({}, false, false)).toEqual({ kind: "none" });
+});
+
 const event = oneof(
   { weight: 4, arbitrary: shape({ connection }) },
   { weight: 3, arbitrary: shape({ restart: constantFrom("omen", "mac") }) },

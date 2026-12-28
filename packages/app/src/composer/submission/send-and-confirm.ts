@@ -19,6 +19,9 @@ export interface ConfirmedSendInput<TClient> {
   resendClient?: () => TClient | null;
 }
 
+/** What the host did with a message it has: ran it, or put it in the agent's queue. */
+export type ConfirmedDelivery = Exclude<MessageDelivery, "missing">;
+
 interface UnconfirmedSend {
   content: string;
   delivery: () => Promise<MessageDelivery>;
@@ -44,7 +47,7 @@ function contentOf(input: Pick<ConfirmedSendInput<unknown>, "text" | "attachment
  */
 export async function sendAndConfirm<TClient>(
   input: ConfirmedSendInput<TClient>,
-): Promise<"delivered" | "queued"> {
+): Promise<ConfirmedDelivery> {
   const earlier = unconfirmedSends.get(input.agentId);
   unconfirmedSends.delete(input.agentId);
   if (earlier && earlier.content === contentOf(input)) {

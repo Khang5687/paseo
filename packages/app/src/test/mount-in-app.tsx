@@ -10,6 +10,7 @@ import { vi } from "vitest";
 import { AppearanceProvider } from "@/appearance/provider";
 import { ToastProvider } from "@/contexts/toast-context";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { DragProvider } from "@/dnd";
 import { AddHostProvider } from "@/hosts/add-host";
 import { i18n } from "@/i18n/i18next";
 import { HardwareKeyboardPresenceProvider, KeyboardRoot } from "@/keyboard";
@@ -54,7 +55,9 @@ function SheetProviders({ children }: { children: ReactNode }) {
     <KeyboardRoot>
       <PortalProvider>
         <BottomSheetModalProvider>
-          <AddHostProvider>{children}</AddHostProvider>
+          <AddHostProvider>
+            <DragProvider>{children}</DragProvider>
+          </AddHostProvider>
         </BottomSheetModalProvider>
       </PortalProvider>
     </KeyboardRoot>

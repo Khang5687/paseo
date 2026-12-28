@@ -19,6 +19,7 @@ export function resolveTerminalStreamTarget(input: {
   terminalStreamKey: string;
   rendererReadyStreamKey: string | null;
   isWorkspaceFocused: boolean;
+  isCreationPending?: boolean;
   /** This terminal's tab is the one shown in its pane. */
   isPanelActive: boolean;
   isAppVisible: boolean;
@@ -32,6 +33,7 @@ export function resolveTerminalStreamTarget(input: {
 }): string | null {
   const isStreamDemanded =
     input.isWorkspaceFocused &&
+    !input.isCreationPending &&
     (input.streamHiddenTabs || (input.isPanelActive && input.isAppVisible));
   return isStreamDemanded && input.rendererReadyStreamKey === input.terminalStreamKey
     ? input.terminalId
@@ -40,6 +42,7 @@ export function resolveTerminalStreamTarget(input: {
 
 export function shouldShowTerminalLoadingOverlay(input: {
   isWorkspaceFocused: boolean;
+  isReconnecting: boolean;
   hasStreamError: boolean;
   isAttaching: boolean;
   rendererReadyStreamKey: string | null;
@@ -47,6 +50,7 @@ export function shouldShowTerminalLoadingOverlay(input: {
 }): boolean {
   return (
     input.isWorkspaceFocused &&
+    !input.isReconnecting &&
     !input.hasStreamError &&
     (input.isAttaching || input.rendererReadyStreamKey !== input.terminalStreamKey)
   );

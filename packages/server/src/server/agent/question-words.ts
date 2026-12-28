@@ -89,9 +89,10 @@ const PUSHBACK = new RegExp(
 );
 const LABEL = /(?<![A-Za-z0-9])q(\d+)(?![A-Za-z0-9])/gi;
 const LEADING_PUNCTUATION = /^[\s*_:：,;.\-–—]+/;
-// What a card's "Go with pick" sends after the title: `yes: the agent's pick "<its words>"`, and
-// `yes: <its words>` from apps before 2026-12-25.
-const PICK_ANSWER = /^yes\s*:/iu;
+// What a card's "Go with pick" sends after the title: `go with the agent's pick "<its words>"`.
+// Older apps, and apps talking to a host without `features.questionGoWithPick`, send
+// `yes: the agent's pick "<its words>"`, and apps before 2026-12-25 `yes: <its words>`.
+const PICK_ANSWER = /^(?:yes\s*:|go with the agent's pick ")/iu;
 // The file names a card adds to its answer; a file called "why.png" pushes nothing back.
 const FILES_NOTE = /\s*\[files: .*\]\s*$/iu;
 
@@ -160,8 +161,8 @@ function wordsAfterTitle(said: string, title: string | undefined): string | null
  * The labels a line names. A line that opens as a card writes it, "Q5 (title) …", answers Q5
  * alone: its title and its words may mention other questions ("Q5 (Same as Q3?) yes: like Q4 no")
  * without answering them. Another question in such a line counts only with its own title after
- * it, "Q5 (Theme) yes Q6 (Font) no", and never after a card's "yes:": the pick's own words may
- * quote it. Brackets that hold something else than the title, "Q1 (icons) yes, Q2 no", are the
+ * it, "Q5 (Theme) yes Q6 (Font) no", and never after a card's pick (PICK_ANSWER): the pick's own
+ * words may quote it. Brackets that hold something else than the title, "Q1 (icons) yes, Q2 no", are the
  * owner's own shorthand, so every label after them counts.
  */
 function namedLabels(line: string, open: readonly NamedQuestion[]): RegExpExecArray[] {
@@ -242,8 +243,8 @@ function stripTitle(said: string): string {
 /**
  * Words answer a question unless they push back (a pushback word or a "?"); a bare label stays
  * open. Typed answers count, so an answer written in the questions bar closes its question (owner
- * Q397). "yes:" followed by the pick's own words is a card's "Go with pick", see PICK_ANSWER: it
- * always answers, whatever the pick says (`yes: the agent's pick "ask again later?"`).
+ * Q397). A card's "Go with pick" (PICK_ANSWER) always answers, whatever the pick says
+ * (`go with the agent's pick "ask again later?"`).
  */
 function readWords(said: string, title: string | undefined): OwnerWords {
   const words = said.replace(FILES_NOTE, "");

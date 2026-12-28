@@ -6,14 +6,8 @@ export interface BulkClosableTabGroups {
   archiveAgentTabs: Array<{ tabId: string; agentId: string }>;
   layoutOnlyAgentTabs: Array<{ tabId: string; agentId: string }>;
   terminalTabs: Array<{ tabId: string; terminalId: string }>;
+  pendingTerminalTabs: Array<{ tabId: string; terminalId: string }>;
   otherTabs: Array<{ tabId: string; target: WorkspaceTabDescriptor["target"] }>;
-}
-
-const BULK_COPY = "workspace.tabs.confirmations.bulk";
-
-/** "1 agent", "2 agents". */
-function counted(noun: "agent" | "terminal" | "tab", count: number): string {
-  return i18n.t(`${BULK_COPY}.${noun}${count === 1 ? "One" : "Many"}`, { count });
 }
 
 interface CloseBulkWorkspaceTabsInput {
@@ -23,6 +17,7 @@ interface CloseBulkWorkspaceTabsInput {
     targets: ReadonlyArray<{ tabId: string; target: WorkspaceTabDescriptor["target"] }>,
   ) => void;
   archiveAgentBatch: (agentIds: readonly string[]) => void;
+  cancelPendingTerminals?: (terminalIds: readonly string[]) => void;
   logLabel: string;
   warn?: (message: string, payload: object) => void;
 }
@@ -30,11 +25,13 @@ interface CloseBulkWorkspaceTabsInput {
 export function classifyBulkClosableTabs(
   tabs: WorkspaceTabDescriptor[],
   resolveAgentCloseKind: (agentId: string) => "archive" | "layout-only" = () => "archive",
+  isPendingTerminal: (terminalId: string) => boolean = () => false,
 ): BulkClosableTabGroups {
   const groups: BulkClosableTabGroups = {
     archiveAgentTabs: [],
     layoutOnlyAgentTabs: [],
     terminalTabs: [],
+    pendingTerminalTabs: [],
     otherTabs: [],
   };
 
@@ -49,7 +46,12 @@ export function classifyBulkClosableTabs(
       continue;
     }
     if (tab.target.kind === "terminal") {
-      groups.terminalTabs.push({ tabId: tab.tabId, terminalId: tab.target.terminalId });
+      const entry = { tabId: tab.tabId, terminalId: tab.target.terminalId };
+      if (isPendingTerminal(tab.target.terminalId)) {
+        groups.pendingTerminalTabs.push(entry);
+      } else {
+        groups.terminalTabs.push(entry);
+      }
       continue;
     }
     groups.otherTabs.push({ tabId: tab.tabId, target: tab.target });
@@ -59,41 +61,62 @@ export function classifyBulkClosableTabs(
 }
 
 export function buildBulkCloseConfirmationMessage(input: BulkClosableTabGroups): string {
-  const { archiveAgentTabs, layoutOnlyAgentTabs, terminalTabs, otherTabs } = input;
+  const { archiveAgentTabs, layoutOnlyAgentTabs, terminalTabs, pendingTerminalTabs, otherTabs } =
+    input;
   const agentCount = archiveAgentTabs.length;
   const terminalCount = terminalTabs.length;
-  const tabCount = layoutOnlyAgentTabs.length + otherTabs.length;
-  const agents = counted("agent", agentCount);
-  const terminals = counted("terminal", terminalCount);
-  const tabs = counted("tab", tabCount);
-  if (agentCount > 0 && terminalCount > 0 && tabCount > 0) {
-    return i18n.t(`${BULK_COPY}.all`, { agents, terminals, tabs });
-  }
-  if (agentCount > 0 && terminalCount > 0) {
-    return i18n.t(`${BULK_COPY}.agentsAndTerminals`, { agents, terminals });
-  }
-  if (terminalCount > 0 && tabCount > 0) {
-    return i18n.t(`${BULK_COPY}.terminalsAndTabs`, { terminals, tabs });
-  }
-  if (agentCount > 0 && tabCount > 0) {
-    return i18n.t(`${BULK_COPY}.agentsAndTabs`, { agents, tabs });
-  }
-  if (terminalCount > 0) return i18n.t(`${BULK_COPY}.terminals`, { terminals });
-  if (tabCount > 0) return i18n.t(`${BULK_COPY}.tabs`, { tabs });
-  return i18n.t(`${BULK_COPY}.agents`, { agents });
-}
+  const tabCount = layoutOnlyAgentTabs.length + pendingTerminalTabs.length + otherTabs.length;
 
-/** Said when tabs in the batch hold drafts that closing throws away. */
-export function describeUnsavedTabs(count: number): string {
-  return i18n.t(`workspace.tabs.confirmations.bulkUnsaved${count === 1 ? "One" : "Many"}`, {
-    count,
-  });
+  const clauses: string[] = [];
+  if (agentCount > 0) {
+    clauses.push(i18n.t("workspace.tabs.confirmations.bulk.archiveAgents", { count: agentCount }));
+  }
+  if (terminalCount > 0) {
+    clauses.push(
+      i18n.t("workspace.tabs.confirmations.bulk.closeTerminals", { count: terminalCount }),
+    );
+  }
+  if (tabCount > 0) {
+    clauses.push(i18n.t("workspace.tabs.confirmations.bulk.closeTabs", { count: tabCount }));
+  }
+  if (clauses.length === 0) {
+    clauses.push(i18n.t("workspace.tabs.confirmations.bulk.archiveAgents", { count: 0 }));
+  }
+
+  let summary: string;
+  if (clauses.length === 1) {
+    summary = i18n.t("workspace.tabs.confirmations.bulk.oneItem", { first: clauses[0] });
+  } else if (clauses.length === 2) {
+    summary = i18n.t("workspace.tabs.confirmations.bulk.twoItems", {
+      first: clauses[0],
+      second: clauses[1],
+    });
+  } else {
+    summary = i18n.t("workspace.tabs.confirmations.bulk.threeItems", {
+      first: clauses[0],
+      second: clauses[1],
+      third: clauses[2],
+    });
+  }
+
+  return terminalCount > 0
+    ? `${summary} ${i18n.t("workspace.tabs.confirmations.bulk.terminalWarning")}`
+    : summary;
 }
 
 export function closeBulkWorkspaceTabs(input: CloseBulkWorkspaceTabsInput): void {
-  const { client, groups, closeLayoutTabs, archiveAgentBatch, logLabel, warn } = input;
+  const {
+    client,
+    groups,
+    closeLayoutTabs,
+    archiveAgentBatch,
+    cancelPendingTerminals,
+    logLabel,
+    warn,
+  } = input;
   const agentIds = groups.archiveAgentTabs.map((tab) => tab.agentId);
   const terminalIds = groups.terminalTabs.map((tab) => tab.terminalId);
+  const pendingTerminalIds = groups.pendingTerminalTabs.map((tab) => tab.terminalId);
 
   const targetsToClose: Array<{ tabId: string; target: WorkspaceTabDescriptor["target"] }> = [
     ...groups.layoutOnlyAgentTabs.map(({ tabId, agentId }) => ({
@@ -108,11 +131,19 @@ export function closeBulkWorkspaceTabs(input: CloseBulkWorkspaceTabsInput): void
       tabId,
       target: { kind: "terminal", terminalId } as const,
     })),
+    ...groups.pendingTerminalTabs.map(({ tabId, terminalId }) => ({
+      tabId,
+      target: { kind: "terminal", terminalId } as const,
+    })),
     ...groups.otherTabs,
   ];
 
   // Remove all tabs in one atomic layout commit before dispatching background lifecycle RPCs.
   closeLayoutTabs(targetsToClose);
+
+  if (pendingTerminalIds.length > 0) {
+    cancelPendingTerminals?.(pendingTerminalIds);
+  }
 
   if (agentIds.length > 0) {
     archiveAgentBatch(agentIds);

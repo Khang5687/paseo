@@ -1,7 +1,7 @@
 import { useCallback, type ComponentProps, type ReactElement } from "react";
 import { ComposerStatusLine } from "@/composer/status-line";
-import { useHostSchedules } from "@/hooks/use-schedules";
 import { usePluginCatalogStatus } from "@/plugins/registry";
+import { useAreHeartbeatsSettled } from "@/schedules/live-heartbeats";
 import { useSessionStore } from "@/stores/session-store";
 import { useSideTopicsStore } from "@/side-topics/store";
 import { lastSeenKey, useLastSeenStore } from "./store";
@@ -22,12 +22,12 @@ export function AgentStatusLine({
   const key = lastSeenKey(serverId, agentId);
   const wasShown = useLastSeenStore((state) => state.chats[key]?.line === true);
   const isHostKnown = useSessionStore((state) => Boolean(state.sessions[serverId]?.serverInfo));
-  const { loadState, isError } = useHostSchedules(serverId);
+  const areHeartbeatsSettled = useAreHeartbeatsSettled(serverId);
   const topics = useSideTopicsStore((state) => state.hosts[serverId]?.status);
   const plugins = usePluginCatalogStatus(serverId);
   const isSettled =
     isHostKnown &&
-    (loadState.status === "loaded" || isError) &&
+    areHeartbeatsSettled &&
     topics !== "loading" &&
     topics !== "offline" &&
     plugins !== "loading";

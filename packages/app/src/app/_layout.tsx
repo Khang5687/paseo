@@ -2,13 +2,8 @@ import { addNetworkStateListener } from "expo-network";
 import { useHardwareKeyboardPresent } from "@/keyboard";
 import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
 import { useIsFirstScreenDone } from "@/native-splash/first-screen-done";
-import {
-  WindowLayoutActionsHost,
-  WindowLayoutSurface,
-  WindowLayoutDivisionGap,
-} from "@/window-layout";
+import { WindowLayoutSurface, WindowLayoutDivisionGap } from "@/window-layout";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
-import { resolveWorkspaceLayoutMode } from "@/shell-layout/layout-mode";
 import {
   mobilePanelTargetToShellOverlay,
   ShellLayoutProvider,
@@ -21,18 +16,22 @@ import { watchDroppedHosts } from "@/hosts/dropped-hosts";
 import { onLinkOpened } from "@/hosts/opened-links";
 import { isImportableConnectionLink } from "@/components/direct-connection-host";
 import { HostRefusalSheetHost } from "@/hosts/host-refusal-sheet";
+import { PresentedWorkspaceProvider } from "@/screens/workspace/presented-workspace";
 import { useActiveWorkspaceExplorerIntent } from "@/shell-layout/use-active-workspace-explorer-intent";
 import {
   useChangedFileReaderAvailability,
   useChangedFileShellIntent,
 } from "@/changed-file-reader/shell";
-import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { syncWorkspaceLayoutMode } from "@/stores/workspace-layout-store";
 import { useUsageInSidebar } from "@/usage";
 import { ComposerEditingSessionsProvider } from "@/composer/editing-session";
-import { SheetHostScope } from "@/components/ui/isolated-bottom-sheet-modal";
+import { AppSurfaceStack } from "@/components/app-surface-stack";
+import { DictationFloatingPill } from "@/components/dictation-floating-pill";
+import { DictationToasts } from "@/components/dictation-toasts";
 import "@/styles/unistyles";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
-import { PortalProvider } from "@gorhom/portal";
+import { PortalHost, PortalProvider } from "@gorhom/portal";
+import { DragProvider } from "@/dnd";
 import { LucideProvider } from "lucide-react-native/context";
 import { useNavigationContainerRef, useRouter } from "expo-router";
 import {
@@ -41,7 +40,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -85,6 +83,7 @@ import { WorkspacePinShortcutHandler } from "@/components/workspace-pin-shortcut
 import { WorkspaceArchiveShortcutHandler } from "@/components/workspace-archive-shortcut-handler";
 import { WorkspaceRenameHost } from "@/components/workspace-rename-host";
 import { WorkspaceArchiveUndoShortcutHost } from "@/workspace/archive-undo";
+import { LiveHeartbeatsHost } from "@/schedules/live-heartbeats";
 import { WorkspaceExplorerOpenGesture } from "@/mobile-panels/explorer-open-gesture";
 import { WorkspaceSwitchDeck } from "@/mobile-panels/switch-cover";
 import { ProviderSettingsHost } from "@/components/provider-settings-host";
@@ -231,6 +230,7 @@ const HostRuntimeBootstrapContext = createContext<HostRuntimeBootstrapState>({
 function ManagedDaemonSession({ daemon }: { daemon: HostProfile }) {
   const client = useHostRuntimeClient(daemon.serverId);
 
+  // oxlint-disable-next-line paseo/no-connection-gated-render -- Headless session provider requires a live DaemonClient and renders no UI.
   if (!client) {
     return null;
   }
@@ -518,13 +518,6 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const isCompactLayout = !layout.canDockSidebars;
   const divisionLayout = layout.division;
 
-  // Keep workspace-layout store's layoutMode aligned at the app-shell boundary so compact sheets
-  // promote to ordinary tabs when widening and non-React tab commands read the settled mode.
-  useLayoutEffect(() => {
-    useWorkspaceLayoutStore
-      .getState()
-      .setLayoutMode(resolveWorkspaceLayoutMode({ canDockSidebars: layout.canDockSidebars }));
-  }, [layout.canDockSidebars]);
   useChangedFileReaderAvailability(layout);
 
   const cycleTheme = useCallback(() => {
@@ -600,15 +593,20 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
 
   // Native panel gesture hosts outlive appearance keys, like native navigators.
   // Their tracked styles update in place; web numeric styles still need remounting.
-  const surface = (
-    <View style={layoutStyles.surfaceFill}>
+  const appChrome = (
+    <>
       <SkinBackdrop />
       <AndroidBackToLastPlace />
       {workspaceChrome}
+    </>
+  );
+  const overlayHosts = (
+    <>
       {/* Above the board, below every sheet and menu; outside the remounts below, so its page stays warm. */}
       <ControlBoardSceneHost />
       <AddHostFlowHost />
       <HostRefusalSheetHost />
+      <LiveHeartbeatsHost />
       <WorkspaceArchiveShortcutHandler />
       <AppearanceStyleBoundary>
         {!isCompactLayout && sidebarToggleOwner === "window" ? (
@@ -628,6 +626,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       </AppearanceStyleBoundary>
       <AppearanceStyleBoundary>
         <DownloadBar />
+        <DictationFloatingPill />
         <RosettaCalloutSource />
         <UpdateCalloutSource />
         <ForkUpdateHost />
@@ -669,7 +668,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
           colors are CSS variables and themed props, which update in place, and setup changes no
           font size. */}
       <OnboardingHost />
-    </View>
+    </>
   );
 
   const sidebarGesturesEnabled = resolveSettingsSidebarGesturesEnabled({
@@ -684,7 +683,10 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       sidebarPresentation={sidebarPresentation}
       keyboardShortcutsEnabled={keyboardShortcutsEnabled}
     >
-      <SheetHostScope enabled={isCompactLayout}>{surface}</SheetHostScope>
+      <AppSurfaceStack compact={isCompactLayout} style={layoutStyles.surfaceFill}>
+        {appChrome}
+        {overlayHosts}
+      </AppSurfaceStack>
     </AppContainerLifetime>
   );
 }
@@ -1034,13 +1036,16 @@ function RuntimeProviders({ children }: { children: ReactNode }) {
 function RootOverlayProviders({ children }: { children: ReactNode }) {
   return (
     <ToastProvider>
-      <PortalProvider>
-        <BottomSheetModalProvider>
-          {children}
-          <WindowLayoutActionsHost />
-          <WorkspaceTabCloseErrorToasts />
-          <PermissionAnswerToasts />
-        </BottomSheetModalProvider>
+      <PortalProvider shouldAddRootHost={false}>
+        <DragProvider>
+          <BottomSheetModalProvider>
+            {children}
+            <WorkspaceTabCloseErrorToasts />
+            <PermissionAnswerToasts />
+            <DictationToasts />
+          </BottomSheetModalProvider>
+          <PortalHost name="root" />
+        </DragProvider>
       </PortalProvider>
     </ToastProvider>
   );
@@ -1049,7 +1054,7 @@ function RootOverlayProviders({ children }: { children: ReactNode }) {
 function RootProviders({ children }: { children: ReactNode }) {
   return (
     <CoreActionsProvider orderOwners={pluginActionOwnerOrder}>
-      <ViewportProvider>
+      <ViewportProvider onCanDockSidebarsChange={syncWorkspaceLayoutMode}>
         <WindowChromeProvider>
           <KeyboardProvider>
             <KeyboardShiftProvider>
@@ -1114,7 +1119,9 @@ export default function RootLayout() {
 
   return (
     <RouteLocationProvider onCommitActiveWorkspace={recordSeenWorkspace}>
-      <RootAppTree />
+      <PresentedWorkspaceProvider>
+        <RootAppTree />
+      </PresentedWorkspaceProvider>
     </RouteLocationProvider>
   );
 }

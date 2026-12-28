@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useLocalQuery } from "@/data/query";
 import { useTranslation } from "react-i18next";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import type { OpenFileDisposition } from "@/workspace/file-open";
@@ -97,6 +98,23 @@ type NeedsLookupResolution = Extract<AssistantFileLinkResolution, { kind: "needs
 
 const DISABLED_QUERY_KEY = ["assistantFileLink", null, null, null] as const;
 
+function useOpenAssistantFileLink(
+  context: AssistantFileLinkResolverContextValue,
+  queryClient: ReturnType<typeof useQueryClient>,
+  t: ReturnType<typeof useTranslation>["t"],
+) {
+  return useStableEvent((nextSource: AssistantFileLinkSource, disposition: OpenFileDisposition) => {
+    openAssistantFileLink({
+      source: nextSource,
+      disposition,
+      context,
+      queryClient,
+      formatNoFileFoundMessage: (token) => t("common.errors.noFileFound", { token }),
+      openFailedMessage: t("workspace.linkActions.openFailed"),
+    });
+  });
+}
+
 export function useFileLink(source: AssistantFileLinkSource): UseFileLinkResult {
   const { t } = useTranslation();
   const context = useAssistantFileLinkResolverContext();
@@ -140,26 +158,17 @@ export function useFileLink(source: AssistantFileLinkSource): UseFileLinkResult 
     );
   });
 
-  const query = useQuery({
+  const query = useLocalQuery({
     queryKey,
     queryFn: fetchLookup,
     enabled: false,
+    dataShape: "value",
+    staleTimeMs: "untilInvalidated",
+    refetchOnMount: false,
     retry: 0,
-    staleTime: Infinity,
   });
 
-  const open = useStableEvent(
-    (nextSource: AssistantFileLinkSource, disposition: OpenFileDisposition) => {
-      openAssistantFileLink({
-        source: nextSource,
-        disposition,
-        context,
-        queryClient,
-        formatNoFileFoundMessage: (token) => t("common.errors.noFileFound", { token }),
-        openFailedMessage: t("workspace.linkActions.openFailed"),
-      });
-    },
-  );
+  const open = useOpenAssistantFileLink(context, queryClient, t);
 
   const onHoverIn = useStableEvent(() => {
     if (resolution.kind !== "needsLookup") {
@@ -228,13 +237,10 @@ export function useFileLink(source: AssistantFileLinkSource): UseFileLinkResult 
 
 export function useAssistantFileLinkActions(): AssistantFileLinkActions {
   const context = useAssistantFileLinkResolverContext();
-  const actionLink = useFileLink(ACTION_LINK_SOURCE);
+  const queryClient = useQueryClient();
+  const { t } = useTranslation();
 
-  const open = useStableEvent(
-    (source: AssistantFileLinkSource, disposition: OpenFileDisposition) => {
-      actionLink.open(source, disposition);
-    },
-  );
+  const open = useOpenAssistantFileLink(context, queryClient, t);
   const canOpen = useCallback(
     (source: AssistantFileLinkSource) =>
       canOpenAssistantFileLink(source, context.configRef.current),
@@ -245,9 +251,6 @@ export function useAssistantFileLinkActions(): AssistantFileLinkActions {
       canResolveAssistantFileLinkToFile(source, context.configRef.current),
     [context.configRef],
   );
-
-  const queryClient = useQueryClient();
-  const { t } = useTranslation();
   const inspect = useStableEvent((source: AssistantFileLinkSource) =>
     inspectAssistantFileLink({
       source,
@@ -604,7 +607,3 @@ async function dispatchUnresolvedError(input: {
     testID: "assistant-file-link-not-found-toast",
   });
 }
-
-const ACTION_LINK_SOURCE: AssistantFileLinkSource = {
-  href: "",
-};

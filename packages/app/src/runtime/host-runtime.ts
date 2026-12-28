@@ -9,13 +9,13 @@ import {
   type SetAgentArchiveDesiredBatchItem,
   type SetAgentArchiveDesiredOptions,
 } from "./agent-archive-reconciler";
-import { agentHistoryQueryKey, allAgentHistoryQueryRootKey } from "@/hooks/agent-history-query-key";
 import { createHostChannelTransport } from "@getpaseo/client/internal/hosts";
-import type { OwnedSubscription } from "@getpaseo/client";
+import type { OwnedSubscription, SyncPersistence } from "@getpaseo/client";
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
 import {
   createContext,
   createElement,
+  useCallback,
   useContext,
   useMemo,
   useSyncExternalStore,
@@ -88,7 +88,6 @@ import {
   probeClient,
 } from "@/utils/test-daemon-connection";
 import { canRecoverWithPassword } from "@/hosts/host-refusal";
-import { keepsSavedPassword } from "@/hosts/saved-password";
 import { revocableCredentialId, revokeCredentialAndClose } from "./revoke-credential";
 import { getOrCreateClientId } from "@/utils/client-id";
 import { z } from "zod";
@@ -110,6 +109,7 @@ import {
   archiveProviderSubagentsOptimistic,
   type ArchiveProviderSubagentsOptimisticResult,
 } from "@/subagents/provider-store";
+import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import {
   useSessionStore,
   toDaemonServerInfo,
@@ -131,13 +131,17 @@ import {
   mountBrowserAutomationDaemonClientHandler,
 } from "@/desktop/browser/automation/handler";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
-import { mountHeartbeatSync } from "@/schedules/heartbeat-sync";
 import {
   applyFailedStartupSettings,
   discardFailedStartupSettings,
 } from "@/composer/provider-switch";
 import { DirectorySync, type RefreshAgentDirectoryResult } from "@/runtime/directory-sync";
-import { ReplicaCache } from "@/runtime/replica-cache";
+import { createAccountsReplica, type AccountsReplica } from "@/accounts/replica";
+import {
+  type CachedSyncEntry,
+  createReplicaSyncPersistence,
+  ReplicaCache,
+} from "@/runtime/replica-cache";
 import type { ReplicaRowStore } from "@/runtime/replica-cache/row-store";
 import { createReplicaRowStore } from "@/runtime/replica-cache/row-store-factory";
 import {
@@ -145,7 +149,7 @@ import {
   createViewedTimelineOwner,
   type TimelineLiveScope,
   type TimelineReplica,
-  type TimelineResponseApplyOptions,
+  type TimelineFetchOptions,
   type TimelineSettledOutcome,
   type ViewedTimelineOwner,
   type ViewedTimelineOwnerPorts,
@@ -309,7 +313,8 @@ export interface HostRuntimeControllerDeps {
     clientId: string;
     runtimeGeneration: number;
     deviceKeys: DeviceKeyStore;
-    enrollNewKey?: boolean;
+    /** Live getter for the controller's current serverId, following placeholder reconciliation. */
+    getServerId?: () => string;
   }) => DaemonClient;
   connectToDaemon: (input: {
     host: HostProfile;
@@ -318,11 +323,12 @@ export interface HostRuntimeControllerDeps {
     /** How many tries before this one, in a row, ran out of time. */
     timeouts?: number;
     invite?: string;
-    enrollNewKey?: boolean;
     acceptServerId?: DaemonClientConfig["acceptServerId"];
     deviceKeys: DeviceKeyStore;
     /** Ends the sign-in, unless the host has admitted it. */
     signal?: AbortSignal;
+    /** Live getter for the controller's current serverId, following placeholder reconciliation. */
+    getServerId?: () => string;
   }) => Promise<DaemonProbeResult<DaemonClient>>;
   getClientId: () => Promise<string>;
   readInitialConnectionHint?: () => InitialDaemonConnectionHint | null;
@@ -354,7 +360,7 @@ export interface HostRuntimeStartOptions {
   initialConnection?: AdoptedConnection;
 }
 
-const PROBE_TICK_MS = 2_000;
+const PROBE_RETRY_MS = 2_000;
 const PROBE_STEADY_MS = 10_000;
 const PROBE_MAX_BACKOFF_MS = 30_000;
 const PROBE_INACTIVE_WHILE_ONLINE_INITIAL_MS = 120_000;
@@ -702,7 +708,7 @@ function probeIntervalForConnection(
     return inactiveOnlineIntervalMs;
   }
   const age = now - firstSeenAt;
-  if (age < 10_000) return 2_000;
+  if (age < 10_000) return PROBE_RETRY_MS;
   if (age < 30_000) return 5_000;
   if (age < 60_000) return PROBE_STEADY_MS;
   return PROBE_MAX_BACKOFF_MS;
@@ -722,6 +728,7 @@ export async function buildRoutedProbeClientConfig(params: {
   serverId: string;
   capabilities?: DaemonClientConfig["capabilities"];
   trace?: DaemonClientConfig["trace"];
+  syncPersistence?: DaemonClientConfig["syncPersistence"];
   getClientId?: () => Promise<string>;
   resolveClientIdentity?: typeof resolveAppClientIdentity;
   probeScopeId?: string;
@@ -741,6 +748,7 @@ export async function buildRoutedProbeClientConfig(params: {
     appVersion: resolveAppVersion() ?? undefined,
     ...(params.capabilities ? { capabilities: params.capabilities } : {}),
     ...(params.trace ? { trace: params.trace } : {}),
+    ...(params.syncPersistence ? { syncPersistence: params.syncPersistence } : {}),
     createPluginClientBundleStore: createHostPluginClientBundleStore,
   };
 }
@@ -829,10 +837,9 @@ export function buildRuntimeClientConfig(input: {
   clientId: string;
   runtimeGeneration: number;
   capabilities?: DaemonClientConfig["capabilities"];
+  syncPersistence?: DaemonClientConfig["syncPersistence"];
   getConnectedOrigin: (serverId: string) => DaemonClient;
   getDeviceKeyStore?: () => DeviceKeyStore;
-  /** Sign in with a new key, replacing this device's saved one once the host takes it. */
-  enrollNewKey?: boolean;
 }): DaemonClientConfig {
   const { host, connection, clientId, runtimeGeneration } = input;
   const appIdentity = resolveAppClientIdentity();
@@ -844,6 +851,7 @@ export function buildRuntimeClientConfig(input: {
     appVersion: resolveAppVersion() ?? undefined,
     runtimeGeneration,
     ...(input.capabilities ? { capabilities: input.capabilities } : {}),
+    ...(input.syncPersistence ? { syncPersistence: input.syncPersistence } : {}),
     frameCodecs: createAppFrameCodecs(),
     trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
     logger: createHostLogger(() => host.serverId),
@@ -855,7 +863,6 @@ export function buildRuntimeClientConfig(input: {
       : { deviceKeyStore: (input.getDeviceKeyStore ?? getAppDeviceKeyStore)() }),
     ...(host.serverId && !isPlaceholderServerId(host.serverId) ? { serverId: host.serverId } : {}),
     ...(host.password ? { password: host.password } : {}),
-    ...(input.enrollNewKey ? { deviceAuthMode: "enroll" as const } : {}),
   } satisfies Omit<DaemonClientConfig, "url">;
   return buildRuntimeClientTransportConfig({
     host,
@@ -868,6 +875,7 @@ export function buildRuntimeClientConfig(input: {
 
 function createDefaultDeps(
   resolveOrigin: (serverId: string) => DaemonClient | null = () => null,
+  createSyncPersistence?: (getServerId: () => string | undefined) => SyncPersistence,
 ): HostRuntimeControllerDeps {
   const browserHostRegistration = getDesktopBrowserHostRegistration();
   const appCapabilities = {
@@ -888,7 +896,7 @@ function createDefaultDeps(
   };
 
   return {
-    createClient: ({ host, connection, clientId, runtimeGeneration, deviceKeys, enrollNewKey }) =>
+    createClient: ({ host, connection, clientId, runtimeGeneration, deviceKeys, getServerId }) =>
       new DaemonClient(
         buildRuntimeClientConfig({
           host,
@@ -896,13 +904,15 @@ function createDefaultDeps(
           clientId,
           runtimeGeneration,
           capabilities: appCapabilities,
+          ...(createSyncPersistence
+            ? { syncPersistence: createSyncPersistence(getServerId ?? (() => host.serverId)) }
+            : {}),
           getConnectedOrigin,
           getDeviceKeyStore: () => deviceKeys,
-          enrollNewKey,
         }),
       ),
     connectToDaemon: async (input) => {
-      const { host, connection, timeoutMs, invite, enrollNewKey, deviceKeys, signal } = input;
+      const { host, connection, timeoutMs, invite, deviceKeys, signal, getServerId } = input;
       const { acceptServerId, timeouts } = input;
       if (connection.type === "routed") {
         const client = new DaemonClient({
@@ -911,6 +921,9 @@ function createDefaultDeps(
             serverId: host.serverId,
             capabilities: appCapabilities,
             trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
+            ...(createSyncPersistence
+              ? { syncPersistence: createSyncPersistence(getServerId ?? (() => host.serverId)) }
+              : {}),
           })),
           livenessHeartbeat: false,
         });
@@ -928,7 +941,6 @@ function createDefaultDeps(
           ...(host.serverId ? { serverId: host.serverId } : {}),
           ...(host.password ? { password: host.password } : {}),
           ...(invite ? { invite } : {}),
-          ...(enrollNewKey ? { enrollNewKey } : {}),
           ...(acceptServerId ? { acceptServerId } : {}),
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
           ...(timeouts ? { timeouts } : {}),
@@ -937,6 +949,7 @@ function createDefaultDeps(
           holdDataUntil: untilSavedScreenShown,
           trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
           createPluginClientBundleStore: createHostPluginClientBundleStore,
+          ...(createSyncPersistence ? { createSyncPersistence } : {}),
         },
         { ...defaultDaemonConnectionDependencies, getDeviceKeyStore: () => deviceKeys },
       );
@@ -948,13 +961,8 @@ function createDefaultDeps(
         queryClient,
         serverId: host.serverId,
       });
-      const unmountHeartbeatSync = mountHeartbeatSync({ queryClient, serverId: host.serverId });
-      const unmountServerData = () => {
-        unmountHeartbeatSync();
-        unmountPushRouter();
-      };
       if (!browserHostRegistration) {
-        return unmountServerData;
+        return unmountPushRouter;
       }
       const unmountBrowserAutomation = mountBrowserAutomationDaemonClientHandler(
         client,
@@ -963,7 +971,7 @@ function createDefaultDeps(
       );
       return () => {
         unmountBrowserAutomation();
-        unmountServerData();
+        unmountPushRouter();
       };
     },
   };
@@ -975,7 +983,6 @@ export class HostRuntimeController {
   private deps: HostRuntimeControllerDeps;
   private onReconcileServerId: ((oldId: string, newId: string) => void) | null;
   private onRelayProtectedSecurityNegotiated: ((input: RelaySecurityPin) => void) | null;
-  private onAdmittedByKey: ((serverId: string) => void) | null;
   /** The password sign-in under way, so a newer one or a stop can end it. */
   private passwordSignIn: AbortController | null = null;
   private connectionMachineState: HostRuntimeConnectionMachineState;
@@ -985,11 +992,13 @@ export class HostRuntimeController {
   private activeClient: DaemonClient | null = null;
   private unsubscribeClientStatus: (() => void) | null = null;
   private unsubscribeClientHandlers: (() => void) | null = null;
-  private probeIntervalHandle: ReturnType<typeof setInterval> | null = null;
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  private probeTimerDueAt = 0;
   private started = false;
   private autoProbe = true;
   // Backgrounded: the socket is closed and nothing probes until resume().
   private suspended = false;
+  private appVisible = true;
   private connectionFirstSeenAt = new Map<string, number>();
   private connectionLastProbedAt = new Map<string, number>();
   /** Per connection, how many of its last tries in a row ran out of time. */
@@ -1013,14 +1022,12 @@ export class HostRuntimeController {
     deviceKeys?: AppDeviceKeyStore;
     onReconcileServerId?: (oldId: string, newId: string) => void;
     onRelayProtectedSecurityNegotiated?: (input: RelaySecurityPin) => void;
-    onAdmittedByKey?: (serverId: string) => void;
   }) {
     this.host = input.host;
     this.deps = input.deps ?? createDefaultDeps();
     this.deviceKeys = input.deviceKeys ?? getAppDeviceKeyStore();
     this.onReconcileServerId = input.onReconcileServerId ?? null;
     this.onRelayProtectedSecurityNegotiated = input.onRelayProtectedSecurityNegotiated ?? null;
-    this.onAdmittedByKey = input.onAdmittedByKey ?? null;
     this.connectionMachineState = {
       tag: "booting",
     };
@@ -1075,14 +1082,66 @@ export class HostRuntimeController {
       return;
     }
     this.autoProbe = options?.autoProbe !== false;
-    if (!this.suspended) this.startProbeInterval();
+    this.scheduleNextProbe();
   }
 
-  private startProbeInterval(): void {
-    if (!this.autoProbe || this.probeIntervalHandle) return;
-    this.probeIntervalHandle = setInterval(() => {
+  /** One timer to the moment the next connection is due, so nothing wakes the app in between. */
+  private scheduleNextProbe(): void {
+    // The end of a round schedules the next one.
+    if (!this.started || !this.autoProbe || this.suspended || this.probeCycleInFlight) {
+      this.clearProbeTimer();
+      return;
+    }
+    const now = performance.now();
+    const untilDueMs = Math.min(
+      ...this.host.connections.map((connection) => this.msUntilProbe(connection, now)),
+    );
+    const waitMs = untilDueMs <= 0 ? PROBE_RETRY_MS : Math.ceil(untilDueMs);
+    // A link that comes and goes gets here each time, and must not push a round back. One that
+    // finds nothing due any more costs a single wake.
+    if (this.probeTimer && this.probeTimerDueAt <= now + waitMs) return;
+    this.clearProbeTimer();
+    if (waitMs === Number.POSITIVE_INFINITY) return;
+    this.probeTimerDueAt = now + waitMs;
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null;
       void this.runProbeCycleNow();
-    }, PROBE_TICK_MS);
+    }, waitMs);
+  }
+
+  private clearProbeTimer(): void {
+    if (!this.probeTimer) return;
+    clearTimeout(this.probeTimer);
+    this.probeTimer = null;
+  }
+
+  private msUntilProbe(connection: HostConnection, now: number): number {
+    if (this.refusedConnectionIds.has(connection.id)) return Number.POSITIVE_INFINITY;
+    const isOnline = this.snapshot.connectionStatus === "online";
+    const { activeConnectionId } = this.snapshot;
+    const isActiveOnline = isOnline && connection.id === activeConnectionId;
+    // A round on the connection in use only reads its last ping, for someone who looks. The
+    // client's own ping finds a dead link, and that brings the rounds back. A client closed by a
+    // dropped switch has no ping left.
+    const isLinkAlive = this.activeClient?.getConnectionState().status === "connected";
+    if (!this.appVisible && isActiveOnline && isLinkAlive) return Number.POSITIVE_INFINITY;
+    const lastProbed = this.connectionLastProbedAt.get(connection.id);
+    if (lastProbed === undefined) return 0;
+    const interval = probeIntervalForConnection(
+      this.connectionFirstSeenAt.get(connection.id) ?? now,
+      isActiveOnline,
+      isOnline && activeConnectionId !== null,
+      this.appVisible ? this.inactiveOnlineProbeIntervalMs() : PROBE_INACTIVE_WHILE_ONLINE_MAX_MS,
+      now,
+    );
+    return interval - (now - lastProbed);
+  }
+
+  setAppVisible(visible: boolean): void {
+    if (this.appVisible === visible) return;
+    this.appVisible = visible;
+    this.clearProbeTimer();
+    this.scheduleNextProbe();
   }
 
   async stop(): Promise<void> {
@@ -1092,10 +1151,7 @@ export class HostRuntimeController {
     this.probeRequestVersion += 1;
     this.started = false;
     this.suspended = false;
-    if (this.probeIntervalHandle) {
-      clearInterval(this.probeIntervalHandle);
-      this.probeIntervalHandle = null;
-    }
+    this.clearProbeTimer();
     if (this.unsubscribeClientStatus) {
       this.unsubscribeClientStatus();
       this.unsubscribeClientStatus = null;
@@ -1152,7 +1208,7 @@ export class HostRuntimeController {
         clientId,
         runtimeGeneration: this.snapshot.clientGeneration + 1,
         deviceKeys: this.deviceKeys,
-        enrollNewKey: true,
+        getServerId: () => this.host.serverId,
       });
       client.setReconnectEnabled(false);
       // Each connection gets its share of the time left, so one that hangs cannot use it all.
@@ -1242,9 +1298,11 @@ export class HostRuntimeController {
       return;
     }
     if (!activeConnectionId || !previousActiveConnection || !nextActiveConnection) return;
+    if (input.passwordChanged) this.activeClient?.setPassword(this.host.password);
+    // A connection the host has let in outlives a password change. One still trying starts over.
     const needsNewClient =
       connectionNeedsNewClient(previousActiveConnection, nextActiveConnection, this.activeClient) ||
-      input.passwordChanged;
+      (input.passwordChanged && this.snapshot.connectionStatus !== "online");
     if (!needsNewClient) return;
     this.connectionLastProbedAt.delete(activeConnectionId);
     await this.switchToConnection({
@@ -1284,6 +1342,9 @@ export class HostRuntimeController {
     const previousHost = this.host;
     this.host = host;
     this.trackConnectionFirstSeen();
+    // The round this update dropped schedules nothing, and the switch below can wait for as long
+    // as its host is away.
+    this.scheduleNextProbe();
     if (adopted) {
       await this.switchToAdoptedClient(adopted);
     } else {
@@ -1314,10 +1375,7 @@ export class HostRuntimeController {
     this.dropProbeCycle();
     // The first round after resume does not wait for the pause between tries, which grows to 30 s.
     if (this.snapshot.connectionStatus !== "online") this.connectionLastProbedAt.clear();
-    if (this.probeIntervalHandle) {
-      clearInterval(this.probeIntervalHandle);
-      this.probeIntervalHandle = null;
-    }
+    this.clearProbeTimer();
     this.activeClient?.suspend();
   }
 
@@ -1325,7 +1383,7 @@ export class HostRuntimeController {
   resume(): void {
     if (this.suspended) {
       this.suspended = false;
-      if (this.started) this.startProbeInterval();
+      this.scheduleNextProbe();
     }
     this.activeClient?.ensureConnected({ verify: true });
   }
@@ -1495,6 +1553,7 @@ export class HostRuntimeController {
     const cycle = this.runProbeCycle().finally(() => {
       if (this.probeCycleInFlight === cycle) {
         this.probeCycleInFlight = null;
+        this.scheduleNextProbe();
       }
     });
     this.probeCycleInFlight = cycle;
@@ -1518,27 +1577,8 @@ export class HostRuntimeController {
     const now = performance.now();
     const isOnline = this.snapshot.connectionStatus === "online";
     const activeConnectionId = this.snapshot.activeConnectionId;
-    const hasActiveOnlineConnection = isOnline && activeConnectionId !== null;
-
-    const inactiveOnlineIntervalMs = this.inactiveOnlineProbeIntervalMs();
     const connectionsToProbe = orderConnectionsForProbe(
-      this.host.connections.filter((connection) => {
-        if (this.refusedConnectionIds.has(connection.id)) return false;
-        const lastProbed = this.connectionLastProbedAt.get(connection.id);
-        if (lastProbed == null) {
-          return true;
-        }
-        const firstSeen = this.connectionFirstSeenAt.get(connection.id) ?? now;
-        const isActiveOnline = isOnline && connection.id === activeConnectionId;
-        const interval = probeIntervalForConnection(
-          firstSeen,
-          isActiveOnline,
-          hasActiveOnlineConnection,
-          inactiveOnlineIntervalMs,
-          now,
-        );
-        return now - lastProbed >= interval;
-      }),
+      this.host.connections.filter((connection) => this.msUntilProbe(connection, now) <= 0),
       this.host.preferredConnectionId,
     );
 
@@ -1702,6 +1742,7 @@ export class HostRuntimeController {
                 connection,
                 timeouts,
                 deviceKeys: this.deviceKeys,
+                getServerId: () => this.host.serverId,
               });
               this.connectionTimeouts.delete(connection.id);
               if (serverId !== this.host.serverId) {
@@ -1939,7 +1980,9 @@ export class HostRuntimeController {
   }
 
   private resetInactiveOnlineProbeBackoff(): void {
+    if (this.inactiveOnlineProbeBackoffStep === 0) return;
     this.inactiveOnlineProbeBackoffStep = 0;
+    this.scheduleNextProbe();
   }
 
   private resetSwitchCandidate(): void {
@@ -2000,11 +2043,19 @@ export class HostRuntimeController {
     if (!hasChanged) {
       return;
     }
+    const previous = this.snapshot;
     this.snapshot = {
-      ...this.snapshot,
+      ...previous,
       ...preservedPatch,
       serverId: this.host.serverId,
     };
+    // Whether a connection is in use decides how often each one is tried.
+    if (
+      this.snapshot.connectionStatus !== previous.connectionStatus ||
+      this.snapshot.activeConnectionId !== previous.activeConnectionId
+    ) {
+      this.scheduleNextProbe();
+    }
     for (const listener of this.listeners) {
       listener();
     }
@@ -2206,6 +2257,7 @@ export class HostRuntimeController {
         clientId,
         runtimeGeneration: nextGeneration,
         deviceKeys: this.deviceKeys,
+        getServerId: () => this.host.serverId,
       });
     client.setReconnectEnabled(true);
 
@@ -2251,6 +2303,7 @@ export class HostRuntimeController {
       clientId,
       runtimeGeneration: nextGeneration,
       deviceKeys: this.deviceKeys,
+      getServerId: () => this.host.serverId,
     });
     replacement.setReconnectEnabled(false);
     try {
@@ -2324,7 +2377,6 @@ export class HostRuntimeController {
       }
       if (state.status === "connected") {
         this.learnRelaySecurity(client, connection.id);
-        this.learnKeyAdmission(client);
       }
       // Switch evidence belongs to the socket it was measured against.
       if (state.status !== "connected") {
@@ -2403,14 +2455,6 @@ export class HostRuntimeController {
       serverId: this.host.serverId,
       daemonPublicKeyB64: connection.daemonPublicKeyB64,
     });
-  }
-
-  /** A host that keeps no password, having admitted this device's key, needs none from it again. */
-  private learnKeyAdmission(client: DaemonClient): void {
-    if (!this.host.password) return;
-    const serverInfo = client.getLastServerInfoMessage();
-    if (keepsSavedPassword(serverInfo) || !serverInfo?.currentCredentialId) return;
-    this.onAdmittedByKey?.(this.host.serverId);
   }
 
   adoptReconciledServerId(newServerId: string): void {
@@ -2512,11 +2556,6 @@ function withPassword(host: HostProfile, password: string): HostProfile {
   return password ? { ...rest, password } : rest;
 }
 
-/** What this device saves of a password the host admitted. */
-function passwordToKeep(client: DaemonClient, admitted: string): string {
-  return keepsSavedPassword(client.getLastServerInfoMessage()) ? admitted : "";
-}
-
 async function waitWithTimeout(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -2549,6 +2588,27 @@ interface AgentDirectoryRefreshInput {
   page?: FetchAgentsOptions["page"];
 }
 
+/**
+ * On a host that keeps passwords separate from saved sign-ins, a non-null credential ID means
+ * admission came from the device's saved sign-in and the host never verified any password sent.
+ */
+function admittedWithoutCheckingPassword(client: DaemonClient): boolean {
+  const serverInfo = client.getLastServerInfoMessage();
+  return (
+    serverInfo?.features?.independentHostPassword === true &&
+    typeof serverInfo.currentCredentialId === "string"
+  );
+}
+
+/** Runs `flush` when the page closes. Returns what stops it, or null where there is no page. */
+function flushBeforeUnload(flush: () => void): (() => void) | null {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return null;
+  window.addEventListener("beforeunload", flush);
+  return () => {
+    window.removeEventListener("beforeunload", flush);
+  };
+}
+
 export class HostRuntimeStore {
   private controllers = new Map<string, HostRuntimeController>();
   private hostObservations = new Map<
@@ -2571,6 +2631,7 @@ export class HostRuntimeStore {
   private lastConnectionStatusByServer = new Map<string, HostRuntimeConnectionStatus>();
   private lastOnlineEpochByServer = new Map<string, number>();
   private connectionStatusStartedAtByServer = new Map<string, number>();
+  private lastSyncAccountByServer = new Map<string, string | null>();
   private directorySyncByServer = new Map<string, DirectorySync>();
   private nextCancellationRequestId = 0;
   private timelineReplicaByServer = new Map<string, TimelineReplica>();
@@ -2580,6 +2641,8 @@ export class HostRuntimeStore {
   private readonly hostConfirmations = new HostConfirmations();
   private storage: HostRuntimeStorage;
   private replicaCache: ReplicaCache;
+  /** Who is on each host, kept across connections and reloads. */
+  readonly accounts: AccountsReplica;
   private readonly revokePushNotifications: typeof revokePushNotifications;
   private readonly backgroundPolicy: HostRuntimeBackgroundPolicy;
   private suspendSocketsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2593,15 +2656,24 @@ export class HostRuntimeStore {
     deps?: HostRuntimeControllerDeps;
     storage?: HostRuntimeStorage;
     replicaRowStore?: ReplicaRowStore;
+    appVersion?: string;
     revokePushNotifications?: typeof revokePushNotifications;
     backgroundPolicy?: HostRuntimeBackgroundPolicy;
     onHostTrustReset?: (serverId: string) => void;
     deviceKeys?: AppDeviceKeyStore;
   }) {
     this.deviceKeys = input?.deviceKeys ?? getAppDeviceKeyStore();
-    this.deps = input?.deps ?? createDefaultDeps((serverId) => this.getClient(serverId));
     this.storage = input?.storage ?? AsyncStorage;
-    this.replicaCache = new ReplicaCache(input?.replicaRowStore ?? createReplicaRowStore());
+    this.replicaCache = new ReplicaCache(input?.replicaRowStore ?? createReplicaRowStore(), {
+      appVersion: input?.appVersion ?? resolveAppVersion() ?? "",
+    });
+    this.deps =
+      input?.deps ??
+      createDefaultDeps(
+        (serverId) => this.getClient(serverId),
+        (getServerId) => this.createSyncPersistenceForHost(getServerId),
+      );
+    this.accounts = createAccountsReplica(this.replicaCache);
     this.revokePushNotifications = input?.revokePushNotifications ?? revokePushNotifications;
     this.backgroundPolicy =
       input?.backgroundPolicy ?? (isNative ? NATIVE_BACKGROUND_POLICY : DESKTOP_BACKGROUND_POLICY);
@@ -2615,22 +2687,8 @@ export class HostRuntimeStore {
         useSessionStore.getState().sessions[serverId]?.serverInfo ??
         this.getClient(serverId)?.getLastServerInfoMessage(),
       refreshDirectory: (serverId) => this.refreshDirectoryForPendingArchives(serverId),
-      onConverged: (serverId) => {
-        void queryClient.invalidateQueries({ queryKey: agentHistoryQueryKey(serverId) });
-        void queryClient.invalidateQueries({ queryKey: allAgentHistoryQueryRootKey() });
-      },
     });
-    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-      const handleBeforeUnload = () => {
-        this.agentArchiveReconciler.flush();
-      };
-      window.addEventListener("beforeunload", handleBeforeUnload);
-      this.beforeUnloadCleanup = () => {
-        window.removeEventListener("beforeunload", handleBeforeUnload);
-      };
-    } else {
-      this.beforeUnloadCleanup = null;
-    }
+    this.beforeUnloadCleanup = flushBeforeUnload(() => this.agentArchiveReconciler.flush());
   }
 
   // --- Host registry ---
@@ -2755,6 +2813,29 @@ export class HostRuntimeStore {
     this.emitHostList();
   }
 
+  /**
+   * Marks the host registry loaded for tests, optionally replacing the registered hosts, and
+   * returns a cleanup that restores the prior state.
+   */
+  seedLoadedHostsForTests(hosts?: HostProfile[]): () => void {
+    const previousHosts = this.hosts;
+    const previousLoaded = this.hostRegistryLoaded;
+    this.hostRegistryLoaded = true;
+    if (hosts !== undefined) {
+      this.setHostsAndSync(hosts);
+    } else {
+      this.emitHostList();
+    }
+    return () => {
+      this.hostRegistryLoaded = previousLoaded;
+      if (hosts !== undefined) {
+        this.setHostsAndSync(previousHosts);
+      } else {
+        this.emitHostList();
+      }
+    };
+  }
+
   private async bootstrapDefaultLocalhost(): Promise<void> {
     const connection = connectionFromListen(LOCALHOST_FALLBACK_ENDPOINT);
     if (!connection || registryHasConnection(this.hosts, connection)) {
@@ -2874,7 +2955,14 @@ export class HostRuntimeStore {
       createTimelineReplica({
         serverId,
         storage: this.replicaCache,
-        prepareAgent: (agentId) => directory.prepareAgentRoute(agentId),
+        // The host's accounts decide whether prompts name their authors, so they come back with
+        // the cached messages and not after them.
+        prepareAgent: async (agentId) => {
+          await Promise.all([
+            directory.prepareAgentRoute(agentId),
+            this.accounts.restore(serverId),
+          ]);
+        },
       }),
     );
     void directory.restoreCachedDirectory().catch(() => undefined);
@@ -2897,6 +2985,7 @@ export class HostRuntimeStore {
     rekeyMap(this.lastConnectionStatusByServer, oldServerId, newServerId);
     rekeyMap(this.lastOnlineEpochByServer, oldServerId, newServerId);
     rekeyMap(this.connectionStatusStartedAtByServer, oldServerId, newServerId);
+    rekeyMap(this.lastSyncAccountByServer, oldServerId, newServerId);
     this.replicaCache.reconcileServerId(oldServerId, newServerId);
     projectIconCache.reconcileServerId(oldServerId, newServerId);
     this.directorySyncByServer.get(oldServerId)?.dispose();
@@ -3022,21 +3111,17 @@ export class HostRuntimeStore {
       host: probeHost,
       connection,
       ...(invite ? { invite } : {}),
-      // A password someone typed is a new login.
-      ...(password ? { enrollNewKey: true } : {}),
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
       ...(signal ? { signal } : {}),
       ...(acceptServerId ? { acceptServerId } : {}),
       deviceKeys: this.deviceKeys,
     });
     const serverId = input.serverId || probe.serverId;
-    const kept = passwordToKeep(probe.client, password ?? "");
+    const savedPassword = admittedWithoutCheckingPassword(probe.client) ? undefined : password;
     const profile = await this.upsertHostConnection({
       serverId,
       label: input.label ?? probe.hostname ?? undefined,
-      password: kept || undefined,
-      // A new login that keeps no password leaves a saved one unused.
-      clearPassword: !kept && Boolean(invite || password),
+      password: savedPassword,
       connection,
       adopt: probe.client,
     });
@@ -3240,8 +3325,7 @@ export class HostRuntimeStore {
       pinnedProtected && baseConnection.minimumSecurityMode !== "protected"
         ? { ...baseConnection, minimumSecurityMode: "protected" as const }
         : baseConnection;
-    // Never send a stale saved password when redeeming an invite, and clear it once enrolled so
-    // subsequent reconnects authenticate cleanly via the enrolled device key.
+    // The saved password is not sent with an invite: the invite decides which account this is.
     const probePassword = offer.invite
       ? password
       : (password ?? (hasMatchingRelayKey ? savedHost?.password : undefined));
@@ -3308,16 +3392,9 @@ export class HostRuntimeStore {
     await this.updateHost(serverId, (host) => withPassword(host, password));
   }
 
-  private async forgetSpentPassword(serverId: string): Promise<void> {
-    // Not until the key is stored: a relaunch without it would have no way back in.
-    if (!(await this.deviceKeys.isAdmittedKeyStored(serverId))) return;
-    await this.setHostPassword(serverId, "");
-  }
-
   /**
-   * Signs in to a saved host as its Owner. Nothing saved changes until the host admits the password.
-   * A host with accounts then keeps this device signed in by a new key; an older one needs the
-   * password saved.
+   * Signs in to a saved host as its Owner. Nothing saved changes until the host admits the password,
+   * which this device then keeps and sends on every connection.
    */
   async submitHostPassword(
     serverId: string,
@@ -3337,11 +3414,14 @@ export class HostRuntimeStore {
       return { status: "failed", message: "Host not found" };
     }
 
-    const kept = passwordToKeep(client, password);
-    const saved = this.updateHost(serverId, (host) => withPassword(host, kept), {
-      connectionId,
-      existingClient: client,
-    });
+    const saved = this.updateHost(
+      serverId,
+      (host) => (admittedWithoutCheckingPassword(client) ? host : withPassword(host, password)),
+      {
+        connectionId,
+        existingClient: client,
+      },
+    );
     // Taken before anything else can change the host, so it is this login's adoption.
     const adoption = controller.waitForHostUpdate();
     try {
@@ -3463,7 +3543,6 @@ export class HostRuntimeStore {
     serverId: string;
     label?: string;
     password?: string;
-    clearPassword?: boolean;
     connection: HostConnection;
     preferConnection?: boolean;
     /** A signed-in probe to keep as this connection's client. */
@@ -3477,7 +3556,6 @@ export class HostRuntimeStore {
       connection: input.connection,
       preferConnection: input.preferConnection,
       password: input.password,
-      clearPassword: input.clearPassword,
       now,
     });
     if (identityReplaced) {
@@ -3564,6 +3642,7 @@ export class HostRuntimeStore {
       this.lastConnectionStatusByServer.delete(serverId);
       this.lastOnlineEpochByServer.delete(serverId);
       this.connectionStatusStartedAtByServer.delete(serverId);
+      this.lastSyncAccountByServer.delete(serverId);
       this.directorySyncByServer.get(serverId)?.dispose();
       this.directorySyncByServer.delete(serverId);
       this.timelineReplicaByServer.delete(serverId);
@@ -3592,11 +3671,8 @@ export class HostRuntimeStore {
         deviceKeys: this.deviceKeys,
         onReconcileServerId: (oldId, newId) => this.reconcileServerId(oldId, newId),
         onRelayProtectedSecurityNegotiated: (pin) => void this.pinRelayProtectedSecurity(pin),
-        onAdmittedByKey: (serverId) =>
-          void this.forgetSpentPassword(serverId).catch((error) =>
-            console.error("[HostRuntime] Failed to forget a saved password", error),
-          ),
       });
+      controller.setAppVisible(this.appVisible);
       this.controllers.set(host.serverId, controller);
       useSessionStore.getState().initializeSession(host.serverId, null);
       this.startDirectory(host.serverId, controller);
@@ -3694,8 +3770,54 @@ export class HostRuntimeStore {
     // disconnected; keep the last known value until the next handshake.
     const serverInfo = snapshot.client.getLastServerInfoMessage();
     if (serverInfo) {
+      const accountId = serverInfo.currentAccount?.id ?? null;
+      const hadPrevious = this.lastSyncAccountByServer.has(serverId);
+      const previousAccountId = this.lastSyncAccountByServer.get(serverId) ?? null;
+      if (!hadPrevious || previousAccountId !== accountId) {
+        this.lastSyncAccountByServer.set(serverId, accountId);
+        // Cache owns removing mismatched disk/pending rows; live registry entries reset
+        // independently at the account boundary so even rows evicted by the byte budget never
+        // outlive their account.
+        void this.replicaCache.reconcileSyncAccount(serverId, accountId);
+        if (hadPrevious) {
+          snapshot.client.resetSyncPartitions();
+        }
+      }
       sessionStore.updateSessionServerInfo(serverId, toDaemonServerInfo(serverInfo));
     }
+  }
+
+  private createSyncPersistenceForHost(getServerId: () => string | undefined): SyncPersistence {
+    return createReplicaSyncPersistence({
+      replicaCache: this.replicaCache,
+      getServerId,
+      getAccountId: () => {
+        const serverId = getServerId();
+        if (!serverId) return null;
+        const serverInfo = this.getClient(serverId)?.getLastServerInfoMessage();
+        if (serverInfo) return serverInfo.currentAccount?.id ?? null;
+        return this.lastSyncAccountByServer.get(serverId) ?? null;
+      },
+    });
+  }
+
+  /** Synchronously reads a cached `"sync"` partition when the row store supports sync reads. */
+  readCachedSyncRowSync(
+    serverId: string,
+    partitionKey: string,
+  ): CachedSyncEntry | null | undefined {
+    if (!this.controllers.has(serverId) && !this.hostRegistryLoaded) {
+      return undefined;
+    }
+    return this.replicaCache.readSyncRowSync(serverId, partitionKey);
+  }
+
+  /** Reads a cached `"sync"` partition asynchronously for pre-handshake cold-start hydration. */
+  async readCachedSyncRow(serverId: string, partitionKey: string): Promise<CachedSyncEntry | null> {
+    if (!this.controllers.has(serverId) && !this.hostRegistryLoaded) {
+      await this.loadRegistry();
+    }
+    return this.replicaCache.readSyncRow(serverId, partitionKey);
   }
 
   private clearHostReplica(serverId: string): void {
@@ -3995,6 +4117,7 @@ export class HostRuntimeStore {
       this.agentArchiveReconciler.flush();
       void this.replicaCache.flush();
       this.scheduleSocketSuspend();
+      for (const controller of this.controllers.values()) controller.setAppVisible(false);
       return;
     }
 
@@ -4005,6 +4128,7 @@ export class HostRuntimeStore {
     // Foregrounding bypasses reconnect backoff, reopens suspended sockets, and verifies the
     // ones that stayed open.
     for (const controller of this.controllers.values()) {
+      controller.setAppVisible(true);
       controller.resume();
     }
   }
@@ -4115,7 +4239,7 @@ export class HostRuntimeStore {
     serverId: string,
     agentId: string,
     request: Parameters<DaemonClient["fetchAgentTimeline"]>[1],
-    options?: TimelineResponseApplyOptions,
+    options?: TimelineFetchOptions,
   ): Promise<{
     page: Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>;
     outcome: TimelineSettledOutcome;
@@ -4126,11 +4250,10 @@ export class HostRuntimeStore {
     // A page served before a rewind this client applied is asked for again. Seqs only grow within
     // an epoch, so the next page includes the rewind unless another one landed meanwhile.
     for (let attempt = 1; ; attempt += 1) {
-      const page = await directory.fetchTimeline(agentId, request);
+      const page = await directory.fetchTimeline(agentId, request, options);
       if (!owner || useSessionStore.getState().sessions[serverId]?.viewedTimelineSync !== owner) {
         return { page, outcome: "discarded" };
       }
-      owner.flushStreamAgent(agentId);
       const outcome = owner.applyTimelineResponse(page, options);
       if (outcome !== "stale") return { page, outcome };
       if (attempt === MAX_STALE_TIMELINE_PAGE_ATTEMPTS) {
@@ -4166,6 +4289,14 @@ export class HostRuntimeStore {
       if (owner?.applyTimelineResponse(page, { readAhead: true }) === "applied") return;
       await this.fetchAgentTimelinePage(serverId, agentId, request);
     };
+  }
+
+  /** Reads the latest rows again and shows them in place of everything the chat has loaded. */
+  async replaceAgentTimeline(serverId: string, agentId: string): Promise<void> {
+    await this.fetchAgentTimelinePage(serverId, agentId, planTimelineTailFetch(), {
+      fresh: true,
+      replaceLoaded: true,
+    });
   }
 
   createViewedTimelineOwner(
@@ -4428,12 +4559,21 @@ export function useHostRuntimeIsDirectoryLoading(serverId: string): boolean {
   );
 }
 
-export function useHosts(): HostProfile[] {
-  const store = getHostRuntimeStore();
+const NO_HOST_SUBSCRIBE = () => () => {};
+const EMPTY_HOST_LIST: HostProfile[] = [];
+const GET_EMPTY_HOST_LIST = () => EMPTY_HOST_LIST;
+
+export function useHosts(enabled = true): HostProfile[] {
+  const store = useHostRuntimeStore();
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => store.subscribeHostList(onStoreChange),
+    [store],
+  );
+  const getHosts = useCallback(() => store.getHosts(), [store]);
   return useSyncExternalStore(
-    (onStoreChange) => store.subscribeHostList(onStoreChange),
-    () => store.getHosts(),
-    () => store.getHosts(),
+    enabled ? subscribe : NO_HOST_SUBSCRIBE,
+    enabled ? getHosts : GET_EMPTY_HOST_LIST,
+    enabled ? getHosts : GET_EMPTY_HOST_LIST,
   );
 }
 
@@ -4447,7 +4587,7 @@ export function useHostRegistryStatus(): HostRegistryStatus {
 }
 
 export function useHostRegistryLoaded(): boolean {
-  const store = getHostRuntimeStore();
+  const store = useHostRuntimeStore();
   return useSyncExternalStore(
     (onStoreChange) => store.subscribeHostList(onStoreChange),
     () => store.isHostRegistryLoaded(),

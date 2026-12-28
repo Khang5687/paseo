@@ -24,20 +24,6 @@ const EMPTY_QUERY_SOURCE_ORDER: Record<CommandAutocompleteSource, number> = {
   client: 2,
 };
 
-export type SlashCommandPosition = "start" | "inline";
-
-export interface SlashCommandRange {
-  start: number;
-  end: number;
-  query: string;
-  position: SlashCommandPosition;
-}
-
-interface FindActiveSlashCommandInput {
-  text: string;
-  cursorIndex: number;
-}
-
 interface ScoredCommandAutocompleteEntry<TEntry> {
   entry: TEntry;
   score: MatchScore;
@@ -88,40 +74,6 @@ export function filterInlineSkillCommandEntries<TEntry extends CommandAutocomple
   return entries.filter((entry) => entry.source === "provider" && entry.command.kind === "skill");
 }
 
-const INVALID_SLASH_COMMAND_QUERY_CHARS = /[/\s\n\r\t"']/;
-
-export function findActiveSlashCommand(
-  input: FindActiveSlashCommandInput,
-): SlashCommandRange | null {
-  const clampedCursor = Math.max(0, Math.min(input.cursorIndex, input.text.length));
-  const beforeCursor = input.text.slice(0, clampedCursor);
-
-  for (
-    let slashIndex = beforeCursor.lastIndexOf("/");
-    slashIndex >= 0;
-    slashIndex = slashIndex === 0 ? -1 : beforeCursor.lastIndexOf("/", slashIndex - 1)
-  ) {
-    const previousCharacter = slashIndex > 0 ? input.text[slashIndex - 1] : "";
-    if (previousCharacter && !/\s/.test(previousCharacter)) {
-      continue;
-    }
-
-    const query = beforeCursor.slice(slashIndex + 1);
-    if (INVALID_SLASH_COMMAND_QUERY_CHARS.test(query)) {
-      continue;
-    }
-
-    return {
-      start: slashIndex,
-      end: clampedCursor,
-      query,
-      position: slashIndex === 0 ? "start" : "inline",
-    };
-  }
-
-  return null;
-}
-
 /** The first argument of a `/command` that starts the composer text. */
 export interface SlashArgumentRange {
   commandName: string;
@@ -135,9 +87,10 @@ export interface SlashArgumentRange {
 
 const SLASH_ARGUMENT_BEFORE_CURSOR = /^\/([^\s/]+)[ \t]+(\S*)$/;
 
-export function findActiveSlashArgument(
-  input: FindActiveSlashCommandInput,
-): SlashArgumentRange | null {
+export function findActiveSlashArgument(input: {
+  text: string;
+  cursorIndex: number;
+}): SlashArgumentRange | null {
   const clampedCursor = Math.max(0, Math.min(input.cursorIndex, input.text.length));
   const match = SLASH_ARGUMENT_BEFORE_CURSOR.exec(input.text.slice(0, clampedCursor));
   const commandName = match?.[1];

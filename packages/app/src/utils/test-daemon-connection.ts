@@ -194,10 +194,9 @@ interface ClientConfigOptions {
   trace?: DaemonClientConfig["trace"];
   holdDataUntil?: DaemonClientConfig["holdDataUntil"];
   createPluginClientBundleStore?: DaemonClientConfig["createPluginClientBundleStore"];
+  syncPersistence?: DaemonClientConfig["syncPersistence"];
   password?: string;
   invite?: string;
-  /** Sign in with a key of this login's own, as an invitation always does. */
-  enrollNewKey?: boolean;
   acceptServerId?: DaemonClientConfig["acceptServerId"];
 }
 
@@ -227,13 +226,14 @@ function buildBaseClientConfig(input: BaseClientConfigInput): Omit<DaemonClientC
     password: options.password,
     ...(input.deviceKeyStore ? { deviceKeyStore: input.deviceKeyStore } : {}),
     ...(options.invite ? { invite: options.invite } : {}),
-    // A new login enrolls its own key: the saved one belongs to the account it already signs in.
-    ...(options.invite || options.enrollNewKey ? { deviceAuthMode: "enroll" as const } : {}),
+    // An invitation enrolls its own key: the saved one belongs to the account it already signs in.
+    ...(options.invite ? { deviceAuthMode: "enroll" as const } : {}),
     ...(input.serverId ? { serverId: input.serverId } : {}),
     ...(options.acceptServerId ? { acceptServerId: options.acceptServerId } : {}),
     ...(options.capabilities ? { capabilities: options.capabilities } : {}),
     ...(options.trace ? { trace: options.trace } : {}),
     ...(options.holdDataUntil ? { holdDataUntil: options.holdDataUntil } : {}),
+    ...(options.syncPersistence ? { syncPersistence: options.syncPersistence } : {}),
     createPluginClientBundleStore: options.createPluginClientBundleStore,
     ...(usesDesktopBridge && desktopTransportFactory
       ? { transportFactory: desktopTransportFactory }
@@ -418,12 +418,14 @@ interface ProbeOptions {
   timeouts?: number;
   password?: string;
   invite?: string;
-  enrollNewKey?: boolean;
   acceptServerId?: DaemonClientConfig["acceptServerId"];
   capabilities?: DaemonClientConfig["capabilities"];
   trace?: DaemonClientConfig["trace"];
   holdDataUntil?: DaemonClientConfig["holdDataUntil"];
   createPluginClientBundleStore?: DaemonClientConfig["createPluginClientBundleStore"];
+  createSyncPersistence?: (
+    getServerId: () => string | undefined,
+  ) => DaemonClientConfig["syncPersistence"];
   /** Ends the sign-in, unless the host has admitted it. See `probeClient`. */
   signal?: AbortSignal;
 }
@@ -465,6 +467,9 @@ export async function connectToDaemon(
   const config = await buildClientConfig(connection, options?.serverId, options, deps);
   let serverId = options?.serverId;
   config.logger = deps.createLogger(() => serverId);
+  if (options?.createSyncPersistence) {
+    config.syncPersistence = options.createSyncPersistence(() => serverId);
+  }
   const timeoutMs = resolveTimeout(connection, options);
   // The client gives up on its own after 15 s.
   if (timeoutMs > 15_000) config.connectTimeoutMs = timeoutMs;

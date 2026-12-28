@@ -3,7 +3,7 @@ import type { Logger } from "pino";
 import { DatabaseClosedError, type DaemonDatabase } from "./database/index.js";
 import {
   existsLegacyWorkspaceRegistry,
-  readWorkspaceRegistryTombstone,
+  assertWorkspaceRegistryNotMigrated,
   loadWorkspaceRecords,
   retireLegacyWorkspaceRegistry,
   WorkspaceRegistryStorageError,
@@ -457,9 +457,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
 
   private async load(): Promise<void> {
     const imported = this.table.readLegacyImport() ?? (await this.importLegacyRecords());
-    if (imported.legacyFiles === "pending") {
-      await this.retireLegacyFiles(imported);
-    }
+    await this.retireLegacyFiles(imported);
     this.active = byWorkspaceId(this.table.readActive());
   }
 
@@ -467,10 +465,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   // upgrades from a daemon that kept workspaces in JSON.
   private async importLegacyRecords(): Promise<LegacyImport> {
     const { filePath } = this.legacyFiles;
-    const tombstone = await readWorkspaceRegistryTombstone(filePath);
-    if (tombstone) {
-      throw new WorkspaceRegistryStorageError(filePath, "already_migrated", tombstone);
-    }
+    await assertWorkspaceRegistryNotMigrated(filePath);
     const legacy = await loadWorkspaceRecords({
       ...this.legacyFiles,
       schema: PersistedWorkspaceRecordSchema,
@@ -494,8 +489,9 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   // The database is authoritative from the import on, so a failure here only delays the cleanup.
   private async retireLegacyFiles(imported: LegacyImport): Promise<void> {
     try {
-      this.database.flush();
-      await retireLegacyWorkspaceRegistry(this.legacyFiles);
+      if (imported.legacyFiles !== "retired") this.database.flush();
+      await retireLegacyWorkspaceRegistry(this.legacyFiles, imported.legacyFiles);
+      if (imported.legacyFiles === "retired") return;
       this.table.markLegacyImport({ ...imported, legacyFiles: "retired" });
     } catch (error) {
       this.logger.warn(

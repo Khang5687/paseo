@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo } from "react";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import type { ShellIntent, ShellStructuralLayout } from "@/shell-layout/types";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
+import { resolveContentArea } from "@/shell-layout/viewport-model";
 import { useActiveWorkspaceRef } from "@/stores/navigation-active-workspace-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { canReadChangedFileBeside, resolveChangedFileShellIntent } from "./layout";
@@ -32,8 +33,8 @@ export function useChangedFileShellIntent(intent: ShellIntent, enabled: boolean)
   const workspace = useActiveWorkspaceRef();
   const workspaceKey = workspace?.key ?? null;
   const reading = useChangedFileBeside(enabled ? workspaceKey : null) !== null;
-  const viewport = useViewportSnapshot();
-  const usableWidth = viewport.width - viewport.safeArea.left - viewport.safeArea.right;
+  // This intent is what the solver works from, so its layout is not there to read yet.
+  const usableWidth = resolveContentArea(useViewportSnapshot()).width;
   const railShown = usePanelStore((state) => state.agentListFolded);
 
   useLayoutEffect(() => {

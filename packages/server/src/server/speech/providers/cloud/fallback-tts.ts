@@ -17,6 +17,7 @@ export const CLOUD_TTS_RETRY_AFTER_MS = 30_000;
  * the local voice spoke carries `fallbackReason`, for the voice trace.
  */
 export class CloudWithLocalFallbackTts implements TextToSpeechProvider {
+  readonly id: TextToSpeechProvider["id"];
   private retryAt = 0;
   private failing = false;
   private lastReason = "";
@@ -26,7 +27,9 @@ export class CloudWithLocalFallbackTts implements TextToSpeechProvider {
     private readonly local: TextToSpeechProvider,
     private readonly logger: pino.Logger,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.id = cloud.id;
+  }
 
   activeVoice(): string {
     return this.now() >= this.retryAt ? "cloud" : "local";

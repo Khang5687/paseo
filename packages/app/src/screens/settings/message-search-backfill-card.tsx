@@ -40,7 +40,7 @@ export function MessageSearchBackfillRow({ serverId }: { serverId: string }) {
     [t],
   );
 
-  if (!isConnected || !isSupported || !config) return null;
+  if (!isSupported || !config) return null;
 
   return (
     <SettingsRow
@@ -54,7 +54,7 @@ export function MessageSearchBackfillRow({ serverId }: { serverId: string }) {
       <Switch
         value={config.messageSearchBackfill !== false}
         onValueChange={handleValueChange}
-        disabled={mutation.isPending}
+        disabled={!isConnected || mutation.isPending}
         accessibilityLabel={t("messageSearch.backfill.title")}
         testID="host-page-message-search-backfill-switch"
       />

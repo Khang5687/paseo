@@ -1,16 +1,8 @@
-import { createContext, useContext } from "react";
-import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
-
-export type SidebarSurface = Extract<SidebarSurfaceBackdrop, "canvasSidebar" | "surfaceSidebar">;
-
-const SidebarSurfaceContext = createContext<SidebarSurface>("canvasSidebar");
-
-/** What the sidebar itself is painted with: the phone's sheet stays solid over a background. */
-export const SidebarSurfaceProvider = SidebarSurfaceContext.Provider;
-
-export function useSidebarSurface(): SidebarSurface {
-  return useContext(SidebarSurfaceContext);
-}
+import {
+  getSidebarSurfaceBackdrops,
+  type SidebarSurface,
+  type SidebarSurfaceBackdrop,
+} from "@/styles/surface-backdrop";
 
 /**
  * Which surface a sidebar row is currently painting, so anything knocking out of it — the status
@@ -22,21 +14,22 @@ export function useSidebarSurface(): SidebarSurface {
  * ends up with a halo, and a halo in one grouping mode but not the other is worse than either.
  */
 export function getSidebarRowBackdrop({
-  sidebar,
+  surface = "surfaceSidebar",
   isDragging = false,
   isHighlighted = false,
   selected = false,
   isHovered = false,
 }: {
-  /** `useSidebarSurface()`, which a row at rest shows. */
-  sidebar: SidebarSurface;
+  /** `useSidebarSurface()`, whose base a row at rest shows. */
+  surface?: SidebarSurface;
   isDragging?: boolean;
   /** The press highlight is painting the row's pressed fill. */
   isHighlighted?: boolean;
   selected?: boolean;
   isHovered?: boolean;
 }): SidebarSurfaceBackdrop {
-  if (isDragging || isHighlighted || selected) return "surfaceSidebarSelected";
-  if (isHovered) return "surfaceSidebarHover";
-  return sidebar;
+  const backdrops = getSidebarSurfaceBackdrops(surface);
+  if (isDragging || isHighlighted || selected) return backdrops.selected;
+  if (isHovered) return backdrops.hover;
+  return backdrops.base;
 }

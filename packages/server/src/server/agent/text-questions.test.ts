@@ -267,17 +267,22 @@ describe("answers a card sends", () => {
       "Q13",
       "Q14",
     ]);
-    expect(remaining('Q12 (Snooze) yes: the agent\'s pick "no, Q13 yes, or later?"')).toEqual([
-      "Q13",
-      "Q14",
-    ]);
+    for (const opening of ["yes:", "go with"]) {
+      for (const pick of ["ten minutes", "no, Q13 yes, or later?"]) {
+        expect(remaining(`Q12 (Snooze) ${opening} the agent's pick "${pick}"`)).toEqual([
+          "Q13",
+          "Q14",
+        ]);
+      }
+    }
     expect(remaining("Q14 (Same as Q13 (No ads)) yes: wait for the release")).toEqual([
       "Q12",
       "Q13",
     ]);
     const smiley = parseTextQuestions("❓ **Q12** - **Is it 5 :) or later?**: ok?", AT);
     expect(answerTextQuestions(smiley, "Q12 (Is it 5 :) or later?) yes: why not")).toEqual([]);
-    // By hand, "no" with a question of its own is still pushback.
+    // By hand, "no" with a question of its own is still pushback, and so is "go with" alone.
+    expect(remaining("Q12 (Snooze) go with what?")).toEqual(["Q12", "Q13", "Q14"]);
     expect(remaining("Q12 (Snooze) no: why?")).toEqual(["Q12", "Q13", "Q14"]);
   });
 
@@ -383,12 +388,20 @@ describe("answers a card sends", () => {
   );
   const idOf = (entry: CardValue) => entry.label ?? `no label: ${entry.title}`;
 
-  /** Before 2026-12-25 the apps sent a pick as if he had said it; phones that old still do. */
-  type AppAge = "today" | "old";
-  const appAge = constantFrom<AppAge[]>("today", "old");
-  function lineOf(app: AppAge, ...sent: Parameters<typeof formatAnswerLine>): string {
-    const line = formatAnswerLine(...sent);
-    if (app === "today") return line;
+  /**
+   * Today's app writes "go with", or "yes:" for a host that does not take it, as apps before
+   * 2026-12-28 did. Before 2026-12-25 the apps sent a pick as if he had said it; phones that old
+   * still do.
+   */
+  type AppAge = "today" | "yes" | "old";
+  const appAge = constantFrom<AppAge[]>("today", "yes", "old");
+  function lineOf(
+    app: AppAge,
+    question: Parameters<typeof formatAnswerLine>[0],
+    answer: Parameters<typeof formatAnswerLine>[1],
+  ): string {
+    const line = formatAnswerLine(question, answer, app === "today");
+    if (app !== "old") return line;
     return line.replace(/ yes: the agent's pick "(.*)"(?=$| \[files: )/u, " yes: $1");
   }
 

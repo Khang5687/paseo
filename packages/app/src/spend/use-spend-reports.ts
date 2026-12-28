@@ -1,8 +1,10 @@
-import { useFetchQueries } from "@/data/query";
 import { useMemo } from "react";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useShallow } from "zustand/shallow";
+import { useHostQueries } from "@/data/host-query";
+import { useHostReaches } from "@/hosts/use-host-reach";
 import { hostSupportsFeature } from "@/runtime/host-features";
-import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
+import { useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { spendPeriodStarts, type SpendHostReport, type SpendHostStates } from "./model";
 
@@ -13,13 +15,11 @@ export function spendReportQueryKey(serverId: string, todayStartMs: number, week
 }
 
 async function fetchSpendReport(
+  client: DaemonClient,
   serverId: string,
   todayStartMs: number,
   weekStartMs: number,
 ): Promise<SpendHostReport> {
-  const client = getHostRuntimeStore().getClient(serverId);
-  // The page shows this host as failed; the message itself is never shown.
-  if (!client) throw new Error(`No connection to ${serverId}`);
   const report = await client.getSpendReport({ todayStartMs, weekStartMs });
   return { serverId, ...report };
 }
@@ -41,11 +41,14 @@ export function useSpendReports(serverIds?: readonly string[]): SpendHostStates 
       }),
     ),
   );
+  const reaches = useHostReaches(ids);
   const { todayStartMs, weekStartMs } = spendPeriodStarts(new Date());
-  const queries = useFetchQueries(
+  const queries = useHostQueries(
     wanted.map((host, index) => ({
+      serverId: host.serverId,
       queryKey: spendReportQueryKey(host.serverId, todayStartMs, weekStartMs),
-      queryFn: () => fetchSpendReport(host.serverId, todayStartMs, weekStartMs),
+      read: (client: DaemonClient) =>
+        fetchSpendReport(client, host.serverId, todayStartMs, weekStartMs),
       enabled: support[index] === true,
       refetchInterval: REFRESH_MS,
       dataShape: "value" as const,
@@ -72,8 +75,9 @@ export function useSpendReports(serverIds?: readonly string[]): SpendHostStates 
       const query = queries[index];
       if (query?.data) reports.push(query.data);
       else if (query?.isError) failedHosts.push(host.label);
+      else if (reaches.get(host.serverId) === "away") awayHosts.push(host.label);
       else loading = true;
     });
     return { reports, loading, awayHosts, failedHosts, unsupportedHosts };
-  }, [queries, support, wanted]);
+  }, [queries, reaches, support, wanted]);
 }

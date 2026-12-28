@@ -7,7 +7,13 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { KeyboardShiftContext, KeyboardTargetShiftContext, useKeyboardShift } from "./context";
+import {
+  KeyboardRawHeightContext,
+  KeyboardShiftContext,
+  KeyboardTargetShiftContext,
+  NO_RAW_KEYBOARD,
+  useKeyboardShift,
+} from "./context";
 import { resolveKeyboardLift } from "./policy";
 
 function roomOver(shift: number, below: number): number {
@@ -28,12 +34,13 @@ const CLOSED_KEYBOARD = {
  */
 export function KeyboardStillRegion({ children }: { children: ReactNode }) {
   const shift = useSharedValue(0);
+  const rawHeight = useSharedValue(0);
   const layoutShift = useSharedValue(0);
   const isMoving = useSharedValue(false);
   const bottomInset = useSharedValue(0);
   const value = useMemo(
-    () => ({ shift, layoutShift, isMoving, bottomInset }),
-    [bottomInset, isMoving, layoutShift, shift],
+    () => ({ shift, rawHeight, layoutShift, isMoving, bottomInset }),
+    [bottomInset, isMoving, layoutShift, rawHeight, shift],
   );
   const keyboard = useContext(KeyboardContext);
   const closedKeyboard = useMemo(() => ({ ...keyboard, animated: CLOSED_KEYBOARD }), [keyboard]);
@@ -41,7 +48,9 @@ export function KeyboardStillRegion({ children }: { children: ReactNode }) {
     <KeyboardContext.Provider value={closedKeyboard}>
       <KeyboardShiftContext.Provider value={value}>
         <KeyboardTargetShiftContext.Provider value={0}>
-          {children}
+          <KeyboardRawHeightContext.Provider value={NO_RAW_KEYBOARD}>
+            {children}
+          </KeyboardRawHeightContext.Provider>
         </KeyboardTargetShiftContext.Provider>
       </KeyboardShiftContext.Provider>
     </KeyboardContext.Provider>

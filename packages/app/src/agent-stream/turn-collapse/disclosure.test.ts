@@ -11,7 +11,7 @@ import { createStreamPresentation } from "@/agent-stream/presentation";
 import type { StreamItem } from "@/types/stream";
 import {
   createTurnDisclosure,
-  getUnfoldedHostIds,
+  getUnfoldedCallIds,
   returnToEnd,
   syncLiveTurn,
   type TurnDisclosure,
@@ -118,7 +118,7 @@ class Chat {
       transform: undefined,
       display: "collapseTurns",
       expandedTurnHostIds: this.disclosure.expandedHostIds,
-      unfoldedTurnHostIds: getUnfoldedHostIds(this.disclosure),
+      unfoldedCallIds: getUnfoldedCallIds(this.disclosure),
       isTurnActive: this.isTurnActive,
     });
   }
@@ -212,7 +212,7 @@ it("keeps the text he is reading when the turn ends, then folds it at the end", 
 });
 
 it("leaves a turn open at the end when a call inside it was opened while reading", () => {
-  const liveTurn = { hostId: "m0", callIds: ["c1"] };
+  const liveTurn = { segmentKey: "m0", callIds: ["c1"] };
   const live = syncLiveTurn(createTurnDisclosure("agent"), {
     agentId: "agent",
     liveTurn,
@@ -225,8 +225,25 @@ it("leaves a turn open at the end when a call inside it was opened while reading
     hasOpenDisclosure: () => false,
     isFollowingEnd: false,
   });
-  expect(getUnfoldedHostIds(returnToEnd(ended, (ids) => ids.includes("c1")))).toEqual(
-    new Set(["m0"]),
+  expect(getUnfoldedCallIds(returnToEnd(ended, (ids) => ids.includes("c1")))).toEqual(
+    new Set(["m0", "c1"]),
   );
-  expect(getUnfoldedHostIds(returnToEnd(ended, () => false))).toEqual(new Set());
+  expect(getUnfoldedCallIds(returnToEnd(ended, () => false))).toEqual(new Set());
+});
+
+it("keeps following the running turn when an older page brings its prompt", () => {
+  const live = syncLiveTurn(createTurnDisclosure("agent"), {
+    agentId: "agent",
+    liveTurn: { segmentKey: "turn:t1", callIds: ["c1"] },
+    hasOpenDisclosure: () => false,
+    isFollowingEnd: false,
+  });
+  const withPrompt = syncLiveTurn(live, {
+    agentId: "agent",
+    liveTurn: { segmentKey: "u1", callIds: ["c0", "c1"] },
+    hasOpenDisclosure: () => false,
+    isFollowingEnd: false,
+  });
+  expect(getUnfoldedCallIds(withPrompt)).toEqual(new Set());
+  expect(withPrompt.liveTurn?.segmentKey).toBe("u1");
 });

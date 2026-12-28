@@ -482,7 +482,7 @@ export function buildPluginsRoute() {
   return "/plugins" as const;
 }
 
-interface NewWorkspaceRouteOptions {
+export interface NewWorkspaceRouteOptions {
   serverId?: string;
   sourceDirectory?: string;
   displayName?: string;
@@ -490,6 +490,8 @@ interface NewWorkspaceRouteOptions {
   draftId?: string;
   /** Starts the workspace with no project. */
   noProject?: boolean;
+  /** What the composer starts on, written by `formatLaunchTarget`. Omit to use the saved choice. */
+  launch?: string;
 }
 
 function buildNewWorkspaceSearch(options: NewWorkspaceRouteOptions): string {
@@ -512,6 +514,9 @@ function buildNewWorkspaceSearch(options: NewWorkspaceRouteOptions): string {
   }
   if (options.noProject) {
     params.set("noProject", "1");
+  }
+  if (options.launch) {
+    params.set("launch", options.launch);
   }
   return params.toString();
 }
@@ -674,6 +679,21 @@ export function buildProviderSettingsRoute(serverId: string, providerId: string)
     throw new Error("buildProviderSettingsRoute requires a serverId and providerId");
   }
   return `/settings/hosts/${encodeSegment(serverId)}/providers/${encodeSegment(providerId)}` as const;
+}
+
+/**
+ * A null `profileId` is the page for a new profile. A stored id can be any string, so the new
+ * profile's path sits outside the collection that ids are appended to.
+ */
+export function buildAgentProfileSettingsRoute(serverId: string, profileId: string | null) {
+  if (!serverId.trim()) {
+    throw new Error("buildAgentProfileSettingsRoute requires a serverId");
+  }
+  const host = `/settings/hosts/${encodeSegment(serverId)}` as const;
+  if (profileId === null) {
+    return `${host}/new-agent-profile` as const;
+  }
+  return `${host}/agent-profiles/${encodeSegment(profileId)}` as const;
 }
 
 export function normalizeProjectSettingsRouteId(value: string | string[] | undefined): string {

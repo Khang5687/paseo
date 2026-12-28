@@ -4,7 +4,7 @@ Chat search finds any word in any chat on a host, archived chats included. The d
 
 ## What is indexed
 
-- User messages as typed, and assistant replies as the text blocks chat find searches (`searchableBlocks` in `packages/server/src/server/agent/chat-search/index.ts`), so a hit always lands on text the chat shows.
+- User messages as typed, and assistant replies as the text blocks chat find searches (`searchableBlocks` in `packages/server/src/server/agent/timeline/internal/search.ts`), so a hit always lands on text the chat shows.
 - Never reasoning, tool calls, tool output, or provider subagent histories.
 - Only root histories the timeline (`paseo.db`) holds. A chat whose history was never imported into the timeline is not searchable until it is read in (see Old chats).
 
@@ -102,7 +102,7 @@ Cmd+F (Ctrl+F off Apple) opens the bar, also from a keyboard on an iPad. On touc
 
 ## Check route
 
-1. Start an isolated daemon (`docs/ad-hoc-daemon-testing.md`), create a chat, send "open the libredesk ticket".
+1. Start an isolated daemon ([ad-hoc daemon testing](testing.md#ad-hoc-daemon-testing)), create a chat, send "open the libredesk ticket".
 2. `searchAgentMessages({ query: "desk" })` returns that chat with "desk" marked in the snippet.
 3. `packages/server/src/server/agent/message-search/message-search.test.ts` and `message-search.daemon.test.ts` cover folding, part-word and short-word matches, typos, filters, history replacement, deletion, and index rebuild.
 4. In the web app against that daemon, press Cmd+K and type "desk": the chat shows under Workspaces with "desk" marked. Tap it: the chat opens on the message with "desk" marked, and the mark fades. "See all" lists the same chat under the chips; set Archived to "Only archived" and it goes away. At 390 px wide, open the sidebar, tap search, and do the same: each chip opens a sheet above Cmd+K.

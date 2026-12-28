@@ -1,13 +1,19 @@
 import { createContext, useContext } from "react";
-import { DEFAULT_THEME_PREFERENCE, type AppSettings } from "@/hooks/use-settings";
+import type { AppSettings } from "@/hooks/use-settings";
 import type { PluginThemeOption } from "@/plugins/themes";
-import { PLUGIN_THEME_PREFERENCE, REGISTERED_THEMES, THEME_TO_UNISTYLES } from "@/styles/theme";
+import {
+  DEFAULT_THEME_PREFERENCE,
+  isSystemThemePreference,
+  PLUGIN_THEME_PREFERENCE,
+  REGISTERED_THEMES,
+  THEME_TO_UNISTYLES,
+} from "@/styles/theme";
 import type { SkinScheme } from "./types";
 
 interface ResolveSchemeInput {
   preference: AppSettings["theme"];
   contributedTheme: PluginThemeOption | null;
-  /** The OS color scheme; only used by the `auto` preference. */
+  /** The OS color scheme; only used by the themes that follow the system. */
   systemScheme: "light" | "dark" | "unspecified" | null | undefined;
 }
 
@@ -22,7 +28,7 @@ export function resolveActiveScheme({
 }: ResolveSchemeInput): SkinScheme {
   if (contributedTheme) return contributedTheme.theme.colorScheme;
   const builtIn = preference === PLUGIN_THEME_PREFERENCE ? DEFAULT_THEME_PREFERENCE : preference;
-  if (builtIn === "auto") return systemScheme === "dark" ? "dark" : "light";
+  if (isSystemThemePreference(builtIn)) return systemScheme === "dark" ? "dark" : "light";
   return REGISTERED_THEMES[THEME_TO_UNISTYLES[builtIn]].colorScheme;
 }
 

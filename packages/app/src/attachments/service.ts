@@ -255,6 +255,8 @@ export async function readAttachmentBytes(attachment: AttachmentMetadata): Promi
 export async function uploadImageAttachments(input: {
   client: ImageUploadClient;
   images: readonly AttachmentMetadata[] | undefined;
+  /** Pictures already on the host, by their id here. They are not sent again; new ones are added. */
+  uploads?: Map<string, UploadedFileAttachment>;
 }): Promise<UploadedFileAttachment[] | undefined> {
   if (!input.images || input.images.length === 0) {
     return undefined;
@@ -264,13 +266,17 @@ export async function uploadImageAttachments(input: {
     const uploaded: UploadedFileAttachment[] = [];
     const limitBytes = await getFileUploadLimitBytes();
     for (const attachment of input.images ?? []) {
-      const file = await uploadImageAttachment({
-        client: input.client,
-        attachment,
-        limitBytes,
-        readBytes: readAttachmentBytes,
-      });
-      if (file) uploaded.push(file);
+      const file =
+        input.uploads?.get(attachment.id) ??
+        (await uploadImageAttachment({
+          client: input.client,
+          attachment,
+          limitBytes,
+          readBytes: readAttachmentBytes,
+        }));
+      if (!file) continue;
+      input.uploads?.set(attachment.id, file);
+      uploaded.push(file);
     }
 
     return uploaded.length > 0 ? uploaded : undefined;
@@ -323,6 +329,7 @@ export async function uploadImageAttachment(input: {
 export async function prepareImageAttachmentsForSend(input: {
   client: ImageSendClient;
   images: readonly AttachmentMetadata[] | undefined;
+  uploads?: Map<string, UploadedFileAttachment>;
 }): Promise<PreparedImagePayload> {
   if (!input.images || input.images.length === 0) {
     return {};
@@ -333,6 +340,7 @@ export async function prepareImageAttachmentsForSend(input: {
     const attachments = await uploadImageAttachments({
       client: input.client,
       images: input.images,
+      uploads: input.uploads,
     });
     return attachments ? { attachments } : {};
   }

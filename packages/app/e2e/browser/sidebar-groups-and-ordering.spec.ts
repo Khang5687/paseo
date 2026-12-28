@@ -106,7 +106,7 @@ async function visibleBoundingBox(row: Locator) {
   return box;
 }
 
-// dnd-kit swallows clicks for a moment after release, so a drag is not over until one gets through.
+// The web pointer driver suppresses trailing clicks right after release, so a drag is not over until one gets through.
 async function expectClicksDelivered(page: Page): Promise<void> {
   await expect
     .poll(() =>
@@ -1502,12 +1502,15 @@ async function runNoProjectJourney(page: Page): Promise<void> {
 
       await test.step("a workspace with files asks first and Undo brings back an empty folder", async () => {
         await openNoProjectWorkspace(page, notes);
+        // Its open tab is a terminal, which keeps this key for itself off a Mac.
+        await noProjectSidebarRow(page, notes).focus();
         const cancelled = await pressArchiveShortcutAnswering(page, "dismiss");
         expect(cancelled.message()).toContain(`Archive "${notes.title}"?`);
         expect(cancelled.message()).toContain("2 items in the folder will be permanently deleted");
         await expectInNoProjectGroup(page, notes);
         expect(readdirSync(notes.directory).sort()).toEqual([".git", "notes.md"]);
 
+        await noProjectSidebarRow(page, notes).focus();
         await pressArchiveShortcutAnswering(page, "accept");
         await expectWorkspaceAbsentFromSidebar(page, notes.workspaceId);
         await expectDirectoryPresence(notes.directory, false);

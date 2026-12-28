@@ -1,4 +1,7 @@
-import type { PluginChatFooterItemContribution } from "@getpaseo/plugin/client";
+import type {
+  PluginChatFooterItemContribution,
+  PluginChatFooterItemProps,
+} from "@getpaseo/plugin/client";
 import { createContext, useContext, useMemo } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -25,9 +28,11 @@ interface ChatFooterItemTarget {
 export function PluginChatFooterItems({
   serverId,
   agentId,
+  workspaceId,
 }: {
   serverId: string;
   agentId: string;
+  workspaceId?: string;
 }) {
   const installed = useInstalledPlugins();
   const targets = useMemo<ChatFooterItemTarget[]>(
@@ -37,7 +42,10 @@ export function PluginChatFooterItems({
         .flatMap((plugin) => plugin.chatFooterItems.map((item) => ({ plugin, item }))),
     [installed, serverId],
   );
-  const target = useMemo(() => ({ agentId }), [agentId]);
+  const target = useMemo<Pick<PluginChatFooterItemProps, "agentId" | "workspaceId">>(
+    () => ({ agentId, workspaceId }),
+    [agentId, workspaceId],
+  );
   if (targets.length === 0) return null;
   return (
     <InsideChatFooterContext.Provider value={true}>

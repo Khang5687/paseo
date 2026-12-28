@@ -1,17 +1,23 @@
-import React, { createContext, memo, type ReactNode, useContext } from "react";
+import React, { createContext, memo, type ReactNode, use } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
-export const RetainedPanelActiveContext = createContext(true);
+const RetainedPanelActiveContext = createContext(true);
 const RetainedPanelReachContext = createContext(true);
 
-export function useRetainedPanelActive(): boolean {
-  return useContext(RetainedPanelActiveContext);
+/**
+ * Whether the enclosing retained panels are on screen. A control with nothing to take down passes
+ * `subscribe: false`: it reads `true` and does not re-render when a panel is shown or hidden.
+ */
+export function useRetainedPanelActive({
+  subscribe = true,
+}: { subscribe?: boolean } = {}): boolean {
+  return subscribe ? use(RetainedPanelActiveContext) : true;
 }
 
 /** Hidden, but on screen as soon as the drawer around it opens. */
 export function useRetainedPanelOpensNext(): boolean {
-  const reach = useContext(RetainedPanelReachContext);
-  const active = useContext(RetainedPanelActiveContext);
+  const reach = use(RetainedPanelReachContext);
+  const active = use(RetainedPanelActiveContext);
   return reach && !active;
 }
 
@@ -31,7 +37,7 @@ interface RetainedPanelActivityProps {
 
 export function RetainedPanelActivity({ active, opensNext, children }: RetainedPanelActivityProps) {
   const parentActive = useRetainedPanelActive();
-  const parentReach = useContext(RetainedPanelReachContext);
+  const parentReach = use(RetainedPanelReachContext);
   const reach = opensNext === undefined ? parentReach && active : opensNext || active;
   return (
     <RetainedPanelReachContext value={reach}>

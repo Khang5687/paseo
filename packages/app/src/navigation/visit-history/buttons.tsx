@@ -18,6 +18,7 @@ import {
   mutedIconColorMapping,
   useIconButtonChromeStyle,
 } from "@/components/ui/icon-button-chrome";
+import { ToolbarCapsule, useToolbarStyle } from "@/components/ui/toolbar-chrome";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
@@ -155,7 +156,16 @@ export function VisitHistoryButtons({
   onBack?: (() => void) | null;
 }): ReactElement | null {
   const isCompact = useIsCompactFormFactor();
+  const toolbarStyle = useToolbarStyle();
   if (isCompact) return null;
+  if (toolbarStyle === "pill") {
+    return (
+      <ToolbarCapsule floating={false} testID="visit-history-capsule">
+        <BackButton onBack={onBack} />
+        <ForwardButton />
+      </ToolbarCapsule>
+    );
+  }
   return (
     <View style={styles.row}>
       <BackButton onBack={onBack} />

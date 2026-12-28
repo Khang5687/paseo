@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import type { AgentMessagesSearchFilter } from "@getpaseo/client/internal/daemon-client";
+import type {
+  AgentMessagesSearchFilter,
+  DaemonClient,
+} from "@getpaseo/client/internal/daemon-client";
 import { useShallow } from "zustand/shallow";
-import { useFetchQueries } from "@/data/query";
+import { useHostQueries } from "@/data/host-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import {
-  getHostRuntimeStore,
-  useHostRuntimeConnectionStatuses,
-  useHosts,
-} from "@/runtime/host-runtime";
+import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { excludesHost, hostFilter, type MessageSearchFilters } from "./filters";
 import {
@@ -133,23 +132,26 @@ export function useMessageSearch(input: {
   );
   // Rounded so a date filter does not change the request on every render.
   const now = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
-  const search = (serverId: string, filter: AgentMessagesSearchFilter, sourceServerId?: string) =>
-    getHostRuntimeStore()
-      .getClient(serverId)
-      ?.searchAgentMessages({
-        query,
-        filter,
-        limit: input.limit,
-        ...(sourceServerId ? { sourceServerId } : {}),
-      }) ?? Promise.reject(new Error("Host disconnected"));
-  const results = useFetchQueries(
+  const search = (
+    client: DaemonClient,
+    filter: AgentMessagesSearchFilter,
+    sourceServerId?: string,
+  ) =>
+    client.searchAgentMessages({
+      query,
+      filter,
+      limit: input.limit,
+      ...(sourceServerId ? { sourceServerId } : {}),
+    });
+  const results = useHostQueries(
     asked.map(({ serverId }) => {
       const filter = hostFilter(input.filters, serverId, now);
       return {
+        serverId,
         queryKey: ["messageSearch", serverId, query, filter, input.limit],
-        queryFn: async (): Promise<HostMessagePage> => ({
+        read: async (client): Promise<HostMessagePage> => ({
           serverId,
-          payload: await search(serverId, filter),
+          payload: await search(client, filter),
         }),
         dataShape: "list" as const,
         staleTimeMs: 0,
@@ -175,15 +177,16 @@ export function useMessageSearch(input: {
   );
   // A host that did not answer may have left a copy of its chats on a host that did.
   const copyAsks = useMemo(() => messageCopyAsks({ unanswered, holders }), [holders, unanswered]);
-  const copyResults = useFetchQueries(
+  const copyResults = useHostQueries(
     copyAsks.map(({ sourceServerId, holderServerId }) => {
       const filter = hostFilter(input.filters, sourceServerId, now);
       return {
+        serverId: holderServerId,
         queryKey: ["messageSearch", holderServerId, sourceServerId, query, filter, input.limit],
-        queryFn: async (): Promise<HostMessagePage> => ({
+        read: async (client): Promise<HostMessagePage> => ({
           serverId: sourceServerId,
           heldBy: holderServerId,
-          payload: await search(holderServerId, filter, sourceServerId),
+          payload: await search(client, filter, sourceServerId),
         }),
         dataShape: "list" as const,
         staleTimeMs: 0,

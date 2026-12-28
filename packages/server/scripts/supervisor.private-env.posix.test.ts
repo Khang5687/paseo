@@ -52,15 +52,10 @@ const probe = (...args: string[]) => [process.execPath, PROBE, ...args];
 
 const logOf = (daemonHome: string) => path.join(daemonHome, "processes.jsonl");
 
-function startDaemon(
-  daemonHome: string,
-  { [LIST]: list, ...env }: Record<string, string>,
-): IsolatedSupervisor {
+function startDaemon(daemonHome: string, ownEnv: Record<string, string>): IsolatedSupervisor {
   return spawnIsolatedSupervisor({
     home: daemonHome,
-    env: {
-      ...process.env,
-      ...env,
+    ownEnv: {
       NODE_OPTIONS: `--require=${PROBE}`,
       PRIVATE_ENV_LOG: logOf(daemonHome),
       ELEVENLABS_API_KEY: "test-key-1",
@@ -69,8 +64,8 @@ function startDaemon(
       [SHARED]: "test-key-4",
       // Nothing listens there, so the usage check cannot reach OpenRouter.
       https_proxy: "http://127.0.0.1:1",
+      ...ownEnv,
     },
-    paseoEnv: list ? { [LIST]: list } : {},
   });
 }
 

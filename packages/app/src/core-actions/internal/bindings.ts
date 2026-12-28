@@ -471,7 +471,9 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     when: { mac: true, commandCenter: false },
   },
   // --- New terminal ---
-  // Keep the binding ids stable so saved overrides from the former Cmd/Ctrl+Shift+T defaults survive.
+  // Cmd/Ctrl+J is "next workspace waiting on you" and Ctrl+` the chat terminal drawer, so this
+  // keeps Ctrl+Shift+`. Keep the binding ids stable so saved overrides from the former
+  // Cmd/Ctrl+Shift+T defaults survive.
   {
     id: "workspace-terminal-new-cmd-shift-t-mac",
     actionId: "paseo/workspace.terminal.new",

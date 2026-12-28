@@ -1,10 +1,10 @@
 import { useMemo } from "react";
-import { useFetchQueries, useFetchQuery } from "@/data/query";
+import { useHostQueries, useHostQuery } from "@/data/host-query";
 import { useForgeSearchQuery } from "@/git/use-forge-search-query";
 import { useSidebarWorkspacesList } from "@/hooks/use-sidebar-workspaces-list";
 import { useAnswerableChats, useOwnerTodos } from "@/needs-you/use-needs-you";
 import { useHostFeature, useHostFeatureMap } from "@/runtime/host-features";
-import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import {
   buildProjectFiles,
@@ -83,12 +83,11 @@ export function useProjectWaiting(hosts: readonly ProjectPageHost[]) {
 export function useManagerNow(manager: ProjectPageAgent | null) {
   const serverId = manager?.serverId ?? "";
   const agentId = manager?.agentId ?? "";
-  const client = useHostRuntimeClient(serverId);
   const activityMinute = manager ? Math.floor(manager.lastActivityAt.getTime() / 60_000) : 0;
-  return useFetchQuery<ManagerNow | null>({
+  return useHostQuery<ManagerNow | null>({
+    serverId,
     queryKey: ["project-page-now", serverId, agentId, manager?.status ?? null, activityMinute],
-    queryFn: async () => {
-      if (!client) return null;
+    read: async (client) => {
       const page = await client.fetchAgentTimeline(agentId, {
         direction: "tail",
         limit: NOW_TIMELINE_ROWS,
@@ -96,7 +95,7 @@ export function useManagerNow(manager: ProjectPageAgent | null) {
       });
       return latestReplyNow(page.entries);
     },
-    enabled: Boolean(client && manager),
+    enabled: manager !== null,
     dataShape: "value",
     staleTimeMs: 60_000,
   });
@@ -107,12 +106,11 @@ export function useEarlierManagers(hosts: readonly ProjectPageHost[]): EarlierMa
   const serverIds = useMemo(() => [...new Set(hosts.map((host) => host.serverId))], [hosts]);
   // COMPAT(archivedAgentsFilter): added in v0.21.0, remove gate after 2027-06-08.
   const canList = useHostFeatureMap(serverIds, "archivedAgentsFilter");
-  const results = useFetchQueries<EarlierManagerInput[]>(
+  const results = useHostQueries<EarlierManagerInput[]>(
     serverIds.map((serverId) => ({
+      serverId,
       queryKey: ["project-page-earlier-managers", serverId],
-      queryFn: async () => {
-        const client = getHostRuntimeStore().getClient(serverId);
-        if (!client) return [];
+      read: async (client) => {
         const payload = await client.fetchAgentHistory({
           filter: { labels: { role: "main" }, archivedOnly: true, excludeSubagents: true },
           sort: [{ key: "archived_at", direction: "desc" }],
@@ -197,12 +195,11 @@ export function useProjectFiles(input: {
     return list;
   }, [homeDirectory, input.briefLabels, input.projectName, root]);
 
-  const results = useFetchQueries<ProjectFileFolder["entries"]>(
+  const results = useHostQueries<ProjectFileFolder["entries"]>(
     folders.map((folder) => ({
+      serverId,
       queryKey: ["project-page-files", serverId, folder.folder],
-      queryFn: async () => {
-        const client = getHostRuntimeStore().getClient(serverId);
-        if (!client) return [];
+      read: async (client) => {
         try {
           return (await client.listDirectory(folder.folder, ".")).entries;
         } catch {
@@ -210,7 +207,6 @@ export function useProjectFiles(input: {
           return [];
         }
       },
-      enabled: serverId.length > 0,
       dataShape: "list",
       staleTimeMs: 60_000,
     })),

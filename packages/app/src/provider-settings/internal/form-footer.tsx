@@ -1,0 +1,47 @@
+import { useTranslation } from "react-i18next";
+import { SheetActions } from "@/components/sheet-actions";
+import { Button } from "@/components/ui/button";
+
+/** Cancel beside the action that finishes a provider form, in its sheet's footer. */
+export function FormFooter({
+  submitLabel,
+  onCancel,
+  onSubmit,
+  canSubmit,
+  submitting,
+  cancelDisabled,
+  cancelTestID,
+  submitTestID,
+}: {
+  submitLabel: string;
+  onCancel: () => void;
+  onSubmit: () => void;
+  canSubmit: boolean;
+  submitting: boolean;
+  cancelDisabled?: boolean;
+  cancelTestID?: string;
+  submitTestID: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SheetActions>
+      <Button
+        variant="secondary"
+        onPress={onCancel}
+        disabled={cancelDisabled}
+        testID={cancelTestID}
+      >
+        {t("common.actions.cancel")}
+      </Button>
+      <Button
+        variant="default"
+        onPress={onSubmit}
+        disabled={!canSubmit}
+        loading={submitting}
+        testID={submitTestID}
+      >
+        {submitLabel}
+      </Button>
+    </SheetActions>
+  );
+}

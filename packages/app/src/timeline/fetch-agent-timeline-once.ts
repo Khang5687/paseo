@@ -13,17 +13,26 @@ interface OpenFetches {
 
 const openByClient = new WeakMap<object, OpenFetches>();
 
+export interface TimelineReadOptions {
+  /**
+   * Send a new request even when an identical one is open. The host may have read the answer to
+   * that one before whatever this read is for.
+   */
+  fresh?: boolean;
+}
+
 /**
  * Asks for a page of a chat's history, with one request per chat and direction on the wire. The
- * same ask joins the open one; a different ask waits its turn. The host answers in order over one
- * connection, so a second request cannot arrive sooner. On a slow link it only adds to the queue
- * the first one waits in. An ask that waited fails with the one before it, so a lost connection
- * leaves nothing behind to send on the next.
+ * same ask joins the open one, unless it is `fresh`; any other ask waits its turn. The host answers
+ * in order over one connection, so a second request cannot arrive sooner. On a slow link it only
+ * adds to the queue the first one waits in. An ask that waited fails with the one before it, so a
+ * lost connection leaves nothing behind to send on the next.
  */
 export function fetchAgentTimelineOnce(
   client: Pick<DaemonClient, "fetchAgentTimeline">,
   agentId: string,
   request: FetchAgentTimelineOptions = {},
+  options?: TimelineReadOptions,
 ): Promise<FetchAgentTimelinePayload> {
   let open = openByClient.get(client);
   if (!open) {
@@ -34,7 +43,7 @@ export function fetchAgentTimelineOnce(
 
   const requestKey = `${agentId}:${JSON.stringify(request)}`;
   const existing = byRequest.get(requestKey);
-  if (existing) return existing;
+  if (existing && !options?.fresh) return existing;
 
   const send = () =>
     client.fetchAgentTimeline(agentId, { ...request, timeout: TIMELINE_FETCH_TIMEOUT_MS });

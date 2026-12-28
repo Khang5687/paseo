@@ -7,5 +7,6 @@ export interface ExplorerFrameProps {
   serverId: string;
   persistenceKey: string;
   isWorkspaceActive: boolean;
-  surfaceColor?: string;
+  surfaceSidebarColor?: string;
+  surface0Color?: string;
 }

@@ -1,5 +1,6 @@
 import { assert as assertProperty, integer, property, tuple } from "fast-check";
 import { describe, expect, it, vi } from "vitest";
+import { i18n } from "@/i18n/i18next";
 import {
   buildBulkCloseConfirmationMessage,
   classifyBulkClosableTabs,
@@ -74,6 +75,7 @@ describe("workspace bulk close helpers", () => {
       archiveAgentTabs: [{ tabId: "agent_a1", agentId: "a1" }],
       layoutOnlyAgentTabs: [],
       terminalTabs: [{ tabId: "terminal_t1", terminalId: "t1" }],
+      pendingTerminalTabs: [],
       otherTabs: [
         {
           tabId: "file_/repo/README.md",
@@ -109,7 +111,7 @@ describe("workspace bulk close helpers", () => {
     );
 
     expect(message).toBe(
-      "This will archive 2 agents, close 1 terminal, and close 1 tab. Any running process in a closed terminal will be stopped immediately.",
+      "This will archive 2 agents, close 1 terminal, and close 1 tab. Running terminal processes will stop.",
     );
   });
 
@@ -118,9 +120,27 @@ describe("workspace bulk close helpers", () => {
       classifyBulkClosableTabs([makeTerminalTab("t1")]),
     );
 
-    expect(message).toBe(
-      "This will close 1 terminal. Any running process in a closed terminal will be stopped immediately.",
-    );
+    expect(message).toBe("This will close 1 terminal. Running terminal processes will stop.");
+  });
+
+  it("formats bulk-close confirmations in the active locale using pluralized clauses", async () => {
+    await i18n.changeLanguage("es");
+    try {
+      const message = buildBulkCloseConfirmationMessage(
+        classifyBulkClosableTabs([
+          makeAgentTab("a1"),
+          makeTerminalTab("t1"),
+          makeTerminalTab("t2"),
+          makeFileTab("/repo/README.md"),
+        ]),
+      );
+
+      expect(message).toBe(
+        "Esto va a archivar 1 agente, cerrar 2 terminales y cerrar 1 pestaña. Los procesos en ejecución en las terminales se detendrán.",
+      );
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("closes all tabs in one atomic batch and delegates destructive items to archiveAgentBatch", () => {

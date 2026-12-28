@@ -17,6 +17,7 @@ import { TestAgentStorage } from "../test-utils/agent-storage.js";
 import { createTestAgentClient } from "../test-utils/fake-agent-client.js";
 import { AgentManager } from "./agent-manager.js";
 import type { AgentClient, AgentStreamEvent } from "./agent-sdk-types.js";
+import { readAllAgentTimelineItems } from "./timeline/testing.js";
 import type { PaseoToolCatalog } from "./tools/types.js";
 
 const logger = createTestLogger();
@@ -101,7 +102,7 @@ test("rule: I can go back to a prompt the provider never took, unless it took a 
           if (target.isTaken) expectedRewinds.push(`provider-${target.id}`);
           shown = shown.slice(0, step.to);
         }
-        const texts = (await manager.getTimeline(agentId)).flatMap((item) =>
+        const texts = (await readAllAgentTimelineItems(manager, agentId)).flatMap((item) =>
           item.type === "user_message" ? [item.text] : [],
         );
         await manager.closeAgent(agentId);

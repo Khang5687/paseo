@@ -255,6 +255,7 @@ function isBeep(message: SessionOutboundMessage): boolean {
 
 /** A TTS whose clips the tests play back at once (see `acknowledgeAudio`). */
 const playedTts: TextToSpeechProvider = {
+  id: "fake",
   async synthesizeSpeech() {
     return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
   },
@@ -348,6 +349,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("an explicit abort request stops playback and interrupts the agent's run", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -456,6 +458,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("the agent's next spoken reply still plays after speech that produced no transcript", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -487,6 +490,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("session abort stops later audio even when the speak tool supplies its own signal", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -655,6 +659,7 @@ describe("VoiceSession streaming transcription", () => {
     vi.useFakeTimers();
     try {
       const tts: TextToSpeechProvider = {
+        id: "fake",
         async synthesizeSpeech() {
           return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
         },
@@ -683,6 +688,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("holds a speak call that arrives while the user is talking until the turn ends", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -721,6 +727,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("drops a held speak call when voice mode is turned off during the user's turn", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -2965,6 +2972,7 @@ describe("VoiceSession lost talk, live text and alerts", () => {
     // Kokoro runs in the speech worker: once that worker hangs, no new speech comes out of it.
     let workerFrozen = false;
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         if (workerFrozen) return new Promise(() => {});
         return { stream: Readable.from([Buffer.from("warning")]), format: "pcm;rate=24000" };

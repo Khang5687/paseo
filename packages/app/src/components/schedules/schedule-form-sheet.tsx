@@ -484,7 +484,7 @@ function OpenScheduleFormSheet({
       header={header}
       visible={visible}
       onClose={requestClose}
-      dismissible={asksBeforeClosing ? "ask" : true}
+      preventAutoDismiss={asksBeforeClosing}
       onDismiss={onDismiss}
       footer={footer}
       testID="schedule-form-sheet"

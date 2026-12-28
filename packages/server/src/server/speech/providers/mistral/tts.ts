@@ -39,6 +39,7 @@ export interface MistralTtsOptions {
  * forcing one did not make Vietnamese come out better (docs/voice-readback.md).
  */
 export class MistralTTS implements TextToSpeechProvider {
+  readonly id = "mistral" as const;
   private readonly logger: pino.Logger;
   private readonly fetchImpl: typeof fetch;
   private readonly firstAudioTimeoutMs: number;

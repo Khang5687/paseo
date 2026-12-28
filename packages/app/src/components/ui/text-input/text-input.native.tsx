@@ -16,6 +16,7 @@ import PasteInput, {
 } from "@mattermost/react-native-paste-input";
 import { useIsInsideBottomSheet } from "@/components/ui/bottom-sheet-scope";
 import { reportNativeUserActivity } from "@/hooks/native-user-activity";
+import { applyOrDeferLayoutUpdate, useLayoutCommitDeferral } from "@/utils/layout-commit-deferral";
 import { LastWords } from "./last-words";
 import type { EditingTextInputHandle, EditingTextInputProps } from "./types";
 
@@ -107,6 +108,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     // `replaceText` renders again too: Android drops a text command sent to an input in a
     // hidden tab, and only the changed prop puts the new text on screen when the tab shows.
     const [, bumpTextRevision] = useReducer((revision: number) => revision + 1, 0);
+    const layoutDeferral = useLayoutCommitDeferral();
 
     // A caller can replace this whole editor while the native input still has events queued.
     const isMountedRef = useRef(true);
@@ -130,7 +132,8 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     const replaceText = useCallback<EditingTextInputHandle["replaceText"]>(
       (nextText, selection) => {
         textRef.current = nextText;
-        bumpTextRevision();
+        // A draft that loads as its workspace comes on screen must not hold that commit up.
+        applyOrDeferLayoutUpdate(layoutDeferral, bumpTextRevision);
         // The new input starts with this text, and the old one may still hold his last letter.
         if (isAwaitingReplacementRef.current) return;
         if (inputRef.current?.replaceText) {
@@ -147,7 +150,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         });
         if (selection) inputRef.current?.setSelection?.(selection.start, selection.end);
       },
-      [],
+      [layoutDeferral],
     );
 
     useImperativeHandle(

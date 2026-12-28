@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, type ReactElement } from "react";
 import { Text } from "react-native";
 import { useTranslation } from "react-i18next";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
@@ -8,6 +8,7 @@ import { usePillRowPress } from "@/composer/pill-row-taps";
 import { useComposerPillLook } from "@/composer/pill-styles";
 import { pillStyles } from "@/components/ui/pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { ComposerTrackMark } from "@/composer/tracks";
 import type { Theme } from "@/styles/theme";
 import { useParentAgent } from "./use-parent-agent";
@@ -31,9 +32,9 @@ export function ParentAgentPill({
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const { label: parentLabel, statusBucket, open } = useParentAgent(serverId, parentAgentId);
-  const [isHovered, setIsHovered] = useState(false);
-  const handleHoverIn = useCallback(() => setIsHovered(true), []);
-  const handleHoverOut = useCallback(() => setIsHovered(false), []);
+  const [isHovered, setIsHovered] = useKeyedState(`${serverId}:${parentAgentId}`, false);
+  const handleHoverIn = useCallback(() => setIsHovered(true), [setIsHovered]);
+  const handleHoverOut = useCallback(() => setIsHovered(false), [setIsHovered]);
   const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
   const handlePress = usePillRowPress("parent-agent", open);
   const bodyStyle = useMemo(

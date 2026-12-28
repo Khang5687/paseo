@@ -30,6 +30,11 @@ export function forgetCardFailure(chat: string, id: string): void {
   });
 }
 
+export function useHasFailedComposerCards(serverId: string, agentId: string): boolean {
+  const chat = `${serverId}:${agentId}`;
+  return useFailures(({ cards }) => cards.some((card) => card.chat === chat));
+}
+
 /** Says above the message box that a plugin's card crashed; the list has the error. */
 export function FailedComposerCardsPill({
   serverId,

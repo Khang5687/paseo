@@ -17,11 +17,13 @@ const CHAT = "chat-1";
 const NO_TEXT = { getSnapshot: () => "", subscribe: () => () => {} };
 const REPLACEMENT = { kind: "initial" as const, key: "chat:0", documentKey: "chat", text: "" };
 const noop = () => {};
+const DICTATION_TARGET = { key: CHAT, sendsTo: CHAT, open: null };
 const NO_ATTACHMENTS: [] = [];
 const firstRevision = () => 0;
 
 const NO_KEYBOARD = {
   shift: makeMutable(0),
+  rawHeight: makeMutable(0),
   layoutShift: makeMutable(0),
   isMoving: makeMutable(false),
   bottomInset: makeMutable(0),
@@ -60,6 +62,7 @@ async function openRunningChat(): Promise<void> {
         <Composer
           agentId={CHAT}
           serverId={HOST}
+          dictationTarget={DICTATION_TARGET}
           isPaneFocused
           textSource={NO_TEXT}
           onChangeText={noop}

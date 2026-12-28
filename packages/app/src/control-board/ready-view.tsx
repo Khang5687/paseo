@@ -5,8 +5,8 @@ import { useTranslation } from "react-i18next";
 import { FormTextInput } from "@/components/ui/form-field";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useToast } from "@/contexts/toast-context";
-import { useFetchQuery } from "@/data/query";
-import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostQuery } from "@/data/host-query";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useAnswerField } from "./answer-typing";
 import { useIdleWords } from "./away-line";
@@ -78,12 +78,11 @@ function openReadyChat(chat: ReadyChat): void {
 
 /** The last thing a finished chat said; null for one that failed or said nothing. */
 export function useLastReply(chat: ReadyChat) {
-  const client = useHostRuntimeClient(chat.serverId);
   const agentId = chat.replyAgentId ?? "";
-  return useFetchQuery<string | null>({
+  return useHostQuery<string | null>({
+    serverId: chat.serverId,
     queryKey: ["board-last-reply", chat.serverId, agentId, chat.since],
-    queryFn: async () => {
-      if (!client) return null;
+    read: async (client) => {
       const page = await client.fetchAgentTimeline(agentId, {
         direction: "tail",
         limit: REPLY_TIMELINE_ROWS,
@@ -91,7 +90,7 @@ export function useLastReply(chat: ReadyChat) {
       });
       return lastReplyText(page.entries);
     },
-    enabled: Boolean(client && chat.replyAgentId && chat.kind === "finished"),
+    enabled: Boolean(chat.replyAgentId) && chat.kind === "finished",
     dataShape: "value",
     staleTimeMs: 60_000,
   });

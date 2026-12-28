@@ -15,6 +15,7 @@ import { CommandCenterProvider } from "@/command-center/provider";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { queryClient } from "@/data/query-client";
+import { DragProvider } from "@/dnd";
 import { APP_SETTINGS_QUERY_KEY, DEFAULT_APP_SETTINGS } from "@/hooks/use-settings/storage";
 import { i18n } from "@/i18n/i18next";
 import { KeyboardShiftContext } from "@/keyboard/shift/internal/context";
@@ -301,11 +302,13 @@ function ScreenAround({
     <CoreRegistriesProvider>
       <PortalProvider>
         <ToastApiProvider api={NO_TOASTS}>
-          <CommandCenterProvider>
-            <KeyboardShiftContext.Provider value={keyboard}>
-              <View style={FILL}>{children}</View>
-            </KeyboardShiftContext.Provider>
-          </CommandCenterProvider>
+          <DragProvider>
+            <CommandCenterProvider>
+              <KeyboardShiftContext.Provider value={keyboard}>
+                <View style={FILL}>{children}</View>
+              </KeyboardShiftContext.Provider>
+            </CommandCenterProvider>
+          </DragProvider>
         </ToastApiProvider>
       </PortalProvider>
     </CoreRegistriesProvider>
@@ -315,6 +318,7 @@ function ScreenAround({
 function keyboardAway(bottomInset: number) {
   return {
     shift: makeMutable(0),
+    rawHeight: makeMutable(0),
     layoutShift: makeMutable(0),
     isMoving: makeMutable(false),
     bottomInset: makeMutable(bottomInset),
@@ -373,6 +377,7 @@ export async function mountBoard({
   return {
     setKeyboard: (height) => {
       keyboard.shift.value = height;
+      keyboard.rawHeight.value = height > 0 ? height + insets.bottom : 0;
       keyboard.layoutShift.value = height;
     },
     resize,

@@ -7,6 +7,7 @@ import {
   SidebarIconRowContext,
   SidebarRowLongPressContext,
 } from "@/components/sidebar/sidebar-header-row";
+import { lucideIcon } from "@/components/ui/icon";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { builtinSidebarNavIcon, builtinSidebarNavLabelKey } from "@/sidebar-nav";
@@ -67,7 +68,7 @@ function UsageIconButton() {
   const openUsage = useOpenSidebarUsage();
   return (
     <SidebarHeaderRow
-      icon={builtinSidebarNavIcon("usage")}
+      icon={lucideIcon(builtinSidebarNavIcon("usage"))}
       label={t(builtinSidebarNavLabelKey("usage"))}
       onPress={openUsage}
       testID="sidebar-usage"

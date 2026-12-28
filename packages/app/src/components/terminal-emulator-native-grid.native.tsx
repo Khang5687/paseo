@@ -89,6 +89,7 @@ function NativeTerminalEmulator({
   terminalTheme,
   scrollbackLines,
   characterWidths,
+  allowPaste = true,
   fontFamily,
   fontSize,
   keyboardInset = 0,
@@ -105,6 +106,8 @@ function NativeTerminalEmulator({
   resizeRequestToken = 0,
 }: TerminalEmulatorProps) {
   const terminalRef = useRef<NativeHeadlessTerminal | null>(null);
+  const allowPasteRef = useRef(allowPaste);
+  allowPasteRef.current = allowPaste;
   const mountInputRef = useRef({ streamKey });
   if (
     resolveNativeTerminalMountAction({
@@ -419,7 +422,7 @@ function NativeTerminalEmulator({
       },
       replay: (event) => outputDrainRef.current?.replay(event),
       paste: (text: string) => {
-        if (text.length === 0) {
+        if (!allowPasteRef.current || text.length === 0) {
           return;
         }
         claimActiveTerminalSizeForAction("paste");

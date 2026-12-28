@@ -71,7 +71,7 @@ with the agent's next to-do update.
 ## Check it again
 
 1. Start a dev daemon on its own home and port with the mock provider, as in
-   [ad-hoc-daemon-testing.md](ad-hoc-daemon-testing.md).
+   [ad-hoc daemon testing](testing.md#ad-hoc-daemon-testing).
 2. Start a chat, then from a shell:
    `paseo job start --name "Fork build" --agent <id> --log /tmp/job.log --pid <pid of a sleep 600>`.
    The chat shows the pill with "running 0 min"; the sidebar row shows "Waiting: Fork build".
