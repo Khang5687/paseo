@@ -145,7 +145,8 @@ function writeJson(filePath, value) {
 }
 
 function seedPaseoHome(paseoHome, listen, workspaceRoot, useSiblingWorkspace = false) {
-  const timestamp = "2026-01-01T00:00:00.000Z";
+  // Recent, or the sidebar folds the projects away as quiet ones.
+  const timestamp = new Date().toISOString();
   const projects = workspaceIds.map((workspaceId, index) => {
     const cwd = path.join(workspaceRoot, `workspace-${index + 1}`);
     fs.mkdirSync(cwd, { recursive: true });
