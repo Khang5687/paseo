@@ -65,6 +65,8 @@ export interface ListedAgent {
   readonly id: string;
   readonly workspaceId: string | undefined;
   readonly title: string | null | undefined;
+  /** What the listing ordered it by. The record may have moved on by the time it is loaded. */
+  sortValue(key: FetchAgentsSortKey): number | string;
   /** Null once the record is gone. */
   load(): Promise<AgentSnapshotPayload | null>;
 }
@@ -106,6 +108,12 @@ class StoredRowAgent implements OrderedAgent {
   }
   orderValue(key: AgentOrderKey): number {
     return orderTime(this.row, key);
+  }
+  sortValue(key: FetchAgentsSortKey): number {
+    if (key === "title" || key === "status_priority") {
+      throw new Error(`The database does not order agents by ${key}`);
+    }
+    return this.orderValue(key);
   }
 }
 
@@ -187,6 +195,9 @@ class DirectoryCandidate implements OrderedAgent {
   orderValue(key: AgentOrderKey): number {
     return orderTime(this.source, key);
   }
+  sortValue(key: FetchAgentsSortKey): number | string {
+    return DirectoryCandidate.sortValue(this, key);
+  }
   /** Null once the record is gone. */
   snapshot(): AgentSnapshotPayload | null {
     if (!("lastStatus" in this.source)) return this.source;
@@ -256,12 +267,13 @@ export const FETCH_AGENTS_SORT_KEYS = [
 export type FetchAgentsSortKey = (typeof FETCH_AGENTS_SORT_KEYS)[number];
 
 export function createFetchAgentsPager() {
-  return new SortablePager<AgentDirectoryCandidate | AgentSnapshotPayload, FetchAgentsSortKey>({
+  return new SortablePager<ListedAgent | AgentSnapshotPayload, FetchAgentsSortKey>({
     validKeys: FETCH_AGENTS_SORT_KEYS,
     defaultSort: [{ key: "updated_at", direction: "desc" }],
     label: "fetch_agents",
     getId: (row) => row.id,
-    getSortValue: DirectoryCandidate.sortValue,
+    getSortValue: (row, key) =>
+      "load" in row ? row.sortValue(key) : DirectoryCandidate.sortValue(row, key),
   });
 }
 
