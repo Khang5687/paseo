@@ -44,6 +44,6 @@ export function findWaitingBoxes({ serverId, workspaceId }: JumpTarget): Waiting
       kind: "questions" as const,
     })),
   ];
-  const isAsker = (box: WaitingBoxAddress) => box.agentId === chat.askingAgentId;
+  const isAsker = (box: WaitingBoxAddress) => box.agentId === chat.askers?.[0];
   return [...boxes.filter(isAsker), ...boxes.filter((box) => !isAsker(box))];
 }

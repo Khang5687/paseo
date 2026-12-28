@@ -81,15 +81,37 @@ describe("a waiting workspace", () => {
     expect(findWaitingBoxes(TARGET).map(({ agentId }) => agentId)).toEqual(["older", "newer"]);
   });
 
+  function answer(agentId: string): void {
+    const sent = { id: "m", serverId: "omen", agentId, questionIds: ["q"], failure: null };
+    useOutboxStore.setState({ entries: { m: sent }, waiting: { m: true } } as never);
+  }
+
   test("goes on to the other question while the first one's answer is on its way", () => {
     showChats({
       newer: { openQuestions: [question("2026-01-01T12:00:00.000Z")] },
       older: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
     });
-    const sent = { id: "m", serverId: "omen", agentId: "older", questionIds: ["q"], failure: null };
-    useOutboxStore.setState({ entries: { m: sent }, waiting: { m: true } } as never);
+    answer("older");
     expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "newer" });
     expect(findWaitingBoxes(TARGET).map(({ agentId }) => agentId)).toEqual(["newer"]);
+  });
+
+  test("goes on to a command, which has no card, once the only question is answered", () => {
+    showChats({
+      asks: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
+      build: { ownerTodos: [command] },
+    });
+    answer("asks");
+    expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "build" });
+  });
+
+  test("stays at the answered chat when the command that still waits is its own", () => {
+    showChats({
+      quiet: {},
+      asks: { openQuestions: [question("2026-01-01T11:00:00.000Z")], ownerTodos: [command] },
+    });
+    answer("asks");
+    expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "asks" });
   });
 
   test("keeps the order of its permission boxes while their agents work on", () => {

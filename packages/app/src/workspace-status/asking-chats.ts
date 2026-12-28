@@ -76,12 +76,16 @@ export function findAskingChat(input: {
   };
 }
 
-/** The chat the row's mark stands for, whether or not the row needs to name it. */
-export function findLongestAsker(session: AskingSession, workspaceId: string): string | null {
+/**
+ * The chats that ask, whether or not the row needs to name one. The first is the one its mark stands
+ * for: the longest waiting question, or the longest waiting command when nothing else asks.
+ */
+export function listAskers(session: AskingSession, workspaceId: string): string[] {
   const workspace = session.workspaces.get(workspaceId);
-  if (!workspace) return null;
-  const asks = listAsks(session, workspace, listChatIds(session, workspace));
-  return (asks.find((ask) => !ask.commandsOnly) ?? asks[0])?.agentId ?? null;
+  if (!workspace) return [];
+  return listAsks(session, workspace, listChatIds(session, workspace))
+    .sort((left, right) => Number(left.commandsOnly) - Number(right.commandsOnly))
+    .map((ask) => ask.agentId);
 }
 
 interface Ask {

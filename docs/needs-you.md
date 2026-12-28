@@ -37,7 +37,7 @@ still open keeps its red dot, and waits here all the same.
   the line would come and go on every return, moving what is under his thumb (`useHostReaches`).
   Every page reads the same clock, which stands still in the background (`hosts/dropped-hosts.ts`).
 - Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`), at the end
-  of its chat: the one the sidebar row's mark stands for (`findLongestAsker`), so the two never
+  of its chat: the one the sidebar row's mark stands for (`listAskers`), so the two never
   disagree, else the one whose question or permission box is on the card. A notification does the
   same, and so does the asking chat's name on a sidebar row; the rest of the row opens a chat where
   he was reading it (`packages/app/src/navigation/open-latest.ts`).

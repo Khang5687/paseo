@@ -14,7 +14,7 @@ import type { SessionState, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import { isWorkspaceActivityRoot } from "@/utils/workspace-agent-activity";
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
-import { findLongestAsker } from "@/workspace-status/asking-chats";
+import { listAskers } from "@/workspace-status/asking-chats";
 import { commandName, pendingCommands } from "./command-steps";
 
 /** The parts of a host's session Needs you reads. */
@@ -53,8 +53,8 @@ export interface NeedsYouChat {
    * They are run from "Your to-dos", not from a card here.
    */
   waitingCommands: string[];
-  /** Who the sidebar row's mark stands for; "Open chat" goes there. */
-  askingAgentId?: string;
+  /** Who asks. The sidebar row's mark stands for the first; "Open chat" goes there. */
+  askers?: string[];
   /** What each of `waitingCommands` does, or its C-number; absent when it waits on none. */
   waitingCommandNames?: string[];
   /** He is typing here, or a card holds words he has not sent: the chat keeps its place. */
@@ -94,11 +94,11 @@ export function questionKey(serverId: string, agentId: string, questionId: strin
 export function openChatInput(
   chat: Pick<
     NeedsYouChat,
-    "serverId" | "workspaceId" | "questionGroups" | "permissions" | "askingAgentId"
+    "serverId" | "workspaceId" | "questionGroups" | "permissions" | "askers"
   >,
 ): NavigateToWorkspaceInput {
   const agentId =
-    chat.askingAgentId ?? chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId;
+    chat.askers?.[0] ?? chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId;
   return {
     serverId: chat.serverId,
     workspaceId: chat.workspaceId,
@@ -279,13 +279,13 @@ function waitingCommandsOf(
   );
 }
 
-/** The chat the sidebar row's mark stands for, so both lead to the same one. */
-function askingAgentIdOf(session: NeedsYouSessionInput, workspaceId: string): string | undefined {
-  const asker = findLongestAsker(session, workspaceId);
-  if (asker) return asker;
+/** The chats the sidebar row's mark stands for, in its order, so both lead to the same one. */
+function askersOf(session: NeedsYouSessionInput, workspaceId: string): string[] {
+  const askers = listAskers(session, workspaceId);
+  if (askers.length > 0) return askers;
   // A failed chat's row is red, for its error; the command it left still waits on him.
-  if (!hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) return undefined;
-  return askingAgentIds(session, workspaceId).find((agentId) => {
+  if (!hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) return [];
+  return askingAgentIds(session, workspaceId).filter((agentId) => {
     const agent = session.agents.get(agentId);
     return (
       agent !== undefined &&
@@ -345,7 +345,7 @@ export function listNeedsYouChats(
       if (!waiting && !inHand) continue;
       const inChat = new Set(askingAgentIds(session, workspaceId));
       const commands = waitingCommandsOf(session, workspaceId);
-      const askingAgentId = askingAgentIdOf(session, workspaceId);
+      const askers = askersOf(session, workspaceId);
       chats.push({
         key: `${serverId}:${workspaceId}`,
         serverId,
@@ -358,7 +358,7 @@ export function listNeedsYouChats(
         permissions: [...session.pendingPermissions.values()].filter((permission) =>
           inChat.has(permission.agentId),
         ),
-        ...(askingAgentId ? { askingAgentId } : {}),
+        ...(askers.length > 0 ? { askers } : {}),
         waitingCommands: commands.map((command) => command.label),
         ...(commands.length > 0 ? { waitingCommandNames: commands.map(commandName) } : {}),
         ...(inHand ? { inHand } : {}),
@@ -387,21 +387,22 @@ export function withoutAnswersOnTheWay(
       return questions.length > 0 ? [{ ...group, questions }] : [];
     });
     if (questionGroups.length > 0 || chat.questionGroups.length === 0) {
-      return [withoutAnsweredAsker({ ...chat, questionGroups }, chat)];
+      return [withoutAnsweredAskers({ ...chat, questionGroups }, chat)];
     }
     const asksMore = chat.permissions.length > 0 || chat.waitingCommands.length > 0;
-    return asksMore ? [withoutAnsweredAsker({ ...chat, questionGroups }, chat)] : [];
+    return asksMore ? [withoutAnsweredAskers({ ...chat, questionGroups }, chat)] : [];
   });
 }
 
-/** "Open chat" goes on to a card still there once he answered all that the asking agent asked. */
-function withoutAnsweredAsker(chat: NeedsYouChat, before: NeedsYouChat): NeedsYouChat {
-  const isAsker = ({ agentId }: { agentId: string }) => agentId === before.askingAgentId;
+/** Once he answered all an agent asked, "Open chat" goes on to the next one that asks. */
+function withoutAnsweredAskers(chat: NeedsYouChat, before: NeedsYouChat): NeedsYouChat {
   const cards = [...chat.questionGroups, ...chat.permissions];
-  if (cards.length === 0 || cards.some(isAsker) || !before.questionGroups.some(isAsker)) {
-    return chat;
-  }
-  return { ...chat, askingAgentId: undefined };
+  const isAnswered = (asker: string) =>
+    before.questionGroups.some(({ agentId }) => agentId === asker) &&
+    !cards.some(({ agentId }) => agentId === asker);
+  const left = chat.askers?.filter((asker) => !isAnswered(asker)) ?? [];
+  // None left: what still waits is a command of an agent he answered.
+  return left.length > 0 ? { ...chat, askers: left } : chat;
 }
 
 /** Since when each shown chat waits, as the page last placed it. */
