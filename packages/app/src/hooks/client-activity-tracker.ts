@@ -16,6 +16,7 @@ export interface HeartbeatPayload {
   lastActivityAt: string;
   appVisible: boolean;
   appVisibilityChangedAt?: string;
+  screenOff?: boolean;
 }
 
 export interface HeartbeatClient {
@@ -40,6 +41,7 @@ export interface ClientActivityTracker {
   setFocusedTerminalId(id: string | null): void;
   notifyAppVisibility(visible: boolean): { changed: boolean };
   notifySystemIdleMs(idleMs: number | null): void;
+  notifyScreenOff(off: boolean): void;
   sendHeartbeat(): void;
   sendTerminalViewHeartbeat(): void;
   dispose(): void;
@@ -63,6 +65,7 @@ export function createClientActivityTracker(
   let lastImmediateHeartbeatAtMs = 0;
   let reportedActivityAtMs = 0;
   let throttledHeartbeat: ReturnType<typeof setTimeout> | null = null;
+  let screenOff = false;
 
   function sendHeartbeat(): void {
     if (!client.isConnected) return;
@@ -74,6 +77,7 @@ export function createClientActivityTracker(
       lastActivityAt: new Date(lastActivityAtMs).toISOString(),
       appVisible,
       appVisibilityChangedAt: new Date(appVisibilityChangedAtMs).toISOString(),
+      ...(screenOff ? { screenOff } : {}),
     });
   }
 
@@ -134,6 +138,11 @@ export function createClientActivityTracker(
         lastActivityAtMs = systemLastActivityAtMs;
       }
       if (lastActivityAtMs - reportedActivityAtMs > SYSTEM_IDLE_PRECISION_MS) sendHeartbeat();
+    },
+    notifyScreenOff(off) {
+      if (screenOff === off) return;
+      screenOff = off;
+      sendHeartbeat();
     },
     sendHeartbeat,
     sendTerminalViewHeartbeat() {

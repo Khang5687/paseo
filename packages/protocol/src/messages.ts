@@ -4982,6 +4982,8 @@ export const ClientHeartbeatMessageSchema = z.object({
   lastActivityAt: z.string(),
   appVisible: z.boolean(),
   appVisibilityChangedAt: z.string().optional(),
+  // The computer's screen is locked, or it slept and nobody touched it since: nobody sees an alert.
+  screenOff: z.boolean().optional(),
 });
 
 export const PingMessageSchema = z.object({

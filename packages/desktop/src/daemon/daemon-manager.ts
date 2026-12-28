@@ -686,8 +686,12 @@ export function createDaemonCommandHandlers(options: {
 export function registerDaemonManager(options: {
   attachments?: DesktopAttachmentManager;
   outputMute: OutputMuteController;
+  isScreenOff: () => boolean;
 }): void {
-  const handlers = createDaemonCommandHandlers(options);
+  const handlers: Record<string, DesktopCommandHandler> = {
+    ...createDaemonCommandHandlers(options),
+    desktop_is_screen_off: options.isScreenOff,
+  };
 
   ipcMain.handle("paseo:invoke", async (event, command: string, args?: Record<string, unknown>) => {
     const handler = handlers[command];

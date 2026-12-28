@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { getIsElectron, isWeb, isNative } from "@/constants/platform";
 import { subscribeDesktopSystemIdle } from "@/desktop/electron/idle";
+import { subscribeDesktopScreenOff } from "@/desktop/electron/screen-off";
 import {
   type ClientActivityTracker,
   createClientActivityTracker,
@@ -112,6 +113,12 @@ export function useClientActivity({
   useEffect(() => {
     if (!getIsElectron()) return;
     return subscribeDesktopSystemIdle(tracker.notifySystemIdleMs);
+  }, [tracker]);
+
+  // A locked or sleeping computer still answers now and then, but nobody sees its alerts.
+  useEffect(() => {
+    if (!getIsElectron()) return;
+    return subscribeDesktopScreenOff(tracker.notifyScreenOff);
   }, [tracker]);
 
   // Send heartbeat on focused agent change.

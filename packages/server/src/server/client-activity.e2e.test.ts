@@ -596,6 +596,51 @@ describe("client activity tracking", () => {
       120000,
     );
 
+    test("pushes an alert that went to a computer when its screen turns out to be off", async () => {
+      client1 = await createClient(); // the sender, never a recipient: no heartbeat
+      client2 = await createClient(); // desktop app
+
+      const agent = await createAgent({ client: client1, title: "Screen Off Test" });
+      const computer = {
+        deviceType: "web" as const,
+        focusedAgentId: null,
+        lastActivityAt: new Date().toISOString(),
+        appVisible: true,
+      };
+      client2.sendHeartbeat(computer);
+      await wait(100);
+
+      const attentionPromise = waitForAttentionRequired(client2, agent.id);
+      await client1.sendMessage(agent.id, "Say 'hello' and nothing else");
+      expect((await attentionPromise).shouldNotify).toBe(true);
+      expect(pushNotifications.sent).toEqual([]);
+
+      client2.sendHeartbeat({ ...computer, screenOff: true });
+      await expectOnePush(pushNotifications);
+    }, 120000);
+
+    test("does not push again when a computer that showed the alert closes the app", async () => {
+      client1 = await createClient(); // the sender, never a recipient: no heartbeat
+      client2 = await createClient(); // desktop app
+
+      const agent = await createAgent({ client: client1, title: "Closed App Test" });
+      client2.sendHeartbeat({
+        deviceType: "web",
+        focusedAgentId: null,
+        lastActivityAt: new Date().toISOString(),
+        appVisible: true,
+      });
+      await wait(100);
+
+      const attentionPromise = waitForAttentionRequired(client2, agent.id);
+      await client1.sendMessage(agent.id, "Say 'hello' and nothing else");
+      expect((await attentionPromise).shouldNotify).toBe(true);
+
+      await client2.close();
+      await wait(300);
+      expect(pushNotifications.sent).toEqual([]);
+    }, 120000);
+
     test("does not push an alert he read on the phone before he left the app", async () => {
       client1 = await createClient(); // the sender, never a recipient: no heartbeat
       client2 = await createClient(); // mobile

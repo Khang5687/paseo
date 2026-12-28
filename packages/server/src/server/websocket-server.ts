@@ -400,6 +400,14 @@ interface SocketClose {
   reason: string;
 }
 
+/**
+ * A client that leaves was alive until then. One that gives up a dead connection says 1001 too, but
+ * with a reason, which a browser that closes a page never gives.
+ */
+function closedInOrder({ code, reason }: SocketDetachDetails): boolean {
+  return code === 1000 || (code === 1001 && !stringifyCloseReason(reason));
+}
+
 interface SocketDetachDetails {
   code?: number;
   reason?: unknown;
@@ -5251,6 +5259,7 @@ export class VoiceAssistantWebSocketServer {
     this.connectedClientsNotifier.notify();
 
     if (connection.sockets.size === 0) {
+      this.unconfirmedAlerts.gone(connection.session, closedInOrder(details));
       if (connection.lifecycle === "ephemeral-plugin") {
         this.pluginSockets.delete(ws);
         await this.cleanupConnection(connection, "Plugin session disconnected", "disconnect");
@@ -5263,7 +5272,6 @@ export class VoiceAssistantWebSocketServer {
       }
       // Shutdown owns cleanup of reconnectable sessions, including sockets closed by close().
       if (this.connectionLifecycle === "stopping") return;
-      this.unconfirmedAlerts.gone(connection.session);
       this.incrementRuntimeCounter("sessionDisconnectedWaitingReconnect");
       if (connection.externalDisconnectCleanupTimeout) {
         clearTimeout(connection.externalDisconnectCleanupTimeout);
@@ -6060,6 +6068,7 @@ export class VoiceAssistantWebSocketServer {
       return {
         deviceType: "web",
         appVisible: false,
+        screenOff: false,
         focusedAgentId: null,
         focusedTerminalId: null,
         lastActivityAtMs: null,
@@ -6069,6 +6078,7 @@ export class VoiceAssistantWebSocketServer {
     return {
       deviceType: activity.deviceType,
       appVisible: activity.appVisible,
+      screenOff: activity.screenOff,
       focusedAgentId: activity.focusedAgentId,
       focusedTerminalId: activity.focusedTerminalId,
       lastActivityAtMs: activity.lastActivityAt.getTime(),
@@ -6085,8 +6095,8 @@ export class VoiceAssistantWebSocketServer {
   }
 
   /**
-   * Pushes an alert when the plan says so, or later when the phone that spoke against it turns out
-   * not to be open (`UnconfirmedAlerts`). A late push is only for what is still news.
+   * Pushes an alert when the plan says so, or later when the client that spoke against it turns out
+   * not to reach the user (`UnconfirmedAlerts`). A late push is only for what is still news.
    */
   private pushByPlan(
     plan: NotificationPlan,
@@ -6100,7 +6110,7 @@ export class VoiceAssistantWebSocketServer {
     }
     const index = plan.inAppRecipientIndex ?? plan.watchedOnIndex;
     const client = index === null ? undefined : clients[index];
-    if (client?.state.deviceType !== "mobile") return;
+    if (!client) return;
     const pushNews = async () => {
       if (await isNews()) await push();
     };
@@ -6110,10 +6120,10 @@ export class VoiceAssistantWebSocketServer {
       return;
     }
     this.unconfirmedAlerts.add(session, {
-      watched: plan.watchedOnIndex !== null,
+      shown: plan.watchedOnIndex !== null || client.state.deviceType === "web",
       push: pushNews,
     });
-    // The user can leave the app between the plan and this line.
+    // The user can leave between the plan and this line.
     this.heardFromClient(client.ws, session);
   }
 

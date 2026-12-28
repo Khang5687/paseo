@@ -221,6 +221,22 @@ describe("client activity tracker", () => {
     expect(client.latest().lastActivityAt).toBe(new Date(START_MS + 13_000).toISOString());
   });
 
+  it("tells the host once when the screen goes off, and again when it is back", () => {
+    const { tracker, client } = buildTracker();
+    tracker.notifyScreenOff(false);
+    expect(client.recordedHeartbeats).toHaveLength(0);
+
+    tracker.notifyScreenOff(true);
+    tracker.notifyScreenOff(true);
+    tracker.sendHeartbeat(); // after a reconnect
+    tracker.notifyScreenOff(false);
+    expect(client.recordedHeartbeats.map((sent) => sent.screenOff)).toEqual([
+      true,
+      true,
+      undefined,
+    ]);
+  });
+
   it("ignores failed system idle polls", () => {
     const { tracker, client, clock } = buildTracker();
     tracker.sendHeartbeat();
