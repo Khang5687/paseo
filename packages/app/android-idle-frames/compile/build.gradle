@@ -57,6 +57,14 @@ kotlin {
     }
 }
 
+// The Java file must see the Kotlin classes compiled here before the published ones.
+afterEvaluate {
+    tasks.named("compileReleaseJavaWithJavac") {
+        def kotlinClasses = tasks.named("compileReleaseKotlin").flatMap { it.destinationDirectory }
+        doFirst { classpath = files(kotlinClasses) + classpath }
+    }
+}
+
 tasks.register("idleFrameClasses", Jar) {
     dependsOn("compileReleaseKotlin", "compileReleaseJavaWithJavac")
     from(tasks.named("compileReleaseKotlin").map { it.destinationDirectory })
