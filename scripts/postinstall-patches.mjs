@@ -87,9 +87,19 @@ const patchedPackages = [
   // can be a few ms ahead of an already-queued VSYNC frameTimeNanos; unclamped negative runtime
   // feeds negative t into easing curves (such as Easing.out(Easing.exp)) and jumps backward for
   // one frame. Remove the timing hunks once upstream clamps withTiming runtime.
+  // Idle frames: mappers run when one starts, an input changes or a flush waits, not every frame.
+  // Backport of https://github.com/software-mansion/react-native-reanimated/pull/11372. Remove the
+  // mappers, core and animationsManager hunks, and the whole react-native-worklets patch below,
+  // when the installed releases include it.
   {
     nodeModulesPath: "node_modules/react-native-reanimated",
     patchPrefix: "react-native-reanimated+",
+  },
+  // Idle frames: the UI runtime asks for a frame only while something waits for one (the same PR,
+  // and #11431). queueMicrotask asks too: this version has no checkpoint after a synchronous call.
+  {
+    nodeModulesPath: "node_modules/react-native-worklets",
+    patchPrefix: "react-native-worklets+",
   },
   // The native chat timeline. The patch's header lists its hunks and the upstream issue.
   {
@@ -170,6 +180,10 @@ const patchedPackages = [
   // (e.g. Modal dismiss while touching, RNGH pinch takeover, or double ACTION_DOWN in
   // ReactRootView/ReactModalHostView) self-heals instead of leaving trackedTouchCount > 0 or stale
   // active contacts in touchBank. Remove once upstream React/React Native reconciles both.
+  // Android idle frames: the ReactAndroid hunks stop four callbacks that ask for a frame 60 times a
+  // second while nothing happens (react/react-native#58367). The app takes React Native compiled, so
+  // they reach it through packages/app/android-idle-frames: docs/android.md#idle-frames. Remove them
+  // when an installed release stops all four by itself.
   {
     nodeModulesPath: "node_modules/react-native",
     patchPrefix: "react-native+",

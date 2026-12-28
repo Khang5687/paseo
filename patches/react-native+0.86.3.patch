@@ -275,3 +275,579 @@ index c0b4d12..b4aab95 100644
          for (let i = 0; i < touchBank.length; i++) {
            const touchTrackToCheck = touchBank[i];
            if (touchTrackToCheck != null && touchTrackToCheck.touchActive) {
+diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedModule.kt b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedModule.kt
+--- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedModule.kt
++++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedModule.kt
+@@ -23,6 +23,7 @@
+ import com.facebook.react.bridge.buildReadableMap
+ import com.facebook.react.common.annotations.UnstableReactNativeAPI
+ import com.facebook.react.common.annotations.VisibleForTesting
++import com.facebook.react.fabric.FabricUIManager
+ import com.facebook.react.module.annotations.ReactModule
+ import com.facebook.react.modules.core.ReactChoreographer
+ import com.facebook.react.uimanager.GuardedFrameCallback
+@@ -205,6 +206,10 @@
+ 
+   private var initializedForFabric = false
+ 
++  // Fabric runs queued operations from didDispatchMountItems, so queueing one must arm a
++  // DISPATCH_UI frame even when no mount item is pending.
++  @Volatile private var fabricUIManager: FabricUIManager? = null
++
+   /**
+    * This method is used to notify the JS side that the user has stopped scrolling. With natively
+    * driven animation, we might have to force a resync between the Shadow Tree and the Native Tree.
+@@ -249,16 +254,19 @@
+   private fun addOperation(operation: UIThreadOperation) {
+     operation.batchNumber = currentBatchNumber
+     operations.add(operation)
++    fabricUIManager?.scheduleDispatchUIFrame()
+   }
+ 
+   private fun addUnbatchedOperation(operation: UIThreadOperation) {
+     operation.batchNumber = -1
+     operations.add(operation)
++    fabricUIManager?.scheduleDispatchUIFrame()
+   }
+ 
+   private fun addPreOperation(operation: UIThreadOperation) {
+     operation.batchNumber = currentBatchNumber
+     preOperations.add(operation)
++    fabricUIManager?.scheduleDispatchUIFrame()
+   }
+ 
+   // For FabricUIManager only
+@@ -299,6 +307,11 @@
+ 
+     preOperations.executeBatch(batchNumber, nodesManager)
+     operations.executeBatch(batchNumber, nodesManager)
++    // Batches wait a few dispatch frames (see above): keep the frames coming until they ran.
++    if (!operations.isEmpty || !preOperations.isEmpty) {
++      fabricUIManager?.scheduleDispatchUIFrame()
++    }
++    enqueueFrameCallbackIfAnimating()
+   }
+ 
+   // For non-FabricUIManager only (no-op since Fabric is the only supported UIManager)
+@@ -329,7 +342,9 @@
+         val reactApplicationContext = reactApplicationContextIfActiveOrWarn
+ 
+         if (reactApplicationContext != null) {
+-          nodesManagerRef.compareAndSet(null, NativeAnimatedNodesManager(reactApplicationContext))
++          val created = NativeAnimatedNodesManager(reactApplicationContext)
++          created.onAnimationStarted = Runnable { enqueueFrameCallback() }
++          nodesManagerRef.compareAndSet(null, created)
+         }
+       }
+ 
+@@ -339,7 +354,7 @@
+       nodesManagerRef.set(nodesManager)
+     }
+ 
+-  private var enqueuedAnimationOnFrame = false
++  @Volatile private var enqueuedAnimationOnFrame = false
+   private val animatedFrameCallback =
+       object : GuardedFrameCallback(reactContext) {
+         override fun doFrameGuarded(frameTimeNanos: Long) {
+@@ -350,14 +365,26 @@
+               nodesManager.runUpdates(frameTimeNanos)
+             }
+ 
+-            enqueueFrameCallback()
++            // Re-arm only while animations run. Operation batches and animations started by
++            // events re-arm it (enqueueFrameCallbackIfAnimating, onAnimationStarted).
++            enqueueFrameCallbackIfAnimating()
+           } catch (ex: Exception) {
+             throw RuntimeException(ex)
+           }
+         }
+       }
+ 
++  @UiThread
++  private fun enqueueFrameCallbackIfAnimating() {
++    if (nodesManagerRef.get()?.hasActiveAnimations() == true) {
++      enqueueFrameCallback()
++    }
++  }
++
+   private fun clearFrameCallback() {
++    if (!enqueuedAnimationOnFrame) {
++      return
++    }
+     reactChoreographer.removeFrameCallback(
+         ReactChoreographer.CallbackType.NATIVE_ANIMATED_MODULE,
+         animatedFrameCallback,
+@@ -404,6 +431,7 @@
+       val uiManager = UIManagerHelper.getUIManager(reactApplicationContext, UIManagerType.FABRIC)
+       if (uiManager != null) {
+         uiManager.addUIManagerEventListener(this)
++        fabricUIManager = uiManager as? FabricUIManager
+         initializedForFabric = true
+       }
+     }
+diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedNodesManager.kt b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedNodesManager.kt
+--- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedNodesManager.kt
++++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedNodesManager.kt
+@@ -87,6 +87,12 @@
+ 
+   public fun hasActiveAnimations(): Boolean = activeAnimations.size() > 0 || updatedNodes.size() > 0
+ 
++  /**
++   * Runs (on the UI thread) when an animation starts, so the owner can arm its frame callback. An
++   * event-driven tracking node can start one outside any frame or operation batch.
++   */
++  internal var onAnimationStarted: Runnable? = null
++
+   @UiThread
+   public fun createAnimatedNode(tag: Int, config: ReadableMap) {
+     if (animatedNodes.get(tag) != null) {
+@@ -248,6 +254,7 @@
+     animation.endCallback = endCallback
+     animation.animatedValue = node
+     activeAnimations.put(animationId, animation)
++    onAnimationStarted?.run()
+   }
+ 
+   @UiThread
+diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/FabricUIManager.java b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/FabricUIManager.java
+--- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/FabricUIManager.java
++++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/FabricUIManager.java
+@@ -103,6 +103,7 @@
+ import java.util.Set;
+ import java.util.concurrent.ConcurrentLinkedQueue;
+ import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.atomic.AtomicBoolean;
+ 
+ /**
+  * We instruct ProGuard not to strip out any fields or methods, because many of these methods are
+@@ -206,7 +207,7 @@
+    */
+   private volatile boolean mDestroyed = false;
+ 
+-  private boolean mDriveCxxAnimations = false;
++  private volatile boolean mDriveCxxAnimations = false;
+ 
+   private @Nullable ViewTransitionSnapshotManager mViewTransitionSnapshotManager;
+ 
+@@ -419,6 +420,8 @@
+   @SuppressWarnings("unused")
+   public void onRequestEventBeat() {
+     mEventDispatcher.dispatchAllEvents();
++    // Keeps frames coming while JavaScript renders its answer, so views are preallocated for it.
++    mDispatchUIFrameCallback.schedule();
+   }
+ 
+   @AnyThread
+@@ -514,6 +517,7 @@
+     if (ReactNativeNewArchitectureFeatureFlags.useFabricInterop()) {
+       InteropUIBlockListener listener = getInteropUIBlockListener();
+       listener.addUIBlock(block);
++      mDispatchUIFrameCallback.schedule();
+     }
+   }
+ 
+@@ -525,6 +529,7 @@
+     if (ReactNativeNewArchitectureFeatureFlags.useFabricInterop()) {
+       InteropUIBlockListener listener = getInteropUIBlockListener();
+       listener.prependUIBlock(block);
++      mDispatchUIFrameCallback.schedule();
+     }
+   }
+ 
+@@ -1001,6 +1006,7 @@
+       }
+     } else {
+       mPendingReactRevisionMerges.add(surfaceId);
++      mDispatchUIFrameCallback.schedule();
+     }
+   }
+ 
+@@ -1227,6 +1233,8 @@
+           mSynchronousEvents.add(new SynchronousEvent(surfaceId, reactTag, eventName));
+       if (firstEventForFrame) {
+         eventEmitter.dispatchEventSynchronously(eventName, params, eventTimestamp);
++        // mSynchronousEvents is cleared at the end of the next DISPATCH_UI frame.
++        mDispatchUIFrameCallback.schedule();
+       }
+     } else {
+       if (canCoalesceEvent) {
+@@ -1426,6 +1434,18 @@
+   @AnyThread
+   public void onAnimationStarted() {
+     mDriveCxxAnimations = true;
++    // A C++ animation may start while the DISPATCH_UI callback is idle; arm it for the first tick.
++    mDispatchUIFrameCallback.schedule();
++  }
++
++  /**
++   * Arms the DISPATCH_UI frame callback for at least one frame. For producers whose work runs in
++   * that frame without queueing a mount item (NativeAnimatedModule operations run from
++   * didDispatchMountItems). Safe to call from any thread.
++   */
++  @AnyThread
++  public void scheduleDispatchUIFrame() {
++    mDispatchUIFrameCallback.schedule();
+   }
+ 
+   // Called from Binding.cpp
+@@ -1511,6 +1531,12 @@
+         listener.didDispatchMountItems(FabricUIManager.this);
+       }
+     }
++
++    @Override
++    public void onItemsQueued() {
++      // Items may be queued from any thread while the DISPATCH_UI callback is idle.
++      mDispatchUIFrameCallback.schedule();
++    }
+   }
+ 
+   /**
+@@ -1537,24 +1563,45 @@
+ 
+     private volatile boolean mIsMountingEnabled = true;
+ 
+-    @ThreadConfined(UI)
+-    private boolean mShouldSchedule = false;
++    private volatile boolean mShouldSchedule = false;
+ 
+-    @ThreadConfined(UI)
+-    private boolean mIsScheduled = false;
++    private volatile boolean mIsScheduled = false;
++
++    private final AtomicBoolean mScheduleTaskPending = new AtomicBoolean(false);
++
++    /** Frames to run after the last request: C++ queues views to preallocate without asking. */
++    private static final int LINGER_FRAMES = 15;
++
++    private volatile int mFramesLeft = 0;
+ 
+     private DispatchUIFrameCallback(ReactContext reactContext) {
+       super(reactContext);
+     }
+ 
+-    @UiThread
+-    @ThreadConfined(UI)
+-    private void schedule() {
+-      if (!mIsScheduled && mShouldSchedule) {
+-        mIsScheduled = true;
+-        ReactChoreographer.getInstance()
+-            .postFrameCallback(ReactChoreographer.CallbackType.DISPATCH_UI, this);
++    @AnyThread
++    void schedule() {
++      mFramesLeft = LINGER_FRAMES;
++      post();
++    }
++
++    @AnyThread
++    private void post() {
++      if (mIsScheduled || !mShouldSchedule) {
++        return;
++      }
++      if (!UiThreadUtil.isOnUiThread()) {
++        if (mScheduleTaskPending.compareAndSet(false, true)) {
++          UiThreadUtil.runOnUiThread(
++              () -> {
++                mScheduleTaskPending.set(false);
++                post();
++              });
++        }
++        return;
+       }
++      mIsScheduled = true;
++      ReactChoreographer.getInstance()
++          .postFrameCallback(ReactChoreographer.CallbackType.DISPATCH_UI, this);
+     }
+ 
+     @UiThread
+@@ -1567,8 +1614,10 @@
+     @UiThread
+     @ThreadConfined(UI)
+     void pause() {
+-      ReactChoreographer.getInstance()
+-          .removeFrameCallback(ReactChoreographer.CallbackType.DISPATCH_UI, this);
++      if (mIsScheduled) {
++        ReactChoreographer.getInstance()
++            .removeFrameCallback(ReactChoreographer.CallbackType.DISPATCH_UI, this);
++      }
+       mShouldSchedule = false;
+       mIsScheduled = false;
+     }
+@@ -1627,7 +1676,20 @@
+         mIsMountingEnabled = false;
+         throw ex;
+       } finally {
+-        schedule();
++        // Ask for the next frame only while work remains: pending items (pre-mount items can spill
++        // over a frame), a C++ animation driven from this callback, or a request a moment ago.
++        // Producers ask through onItemsQueued, onAnimationStarted, onRequestEventBeat and
++        // scheduleDispatchUIFrame.
++        boolean linger = mFramesLeft > 0;
++        if (linger) {
++          mFramesLeft--;
++        }
++        if (linger
++            || mMountItemDispatcher.hasPendingItems()
++            || mDriveCxxAnimations
++            || ReactNativeFeatureFlags.cxxNativeAnimatedEnabled()) {
++          post();
++        }
+       }
+ 
+       mSynchronousEvents.clear();
+diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/MountItemDispatcher.kt b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/MountItemDispatcher.kt
+--- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/MountItemDispatcher.kt
++++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/MountItemDispatcher.kt
+@@ -34,6 +34,10 @@
+   private val mountItems: Queue<MountItem> = ConcurrentLinkedQueue()
+   private val preMountItems: Queue<MountItem> = ConcurrentLinkedQueue()
+ 
++  /** @return true while mount items, pre-mount items or view commands are pending */
++  fun hasPendingItems(): Boolean =
++      !viewCommandMountItems.isEmpty() || !mountItems.isEmpty() || !preMountItems.isEmpty()
++
+   private var inDispatch: Boolean = false
+   var batchedExecutionTime: Long = 0L
+     private set
+@@ -49,10 +53,12 @@
+     } else {
+       mountItems.add(mountItem)
+     }
++    itemDispatchListener.onItemsQueued()
+   }
+ 
+   fun addMountItem(mountItem: MountItem) {
+     mountItems.add(mountItem)
++    itemDispatchListener.onItemsQueued()
+   }
+ 
+   fun addPreAllocateMountItem(mountItem: MountItem) {
+@@ -62,6 +68,7 @@
+     // both to queue, to drain, and to execute.
+     if (!mountingManager.surfaceIsStopped(mountItem.getSurfaceId())) {
+       preMountItems.add(mountItem)
++      itemDispatchListener.onItemsQueued()
+     } else if (FabricUIManager.IS_DEVELOPMENT_ENVIRONMENT) {
+       FLog.e(
+           TAG,
+@@ -399,6 +406,9 @@
+     fun didMountItems(mountItems: List<MountItem>?)
+ 
+     fun didDispatchMountItems()
++
++    /** Called from any thread whenever an item is queued. */
++    fun onItemsQueued()
+   }
+ 
+   private companion object {
+diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/modules/core/JavaTimerManager.kt b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/modules/core/JavaTimerManager.kt
+--- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/modules/core/JavaTimerManager.kt
++++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/modules/core/JavaTimerManager.kt
+@@ -56,7 +56,25 @@
+   private val timerFrameCallback = TimerFrameCallback()
+   private val idleFrameCallback = IdleFrameCallback()
+   private var currentIdleCallbackRunnable: IdleCallbackRunnable? = null
+-  private var frameCallbackPosted = false
++  // Armed: either the frame callback is posted or a delayed wake will post it. Written under
++  // timerGuard where createTimer must observe it.
++  @Volatile private var frameCallbackPosted = false
++  // Target time (ms, nanoTime base) of the delayed wake, or 0 while the frame callback is posted.
++  private var wakeAtMillis = 0L
++  // UI-thread only: the delayed wake is pending in the UI handler.
++  private var delayedWakePending = false
++  private val delayedWake = Runnable {
++    delayedWakePending = false
++    if (isPaused.get() && !isRunningTasks.get()) {
++      synchronized(timerGuard) { frameCallbackPosted = false }
++    } else {
++      synchronized(timerGuard) { wakeAtMillis = 0L }
++      reactChoreographer.postFrameCallback(
++          ReactChoreographer.CallbackType.TIMERS_EVENTS,
++          timerFrameCallback,
++      )
++    }
++  }
+   private var frameIdleCallbackPosted = false
+   private var sendIdleEvents = false
+ 
+@@ -128,23 +146,43 @@
+   }
+ 
+   private fun setChoreographerCallback() {
+-    if (!frameCallbackPosted) {
++    if (delayedWakePending) {
++      // A timer is due before the delayed wake: tick on the next frame instead.
++      UiThreadUtil.getUiThreadHandler().removeCallbacks(delayedWake)
++      delayedWakePending = false
++      synchronized(timerGuard) { wakeAtMillis = 0L }
++      reactChoreographer.postFrameCallback(
++          ReactChoreographer.CallbackType.TIMERS_EVENTS,
++          timerFrameCallback,
++      )
++    } else if (!frameCallbackPosted) {
++      synchronized(timerGuard) {
++        frameCallbackPosted = true
++        wakeAtMillis = 0L
++      }
+       reactChoreographer.postFrameCallback(
+           ReactChoreographer.CallbackType.TIMERS_EVENTS,
+           timerFrameCallback,
+       )
+-      frameCallbackPosted = true
+     }
+   }
+ 
+   private fun clearFrameCallback() {
+     val headlessJsTaskContext = HeadlessJsTaskContext.getInstance(reactApplicationContext)
+     if (frameCallbackPosted && isPaused.get() && !headlessJsTaskContext.hasActiveTasks()) {
+-      reactChoreographer.removeFrameCallback(
+-          ReactChoreographer.CallbackType.TIMERS_EVENTS,
+-          timerFrameCallback,
+-      )
+-      frameCallbackPosted = false
++      if (delayedWakePending) {
++        UiThreadUtil.getUiThreadHandler().removeCallbacks(delayedWake)
++        delayedWakePending = false
++      } else {
++        reactChoreographer.removeFrameCallback(
++            ReactChoreographer.CallbackType.TIMERS_EVENTS,
++            timerFrameCallback,
++        )
++      }
++      synchronized(timerGuard) {
++        frameCallbackPosted = false
++        wakeAtMillis = 0L
++      }
+     }
+   }
+ 
+@@ -182,9 +220,16 @@
+   public open fun createTimer(timerId: Int, delay: Long, repeat: Boolean) {
+     val initialTargetTime = nanoTime() / 1000000 + delay
+     val timer = Timer(timerId, initialTargetTime, delay.toInt(), repeat)
++    val needsWake: Boolean
+     synchronized(timerGuard) {
+       timers.add(timer)
+       timerIdsToTimers.put(timerId, timer)
++      // The callback disarms when the queue drains and sleeps until the earliest timer; arm it
++      // when this timer is due sooner than that.
++      needsWake = !frameCallbackPosted || (wakeAtMillis != 0L && initialTargetTime < wakeAtMillis)
++    }
++    if (needsWake && (!isPaused.get() || isRunningTasks.get())) {
++      UiThreadUtil.runOnUiThread { setChoreographerCallback() }
+     }
+   }
+ 
+@@ -289,9 +334,12 @@
+     /** Calls all timers that have expired since the last time this frame callback was called. */
+     override fun doFrame(frameTimeNanos: Long) {
+       if (isPaused.get() && !isRunningTasks.get()) {
++        synchronized(timerGuard) { frameCallbackPosted = false }
+         return
+       }
+       val frameTimeMillis = frameTimeNanos / 1000000
++      var hasPendingTimers = false
++      var sleepMillis = 0L
+       synchronized(timerGuard) {
+         while (!timers.isEmpty() && timers.peek()!!.targetTime < frameTimeMillis) {
+           var timer = timers.poll()
+@@ -309,12 +357,30 @@
+             timerIdsToTimers.remove(timer.timerId)
+           }
+         }
++        // Tick every frame only while a timer is due within the next frame; otherwise sleep until
++        // one frame before the earliest timer, or disarm when none is queued.
++        val next = timers.peek()
++        if (next == null) {
++          frameCallbackPosted = false
++        } else {
++          hasPendingTimers = true
++          sleepMillis = next.targetTime - frameTimeMillis - FRAME_DURATION_MS.toLong()
++          wakeAtMillis = if (sleepMillis > FRAME_DURATION_MS) next.targetTime else 0L
++        }
+       }
+       timersToCall?.let { timers ->
+         javaScriptTimerExecutor.callTimers(timers)
+         timersToCall = null
+       }
+-      reactChoreographer.postFrameCallback(ReactChoreographer.CallbackType.TIMERS_EVENTS, this)
++      if (!hasPendingTimers) {
++        return
++      }
++      if (sleepMillis > FRAME_DURATION_MS) {
++        delayedWakePending = true
++        UiThreadUtil.getUiThreadHandler().postDelayed(delayedWake, sleepMillis)
++      } else {
++        reactChoreographer.postFrameCallback(ReactChoreographer.CallbackType.TIMERS_EVENTS, this)
++      }
+     }
+   }
+ 
+diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/uimanager/events/FabricEventDispatcher.kt b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/uimanager/events/FabricEventDispatcher.kt
+--- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/uimanager/events/FabricEventDispatcher.kt
++++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/uimanager/events/FabricEventDispatcher.kt
+@@ -115,43 +115,28 @@
+ 
+   override fun onHostResume() {
+     scheduleDispatchOfBatchedEvents()
+-    currentFrameCallback.resume()
+   }
+ 
+-  override fun onHostPause() {
+-    cancelDispatchOfBatchedEvents()
+-  }
++  override fun onHostPause() = Unit
+ 
+-  override fun onHostDestroy() {
+-    cancelDispatchOfBatchedEvents()
+-  }
++  override fun onHostDestroy() = Unit
+ 
+-  fun invalidate() {
+-    UiThreadUtil.runOnUiThread { cancelDispatchOfBatchedEvents() }
+-  }
++  fun invalidate() = Unit
+ 
+   @Deprecated("Private API, should only be used when the concrete implementation is known.")
+   override fun onCatalystInstanceDestroyed() {
+     invalidate()
+   }
+ 
+-  private fun cancelDispatchOfBatchedEvents() {
+-    UiThreadUtil.assertOnUiThread()
+-    currentFrameCallback.stop()
+-  }
+-
+   private inner class ScheduleDispatchFrameCallback : Choreographer.FrameCallback {
+     @Volatile private var isFrameCallbackDispatchScheduled = false
+-    private var shouldStop = false
+ 
+     override fun doFrame(frameTimeNanos: Long) {
+       UiThreadUtil.assertOnUiThread()
+ 
+-      if (shouldStop) {
+-        isFrameCallbackDispatchScheduled = false
+-      } else {
+-        dispatchBatchedEvents()
+-      }
++      // One frame per request: events are dispatched as they are emitted, so the frame only has to
++      // tell the batch listeners once. The next event, from Java or C++, asks for its own frame.
++      isFrameCallbackDispatchScheduled = false
+ 
+       Systrace.beginSection(Systrace.TRACE_TAG_REACT, "BatchEventDispatchedListeners")
+       try {
+@@ -163,14 +148,6 @@
+       }
+     }
+ 
+-    fun stop() {
+-      shouldStop = true
+-    }
+-
+-    fun resume() {
+-      shouldStop = false
+-    }
+-
+     fun maybeDispatchBatchedEvents() {
+       if (!isFrameCallbackDispatchScheduled) {
+         isFrameCallbackDispatchScheduled = true

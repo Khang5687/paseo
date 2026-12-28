@@ -1,0 +1,104 @@
+// Compiles React Native's patched files against its published package and writes ../classes.jar and
+// ../classes.json. Run by .github/workflows/android-idle-frames.yml.
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
+plugins {
+    id("com.android.library")
+    id("org.jetbrains.kotlin.android")
+}
+
+def reactNative = file("../../../../node_modules/react-native")
+def version = new JsonSlurper().parse(new File(reactNative, "package.json")).version
+def sourceRoot = "ReactAndroid/src/main/java"
+def patched = file("../../../../patches/react-native+${version}.patch").readLines()
+    .findAll { it.startsWith("+++ b/node_modules/react-native/${sourceRoot}/") }
+    .collect { it.substring("+++ b/node_modules/react-native/${sourceRoot}/".length()) }
+    .sort()
+
+// Only the patched files: everything else comes compiled, from the package.
+def patchedSources = file("build/patched")
+delete(patchedSources)
+copy {
+    from(new File(reactNative, sourceRoot)) { include(patched) }
+    into(patchedSources)
+}
+
+android {
+    namespace = "sh.paseo.idleframes"
+    compileSdk = 36
+    defaultConfig { minSdk = 24 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    sourceSets.main.java.srcDirs = [patchedSources]
+}
+
+dependencies {
+    compileOnly("com.facebook.react:react-android:${version}")
+    compileOnly("com.google.code.findbugs:jsr305:3.0.2")
+    compileOnly("com.facebook.infer.annotation:infer-annotation:0.18.0")
+}
+
+def publishedClasses = {
+    configurations.releaseCompileClasspath.incoming.artifactView {
+        attributes { attribute(Attribute.of("artifactType", String), "android-classes-jar") }
+    }.files.files.find { it.path.contains("react-android") }
+}
+
+// `internal` names carry the module's name, with "_release" added by the plugin, and only a friend may
+// use them.
+kotlin {
+    jvmToolchain(17)
+    compilerOptions {
+        moduleName = "ReactAndroid"
+        freeCompilerArgs.add("-Xjvm-default=all")
+        freeCompilerArgs.addAll(provider {
+            ["-Xfriend-paths=" + publishedClasses()]
+        })
+    }
+}
+
+// The Java file must see the Kotlin classes compiled here before the published ones.
+afterEvaluate {
+    tasks.named("compileReleaseJavaWithJavac") {
+        def kotlinClasses = tasks.named("compileReleaseKotlin").flatMap { it.destinationDirectory }
+        doFirst { classpath = files(kotlinClasses) + classpath }
+    }
+}
+
+tasks.register("idleFrameClasses", Jar) {
+    dependsOn("compileReleaseKotlin", "compileReleaseJavaWithJavac")
+    from(tasks.named("compileReleaseKotlin").map { it.destinationDirectory })
+    from(tasks.named("compileReleaseJavaWithJavac").map { it.destinationDirectory })
+    include("com/facebook/**/*.class")
+    archiveFileName = "classes.jar"
+    destinationDirectory = file("..")
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    doLast {
+        // React Native's other classes call these by name, so nothing they can call may be missing.
+        def callable = { File jar, String name ->
+            def output = new ByteArrayOutputStream()
+            def result = ["javap", "-package", "-s", "-cp", jar.path, name].execute()
+            result.waitForProcessOutput(output, System.err)
+            assert result.exitValue() == 0 : "javap found no ${name} in ${jar}"
+            output.toString().readLines().findAll { it.contains("(") && !(it =~ /(access|lambda)\$/) }.collect { it.trim() } as Set
+        }
+        def official = publishedClasses()
+        patched.collect { it.replaceAll(/\.\w+$/, "").replace("/", ".") }.each { name ->
+            def missing = callable(official, name) - callable(archiveFile.get().asFile, name)
+            if (missing) throw new GradleException("${name} lost ${missing}")
+        }
+        def sources = patched.collect { "${sourceRoot}/${it}".toString() }
+        def digest = MessageDigest.getInstance("SHA-256")
+        sources.each { digest.update(new File(reactNative, it).bytes) }
+        file("../classes.json").text = JsonOutput.prettyPrint(JsonOutput.toJson([
+            reactNative: version,
+            sourcesSha256: digest.digest().encodeHex().toString(),
+            sources: sources,
+        ])) + "\n"
+    }
+}
