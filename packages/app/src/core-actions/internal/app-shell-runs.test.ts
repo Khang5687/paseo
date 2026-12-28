@@ -36,6 +36,8 @@ interface ShellState {
   waitingStops?: Record<string, WaitingStop[]>;
   /** The chat he looks at when the test starts. */
   agentOnScreen?: string;
+  /** Native: a box never has the keyboard. */
+  isNative?: boolean;
   overrides?: ShortcutOverrides;
 }
 
@@ -62,8 +64,9 @@ function createShell(state: ShellState = {}) {
     },
     findWaitingStops: (target) => state.waitingStops?.[target.workspaceId] ?? [],
     agentIdsOnScreen: () => (agentOnScreen ? [agentOnScreen] : []),
+    boxesTakeKeyboard: !state.isNative,
     isWaitingBoxHere: (box) => box.agentId === agentOnScreen,
-    isInWaitingBox: (box) => box === focusedBox,
+    isInWaitingBox: (box) => !state.isNative && box === focusedBox,
     focusWaitingBox: (box) => {
       focusedBox = box;
       did.push(["focus-box", box]);
@@ -315,6 +318,17 @@ describe("workspace.waiting.next", () => {
       "c2",
       "c1",
       "c2",
+    ]);
+  });
+
+  it("goes on from chat to chat where no box takes the keyboard", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const both = { ...permission, kind: "questions" } as const;
+    const stops = { ...waitingStops, "ws-5": [at(permission), at(both), command("c1")] };
+    expect(pressNext({ waitingStops: stops, isNative: true }, 3).visited).toEqual([
+      "agent-5",
+      "c1",
+      "agent-9",
     ]);
   });
 

@@ -7,20 +7,28 @@ export interface WaitingStop {
   box: WaitingBoxAddress | null;
 }
 
-/** The chat "next" went to last. A chat he opened himself is not one he has gone through to. */
+/**
+ * The chat "next" went to last. One he opened himself is not among those he went through, unless it
+ * is this same chat again: nothing clears it when he leaves.
+ */
 let cameTo: string | null = null;
 
 export function rememberStop(agentId: string | null): void {
   cameTo = agentId;
 }
 
-/** Where he stands without a box to say so: at the chat on screen that "next" brought him to. */
-export function findStopWithoutBox(
+/**
+ * Where he stands without the keyboard in a box to say so: at the chat on screen that "next"
+ * brought him to. Native gives no box the keyboard, so there that goes for a chat with a box too.
+ */
+export function findStopWithoutKeyboard(
   stops: readonly WaitingStop[],
   shownAgentIds: readonly string[],
+  boxesTakeKeyboard: boolean,
 ): number {
-  return stops.findIndex(
-    ({ agentId, box }) => !box && agentId === cameTo && shownAgentIds.includes(agentId),
+  return stops.findLastIndex(
+    ({ agentId, box }) =>
+      agentId === cameTo && shownAgentIds.includes(agentId) && !(box && boxesTakeKeyboard),
   );
 }
 

@@ -3,7 +3,7 @@ import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messa
 import { useOutboxStore } from "@/composer/outbox/store";
 import { useSessionStore, type Agent, type SessionState } from "@/stores/session-store";
 import { buildThreadAgentIndex } from "@/subagents/policies";
-import { findWaitingChat, findWaitingStops, goOnByTouch } from "./find";
+import { asksOffScreen, findWaitingChat, findWaitingStops, goOnByTouch } from "./find";
 import { rememberStop } from "./stops";
 
 const TARGET = { serverId: "omen", workspaceId: "w" };
@@ -73,6 +73,11 @@ const listStops = () =>
     stop.box ? `${stop.agentId}: ${stop.box.kind}` : stop.agentId,
   );
 
+function answer(agentId: string): void {
+  const sent = { id: "m", serverId: "omen", agentId, questionIds: ["q"], failure: null };
+  useOutboxStore.setState({ entries: { m: sent }, waiting: { m: true } } as never);
+}
+
 describe("a waiting workspace", () => {
   test("opens at the chat whose command waits, which has no box", () => {
     showChats({ shown: {}, build: { ownerTodos: [command] } });
@@ -97,11 +102,6 @@ describe("a waiting workspace", () => {
     expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "older" });
     expect(listStops()).toEqual(["older: questions", "newer: questions"]);
   });
-
-  function answer(agentId: string): void {
-    const sent = { id: "m", serverId: "omen", agentId, questionIds: ["q"], failure: null };
-    useOutboxStore.setState({ entries: { m: sent }, waiting: { m: true } } as never);
-  }
 
   test("goes on to the other question while the first one's answer is on its way", () => {
     showChats({
@@ -182,6 +182,26 @@ describe("Next for you, by touch", () => {
     showChats({ runs: { ownerTodos: [command] } });
     expect(tap("runs", 1)).toEqual(["elsewhere"]);
     expect(tap("runs", 1, [TARGET])).toEqual([null]);
+  });
+
+  test("shows only while a tap has a chat to go to", () => {
+    showChats({
+      shown: {},
+      asks: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
+    });
+    expect(asksOffScreen(TARGET, ["shown"])).toBe(true);
+    expect(asksOffScreen(TARGET, ["asks"])).toBe(false);
+    // The host is away, so its row still says that the chat asks.
+    answer("asks");
+    expect(asksOffScreen(TARGET, ["shown"])).toBe(false);
+    expect(tap("shown", 1, [TARGET])).toEqual([null]);
+
+    showChats({
+      shown: {},
+      sub: { parentAgentId: "shown", createdAt: new Date(0), pendingPermissions: [box] },
+    });
+    expect(asksOffScreen(TARGET, ["shown"])).toBe(true);
+    expect(tap("shown", 1, [TARGET])).toEqual(["sub"]);
   });
 
   test("goes round in the open workspace when no other one waits", () => {

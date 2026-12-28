@@ -17,11 +17,12 @@ import { nextChatByTouch, rememberStop, type WaitingStop } from "./stops";
 /** The workspace as Needs you shows it now, without what he answered a moment ago. */
 function findListedChat({ serverId, workspaceId }: JumpTarget): NeedsYouChat | undefined {
   const session = useSessionStore.getState().sessions[serverId];
-  if (!session) return undefined;
-  return withoutAnswersOnTheWay(
-    listNeedsYouChats({ [serverId]: session }),
-    getQuestionsOnTheWay(),
-  ).find((entry) => entry.workspaceId === workspaceId);
+  const workspace = session?.workspaces.get(workspaceId);
+  if (!session || !workspace) return undefined;
+  // Only this one: Next for you looks on every change of the session.
+  const workspaces = new Map([[workspaceId, workspace]]);
+  const listed = listNeedsYouChats({ [serverId]: { ...session, workspaces } });
+  return withoutAnswersOnTheWay(listed, getQuestionsOnTheWay())[0];
 }
 
 /** Opens a waiting workspace at the chat that asks: the one its sidebar row stands for. */
@@ -57,6 +58,11 @@ export function findWaitingStops({ serverId, workspaceId }: JumpTarget): Waiting
     ...stops.filter(({ agentId }) => agentId === first),
     ...stops.filter(({ agentId }) => agentId !== first),
   ];
+}
+
+/** Whether a tap on Next for you has a chat to go to in the open workspace. */
+export function asksOffScreen(open: JumpTarget, shownAgentIds: readonly string[]): boolean {
+  return findWaitingStops(open).some(({ agentId }) => !shownAgentIds.includes(agentId));
 }
 
 /**

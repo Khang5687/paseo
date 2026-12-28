@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useShallow } from "zustand/shallow";
-import { listOtherWaiting } from "@/components/sidebar/jump-targets";
+import { isWaitingWorkspace, listOtherWaiting } from "@/components/sidebar/jump-targets";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useWaitingWorkspaces } from "@/hooks/use-waiting-workspaces";
+import { useQuestionsOnTheWay } from "@/questions/on-the-way";
 import { selectOpenWorkspaceAgentIds } from "@/screens/workspace/visible-agent-ids";
 import {
   navigateToWorkspace,
@@ -15,8 +16,7 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { getStatusDotColor } from "@/utils/status-dot-color";
-import { goOnByTouch } from "@/waiting-focus/find";
-import { listAskers } from "@/workspace-status/asking-chats";
+import { asksOffScreen, goOnByTouch } from "@/waiting-focus/find";
 
 const NO_AGENT_IDS: string[] = [];
 
@@ -40,15 +40,13 @@ export function NextWaitingButton({ onNavigate }: { onNavigate: () => void }) {
         : NO_AGENT_IDS,
     ),
   );
-  const asksOffScreen = useSessionStore((state) => {
-    const session = openWorkspace ? state.sessions[openWorkspace.serverId] : undefined;
-    if (!session || !openWorkspace) return false;
-    const askers = listAskers(session, openWorkspace.workspaceId);
-    return askers.some((agentId) => !shownAgentIds.includes(agentId));
-  });
+  // Not in the session: an answer that waits for its host takes its question out of the count.
+  useQuestionsOnTheWay();
+  const openAsks = openWorkspace !== null && isWaitingWorkspace(waiting, openWorkspace);
+  const moreHere = useSessionStore(() => openAsks && asksOffScreen(openWorkspace, shownAgentIds));
   const others = useMemo(
-    () => listOtherWaiting(waiting, openWorkspace, asksOffScreen),
-    [asksOffScreen, openWorkspace, waiting],
+    () => listOtherWaiting(waiting, openWorkspace, moreHere),
+    [moreHere, openWorkspace, waiting],
   );
   const handlePress = useCallback(() => {
     const next = goOnByTouch({ waiting, open: openWorkspace, shownAgentIds });

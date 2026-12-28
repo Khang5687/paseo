@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { useActionHandler, useActionRegistry } from "@/actions";
 import { getDisplayPlatform, useKeybindings } from "@/keyboard";
 import { returnFocusToMessageBox } from "@/keyboard/focus-return";
+import { isWeb } from "@/constants/platform";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import {
   useGetCurrentRouteLocation,
@@ -133,6 +134,7 @@ export function useAppShellActions({
       selectOpenWorkspaceAgentIds(useWorkspaceLayoutStore.getState(), workspace, {
         focusedPaneOnly: true,
       }),
+    boxesTakeKeyboard: isWeb,
     isWaitingBoxHere,
     isInWaitingBox,
     focusWaitingBox: (box) => focusWaitingBox(box, returnFocusToMessageBox),

@@ -13,7 +13,7 @@ import {
   type SidebarShortcutWorkspaceTarget,
 } from "@/utils/sidebar-shortcuts";
 import type { WaitingBoxAddress } from "@/waiting-focus";
-import { findStopWithoutBox, rememberStop, type WaitingStop } from "@/waiting-focus/stops";
+import { findStopWithoutKeyboard, rememberStop, type WaitingStop } from "@/waiting-focus/stops";
 
 const DECLINED: ActionDeclined = { handled: false };
 
@@ -58,6 +58,8 @@ export interface AppShell {
   findWaitingStops(target: SidebarShortcutWorkspaceTarget): readonly WaitingStop[];
   /** The chat in the focused pane of the open workspace, if it shows one. */
   agentIdsOnScreen(workspace: SidebarShortcutWorkspaceTarget): readonly string[];
+  /** False on native, where a box never has the keyboard. */
+  boxesTakeKeyboard: boolean;
   /** Whether the box belongs to the chat on screen. */
   isWaitingBoxHere(box: WaitingBoxAddress): boolean;
   isInWaitingBox(box: WaitingBoxAddress): boolean;
@@ -111,7 +113,7 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
     const onScreen = shell.agentIdsOnScreen(current);
     const isAt = (test: (box: WaitingBoxAddress) => boolean) => (stop: WaitingStop) =>
       stop.box !== null && test(stop.box);
-    let at = findStopWithoutBox(stops, onScreen);
+    let at = findStopWithoutKeyboard(stops, onScreen, shell.boxesTakeKeyboard);
     if (at === -1) at = stops.findIndex(isAt((box) => shell.isInWaitingBox(box)));
     if (at !== -1) return { stops, next: stops[at + 1] };
     const next =
