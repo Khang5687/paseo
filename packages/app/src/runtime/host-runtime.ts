@@ -4075,6 +4075,34 @@ export class HostRuntimeStore {
     this.closeSocketsNow();
   }
 
+  /**
+   * Waits for the host's link and brings a chat up to date that is not on the screen, with its own
+   * row. A tap on the chat meanwhile joins the question.
+   */
+  async readAgentNews(serverId: string, agentId: string, signal: AbortSignal): Promise<void> {
+    await this.whenOnline(serverId, signal);
+    const directory = this.directorySyncByServer.get(serverId);
+    const timelines = useSessionStore.getState().sessions[serverId]?.viewedTimelineSync;
+    if (!directory || !timelines) throw new Error(`No open session for host ${serverId}`);
+    await timelines.readAhead(agentId, (request) => directory.fetchTimeline(agentId, request));
+  }
+
+  private whenOnline(serverId: string, signal: AbortSignal): Promise<void> {
+    const isOnline = () => isHostRuntimeConnected(this.getSnapshot(serverId));
+    if (isOnline()) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const unsubscribe = this.subscribe(serverId, () => {
+        if (!isOnline()) return;
+        unsubscribe();
+        resolve();
+      });
+      signal.addEventListener("abort", () => {
+        unsubscribe();
+        reject(new Error(`Host ${serverId} did not come online`));
+      });
+    });
+  }
+
   runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {
     if (serverId) {
       return this.controllers.get(serverId)?.runProbeCycleNow(options) ?? Promise.resolve();
@@ -4193,34 +4221,6 @@ export class HostRuntimeStore {
       if (owner?.applyTimelineResponse(page, { readAhead: true }) === "applied") return;
       await this.fetchAgentTimelinePage(serverId, agentId, request);
     };
-  }
-
-  /**
-   * Waits for the host's link and brings a chat up to date that is not on the screen, with its own
-   * row. A tap on the chat meanwhile joins the question.
-   */
-  async readAgentNews(serverId: string, agentId: string, signal: AbortSignal): Promise<void> {
-    await this.whenOnline(serverId, signal);
-    const directory = this.directorySyncByServer.get(serverId);
-    const timelines = useSessionStore.getState().sessions[serverId]?.viewedTimelineSync;
-    if (!directory || !timelines) throw new Error(`No open session for host ${serverId}`);
-    await timelines.readAhead(agentId, (request) => directory.fetchTimeline(agentId, request));
-  }
-
-  private whenOnline(serverId: string, signal: AbortSignal): Promise<void> {
-    const isOnline = () => isHostRuntimeConnected(this.getSnapshot(serverId));
-    if (isOnline()) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      const unsubscribe = this.subscribe(serverId, () => {
-        if (!isOnline()) return;
-        unsubscribe();
-        resolve();
-      });
-      signal.addEventListener("abort", () => {
-        unsubscribe();
-        reject(new Error(`Host ${serverId} did not come online`));
-      });
-    });
   }
 
   createViewedTimelineOwner(
