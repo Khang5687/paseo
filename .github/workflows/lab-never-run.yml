@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ["server main", "server fixed"]
+        job: ["server 752", "server 752 fixed"]
     env:
       JOB: ${{ matrix.job }}
     steps:
@@ -25,11 +25,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - if: matrix.job == 'server fixed'
-        run: |
+      - run: |
           git config user.name lab
           git config user.email lab@example.com
+          git merge --no-edit origin/fix/server-worktree-after-git-init
           git merge --no-edit origin/fix/server-restore-joins-old-git-read
+          if [[ "$JOB" == "server 752" ]]; then
+            sed -i '/afterInFlight: true,/d' packages/server/src/server/workspace-git-service.ts packages/server/src/server/session/workspace-provisioning/workspace-provisioning-service.ts
+            git diff
+          fi
       - id: name
         run: echo "slug=$(tr ' /' '--' <<< "$JOB")" >> "$GITHUB_OUTPUT"
       - id: keys
