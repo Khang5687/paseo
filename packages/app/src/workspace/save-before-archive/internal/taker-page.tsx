@@ -53,7 +53,7 @@ const NO_GROUPS: TakerGroup[] = [];
 const LOOKUP_TIMEOUT_MS = 15_000;
 
 const ThemedCheck = withUnistyles(Check);
-const accentColor = (theme: Theme) => ({ color: theme.colors.accent });
+const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 const BLOCK_KEYS = {
   onHold: "saveBeforeArchive.takerOnHold",
@@ -403,7 +403,7 @@ const TakerListRow = memo(function TakerListRow({
       testID={`archive-handover-chat-${chat.id}`}
     >
       <View style={styles.rowText}>
-        <Text style={disabled ? styles.titleBlocked : styles.title} numberOfLines={1}>
+        <Text style={disabled ? styles.titleBlocked : styles.title} numberOfLines={2}>
           {title}
         </Text>
         {detail ? (
@@ -415,7 +415,7 @@ const TakerListRow = memo(function TakerListRow({
           <Text style={styles.muted}>{t(BLOCK_KEYS[chat.blocked], { role: chat.role ?? "" })}</Text>
         ) : null}
       </View>
-      {selected ? <ThemedCheck size={16} uniProps={accentColor} /> : null}
+      {selected ? <ThemedCheck size={16} uniProps={mutedColor} /> : null}
     </PressHighlight>
   );
 });

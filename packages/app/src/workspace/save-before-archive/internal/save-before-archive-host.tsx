@@ -245,8 +245,8 @@ function SaveBeforeArchiveBox({ ask }: { ask: SaveBeforeArchiveAsk }) {
     >
       <View style={styles.body}>
         <Text style={styles.intro}>{intro}</Text>
-        {groups.map((group) => (
-          <View key={group.key} style={styles.group}>
+        {groups.map((group, index) => (
+          <View key={group.key} style={index === 0 ? styles.group : styles.nextGroup}>
             {group.heading ? <Text style={styles.heading}>{group.heading}</Text> : null}
             {group.items.map((item) => (
               <View key={item.key} style={styles.itemRow}>
@@ -303,6 +303,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   group: {
     gap: theme.spacing[1],
+  },
+  nextGroup: {
+    gap: theme.spacing[1],
+    marginTop: theme.spacing[3],
   },
   heading: {
     color: theme.colors.foreground,
