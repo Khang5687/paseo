@@ -630,15 +630,18 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
     const isActive = useRetainedPanelActive();
     const isReplyTransformed = useIsReplyTransformed(resolvedServerId);
+    const isReplyTextApart = turnPresentation.isActive && !isReplyTransformed;
     const liveHead = useLiveHead({
       serverId: resolvedServerId,
       agentId,
       shown: isActive,
       // A turn that ends shows its whole text at once, so the rows bring it.
-      textApart: turnPresentation.isActive && !isReplyTransformed,
+      textApart: isReplyTextApart,
     });
     const sessionStreamHead = useLiveHeadRows(liveHead);
-    const getLiveReplies = useStableEvent(() => (providedStreamHead ? undefined : liveHead));
+    const getLiveReplies = useStableEvent(() =>
+      providedStreamHead || !isReplyTextApart ? undefined : liveHead,
+    );
     const streamHead = providedStreamHead ?? sessionStreamHead;
     const forkAgent = useForkAgent({ serverId: resolvedServerId, toast, readOnly });
     const supportsAgentForkContextCursor = useSessionStore(

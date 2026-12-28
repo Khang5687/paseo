@@ -105,6 +105,40 @@ describe("the live rows of a chat", () => {
     expect(liveHead.read("a1")).toBeNull();
   });
 
+  it("tells the text of a chat that shows again what came meanwhile", () => {
+    const { liveHead, texts, write } = chat([reply("One")]);
+    liveHead.setShown(false);
+    write([reply("One two")]);
+    liveHead.setShown(true);
+
+    expect(texts).toEqual(["One two"]);
+  });
+
+  it("catches up with text that came before the first reader, or while there was none", () => {
+    let current = [reply("One")];
+    const liveHead = createLiveHead({
+      textApart: true,
+      read: () => current,
+      subscribe: () => () => {},
+    });
+    const readFor = (ms: number) => {
+      const renders: string[] = [];
+      const stop = liveHead.subscribeRows(() => {
+        const [row] = liveHead.getRows() as AssistantMessageItem[];
+        renders.push(row.text);
+      });
+      vi.advanceTimersByTime(ms);
+      stop();
+      return renders;
+    };
+
+    current = [reply("One two")];
+    expect(readFor(LIVE_HEAD_REFRESH_MS / 2)).toEqual([]);
+    expect(readFor(LIVE_HEAD_REFRESH_MS)).toEqual(["One two"]);
+    current = [reply("One two three")];
+    expect(readFor(LIVE_HEAD_REFRESH_MS)).toEqual(["One two three"]);
+  });
+
   it("lets go of the store with its last reader", () => {
     const { renders, write, stop } = chat([reply("One")]);
     write([reply("One two")]);

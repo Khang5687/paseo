@@ -1,4 +1,4 @@
-import React, { act } from "react";
+import React, { act, useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -134,6 +134,21 @@ describe("useRevealedText", () => {
     // A render for another reason brings the text the row was first rendered with.
     flushSync(() => root.render(<Reply text="Hello " phase="streaming" />));
     expect(host.textContent).toBe(now);
+
+    // Text that comes after the render of a new row, before the row listens, still shows.
+    function ArrivesInBetween() {
+      useLayoutEffect(() => arrive("and then"), []);
+      return null;
+    }
+    flushSync(() =>
+      root.render(
+        <>
+          <Reply key="new" text={now} phase="streaming" />
+          <ArrivesInBetween />
+        </>,
+      ),
+    );
+    await expect.poll(() => host.textContent).toBe(now);
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   });
 });
