@@ -1,0 +1,21 @@
+name: maclock lab
+on: push
+permissions: { contents: read }
+jobs:
+  lock:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-14] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save electron@44.12.2
+      - run: bash lab.sh
+      - if: always()
+        run: cat log.txt; grep -A60 IOConsoleUsers ioreg-background.txt | head -60
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-${{ matrix.os }}
+          path: |
+            *.txt
+            shot-*.png
