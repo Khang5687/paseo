@@ -100,6 +100,7 @@ import { v4 as uuidv4 } from "uuid";
 import { lstat, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { basename, join, resolve, sep } from "path";
 import { homedir, tmpdir } from "node:os";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import { formatPluginSourceReference } from "@getpaseo/protocol/plugin-source-reference";
 import type { InlineAttachmentRef } from "@getpaseo/protocol/messages";
@@ -8724,6 +8725,7 @@ export class Session {
       : null;
     const matchedEntries: FetchAgentsResponseEntry[] = [];
     let start = 0;
+    let archivedReads = 0;
     while (start < candidates.length && matchedEntries.length <= limit) {
       // No more than the page still needs, so records past it stay unread.
       const batch = candidates.slice(
@@ -8745,6 +8747,13 @@ export class Session {
           return agent && { agent, project: resolved.project };
         }),
       );
+      // Archived records come from the database, so a long page of them lets other work in between.
+      // Active agents are in memory. Their list is a sequenced snapshot, which a pause could reorder.
+      archivedReads += batchEntries.filter((entry) => entry?.agent.archivedAt).length;
+      if (archivedReads >= 25) {
+        archivedReads = 0;
+        await yieldToEventLoop();
+      }
       for (const entry of batchEntries) {
         if (!entry) {
           continue;

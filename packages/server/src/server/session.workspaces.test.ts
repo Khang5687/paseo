@@ -3769,6 +3769,48 @@ test("a small history page leaves distant archives unprojected", async () => {
   expect(await firstPageProjectionCount(1000)).toBe(small);
 });
 
+test("a sorted page of archived agents lets other work in between, a page of active ones does not", async () => {
+  const archived = Array.from({ length: 120 }, (_, i) => `archived-${String(i).padStart(3, "0")}`);
+  const { session, emitted, projected, store } = await historySession(archived, ["codex"]);
+  const active = Array.from({ length: 60 }, (_, i) => `active-${String(i).padStart(2, "0")}`);
+  await store(
+    ...active.map((id) =>
+      makeStoredAgent({
+        id,
+        workspaceId: "ws-history",
+        cwd: path.resolve("/tmp/history"),
+        updatedAt: "2026-03-01T12:00:00.000Z",
+        status: "idle",
+      }),
+    ),
+  );
+  /** How many records the request read in each turn of the event loop that read any. */
+  async function readsPerTurn(filter: { archivedOnly?: boolean }) {
+    projected.length = 0;
+    const reads: number[] = [];
+    const request = session.handleMessage({
+      type: "fetch_agents_request",
+      requestId: "sorted",
+      filter,
+      sort: [{ key: "created_at", direction: "desc" }],
+      page: { limit: 200 },
+    });
+    while (emitted.length === 0) {
+      await waitForImmediate();
+      if (projected.length > 0) reads.push(projected.splice(0).length);
+    }
+    await request;
+    const response = emitted.pop();
+    if (response?.type !== "fetch_agents_response") throw Error(JSON.stringify(response));
+    return { reads, ids: response.payload.entries.map(({ agent }) => agent.id).toSorted() };
+  }
+
+  const archivedPage = await readsPerTurn({ archivedOnly: true });
+  expect(archivedPage.ids).toEqual(archived);
+  expect(Math.max(...archivedPage.reads)).toBeLessThanOrEqual(25);
+  expect(await readsPerTurn({})).toEqual({ reads: [60], ids: active });
+});
+
 test("fetch_agent_history_request pages tied archives from an unavailable provider", async () => {
   const { session, emitted } = await historySession(["c", "b", "a"], []);
   session.updateClientCapabilities({ [CLIENT_CAPS.projectlessWorkspaces]: true });
