@@ -1,7 +1,6 @@
 // Lab only. phone.mjs <out> <rounds> <variant...>: processor time of the Android app per minute while nobody touches it.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, fork } from "node:child_process";
 import { randomFillSync } from "node:crypto";
-import { connect, createServer } from "node:net";
 import { crc32, deflateSync } from "node:zlib";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -56,23 +55,10 @@ function guard(isInFront = false) {
   process.exit(3);
 }
 
-/** The host as the phone sees it: bytes a second on the way up, 0 for no limit. */
-let slowUp = 0;
-createServer((socket) => {
-  const far = connect(6812, "127.0.0.1");
-  far.pipe(socket);
-  let free = 0;
-  socket.on("data", (chunk) => {
-    if (slowUp === 0) return void far.write(chunk);
-    socket.pause();
-    free = Math.max(free, Date.now()) + (chunk.length / slowUp) * 1000;
-    setTimeout(() => (far.write(chunk), socket.resume()), free - Date.now());
-  });
-  for (const [one, other] of [[socket, far], [far, socket]]) {
-    one.on("error", () => {});
-    one.on("close", () => other.destroy());
-  }
-}).listen(6813, "127.0.0.1");
+/** The host as the phone sees it, in a process of its own: this one stands still during each adb call. */
+const line = fork(process.env.LINE ?? "/tmp/lab/idle/line.mjs");
+/** Bytes a second on the way up, 0 for no limit. */
+const setSlowUp = (bytes) => new Promise((resolve) => (line.once("message", resolve), line.send(bytes)));
 const server = new WebSocketServer({ port: 6900, host: "127.0.0.1" });
 let phone = null;
 let onHello = () => {};
@@ -588,7 +574,7 @@ async function returns(variant, client) {
   for (const time of [1, 2]) {
     await show(home);
     const text = `PHOTO${Date.now()}`;
-    slowUp = 150_000;
+    await setSlowUp(150_000);
     await ask("sendPhoto", { serverId, agentId: b.agentId, uri: noise(), text: `${text}: emit 1 coalesced agent stream updates` });
     await sleep(1500);
     away();
@@ -599,7 +585,7 @@ async function returns(variant, client) {
       const timeline = await client.fetchAgentTimeline(b.agentId, { limit: 20 }).catch((error) => String(error));
       if (JSON.stringify(timeline).includes(text)) arrivedMs = Date.now() - leftAt;
     }
-    slowUp = 0;
+    await setSlowUp(0);
     console.log("PHOTO", variant, time, JSON.stringify({ arrivedMs }));
     results.push({ variant, part: "photo sent while away", arrivedMs });
     await sleep(15_000);
@@ -670,9 +656,9 @@ async function session(variant, client) {
   }
   if (process.env.PART === "send") {
     // How long his message takes to the host: over the lab's in-between line, and without it.
-    for (const line of ["in between", "direct", "in between", "direct"]) {
+    for (const way of ["in between", "direct", "in between", "direct"]) {
       shell(`am force-stop ${APP}`);
-      adb("reverse", "tcp:6812", line === "direct" ? "tcp:6812" : "tcp:6813");
+      adb("reverse", "tcp:6812", way === "direct" ? "tcp:6812" : "tcp:6813");
       await sleep(2000);
       open();
       await askSoon("front", {}, 60_000);
@@ -699,8 +685,8 @@ async function session(variant, client) {
         }
         await sleep(2000);
         const log = (await ask("sendLog")).map(([when, ...words]) => [Math.round(when - phoneAt), ...words].join(" "));
-        console.log("SEND", variant, line, time, arrivedMs, "ms", JSON.stringify(log));
-        results.push({ variant, part: `send, ${line}`, arrivedMs });
+        console.log("SEND", variant, way, time, arrivedMs, "ms", JSON.stringify(log));
+        results.push({ variant, part: `send, ${way}`, arrivedMs });
         if (/mInputShown=true/.test(shell("dumpsys input_method"))) shell("input keyevent BACK");
         await sleep(3000);
       }

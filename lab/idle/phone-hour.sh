@@ -46,7 +46,7 @@ env -u PASEO_AGENT_ID PASEO_HOME="$out/home" PASEO_LISTEN=127.0.0.1:6812 PASEO_R
   PASEO_NODE_ENV=development PASEO_DICTATION_ENABLED=false node packages/server/dist/scripts/supervisor-entrypoint.js \
   >> "$out/daemon.log" 2>&1 &
 host=$!
-export WORLD="$out/world.json" APKS="$apks" PART=phone
+export LINE="$here/line.mjs" WORLD="$out/world.json" APKS="$apks" PART=phone
 node "$seed" --url http://127.0.0.1:6812 --projects "$out/projects" --world "$WORLD" \
   --client "$tree/packages/client/dist/daemon-client.js" || exit 1
 cp "$here/phone.mjs" packages/app/scripts/lab-idle-phone.mjs
