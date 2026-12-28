@@ -82,6 +82,7 @@ function RunResultChipLine({
   const toast = useToast();
   const client = useHostRuntimeClient(serverId);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [shown, setShown] = useState<AgentTodoRunResult | null>(null);
   const [lineWidth, setLineWidth] = useState<number | null>(null);
   const [fullWidth, setFullWidth] = useState<number | null>(null);
 
@@ -121,6 +122,10 @@ function RunResultChipLine({
   const opened = results.find((result) => result.id === openId) ?? null;
   // The result was sent or dropped on another device while its output was open.
   if (openId !== null && opened === null) setOpenId(null);
+  // The sheet stays mounted until it has left the screen: one unmounted while it still slides in
+  // finishes opening, and nothing is left to close it.
+  if (opened !== null && opened !== shown) setShown(opened);
+  const forgetShown = useCallback(() => setShown(null), []);
 
   return (
     <View style={styles.line} onLayout={handleLineLayout} testID="composer-run-results">
@@ -134,7 +139,14 @@ function RunResultChipLine({
         onLayout={handleFullLayout}
       />
       <AttachmentChips entries={shownEntries} disabled={disabled} onOpen={openEntry} />
-      {opened ? <RunResultSheet result={opened} onClose={closeSheet} /> : null}
+      {shown ? (
+        <RunResultSheet
+          result={shown}
+          visible={opened !== null}
+          onClose={closeSheet}
+          onDismiss={forgetShown}
+        />
+      ) : null}
     </View>
   );
 }
@@ -171,7 +183,17 @@ function runResultEntry(
 }
 
 /** One run as the agent will get it: the command, the end of its output and the full log's place. */
-function RunResultSheet({ result, onClose }: { result: AgentTodoRunResult; onClose: () => void }) {
+function RunResultSheet({
+  result,
+  visible,
+  onClose,
+  onDismiss,
+}: {
+  result: AgentTodoRunResult;
+  visible: boolean;
+  onClose: () => void;
+  onDismiss: () => void;
+}) {
   const { t } = useTranslation();
   const run = useMemo(() => todoRunMessage(result), [result]);
   const header = useMemo(() => ({ title: runTitle(run, t) }), [run, t]);
@@ -179,8 +201,9 @@ function RunResultSheet({ result, onClose }: { result: AgentTodoRunResult; onClo
   return (
     <AdaptiveModalSheet
       header={header}
-      visible
+      visible={visible}
       onClose={onClose}
+      onDismiss={onDismiss}
       desktopMaxWidth={640}
       testID="run-result-sheet"
     >
