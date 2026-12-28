@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ["server main", "server 752"]
+        job: ["server main", "server fixed"]
     env:
       JOB: ${{ matrix.job }}
     steps:
@@ -25,11 +25,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - if: matrix.job == 'server 752'
+      - if: matrix.job == 'server fixed'
         run: |
           git config user.name lab
           git config user.email lab@example.com
-          git merge --no-edit origin/fix/server-worktree-after-git-init
+          git merge --no-edit origin/fix/server-restore-joins-old-git-read
       - id: name
         run: echo "slug=$(tr ' /' '--' <<< "$JOB")" >> "$GITHUB_OUTPUT"
       - id: keys
@@ -73,7 +73,7 @@ jobs:
         run: |
           set -o pipefail
           code=0
-          for i in 1 2 3; do npx vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/out/results-$i.json" src/server/workspace-archive/workspace-archive-safety.e2e.test.ts 2>&1 | tee -a "$RUNNER_TEMP/out/log.txt" || code=1; done
+          for i in 1 2 3 4 5 6 7 8; do npx vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/out/results-$i.json" src/server/workspace-archive/workspace-archive-safety.e2e.test.ts src/server/workspace-git-service.primitive.test.ts 2>&1 | tee -a "$RUNNER_TEMP/out/log.txt" || code=1; done
           exit $code
       - name: CLI
         if: matrix.job == 'cli'
