@@ -520,6 +520,9 @@ export function useOverlayKeys({
           if (pendingDetachRef.current !== detached) return;
           pendingDetachRef.current = null;
           detachScope();
+          // Still open without that node, such as a dialog that became a bottom sheet when the
+          // window got narrow: it keeps its keys.
+          syncRegistration();
         });
         return;
       }
