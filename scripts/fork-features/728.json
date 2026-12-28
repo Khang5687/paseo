@@ -1,0 +1,9 @@
+{
+  "pr": 728,
+  "title": "perf(app): text that arrives no longer renders the chat",
+  "tests": [
+    "packages/app/src/agent-stream/agent-stream-live-turn.browser.test.tsx",
+    "packages/app/src/agent-stream/live-head.test.ts",
+    "packages/app/src/hooks/use-revealed-text.browser.test.tsx"
+  ]
+}

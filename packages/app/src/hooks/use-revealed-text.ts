@@ -16,6 +16,21 @@ import {
 } from "@/agent-stream/text-reveal";
 export type MarkdownPhase = "streaming" | "complete";
 
+/** A text that grows between two renders. */
+export interface LiveText {
+  /** The text now, or null while only the rendered one counts. */
+  read(): string | null;
+  subscribe(listener: () => void): () => void;
+}
+
+/** The text to reveal. A render can bring less than the live text had already told. */
+function currentTarget(told: string, text: string, live: LiveText | undefined): string {
+  if (!live) return text;
+  const now = live.read();
+  if (now !== null) return now;
+  return told.length > text.length && told.startsWith(text) ? told : text;
+}
+
 /**
  * Binds the paced reveal in @/agent-stream/text-reveal to a frame clock.
  *
@@ -23,15 +38,21 @@ export type MarkdownPhase = "streaming" | "complete";
  * in that module and is tested there. This hook only owns the wiring: it sleeps until the next
  * step and reveals from the timer. React commits after the callback that set the state, so a reveal
  * from an animation frame would draw the window twice: that frame, and the one with the text in it.
+ *
+ * With `liveText`, text that arrives moves the target without a render: nothing on the screen
+ * changes until the next step.
  */
-export function useRevealedText(text: string, phase: MarkdownPhase): string {
+export function useRevealedText(text: string, phase: MarkdownPhase, liveText?: LiveText): string {
   const pacingSupported = isTextRevealPacingSupported();
   const stateRef = useRef<TextRevealState>(beginTextReveal(text));
   const [, forceRender] = useState(0);
   const lastStepRef = useRef<number | null>(null);
   const cancelNextStepRef = useRef<(() => void) | null>(null);
 
-  stateRef.current = retargetTextReveal(stateRef.current, text);
+  stateRef.current = retargetTextReveal(
+    stateRef.current,
+    phase === "streaming" ? currentTarget(stateRef.current.target, text, liveText) : text,
+  );
 
   useEffect(() => {
     const settle = () => {
@@ -47,13 +68,6 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       settle();
       return;
     }
-    if (isTextRevealSettled(stateRef.current)) {
-      lastStepRef.current = null;
-      return;
-    }
-    // A step that is waited for goes on with the new text as its target.
-    if (cancelNextStepRef.current) return;
-
     const waitForNextStep = () => {
       const timerId = setTimeout(onStep, msUntilNextTextRevealStep(performance.now()));
       cancelNextStepRef.current = () => clearTimeout(timerId);
@@ -89,8 +103,22 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
       }
     };
 
-    waitForNextStep();
-  }, [text, pacingSupported, phase]);
+    const resume = () => {
+      if (isTextRevealSettled(stateRef.current)) {
+        lastStepRef.current = null;
+        return;
+      }
+      // A step that is waited for goes on with the new text as its target.
+      if (!cancelNextStepRef.current) waitForNextStep();
+    };
+    resume();
+    return liveText?.subscribe(() => {
+      const now = liveText.read();
+      if (now === null) return;
+      stateRef.current = retargetTextReveal(stateRef.current, now);
+      resume();
+    });
+  }, [text, pacingSupported, phase, liveText]);
 
   useEffect(
     () => () => {
