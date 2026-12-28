@@ -58,6 +58,8 @@ Gate: `server_info.features.messageSearchCopies` on the target, checked by the s
 
 One result per chat, ordered by the chat's newest matching message, since recency compares across hosts and ranks do not. The shown hit is the chat's best ranked match, as a one-line snippet with the matched ranges, plus how many other messages matched. `hit.seq` is the message's last seq, the same anchor chat find returns, and `hit.epoch` is the wire epoch for the asking client. Filters on chat fields (archived, provider, project, status, labels) apply after matching; author and date apply in SQL.
 
+The hits of all chats on a page come from one query. Ranking reads every match in the index, however few chats are asked for, so a query per chat took seconds for a common word. The event loop runs between the steps of a search, never inside one.
+
 ## In the app
 
 Code: `packages/app/src/message-search/`. The app asks every connected host whose `server_info.features.messageSearch` is set, all at once, and merges the pages by `hit.at`. A host that has not answered within 2 s, or answered with an error, gets a "<host> not reached" line; a host without the feature gets an "update" line. The last results stay on screen while the next query runs.

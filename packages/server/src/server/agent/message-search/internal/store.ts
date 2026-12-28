@@ -316,31 +316,41 @@ export class MessageSearchStore {
     });
   }
 
-  /** The agent's best matching message: highest rank, newest among equals. */
-  bestMatch(
-    agentId: string,
+  /**
+   * The best matching message of each agent: highest rank, newest among equals. One query for all
+   * of them, since ranking reads every match in the index, however few agents are asked for.
+   */
+  bestMatches(
+    agentIds: readonly string[],
     query: CompiledQuery,
     filter: DocFilter,
     host: string = LOCAL_HOST,
-  ): MatchedDoc | null {
+  ): Map<string, MatchedDoc> {
     return this.database.read((sql) => {
       const where = whereClause(host, query, filter);
-      const order = query.match ? "bm25(message_search_fts), d.at DESC" : "d.at DESC";
-      const row = sql.get<{ seq_end: number; role: string; at: string; text: string }>(
-        "SELECT d.seq_end, d.role, d.at, d.text " +
-          "FROM message_search_fts JOIN message_search_docs d ON d.id = message_search_fts.rowid " +
-          `WHERE ${where.sql} AND d.agent_id = ? ORDER BY ${order} LIMIT 1`,
-        ...where.params,
-        agentId,
+      const order = query.match ? "message_search_fts.rank, d.at DESC" : "d.at DESC";
+      const best =
+        `SELECT d.id, ROW_NUMBER() OVER (PARTITION BY d.agent_id ORDER BY ${order}) AS place ` +
+        "FROM message_search_fts JOIN message_search_docs d ON d.id = message_search_fts.rowid " +
+        `WHERE ${where.sql} AND d.agent_id IN (SELECT value FROM json_each(?))`;
+      return new Map(
+        sql
+          .all<{ agent_id: string; seq_end: number; role: string; at: string; text: string }>(
+            "SELECT agent_id, seq_end, role, at, text FROM message_search_docs " +
+              `WHERE id IN (SELECT id FROM (${best}) WHERE place = 1)`,
+            ...where.params,
+            JSON.stringify(agentIds),
+          )
+          .map((row) => [
+            row.agent_id,
+            {
+              seqEnd: row.seq_end,
+              role: row.role === "user" ? "user" : "assistant",
+              at: row.at,
+              text: row.text,
+            },
+          ]),
       );
-      return row
-        ? {
-            seqEnd: row.seq_end,
-            role: row.role === "user" ? "user" : "assistant",
-            at: row.at,
-            text: row.text,
-          }
-        : null;
     });
   }
 
