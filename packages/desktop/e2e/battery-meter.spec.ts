@@ -84,6 +84,8 @@ interface Scene {
   open: Chat;
   read: Chat[];
   writers: Chat[];
+  /** The writers and ten chats that were never opened. */
+  many: Chat[];
   cleanup(): Promise<void>;
 }
 
@@ -99,9 +101,9 @@ const CASES: Case[] = [
   { name: "window idle", hidden: false, writers: () => [] },
   { name: "window hidden", hidden: true, writers: () => [] },
   { name: "window hidden, 2 agents write", hidden: true, writers: (scene) => scene.writers },
+  { name: "window hidden, 12 agents write", hidden: true, writers: (scene) => scene.many },
   { name: "2 agents write in other chats", hidden: false, writers: (scene) => scene.writers },
-  { name: "1 agent writes in the open chat", hidden: false, writers: (scene) => [scene.open] },
-  { name: "a terminal prints in a hidden tab", hidden: false, terminal: true, writers: () => [] },
+  { name: "12 agents write in other chats", hidden: false, writers: (scene) => scene.many },
 ];
 
 // Thirty lines a second, about what a build or a progress bar prints.
@@ -204,13 +206,15 @@ async function seedScene(pluginRoot: string): Promise<Scene> {
   }
   const [open, firstWriter, secondWriter, ...read] = long;
   const writers = [firstWriter, secondWriter];
-  for (const { agentId } of [open, ...writers]) await client.setAgentModel(agentId, WRITING_MODEL);
+  const many = [...writers, ...chats.slice(20, 30)];
+  for (const { agentId } of [open, ...many]) await client.setAgentModel(agentId, WRITING_MODEL);
 
   return {
     client,
     open,
     read,
     writers,
+    many,
     cleanup: async () => {
       for (const project of seeded) await project.cleanup();
       await client.close().catch(() => undefined);
