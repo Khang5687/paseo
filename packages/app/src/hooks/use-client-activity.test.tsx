@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { renderHook } from "@testing-library/react";
+import { AppState } from "react-native";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HeartbeatPayload } from "./client-activity-tracker";
@@ -107,5 +108,29 @@ describe("useClientActivity on native", () => {
       deviceType: "mobile",
       focusedAgentId: "agent-1",
     });
+  });
+
+  it("tells the host nothing while a push loads news and nobody looks", () => {
+    const appState = vi.spyOn(AppState, "currentState", "get").mockReturnValue("background");
+    const { client, heartbeats } = createConnectedClient();
+    let isUnattended = true;
+    const { rerender } = renderHook(
+      ({ focusedAgentId }) =>
+        useClientActivity({
+          client,
+          focusedAgentId,
+          focusedTerminalId: null,
+          isUnattended: () => isUnattended,
+        }),
+      { initialProps: { focusedAgentId: "agent-1" } },
+    );
+    rerender({ focusedAgentId: "agent-2" });
+    vi.advanceTimersByTime(READING_WITHOUT_NAVIGATING_MS);
+    expect(heartbeats).toEqual([]);
+
+    isUnattended = false;
+    rerender({ focusedAgentId: "agent-3" });
+    expect(heartbeats).toMatchObject([{ focusedAgentId: "agent-3" }]);
+    appState.mockRestore();
   });
 });

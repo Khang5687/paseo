@@ -2647,6 +2647,7 @@ export class HostRuntimeStore {
   private readonly backgroundPolicy: HostRuntimeBackgroundPolicy;
   private suspendSocketsTimer: ReturnType<typeof setTimeout> | null = null;
   private appVisible = true;
+  private hiddenAt = 0;
   private socketHolds = 0;
   private readonly onHostTrustReset: (serverId: string) => void;
   private readonly agentArchiveReconciler: AgentArchiveReconciler;
@@ -4114,6 +4115,7 @@ export class HostRuntimeStore {
   setAppVisible(visible: boolean): void {
     this.appVisible = visible;
     if (!visible) {
+      this.hiddenAt = Date.now();
       this.agentArchiveReconciler.flush();
       void this.replicaCache.flush();
       this.scheduleSocketSuspend();
@@ -4170,6 +4172,59 @@ export class HostRuntimeStore {
     if (this.suspendSocketsTimer) clearTimeout(this.suspendSocketsTimer);
     this.suspendSocketsTimer = null;
     for (const controller of this.controllers.values()) controller.suspend();
+  }
+
+  /**
+   * Opens the link to one host while the app is hidden, for the news a push announces, until the
+   * returned function runs. A host reached through another one needs that one too. Links past their usual close go first: Android stops JavaScript before
+   * that time is over, and later cuts the links of an app at rest, so an open one can be dead.
+   */
+  openWhileHidden(serverId: string): () => Promise<void> {
+    this.closeSocketsPastTheirTime();
+    const release = this.holdSocketsOpen();
+    const route = this.getSnapshot(serverId)?.activeConnection;
+    if (route?.type === "routed") this.controllers.get(route.endpoint)?.resume();
+    this.controllers.get(serverId)?.resume();
+    return async () => {
+      // Nothing else saves the news before Android puts the app to rest.
+      if (!this.appVisible) await this.replicaCache.flush();
+      release();
+      this.closeSocketsPastTheirTime();
+    };
+  }
+
+  private closeSocketsPastTheirTime(): void {
+    const delayMs = this.backgroundPolicy.suspendSocketsAfterMs;
+    if (delayMs === null || Date.now() - this.hiddenAt < delayMs) return;
+    this.closeSocketsNow();
+  }
+
+  /**
+   * Waits for the host's link and brings a chat up to date that is not on the screen, with its own
+   * row. A tap on the chat meanwhile joins the question.
+   */
+  async readAgentNews(serverId: string, agentId: string, signal: AbortSignal): Promise<void> {
+    await this.whenOnline(serverId, signal);
+    const directory = this.directorySyncByServer.get(serverId);
+    const timelines = useSessionStore.getState().sessions[serverId]?.viewedTimelineSync;
+    if (!directory || !timelines) throw new Error(`No open session for host ${serverId}`);
+    await timelines.readAhead(agentId, (request) => directory.fetchTimeline(agentId, request));
+  }
+
+  private whenOnline(serverId: string, signal: AbortSignal): Promise<void> {
+    const isOnline = () => isHostRuntimeConnected(this.getSnapshot(serverId));
+    if (isOnline()) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const unsubscribe = this.subscribe(serverId, () => {
+        if (!isOnline()) return;
+        unsubscribe();
+        resolve();
+      });
+      signal.addEventListener("abort", () => {
+        unsubscribe();
+        reject(new Error(`Host ${serverId} did not come online`));
+      });
+    });
   }
 
   runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {

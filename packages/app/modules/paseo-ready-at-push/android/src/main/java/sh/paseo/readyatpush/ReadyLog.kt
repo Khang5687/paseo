@@ -18,11 +18,16 @@ internal object ReadyLog {
   private const val DAY_MS = 24 * 60 * 60_000L
   private val OPENING = listOf("opened", "openedAfterMs", "used")
 
+  /** An app that was open worked and was not in front since. */
+  @Volatile
+  var awaitsReturn = false
+    private set
+
   /**
    * One piece of work. It is written down at its start as cut off, which is what stays when Android
    * ends the process.
    */
-  class Work(private val context: Context, chat: Chat) {
+  class Entry(private val context: Context, work: Work, chat: Chat) {
     private val startedAt = System.currentTimeMillis()
     private val cpuAt = Process.getElapsedCpuTime()
     private val entry =
@@ -33,10 +38,12 @@ internal object ReadyLog {
         put("device", Build.MODEL)
         put("at", startedAt)
         put("outcome", "cut off")
+        if (work == Work.LOAD) put("alive", true)
         putBattery("Before")
       }
 
     init {
+      awaitsReturn = work == Work.LOAD
       change(context) {
         it.put(entry)
         true
@@ -71,8 +78,12 @@ internal object ReadyLog {
     }
   }
 
-  /** The first window after a piece of work, also when its screen was gone by then. */
-  fun opened(context: Context, isUsed: Boolean, how: (Chat) -> String) {
+  /**
+   * The first window after a piece of work, also when its screen was gone by then. `isUsed` says
+   * whether it got that screen: null for an app that was open and has its own.
+   */
+  fun opened(context: Context, isUsed: Boolean?, how: (Chat) -> String) {
+    awaitsReturn = false
     val now = System.currentTimeMillis()
     change(context) { list ->
       val last = list.optJSONObject(list.length() - 1)
@@ -80,7 +91,7 @@ internal object ReadyLog {
       if (isFirst) {
         last.put("opened", how(Chat(last.getString("serverId"), last.getString("agentId"))))
         last.put("openedAfterMs", now - last.getLong("at"))
-        last.put("used", isUsed)
+        if (isUsed != null) last.put("used", isUsed)
         last.remove("sent")
       }
       isFirst
