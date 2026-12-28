@@ -377,6 +377,11 @@ async function runWorker(dir) {
   ]);
   const log = openSync(logPath, "w");
   const check = path.join(import.meta.dirname, "fork-check-github.mjs");
+  // systemd tells the check to stop as well, and what is still there once this process ends gets a
+  // second signal: it would end the check in the middle of cancelling its run.
+  let stopped = false;
+  const onStop = () => (stopped = true);
+  process.on("SIGTERM", onStop);
   const exitCode = await new Promise((resolve) => {
     const child = spawn("node", [check, ...job.prs.flatMap((pr) => ["--pr", String(pr)])], {
       stdio: ["ignore", log, log],
@@ -384,7 +389,9 @@ async function runWorker(dir) {
     child.on("error", () => resolve(127));
     child.on("close", (code) => resolve(code ?? 1));
   });
+  process.off("SIGTERM", onStop);
   closeSync(log);
+  if (stopped) return 1;
   const output = readFileSync(logPath, "utf8");
   const verdict = checkVerdict(exitCode, output);
   const askGh = patientGh({ log: (line) => appendFileSync(logPath, `${line}\n`) });

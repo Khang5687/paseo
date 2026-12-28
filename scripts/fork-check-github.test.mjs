@@ -11,6 +11,7 @@ import {
   makeWay,
   planNextBuild,
   practiceMerge,
+  startGithubCheck,
 } from "./fork-check-github.mjs";
 import { checksByTurn } from "./fork-build-lib.mjs";
 import { runUrl } from "./fork-ready-lib.mjs";
@@ -464,6 +465,7 @@ function fakeGithub(
       log: (line) => github.logs.push(line),
       newLogDir: () => mkdtempSync(path.join(dir, "check-")),
       runGh: github.runGh,
+      runGhNow: github.runGh,
       runGit: (args) => ({
         status: 0,
         stdout: args[0] === "rev-parse" ? `${treeUnderTest}\n` : "",
@@ -529,6 +531,42 @@ test("rule: whatever stops or refuses a check, it ends with what the tests of th
       }
     }),
   );
+});
+
+test("the log says which run is the build's, to be left alone, and which is ours", async (t) => {
+  const github = fakeGithub(t, { ...calmGithub, building: true });
+  await github.check();
+  const [builds, ours] = ["Fork check 2026-", "yield-"].map((title) =>
+    github.runs.find((run) => run.title.includes(title)),
+  );
+  const line = (url) => github.logs.find((one) => one.endsWith(url));
+  assert.match(line(builds.url), /a fork build's check \(not yours, leave it/);
+  assert.match(line(ours.url), /^your run: /);
+});
+
+test("a check stopped while its run is still being looked for cancels that run, and no other", async () => {
+  const asked = [];
+  let handle = null;
+  await startGithubCheck({
+    root: "/",
+    repo: "o/r",
+    sha: "a",
+    stamp,
+    log: () => {},
+    force: true,
+    findAttempts: 1,
+    onStart: (started) => (handle = started),
+    // The search has found nothing yet when the stop comes.
+    runGh: () => ({ ok: true, out: "[]", err: "" }),
+    pause: () => handle.cleanup(),
+    runGhNow: (args) => {
+      asked.push(args);
+      return { ok: true, out: JSON.stringify([olderRun, ourRun]), err: "" };
+    },
+    runGit: () => ({ status: 0, stdout: "", stderr: "" }),
+  });
+  const cancelled = asked.filter((args) => args[1] === "cancel").map((args) => args[2]);
+  assert.deepEqual(cancelled, [String(ourRun.databaseId)]);
 });
 
 test("rule: a full run is beside no other check, and ends with what its tests said", async (t) => {

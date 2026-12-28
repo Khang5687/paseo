@@ -184,7 +184,10 @@ async function letBuildPass({ repo, full, log, runGh, pause, wayFile }) {
     const { build, others } = checksByTurn(runs ?? [], readWay(wayFile).build);
     const first = full ? (others[0] ?? null) : build;
     if (first === null) return;
-    if (!waited) log(`${full ? "another" : "a fork build's"} check goes first: ${first.url}`);
+    if (!waited) {
+      const whose = full ? "another check" : "a fork build's check";
+      log(`waiting behind ${whose} (not yours, leave it; yours starts after it): ${first.url}`);
+    }
     waited = true;
     await pause(60_000);
   }
@@ -196,7 +199,7 @@ async function earlierRun({ repo, tree, first, log, workflowRef, runGh, wayFile 
   if (passed) return { kind: "proven", runUrl: passed.url };
   if (first) await makeWay({ repo, keep: going?.databaseId, log, runGh, wayFile });
   if (going) {
-    log(`these exact files are being checked already: ${going.url}`);
+    log(`these exact files are being checked already (not your run, leave it): ${going.url}`);
     const joined = { repo, runId: going.databaseId, runUrl: going.url, finished: false, log };
     // Whoever started it owns its branch and may still want its result.
     return { kind: "started", joined: true, handle: { ...joined, cleanup: () => {} } };
@@ -211,7 +214,8 @@ async function earlierRun({ repo, tree, first, log, workflowRef, runGh, wayFile 
  * the caller still runs `fork-check --job list`. `first` is for a fork build's own check: the checks
  * that can wait are stopped. `full` runs every unit test; it is no proof for a tree, so it names none.
  * The handle's `cleanup()` deletes the throwaway branch and cancels an unfinished run; it is
- * synchronous and idempotent so the caller can run it from a process exit handler.
+ * synchronous and idempotent so the caller can run it from a process exit handler. `onStart` gets
+ * the handle before anything reaches GitHub, so a stop during the start leaves no run behind.
  */
 export async function startGithubCheck({
   root,
@@ -225,7 +229,9 @@ export async function startGithubCheck({
   full = false,
   wayFile = WAY_FILE,
   workflowRef = "main",
+  onStart = () => {},
   runGh = gh,
+  runGhNow,
   runGit = (args) => spawnSync("git", args, { cwd: root, encoding: "utf8" }),
   pause = sleep,
 }) {
@@ -237,21 +243,12 @@ export async function startGithubCheck({
   if (!full && !first) await makeWay({ repo, onlyFull: true, log, runGh, wayFile });
 
   const branch = `fork-check/${stamp}`;
-  const handle = { repo, sha, stamp, branch, runId: null, runUrl: null, finished: false, log };
-  let cleaned = false;
-  handle.cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    if (handle.runId !== null && !handle.finished) {
-      gh(["run", "cancel", String(handle.runId), "--repo", repo]);
-    }
-    const git = runGit(["push", "--quiet", "origin", "--delete", branch]);
-    if (git.status !== 0) log(`could not delete ${branch}: ${git.stderr.trim()}`);
-  };
+  const handle = newHandle({ repo, sha, stamp, branch, log, runGit, runGhNow });
+  onStart(handle);
 
   const push = runGit(["push", "--quiet", "origin", `${sha}:refs/heads/${branch}`]);
   if (push.status !== 0) {
-    cleaned = true;
+    handle.cleaned = true;
     return {
       kind: "fallback",
       reason: `push of ${branch} failed: ${dispatchFailureReason(push.stderr)}`,
@@ -281,6 +278,7 @@ export async function startGithubCheck({
     handle.cleanup();
     return { kind: "fallback", reason: dispatchFailureReason(dispatch.err) };
   }
+  handle.dispatched = true;
   log(`dispatched ${GITHUB_CHECK_WORKFLOW} for ${stamp} on ${branch}`);
 
   const found = await findCheckRun({
@@ -292,16 +290,40 @@ export async function startGithubCheck({
     runGh,
     pause,
   });
-  if (found) {
-    handle.runId = found.databaseId;
-    handle.runUrl = found.url;
-  }
-  if (handle.runId === null) {
+  if (found === null) {
     handle.cleanup();
     return { kind: "fallback", reason: `the run for ${stamp} never appeared in ${repo} Actions` };
   }
-  log(`GitHub check run: ${handle.runUrl}`);
+  handle.runId = found.databaseId;
+  handle.runUrl = found.url;
+  log(`your run: ${handle.runUrl}`);
   return { kind: "started", handle };
+}
+
+function newHandle({ repo, sha, stamp, branch, log, runGit, runGhNow = gh }) {
+  const handle = { repo, sha, stamp, branch, runId: null, runUrl: null, finished: false, log };
+  handle.dispatched = false;
+  handle.cleaned = false;
+  handle.cleanup = () => {
+    if (handle.cleaned) return;
+    handle.cleaned = true;
+    const runId = handle.runId ?? (handle.dispatched ? runIdNow({ repo, stamp, runGhNow }) : null);
+    if (runId !== null && !handle.finished) {
+      runGhNow(["run", "cancel", String(runId), "--repo", repo]);
+    }
+    const git = runGit(["push", "--quiet", "origin", "--delete", branch]);
+    if (git.status !== 0) log(`could not delete ${branch}: ${git.stderr.trim()}`);
+  };
+  return handle;
+}
+
+/** The id of the run with this stamp, asked for once and at once; null when GitHub lists none. */
+function runIdNow({ repo, stamp, runGhNow }) {
+  const which = ["--repo", repo, "--workflow", GITHUB_CHECK_WORKFLOW, "--limit", "20"];
+  const listed = runGhNow(["run", "list", ...which, "--json", "databaseId,displayTitle"]);
+  if (!listed.ok) return null;
+  const run = JSON.parse(listed.out).find(({ displayTitle }) => displayTitle.includes(stamp));
+  return run?.databaseId ?? null;
 }
 
 /**
@@ -572,7 +594,6 @@ export async function checkCommit({
   full = false,
   log,
   newLogDir,
-  onStart = () => {},
   runGh = gh,
   pause = sleep,
   now = Date.now,
@@ -600,7 +621,6 @@ export async function checkCommit({
     if (started.kind === "fallback") {
       return { code: 3, output: `Not checked: ${started.reason}\n` };
     }
-    onStart(started.handle);
     const result = await waitGithubCheck(started.handle, {
       features,
       logDir: newLogDir(),
