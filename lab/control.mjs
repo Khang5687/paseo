@@ -144,8 +144,14 @@ for (const variant of variants) {
   const row = (title) => `archive-handover-chat-${chats[title].id}`;
   const openBox = async (title) => {
     const key = `${serverId}:${chats[title].workspaceId}`;
-    if (!(await has(`sidebar-workspace-kebab-${key}`))) await press("menu-button");
-    await sleep(1500);
+    // The rows are there while the sidebar is shut too, to the left of the screen.
+    const shut = async () => {
+      const found = await ask("boxes", { pattern: `^sidebar-workspace-kebab-${key}$` });
+      return !(found[0]?.box?.[0] > 0);
+    };
+    if (await shut()) await press("menu-button");
+    await sleep(2500);
+    console.log(variant, "sidebar shut:", await shut());
     await press(`sidebar-workspace-kebab-${key}`);
     await sleep(1500);
     await press(`sidebar-workspace-menu-archive-${key}`);
