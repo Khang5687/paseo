@@ -68,7 +68,11 @@ end() {
   # Somebody holds the phone: no key, the app just goes, and the screen goes dark by itself.
   if grep -q '^STOP.*somebody' "$out/control.log"; then echo "somebody uses the phone, no key sent"; else adb shell "$front"; fi
   keeper=$(grep -oP '^GUARD PID \K\d+' "$out/control.log" | tail -1)
+  reader=$(grep -oP '^FINGERS PID \K\d+' "$out/control.log" | tail -1)
   [ -z "$keeper" ] || adb shell "grep -q $app /proc/$keeper/cmdline 2> /dev/null && kill $keeper"
+  [ -z "$reader" ] || adb shell "grep -q getevent /proc/$reader/cmdline 2> /dev/null && kill $reader"
+  sleep 1
+  stays=$(adb shell "for p in $keeper $reader; do grep -qE 'getevent|$app' /proc/\$p/cmdline 2> /dev/null && echo \$p; done")
   was=$(has_app && echo there)
   adb shell pm uninstall "$app"
   # An install that a question of Google Play still holds back would put the app there after us.
@@ -86,11 +90,12 @@ end() {
   # Names only: what stands in a setting is nobody's business here.
   settings | diff "$out/settings-before.txt" - | cut -d= -f1 | grep . || echo "settings as before"
   rm -f "$out/settings-before.txt"
-  adb shell "dumpsys battery | grep -E '^ *(level|temperature):'; grep MemAvailable /proc/meminfo; dumpsys power | grep mWakefulness=; ps -A | grep -E 'getevent|$app' || echo 'nothing of ours runs'"
+  adb shell "dumpsys battery | grep -E '^ *(level|temperature):'; grep MemAvailable /proc/meminfo; dumpsys power | grep mWakefulness=; ps -A | grep $app || echo 'the app does not run'"
+  [ -z "$stays" ] || echo "still runs on the phone: $stays"
   date
   # The next run needs the ports of this computer again.
   for _ in $(seq 20); do (exec 3<> /dev/tcp/127.0.0.1/6812) 2> /dev/null || break; sleep 1; done
-  if has_app || has_link || { [ -n "$run" ] && kill -0 "$run" 2> /dev/null; }; then echo "NOT CLEAN"; else echo "CLEAN: app, link and driver are gone"; fi
+  if has_app || has_link || [ -n "$stays" ] || { [ -n "$run" ] && kill -0 "$run" 2> /dev/null; }; then echo "NOT CLEAN"; else echo "CLEAN: app, link and driver are gone"; fi
 }
 trap end EXIT
 trap 'exit 1' INT TERM

@@ -28,6 +28,7 @@ jobs:
             echo "BASE=$(git merge-base origin/main HEAD)"
             echo "LABEL=idle"
             echo "PART=$(line Part)"
+            echo "MOMENTS=$(line Moments)"
             echo "NATIVE=$(line Native)"
             [ "$(line Part)" = apk ] && echo "ARCH=arm64-v8a" || echo "ARCH=x86_64"
             echo "NEEDS_BASE=$(line Variants | tr " " "\n" | grep -qv "^after=" && echo yes || true)"

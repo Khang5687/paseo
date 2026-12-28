@@ -299,7 +299,7 @@ while [ $(date +%s) -lt ${process.env.UNTIL ?? 0} ]; do
 done
 am force-stop ${APP}; echo "GUARD END time"`;
 /** A real finger or button on the borrowed phone. What this script sends never shows up there. */
-const FINGER = /EV_KEY\s+(BTN_TOUCH|BTN_TOOL_FINGER|KEY_(POWER|VOLUMEUP|VOLUMEDOWN|HOMEPAGE|WINK|BACK|APPSELECT))\s+DOWN|ABS_MT_TRACKING_ID\s+(?!f{8})\S/;
+const FINGER = /EV_KEY\s+(BTN_TOUCH|BTN_TOOL_(FINGER|PEN|RUBBER)|BTN_STYLUS|KEY_(POWER|VOLUMEUP|VOLUMEDOWN|HOMEPAGE|WINK|BACK|APPSELECT))\s+DOWN|ABS_MT_TRACKING_ID\s+(?!f{8})\S/;
 async function watchPhone() {
   const lines = (child, each) => {
     let rest = "";
@@ -320,9 +320,11 @@ async function watchPhone() {
   });
   keeper.on("exit", () => stop("the guard on the phone is gone, cable or phone"));
   let devices = 0;
-  // A terminal of its own (-tt): each line comes at once, and the reader on the phone ends with this process.
-  const fingers = spawn("adb", ["shell", "-tt", "getevent -l"], { stdio: ["pipe", "pipe", "inherit"] });
+  // A terminal of its own (-tt): each line comes at once. The reader stays on the phone after this process: phone-hour.sh ends it.
+  const fingers = spawn("adb", ["shell", "-tt", "echo FINGERS PID $$; exec getevent -l"], { stdio: ["pipe", "pipe", "inherit"] });
+  process.on("exit", () => (keeper.kill(), fingers.kill()));
   lines(fingers, (text) => {
+    if (text.startsWith("FINGERS PID")) console.log(text);
     if (text.startsWith("add device")) devices += 1;
     if (FINGER.test(text)) stop("somebody touched the phone", text);
   });
@@ -778,6 +780,17 @@ async function returns(variant, client, onlyBuilt = false) {
       const box = await askSoon("spot", { id: "message-input-root" });
       tap({ x: box.x, y: box.y - 12 });
       await sleep(600);
+      if (isPhone) {
+        // A keyboard can show a page of its own over the whole chat: no word goes in there.
+        const now = await askSoon("spot", { id: "message-input-root" });
+        const who = whoGets(Math.round(now.x * DENSITY), Math.round((now.y - 12) * DENSITY));
+        if (!who.includes(` ${APP}/`)) {
+          shot(`${name.replace(/\W+/g, "-")}-covered`);
+          press("input keyevent BACK");
+          await sleep(1000);
+          throw new Error(`nothing typed, over the box lies ${who}`);
+        }
+      }
       const typed = `TYPED${Date.now()}`;
       type(`${typed}:%semit%s1%scoalesced%sagent%sstream%supdates`);
       const send = await askSoon("spot", { label: "Send message" }, 15_000);

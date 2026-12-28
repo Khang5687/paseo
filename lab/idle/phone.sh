@@ -31,6 +31,10 @@ if [ "${PART:-}" = hour ]; then
   bash /tmp/lab/idle/intruders.sh /tmp/apk "$PWD" "$out/intruders" 2>&1 | tee "$out/intruders.log"
   bash /tmp/lab/idle/phone-hour.sh emulator-5554 /tmp/apk "$PWD" "$out/hour" 2>&1 | tee "$out/hour.log"
   rm -rf "$out/hour/home" "$out/hour/projects"
+  MOMENTS=finger bash /tmp/lab/idle/intruders.sh /tmp/apk "$PWD" "$out/intruders" 2>&1 | tee -a "$out/intruders.log"
+  # The keyboard's pen page now lies over the app: no word may go in there, and the run goes on.
+  TO="now + 13 minutes" BUILDS=after bash /tmp/lab/idle/phone-hour.sh emulator-5554 /tmp/apk "$PWD" "$out/covered" 2>&1 | tee "$out/covered.log"
+  rm -rf "$out/covered/home" "$out/covered/projects"
   exit 0
 fi
 adb root; sleep 3; adb wait-for-device

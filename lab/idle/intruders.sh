@@ -16,7 +16,11 @@ verdict() {
   adb shell "am force-stop com.android.settings; input keyevent HOME"
   sleep 3
 }
-for moment in tap swipe text key idle enter overlay finger memory; do
+wanted() { [[ " ${MOMENTS:-tap swipe text key idle enter overlay memory play playother playwords end any} " == *" $1 "* ]]; }
+# "finger" only on its own, as the last of all: the emulator's finger counts as a pen, and from then on Google's
+# keyboard lays "Try out your stylus" over the app.
+for moment in tap swipe text key idle enter overlay memory finger; do
+  wanted "$moment" || continue
   least=1100; [ "$moment" = memory ] && least=99999
   LEAST_MB=$least INTRUDER=$moment BUILDS=after bash "$here/phone-hour.sh" "$ANDROID_SERIAL" "$1" "$2" "$3/$moment" > "$3/$moment.log" 2>&1
   other=com.android.settings/
@@ -37,6 +41,7 @@ done
 export PLAY=sh.paseo.standin
 over="STOP (the time is over|.*GUARD END time)"
 for moment in play playother playwords end; do
+  wanted "$moment" || continue
   adb logcat -c
   to="now + 60 minutes"
   # These two run into the end of the hour, with our app in front.
@@ -56,6 +61,7 @@ for moment in play playother playwords end; do
   rm -rf "$3/$moment/home" "$3/$moment/projects"
 done
 unset PLAY
+wanted any || exit 0
 # Somebody takes the phone at a time the script knows nothing about.
 ( sleep 150; echo "taken at $(date -u +%T)"; adb shell am start -a android.settings.SETTINGS ) > "$3/taken.txt" 2>&1 &
 BUILDS=after bash "$here/phone-hour.sh" "$ANDROID_SERIAL" "$1" "$2" "$3/any" > "$3/any.log" 2>&1
