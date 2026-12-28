@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ["specs 1/2", "specs 2/2"]
+        job: ["server 1/1"]
     env:
       JOB: ${{ matrix.job }}
     steps:

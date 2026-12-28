@@ -1,12 +1,2 @@
-src/server/agent/archive-discovery.e2e.test.ts
-src/server/agent/mcp-parity.e2e.test.ts
-src/server/agent/mcp-token-auth.e2e.test.ts
-src/server/daemon-client.e2e.test.ts
-src/server/daemon-e2e/agent-basics.e2e.test.ts
-src/server/daemon-e2e/agent-operations.e2e.test.ts
-src/server/daemon-e2e/terminal.e2e.test.ts
-src/server/daemon-e2e/wait-for-idle.e2e.test.ts
-src/server/owned-subscriptions-client.e2e.test.ts
 src/server/plugins/connection-demand.e2e.test.ts
-src/server/workspace-archive/workspace-archive-safety.e2e.test.ts
 src/server/workspace-same-cwd-isolation.e2e.test.ts
