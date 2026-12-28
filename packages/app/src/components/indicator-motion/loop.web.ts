@@ -134,10 +134,35 @@ function stepWithoutWords(): void {
  * anyway.
  */
 export function leadLoops(): void {
+  if (behindTimer !== undefined) return;
   if (mountedLoops.size === 0) return;
   stepsWithoutWords = 0;
   leadOneStep();
 }
+
+// Lab only: in a window that is not in front.
+const BEHIND_STEP_MS = 200;
+const STILL_BEHIND = false;
+let behindTimer: ReturnType<typeof setTimeout> | undefined;
+function stepBehind(): void {
+  clearTimeout(behindTimer);
+  behindTimer = undefined;
+  if (document.hasFocus()) {
+    if (!resting) for (const loop of mountedLoops) loop.resume();
+    return;
+  }
+  stopLeading();
+  const now = performance.now();
+  if (!resting) {
+    for (const loop of mountedLoops) {
+      if (STILL_BEHIND) loop.pause();
+      else loop.showAt(now);
+    }
+  }
+  behindTimer = setTimeout(stepBehind, BEHIND_STEP_MS - (now % BEHIND_STEP_MS));
+}
+addEventListener("blur", stepBehind);
+addEventListener("focus", stepBehind);
 
 function mountLoop(loop: MountedLoop): () => void {
   mountedLoops.add(loop);
