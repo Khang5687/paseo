@@ -4,6 +4,7 @@
   "tests": [
     "packages/server/src/server/agent-attention-policy.test.ts",
     "packages/server/src/server/client-activity.e2e.test.ts",
-    "packages/server/src/server/unconfirmed-alerts.test.ts"
+    "packages/server/src/server/unconfirmed-alerts.test.ts",
+    "packages/server/src/server/websocket-server.notifications.test.ts"
   ]
 }
