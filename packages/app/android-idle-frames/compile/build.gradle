@@ -11,11 +11,19 @@ plugins {
 
 def reactNative = file("../../../../node_modules/react-native")
 def version = new JsonSlurper().parse(new File(reactNative, "package.json")).version
-def java = "ReactAndroid/src/main/java"
+def sourceRoot = "ReactAndroid/src/main/java"
 def patched = file("../../../../patches/react-native+${version}.patch").readLines()
-    .findAll { it.startsWith("+++ b/node_modules/react-native/${java}/") }
-    .collect { it.substring("+++ b/node_modules/react-native/${java}/".length()) }
+    .findAll { it.startsWith("+++ b/node_modules/react-native/${sourceRoot}/") }
+    .collect { it.substring("+++ b/node_modules/react-native/${sourceRoot}/".length()) }
     .sort()
+
+// Only the patched files: everything else comes compiled, from the package.
+def patchedSources = file("build/patched")
+delete(patchedSources)
+copy {
+    from(new File(reactNative, sourceRoot)) { include(patched) }
+    into(patchedSources)
+}
 
 android {
     namespace = "sh.paseo.idleframes"
@@ -25,10 +33,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    sourceSets.main {
-        java.srcDirs = [new File(reactNative, java)]
-        java.filter.setIncludes(patched)
-    }
+    sourceSets.main.java.srcDirs = [patchedSources]
 }
 
 dependencies {
@@ -62,7 +67,7 @@ tasks.register("idleFrameClasses", Jar) {
     preserveFileTimestamps = false
     reproducibleFileOrder = true
     doLast {
-        def sources = patched.collect { "${java}/${it}".toString() }
+        def sources = patched.collect { "${sourceRoot}/${it}".toString() }
         def digest = MessageDigest.getInstance("SHA-256")
         sources.each { digest.update(new File(reactNative, it).bytes) }
         file("../classes.json").text = JsonOutput.prettyPrint(JsonOutput.toJson([
