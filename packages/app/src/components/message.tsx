@@ -53,7 +53,9 @@ import {
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
-import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
+import { type LiveReplies, useReplyNow } from "@/agent-stream/live-head";
+import { isTextRevealPacingSupported } from "@/agent-stream/text-reveal";
+import { type LiveText, useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
 import { PromptText } from "@/rich-text";
 import { CONTENT_LINE_RATIO, ICON_SIZE, type Theme } from "@/styles/theme";
 import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
@@ -1128,6 +1130,9 @@ interface AssistantMessageProps {
   findMark?: ChatFindMark | null;
   occurrenceKey: string;
   message: string;
+  /** Where a reply being written gets its text between two renders, and by which row. */
+  itemId?: string;
+  liveReplies?: LiveReplies;
   timestamp: number;
   workspaceRoot?: string;
   serverId?: string;
@@ -1412,7 +1417,9 @@ export const AssistantMessage = memo(function AssistantMessage({
   renderFullContent = false,
   findMark = null,
   occurrenceKey,
-  message,
+  message: messageAtRender,
+  itemId,
+  liveReplies,
   timestamp,
   workspaceRoot,
   serverId,
@@ -1421,12 +1428,24 @@ export const AssistantMessage = memo(function AssistantMessage({
   phase,
 }: AssistantMessageProps) {
   const { t } = useTranslation();
+  const isPaced = !renderFullContent && isTextRevealPacingSupported();
+  const message = useReplyNow(messageAtRender, itemId, isPaced ? undefined : liveReplies);
+  const liveText = useMemo<LiveText | undefined>(() => {
+    if (!isPaced || !itemId || !liveReplies) return undefined;
+    return {
+      read: () => {
+        const text = liveReplies.read(itemId);
+        return text === null ? null : capAssistantMessageForRender(text).text;
+      },
+      subscribe: liveReplies.subscribe,
+    };
+  }, [isPaced, itemId, liveReplies]);
   const renderedMessage = useMemo(
     () =>
       renderFullContent ? { text: message, capped: false } : capAssistantMessageForRender(message),
     [message, renderFullContent],
   );
-  const revealedText = useRevealedText(renderedMessage.text, phase);
+  const revealedText = useRevealedText(renderedMessage.text, phase, liveText);
   const revealedMessage = renderFullContent ? renderedMessage.text : revealedText;
 
   const assistantContainerStyle = useMemo(
