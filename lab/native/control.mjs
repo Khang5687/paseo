@@ -3,6 +3,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServer, connect } from "node:net";
+import { randomFillSync } from "node:crypto";
+import { crc32, deflateSync } from "node:zlib";
 import { WebSocketServer } from "ws";
 
 // "far": the host at a distance. now-150 stands for 150 ms there and back; the seed and the lab itself stay near.
@@ -2277,7 +2279,8 @@ async function readySession(variant) {
       shell(`cmd statusbar collapse; am start -n ${APP}/.MainActivity ${icon.extras}`);
       await sleep(2500);
       // Ten minutes are over, or the last work is in the future, which counts the same.
-      if (!isSamePause) {
+      const since = Number(shell("date +%s")) * 1000 - (work().at(-1)?.at ?? 0);
+      if (!isSamePause && since > -60_000 && since < 660_000) {
         forward(isAhead ? -11 : 11);
         isAhead = !isAhead;
       }
@@ -2370,10 +2373,34 @@ async function readySession(variant) {
       });
     }
     // Photo on its way and a voice recording, also without the work: does it change what happens to them?
+    /** A picture of noise, 4.5 MB that nothing makes smaller. */
+    const noise = () => {
+      const [width, height] = [1200, 1250];
+      const rows = randomFillSync(Buffer.alloc(height * (1 + width * 3)));
+      for (let y = 0; y < height; y += 1) rows[y * (1 + width * 3)] = 0;
+      const part = (name, data) => {
+        const body = Buffer.concat([Buffer.from(name), data]);
+        const ends = Buffer.alloc(8);
+        ends.writeUInt32BE(data.length, 0);
+        ends.writeUInt32BE(crc32(body), 4);
+        return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]);
+      };
+      const head = Buffer.alloc(13);
+      head.writeUInt32BE(width, 0);
+      head.writeUInt32BE(height, 4);
+      head.set([8, 2, 0, 0, 0], 8);
+      const start = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      writeFileSync("/tmp/photo.png", Buffer.concat([start, part("IHDR", head), part("IDAT", deflateSync(rows, { level: 0 })), part("IEND", Buffer.alloc(0))]));
+      shell(`mkdir -p ${FILES}; chmod 777 ${FILES}`);
+      adb("push", "/tmp/photo.png", `${FILES}/lab-photo.png`);
+      shell(`chmod 666 ${FILES}/lab-photo.png`);
+      return `file://${FILES}/lab-photo.png`;
+    };
+    for (let time = 0; time < 3; time += 1)
     await quietly("alive-photo", async () => {
       const before = () => {
         slowUp = 150_000;
-        return ask("sendPhoto", { serverId, bytes: 4_500_000 });
+        return ask("sendPhoto", { serverId, agentId: d.agentId, uri: noise() });
       };
       await leave(home, { away: 3000, isClosed: false, before });
       await sleep(9000);

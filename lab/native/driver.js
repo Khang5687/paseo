@@ -805,18 +805,31 @@ commands.front = () => ({
 commands.closeLinks = () => hostRuntime().closeSocketsNow();
 commands.link = ({ serverId }) => hostRuntime().getClient(serverId)?.getConnectionState().status ?? "no client";
 let sending = null;
-/** A photo on its way, as the to-send list holds the link for it. */
-commands.sendPhoto = ({ serverId, bytes }) => {
-  const release = hostRuntime().holdSocketsOpen();
-  sending = { startedAt: Date.now() };
-  void hostRuntime()
-    .getClient(serverId)
-    .uploadFile({ fileName: "photo.jpg", mimeType: "image/jpeg", bytes: new Uint8Array(bytes) })
+/** A message with a photo, sent as the text box sends it. */
+commands.sendPhoto = async ({ serverId, agentId, uri }) => {
+  const { persistAttachmentFromFileUri } = require("./attachments/service");
+  const metadata = await persistAttachmentFromFileUri({ uri, mimeType: "image/png", fileName: "photo.png" });
+  sending = { startedAt: Date.now(), size: metadata.byteSize };
+  void require("./composer/outbox")
+    .sendThroughOutbox({
+      id: `lab-${Date.now()}`,
+      serverId,
+      agentId,
+      text: "Photo: emit 1 coalesced agent stream updates",
+      spoken: false,
+      attachments: [{ kind: "image", metadata }],
+      attachmentSubmitFormat: "forge",
+      activeTurnBehavior: null,
+      uploads: [],
+      sendStarted: false,
+      since: null,
+      createdAt: Date.now(),
+      failure: null,
+    })
     .then(
-      () => (sending.tookMs = Date.now() - sending.startedAt),
+      (result) => Object.assign(sending, { result, tookMs: Date.now() - sending.startedAt }),
       (error) => (sending.error = String(error)),
-    )
-    .finally(release);
+    );
 };
 commands.photo = () => sending;
 let recording = null;
