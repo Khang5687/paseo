@@ -581,6 +581,10 @@ test.describe("phone width", () => {
         await page.getByTestId("workspace-selection-archive").tap();
         await expect(page.getByText("Who takes over?")).toHaveCount(2, { timeout: 10_000 });
       });
+      // The second chat is below the edge; the fade that says so goes once you get there.
+      await expect(page.getByTestId("more-below-fade")).toBeVisible();
+      await page.getByText("It closes only after").scrollIntoViewIfNeeded();
+      await expect(page.getByTestId("more-below-fade")).toHaveCount(0);
       await tapInSettledSheet(page, "save-before-archive-save");
       await expect(saveBadge(page, release.workspaceId)).toHaveText("Handing over…");
       await expect(saveBadge(page, board.workspaceId)).toHaveText("Handing over…");

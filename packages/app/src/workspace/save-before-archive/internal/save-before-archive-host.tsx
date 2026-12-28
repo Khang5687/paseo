@@ -240,6 +240,7 @@ function SaveBeforeArchiveBox({ ask }: { ask: SaveBeforeArchiveAsk }) {
       onClose={cancel}
       footer={footer}
       bodyRef={bodyRef}
+      showsMoreBelow
       snapPoints={handsOver ? HANDOVER_SNAP_POINTS : undefined}
       testID="save-before-archive"
     >
