@@ -9,7 +9,7 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
 jobs:
   spec:
-    name: ${{ matrix.build.name }}, ${{ matrix.workers }} at once
+    name: ${{ matrix.build.name }}, copy ${{ matrix.copy }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -18,7 +18,8 @@ jobs:
         build:
           - { name: with, sha: 8f9cfa8e29322a072719e422f499f786e7f5ce64 }
           - { name: without, sha: dfab124f01039c737218fdb5ee64cf39e7066c54 }
-        workers: [3, 6]
+        workers: [3]
+        copy: [1, 2]
         job: ["e2e 1/1"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -126,9 +127,9 @@ jobs:
         run: |
           python3 "$RUNNER_TEMP/altj-patch.py"
           cd packages/app
-          npx playwright test --project=browser --retries=0 --fully-parallel --repeat-each=90 --max-failures=0 \
-            --reporter=line,json sidebar-jump-keys -g "puts the keyboard" > "$RUNNER_TEMP/out.txt" 2>&1 || true
-          grep -c NOFOCUS "$RUNNER_TEMP/out.txt" || true
+          npx playwright test --project=browser --retries=0 --fully-parallel --repeat-each=2 --max-failures=0 \
+            --reporter=line,json lab-altj > "$RUNNER_TEMP/out.txt" 2>&1 || true
+          grep -h "TALLY" "$RUNNER_TEMP/out.txt" || true
           grep -E "NOFOCUS|^ +[0-9]+ (passed|failed|flaky)|Error:" "$RUNNER_TEMP/out.txt" | cut -c1-6000 || true
           tail -5 "$RUNNER_TEMP/out.txt"
         env:
@@ -139,7 +140,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: altj-${{ matrix.build.name }}-${{ matrix.workers }}
+          name: altj-${{ matrix.build.name }}-${{ matrix.copy }}
           path: |
             ${{ runner.temp }}/out.txt
             ${{ runner.temp }}/out.json
