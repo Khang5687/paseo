@@ -217,6 +217,11 @@ async function runDirectoryExamplesJourney(page: Page) {
 
     await test.step("mounts the PDF frame across wide and compact viewports", async () => {
       await openFile(page, "report.pdf");
+      // Paseo reads PDFs too, so the first one asks which panel shows them.
+      await page.getByRole("radio", { name: "PDF — pdf-panel", exact: true }).click();
+      await page.getByRole("checkbox", { name: "Don't ask me again", exact: true }).click();
+      await page.getByRole("button", { name: "Use", exact: true }).click();
+      await expect(page.getByRole("radio")).toHaveCount(0);
       await expectPdfDocumentPreview(page);
     });
 

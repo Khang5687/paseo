@@ -41,7 +41,10 @@ async function expectContextMenuAtPointer(
     const bounds = await page.getByTestId(menuTestID).boundingBox();
     if (!bounds) throw new Error(`Could not measure ${menuTestID}`);
     expect(Math.abs(bounds.x - anchor.x)).toBeLessThanOrEqual(2);
-    expect(Math.abs(bounds.y - (anchor.y + 4))).toBeLessThanOrEqual(2);
+    // A menu too tall for the room under the pointer opens above it, in a short window.
+    const fitsBelow = anchor.y + bounds.height <= page.viewportSize()!.height;
+    const gap = fitsBelow ? bounds.y - (anchor.y + 4) : bounds.y + bounds.height - (anchor.y - 4);
+    expect(Math.abs(gap)).toBeLessThanOrEqual(2);
   }).toPass({ timeout: 10_000 });
 }
 

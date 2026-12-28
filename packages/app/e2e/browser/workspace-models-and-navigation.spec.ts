@@ -1202,6 +1202,10 @@ test.describe("Workspace model regressions", () => {
 
       const parentRowTestId = workspaceRowTestId(agents.parent.workspaceId, serverId);
       const childRowTestId = workspaceRowTestId(agents.child.workspaceId, serverId);
+      // Threads fold their subagents by default, the workspace of a subagent too.
+      await page
+        .getByTestId(`sidebar-thread-children-toggle-${serverId}:${agents.parent.workspaceId}`)
+        .click();
       await expectWorkspaceRowHasOnlyIndicator(page, {
         rowTestId: childRowTestId,
         indicator: "running",
@@ -1234,17 +1238,19 @@ metroTest.describe("Workspace model restart regressions", () => {
       try {
         await seedBrowserForDaemon(page, { serverId, port: daemon.port });
 
+        // The restart cut its turn off, so it reads as failed until someone opens it.
         await expect
           .poll(() => fetchLegacyAgent(client))
           .toMatchObject({
             id: LEGACY_AGENT_ID,
             workspaceId: seeded.workspaceA,
-            status: "closed",
+            status: "error",
+            lastError: "Stopped by a restart before it was done. Send a message to go on.",
           });
 
         await expect
           .poll(() => fetchWorkspaceStatuses(client, [seeded.workspaceA, seeded.workspaceB]))
-          .toEqual({ [seeded.workspaceA]: "done", [seeded.workspaceB]: "done" });
+          .toEqual({ [seeded.workspaceA]: "failed", [seeded.workspaceB]: "done" });
 
         await page.goto(buildHostWorkspaceRoute(serverId, seeded.workspaceA));
         await waitForSidebarHydration(page);
