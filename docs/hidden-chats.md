@@ -52,6 +52,8 @@ chats with `send_agent_prompt` and `ask_agent`, never with `paseo send`.
 - The socket guard goes by the id, not by the field's name, so a new field cannot leak.
   `every-field.test.ts` sends a hidden id through every field of every message. When it names a new
   field, `session-view.ts` needs a rule for it: leave it out, set it to null, or drop the message.
+  It finds such a field by its name (`...AgentId`, `chatId`, `...By`). A field with another name
+  leaks nothing either, but the test cannot say whether a client can still read the message.
 - A schedule or heartbeat that prompts a hidden chat answers "Schedule not found: <id>" and is in no
   list. An agent-facing socket cannot make one: `schedule/create` for a hidden chat answers "Agent
   not found: <id>", and so does an id nobody has, so trying ids finds no hidden chat. The owner's

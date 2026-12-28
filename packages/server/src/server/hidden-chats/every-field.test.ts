@@ -17,13 +17,15 @@ const fieldsOf = (schema: z.ZodType) => messagesThrough(schema, HIDDEN);
 const name = ({ type, path }: FieldMessage) => `${type} ${path}`;
 const unique = (names: string[]) => [...new Set(names)].toSorted();
 
-/** Fields that hold a chat's id. Every other string only has to keep a hidden id to itself. */
+/**
+ * Fields that hold a chat's id, by their name. Every other string only has to keep a hidden id to
+ * itself.
+ */
 const CHAT_FIELD =
-  /(?:agentIds?(?:\[\])?|\.pausedBy|\.removedAgents\[\]|\.(?:agents?|final|info|sender|suggest)(?:\[\])?\.id|\.agents\.\{key\})$/i;
-/** Ids of a provider's own subagents: never a chat of ours. */
-const PROVIDER_SUBAGENT = /subagentIds?(?:\[\])?$/i;
-const holdsChat = ({ path }: FieldMessage) =>
-  CHAT_FIELD.test(path) && !PROVIDER_SUBAGENT.test(path);
+  /(?:(?:agent|chat)Ids?(?:\[\])?|[a-z]By|\.removedAgents\[\]|\.(?:agents?|final|info|sender|suggest)(?:\[\])?\.id|\.agents\.\{key\})$/i;
+/** Named like one, but a provider's own subagent, a device, a person or an app. */
+const NOT_A_CHAT = /(?:subagentIds?(?:\[\])?|\.updatedBy|\.enabledBy|\.refreshedBy)$/i;
+const holdsChat = ({ path }: FieldMessage) => CHAT_FIELD.test(path) && !NOT_A_CHAT.test(path);
 
 const requests = fieldsOf(SessionInboundMessageSchema);
 const messages = fieldsOf(SessionOutboundMessageSchema);
@@ -51,8 +53,11 @@ test("a request that names a hidden chat in any field is refused, and never in t
   const passed = requests.filter(
     ({ message }) => !agentSocketRefusal(message as SessionInboundMessage, agentClient),
   );
-  // Its service refuses this one itself (daemon-e2e/hidden-chats.e2e.test.ts).
-  expect(unique(passed.map(name))).toEqual(["schedule/create .target.agentId"]);
+  // These answer for themselves, as for an id nobody has (daemon-e2e/hidden-chats.e2e.test.ts).
+  const listFilter = /^fetch_(?:agents|agent_history)_request \.filter\./;
+  expect(unique(passed.map(name)).filter((field) => !listFilter.test(field))).toEqual([
+    "schedule/create .target.agentId",
+  ]);
   const refused = requests.filter(({ message }) =>
     agentSocketRefusal(message as SessionInboundMessage, ownerApp),
   );
@@ -99,7 +104,6 @@ const ABOUT_ONE_CHAT = new Set([
   ".payload.subagents[].parentAgentId",
   ".payload.message.authorAgentId",
   ".payload.note.anchor.agentId",
-  ".payload.note.wait.agentId",
   ".payload.query.agentId",
   ".payload.schedule.target.agentId",
   ".payload.topic.agentId",

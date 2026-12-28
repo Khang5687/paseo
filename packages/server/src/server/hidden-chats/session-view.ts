@@ -82,10 +82,16 @@ export class HiddenChatWaits {
  * tools, which the daemon ties to the chat.
  */
 export function hiddenAgentInRequest(msg: SessionInboundMessage, view: AgentView): string | null {
-  // A schedule's own service answers for the chat it prompts, in the words an id nobody has gets.
-  if (msg.type === "schedule/create" && "agentId" in msg.target)
-    return findHiddenId({ ...msg, target: null }, view);
-  return findHiddenId(msg, view);
+  // These answer for themselves, with what an id nobody has gets, so trying ids finds no hidden chat.
+  switch (msg.type) {
+    case "schedule/create":
+      return findHiddenId("agentId" in msg.target ? { ...msg, target: null } : msg, view);
+    case "fetch_agents_request":
+    case "fetch_agent_history_request":
+      return findHiddenId({ ...msg, filter: null }, view);
+    default:
+      return findHiddenId(msg, view);
+  }
 }
 
 export const OWNER_ONLY = "Only the owner's app can do this";

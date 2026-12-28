@@ -50,13 +50,13 @@ export function hiddenAskerAlias(agentId: string): string {
   return createHash("sha256").update(`hidden-asker:${agentId}`).digest("hex").slice(0, 32);
 }
 
-/** Labels as an agent sees them: without those that name a hidden chat, its parent above all. */
+/** Labels as an agent sees them: without those that name a hidden chat, a hidden parent above all. */
 export function visibleLabels(
   labels: Record<string, string>,
   view: AgentView,
 ): Record<string, string> {
   const entries = Object.entries(labels);
-  const kept = entries.filter(([, value]) => !isHiddenId(value, view));
+  const kept = entries.filter(([key, value]) => !isHiddenId(key, view) && !isHiddenId(value, view));
   if (kept.length === entries.length) return labels;
   const visible = Object.fromEntries(kept);
   if (!(PARENT_AGENT_ID_LABEL in visible)) delete visible[PARENT_SERVER_ID_LABEL];
@@ -76,8 +76,8 @@ export function withVisibleLinks<T extends { labels?: Record<string, string> }>(
 const AGENT_ID_KEYS = ["id", "agentId", "targetAgentId", "authorAgentId"] as const;
 
 // Entries hold the chat as `agent`, a synced collection its record as `value`, a heartbeat the chat
-// it prompts as `target`, a note the chat it sits on as `anchor` and the one it waits for as `wait`.
-const WRAPPER_KEYS = ["agent", "value", "target", "anchor", "wait"] as const;
+// it prompts as `target`, a note the chat it sits on as `anchor`.
+const WRAPPER_KEYS = ["agent", "value", "target", "anchor"] as const;
 
 /** A list item about a hidden chat: it names one directly, or wraps one. */
 function namesHiddenAgent(value: unknown, view: AgentView): boolean {
@@ -163,6 +163,8 @@ function scrubField(
   if (key === "ownerRelay" && isPlainObject(child))
     return "agentId" in child ? NO_RELAY_SENDER : child;
   if (key === "labels" && isStringRecord(child)) return visibleLabels(child, view);
+  // The chat a note waits for. The note is about the chat it sits on.
+  if (key === "wait" && namesHiddenAgent(child, view)) return null;
   const visible = key === "sender" ? withoutHiddenSender(child, view) : child;
   return scrubHiddenAgents(visible, view, rule, inContent || CONTENT_KEYS.has(key));
 }
