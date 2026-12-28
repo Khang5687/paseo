@@ -34,7 +34,7 @@ jobs:
           if [[ "$base" =~ ^[0-9a-f]{40}$ ]]; then
             echo "builds=[{\"name\":\"before\",\"sha\":\"$base\"},$after]" >> "$GITHUB_OUTPUT"
           else
-            echo "builds=[$after]" >> "$GITHUB_OUTPUT"
+            echo 'builds=[{"name":"a-old","sha":"36424ec9cf960bf7f45c38a066183e7613eb87e7"},{"name":"b-before-sync","sha":"69e1c73c4052d299578de1cb0b8922e51e0350a4"},{"name":"c-sync","sha":"b5b9e773d85fa720af4ff4172f2d06ba2270c001"},{"name":"d-726","sha":"29f108fa75de1612326bc50012f54df5d514486b"},{"name":"e-731","sha":"fa47b1cb7f17f469310458685a7c94cffafe08bd"},{"name":"f-now","sha":"9aa975e2d8c440a1072cc207c562d67f7d31f533"}]' >> "$GITHUB_OUTPUT"
           fi
 
   app:
@@ -109,7 +109,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-24.04]
+        os: [ubuntu-24.04]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -154,10 +154,12 @@ jobs:
           fi
         env:
           PASEO_BATTERY_METER: "1"
+          PASEO_BATTERY_WINDOW_MS: "3000"
+          PASEO_BATTERY_ROUNDS: "3"
           PASEO_BATTERY_SOAK_MINUTES: ${{ needs.plan.outputs.soak || '0' }}
           PASEO_BATTERY_OUT: ${{ runner.temp }}/battery
           # Only so the shared setup starts no Metro.
-          E2E_WEB_DIST_DIR: ${{ runner.temp }}/apps/app-after/app/dist
+          E2E_WEB_DIST_DIR: ${{ runner.temp }}/apps/app-f-now/app/dist
       - name: Summary
         if: always()
         run: |

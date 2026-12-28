@@ -59,7 +59,7 @@ const WORKSPACES = Number(process.env.PASEO_BATTERY_WORKSPACES ?? 60);
 const WORKSPACES_PER_PROJECT = 5;
 const TURNS = Number(process.env.PASEO_BATTERY_TURNS ?? 10);
 const READ_CHATS = 5;
-const SWITCHES = 12;
+const SWITCHES = 24;
 const SOAK_MINUTES = Number(process.env.PASEO_BATTERY_SOAK_MINUTES ?? 0);
 const PROFILE_MS = 10_000;
 const START_SETTLE_MS = 60_000;
@@ -478,13 +478,17 @@ async function measureBuild(input: {
         page: app.page,
         work: () => delay(WINDOW_MS),
       });
-      if (profile) await recordProfile(app.page, `${build.name} ${item.name}`);
       for (const { agentId } of writers) await scene.client.cancelAgent(agentId);
       if (terminalId) await scene.client.killTerminal(terminalId);
       if (item.hidden) await app.setHidden(false);
       await delay(3_000);
     }
 
+    if (profile) {
+      await app.page.send("Profiler.enable");
+      await app.page.send("Profiler.setSamplingInterval", { interval: 200 });
+      await app.page.send("Profiler.start");
+    }
     const switchMs = await app.drive(async (page) => {
       const times: number[] = [];
       for (let index = 0; index < SWITCHES; index += 1) {
@@ -493,6 +497,10 @@ async function measureBuild(input: {
       }
       return times;
     });
+    if (profile) {
+      const { profile: found } = await app.page.send("Profiler.stop");
+      await writeFile(path.join(OUT, `${build.name}-switch.cpuprofile`), JSON.stringify(found));
+    }
     return { build: build.name, cases, switchMs };
   } finally {
     await app.close();
