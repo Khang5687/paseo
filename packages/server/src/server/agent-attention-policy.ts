@@ -19,8 +19,9 @@ export type AttentionFocusTarget = { kind: "agent"; id: string } | { kind: "term
 export interface NotificationPlan {
   inAppRecipientIndex: number | null;
   shouldPush: boolean;
-  // The user is looking at the target. Having nobody to notify is not suppression.
-  suppressedByFocus: boolean;
+  // The client on which the user is looking at the target, so nothing alerts him. Having nobody to
+  // notify is not suppression. A computer comes before a phone, which he may just have put away.
+  watchedOnIndex: number | null;
 }
 
 interface ComputeNotificationPlanInput {
@@ -64,10 +65,11 @@ export function computeNotificationPlan({
   quiet = false,
 }: ComputeNotificationPlanInput): NotificationPlan {
   if (quiet) {
-    return { inAppRecipientIndex: null, shouldPush: false, suppressedByFocus: false };
+    return { inAppRecipientIndex: null, shouldPush: false, watchedOnIndex: null };
   }
   let mostRecentPresentIndex: number | null = null;
   let mostRecentPresentAtMs = Number.NEGATIVE_INFINITY;
+  let watchedOnIndex: number | null = null;
 
   for (const [clientIndex, state] of allStates.entries()) {
     const clampedActivityAtMs =
@@ -80,7 +82,7 @@ export function computeNotificationPlan({
     }
 
     if (state.appVisible && isFocusedOnTarget(state, focusTarget)) {
-      return { inAppRecipientIndex: null, shouldPush: false, suppressedByFocus: true };
+      if (watchedOnIndex === null || state.deviceType !== "mobile") watchedOnIndex = clientIndex;
     }
 
     if (clampedActivityAtMs > mostRecentPresentAtMs) {
@@ -89,15 +91,19 @@ export function computeNotificationPlan({
     }
   }
 
+  if (watchedOnIndex !== null) {
+    return { inAppRecipientIndex: null, shouldPush: false, watchedOnIndex };
+  }
+
   if (mostRecentPresentIndex !== null) {
     return {
       inAppRecipientIndex: mostRecentPresentIndex,
       shouldPush: false,
-      suppressedByFocus: false,
+      watchedOnIndex: null,
     };
   }
 
-  return { inAppRecipientIndex: null, shouldPush: pushEligible, suppressedByFocus: false };
+  return { inAppRecipientIndex: null, shouldPush: pushEligible, watchedOnIndex: null };
 }
 
 export function isPushEligibleAttentionReason(_reason: AgentAttentionReason): boolean {

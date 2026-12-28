@@ -218,6 +218,7 @@ import { VoiceModeAlreadyActiveError } from "./voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
 import { parseTextQuestions } from "./agent/text-questions.js";
 import { UnconfirmedAlerts } from "./unconfirmed-alerts.js";
+import { withTimeout } from "../utils/promise-timeout.js";
 import {
   canReachUser,
   computeNotificationPlan,
@@ -953,6 +954,7 @@ const EXTERNAL_SESSION_DISCONNECT_GRACE_MS = 90_000;
 const HELLO_TIMEOUT_MS = 15_000;
 // Leave time for the rest of daemon cleanup before the worker's shutdown deadline.
 const SHUTDOWN_SOCKET_CLOSE_GRACE_MS = 1_000;
+const SHUTDOWN_PUSH_GRACE_MS = 3_000;
 const WS_CLOSE_HELLO_TIMEOUT = 4001;
 const WS_CLOSE_INVALID_HELLO = 4002;
 const WS_CLOSE_INCOMPATIBLE_PROTOCOL = 4003;
@@ -1242,7 +1244,8 @@ export class VoiceAssistantWebSocketServer {
   private runtimeMetricsInterval: ReturnType<typeof setInterval> | null = null;
   private applicationSocketLeaseInterval: ReturnType<typeof setInterval> | null = null;
   private readonly applicationSocketLease = new ApplicationSocketLease<WebSocketLike>();
-  private readonly unconfirmedAlerts = new UnconfirmedAlerts<WebSocketLike>();
+  private readonly unconfirmedAlerts = new UnconfirmedAlerts<Session>();
+  private lastAlerts: Promise<unknown> = Promise.resolve();
   private stopRecorder: StopRecorder | null = null;
   private unsubscribeSpeechReadiness: (() => void) | null = null;
   private unsubscribeDaemonConfigChange: (() => void) | null = null;
@@ -2103,6 +2106,7 @@ export class VoiceAssistantWebSocketServer {
 
   public prepareForShutdown(): void {
     this.connectionLifecycle = "stopping";
+    this.lastAlerts = Promise.all([this.lastAlerts, this.unconfirmedAlerts.releaseAll()]);
   }
 
   public beginAcceptingConnections(): void {
@@ -2171,7 +2175,6 @@ export class VoiceAssistantWebSocketServer {
       this.applicationSocketLeaseInterval = null;
     }
     this.applicationSocketLease.clear();
-    this.unconfirmedAlerts.clear();
     this.notifiedUnreadFinishAt.clear();
     this.flushRuntimeMetrics({ final: true });
     this.stopRecorder?.stop();
@@ -2187,7 +2190,15 @@ export class VoiceAssistantWebSocketServer {
       }
     }
 
-    const cleanupPromises: Promise<void>[] = [];
+    const cleanupPromises: Promise<unknown>[] = [
+      withTimeout({
+        promise: this.lastAlerts,
+        timeoutMs: SHUTDOWN_PUSH_GRACE_MS,
+        label: "push the last alerts",
+      }).catch((err) =>
+        this.logger.warn({ err }, "The last alerts did not go out before the stop"),
+      ),
+    ];
     for (const connection of uniqueConnections) {
       if (connection.lifecycle === "reconnectable" && connection.externalDisconnectCleanupTimeout) {
         clearTimeout(connection.externalDisconnectCleanupTimeout);
@@ -5234,7 +5245,6 @@ export class VoiceAssistantWebSocketServer {
     }
 
     this.sessions.delete(ws);
-    if (this.connectionLifecycle !== "stopping") this.unconfirmedAlerts.gone(ws);
     connection.sockets.delete(ws);
     connection.session.clearAgentTimelineSubscription(ws);
     this.socketIdentities.delete(ws);
@@ -5253,6 +5263,7 @@ export class VoiceAssistantWebSocketServer {
       }
       // Shutdown owns cleanup of reconnectable sessions, including sockets closed by close().
       if (this.connectionLifecycle === "stopping") return;
+      this.unconfirmedAlerts.gone(connection.session);
       this.incrementRuntimeCounter("sessionDisconnectedWaitingReconnect");
       if (connection.externalDisconnectCleanupTimeout) {
         clearTimeout(connection.externalDisconnectCleanupTimeout);
@@ -5313,6 +5324,7 @@ export class VoiceAssistantWebSocketServer {
     auditReason: PluginAccessSessionCloseReason,
   ): Promise<void> {
     this.incrementRuntimeCounter("sessionCleanup");
+    this.unconfirmedAlerts.gone(connection.session);
     if (connection.expiryTimer) {
       clearTimeout(connection.expiryTimer);
       connection.expiryTimer = null;
@@ -6064,41 +6076,66 @@ export class VoiceAssistantWebSocketServer {
   }
 
   private heardFromClient(ws: WebSocketLike, session: Session): void {
-    this.unconfirmedAlerts.heardFrom(ws, canReachUser(this.getClientActivityState(session, ws)));
+    // A connection says who it is with its first heartbeat.
+    if (!session.getClientActivity(ws)) return;
+    this.unconfirmedAlerts.heardFrom(
+      session,
+      canReachUser(this.getClientActivityState(session, ws)),
+    );
   }
 
   /**
-   * Pushes an alert when the plan says so, or later when the phone it went to was not open. A late
-   * push is only for what the user has not read or answered in the meantime.
+   * Pushes an alert when the plan says so, or later when the phone that spoke against it turns out
+   * not to be open (`UnconfirmedAlerts`). A late push is only for what is still news.
    */
   private pushByPlan(
     plan: NotificationPlan,
-    recipients: ReadonlyArray<{ ws: WebSocketLike; state: ClientPresenceState }>,
-    push: () => void,
-    isUnread: () => boolean = () => true,
+    clients: ReadonlyArray<{ ws: WebSocketLike; state: ClientPresenceState }>,
+    push: () => Promise<void>,
+    isNews: () => boolean | Promise<boolean> = () => true,
   ): void {
     if (plan.shouldPush) {
-      push();
+      void push();
       return;
     }
-    const recipient =
-      plan.inAppRecipientIndex === null ? undefined : recipients[plan.inAppRecipientIndex];
-    if (recipient?.state.deviceType !== "mobile") return;
-    this.unconfirmedAlerts.add(recipient.ws, () => {
-      if (isUnread()) push();
+    const index = plan.inAppRecipientIndex ?? plan.watchedOnIndex;
+    const client = index === null ? undefined : clients[index];
+    if (client?.state.deviceType !== "mobile") return;
+    const pushNews = async () => {
+      if (await isNews()) await push();
+    };
+    const session = this.sessions.get(client.ws)?.session;
+    if (!session) {
+      void pushNews();
+      return;
+    }
+    this.unconfirmedAlerts.add(session, {
+      watched: plan.watchedOnIndex !== null,
+      push: pushNews,
     });
     // The user can leave the app between the plan and this line.
-    const session = this.sessions.get(recipient.ws)?.session;
-    if (session) this.heardFromClient(recipient.ws, session);
-    else this.unconfirmedAlerts.gone(recipient.ws);
+    this.heardFromClient(client.ws, session);
   }
 
-  private isAgentAlertUnread({ agentId, reason }: AgentAttentionEvent): boolean {
-    const agent = this.agentManager.getAgent(agentId);
-    if (!agent) return true;
-    return reason === "permission"
-      ? agent.pendingPermissions.size > 0
-      : agent.attention.requiresAttention;
+  /** Tells later whether the user still has not read or answered what this alert is about. */
+  private agentAlertIsNews(params: AgentAttentionEvent, agent: ManagedAgent) {
+    const permissionId = [...agent.pendingPermissions.keys()].at(-1);
+    const raisedAt = params.attentionTimestamp?.getTime();
+    return async (): Promise<boolean> => {
+      const live = this.agentManager.getAgent(params.agentId);
+      if (params.reason === "permission") {
+        return permissionId !== undefined && live?.pendingPermissions.has(permissionId) === true;
+      }
+      if (live) {
+        return (
+          live.attention.requiresAttention &&
+          live.attention.attentionReason === params.reason &&
+          live.attention.attentionTimestamp.getTime() === raisedAt
+        );
+      }
+      const stored = await this.agentStorage.get(params.agentId).catch(() => null);
+      return stored?.requiresAttention === true && !stored.archivedAt;
+    };
   }
 
   private async finishedAssistantMessage(params: AgentAttentionEvent): Promise<string | null> {
@@ -6147,6 +6184,7 @@ export class VoiceAssistantWebSocketServer {
     if (!agent?.workspaceId) {
       return;
     }
+    const isNews = this.agentAlertIsNews(params, agent);
     const clientEntries: Array<{
       ws: WebSocketLike;
       state: ClientPresenceState;
@@ -6196,7 +6234,8 @@ export class VoiceAssistantWebSocketServer {
         plan,
         notificationEntries,
         () => {
-          void this.pushNotificationSender
+          this.noteFinishNotified(params);
+          return this.pushNotificationSender
             .send(notification, {
               kind: "agent",
               reason: params.reason,
@@ -6209,7 +6248,7 @@ export class VoiceAssistantWebSocketServer {
               );
             });
         },
-        () => this.isAgentAlertUnread(params),
+        isNews,
       );
     }
 
@@ -6298,7 +6337,7 @@ export class VoiceAssistantWebSocketServer {
     const snoozed = await this.isWorkspaceProjectSnoozed(workspaceId, nowMs);
     if (!snoozed) {
       this.pushByPlan(plan, entries, () => {
-        void this.pushNotificationSender
+        return this.pushNotificationSender
           .send(notification, { kind: "agent", reason: "finished" })
           .catch((err) => {
             this.logger.warn({ err, jobId: event.jobId }, "Failed to send push notification");
@@ -6372,7 +6411,7 @@ export class VoiceAssistantWebSocketServer {
       nowMs,
     });
     this.pushByPlan(plan, entries, () => {
-      void this.pushNotificationSender.send(notification).catch((err) => {
+      return this.pushNotificationSender.send(notification).catch((err) => {
         this.logger.warn({ err, agentId: event.agentId }, "Failed to send the spend warning push");
       });
     });
@@ -6443,7 +6482,7 @@ export class VoiceAssistantWebSocketServer {
     // Without event.push the phone reminds the user by itself.
     if (event.push) {
       this.pushByPlan(plan, entries, () => {
-        void this.pushNotificationSender
+        return this.pushNotificationSender
           .send({
             title: event.title,
             body: event.body,
@@ -6488,12 +6527,19 @@ export class VoiceAssistantWebSocketServer {
     }
     const unreadFinishAt = params.attentionTimestamp.getTime();
     if (this.notifiedUnreadFinishAt.get(params.agentId) === unreadFinishAt) {
-      return { inAppRecipientIndex: null, shouldPush: false, suppressedByFocus: false };
+      return { inAppRecipientIndex: null, shouldPush: false, watchedOnIndex: null };
     }
-    if (plan.shouldPush || plan.inAppRecipientIndex !== null) {
-      this.notifiedUnreadFinishAt.set(params.agentId, unreadFinishAt);
-    }
+    if (plan.shouldPush || plan.inAppRecipientIndex !== null) this.noteFinishNotified(params);
     return plan;
+  }
+
+  private noteFinishNotified(params: {
+    agentId: string;
+    reason: string;
+    attentionTimestamp: Date | null;
+  }): void {
+    if (params.reason !== "finished" || params.attentionTimestamp === null) return;
+    this.notifiedUnreadFinishAt.set(params.agentId, params.attentionTimestamp.getTime());
   }
 
   // The chat's title as the user sees it, which lives in storage.
@@ -6557,7 +6603,7 @@ export class VoiceAssistantWebSocketServer {
       plan,
       notificationEntries,
       () => {
-        void this.pushNotificationSender
+        return this.pushNotificationSender
           .send(
             {
               title,
@@ -6650,7 +6696,7 @@ export class VoiceAssistantWebSocketServer {
     });
 
     this.pushByPlan(plan, notificationEntries, () => {
-      void this.pushNotificationSender
+      return this.pushNotificationSender
         .send(
           {
             title: params.title,
@@ -6696,7 +6742,7 @@ export class VoiceAssistantWebSocketServer {
       else this.sendToClient(ws, message);
     }
 
-    return plan.suppressedByFocus
+    return plan.watchedOnIndex !== null
       ? { status: "suppressed", reason: "focused" }
       : { status: "delivered" };
   }
