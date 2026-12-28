@@ -10,13 +10,15 @@ import {
   useLastWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
 import { getStatusDotColor } from "@/utils/status-dot-color";
+import { findWaitingChat } from "@/waiting-focus/find";
 
 /** Brings the pill's 37 px up to a 44 px target. */
 const TOUCH_SLOP = 4;
 
 /**
  * The touch answer to Cmd+J, on a phone and on a tablet's docked sidebar: opens the next workspace
- * waiting on you, in any project. It shows only while some other workspace is waiting.
+ * waiting on you, in any project, at the chat that asks. It shows only while some other workspace
+ * is waiting.
  */
 export function NextWaitingButton({ onNavigate }: { onNavigate: () => void }) {
   const { t } = useTranslation();
@@ -26,7 +28,7 @@ export function NextWaitingButton({ onNavigate }: { onNavigate: () => void }) {
   const handlePress = useCallback(() => {
     const target = nextWaitingWorkspace(waiting, openWorkspace);
     if (!target) return;
-    navigateToWorkspace(target);
+    navigateToWorkspace(findWaitingChat(target));
     onNavigate();
   }, [onNavigate, openWorkspace, waiting]);
 

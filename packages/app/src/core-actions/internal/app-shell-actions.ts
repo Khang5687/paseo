@@ -19,7 +19,7 @@ import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { triggerWorkspaceSwitcherCycle } from "@/workspace-switcher";
 import { focusWaitingBox, isInWaitingBox, isWaitingBoxHere } from "@/waiting-focus";
-import { findWaitingBoxes } from "@/waiting-focus/find";
+import { findWaitingBoxes, findWaitingChat } from "@/waiting-focus/find";
 import { type AppShell, createAppShellRuns, returnFromSettings } from "./app-shell-runs";
 import { useGoToMessageBox } from "./message-box";
 import { useCoreActionRuns } from "./provider";
@@ -121,6 +121,7 @@ export function useAppShellActions({
       }
       navigateToWorkspace(target);
     },
+    findWaitingChat,
     findWaitingBoxes,
     isWaitingBoxHere,
     isInWaitingBox,

@@ -91,7 +91,7 @@ A collapsed project row in the list has its own aggregate: the most urgent statu
 
 One key moves to a workspace waiting on you across projects, whatever the strip shows. Its combo is in [the binding table](keyboard-shortcuts.md#jump-keys), next to upstream's recent-workspace switcher.
 
-- **Next for you.** `resolveWaitingWorkspaces` lists every `needs_input` workspace from the unfiltered entries (`allWorkspaceEntriesByKey`), the longest wait first, so a filter never hides one. The key opens the one after the open workspace and wraps, with the keyboard in the box you answer in; a waiting chat's own box comes first, then the others in its workspace. A touch screen may have no keyboard, so the phone's sidebar and an iPad's docked one show a Next for you button with the count at the top of the list, only while some other workspace is waiting. With a mouse the sidebar leaves it out.
+- **Next for you.** `resolveWaitingWorkspaces` lists every `needs_input` workspace from the unfiltered entries (`allWorkspaceEntriesByKey`), the longest wait first, so a filter never hides one. The key opens the one after the open workspace and wraps, at the chat its row stands for (`findWaitingChat`), with the keyboard in the box you answer in; a waiting chat's own box comes first, then the others in its workspace. In the open workspace the key goes only to boxes: a command that waits there in another chat has none, and the row's own words lead to it. A touch screen may have no keyboard, so the phone's sidebar and an iPad's docked one show a Next for you button with the count at the top of the list, only while some other workspace is waiting. With a mouse the sidebar leaves it out.
 
 ## Quiet projects
 
