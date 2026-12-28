@@ -66,8 +66,7 @@ export function createLiveHead(source: LiveHeadSource): LiveHead {
     clearTimeout(refresh);
     refresh = undefined;
   };
-  const canWait = (next: StreamItem[] | undefined) =>
-    source.textApart && onlyReplyGrew(rows, next);
+  const canWait = (next: StreamItem[] | undefined) => source.textApart && onlyReplyGrew(rows, next);
   const takeRows = () => {
     cancelRefresh();
     const next = source.read();

@@ -163,7 +163,11 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { isLoadedHistoryWithinAutoLoadBudget } from "./history-start-pagination";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
 import { PluginMarkdownSurface } from "@/plugins/markdown-surface";
-import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
+import {
+  PluginTimelineItemView,
+  useInstalledTimelineTransform,
+  useIsReplyTransformed,
+} from "@/plugins/timeline";
 import { useElsewhereQuestionMarks } from "@/questions/elsewhere-line";
 import { ChatQuestionsProvider, useHeldQuestionLabels } from "@/questions/held-line";
 import { MarkUpChatProvider } from "@/markup/chat-context";
@@ -625,12 +629,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         undefined,
     );
     const isActive = useRetainedPanelActive();
+    const isReplyTransformed = useIsReplyTransformed(resolvedServerId);
     const liveHead = useLiveHead({
       serverId: resolvedServerId,
       agentId,
       shown: isActive,
       // A turn that ends shows its whole text at once, so the rows bring it.
-      textApart: turnPresentation.isActive && transformTimelineItem === undefined,
+      textApart: turnPresentation.isActive && !isReplyTransformed,
     });
     const sessionStreamHead = useLiveHeadRows(liveHead);
     const getLiveReplies = useStableEvent(() => (providedStreamHead ? undefined : liveHead));
