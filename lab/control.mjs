@@ -215,6 +215,12 @@ for (const variant of variants) {
       await say(`${look}-13-short-id`);
       await tap(row("File bank"));
       await say(`${look}-14-picked-file-bank`);
+      must("the short id picked it", await has(`archive-handover-taker-${chats["File bank"].id}`));
+      await tap(other);
+      await tap("archive-handover-search");
+      await press("sheet-header-back");
+      await sleep(1500);
+      must("no keyboard left after the back button", !keyboardUp());
       await press("save-before-archive-cancel");
       await sleep(1500);
     });

@@ -11,6 +11,9 @@ for pair in $VARIANTS; do
   cp /tmp/lab/driver.js packages/app/src/lab-driver.js
   cp /tmp/lab/lab-skin.ts packages/app/src/skins/lab-skin.ts
   bash /tmp/lab/skin-on.sh
+  # The emulator says it has a keyboard; a phone has none.
+  sed -i 's/read: getHardwareKeyboardPresent,/read: () => false,/' packages/app/src/keyboard/internal/presence.ts
+  grep -n 'read: () => false' packages/app/src/keyboard/internal/presence.ts
   sed -i '0,/install-early";/s//install-early";\nimport ".\/src\/lab-driver";/' packages/app/index.ts
   grep -n 'lab-driver' packages/app/index.ts
   dir=/tmp/bundle/$name
