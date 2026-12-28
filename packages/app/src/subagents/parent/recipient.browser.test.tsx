@@ -463,6 +463,20 @@ it("moves the words once for two presses", async () => {
   expect(draftOf(PARENT).text).toBe("look");
 });
 
+it("Undo adds nothing to a box he wrote in while the other chat opened", async () => {
+  seed(CHILD, "look");
+  await open(["battery"]);
+  await pressMove();
+  await expect.poll(() => draftOf(PARENT).text).toBe("look");
+  await type("battery", " now");
+  const written = shown("battery");
+  await undoOffered();
+  expect(shown("battery")).toBe(written);
+  await act(async () => undo()!.click());
+  await expect.poll(() => draftOf(PARENT), { timeout: 5_000 }).toEqual(EMPTY);
+  expect(shown("battery")).toBe(written);
+});
+
 it("empties the box only once the cursor is in the other one", async () => {
   seed(CHILD, "look");
   await open(["battery", "manager"]);
@@ -500,7 +514,9 @@ const say = (kind: DictationStatus["kind"]) =>
     }),
   );
 const attachFailures = { current: 0 };
-const noWord = async () => {};
+const NO_WORD = Promise.resolve();
+const lastLetter = { current: NO_WORD };
+const finishWord = () => lastLetter.current;
 const NOTHING_ATTACHED: UserComposerAttachment[] = [];
 const ignoreMoved = () => {};
 
@@ -516,7 +532,7 @@ function Line({ isAttaching }: { isAttaching: boolean }) {
     isAttaching,
     attachFailures,
     dictationKey: buildDraftStoreKey(CHILD),
-    finishWord: noWord,
+    finishWord,
     onMoved: ignoreMoved,
   });
   if (!recipient) return null;
@@ -536,6 +552,24 @@ async function openLine(isAttaching: boolean): Promise<(isAttaching: boolean) =>
   await mountInApp(<Holder />);
   return (next) => act(async () => change(next));
 }
+
+it("moves the words once for a double tap, before his last letter is in", async () => {
+  let heard = () => {};
+  lastLetter.current = new Promise((resolve) => (heard = resolve));
+  onTestFinished(() => {
+    lastLetter.current = NO_WORD;
+  });
+  await openLine(false);
+  await pressMove();
+  await settle();
+  await pressMove();
+  await settle();
+  expect(draftOf(PARENT)).toEqual(EMPTY);
+  await act(async () => heard());
+  await undoOffered();
+  expect(draftOf(PARENT).text).toBe("look");
+  await expect.poll(() => draftOf(CHILD)).toEqual(EMPTY);
+});
 
 it("waits for a photo that still loads, and stays put when it fails", async () => {
   let attach = await openLine(true);

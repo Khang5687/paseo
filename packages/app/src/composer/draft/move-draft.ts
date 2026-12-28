@@ -134,10 +134,12 @@ export async function moveDraft(input: {
   const returnQuotes = quotes && moveWorkspaceAttachments(quotes);
   writeDraft(to, joined);
   await openBox(to);
-  if (stillHolds(from, moved)) writeDraft(from, EMPTY);
+  // He may have written on or sent it while the other chat opened. Then this box is his again.
+  const isEmptied = stillHolds(from, moved);
+  if (isEmptied) writeDraft(from, EMPTY);
   return async () => {
     returnQuotes?.();
-    writeDraft(from, joinDrafts(moved, readDraft(from)));
+    if (isEmptied) writeDraft(from, joinDrafts(moved, readDraft(from)));
     await openBox(from);
     // He may have edited or sent it there since. His newer words stay; this one gets a copy back.
     if (stillHolds(to, joined)) writeDraft(to, held);

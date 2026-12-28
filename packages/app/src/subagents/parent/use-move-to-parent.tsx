@@ -93,12 +93,19 @@ export function useMoveToParent({
   const needsHim = voice === "failed" || voice === "empty";
   const press = useRef({ failures: 0, lastWord: Promise.resolve(), parent: recipient?.parent });
 
-  // A second press before the other chat is on screen would move the same words again.
+  // Until a move or its Undo is through, both boxes can hold the words: another one would double them.
   const isMoving = useRef(false);
+  const oneAtATime = async (act: () => Promise<void>) => {
+    if (isMoving.current) return;
+    isMoving.current = true;
+    try {
+      await act();
+    } finally {
+      isMoving.current = false;
+    }
+  };
 
-  const run = useStableEvent(async () => {
-    const parent = recipient?.parent;
-    if (!parent || isMoving.current || attachFailures.current !== press.current.failures) return;
+  const moveTo = async (parent: NonNullable<SubagentRecipient["parent"]>) => {
     await press.current.lastWord;
     const name = parent.name ?? t("subagents.recipient.parent");
     if (!isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(parent.serverId))) {
@@ -122,14 +129,11 @@ export function useMoveToParent({
       toast.error(t("subagents.recipient.reviewStays", { name }));
       return;
     }
-    isMoving.current = true;
     const undo = await moveDraft({
       from,
       to: parent,
       fromCwd: parent.cwd === cwd ? null : cwd,
       quotes: quotesMove ? quotes : null,
-    }).finally(() => {
-      isMoving.current = false;
     });
     if (!undo) return;
     onMoved();
@@ -139,8 +143,14 @@ export function useMoveToParent({
         toast.error(t("subagents.recipient.undoArchived", { name }));
         return;
       }
-      undo().catch((error: unknown) => toast.error(toErrorMessage(error)));
+      oneAtATime(undo).catch((error: unknown) => toast.error(toErrorMessage(error)));
     });
+  };
+
+  const run = useStableEvent(async () => {
+    const parent = recipient?.parent;
+    if (!parent || attachFailures.current !== press.current.failures) return;
+    await oneAtATime(() => moveTo(parent));
   });
 
   const sayParentGone = useStableEvent(() => {
