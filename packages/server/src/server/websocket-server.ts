@@ -6195,10 +6195,7 @@ export class VoiceAssistantWebSocketServer {
       return;
     }
     const isNews = this.agentAlertIsNews(params, agent);
-    const clientEntries: Array<{
-      ws: WebSocketLike;
-      state: ClientPresenceState;
-    }> = [];
+    const clientEntries: Array<{ ws: WebSocketLike }> = [];
 
     for (const [ws, connection] of this.sessions) {
       if (
@@ -6208,23 +6205,23 @@ export class VoiceAssistantWebSocketServer {
           : !(await connection.session.subscribesToAgent(agent, ws)))
       )
         continue;
-      clientEntries.push({
-        ws,
-        state: this.getClientActivityState(connection.session, ws),
-      });
+      clientEntries.push({ ws });
     }
 
-    const notificationEntries = clientEntries.filter(({ ws }) =>
-      this.sessions.get(ws)?.session.wantsSourceNotification(ws, "agent_attention_required"),
-    );
-    const allStates = notificationEntries.map((e) => e.state);
     const nowMs = Date.now();
     const notification = await this.agentNotification(params, agent, agent.workspaceId, nowMs);
+    // Read after the waits above: the user can come or leave meanwhile.
+    const notificationEntries = clientEntries.flatMap(({ ws }) => {
+      const session = this.sessions.get(ws)?.session;
+      return session?.wantsSourceNotification(ws, "agent_attention_required")
+        ? [{ ws, state: this.getClientActivityState(session, ws) }]
+        : [];
+    });
 
     const plan = this.planOncePerUnreadFinish(
       params,
       computeNotificationPlan({
-        allStates,
+        allStates: notificationEntries.map((entry) => entry.state),
         focusTarget: { kind: "agent", id: params.agentId },
         pushEligible: isPushEligibleAttentionReason(params.reason),
         nowMs,
@@ -6243,9 +6240,11 @@ export class VoiceAssistantWebSocketServer {
       this.pushByPlan(
         plan,
         notificationEntries,
-        () => {
+        async () => {
+          // Watched finishes are not noted when they happen, so several can wait for one unread chat.
+          if (plan.watchedOnIndex !== null && this.isFinishNotified(params)) return;
           this.noteFinishNotified(params);
-          return this.pushNotificationSender
+          await this.pushNotificationSender
             .send(notification, {
               kind: "agent",
               reason: params.reason,
@@ -6529,25 +6528,25 @@ export class VoiceAssistantWebSocketServer {
   // reacts to each event of a background task. The user hears about an unread finish once.
   // A finish that was not delivered, because the user had the agent on screen, does not count.
   private planOncePerUnreadFinish(
-    params: { agentId: string; reason: string; attentionTimestamp: Date | null },
+    params: AgentAttentionEvent,
     plan: NotificationPlan,
   ): NotificationPlan {
-    if (params.reason !== "finished" || params.attentionTimestamp === null) {
-      return plan;
-    }
-    const unreadFinishAt = params.attentionTimestamp.getTime();
-    if (this.notifiedUnreadFinishAt.get(params.agentId) === unreadFinishAt) {
+    if (this.isFinishNotified(params)) {
       return { inAppRecipientIndex: null, shouldPush: false, watchedOnIndex: null };
     }
     if (plan.shouldPush || plan.inAppRecipientIndex !== null) this.noteFinishNotified(params);
     return plan;
   }
 
-  private noteFinishNotified(params: {
-    agentId: string;
-    reason: string;
-    attentionTimestamp: Date | null;
-  }): void {
+  private isFinishNotified(params: AgentAttentionEvent): boolean {
+    return (
+      params.reason === "finished" &&
+      params.attentionTimestamp !== null &&
+      this.notifiedUnreadFinishAt.get(params.agentId) === params.attentionTimestamp.getTime()
+    );
+  }
+
+  private noteFinishNotified(params: AgentAttentionEvent): void {
     if (params.reason !== "finished" || params.attentionTimestamp === null) return;
     this.notifiedUnreadFinishAt.set(params.agentId, params.attentionTimestamp.getTime());
   }
