@@ -1,0 +1,10 @@
+{
+  "pr": 750,
+  "title": "feat(desktop): an alert goes to the phone when the computer is locked or asleep",
+  "tests": [
+    "packages/desktop/src/features/screen-lock.test.ts",
+    "packages/server/src/server/agent-attention-policy.test.ts",
+    "packages/server/src/server/client-activity.e2e.test.ts",
+    "packages/server/src/server/screen-checks.test.ts"
+  ]
+}

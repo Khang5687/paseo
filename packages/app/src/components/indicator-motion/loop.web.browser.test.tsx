@@ -27,13 +27,16 @@ const SHIMMER: IndicatorLoop = {
   phase: "own",
 };
 
+// Without a height, a box at the edge of the page is on screen or not by a fraction of a pixel.
+const INDICATOR_SIZE = { width: 12, height: 12 };
+
 function Indicators() {
   const ringRef = useIndicatorLoop(RING);
   const shimmerRef = useIndicatorLoop(SHIMMER);
   return (
     <>
-      <View ref={ringRef} testID="ring" />
-      <View ref={shimmerRef} testID="shimmer" />
+      <View ref={ringRef} testID="ring" style={INDICATOR_SIZE} />
+      <View ref={shimmerRef} testID="shimmer" style={INDICATOR_SIZE} />
     </>
   );
 }
@@ -177,10 +180,10 @@ it.each([
     const states = () => [ring.playState, shimmer.playState];
 
     await letLoopsLook();
-    expect(states()).toEqual(["running", "running"]);
+    await expect.poll(states).toEqual(["running", "running"]);
     hide(scroller);
     await letLoopsLook();
-    expect(states()).toEqual(["paused", "paused"]);
+    await expect.poll(states).toEqual(["paused", "paused"]);
 
     // At once, not at the next look.
     show(scroller);
@@ -203,11 +206,11 @@ it("keeps a loop running while its element passes outside the box it moves in", 
 
   // The shimmer starts 100 px left of the box, so neither element is in it now.
   await letLoopsLook();
-  expect(loops.map((loop) => loop.playState)).toEqual(["running", "running"]);
+  await expect.poll(() => loops.map((loop) => loop.playState)).toEqual(["running", "running"]);
 
   container.style.display = "none";
   await letLoopsLook();
-  expect(loops.map((loop) => loop.playState)).toEqual(["paused", "paused"]);
+  await expect.poll(() => loops.map((loop) => loop.playState)).toEqual(["paused", "paused"]);
 });
 
 it("keeps a loop running in a wrapper that has no box of its own", async () => {
@@ -220,7 +223,7 @@ it("keeps a loop running in a wrapper that has no box of its own", async () => {
 
   await letLoopsLook();
   const loops = wrapper.getAnimations({ subtree: true });
-  expect(loops.map((loop) => loop.playState)).toEqual(["running", "running"]);
+  await expect.poll(() => loops.map((loop) => loop.playState)).toEqual(["running", "running"]);
 });
 
 it.each(["block", "none"])("stops looking with its last loop, in display: %s", async (display) => {
@@ -239,17 +242,17 @@ it("runs every loop again when one more appears where it shows", async () => {
   const { ring } = mountIndicators();
   document.body.firstElementChild!.setAttribute("style", "display: none");
   await letLoopsLook();
-  expect(ring.playState).toBe("paused");
+  await expect.poll(() => ring.playState).toBe("paused");
 
   const container = document.createElement("div");
   document.body.appendChild(container);
   const second = createRoot(container);
   act(() => second.render(<Indicators />));
   await letLoopsLook();
-  expect(ring.playState).toBe("running");
+  await expect.poll(() => ring.playState).toBe("running");
   act(() => second.unmount());
   await letLoopsLook();
-  expect(ring.playState).toBe("paused");
+  await expect.poll(() => ring.playState).toBe("paused");
 });
 
 /** The step of the grid a loop shows. */

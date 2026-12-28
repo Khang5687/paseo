@@ -534,6 +534,7 @@ export const INBOUND_SCOPE_CHECKERS: {
       "Agent",
     ),
   client_heartbeat: "unrestricted",
+  "client.screen.check.response": "unrestricted",
   close_items_request: async (msg, ctx) => {
     const agents = await checkAllIds(msg.agentIds, (id) => ctx.allowsAgentId(id), "Agent");
     if (!agents.allowed) return agents;
@@ -1014,6 +1015,7 @@ const OUTBOUND_FILTERS: {
   "authentication.start.response": "unrestricted",
   branch_suggestions_response: "unrestricted",
   "browser.automation.execute.request": "unrestricted",
+  "client.screen.check.request": "unrestricted",
   "browser.host.register.response": "unrestricted",
   cancel_agent_response: "unrestricted",
   capture_terminal_response: "unrestricted",

@@ -217,7 +217,11 @@ import type { SpeechReadinessSnapshot, SpeechService } from "./speech/speech-run
 import { VoiceModeAlreadyActiveError } from "./voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
 import { parseTextQuestions } from "./agent/text-questions.js";
+import { ScreenChecks } from "./screen-checks.js";
+import { UnconfirmedAlerts } from "./unconfirmed-alerts.js";
+import { withTimeout } from "../utils/promise-timeout.js";
 import {
+  canReachUser,
   computeNotificationPlan,
   isPushEligibleAttentionReason,
   isQuietAgentError,
@@ -951,6 +955,7 @@ const EXTERNAL_SESSION_DISCONNECT_GRACE_MS = 90_000;
 const HELLO_TIMEOUT_MS = 15_000;
 // Leave time for the rest of daemon cleanup before the worker's shutdown deadline.
 const SHUTDOWN_SOCKET_CLOSE_GRACE_MS = 1_000;
+const SHUTDOWN_PUSH_GRACE_MS = 3_000;
 const WS_CLOSE_HELLO_TIMEOUT = 4001;
 const WS_CLOSE_INVALID_HELLO = 4002;
 const WS_CLOSE_INCOMPATIBLE_PROTOCOL = 4003;
@@ -1240,6 +1245,14 @@ export class VoiceAssistantWebSocketServer {
   private runtimeMetricsInterval: ReturnType<typeof setInterval> | null = null;
   private applicationSocketLeaseInterval: ReturnType<typeof setInterval> | null = null;
   private readonly applicationSocketLease = new ApplicationSocketLease<WebSocketLike>();
+  private readonly unconfirmedAlerts = new UnconfirmedAlerts<Session>();
+  private readonly screenChecks = new ScreenChecks<WebSocketLike>((ws, requestId) => {
+    this.sessions.get(ws)?.session.publishToSource(ws, {
+      type: "client.screen.check.request",
+      payload: { requestId },
+    });
+  });
+  private lastAlerts: Promise<unknown> = Promise.resolve();
   private stopRecorder: StopRecorder | null = null;
   private unsubscribeSpeechReadiness: (() => void) | null = null;
   private unsubscribeDaemonConfigChange: (() => void) | null = null;
@@ -2100,6 +2113,11 @@ export class VoiceAssistantWebSocketServer {
 
   public prepareForShutdown(): void {
     this.connectionLifecycle = "stopping";
+    this.lastAlerts = Promise.all([
+      this.lastAlerts,
+      this.unconfirmedAlerts.releaseAll(),
+      this.screenChecks.releaseAll(),
+    ]);
   }
 
   public beginAcceptingConnections(): void {
@@ -2183,7 +2201,15 @@ export class VoiceAssistantWebSocketServer {
       }
     }
 
-    const cleanupPromises: Promise<void>[] = [];
+    const cleanupPromises: Promise<unknown>[] = [
+      withTimeout({
+        promise: this.lastAlerts,
+        timeoutMs: SHUTDOWN_PUSH_GRACE_MS,
+        label: "push the last alerts",
+      }).catch((err) =>
+        this.logger.warn({ err }, "The last alerts did not go out before the stop"),
+      ),
+    ];
     for (const connection of uniqueConnections) {
       if (connection.lifecycle === "reconnectable" && connection.externalDisconnectCleanupTimeout) {
         clearTimeout(connection.externalDisconnectCleanupTimeout);
@@ -4079,6 +4105,8 @@ export class VoiceAssistantWebSocketServer {
         ...(this.fileCopies ? { fileCopies: true } : {}),
         // COMPAT(sendToDevice): added in v0.16.2, remove gate after 2027-06-01.
         sendToDevice: true,
+        // COMPAT(screenCheck): added in v0.23.0, remove gate after 2027-06-28.
+        screenCheck: true,
         // COMPAT(forkUpdates): fork-only, the fork update feed (docs/fork-updates.md).
         forkUpdates: true,
         // COMPAT(scriptJobs): fork-only, jobs scripts register on agents (docs/script-jobs.md).
@@ -5248,6 +5276,7 @@ export class VoiceAssistantWebSocketServer {
       }
       // Shutdown owns cleanup of reconnectable sessions, including sockets closed by close().
       if (this.connectionLifecycle === "stopping") return;
+      this.unconfirmedAlerts.gone(connection.session);
       this.incrementRuntimeCounter("sessionDisconnectedWaitingReconnect");
       if (connection.externalDisconnectCleanupTimeout) {
         clearTimeout(connection.externalDisconnectCleanupTimeout);
@@ -5308,6 +5337,7 @@ export class VoiceAssistantWebSocketServer {
     auditReason: PluginAccessSessionCloseReason,
   ): Promise<void> {
     this.incrementRuntimeCounter("sessionCleanup");
+    this.unconfirmedAlerts.gone(connection.session);
     if (connection.expiryTimer) {
       clearTimeout(connection.expiryTimer);
       connection.expiryTimer = null;
@@ -5718,6 +5748,7 @@ export class VoiceAssistantWebSocketServer {
         if (!this.isAnyPluginSocket(ws)) {
           this.applicationSocketLease.claim(ws);
         }
+        this.heardFromClient(ws, activeConnection.session);
         this.sendToClient(ws, { type: "pong" });
         return;
       }
@@ -5858,6 +5889,11 @@ export class VoiceAssistantWebSocketServer {
       const handled = session.handleMessage(message.message, ws);
       noteWork("request", startedAt, message.message.type);
       await handled;
+      if (message.message.type === "client_heartbeat") this.heardFromClient(ws, session);
+      if (message.message.type === "client.screen.check.response") {
+        const { requestId, locked } = message.message.payload;
+        this.screenChecks.answer(ws, requestId, locked);
+      }
     } finally {
       this.activeInflightTrackers.delete(tracker);
       this.daemonInflightRequests = Math.max(0, this.daemonInflightRequests - 1);
@@ -6039,6 +6075,7 @@ export class VoiceAssistantWebSocketServer {
     const activity = session.getClientActivity(source);
     if (!activity) {
       return {
+        deviceType: "web",
         appVisible: false,
         focusedAgentId: null,
         focusedTerminalId: null,
@@ -6047,10 +6084,94 @@ export class VoiceAssistantWebSocketServer {
     }
 
     return {
+      deviceType: activity.deviceType,
       appVisible: activity.appVisible,
       focusedAgentId: activity.focusedAgentId,
       focusedTerminalId: activity.focusedTerminalId,
       lastActivityAtMs: activity.lastActivityAt.getTime(),
+    };
+  }
+
+  private heardFromClient(ws: WebSocketLike, session: Session): void {
+    // A connection says who it is with its first heartbeat.
+    if (!session.getClientActivity(ws)) return;
+    this.unconfirmedAlerts.heardFrom(
+      session,
+      canReachUser(this.getClientActivityState(session, ws)),
+    );
+  }
+
+  /**
+   * Pushes an alert when the plan says so, or later when the client that spoke against it turns out
+   * not to reach the user: a phone whose app is not open (`UnconfirmedAlerts`), a computer that is
+   * locked or asleep (`ScreenChecks`). A late push is only for what is still news.
+   */
+  private pushByPlan(
+    plan: NotificationPlan,
+    clients: ReadonlyArray<{ ws: WebSocketLike; state: ClientPresenceState }>,
+    push: () => Promise<void>,
+    isNews: () => boolean | Promise<boolean> = () => true,
+  ): void {
+    if (plan.shouldPush) {
+      void push();
+      return;
+    }
+    const index = plan.inAppRecipientIndex ?? plan.watchedOnIndex;
+    const client = index === null ? undefined : clients[index];
+    if (!client) return;
+    const pushNews = async () => {
+      if (await isNews()) await push();
+    };
+    if (client.state.deviceType === "mobile") {
+      this.pushUnlessPhoneOpen(client.ws, plan.watchedOnIndex !== null, pushNews);
+      return;
+    }
+    const session = this.sessions.get(client.ws)?.session;
+    if (
+      session?.delivery.isModern(client.ws) &&
+      session.wantsSourceEvent(client.ws, "client.screen.check.request")
+    ) {
+      const phoneIndex = plan.alsoWatchedOnPhoneIndex;
+      this.screenChecks.add(client.ws, async () => {
+        if (phoneIndex === undefined) await pushNews();
+        else this.pushUnlessPhoneOpen(clients[phoneIndex].ws, true, pushNews);
+      });
+    }
+  }
+
+  private pushUnlessPhoneOpen(
+    ws: WebSocketLike,
+    watched: boolean,
+    push: () => Promise<void>,
+  ): void {
+    const session = this.sessions.get(ws)?.session;
+    if (!session) {
+      void push();
+      return;
+    }
+    this.unconfirmedAlerts.add(session, { watched, push });
+    // The user can leave the app before this line.
+    this.heardFromClient(ws, session);
+  }
+
+  /** Tells later whether the user still has not read or answered what this alert is about. */
+  private agentAlertIsNews(params: AgentAttentionEvent, agent: ManagedAgent) {
+    const permissionId = [...agent.pendingPermissions.keys()].at(-1);
+    const raisedAt = params.attentionTimestamp?.getTime();
+    return async (): Promise<boolean> => {
+      const live = this.agentManager.getAgent(params.agentId);
+      if (params.reason === "permission") {
+        return permissionId !== undefined && live?.pendingPermissions.has(permissionId) === true;
+      }
+      if (live) {
+        return (
+          live.attention.requiresAttention &&
+          live.attention.attentionReason === params.reason &&
+          live.attention.attentionTimestamp.getTime() === raisedAt
+        );
+      }
+      const stored = await this.agentStorage.get(params.agentId).catch(() => null);
+      return stored?.requiresAttention === true && !stored.archivedAt;
     };
   }
 
@@ -6100,10 +6221,8 @@ export class VoiceAssistantWebSocketServer {
     if (!agent?.workspaceId) {
       return;
     }
-    const clientEntries: Array<{
-      ws: WebSocketLike;
-      state: ClientPresenceState;
-    }> = [];
+    const isNews = this.agentAlertIsNews(params, agent);
+    const clientEntries: Array<{ ws: WebSocketLike }> = [];
 
     for (const [ws, connection] of this.sessions) {
       if (
@@ -6113,23 +6232,23 @@ export class VoiceAssistantWebSocketServer {
           : !(await connection.session.subscribesToAgent(agent, ws)))
       )
         continue;
-      clientEntries.push({
-        ws,
-        state: this.getClientActivityState(connection.session, ws),
-      });
+      clientEntries.push({ ws });
     }
 
-    const notificationEntries = clientEntries.filter(({ ws }) =>
-      this.sessions.get(ws)?.session.wantsSourceNotification(ws, "agent_attention_required"),
-    );
-    const allStates = notificationEntries.map((e) => e.state);
     const nowMs = Date.now();
     const notification = await this.agentNotification(params, agent, agent.workspaceId, nowMs);
+    // Read after the waits above: the user can come or leave meanwhile.
+    const notificationEntries = clientEntries.flatMap(({ ws }) => {
+      const session = this.sessions.get(ws)?.session;
+      return session?.wantsSourceNotification(ws, "agent_attention_required")
+        ? [{ ws, state: this.getClientActivityState(session, ws) }]
+        : [];
+    });
 
     const plan = this.planOncePerUnreadFinish(
       params,
       computeNotificationPlan({
-        allStates,
+        allStates: notificationEntries.map((entry) => entry.state),
         focusTarget: { kind: "agent", id: params.agentId },
         pushEligible: isPushEligibleAttentionReason(params.reason),
         nowMs,
@@ -6144,16 +6263,29 @@ export class VoiceAssistantWebSocketServer {
     // A snoozed project's chats stay silent: no push, no in-app alert. The event still goes out
     // so the chat's unread and status update.
     const snoozed = await this.isWorkspaceProjectSnoozed(agent.workspaceId, nowMs);
-    if (plan.shouldPush && !snoozed) {
-      void this.pushNotificationSender
-        .send(notification, {
-          kind: "agent",
-          reason: params.reason,
-          question: notification.data.question,
-        })
-        .catch((err) => {
-          this.logger.warn({ err, agentId: params.agentId }, "Failed to send push notification");
-        });
+    if (!snoozed) {
+      this.pushByPlan(
+        plan,
+        notificationEntries,
+        async () => {
+          // Watched finishes are not noted when they happen, so several can wait for one unread chat.
+          if (plan.watchedOnIndex !== null && this.isFinishNotified(params)) return;
+          this.noteFinishNotified(params);
+          await this.pushNotificationSender
+            .send(notification, {
+              kind: "agent",
+              reason: params.reason,
+              question: notification.data.question,
+            })
+            .catch((err) => {
+              this.logger.warn(
+                { err, agentId: params.agentId },
+                "Failed to send push notification",
+              );
+            });
+        },
+        isNews,
+      );
     }
 
     for (const { ws } of clientEntries) {
@@ -6239,12 +6371,14 @@ export class VoiceAssistantWebSocketServer {
       },
     };
     const snoozed = await this.isWorkspaceProjectSnoozed(workspaceId, nowMs);
-    if (plan.shouldPush && !snoozed) {
-      void this.pushNotificationSender
-        .send(notification, { kind: "agent", reason: "finished" })
-        .catch((err) => {
-          this.logger.warn({ err, jobId: event.jobId }, "Failed to send push notification");
-        });
+    if (!snoozed) {
+      this.pushByPlan(plan, entries, () => {
+        return this.pushNotificationSender
+          .send(notification, { kind: "agent", reason: "finished" })
+          .catch((err) => {
+            this.logger.warn({ err, jobId: event.jobId }, "Failed to send push notification");
+          });
+      });
     }
     const timestamp = new Date(nowMs).toISOString();
     for (const [index, entry] of entries.entries()) {
@@ -6312,11 +6446,11 @@ export class VoiceAssistantWebSocketServer {
       pushEligible: true,
       nowMs,
     });
-    if (plan.shouldPush) {
-      void this.pushNotificationSender.send(notification).catch((err) => {
+    this.pushByPlan(plan, entries, () => {
+      return this.pushNotificationSender.send(notification).catch((err) => {
         this.logger.warn({ err, agentId: event.agentId }, "Failed to send the spend warning push");
       });
-    }
+    });
     const timestamp = new Date(nowMs).toISOString();
     for (const [index, entry] of entries.entries()) {
       entry.session.publishToSource(entry.ws, {
@@ -6381,20 +6515,23 @@ export class VoiceAssistantWebSocketServer {
       nowMs: Date.now(),
     });
     const { note } = event;
-    if (plan.shouldPush) {
-      void this.pushNotificationSender
-        .send({
-          title: event.title,
-          body: event.body,
-          data: {
-            serverId: this.serverId,
-            noteId: note.id,
-            ...noteNotificationTarget(note),
-          },
-        })
-        .catch((err) => {
-          this.logger.warn({ err, noteId: note.id }, "Failed to send push notification");
-        });
+    // Without event.push the phone reminds the user by itself.
+    if (event.push) {
+      this.pushByPlan(plan, entries, () => {
+        return this.pushNotificationSender
+          .send({
+            title: event.title,
+            body: event.body,
+            data: {
+              serverId: this.serverId,
+              noteId: note.id,
+              ...noteNotificationTarget(note),
+            },
+          })
+          .catch((err) => {
+            this.logger.warn({ err, noteId: note.id }, "Failed to send push notification");
+          });
+      });
     }
     for (const [index, entry] of entries.entries()) {
       entry.session.publishToSource(entry.ws, {
@@ -6418,20 +6555,27 @@ export class VoiceAssistantWebSocketServer {
   // reacts to each event of a background task. The user hears about an unread finish once.
   // A finish that was not delivered, because the user had the agent on screen, does not count.
   private planOncePerUnreadFinish(
-    params: { agentId: string; reason: string; attentionTimestamp: Date | null },
+    params: AgentAttentionEvent,
     plan: NotificationPlan,
   ): NotificationPlan {
-    if (params.reason !== "finished" || params.attentionTimestamp === null) {
-      return plan;
+    if (this.isFinishNotified(params)) {
+      return { inAppRecipientIndex: null, shouldPush: false, watchedOnIndex: null };
     }
-    const unreadFinishAt = params.attentionTimestamp.getTime();
-    if (this.notifiedUnreadFinishAt.get(params.agentId) === unreadFinishAt) {
-      return { inAppRecipientIndex: null, shouldPush: false, suppressedByFocus: false };
-    }
-    if (plan.shouldPush || plan.inAppRecipientIndex !== null) {
-      this.notifiedUnreadFinishAt.set(params.agentId, unreadFinishAt);
-    }
+    if (plan.shouldPush || plan.inAppRecipientIndex !== null) this.noteFinishNotified(params);
     return plan;
+  }
+
+  private isFinishNotified(params: AgentAttentionEvent): boolean {
+    return (
+      params.reason === "finished" &&
+      params.attentionTimestamp !== null &&
+      this.notifiedUnreadFinishAt.get(params.agentId) === params.attentionTimestamp.getTime()
+    );
+  }
+
+  private noteFinishNotified(params: AgentAttentionEvent): void {
+    if (params.reason !== "finished" || params.attentionTimestamp === null) return;
+    this.notifiedUnreadFinishAt.set(params.agentId, params.attentionTimestamp.getTime());
   }
 
   // The chat's title as the user sees it, which lives in storage.
@@ -6491,28 +6635,35 @@ export class VoiceAssistantWebSocketServer {
     const title = terminalAttentionTitle(params.reason);
     const body = params.terminalName;
 
-    if (plan.shouldPush) {
-      void this.pushNotificationSender
-        .send(
-          {
-            title,
-            body,
-            data: {
-              serverId: this.serverId,
-              terminalId: params.terminalId,
-              cwd: params.cwd,
-              ...(workspaceId ? { workspaceId } : {}),
+    this.pushByPlan(
+      plan,
+      notificationEntries,
+      () => {
+        return this.pushNotificationSender
+          .send(
+            {
+              title,
+              body,
+              data: {
+                serverId: this.serverId,
+                terminalId: params.terminalId,
+                cwd: params.cwd,
+                ...(workspaceId ? { workspaceId } : {}),
+              },
             },
-          },
-          { kind: "terminal", reason: params.reason },
-        )
-        .catch((err) => {
-          this.logger.warn(
-            { err, terminalId: params.terminalId },
-            "Failed to send push notification",
-          );
-        });
-    }
+            { kind: "terminal", reason: params.reason },
+          )
+          .catch((err) => {
+            this.logger.warn(
+              { err, terminalId: params.terminalId },
+              "Failed to send push notification",
+            );
+          });
+      },
+      () =>
+        this.terminalManager?.getTerminal(params.terminalId)?.getActivity()?.attentionReason !=
+        null,
+    );
 
     for (const { ws } of clientEntries) {
       const shouldNotify =
@@ -6580,8 +6731,8 @@ export class VoiceAssistantWebSocketServer {
       nowMs,
     });
 
-    if (plan.shouldPush) {
-      void this.pushNotificationSender
+    this.pushByPlan(plan, notificationEntries, () => {
+      return this.pushNotificationSender
         .send(
           {
             title: params.title,
@@ -6603,7 +6754,7 @@ export class VoiceAssistantWebSocketServer {
             "Failed to send plugin push notification",
           );
         });
-    }
+    });
 
     for (const { ws } of clientEntries) {
       const shouldNotify =
@@ -6627,7 +6778,7 @@ export class VoiceAssistantWebSocketServer {
       else this.sendToClient(ws, message);
     }
 
-    return plan.suppressedByFocus
+    return plan.watchedOnIndex !== null
       ? { status: "suppressed", reason: "focused" }
       : { status: "delivered" };
   }

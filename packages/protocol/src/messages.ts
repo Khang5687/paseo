@@ -4984,6 +4984,18 @@ export const ClientHeartbeatMessageSchema = z.object({
   appVisibilityChangedAt: z.string().optional(),
 });
 
+// Asked shortly after an alert went to a desktop app: nobody sees it on a locked computer. Sent
+// only to sources subscribed to this event.
+export const ClientScreenCheckRequestSchema = z.object({
+  type: z.literal("client.screen.check.request"),
+  payload: z.object({ subscriptionId: z.string().optional(), requestId: z.string() }),
+});
+
+export const ClientScreenCheckResponseSchema = z.object({
+  type: z.literal("client.screen.check.response"),
+  payload: z.object({ requestId: z.string(), locked: z.boolean() }),
+});
+
 export const PingMessageSchema = z.object({
   type: z.literal("ping"),
   requestId: z.string(),
@@ -5346,6 +5358,8 @@ export const SessionEventSubscriptionSchema = z.enum([
   "notes.fired",
   // Send only to hosts with features.sendToDevice; older hosts reject unknown event names.
   "files.sent",
+  // Send only to hosts with features.screenCheck; older hosts reject unknown event names.
+  "client.screen.check.request",
 ]);
 export type SessionEventSubscription = z.infer<typeof SessionEventSubscriptionSchema>;
 export const SessionEventsSetSubscriptionRequestSchema = z.object({
@@ -5752,6 +5766,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FileUploadRequestSchema,
   ClearAgentAttentionMessageSchema,
   ClientHeartbeatMessageSchema,
+  ClientScreenCheckResponseSchema,
   PingMessageSchema,
   ListCommandsRequestSchema,
   RegisterPushTokenMessageSchema,
@@ -6164,6 +6179,8 @@ export const ServerInfoStatusPayloadSchema = z
         fileCopies: z.boolean().optional(),
         // COMPAT(sendToDevice): added in v0.16.2, remove gate after 2027-06-01.
         sendToDevice: z.boolean().optional(),
+        // COMPAT(screenCheck): added in v0.23.0, remove gate after 2027-06-28.
+        screenCheck: z.boolean().optional(),
         // COMPAT(forkUpdates): fork-only, the fork update feed (docs/fork-updates.md).
         forkUpdates: z.boolean().optional(),
         // COMPAT(sidebarProjectOrder): added after v0.17.6, remove gate after 2027-12-01.
@@ -10967,6 +10984,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HubExecutionAgentUpdateSchema,
   HubExecutionAgentStreamSchema,
   BrowserAutomationExecuteRequestSchema,
+  ClientScreenCheckRequestSchema,
   PluginCatalogGetResponseSchema,
   PluginListResponseSchema,
   PluginLogsGetResponseSchema,
