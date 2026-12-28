@@ -924,11 +924,18 @@ function UsedModalSheet(props: AdaptiveModalSheetProps) {
     onFadedOut: handleFadedOut,
   });
 
+  const ownerMounted = useIsMountedRef();
   // The app-wide sheet stack unmounts a presentation once its sheet has left.
-  const handleSheetDismissed = useCallback(() => {
-    setMounted(false);
-    if (layout.surface === "sheet") reportDismissal();
-  }, [layout.surface, reportDismissal]);
+  const handleSheetDismissed = useCallback(
+    (replaced: boolean) => {
+      // A window that grew wide moved the open sheet into a dialog. The bottom sheet it left still
+      // slides away, which is not the user closing it.
+      if (replaced && ownerMounted.current) return;
+      setMounted(false);
+      if (layout.surface === "sheet") reportDismissal();
+    },
+    [layout.surface, ownerMounted, reportDismissal],
+  );
 
   useLayoutEffect(() => {
     if (visible) dismissalPending.current = true;
@@ -942,14 +949,29 @@ function UsedModalSheet(props: AdaptiveModalSheetProps) {
 
   // A web portal escapes its hidden panel. Unmount its presentation in the inactive commit
   // so a chat that freezes on the next commit cannot strand the overlay above another screen.
+  // Keyed by host: a dialog in the portal loses its place among the open overlays with its card, so
+  // the bottom sheet it becomes in a narrower window has to take its own, or Escape does nothing.
+  // Native keeps one modal in the stack for both, so turning a phone keeps what was typed in it.
   return panelActive && (mounted || visible || dialog.present) ? (
     <AdaptiveModalSheetPresentation
+      key={layout.host}
       {...props}
       layout={layout}
       dialog={dialog}
       onSheetDismissed={handleSheetDismissed}
     />
   ) : null;
+}
+
+function useIsMountedRef() {
+  const isMounted = useRef(true);
+  useLayoutEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+    };
+  }, []);
+  return isMounted;
 }
 
 function isFixedDesktopHeight(desktopHeight: DimensionValue | undefined): boolean {
@@ -1016,7 +1038,8 @@ function AdaptiveModalSheetPresentation({
 }: AdaptiveModalSheetProps & {
   layout: DialogPresentation;
   dialog: DialogLifetime;
-  onSheetDismissed: () => void;
+  /** `replaced`: the sheet was open when this presentation gave way to one in the other host. */
+  onSheetDismissed: (replaced: boolean) => void;
 }) {
   const { t } = useTranslation();
   const { dismissible, onClose, showCloseButton, autoDismissible, onBackdropPress } =
@@ -1067,10 +1090,11 @@ function AdaptiveModalSheetPresentation({
     onBack: handleBack,
   });
   const modalLayer = useGlobalOverlayLayer("modal", dialog.present);
+  const presented = useIsMountedRef();
   const handleDismiss = useCallback(() => {
     handleSheetDismiss();
-    onSheetDismissed();
-  }, [handleSheetDismiss, onSheetDismissed]);
+    onSheetDismissed(visible && !presented.current);
+  }, [handleSheetDismiss, onSheetDismissed, presented, visible]);
 
   const hasFixedDesktopHeight = isFixedDesktopHeight(desktopHeight);
   const desktopCardStyle = useMemo(

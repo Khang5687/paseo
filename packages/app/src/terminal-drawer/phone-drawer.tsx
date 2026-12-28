@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Text, View, type LayoutChangeEvent } from "react-native";
+import { useCallback, useEffect, useMemo } from "react";
+import { Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -24,6 +24,7 @@ import {
   resolveShownPhoneDrawerSnap,
   settlePhoneDrawerDrag,
   type PhoneDrawerSnap,
+  type PhoneDrawerSpace,
 } from "./model";
 import type { ChatTerminalDrawer } from "./use-chat-terminal-drawer";
 import { useKeyboardOpen } from "./use-keyboard-open";
@@ -34,6 +35,47 @@ const SNAP_ANIMATION = { duration: 220 };
 const BAR_POLL_MS = 2000;
 const FLOATING_BUTTON_GAP = 8;
 
+interface PhoneDrawerSheet {
+  /** What the sheet shows as, or null while the drawer is closed. */
+  snap: PhoneDrawerSnap | null;
+  space: PhoneDrawerSpace;
+  keyboardOpen: boolean;
+  /** The room the chat leaves free for the sheet at its bottom. */
+  chatInset: number;
+}
+
+/** Where the phone sheet stands over a chat of this height. */
+export function usePhoneDrawerSheet({
+  drawer,
+  open,
+  focused,
+  containerHeight,
+}: {
+  drawer: ChatTerminalDrawer;
+  open: boolean;
+  focused: boolean;
+  containerHeight: number;
+}): PhoneDrawerSheet {
+  const topInset = useStreamTopOverlayInset();
+  const space = useMemo(() => ({ containerHeight, topInset }), [containerHeight, topInset]);
+  const keyboardOpen = useKeyboardOpen();
+  const snap = open
+    ? resolveShownPhoneDrawerSnap({
+        snap: drawer.view.phoneSnap,
+        keyboardOpen,
+        drawerFocused: focused,
+      })
+    : null;
+  let chatInset = 0;
+  if (snap === "bar") {
+    chatInset = PHONE_DRAWER_BAR_HEIGHT;
+  } else if (snap === "half" || snap === "full") {
+    // Full screen covers the chat; it keeps its half-height layout underneath.
+    chatInset = phoneDrawerSnapHeight("half", space);
+  }
+  return { snap, space, keyboardOpen, chatInset };
+}
+
 /**
  * The phone drawer: a bottom sheet over the chat. Half height shows both; drag up for a full
  * screen terminal, down to a thin bar with the last output line. From full screen, Chat sends
@@ -41,38 +83,19 @@ const FLOATING_BUTTON_GAP = 8;
  */
 export function PhoneTerminalDrawer({
   drawer,
-  open,
   focused,
+  sheet: { snap, space, keyboardOpen },
   onDrawerTouch,
-  onChatTouch,
-  children,
 }: {
   drawer: ChatTerminalDrawer;
-  open: boolean;
   focused: boolean;
+  sheet: PhoneDrawerSheet;
   onDrawerTouch: () => void;
-  onChatTouch: () => void;
-  children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const { view, setPhoneSnap } = drawer;
-  const [containerHeight, setContainerHeight] = useState(0);
-  const topOverlayInset = useStreamTopOverlayInset();
-  const space = useMemo(
-    () => ({ containerHeight, topInset: topOverlayInset }),
-    [containerHeight, topOverlayInset],
-  );
-
-  const keyboardOpen = useKeyboardOpen();
-  const snap: PhoneDrawerSnap | null = open
-    ? resolveShownPhoneDrawerSnap({ snap: view.phoneSnap, keyboardOpen, drawerFocused: focused })
-    : null;
+  const { setPhoneSnap } = drawer;
   const sheetHeight = useSharedValue(0);
   const dragStartHeight = useSharedValue(0);
-
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    setContainerHeight(event.nativeEvent.layout.height);
-  }, []);
 
   useEffect(() => {
     const target = snap === null || snap === "chat" ? 0 : phoneDrawerSnapHeight(snap, space);
@@ -108,30 +131,20 @@ export function PhoneTerminalDrawer({
     [dragFrom, dragStartHeight, keyboardOpen, setPhoneSnap, sheetHeight, space],
   );
   const sheetStyle = useAnimatedStyle(() => ({ height: sheetHeight.value }));
-  let chatInset = 0;
-  if (snap === "bar") {
-    chatInset = PHONE_DRAWER_BAR_HEIGHT;
-  } else if (snap === "half" || snap === "full") {
-    // Full screen covers the chat; it keeps its half-height layout underneath.
-    chatInset = phoneDrawerSnapHeight("half", space);
-  }
 
   const handleShowChat = useCallback(() => setPhoneSnap("chat"), [setPhoneSnap]);
   const handleShowTerminal = useCallback(() => setPhoneSnap("full"), [setPhoneSnap]);
   const handleExpand = useCallback(() => setPhoneSnap("half"), [setPhoneSnap]);
 
   return (
-    <View style={styles.root} onLayout={handleLayout}>
-      <View style={[styles.chat, { paddingBottom: chatInset }]} onTouchStart={onChatTouch}>
-        {children}
-      </View>
+    <>
       {snap === "chat" ? (
         <Button
           variant="outline"
           size="sm"
           leftIcon={SquareTerminal}
           onPress={handleShowTerminal}
-          style={[styles.floatingButton, { top: topOverlayInset + FLOATING_BUTTON_GAP }]}
+          style={[styles.floatingButton, { top: space.topInset + FLOATING_BUTTON_GAP }]}
           testID="terminal-drawer-show-terminal"
         >
           {t("terminalDrawer.backToTerminal")}
@@ -162,7 +175,7 @@ export function PhoneTerminalDrawer({
           )}
         </Animated.View>
       ) : null}
-    </View>
+    </>
   );
 }
 
@@ -212,14 +225,6 @@ function DrawerBar({ drawer, onExpand }: { drawer: ChatTerminalDrawer; onExpand:
 }
 
 const styles = StyleSheet.create((theme) => ({
-  root: {
-    flex: 1,
-    minHeight: 0,
-  },
-  chat: {
-    flex: 1,
-    minHeight: 0,
-  },
   sheet: {
     position: "absolute",
     left: 0,
