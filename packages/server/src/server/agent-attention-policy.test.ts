@@ -8,6 +8,7 @@ import {
 
 function state(overrides: Partial<ClientPresenceState>): ClientPresenceState {
   return {
+    deviceType: "web",
     appVisible: true,
     focusedAgentId: null,
     focusedTerminalId: null,
@@ -67,6 +68,51 @@ describe("computeNotificationPlan", () => {
     expect(
       computeNotificationPlan({
         allStates: [backgroundFocused],
+        focusTarget: { kind: "agent", id: "agent-1" },
+        pushEligible: true,
+        nowMs,
+      }),
+    ).toEqual({ inAppRecipientIndex: 0, shouldPush: false, suppressedByFocus: false });
+  });
+
+  it("pushes when the only present client is a phone the user just left", () => {
+    expect(
+      computeNotificationPlan({
+        allStates: [
+          state({
+            deviceType: "mobile",
+            appVisible: false,
+            focusedAgentId: "agent-1",
+            lastActivityAtMs: nowMs - 1_000,
+          }),
+        ],
+        focusTarget: { kind: "agent", id: "agent-1" },
+        pushEligible: true,
+        nowMs,
+      }),
+    ).toEqual({ inAppRecipientIndex: null, shouldPush: true, suppressedByFocus: false });
+  });
+
+  it("alerts the present computer, not the phone the user just left", () => {
+    expect(
+      computeNotificationPlan({
+        allStates: [
+          state({ deviceType: "mobile", appVisible: false, lastActivityAtMs: nowMs - 1_000 }),
+          state({ lastActivityAtMs: nowMs - 60_000 }),
+        ],
+        focusTarget: { kind: "agent", id: "agent-1" },
+        pushEligible: true,
+        nowMs,
+      }),
+    ).toEqual({ inAppRecipientIndex: 1, shouldPush: false, suppressedByFocus: false });
+  });
+
+  it("does not push while the user has the app open on a phone", () => {
+    expect(
+      computeNotificationPlan({
+        allStates: [
+          state({ deviceType: "mobile", focusedAgentId: "agent-2", lastActivityAtMs: nowMs }),
+        ],
         focusTarget: { kind: "agent", id: "agent-1" },
         pushEligible: true,
         nowMs,

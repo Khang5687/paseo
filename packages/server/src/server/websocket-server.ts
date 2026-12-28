@@ -217,7 +217,9 @@ import type { SpeechReadinessSnapshot, SpeechService } from "./speech/speech-run
 import { VoiceModeAlreadyActiveError } from "./voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
 import { parseTextQuestions } from "./agent/text-questions.js";
+import { UnconfirmedAlerts } from "./unconfirmed-alerts.js";
 import {
+  canReachUser,
   computeNotificationPlan,
   isPushEligibleAttentionReason,
   isQuietAgentError,
@@ -1240,6 +1242,7 @@ export class VoiceAssistantWebSocketServer {
   private runtimeMetricsInterval: ReturnType<typeof setInterval> | null = null;
   private applicationSocketLeaseInterval: ReturnType<typeof setInterval> | null = null;
   private readonly applicationSocketLease = new ApplicationSocketLease<WebSocketLike>();
+  private readonly unconfirmedAlerts = new UnconfirmedAlerts<WebSocketLike>();
   private stopRecorder: StopRecorder | null = null;
   private unsubscribeSpeechReadiness: (() => void) | null = null;
   private unsubscribeDaemonConfigChange: (() => void) | null = null;
@@ -2168,6 +2171,7 @@ export class VoiceAssistantWebSocketServer {
       this.applicationSocketLeaseInterval = null;
     }
     this.applicationSocketLease.clear();
+    this.unconfirmedAlerts.clear();
     this.notifiedUnreadFinishAt.clear();
     this.flushRuntimeMetrics({ final: true });
     this.stopRecorder?.stop();
@@ -5230,6 +5234,7 @@ export class VoiceAssistantWebSocketServer {
     }
 
     this.sessions.delete(ws);
+    if (this.connectionLifecycle !== "stopping") this.unconfirmedAlerts.gone(ws);
     connection.sockets.delete(ws);
     connection.session.clearAgentTimelineSubscription(ws);
     this.socketIdentities.delete(ws);
@@ -5718,6 +5723,7 @@ export class VoiceAssistantWebSocketServer {
         if (!this.isAnyPluginSocket(ws)) {
           this.applicationSocketLease.claim(ws);
         }
+        this.heardFromClient(ws, activeConnection.session);
         this.sendToClient(ws, { type: "pong" });
         return;
       }
@@ -5858,6 +5864,7 @@ export class VoiceAssistantWebSocketServer {
       const handled = session.handleMessage(message.message, ws);
       noteWork("request", startedAt, message.message.type);
       await handled;
+      if (message.message.type === "client_heartbeat") this.heardFromClient(ws, session);
     } finally {
       this.activeInflightTrackers.delete(tracker);
       this.daemonInflightRequests = Math.max(0, this.daemonInflightRequests - 1);
@@ -6039,6 +6046,7 @@ export class VoiceAssistantWebSocketServer {
     const activity = session.getClientActivity(source);
     if (!activity) {
       return {
+        deviceType: "web",
         appVisible: false,
         focusedAgentId: null,
         focusedTerminalId: null,
@@ -6047,11 +6055,50 @@ export class VoiceAssistantWebSocketServer {
     }
 
     return {
+      deviceType: activity.deviceType,
       appVisible: activity.appVisible,
       focusedAgentId: activity.focusedAgentId,
       focusedTerminalId: activity.focusedTerminalId,
       lastActivityAtMs: activity.lastActivityAt.getTime(),
     };
+  }
+
+  private heardFromClient(ws: WebSocketLike, session: Session): void {
+    this.unconfirmedAlerts.heardFrom(ws, canReachUser(this.getClientActivityState(session, ws)));
+  }
+
+  /**
+   * Pushes an alert when the plan says so, or later when the phone it went to was not open. A late
+   * push is only for what the user has not read or answered in the meantime.
+   */
+  private pushByPlan(
+    plan: NotificationPlan,
+    recipients: ReadonlyArray<{ ws: WebSocketLike; state: ClientPresenceState }>,
+    push: () => void,
+    isUnread: () => boolean = () => true,
+  ): void {
+    if (plan.shouldPush) {
+      push();
+      return;
+    }
+    const recipient =
+      plan.inAppRecipientIndex === null ? undefined : recipients[plan.inAppRecipientIndex];
+    if (recipient?.state.deviceType !== "mobile") return;
+    this.unconfirmedAlerts.add(recipient.ws, () => {
+      if (isUnread()) push();
+    });
+    // The user can leave the app between the plan and this line.
+    const session = this.sessions.get(recipient.ws)?.session;
+    if (session) this.heardFromClient(recipient.ws, session);
+    else this.unconfirmedAlerts.gone(recipient.ws);
+  }
+
+  private isAgentAlertUnread({ agentId, reason }: AgentAttentionEvent): boolean {
+    const agent = this.agentManager.getAgent(agentId);
+    if (!agent) return true;
+    return reason === "permission"
+      ? agent.pendingPermissions.size > 0
+      : agent.attention.requiresAttention;
   }
 
   private async finishedAssistantMessage(params: AgentAttentionEvent): Promise<string | null> {
@@ -6144,16 +6191,26 @@ export class VoiceAssistantWebSocketServer {
     // A snoozed project's chats stay silent: no push, no in-app alert. The event still goes out
     // so the chat's unread and status update.
     const snoozed = await this.isWorkspaceProjectSnoozed(agent.workspaceId, nowMs);
-    if (plan.shouldPush && !snoozed) {
-      void this.pushNotificationSender
-        .send(notification, {
-          kind: "agent",
-          reason: params.reason,
-          question: notification.data.question,
-        })
-        .catch((err) => {
-          this.logger.warn({ err, agentId: params.agentId }, "Failed to send push notification");
-        });
+    if (!snoozed) {
+      this.pushByPlan(
+        plan,
+        notificationEntries,
+        () => {
+          void this.pushNotificationSender
+            .send(notification, {
+              kind: "agent",
+              reason: params.reason,
+              question: notification.data.question,
+            })
+            .catch((err) => {
+              this.logger.warn(
+                { err, agentId: params.agentId },
+                "Failed to send push notification",
+              );
+            });
+        },
+        () => this.isAgentAlertUnread(params),
+      );
     }
 
     for (const { ws } of clientEntries) {
@@ -6239,12 +6296,14 @@ export class VoiceAssistantWebSocketServer {
       },
     };
     const snoozed = await this.isWorkspaceProjectSnoozed(workspaceId, nowMs);
-    if (plan.shouldPush && !snoozed) {
-      void this.pushNotificationSender
-        .send(notification, { kind: "agent", reason: "finished" })
-        .catch((err) => {
-          this.logger.warn({ err, jobId: event.jobId }, "Failed to send push notification");
-        });
+    if (!snoozed) {
+      this.pushByPlan(plan, entries, () => {
+        void this.pushNotificationSender
+          .send(notification, { kind: "agent", reason: "finished" })
+          .catch((err) => {
+            this.logger.warn({ err, jobId: event.jobId }, "Failed to send push notification");
+          });
+      });
     }
     const timestamp = new Date(nowMs).toISOString();
     for (const [index, entry] of entries.entries()) {
@@ -6312,11 +6371,11 @@ export class VoiceAssistantWebSocketServer {
       pushEligible: true,
       nowMs,
     });
-    if (plan.shouldPush) {
+    this.pushByPlan(plan, entries, () => {
       void this.pushNotificationSender.send(notification).catch((err) => {
         this.logger.warn({ err, agentId: event.agentId }, "Failed to send the spend warning push");
       });
-    }
+    });
     const timestamp = new Date(nowMs).toISOString();
     for (const [index, entry] of entries.entries()) {
       entry.session.publishToSource(entry.ws, {
@@ -6381,20 +6440,23 @@ export class VoiceAssistantWebSocketServer {
       nowMs: Date.now(),
     });
     const { note } = event;
-    if (plan.shouldPush) {
-      void this.pushNotificationSender
-        .send({
-          title: event.title,
-          body: event.body,
-          data: {
-            serverId: this.serverId,
-            noteId: note.id,
-            ...noteNotificationTarget(note),
-          },
-        })
-        .catch((err) => {
-          this.logger.warn({ err, noteId: note.id }, "Failed to send push notification");
-        });
+    // Without event.push the phone reminds the user by itself.
+    if (event.push) {
+      this.pushByPlan(plan, entries, () => {
+        void this.pushNotificationSender
+          .send({
+            title: event.title,
+            body: event.body,
+            data: {
+              serverId: this.serverId,
+              noteId: note.id,
+              ...noteNotificationTarget(note),
+            },
+          })
+          .catch((err) => {
+            this.logger.warn({ err, noteId: note.id }, "Failed to send push notification");
+          });
+      });
     }
     for (const [index, entry] of entries.entries()) {
       entry.session.publishToSource(entry.ws, {
@@ -6491,28 +6553,35 @@ export class VoiceAssistantWebSocketServer {
     const title = terminalAttentionTitle(params.reason);
     const body = params.terminalName;
 
-    if (plan.shouldPush) {
-      void this.pushNotificationSender
-        .send(
-          {
-            title,
-            body,
-            data: {
-              serverId: this.serverId,
-              terminalId: params.terminalId,
-              cwd: params.cwd,
-              ...(workspaceId ? { workspaceId } : {}),
+    this.pushByPlan(
+      plan,
+      notificationEntries,
+      () => {
+        void this.pushNotificationSender
+          .send(
+            {
+              title,
+              body,
+              data: {
+                serverId: this.serverId,
+                terminalId: params.terminalId,
+                cwd: params.cwd,
+                ...(workspaceId ? { workspaceId } : {}),
+              },
             },
-          },
-          { kind: "terminal", reason: params.reason },
-        )
-        .catch((err) => {
-          this.logger.warn(
-            { err, terminalId: params.terminalId },
-            "Failed to send push notification",
-          );
-        });
-    }
+            { kind: "terminal", reason: params.reason },
+          )
+          .catch((err) => {
+            this.logger.warn(
+              { err, terminalId: params.terminalId },
+              "Failed to send push notification",
+            );
+          });
+      },
+      () =>
+        this.terminalManager?.getTerminal(params.terminalId)?.getActivity()?.attentionReason !=
+        null,
+    );
 
     for (const { ws } of clientEntries) {
       const shouldNotify =
@@ -6580,7 +6649,7 @@ export class VoiceAssistantWebSocketServer {
       nowMs,
     });
 
-    if (plan.shouldPush) {
+    this.pushByPlan(plan, notificationEntries, () => {
       void this.pushNotificationSender
         .send(
           {
@@ -6603,7 +6672,7 @@ export class VoiceAssistantWebSocketServer {
             "Failed to send plugin push notification",
           );
         });
-    }
+    });
 
     for (const { ws } of clientEntries) {
       const shouldNotify =

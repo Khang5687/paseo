@@ -7,6 +7,7 @@ export const PRESENCE_THRESHOLD_MS = 180_000;
 export const ERROR_ALERT_USER_MESSAGE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface ClientPresenceState {
+  deviceType: "web" | "mobile";
   appVisible: boolean;
   lastActivityAtMs: number | null;
   focusedAgentId: string | null;
@@ -32,6 +33,14 @@ interface ComputeNotificationPlanInput {
   // No push and no in-app alert at all; the attention itself still reaches every client.
   quiet?: boolean;
   nowMs: number;
+}
+
+/**
+ * Browsers and the desktop app raise a system notification, hidden or not. A phone shows alerts
+ * only as pushes, and it stays connected for a while after the user leaves its app.
+ */
+export function canReachUser(state: ClientPresenceState): boolean {
+  return state.deviceType !== "mobile" || state.appVisible;
 }
 
 function isFocusedOnTarget(
@@ -66,7 +75,7 @@ export function computeNotificationPlan({
     const isPresent =
       clampedActivityAtMs !== null && nowMs - clampedActivityAtMs <= PRESENCE_THRESHOLD_MS;
 
-    if (!isPresent) {
+    if (!isPresent || !canReachUser(state)) {
       continue;
     }
 
