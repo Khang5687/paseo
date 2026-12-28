@@ -424,6 +424,8 @@ export const ja: TranslationResources = {
       untitledChat: "チャット",
     },
     errors: {
+      daemonClientDisconnected:
+        "ホストがオフラインのため、ファイルは追加されていません。接続が戻ったらもう一度お試しください。",
       notSentHostOffline: "未送信: ホストが 5 分間オフラインです。",
       removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
       failedToSend: "メッセージの送信に失敗しました",
@@ -1119,6 +1121,7 @@ export const ja: TranslationResources = {
         reservedName: "この名前は予約されています。別の名前を選んでください。",
         invalidName: "80文字以内の名前を入力してください。",
         notFound: "このプロファイルはもう存在しません。",
+        loadFailed: "ブラウザープロファイルを読み込めませんでした。",
         saveFailed: "プロファイルを保存できませんでした。もう一度お試しください。",
         attachFailed: "このタブを該当のブラウザープロファイルで開けませんでした。",
       },

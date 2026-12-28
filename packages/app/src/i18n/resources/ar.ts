@@ -450,6 +450,8 @@ export const ar: TranslationResources = {
       untitledChat: "محادثة",
     },
     errors: {
+      daemonClientDisconnected:
+        "المضيف غير متصل، لذلك لم يُضف الملف. حاول مرة أخرى عندما يعود الاتصال.",
       notSentHostOffline: "لم تُرسل: المضيف غير متصل منذ 5 دقائق.",
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       failedToSend: "فشل في إرسال الرسالة",
@@ -1145,6 +1147,7 @@ export const ar: TranslationResources = {
         reservedName: "هذا الاسم محجوز. اختر اسمًا آخر.",
         invalidName: "أدخل اسمًا لا يتجاوز 80 حرفًا.",
         notFound: "لم يعد هذا الملف موجودًا.",
+        loadFailed: "تعذر تحميل ملفات المتصفح.",
         saveFailed: "تعذر حفظ الملف. حاول مرة أخرى.",
         attachFailed: "تعذر فتح علامة التبويب هذه في ملف المتصفح الخاص بها.",
       },

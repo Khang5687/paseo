@@ -1,8 +1,11 @@
 import { assert as assertProperty, boolean, constantFrom, property, record } from "fast-check";
 import { expect, test } from "vitest";
+import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
+import type { VersionedItem } from "@getpaseo/protocol/sync/descriptor";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.js";
 import { agentSocketRefusal, createSocketAgentView } from "./session-view.js";
 
+const NOW = "2026-03-01T12:00:00.000Z";
 const hidden = "hidden-chat";
 const storage = { isHiddenFromAgents: (id: string) => id === hidden, hasHiddenChats: () => true };
 
@@ -33,18 +36,50 @@ test("rule: only the owner's app starts a hidden chat, or work in a hidden chat'
 });
 
 test("an agent's client does not see a heartbeat that prompts a hidden chat", () => {
-  const entry = (id: string, agentId: string) => ({
-    id,
+  const entry = (id: string, agentId: string): VersionedItem<ScheduleSummary> => ({
     seq: 1,
-    value: { id, target: { type: "agent", agentId } },
+    value: {
+      id,
+      name: null,
+      prompt: "Check the build",
+      cadence: { type: "every", everyMs: 60_000 },
+      target: { type: "agent", agentId },
+      status: "active",
+      createdAt: NOW,
+      updatedAt: NOW,
+      nextRunAt: NOW,
+      lastRunAt: null,
+      pausedAt: null,
+      expiresAt: null,
+      maxRuns: null,
+    },
   });
-  const message = {
-    type: "heartbeat.live.sync.response",
-    payload: { items: [entry("a", hidden), entry("b", "visible-chat")] },
-  } as unknown as SessionOutboundMessage;
-  expect(createSocketAgentView(storage, () => true).visible(message)).toEqual({
-    type: "heartbeat.live.sync.response",
-    payload: { items: [entry("b", "visible-chat")] },
-  });
-  expect(createSocketAgentView(storage, () => false).visible(message)).toBe(message);
+  const ofHidden = entry("a", hidden);
+  const ofVisible = entry("b", "visible-chat");
+  const messages = (items: VersionedItem<ScheduleSummary>[]): SessionOutboundMessage[] => [
+    {
+      type: "heartbeat.live.sync.response",
+      payload: {
+        requestId: "r1",
+        sync: { mode: "snapshot", epoch: "e1", headSeq: 1 },
+        snapshot: { items, meta: null },
+        error: null,
+      },
+    },
+    {
+      type: "heartbeat.live.update",
+      payload: {
+        subscriptionId: "s1",
+        epoch: "e1",
+        prevSeq: 0,
+        seq: 1,
+        event: { upserts: items, removals: [] },
+      },
+    },
+  ];
+  const sent = messages([ofHidden, ofVisible]);
+  const agentClient = createSocketAgentView(storage, () => true);
+  expect(sent.map((message) => agentClient.visible(message))).toEqual(messages([ofVisible]));
+  const ownerApp = createSocketAgentView(storage, () => false);
+  for (const message of sent) expect(ownerApp.visible(message)).toBe(message);
 });

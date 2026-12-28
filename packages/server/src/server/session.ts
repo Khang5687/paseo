@@ -12318,8 +12318,10 @@ export class Session {
         const target = await this.resolveVisibleAgent(agentId);
         if ("error" in target) throw new SyncRefusedError("not_found", target.error);
       },
+      // Fork (docs/hidden-chats.md): a queue update names no chat, so isHiddenNews cannot stop it.
       allow: ({ agentId }) =>
-        !this.authorization.hasScope() || this.scopeResolver.allowsAgentIdSync(agentId),
+        !this.agentFacingView.hides(agentId) &&
+        (!this.authorization.hasScope() || this.scopeResolver.allowsAgentIdSync(agentId)),
     });
   }
 
@@ -13994,12 +13996,21 @@ export class Session {
 
   /**
    * Fork (docs/hidden-chats.md): an agent socket loses a chat the owner just hid. Its waits on it
-   * answer "not found" and its agent updates drop it, as they drop an archived chat.
+   * answer "not found", its agent updates drop it, as they drop an archived chat, and its follow of
+   * the chat's queue ends.
    */
   announceHiddenToAgents(agentId: string): void {
     if (!this.agentFacingView.isAgentFacing()) return;
     this.hiddenChatWaits.hide(agentId);
     void this.agentUpdates.removeAgent(agentId);
+    void this.delivery
+      .releaseDisallowed({ family: AgentQueueCollection.prefix })
+      .catch((error) =>
+        this.sessionLogger.warn(
+          { err: error, agentId },
+          "Failed to end a hidden chat's queue follow",
+        ),
+      );
   }
 
   /**

@@ -425,6 +425,8 @@ export const fr: TranslationResources = {
       untitledChat: "une discussion",
     },
     errors: {
+      daemonClientDisconnected:
+        "L’hôte est hors ligne, le fichier n’a pas été ajouté. Réessayez à son retour.",
       notSentHostOffline: "Non envoyé : l’hôte est hors ligne depuis 5 minutes.",
       removePluginCommandAttachments: "Retirez les pièces jointes pour exécuter /{{command}}.",
       failedToSend: "Impossible d’envoyer le message",
@@ -1123,6 +1125,7 @@ export const fr: TranslationResources = {
         reservedName: "Ce nom est réservé. Choisissez-en un autre.",
         invalidName: "Saisissez un nom de 80 caractères maximum.",
         notFound: "Ce profil n'existe plus.",
+        loadFailed: "Impossible de charger les profils de navigateur.",
         saveFailed: "Impossible d'enregistrer le profil. Réessayez.",
         attachFailed: "Impossible d'ouvrir cet onglet dans son profil de navigateur.",
       },

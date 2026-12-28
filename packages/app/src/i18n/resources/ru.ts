@@ -438,6 +438,8 @@ export const ru: TranslationResources = {
       untitledChat: "чат",
     },
     errors: {
+      daemonClientDisconnected:
+        "Хост не в сети, поэтому файл не добавлен. Попробуйте ещё раз, когда он вернётся.",
       notSentHostOffline: "Не отправлено: хост не в сети уже 5 минут.",
       removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       failedToSend: "Не удалось отправить сообщение",
@@ -1137,6 +1139,7 @@ export const ru: TranslationResources = {
         reservedName: "Это название зарезервировано. Выберите другое.",
         invalidName: "Введите название длиной до 80 символов.",
         notFound: "Этот профиль больше не существует.",
+        loadFailed: "Не удалось загрузить профили браузера.",
         saveFailed: "Не удалось сохранить профиль. Повторите попытку.",
         attachFailed: "Не удалось открыть эту вкладку в ее профиле браузера.",
       },

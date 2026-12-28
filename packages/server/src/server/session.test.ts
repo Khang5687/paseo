@@ -518,6 +518,7 @@ interface SessionForTestBaseOptions {
   filesystem?: SessionOptions["filesystem"];
   agentMessages?: SessionOptions["agentMessages"];
   agentQueue?: AgentQueueBackend;
+  isAgentFacing?: SessionOptions["isAgentFacing"];
   messageReceipts?: SessionOptions["messageReceipts"];
 }
 
@@ -594,6 +595,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     messageReceipts: options.messageReceipts ?? createMessageReceiptsStub(),
     agentMessages: options.agentMessages ?? createAgentMessageDeliveryStub(),
     agentQueue: options.agentQueue,
+    isAgentFacing: options.isAgentFacing,
     creationService: createTestCreationService(),
     ...createTestProjectConfigResources(),
     clientId: options.clientId ?? "test-client",
@@ -8613,6 +8615,103 @@ describe("agent.queue RPCs and live updates in Session", () => {
       rmSync(receiptDir, { recursive: true, force: true });
     }
   });
+});
+
+test("an agent's client that follows a chat's queue hears nothing once the owner hides the chat", async () => {
+  const receiptDir = mkdtempSync(join(tmpdir(), "paseo-queue-hidden-"));
+  const agentMessages = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    paseoHome: receiptDir,
+    isRunning: () => true,
+    dispatch: async () => "turn_started",
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const agentQueue = createAgentQueueBackend({ agentMessages });
+  let hidden = false;
+  const enqueue = async (messageId: string) => {
+    await agentMessages.enqueue({
+      recipientId: "agent-1",
+      messageId,
+      text: messageId,
+      activeTurnBehavior: "queue",
+    });
+  };
+  const follow = async (isAgentFacing: boolean) => {
+    const messages: SessionOutboundMessage[] = [];
+    const source = {};
+    const session = createSessionForTest({
+      messages,
+      agentMessages,
+      agentQueue,
+      isAgentFacing: () => isAgentFacing,
+      agentManager: { getAgent: () => undefined },
+      agentStorage: {
+        get: async () => createStoredAgentRecord({ id: "agent-1", cwd: "/tmp/repo" }),
+        isHiddenFromAgents: () => hidden,
+        hasHiddenChats: () => hidden,
+      },
+    });
+    session.updateClientCapabilities({ owned_subscriptions: true }, source);
+    const ask = (requestId: string) =>
+      session.handleMessage(
+        {
+          type: "agent.queue.sync.request",
+          requestId,
+          args: { agentId: "agent-1" },
+          subscribe: {},
+        },
+        source,
+      );
+    await ask("follow");
+    expect(findByType(messages, "agent.queue.sync.response")?.payload.error).toBeNull();
+    const heard = () => messages.filter((message) => message.type === "agent.queue.update").length;
+    return { session, messages, ask, heard };
+  };
+  const agentClient = await follow(true);
+  const ownerApp = await follow(false);
+
+  try {
+    await enqueue("before");
+    await expect.poll(() => [agentClient.heard(), ownerApp.heard()]).toEqual([1, 1]);
+
+    hidden = true;
+    // The flag is saved before the sessions hear of it.
+    await enqueue("between");
+    await expect.poll(() => ownerApp.heard()).toBe(2);
+    for (const { session } of [agentClient, ownerApp]) session.announceHiddenToAgents("agent-1");
+    await enqueue("after");
+    await expect.poll(() => ownerApp.heard()).toBe(3);
+    expect(agentClient.heard()).toBe(1);
+
+    // A client that asks again is told what it is told about a chat that never was.
+    const asked = agentClient.messages.length;
+    await agentClient.ask("again");
+    expect(agentClient.messages.slice(asked)).toEqual([
+      {
+        type: "rpc_error",
+        payload: {
+          requestId: "again",
+          requestType: "agent.queue.sync.request",
+          error: "Agent not found: agent-1",
+          code: "agent_not_found",
+        },
+      },
+    ]);
+
+    // The follow is over: showing the chat again does not bring it back with a gap.
+    hidden = false;
+    await enqueue("shown");
+    await expect.poll(() => ownerApp.heard()).toBe(4);
+    expect(agentClient.heard()).toBe(1);
+  } finally {
+    await agentClient.session.cleanup();
+    await ownerApp.session.cleanup();
+    agentQueue.close();
+    await agentMessages.close();
+    rmSync(receiptDir, { recursive: true, force: true });
+  }
 });
 
 describe("session agent_update and agent_stream ordering", () => {

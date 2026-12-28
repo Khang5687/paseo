@@ -421,6 +421,8 @@ export const en = {
       untitledChat: "a chat",
     },
     errors: {
+      daemonClientDisconnected:
+        "The host is offline, so the file was not added. Try again when it is back.",
       notSentHostOffline: "Not sent: the host has been offline for 5 minutes.",
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       failedToSend: "Failed to send message",
@@ -1111,6 +1113,7 @@ export const en = {
         reservedName: "This name is reserved",
         invalidName: "Use up to 80 characters",
         notFound: "Profile not found",
+        loadFailed: "Could not load the browser profiles",
         saveFailed: "Unable to save profile",
         attachFailed: "Unable to open browser profile",
       },
