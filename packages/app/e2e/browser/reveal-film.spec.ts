@@ -14,8 +14,9 @@ test.use({
 });
 
 for (const size of [
-  { name: "phone", width: 360, height: 792 },
-  { name: "mac", width: 1200, height: 780 },
+  { name: "phone", width: 360, height: 792, text: 15 },
+  { name: "phone18", width: 360, height: 792, text: 18 },
+  { name: "mac", width: 1200, height: 780, text: 15 },
 ]) {
   test(`films a reply at ${size.name} size`, async ({ page }) => {
     test.setTimeout(180_000);
@@ -27,12 +28,12 @@ for (const size of [
     });
     try {
       await page.setViewportSize({ width: size.width, height: size.height });
-      await page.addInitScript(() => {
+      await page.addInitScript((text) => {
         localStorage.setItem(
           "@paseo:app-settings",
-          JSON.stringify({ chatDisplay: "full", theme: "dark", contentFontSize: 15 }),
+          JSON.stringify({ chatDisplay: "full", theme: "dark", contentFontSize: text }),
         );
-      });
+      }, size.text);
       await openAgentRoute(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
       await submitMessage(page, "Tell me about it");
       const reply = page.getByTestId("assistant-message").filter({ visible: true });
@@ -59,7 +60,25 @@ for (const size of [
           if (now - (reveals.at(-1) ?? -100) > 4) reveals.push(Math.round(now));
         });
         observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+        // When each indicator shows its next step.
+        const steps: Record<string, number[]> = {};
+        const moving = document.getAnimations().map((animation) => (animation.effect as KeyframeEffect).target!);
+        const named = moving.map((element) => element.closest("[data-testid]")?.getAttribute("data-testid") ?? "?");
+        const last = new Map<Element, string>();
+        let sampling = true;
+        const sample = () => {
+          const now = Math.round(performance.now() * 10) / 10;
+          moving.forEach((element, index) => {
+            const style = getComputedStyle(element);
+            const shown = `${style.transform} ${style.opacity}`;
+            if (last.get(element) !== shown) (steps[`${named[index]}#${index}`] ??= []).push(now);
+            last.set(element, shown);
+          });
+          if (sampling) requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
         await new Promise((resolve) => setTimeout(resolve, 10_000));
+        sampling = false;
         observer.disconnect();
         return {
           left: window.screenX + (window.outerWidth - window.innerWidth) / 2,
@@ -67,6 +86,7 @@ for (const size of [
           inner: [window.innerWidth, window.innerHeight],
           outer: [window.outerWidth, window.outerHeight],
           reveals,
+          steps,
         };
       });
       recorder.stdin.write("q");
