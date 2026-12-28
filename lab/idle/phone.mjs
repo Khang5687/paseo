@@ -11,11 +11,50 @@ const { DaemonClient } = await import("../../client/dist/daemon-client.js");
 const [out, rounds, ...variants] = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const MINUTE = 60_000;
-const DENSITY = 210 / 160;
-const { serverId, made, streams } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
+const { serverId, made, streams } = JSON.parse(readFileSync(process.env.WORLD ?? "/tmp/world.json", "utf8"));
 const home = made[3];
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
 const shell = (command) => adb("shell", command);
+/** A borrowed phone (lab/idle/phone-hour.sh): no root, none of its settings changed, and it stops by itself. */
+const isPhone = process.env.PART === "phone";
+const last = (text, pattern) => [...text.matchAll(pattern)].at(-1).slice(1).map(Number);
+const [WIDTH, HEIGHT] = last(shell("wm size"), /(\d+)x(\d+)/g);
+const DENSITY = last(shell("wm density"), /(\d+)/g)[0] / 160;
+/** A finger's way, in the points of the emulator's 540x1200 screen. */
+const swipe = (x1, y1, x2, y2, ms) => {
+  const x = (value) => Math.round((value * WIDTH) / 540);
+  const y = (value) => Math.round((value * HEIGHT) / 1200);
+  shell(`input swipe ${x(x1)} ${y(y1)} ${x(x2)} ${y(y2)} ${ms}`);
+};
+/** The phone's screen goes dark after 30 s. This key keeps it lit, changes no setting, and never reaches the app. */
+let staysLit = isPhone;
+setInterval(() => staysLit && execFile("adb", ["shell", "input keyevent WAKEUP"], () => {}), 15_000).unref();
+/** On the phone: stops before it gets too hot, empty or full, or when somebody takes it. */
+function guard(isInFront = false) {
+  if (!isPhone) return;
+  const at = performance.now();
+  const battery = shell("dumpsys battery");
+  const [level] = last(battery, /^\s*level: (\d+)/gm);
+  const [heat] = last(battery, /^\s*temperature: (\d+)/gm);
+  const [memory] = last(shell("cat /proc/meminfo"), /MemAvailable:\s+(\d+)/g);
+  const [disk] = last(shell("df -k /data"), /\s(\d+)\s+\d+%/g);
+  const facts = `${level}%, ${heat / 10} C, ${memory >> 10} MB memory, ${disk >> 10} MB disk`;
+  console.log("GUARD", facts);
+  const focus = shell("dumpsys window | grep mCurrentFocus || true").trim();
+  const reasons = {
+    battery: level <= 34,
+    heat: heat >= 430,
+    memory: memory < 300 * 1024,
+    disk: disk < 1100 * 1024,
+    "slow answers": performance.now() - at > 10_000,
+    "somebody uses it": isInFront && !focus.includes(APP),
+  };
+  const reason = Object.keys(reasons).find((name) => reasons[name]);
+  if (!reason) return;
+  console.log("STOP", reason, facts, focus);
+  save();
+  process.exit(3);
+}
 
 /** The host as the phone sees it: bytes a second on the way up, 0 for no limit. */
 let slowUp = 0;
@@ -85,6 +124,7 @@ const results = [];
 const save = () => writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 1));
 const isRecording = (variant) => variant.startsWith("rec");
 async function minute(variant, part) {
+  guard(true);
   // A paused app may not answer, so its two minutes away are recorded as one.
   const records = isRecording(variant) && !part.startsWith("away");
   if (records) await ask("start");
@@ -231,7 +271,7 @@ async function checks(variant, client) {
     return Number(/Total frames rendered: (\d+)/.exec(text)?.[1] ?? 0);
   };
   const row = async () => {
-    const found = (await ask("where", { start: "sidebar-workspace-row-" })).filter(({ x }) => x > 0 && x < 411);
+    const found = (await ask("where", { start: "sidebar-workspace-row-" })).filter(({ x }) => x > 0 && x < WIDTH / DENSITY);
     return found.length;
   };
   const step = async (name, run) => {
@@ -242,7 +282,7 @@ async function checks(variant, client) {
     }
     shot(name.replace(/\W+/g, "-"));
   };
-  shell("settings put secure show_ime_with_hard_keyboard 1");
+  if (!isPhone) shell("settings put secure show_ime_with_hard_keyboard 1");
   await step("words while idle", async () => {
     const times = [];
     for (let count = 0; count < 5; count += 1) {
@@ -265,15 +305,15 @@ async function checks(variant, client) {
     return { before, open: await row(), pictures };
   });
   await step("sidebar closed by swipe", async () => {
-    const pictures = await drawn(async () => shell("input swipe 440 900 40 900 250"));
+    const pictures = await drawn(async () => swipe(440, 900, 40, 900, 250));
     return { open: await row(), pictures };
   });
   await step("sidebar opened by a slow drag", async () => {
-    const pictures = await drawn(async () => shell("input swipe 60 900 500 900 900"));
+    const pictures = await drawn(async () => swipe(60, 900, 500, 900, 900));
     return { open: await row(), pictures };
   });
   await step("sidebar closed again", async () => {
-    await drawn(async () => shell("input swipe 440 900 40 900 250"));
+    await drawn(async () => swipe(440, 900, 40, 900, 250));
     return { open: await row() };
   });
   await step("sheet", async () => {
@@ -302,7 +342,7 @@ async function checks(variant, client) {
   await step("scroll", async () => {
     shot("scroll-before");
     const pictures = await drawn(async () => {
-      for (let count = 0; count < 3; count += 1) shell("input swipe 270 500 270 900 120");
+      for (let count = 0; count < 3; count += 1) swipe(270, 500, 270, 900, 120);
     });
     return { pictures };
   });
@@ -317,7 +357,7 @@ async function checks(variant, client) {
     const menu = await place("menu-button");
     const pictures = await drawn(async () => tap(menu));
     const opened = await row();
-    await drawn(async () => shell("input swipe 440 900 40 900 250"));
+    await drawn(async () => swipe(440, 900, 40, 900, 250));
     return { opened, closed: await row(), pictures };
   });
 }
@@ -414,6 +454,9 @@ async function returns(variant, client) {
   /** From the way back in: the chat with its news, words typed and sent, the sidebar, an animation. */
   const step = async (name, chat, words, enter) => {
     const row = { variant, part: `return: ${name}` };
+    guard();
+    staysLit = isPhone;
+    if (isPhone && !name.startsWith("screen off")) shell("input keyevent WAKEUP; wm dismiss-keyguard");
     try {
       const at = phoneClock();
       await enter();
@@ -452,12 +495,12 @@ async function returns(variant, client) {
       if (/mInputShown=true/.test(shell("dumpsys input_method"))) shell("input keyevent BACK");
       await sleep(1500);
       const rows = async () =>
-        (await ask("where", { start: "sidebar-workspace-row-" })).filter(({ x }) => x > 0 && x < 411).length;
+        (await ask("where", { start: "sidebar-workspace-row-" })).filter(({ x }) => x > 0 && x < WIDTH / DENSITY).length;
       const menu = (await ask("spot", { id: "menu-button" })) ?? (await place("menu-button"));
       tap(menu);
       await sleep(1500);
       row.sidebar = [await rows()];
-      shell("input swipe 440 900 40 900 250");
+      swipe(440, 900, 40, 900, 250);
       await sleep(1500);
       row.sidebar.push(await rows());
       row.clocks = await ask("clocks");
@@ -489,6 +532,7 @@ async function returns(variant, client) {
 
   for (const seconds of [15, 120]) {
     await show(home);
+    staysLit = false;
     shell("input keyevent SLEEP");
     const words = await news(home, seconds * 1000);
     await step(`screen off ${seconds} s`, home, words, () =>
@@ -507,7 +551,7 @@ async function returns(variant, client) {
     const words = await newMessage(chat);
     await step(`push tap cold ${chat === c ? 1 : 2}`, chat, words, () => tapPush(chat, "finished"));
   }
-  for (const chat of [b, c]) {
+  for (const chat of isPhone ? [] : [b, c]) {
     await show(home);
     await sleep(6000);
     await end();
@@ -522,6 +566,7 @@ async function returns(variant, client) {
     await step(`push tap, built before ${chat === b ? 1 : 2}`, chat, words, () => tapPush(chat, "question"));
     readyLog();
   }
+  if (!isPhone) {
   // A dialog above the app: it is paused, and still to be seen.
   await show(home);
   shell("am start -a android.settings.panel.action.VOLUME > /dev/null");
@@ -559,8 +604,10 @@ async function returns(variant, client) {
     await step(`photo sent while away ${time}`, b, text, () => tapPush(b, "finished"));
     console.log("PHOTO", variant, time, JSON.stringify(await ask("photo")));
   }
+  }
   await show(home);
   away();
+  staysLit = false;
   const words = await news(home, 600_000);
   await step("10 minutes away", home, words, () => open());
 }
@@ -568,6 +615,13 @@ const open = () => shell(`am start -n ${APP}/.MainActivity > /dev/null`);
 const away = () => shell("input keyevent HOME");
 const phoneClock = () => Number(shell("date +%s%3N"));
 
+function countFrames(variant) {
+  const trace = shell(`atrace -b 65536 -t 10 -a ${APP} gfx view sched 2>&1`);
+  const frames = trace.split(`B|${shell(`pidof ${APP}`).trim()}|Choreographer#doFrame`).length - 1;
+  results.push({ variant, part: "frames in 10 idle seconds", value: frames });
+  console.log("FRAMES", variant, frames, "in 10 s");
+  writeFileSync(`${out}/${variant}-atrace-idle.txt`, trace);
+}
 async function session(variant, client) {
   const go = ({ workspaceId }) => ask("go", { serverId, workspaceId });
   const write = (chats) =>
@@ -578,7 +632,7 @@ async function session(variant, client) {
     Promise.all(chats.map(({ agentId }) => client.cancelAgent(agentId).catch(() => {})));
 
   shell(`pm uninstall ${APP} || true`);
-  adb("install", "-g", `/tmp/apk/${variant}.apk`);
+  adb("install", "-g", `${process.env.APKS ?? "/tmp/apk"}/${variant}.apk`);
   adb("reverse", "tcp:6900", "tcp:6900");
   adb("reverse", "tcp:6812", "tcp:6813");
   const hello = new Promise((resolve) => {
@@ -604,6 +658,14 @@ async function session(variant, client) {
   }
   if (looks) return look(variant);
   if (variant.startsWith("loops")) return loops(variant);
+  if (isPhone) {
+    await sleep(20_000);
+    for (let time = 0; time < 3; time += 1) await minute(variant, "in front, idle");
+    countFrames(variant);
+    if (variant === "before") return;
+    await checks(variant, client);
+    return returns(variant, client);
+  }
   if (process.env.PART) {
     const result = await clash(variant);
     if (process.env.PART === "clash") return;
@@ -617,11 +679,7 @@ async function session(variant, client) {
   await sleep(20_000);
   writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
   await minute(variant, "in front, idle");
-  const trace = shell(`atrace -b 65536 -t 10 -a ${APP} gfx view sched 2>&1`);
-  const frames = trace.split(`B|${shell(`pidof ${APP}`).trim()}|Choreographer#doFrame`).length - 1;
-  results.push({ variant, part: "frames in 10 idle seconds", value: frames });
-  console.log("FRAMES", variant, frames, "in 10 s");
-  writeFileSync(`${out}/${variant}-atrace-idle.txt`, trace);
+  countFrames(variant);
 
   const others = [streams[1], streams[2]];
   await write(others);

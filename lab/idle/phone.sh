@@ -12,6 +12,12 @@ echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n lab 
 emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 3 \
   > "$out/emulator.log" 2>&1 &
 timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || exit 1
+if [ "${PART:-}" = hour ]; then
+  # The rehearsal of the hour on a real phone: the same script, without root.
+  bash /tmp/lab/idle/phone-hour.sh emulator-5554 /tmp/apk "$PWD" "$out/hour" 2>&1 | tee "$out/hour.log"
+  rm -rf "$out/hour/home" "$out/hour/projects"
+  exit 0
+fi
 adb root; sleep 3; adb wait-for-device
 adb shell setenforce 0
 adb shell settings put global package_verifier_enable 0
