@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { View, type ViewStyle } from "react-native";
+import { useYieldEdge } from "@/components/resize-handle/yield-edge";
 import { suspendBrowserSurfacePointerEvents } from "@/desktop/browser/resident-webviews";
 import { useDragEscapeOverlay } from "../escape-overlay";
 import {
@@ -259,6 +260,11 @@ export function PointerDriverHost(props: PointerDriverHostProps): ReactElement {
   } = props;
   const ref = useRef<View>(null);
   const detachRef = useRef<(() => void) | null>(null);
+  const yieldEdge = useYieldEdge();
+  const yieldEdgeRef = useRef(yieldEdge);
+  useLayoutEffect(() => {
+    yieldEdgeRef.current = yieldEdge;
+  }, [yieldEdge]);
   const preserveActiveRef = useRef(preserveActiveOnUnmount);
   useLayoutEffect(() => {
     preserveActiveRef.current = preserveActiveOnUnmount;
@@ -268,6 +274,7 @@ export function PointerDriverHost(props: PointerDriverHostProps): ReactElement {
       session,
       {
         capturePointer: (pid) => {
+          yieldEdgeRef.current();
           const el = ref.current;
           if (!isEl(el) || typeof el.setPointerCapture !== "function") return () => {};
           try {
