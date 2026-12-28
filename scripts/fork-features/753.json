@@ -1,0 +1,6 @@
+{
+  "pr": 753,
+  "title": "fix(app): keep the chat when the window crosses the compact width",
+  "tests": ["packages/app/src/terminal-drawer/keyboard-room.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/responsive-shell-layout.spec.ts"]
+}
