@@ -14,10 +14,10 @@ export interface LoopbackRequest {
 export interface PaseoLoopback {
   addListener(event: "onRequest", listener: (request: LoopbackRequest) => void): unknown;
   /**
-   * Starts listening, or keeps the listener that runs, and answers its port. With `restart` it
-   * listens anew on the same port, for when the system took the old socket away.
+   * Starts listening, or keeps the listener that runs, and answers its port. With `check` it first
+   * tries that listener, and listens on the same port anew when the system took its socket away.
    */
-  start(restart: boolean): Promise<number>;
+  start(check: boolean): Promise<number>;
   /** Answers true when the connection took the bytes, false when it is closed. */
   send(id: number, bytes: Uint8Array): Promise<boolean>;
   /** Closes the connection once everything sent has gone out. */

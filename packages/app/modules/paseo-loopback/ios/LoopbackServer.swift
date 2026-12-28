@@ -24,20 +24,45 @@ final class LoopbackServer {
     self.onRequest = onRequest
   }
 
-  func start(restart: Bool, completion: @escaping (Result<Int, Error>) -> Void) {
+  func start(check: Bool, completion: @escaping (Result<Int, Error>) -> Void) {
     queue.async {
-      if !self.starting.isEmpty {
-        self.starting.append(completion)
-        return
-      }
-      if !restart, self.listener != nil, let port = self.port {
-        completion(.success(Int(port.rawValue)))
-        return
-      }
       self.starting.append(completion)
-      self.closeAll()
-      self.listen(on: self.port ?? .any)
+      if self.starting.count > 1 { return }
+      guard self.listener != nil, let port = self.port else {
+        self.listen(on: self.port ?? .any)
+        return
+      }
+      if check {
+        self.checkListener(port)
+      } else {
+        self.finishStart(.success(Int(port.rawValue)))
+      }
     }
+  }
+
+  /// Connects to its own port. What plays goes on when that works; else it listens there anew.
+  private func checkListener(_ port: NWEndpoint.Port) {
+    let probe = NWConnection(host: .ipv4(.loopback), port: port, using: .tcp)
+    var answered = false
+    let answer = { (alive: Bool) in
+      if answered { return }
+      answered = true
+      probe.cancel()
+      if alive {
+        self.finishStart(.success(Int(port.rawValue)))
+      } else {
+        self.closeAll { self.listen(on: port) }
+      }
+    }
+    probe.stateUpdateHandler = { state in
+      switch state {
+      case .ready: answer(true)
+      case .failed, .waiting: answer(false)
+      default: break
+      }
+    }
+    probe.start(queue: queue)
+    queue.asyncAfter(deadline: .now() + 1) { answer(false) }
   }
 
   /// Answers when the connection took the bytes: it waits while the player is ahead.
@@ -74,14 +99,21 @@ final class LoopbackServer {
     }
   }
 
-  private func closeAll() {
-    listener?.stateUpdateHandler = nil
-    listener?.newConnectionHandler = nil
-    listener?.cancel()
-    listener = nil
+  /// `closed` runs once the port is free again.
+  private func closeAll(closed: (() -> Void)? = nil) {
     connections.values.forEach { $0.cancel() }
     connections.removeAll()
     unread.removeAll()
+    guard let old = listener else {
+      closed?()
+      return
+    }
+    listener = nil
+    old.newConnectionHandler = nil
+    old.stateUpdateHandler = { state in
+      if case .cancelled = state { closed?() }
+    }
+    old.cancel()
   }
 
   private func finishStart(_ result: Result<Int, Error>) {
@@ -104,13 +136,16 @@ final class LoopbackServer {
           self.port = listener.port
           self.finishStart(.success(Int(listener.port?.rawValue ?? 0)))
         case .failed(let error), .waiting(let error):
-          self.closeAll()
-          self.port = nil
-          // Somebody else has the old port: take a new one, and the player opens a new address.
-          if wanted != .any, !self.starting.isEmpty {
-            self.listen(on: .any)
-          } else {
-            self.finishStart(.failure(error))
+          // The port stays known, so the next start gives a paused player its address back.
+          self.closeAll {
+            if self.starting.isEmpty { return }
+            if wanted == .any {
+              self.finishStart(.failure(error))
+            } else {
+              // Somebody else has the old port: the player then opens a new address.
+              self.port = nil
+              self.listen(on: .any)
+            }
           }
         default:
           break

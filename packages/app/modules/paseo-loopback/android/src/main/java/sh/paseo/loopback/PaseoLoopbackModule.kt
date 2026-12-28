@@ -12,7 +12,7 @@ class PaseoLoopbackModule : Module() {
 
     Events("onRequest")
 
-    // Android keeps the socket of an app in the background, so there is nothing to restart.
+    // Android keeps the socket of an app in the background, so there is nothing to check.
     AsyncFunction("start") { _: Boolean ->
       val running = server ?: LoopbackServer { id, head ->
         sendEvent("onRequest", mapOf("id" to id, "head" to head))

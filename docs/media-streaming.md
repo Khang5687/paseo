@@ -1,0 +1,45 @@
+# Media streaming
+
+Video and audio files play while they arrive from the host. The device's own player gets a web
+address on the device itself; the app answers it with parts of the file, read over the connection it
+already has. So the relay, a direct link, SSH and a routed host all work the same, and the host
+opens no port and checks each part like any other file read.
+
+```
+player ──http──▶ address on this device ──▶ HostFile (parts, cache, retries) ──▶ file_explorer_request { range }
+```
+
+- `packages/app/src/media-stream/address.web.ts` + `public/paseo-media-worker.js`: a service worker,
+  for browsers and the desktop app. The page answers; the worker only carries.
+- `packages/app/src/media-stream/address.ts` + `modules/paseo-loopback`: a listener on `127.0.0.1`,
+  for Android and iOS. The native part moves bytes and knows no HTTP answers.
+- `answer.ts`, `host-file.ts` and `address-book.ts` are shared by both.
+
+## Why it is built this way
+
+- **No address on the host.** A phone that paired by QR code knows only the relay (a pairing offer
+  holds nothing else), and the relay carries one encrypted WebSocket, not HTTP.
+- **Real HTTP on iOS**, not an `AVAssetResourceLoader`: that one cannot serve the pieces of a
+  playlist. An address holds a folder (`<key>/<name>`), so a playlist and its pieces fit on one.
+- **The key is the only lock on a phone.** Every app on the phone can connect to `127.0.0.1`. The
+  key is 128 random bits and dies with the player: keep it out of logs, error text and analytics.
+  In a browser the worker also asks only the page the player is in.
+
+## Traps
+
+- A browser gives a service worker only to `https:` pages and `localhost`. The daemon's web UI
+  opened at a plain-http IP address reads the whole file first, up to 100 MB.
+- A structured clone of a `Uint8Array` view copies the whole buffer under it: `slice()` first.
+- Players cancel a request and ask again from another place, also when they are only paused.
+  Chrome does after about 20 MB. Blocks stay in memory so that costs the link nothing.
+- More than three parts at once gains nothing: they share one link, and a jump then waits behind them.
+- Three things need the player to go on from the same moment on a new address: the file changed, the
+  connection was replaced, and iOS dropped the listener in the background.
+
+## Check route
+
+1. `packages/app/e2e/browser/media-streaming.spec.ts`: play, jump, over 100 MB, a closed address, a
+   restarted host, an older host.
+2. On a phone: open a video over 20 MB from a chat. The first picture comes in a few seconds, not
+   after the whole file. Drag to the middle, go to the home screen for two minutes, come back, play.
+   `adb logcat -d | grep -E '[0-9a-f]{32}/media'` finds nothing.

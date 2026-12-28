@@ -10,8 +10,8 @@ public final class PaseoLoopbackModule: Module {
 
     Events("onRequest")
 
-    AsyncFunction("start") { (restart: Bool, promise: Promise) in
-      self.server.start(restart: restart) { result in
+    AsyncFunction("start") { (check: Bool, promise: Promise) in
+      self.server.start(check: check) { result in
         switch result {
         case .success(let port): promise.resolve(port)
         case .failure(let error): promise.reject(error)

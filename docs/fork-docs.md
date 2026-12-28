@@ -21,6 +21,7 @@ Docs about what only the fork has. Open one before you touch its feature. The do
 | [docs/hidden-chats.md](hidden-chats.md)                   | Hidden chats: out of sight of every agent, who counts as an agent, cut links, messages as the owner's ask, check route         |
 | [docs/offline-files.md](offline-files.md)                 | Saved on this device: where copies come from, pinning and limits, the workspace-less Saved file view                           |
 | [docs/downloads.md](downloads.md)                         | Where Download saves: the ask-where setting per platform, iOS Documents exposure, Android folder picker limit                  |
+| [docs/media-streaming.md](media-streaming.md)             | Video and audio that play while they arrive: the address on the device, who can open it, player traps, check route             |
 | [docs/photo-edit.md](photo-edit.md)                       | Photo edit: the composer's crop and markup editor, native-only, shown-pixel marks, output cap, check route                     |
 | [docs/code-notes.md](code-notes.md)                       | Code notes: circling diff or file lines with the Pencil or a held line number, the note text the chat gets, check route        |
 | [docs/fork-updates.md](fork-updates.md)                   | Fork updates: the build host's feed, which builds reach the phone or Mac, the Update card, Restart, check route                |
