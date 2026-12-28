@@ -324,7 +324,7 @@ A child row keeps its own status, actions, and pin. It follows its parent's row:
 Every thread row in the sidebar carries its subagents behind one fold row ("3 subagents"), folded by default. Unfolding is remembered per thread in the sidebar's persisted collapse state (`expandedThreadKeys`); there is no global toggle. The count covers three kinds of children, all derived from state the client already holds:
 
 - Same-workspace Paseo subagents (and their descendants), using the root rule from [Workspace status and child rows](#workspace-status-and-child-rows): an agent whose parent shares its workspace has no row of its own, so it shows here (`packages/app/src/subagents/thread-children.ts`). Tapping opens it as an agent tab.
-- Provider subagents of any agent in the workspace. They are read-only rows; tapping opens their transcript tab in the thread's workspace. The sidebar issues no list request of its own: a provider subagent shows once its parent has been listed (the subagents track lists the agent you open, and reconnects re-list it) or once the daemon announced it live. A thread whose parent you have not opened since the app started shows only the provider subagents that started meanwhile.
+- Provider subagents of any agent in the workspace. They are read-only rows; tapping opens their transcript tab in the thread's workspace. The sidebar issues no list request of its own: a provider subagent shows once its parent has been listed (the subagents track lists the agent you open, its open list each row's agent, and reconnects re-list them) or once the daemon announced it live. A thread whose parent you have not opened since the app started shows only the provider subagents that started meanwhile.
 - Subagent workspace rows nested under this one. They fold with the thread instead of rendering as indented rows.
 
 Detached children have no parent label, so they are top-level rows like any other agent.
@@ -462,5 +462,7 @@ agent: you see one pill with "2 queued", and the notice under your messages in i
 The popover opens 6 px above the pill and starts with a small gray title row repeating the pill's text ("Subagents · 1 working"), so it reads as the pill's own list; the sheet shows the panel title in its header instead.
 
 Provider subagents are child executions owned by Claude, Codex, OpenCode, or OMP (its `task` tool, `packages/server/src/server/agent/providers/omp/subagent-index.ts`).
+
+A row's gray line starts with the subagents that subagent has itself, "3 subagents, 2 working". It counts with `useSubagentsForParent`, the hook of the pill in that subagent's own chat, so the two agree: direct ones only, on every host, without hidden ones. The app learns a provider's subagents only from a list request, so an open list sends one per row that nothing listed before, and none for a closed agent on a host older than v0.23, which would start its program to answer.
 
 After Detach the user stays in the parent chat; a toast offers to open the detached one.

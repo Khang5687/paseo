@@ -1,6 +1,7 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  createProviderSubagentsForParentSelector,
   createSubagentsForParentSelector,
   selectProviderSubagentsForParent,
   selectSubagentsForParent,
@@ -597,6 +598,24 @@ describe("selectSubagentsForParent", () => {
         EMPTY_PENDING_ARCHIVE_IDS,
       ),
     );
+  });
+});
+
+describe("createProviderSubagentsForParentSelector", () => {
+  it("keeps its rows through another subagent's output, and drops an archived one", () => {
+    const store = useProviderSubagentStore.getState();
+    const params = { serverId: SERVER_ID, parentAgentId: "parent-a" };
+    const select = createProviderSubagentsForParentSelector(params, true, true);
+    const read = () => select(useProviderSubagentStore.getState());
+    store.replaceList(SERVER_ID, "parent-a", [PROVIDER_CHILD]);
+    const rows = read();
+    expect(rows.map((row) => row.id)).toEqual(["provider-child"]);
+
+    useProviderSubagentStore.setState({ timelines: new Map() });
+    expect(read()).toBe(rows);
+
+    store.markPendingArchive(SERVER_ID, "parent-a", ["provider-child"]);
+    expect(read()).toEqual([]);
   });
 });
 
