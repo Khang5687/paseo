@@ -1,2 +1,1 @@
-src/server/plugins/connection-demand.e2e.test.ts
-src/server/workspace-same-cwd-isolation.e2e.test.ts
+src/server/agent/agent-mcp.e2e.test.ts

@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ["specs 1/1"]
+        job: ["specs 1/1", "server 1/1", "cli", "desktop"]
     env:
       JOB: ${{ matrix.job }}
     steps:
@@ -57,7 +57,7 @@ jobs:
         working-directory: packages/app
         run: |
           set -o pipefail
-          npx playwright test --project=browser $(cat ../../lab/specs.txt) --shard="${JOB#specs }" --retries 0 --trace retain-on-failure --reporter=list,json 2>&1 | tee "$RUNNER_TEMP/out/log.txt"
+          npx playwright test --project=browser $(cat ../../lab/specs.txt) --shard="${JOB#specs }" --retries 0 --repeat-each 2 --trace retain-on-failure --reporter=list,json 2>&1 | tee "$RUNNER_TEMP/out/log.txt"
         env:
           E2E_WEB_DIST_DIR: packages/app/dist
           E2E_WORKERS: "3"
@@ -73,7 +73,7 @@ jobs:
         run: |
           set -o pipefail
           code=0
-          npm run test:local --workspace=@getpaseo/cli 2>&1 | tee "$RUNNER_TEMP/out/log.txt" || code=1
+          npx tsx packages/cli/tests/39-terminal-workspace.test.ts 2>&1 | tee "$RUNNER_TEMP/out/log.txt" || code=1
           exit $code
         env:
           PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
