@@ -514,6 +514,30 @@ describe("WorkspaceGitServiceImpl primitive refresh entrypoint", () => {
     service.dispose();
   });
 
+  test("getCheckout sees that a repository is gone while an older read of it fails", async () => {
+    const olderRead = createDeferred<CheckoutSnapshotFacts>();
+    const getCheckoutSnapshotFacts = vi
+      .fn<(cwd: string) => Promise<CheckoutSnapshotFacts>>()
+      .mockImplementationOnce(async (cwd) => createCheckoutFacts(cwd))
+      .mockImplementationOnce(() => olderRead.promise)
+      .mockImplementation(async () => ({ isGit: false }));
+    const service = createService({
+      getCheckoutSnapshotFacts,
+      getCheckoutIdentity: async (): Promise<CheckoutIdentity> => ({ isGit: false }),
+    });
+    await service.getSnapshot(REPO_CWD, { includeForge: false });
+    const older = service.getGitSnapshot(REPO_CWD, { force: true, reason: "older" });
+    await vi.waitFor(() => expect(getCheckoutSnapshotFacts).toHaveBeenCalledTimes(2));
+
+    const checkout = service.getCheckout(REPO_CWD);
+    await flushPromises();
+    olderRead.reject(new Error("fatal: not a git repository"));
+
+    await expect(checkout).resolves.toMatchObject({ isGit: false });
+    await older;
+    service.dispose();
+  });
+
   test("getSnapshot returns the current snapshot without shelling out", async () => {
     let nowMs = Date.parse("2026-04-12T00:00:00.000Z");
     const getCheckoutStatus = vi.fn(async (cwd: string) => createCheckoutStatus(cwd));
