@@ -360,16 +360,24 @@ const clash = ({ times }) =>
     const { registerEventHandler } = require("react-native-reanimated/src/core");
     const scrollView = require("react-native/Libraries/Components/ScrollView/ScrollViewCommands").default;
     const { usePanelStore } = require("./stores/panel-store");
-    const node = findIn(frontPanel().child, ({ type, stateNode }) =>
-      type === "RCTScrollView" && stateNode?.canonical?.publicInstance);
-    const view = node.stateNode.canonical.publicInstance;
-    const seen = makeMutable(0);
-    registerEventHandler(() => {
-      "worklet";
-      seen.value += 1;
-    }, "onScroll", node.stateNode.canonical.nativeTag);
+    const views = [];
+    findIn(frontPanel().child, ({ type, stateNode }) => {
+      if (/ScrollView$/.test(type) && stateNode?.canonical?.publicInstance) views.push([type, stateNode.canonical]);
+      return false;
+    });
+    const seen = views.map(() => makeMutable(0));
+    views.forEach(([, { nativeTag }], index) => {
+      const count = seen[index];
+      registerEventHandler(() => {
+        "worklet";
+        count.value += 1;
+      }, "onScroll", nativeTag);
+    });
     let y = 200;
-    const scroll = () => scrollView.scrollTo(view, 0, (y = y === 200 ? 260 : 200), false);
+    const scroll = () => {
+      y = y === 200 ? 260 : 200;
+      for (const [, { publicInstance }] of views) scrollView.scrollTo(publicInstance, 0, y, false);
+    };
     const calls = [];
     // Keeps mounting frames coming, as a finger that scrolls does.
     let isOver = false;
@@ -388,7 +396,7 @@ const clash = ({ times }) =>
       if (calls.length < times) return;
       isOver = true;
       listener.remove();
-      plainTimeout(() => resolve({ calls, scrollsSeen: seen.value }), 1500);
+      plainTimeout(() => resolve({ calls, scrollsSeen: views.map(([type, { nativeTag }], index) => [type, nativeTag, seen[index].value]) }), 1500);
     });
   });
 let photo = null;

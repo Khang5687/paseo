@@ -409,6 +409,7 @@ async function clash(variant) {
   const answer = ask("clash", { times }).catch((error) => `FAILED ${error.message}`);
   await sleep(1000);
   shell(`am broadcast -a frame.hold --ei times ${times} --ei ms 300 > /dev/null`);
+  // If it never comes back, what stood on the screen before is all there is to see.
   const result = await Promise.race([answer, sleep(90_000).then(() => "FROZEN")]);
   results.push({ variant, part: "clash", result });
   console.log("CLASH", variant, JSON.stringify(result), shell("logcat -d -s IdleLoops | grep -c hold || true").trim(), "frames held");
