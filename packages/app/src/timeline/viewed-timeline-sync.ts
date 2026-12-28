@@ -130,7 +130,7 @@ export interface TimelinePreparation {
   readonly done: Promise<void>;
 }
 
-/** Asks the host for a page it already holds, without starting the agent. */
+/** Asks the host for a page. The caller decides whether the host may start the agent for it. */
 export type TimelineAheadFetch = (
   request: ProjectedTimelineForwardFetchPlan,
 ) => Promise<TimelineResponsePayload>;
