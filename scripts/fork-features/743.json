@@ -1,0 +1,5 @@
+{
+  "pr": 743,
+  "title": "fix(fork): a stop during the start cancels the run, and a build deletes the branch it joined",
+  "tests": ["scripts/fork-check-github.test.mjs"]
+}
