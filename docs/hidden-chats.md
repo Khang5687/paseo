@@ -33,8 +33,8 @@ Every `cli` socket counts as an agent, including the owner's own `paseo` in a te
 cannot tell the owner's shell from an agent's. Use the app to reach a hidden chat.
 
 A CLI socket cannot prove which chat runs it, so a hidden chat's own CLI does not see itself or its
-subagents either; its agent tools do. For the same reason a message or an `agent.ask.request` that
-gives a hidden chat's id as its sender answers "not found" there. A hidden chat writes to other
+subagents either; its agent tools do. For the same reason every request with a hidden chat's id in
+any field, its sender or a label too, answers "not found" there. A hidden chat writes to other
 chats with `send_agent_prompt` and `ask_agent`, never with `paseo send`.
 
 ## What an agent gets
@@ -42,11 +42,16 @@ chats with `send_agent_prompt` and `ask_agent`, never with `paseo send`.
 - A hidden chat's id, exact or as a prefix, answers "not found" (`Agent <id> not found` from tools,
   `Agent not found: <id>` with code `agent_not_found` over the socket). Lists, search and status
   leave it out.
-- Links are cut: a child of a hidden parent shows no parent, and a label filter on the hidden
-  parent's id finds nothing.
+- Links are cut: a child of a hidden parent shows no parent, no label names a hidden chat, and a
+  label filter on its id finds nothing. A message it sent before it was hidden has the sender
+  `unknown`.
 - Agent-facing sockets hear no news about a hidden chat: `agent_update`, `agent_stream` and other
-  unrequested messages naming it are dropped. An `agent.queue.update` names no chat, so hiding ends
-  the follow itself; asking again answers "not found".
+  unrequested messages about it, or about its subagents, are dropped. An `agent.queue.update` names
+  no chat, so hiding ends the follow itself; asking again answers "not found". So does a reply about
+  a chat the owner hid while the request ran.
+- The socket guard goes by the id, not by the field's name, so a new field cannot leak.
+  `every-field.test.ts` sends a hidden id through every field of every message. When it names a new
+  field, `session-view.ts` needs a rule for it: leave it out, set it to null, or drop the message.
 - A schedule or heartbeat that prompts a hidden chat answers "Schedule not found: <id>" and is in no
   list. An agent-facing socket cannot make one: `schedule/create` for a hidden chat answers "Agent
   not found: <id>", and so does an id nobody has, so trying ids finds no hidden chat. The owner's

@@ -50,15 +50,17 @@ export function hiddenAskerAlias(agentId: string): string {
   return createHash("sha256").update(`hidden-asker:${agentId}`).digest("hex").slice(0, 32);
 }
 
-/** Labels as an agent sees them: a hidden parent's link is cut. */
+/** Labels as an agent sees them: without those that name a hidden chat, its parent above all. */
 export function visibleLabels(
   labels: Record<string, string>,
   view: AgentView,
 ): Record<string, string> {
-  const parent = labels[PARENT_AGENT_ID_LABEL]?.trim();
-  if (!parent || !view.hides(parent)) return labels;
-  const { [PARENT_AGENT_ID_LABEL]: _parent, [PARENT_SERVER_ID_LABEL]: _server, ...rest } = labels;
-  return rest;
+  const entries = Object.entries(labels);
+  const kept = entries.filter(([, value]) => !isHiddenId(value, view));
+  if (kept.length === entries.length) return labels;
+  const visible = Object.fromEntries(kept);
+  if (!(PARENT_AGENT_ID_LABEL in visible)) delete visible[PARENT_SERVER_ID_LABEL];
+  return visible;
 }
 
 /** An agent payload as an agent sees it: no link to a hidden parent. */
@@ -71,90 +73,141 @@ export function withVisibleLinks<T extends { labels?: Record<string, string> }>(
   return labels === agent.labels ? agent : { ...agent, labels };
 }
 
-const AGENT_ID_KEYS = ["id", "agentId", "targetAgentId"] as const;
-const LINK_KEYS = ["parentAgentId"] as const;
+const AGENT_ID_KEYS = ["id", "agentId", "targetAgentId", "authorAgentId"] as const;
 
 // Entries hold the chat as `agent`, a synced collection its record as `value`, a heartbeat the chat
-// it prompts as `target`.
-const WRAPPER_KEYS = ["agent", "value", "target"] as const;
+// it prompts as `target`, a note the chat it sits on as `anchor` and the one it waits for as `wait`.
+const WRAPPER_KEYS = ["agent", "value", "target", "anchor", "wait"] as const;
 
 /** A list item about a hidden chat: it names one directly, or wraps one. */
 function namesHiddenAgent(value: unknown, view: AgentView): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const named = AGENT_ID_KEYS.some((key) => {
-    const id = key in value ? value[key as keyof typeof value] : undefined;
-    return typeof id === "string" && view.hides(id);
-  });
+  if (!isPlainObject(value)) return false;
   return (
-    named ||
-    WRAPPER_KEYS.some(
-      (key) => key in value && namesHiddenAgent(value[key as keyof typeof value], view),
-    )
+    AGENT_ID_KEYS.some((key) => isHiddenId(value[key], view)) ||
+    WRAPPER_KEYS.some((key) => namesHiddenAgent(value[key], view))
   );
 }
 
 const NO_RELAY_SENDER = {};
 
+/** What becomes of a field that holds a hidden chat's id. */
+export type HiddenIdRule = (key: string, inContent: boolean) => "keep" | "cut" | "null";
+
+const CUT_PARENT_LINK: HiddenIdRule = (key) => (key === "parentAgentId" ? "cut" : "keep");
+
+// What a chat wrote or did, and the last chat a schedule started. An id in it is a mention, not what
+// the message is about.
+const CONTENT_KEYS: ReadonlySet<string> = new Set([
+  "item",
+  "input",
+  "detail",
+  "metadata",
+  "lastRun",
+]);
+
 /**
  * Removes hidden chats from a structured result: list items that name one are dropped, links to
- * one (parent labels, `parentAgentId`) are cut, and an owner relay (`ownerRelay` on a message)
- * loses the chat behind it, even one shown to agents since. Returns `value` itself when nothing
- * changed, and shares every unchanged part: session delivery authorizes a message by object
- * identity, so a second pass over a scrubbed message must hand back the same object.
+ * one (labels, and by default `parentAgentId`) are cut, a message one sent before it was hidden
+ * loses its sender, and an owner relay (`ownerRelay` on a message) loses the chat behind it, even
+ * one shown to agents since. `rule` says what happens to every other field that holds a hidden id.
+ * Returns `value` itself when nothing changed, and shares every unchanged part: session delivery
+ * authorizes a message by object identity, so a second pass over a scrubbed message must hand back
+ * the same object.
  */
-export function scrubHiddenAgents(value: unknown, view: AgentView): unknown {
+export function scrubHiddenAgents(
+  value: unknown,
+  view: AgentView,
+  rule: HiddenIdRule = CUT_PARENT_LINK,
+  inContent = false,
+): unknown {
   if (Array.isArray(value)) {
     let changed = false;
     const out: unknown[] = [];
     for (const item of value) {
-      if (namesHiddenAgent(item, view)) {
+      if (isHiddenId(item, view) || namesHiddenAgent(item, view)) {
         changed = true;
         continue;
       }
-      const scrubbed = scrubHiddenAgents(item, view);
+      const scrubbed = scrubHiddenAgents(item, view, rule, inContent);
       if (scrubbed !== item) changed = true;
       out.push(scrubbed);
     }
     return changed ? out : value;
   }
-  if (!value || typeof value !== "object") return value;
+  if (!isPlainObject(value)) return value;
   let changed = false;
   const out: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value)) {
-    if (
-      (LINK_KEYS as readonly string[]).includes(key) &&
-      typeof child === "string" &&
-      view.hides(child)
-    ) {
-      changed = true;
-      continue;
-    }
-    const scrubbed = scrubField(key, child, view);
+    const scrubbed = isHiddenId(key, view)
+      ? undefined
+      : scrubField(key, child, view, rule, inContent);
     if (scrubbed !== child) changed = true;
-    out[key] = scrubbed;
+    if (scrubbed !== undefined || child === undefined) out[key] = scrubbed;
   }
   return changed ? out : value;
 }
 
-function scrubField(key: string, child: unknown, view: AgentView): unknown {
-  if (key === "ownerRelay" && child && typeof child === "object")
+/** The field as an agent sees it; `undefined` leaves it out. */
+function scrubField(
+  key: string,
+  child: unknown,
+  view: AgentView,
+  rule: HiddenIdRule,
+  inContent: boolean,
+): unknown {
+  if (isHiddenId(child, view)) {
+    const action = rule(key, inContent);
+    if (action === "keep") return child;
+    return action === "null" ? null : undefined;
+  }
+  if (key === "ownerRelay" && isPlainObject(child))
     return "agentId" in child ? NO_RELAY_SENDER : child;
   if (key === "labels" && isStringRecord(child)) return visibleLabels(child, view);
-  if (key.endsWith("AgentIds") && Array.isArray(child)) return withoutHiddenIds(child, view);
-  return scrubHiddenAgents(child, view);
+  const visible = key === "sender" ? withoutHiddenSender(child, view) : child;
+  return scrubHiddenAgents(visible, view, rule, inContent || CONTENT_KEYS.has(key));
 }
 
-/** An id list (`archivedAgentIds`...) without hidden chats' ids. */
-function withoutHiddenIds(ids: unknown[], view: AgentView): unknown[] {
-  const kept = ids.filter((id) => typeof id !== "string" || !view.hides(id));
-  return kept.length === ids.length ? ids : kept;
+/** Who sent a message, without a chat hidden since. Its id is a required field. */
+function withoutHiddenSender(sender: unknown, view: AgentView): unknown {
+  if (!isPlainObject(sender)) return sender;
+  const idKey = ["id", "agentId"].find((key) => isHiddenId(sender[key], view));
+  if (!idKey) return sender;
+  const { title: _title, serverId: _serverId, ...rest } = sender;
+  return { ...rest, [idKey]: "unknown" };
+}
+
+/** The hidden chat a value names, under any name and at any depth. */
+export function findHiddenId(value: unknown, view: AgentView): string | null {
+  if (isHiddenId(value, view)) return value.trim();
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findHiddenId(item, view);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isPlainObject(value)) return null;
+  for (const [key, child] of Object.entries(value)) {
+    const found = findHiddenId(key, view) ?? findHiddenId(child, view);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** No id is longer, so a message's text is never trimmed or looked up. */
+const MAX_ID_LENGTH = 128;
+
+function isHiddenId(value: unknown, view: AgentView): value is string {
+  return typeof value === "string" && value.length <= MAX_ID_LENGTH && view.hides(value.trim());
+}
+
+/** An object whose fields can hold ids. Bytes are objects too, with a field for every byte. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    !!value && typeof value === "object" && !Array.isArray(value) && !ArrayBuffer.isView(value)
+  );
 }
 
 function isStringRecord(value: unknown): value is Record<string, string> {
-  return (
-    !!value &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    Object.values(value).every((entry) => typeof entry === "string")
-  );
+  return isPlainObject(value) && Object.values(value).every((entry) => typeof entry === "string");
 }
