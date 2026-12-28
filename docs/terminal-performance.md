@@ -15,7 +15,7 @@ pty (node-pty, forked worker process)
   → xterm.write (back-to-back; xterm batches internally)
 ```
 
-Terminal frames share the daemon main event loop with all agent traffic. The `eventLoopDelay` block in the `ws_runtime_metrics` log line (every 30s in `daemon.log`) is the ground truth for "the daemon is busy" — p99/max there directly bound worst-case terminal frame delay. For a stop over 200 ms, `event_loop_stopped` says [what held the loop](event-loop-stops.md).
+Terminal frames share the daemon main event loop with all agent traffic. The `eventLoopDelay` block in the `ws_runtime_metrics` log line (every 30s in `daemon.log`) is the ground truth for "the daemon is busy" — p99/max there directly bound worst-case terminal frame delay. An idle daemon has nothing to sample: p50 and p99 cover only the time it was awake, and read 0 when it slept through the whole 30 s ([why](event-loop-stops.md#while-the-daemon-is-idle)). For a stop over 200 ms, `event_loop_stopped` says [what held the loop](event-loop-stops.md).
 
 ## Invariants (the easy-to-break ones)
 

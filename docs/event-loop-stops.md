@@ -7,6 +7,7 @@ The daemon runs on one thread. While that thread is held, no message moves in an
 | Field               | Meaning                                                                                                                                  |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `stopMs`            | How long the thread was held, up to 50 ms less than the real time. The line is written about 250 ms after the stop.                      |
+| `upTo`              | The daemon was idle before this stop, so `stopMs` is all the busy time of one second, and can be several shorter stops.                  |
 | `cpuMs`             | CPU time the main thread used in that time. Close to `stopMs`: it was computing. Far below: it was waiting. `null` on Node before 22.19. |
 | `gcMs`, `majorGcMs` | Garbage collection during the stop.                                                                                                      |
 | `majorFaults`       | Memory pages read back from disk, for the whole process. With low `cpuMs`: the daemon was swapped out.                                   |
@@ -16,6 +17,12 @@ The daemon runs on one thread. While that thread is held, no message moves in an
 Low `cpuMs` and a slow `database` entry is a disk wait or a lock. One `database` entry is a whole transaction, named after its slowest statement; the time counts until the next statement, so it includes what the caller did with the rows. `BEGIN IMMEDIATE` is a wait for the write lock, `COMMIT` a wait for the disk. High `cpuMs`, little GC and an empty `work` is code nothing measures yet.
 
 A kind can hold another: a `request` includes the `database` time of its first synchronous part, so the times do not add up to `stopMs`. On macOS and Windows the clock runs on while the machine sleeps, so there a stop of 10 seconds or more with hardly any CPU time says `maybeSlept`.
+
+## While the daemon is idle
+
+Watching costs more than an idle daemon does: Node's 10 ms delay monitor and the recorder's 50 ms beat wake the process 120 times a second. When the loop was busy for less than 3% of the time between two `ws_runtime_metrics` lines, the recorder turns the monitor off and beats once a second. A second with 50 ms of work wakes it.
+
+A one-second beat that only looks at the clock misses nearly every stop, because the stop is over when the beat is due. The idle beat reads `performance.eventLoopUtilization().active` instead, which adds up the time the loop was not waiting for events. So the first stop after an idle spell still gets its line, and its length still reaches `maxMs`. Delays under 50 ms go unmeasured while idle: `p50Ms` and `p99Ms` cover only the time the daemon was awake.
 
 ## Naming more work
 
