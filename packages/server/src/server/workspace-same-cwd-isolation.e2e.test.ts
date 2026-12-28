@@ -134,16 +134,20 @@ async function createSnapshotStormDaemon(clients: SnapshotStormProviderClient[])
 
 function collectProviderSnapshotUpdateBytes(client: DaemonClient): {
   sizes: number[];
+  /** Providers still loading in the last update; null before the first one. */
+  loadingInLast: () => number | null;
   unsubscribe: () => void;
 } {
   const sizes: number[] = [];
+  let loading: number | null = null;
   const unsubscribe = client.subscribeRawMessages((message) => {
     if (message.type !== "providers_snapshot_update") {
       return;
     }
     sizes.push(JSON.stringify({ type: "session", message }).length);
+    loading = message.payload.entries.filter((entry) => entry.status === "loading").length;
   });
-  return { sizes, unsubscribe };
+  return { sizes, loadingInLast: () => loading, unsubscribe };
 }
 
 // Seed two active workspaces that share one cwd, so we can prove agent
@@ -385,6 +389,8 @@ test("local workspace auto-title does not broadcast provider snapshot warm-up to
         { timeout: 10_000 },
       )
       .toBe(0);
+    // The update that says so can come after the answer that does.
+    await expect.poll(snapshotUpdates.loadingInLast, { timeout: 10_000 }).toBe(0);
     snapshotUpdates.sizes.length = 0;
 
     const created = await client.createWorkspace({
