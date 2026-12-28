@@ -1,0 +1,6 @@
+{
+  "pr": 759,
+  "title": "perf(app): React looks for a changed context only when one changed",
+  "retired": "taken out again until a failed Alt+J test in its first build is explained",
+  "tests": []
+}
