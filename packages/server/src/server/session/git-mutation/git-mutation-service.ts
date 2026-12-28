@@ -89,9 +89,14 @@ export function createGitMutationService(deps: {
     }
     try {
       if (options?.invalidateForge) {
-        await workspaceGitService.getSnapshot(cwd, { force: true, includeForge: true, reason });
+        await workspaceGitService.getSnapshot(cwd, {
+          force: true,
+          afterInFlight: true,
+          includeForge: true,
+          reason,
+        });
       } else {
-        await workspaceGitService.getGitSnapshot(cwd, { force: true, reason });
+        await workspaceGitService.getGitSnapshot(cwd, { force: true, afterInFlight: true, reason });
       }
     } catch (error) {
       logger.warn(

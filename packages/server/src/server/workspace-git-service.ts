@@ -4938,7 +4938,9 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     state: Extract<WorkspaceGitRefreshState, { status: "in-flight" }>,
     request: WorkspaceGitRefreshRequest,
   ): boolean {
-    if (!request.joinRunning || state.invalidated) return false;
+    // Work that waits may follow a change this read did not see.
+    const newerReadWaits = state.queued?.force || state.queued?.queueIfBusy;
+    if (!request.joinRunning || state.invalidated || newerReadWaits) return false;
     if (!state.request.refreshStructure || !state.request.refreshWorktree) return false;
     return (
       state.gitReadAtMs === undefined ||
@@ -4950,11 +4952,12 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     target: WorkspaceGitTarget,
     request: WorkspaceGitRefreshRequest,
   ): void {
-    if (!request.gitCallers?.length) return;
-    const snapshot = this.combineSnapshot(target);
-    // Remembered first: what the caller reads next must not be older than its answer.
-    this.rememberSnapshot(target, snapshot, { partial: true });
-    this.answerGitCallers(request, snapshot);
+    const state = target.refreshState;
+    const invalidated = state.status === "in-flight" && state.invalidated;
+    if (!request.gitCallers?.length || invalidated || target.folderMissing) return;
+    // What the caller reads next must not be older than its answer. Listeners hear once, at the end.
+    target.latestSnapshot = this.combineSnapshot(target);
+    this.answerGitCallers(request, target.latestSnapshot);
   }
 
   private answerGitCallers(
