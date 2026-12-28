@@ -4,6 +4,7 @@ on:
   push:
     branches: ["lab/idle-wakes"]
 permissions:
+  actions: read
   contents: read
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
@@ -27,6 +28,7 @@ jobs:
             echo "BASE=$(git merge-base origin/main HEAD)"
             echo "LABEL=idle"
             echo "PART=$(line Part)"
+            echo "NATIVE=$(line Native)"
             [ "$(line Part)" = apk ] && echo "ARCH=arm64-v8a" || echo "ARCH=x86_64"
             echo "NEEDS_BASE=$(line Variants | tr " " "\n" | grep -qv "^after=" && echo yes || true)"
             echo "AFTER=$(line Variants | grep -oP "after=\K\S+" || true)"
@@ -45,26 +47,36 @@ jobs:
           key: fork-check-metro-${{ github.run_id }}
           restore-keys: fork-check-metro-
       - run: cp -r lab /tmp/lab && cp packages/app/scripts/seed-app-speed.mjs /tmp/lab/ && sed -i "s/x86_64/$ARCH/g" /tmp/lab/native/apk.sh
+      # GitHub throws the caches away within an hour or two: `Native: <run>` takes the apps of an earlier run.
+      - if: env.NATIVE != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: native
+          path: /tmp
+          run-id: ${{ env.NATIVE }}
+          github-token: ${{ github.token }}
       # The native app of fork main where this branch left it: the variants change JavaScript only.
       - id: apk
+        if: env.NATIVE == ''
         uses: actions/cache/restore@v4
         with:
           path: /tmp/apk
           key: ${{ env.ARCH == 'arm64-v8a' && 'arm64-' || '' }}idle-apk-${{ env.BASE }}-${{ hashFiles('lab/native/**') }}
-      - if: env.NEEDS_BASE && steps.apk.outputs.cache-hit != 'true'
+      - if: env.NATIVE == '' && env.NEEDS_BASE && steps.apk.outputs.cache-hit != 'true'
         run: VARIANTS="base=$BASE" bash /tmp/lab/native/apk.sh
-      - if: env.NEEDS_BASE && steps.apk.outputs.cache-hit != 'true'
+      - if: env.NATIVE == '' && env.NEEDS_BASE && steps.apk.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/apk
           key: ${{ env.ARCH == 'arm64-v8a' && 'arm64-' || '' }}idle-apk-${{ env.BASE }}-${{ hashFiles('lab/native/**') }}
       # "after" has native changes: an app of its own.
       - id: own
+        if: env.NATIVE == ''
         uses: actions/cache/restore@v4
         with:
           path: /tmp/native
           key: ${{ env.ARCH == 'arm64-v8a' && 'arm64-' || '' }}idle-native-${{ env.AFTER }}-${{ hashFiles('lab/native/**') }}
-      - if: env.AFTER != '' && steps.own.outputs.cache-hit != 'true'
+      - if: env.NATIVE == '' && env.AFTER != '' && steps.own.outputs.cache-hit != 'true'
         run: |
           mkdir -p /tmp/apk && mv /tmp/apk /tmp/apk-before
           VARIANTS="after=$AFTER" bash /tmp/lab/native/apk.sh
@@ -72,11 +84,18 @@ jobs:
           mv /tmp/apk/base.apk /tmp/native/after.apk
           cp /tmp/apk/mapping-after.txt /tmp/native/ || true
           rm -rf /tmp/apk && mv /tmp/apk-before /tmp/apk
-      - if: env.AFTER != '' && steps.own.outputs.cache-hit != 'true'
+      - if: env.NATIVE == '' && env.AFTER != '' && steps.own.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/native
           key: ${{ env.ARCH == 'arm64-v8a' && 'arm64-' || '' }}idle-native-${{ env.AFTER }}-${{ hashFiles('lab/native/**') }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native
+          path: |
+            /tmp/apk/base.apk
+            /tmp/native/after.apk
+          retention-days: 7
       - run: mkdir -p /tmp/apk && bash /tmp/lab/idle/bundle.sh
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

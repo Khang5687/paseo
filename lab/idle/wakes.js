@@ -399,6 +399,35 @@ const clash = ({ times }) =>
       plainTimeout(() => resolve({ calls, scrollsSeen: views.map(([type, { nativeTag }], index) => [type, nativeTag, seen[index].value]) }), 1500);
     });
   });
+/** Every step of a message on its way, from now on, with the phone's clock. */
+const sendLog = [];
+const watchSends = ({ serverId }) => {
+  const { getHostRuntimeStore } = require("./runtime/host-runtime");
+  const { useOutboxStore } = require("./composer/outbox/store");
+  const say = (...words) => sendLog.push([Date.now(), ...words]);
+  let known = "";
+  useOutboxStore.subscribe((state) => {
+    const now = JSON.stringify({
+      entries: Object.values(state.entries).map(({ text, sendStarted }) => [text.slice(0, 22), sendStarted]),
+      waiting: Object.keys(state.waiting).length,
+      unanswered: Object.keys(state.unanswered ?? {}).length,
+    });
+    if (now !== known) say("list", (known = now));
+  });
+  const client = getHostRuntimeStore().getClient(serverId);
+  for (const name of ["sendAgentMessage", "fetchAgentTimeline", "setAgentDraft"]) {
+    const real = client[name];
+    if (typeof real !== "function") continue;
+    client[name] = function (...given) {
+      const id = Math.random().toString(36).slice(2, 6);
+      say(name, id, "asked");
+      const answer = real.apply(this, given);
+      Promise.resolve(answer).then(() => say(name, id, "answered"), (error) => say(name, id, "failed", String(error)));
+      return answer;
+    };
+  }
+  return "watching";
+};
 let photo = null;
 /** A message with a photo, sent as the text box sends it. */
 const sendPhoto = async ({ serverId, agentId, uri, text }) => {
@@ -432,6 +461,8 @@ const commands = {
   clash,
   sendPhoto,
   photo: () => photo,
+  watchSends,
+  sendLog: () => sendLog.splice(0),
   spot,
   front: () => String(frontPanel()?.memoizedProps.testID ?? "none"),
   clocks,

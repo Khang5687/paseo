@@ -668,6 +668,46 @@ async function session(variant, client) {
     await checks(variant, client);
     return returns(variant, client);
   }
+  if (process.env.PART === "send") {
+    // How long his message takes to the host: over the lab's in-between line, and without it.
+    for (const line of ["in between", "direct", "in between", "direct"]) {
+      shell(`am force-stop ${APP}`);
+      adb("reverse", "tcp:6812", line === "direct" ? "tcp:6812" : "tcp:6813");
+      await sleep(2000);
+      open();
+      await askSoon("front", {}, 60_000);
+      await sleep(5000);
+      await ask("go", { serverId, workspaceId: home.workspaceId });
+      await sleep(6000);
+      console.log("WATCH", await ask("watchSends", { serverId }));
+      for (let time = 0; time < 3; time += 1) {
+        const box = await askSoon("spot", { id: "message-input-root" });
+        tap({ x: box.x, y: box.y - 12 });
+        await sleep(800);
+        const typed = `TYPED${Date.now()}`;
+        shell(`input text '${typed}:%semit%s1%scoalesced%sagent%sstream%supdates'`);
+        const send = await askSoon("spot", { label: "Send message" }, 15_000);
+        await ask("sendLog");
+        const at = Date.now();
+        const phoneAt = phoneClock();
+        tap(send);
+        let arrivedMs = "never";
+        while (arrivedMs === "never" && Date.now() - at < 30_000) {
+          const timeline = await client.fetchAgentTimeline(home.agentId, { limit: 20 }).catch(String);
+          if (JSON.stringify(timeline).includes(typed)) arrivedMs = Date.now() - at;
+          else await sleep(100);
+        }
+        await sleep(2000);
+        const log = (await ask("sendLog")).map(([when, ...words]) => [Math.round(when - phoneAt), ...words].join(" "));
+        console.log("SEND", variant, line, time, arrivedMs, "ms", JSON.stringify(log));
+        results.push({ variant, part: `send, ${line}`, arrivedMs });
+        if (/mInputShown=true/.test(shell("dumpsys input_method"))) shell("input keyevent BACK");
+        await sleep(3000);
+      }
+    }
+    save();
+    return;
+  }
   if (process.env.PART === "dump") {
     // Why Android's own dump of the views works on one build and not on the other.
     for (let time = 0; time < 4; time += 1) {
