@@ -242,6 +242,30 @@ test.describe("Schedules project target", () => {
     await expectScheduleSheetClosedAndStable(page);
   });
 
+  test("keeps the form and its words when a wider window turns the sheet into a dialog", async ({
+    page,
+  }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "schedule-sheet-wider-", git: false });
+    cleanupTasks.push(() => workspace.cleanup());
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await page.goto(buildSchedulesRoute());
+    const wide = page.viewportSize()!;
+    await page.setViewportSize(MOBILE_SHEET_VIEWPORT);
+    await expect(page.getByTestId("schedules-empty-new")).toBeVisible({ timeout: 30_000 });
+    await openNewScheduleSheet(page);
+    await page.getByLabel("Prompt").fill("Water the plants.");
+
+    for (const viewport of [wide, MOBILE_SHEET_VIEWPORT, wide]) {
+      await page.setViewportSize(viewport);
+      // The bottom sheet slides away after the dialog took over, and must not close the form then.
+      await page.waitForTimeout(1_000);
+      await expect(page.getByLabel("Prompt")).toHaveValue("Water the plants.");
+    }
+    await expect(bottomSheetBackdrop(page)).toHaveCount(0);
+  });
+
   test("a new schedule opens with the project and model of the chat he came from", async ({
     page,
   }) => {

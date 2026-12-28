@@ -8,6 +8,7 @@
   ],
   "e2e": [
     "packages/app/e2e/browser/code-run.spec.ts",
-    "packages/app/e2e/browser/responsive-shell-layout.spec.ts"
+    "packages/app/e2e/browser/responsive-shell-layout.spec.ts",
+    "packages/app/e2e/browser/schedules-project-target.spec.ts"
   ]
 }
