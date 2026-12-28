@@ -54,6 +54,11 @@ const onPress = vi.fn();
 const onResize = vi.fn();
 const onHeld = vi.fn();
 
+/** As the sidebar's rows do, which are dragged to be moved. */
+function stopPointerDown(button: HTMLButtonElement | null) {
+  button?.addEventListener("pointerdown", (event) => event.stopPropagation());
+}
+
 function Panel({ enabled }: { enabled: boolean }) {
   const resize = useEdgeResize({
     edge: "right",
@@ -72,7 +77,7 @@ function Panel({ enabled }: { enabled: boolean }) {
         <div data-testid="list" style={SCROLLER_STYLE}>
           <div style={LONG_AND_WIDE_STYLE} />
         </div>
-        <button type="button" onClick={onPress} style={BUTTON_STYLE}>
+        <button ref={stopPointerDown} type="button" onClick={onPress} style={BUTTON_STYLE}>
           Menu
         </button>
       </ResizableDockFrame>
@@ -145,6 +150,21 @@ it("resizes on a drag that starts on the button, and does not press it", async (
 
   await swipe([BUTTON]);
   await expect.poll(() => onPress.mock.calls.length).toBe(1);
+});
+
+it("lets go when something else takes the finger", async () => {
+  await render();
+  const button = host.querySelector("button")!;
+  // A row that is picked up captures the pointer.
+  button.addEventListener("pointerdown", (event) => {
+    setTimeout(() => list().setPointerCapture(event.pointerId), 0);
+  });
+
+  await swipe([BUTTON, BUTTON, BUTTON, ...path(BUTTON, { x: 100, y: 0 })]);
+  await settle();
+
+  expect(onHeld).not.toHaveBeenCalled();
+  expect(onResize).not.toHaveBeenCalled();
 });
 
 it("resizes on a sideways drag from a list that could scroll that way", async () => {

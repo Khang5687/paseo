@@ -1,9 +1,10 @@
 import { useMemo, useRef, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { StyleSheet as ThemedStyleSheet } from "react-native-unistyles";
 import { ResizeHandle, usePanelGrab, type EdgeResize } from "@/components/resize-handle";
+import { isNative } from "@/constants/platform";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { DOCK_DIVIDER_WIDTH } from "./solver";
 
@@ -65,8 +66,6 @@ export function ResizableDockFrame({
   const { width } = resize;
   const activeDrag = docked && resize.dragging;
   const grabsPanel = resize.grabs === "panel";
-  // The detector stays when a mouse takes over, so the panel's content never remounts.
-  const idleGesture = useMemo(() => Gesture.Pan().enabled(false), []);
   const handleDrag = useMemo(
     () => (grabsPanel ? undefined : { gesture: resize.gesture }),
     [grabsPanel, resize.gesture],
@@ -77,39 +76,37 @@ export function ResizableDockFrame({
     () => [styles.frame, docked && !activeDrag ? inlineUnistylesStyle({ width }) : null, style],
     [activeDrag, docked, style, width],
   );
+  const panel = (
+    <View
+      ref={panelRef}
+      collapsable={false}
+      onLayout={resize.onPanelLayout}
+      style={activeDrag ? styles.draggingContent : styles.content}
+    >
+      {children}
+      {divider ? (
+        <View
+          pointerEvents="none"
+          testID={`dock-divider-${resize.edge}`}
+          style={dividerStyles[resize.edge]}
+        />
+      ) : null}
+      {/* After the content, so it sits above it without depending on `zIndex`. */}
+      {resize.enabled ? (
+        <ResizeHandle
+          placement={`${resize.edge}-edge`}
+          drag={handleDrag}
+          pressed={resize.pressed}
+          scrollbarOnEdge={scrollbarOnEdge}
+          testID={resizeHandleTestID}
+        />
+      ) : null}
+    </View>
+  );
   return (
     <View style={containerStyle}>
-      <GestureDetector
-        gesture={grabsPanel ? resize.gesture : idleGesture}
-        touchAction="auto"
-        userSelect="auto"
-      >
-        <View
-          ref={panelRef}
-          collapsable={false}
-          onLayout={resize.onPanelLayout}
-          style={activeDrag ? styles.draggingContent : styles.content}
-        >
-          {children}
-          {divider ? (
-            <View
-              pointerEvents="none"
-              testID={`dock-divider-${resize.edge}`}
-              style={dividerStyles[resize.edge]}
-            />
-          ) : null}
-          {/* After the content, so it sits above it without depending on `zIndex`. */}
-          {resize.enabled ? (
-            <ResizeHandle
-              placement={`${resize.edge}-edge`}
-              drag={handleDrag}
-              pressed={resize.pressed}
-              scrollbarOnEdge={scrollbarOnEdge}
-              testID={resizeHandleTestID}
-            />
-          ) : null}
-        </View>
-      </GestureDetector>
+      {/* A finger grabs the panel on native, always. */}
+      {isNative ? <GestureDetector gesture={resize.gesture}>{panel}</GestureDetector> : panel}
       {activeDrag ? <DragWidthSpacer dragWidth={resize.dragWidth} /> : null}
     </View>
   );

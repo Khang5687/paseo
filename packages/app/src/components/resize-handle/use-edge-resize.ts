@@ -26,17 +26,28 @@ export interface EdgeResizeInput {
   onResize: (width: number) => void;
 }
 
+export interface EdgeTouchDrag {
+  /** The finger landed at window x `from` and has moved far enough sideways to resize. */
+  start: (from: number) => void;
+  move: (x: number) => void;
+  /** `success` is false for a drag that was taken away, which writes nothing. */
+  end: (success: boolean) => void;
+}
+
 export interface EdgeResize {
   edge: ResizeEdge;
   /** The settled width, which the panel draws while no drag owns it. */
   width: number;
   enabled: boolean;
-  gesture: GestureType;
   /**
-   * What the gesture goes on. A mouse grabs the handle. A finger drags the panel itself, from the
+   * What a drag starts on. A mouse grabs the handle. A finger drags the panel itself, from the
    * strip under the grip: a grip that took the touch would keep taps from the buttons below it.
    */
   grabs: "handle" | "panel";
+  /** For the handle with a mouse, and for the panel on native. */
+  gesture: GestureType;
+  /** The same drag of the panel for the web, reported by `usePanelGrab`. */
+  touch: EdgeTouchDrag;
   /** Reports the panel's size, which places the strip a finger can grab. */
   onPanelLayout: (event: LayoutChangeEvent) => void;
   /**
@@ -98,15 +109,33 @@ export function useEdgeResize({
     setDraggedFrom(null);
   }, []);
 
-  const gesture = useMemo(() => {
-    // Dragging right widens a panel by its right edge and narrows one by its left edge.
-    const growth = edge === "right" ? 1 : -1;
-    // Measured from the press, so the edge stays under the pointer: Gesture Handler resets web
-    // translation when the pan activates.
-    const follow = (event: { absoluteX: number }) => {
+  // Measured from the press, so the edge stays under the pointer: Gesture Handler resets web
+  // translation when the pan activates.
+  const follow = useCallback(
+    (x: number) => {
       "worklet";
-      dragWidth.value = clampWidth(baseWidth.value + growth * (event.absoluteX - pressX.value));
-    };
+      // Dragging right widens a panel by its right edge and narrows one by its left edge.
+      const growth = edge === "right" ? 1 : -1;
+      dragWidth.value = clampWidth(baseWidth.value + growth * (x - pressX.value));
+    },
+    [baseWidth, clampWidth, dragWidth, edge, pressX],
+  );
+
+  const start = useStableEvent((from: number) => {
+    pressX.value = from;
+    baseWidth.value = width;
+    dragWidth.value = width;
+    press();
+    setDraggedFrom(width);
+  });
+  const move = useStableEvent(follow);
+  const end = useStableEvent((success: boolean) => {
+    commit(dragWidth.value, baseWidth.value, success);
+    release();
+  });
+  const touch = useMemo(() => ({ start, move, end }), [end, move, start]);
+
+  const gesture = useMemo(() => {
     const pan = Gesture.Pan()
       .onBegin((event) => {
         pressX.value = event.absoluteX;
@@ -118,11 +147,13 @@ export function useEdgeResize({
       .failOffsetY([-RESIZE_FAIL_OFFSET, RESIZE_FAIL_OFFSET])
       .onStart((event) => {
         baseWidth.value = width;
-        follow(event);
+        follow(event.absoluteX);
         if (grabs === "panel") scheduleOnRN(press);
         scheduleOnRN(setDraggedFrom, width);
       })
-      .onUpdate(follow)
+      .onUpdate((event) => {
+        follow(event.absoluteX);
+      })
       .onEnd((_event, success) => {
         scheduleOnRN(commit, dragWidth.value, baseWidth.value, success);
       })
@@ -144,11 +175,11 @@ export function useEdgeResize({
     });
   }, [
     baseWidth,
-    clampWidth,
     commit,
     dragWidth,
     edge,
     enabled,
+    follow,
     grabs,
     panelHeight,
     press,
@@ -161,8 +192,9 @@ export function useEdgeResize({
     edge,
     width,
     enabled,
-    gesture,
     grabs,
+    gesture,
+    touch,
     onPanelLayout,
     pressed,
     dragging,
