@@ -103,7 +103,12 @@ function userPrompt(id: string, text: string): UserMessageItem {
   };
 }
 
-function shellTool(id: string, command: string, output = "done"): ToolCallItem {
+function shellTool(
+  id: string,
+  command: string,
+  output = "done",
+  status: "completed" | "running" = "completed",
+): ToolCallItem {
   return {
     kind: "tool_call",
     id,
@@ -115,7 +120,7 @@ function shellTool(id: string, command: string, output = "done"): ToolCallItem {
         provider: "codex",
         callId: id,
         name: "Bash",
-        status: "completed",
+        status,
         error: null,
         detail: {
           type: "shell",
@@ -323,6 +328,21 @@ describe("AgentStreamView flat live turn", () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain("Increased the webhook delivery timeout.");
     });
+  });
+
+  it("stops the shimmer of a call that never reported its end once the chat stops working", async () => {
+    const agentId = "agent-stopped-call";
+    const prompt = userPrompt("u1", "Fix webhook timeout");
+    const call = shellTool("c1", "npm test", "", "running");
+    const shimmer = () => container.querySelector('[data-testid="label-shimmer"]');
+
+    mountStream(<AgentStreamView {...baseProps(agentId, [prompt, call], [], true)} />);
+    await vi.waitFor(() => expect(shimmer()).not.toBeNull());
+
+    renderLive(baseProps(agentId, [prompt, call], [], false));
+
+    expect(container.textContent).toContain("npm test");
+    expect(shimmer()).toBeNull();
   });
 
   it("leaves a turn as it ran when the reader had a tool call open at turn end", async () => {

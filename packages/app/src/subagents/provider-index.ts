@@ -27,6 +27,17 @@ export function getProviderSubagentDescriptor(
   return descriptors.get(parentPrefixFromKey(key))?.get(key);
 }
 
+export function hasRunningProviderSubagent(
+  descriptors: ProviderDescriptors,
+  serverId: string,
+  parentAgentId: string,
+): boolean {
+  const children = descriptors.get(parentPrefix(serverId, parentAgentId));
+  if (!children) return false;
+  for (const child of children.values()) if (child.status === "running") return true;
+  return false;
+}
+
 export function replaceProviderDescriptorBucket(
   descriptors: ProviderDescriptors,
   prefix: string,

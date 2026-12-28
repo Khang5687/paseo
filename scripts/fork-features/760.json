@@ -1,0 +1,8 @@
+{
+  "pr": 760,
+  "title": "fix(app): a tool call that never ended stops moving when its chat stops",
+  "tests": [
+    "packages/app/src/agent-stream/agent-stream-live-turn.browser.test.tsx",
+    "packages/app/src/tool-calls/running-context.test.tsx"
+  ]
+}

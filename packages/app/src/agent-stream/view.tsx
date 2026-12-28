@@ -78,6 +78,7 @@ import { useLiveHead, useLiveHeadRows } from "./live-head";
 import { createStreamPresentation } from "./presentation";
 import { useUserAttribution } from "./use-user-attribution";
 import { isGroupableToolCall } from "@/tool-calls/detail-level/grouping";
+import { ChatWorksScope } from "@/tool-calls/running-context";
 import {
   TOOL_CALL_RUN_DETAIL_MAX_HEIGHT,
   ToolCallRunRow,
@@ -1995,7 +1996,21 @@ function agentStreamViewPropsEqual(
   return reasons.length === 0;
 }
 
-export const AgentStreamView = memo(AgentStreamViewComponent, agentStreamViewPropsEqual);
+const AgentStreamViewInScope = forwardRef<AgentStreamViewHandle, AgentStreamViewProps>(
+  function AgentStreamViewInScope(props, ref) {
+    return (
+      <ChatWorksScope
+        serverId={props.serverId ?? props.context.serverId ?? ""}
+        agentId={props.agentId}
+        isTurnActive={props.turnPresentation.isActive}
+      >
+        <AgentStreamViewComponent ref={ref} {...props} />
+      </ChatWorksScope>
+    );
+  },
+);
+
+export const AgentStreamView = memo(AgentStreamViewInScope, agentStreamViewPropsEqual);
 AgentStreamView.displayName = "AgentStreamView";
 
 interface ToolCallSlotProps extends Omit<
