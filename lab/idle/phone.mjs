@@ -781,17 +781,29 @@ async function returns(variant, client, onlyBuilt = false) {
       tap({ x: box.x, y: box.y - 12 });
       await sleep(600);
       if (isPhone) {
-        // A keyboard can show a page of its own over the whole chat: no word goes in there.
-        // Back only for the keyboard's own window, and press() sends it only while our activity is the front one.
-        const now = await askSoon("spot", { id: "message-input-root" });
+        // A keyboard can show a page of its own over the whole chat, a second after the finger: no word goes in there.
+        // Words only once the keyboard is up, and the box has moved up and is ours, twice in a row in the same place.
         intrude("box");
-        const who = whoGets(Math.round(now.x * DENSITY), Math.round((now.y - 12) * DENSITY));
-        if (!who.includes(` ${APP}/`)) {
-          if (!/^\S+ InputMethod$/.test(who)) stop("something else lies over our text box, no key", who);
+        let who = "";
+        let isReady = false;
+        let before = null;
+        const giveUp = Date.now() + 10_000;
+        while (!isReady && Date.now() < giveUp) {
+          await sleep(700);
+          const now = await askSoon("spot", { id: "message-input-root" });
+          who = whoGets(Math.round(now.x * DENSITY), Math.round((now.y - 12) * DENSITY));
+          const isOurs = who.includes(` ${APP}/`);
+          if (!isOurs && !/^\S+ InputMethod$/.test(who)) stop("something else lies over our text box, no key", who);
+          const isUp = isOurs && now.y < box.y - 100 && /mInputShown=true/.test(shell("dumpsys input_method"));
+          isReady = isUp && before !== null && Math.abs(now.y - before) < 2;
+          before = isUp ? now.y : null;
+        }
+        if (!isReady) {
           shot(`${name.replace(/\W+/g, "-")}-covered`);
-          press("input keyevent BACK");
+          // Back only for the keyboard's own window, and press() sends it only while our activity is the front one.
+          if (!who.includes(` ${APP}/`)) press("input keyevent BACK");
           await sleep(1000);
-          throw new Error(`nothing typed, over the box lies ${who}`);
+          throw new Error(`nothing typed: the keyboard is not up under the box, there lies ${who}`);
         }
       }
       const typed = `TYPED${Date.now()}`;
