@@ -138,7 +138,7 @@ function areMarksEqual(a: Mark | null, b: Mark | null): boolean {
     );
   }
   if (a.kind === "bucket" && b.kind === "bucket") {
-    return a.bucket === b.bucket;
+    return a.bucket === b.bucket && a.commandsOnly === b.commandsOnly;
   }
   return true;
 }
@@ -1335,6 +1335,8 @@ function buildStatusGroupSection(args: {
   const sectionKey = `status:${group.bucket}`;
   const collapsed = input.collapsedWorkspaceGroupKeys.has(group.bucket);
   const groupExpanded = input.expanded.has(group.bucket);
+  // A subagent's workspace stays under its parent whatever its own status, so not every row asks.
+  const asking = group.rows.filter((entry) => entry.statusBucket === "needs_input");
   const sectionRows: SectionRowVisibility = partitionSidebarGroupRows({
     items: group.rows,
     collapsed,
@@ -1356,7 +1358,12 @@ function buildStatusGroupSection(args: {
       level: "group",
       title: group.label,
       label: input.t("sidebar.statusGroupAccessibility", { label: group.label }),
-      mark: { kind: "bucket", bucket: group.bucket },
+      mark: {
+        kind: "bucket",
+        bucket: group.bucket,
+        commandsOnly:
+          group.bucket === "needs_input" && asking.every((entry) => entry.commandsOnly === true),
+      },
       fold: { kind: "group", key: group.bucket },
       collapsed,
       chevron: "trailing",

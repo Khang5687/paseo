@@ -765,6 +765,34 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
       });
     });
 
+    it("gives the Needs you group the command mark only while nothing in it asks a question", () => {
+      const question = makeWorkspace("q", "needs_input");
+      const command = makeWorkspace("c", "needs_input");
+      const commandEntry: SidebarWorkspaceEntry = { ...command.entry, commandsOnly: true };
+      const markOf = (
+        placements: SidebarWorkspacePlacement[],
+        entries: Map<string, SidebarWorkspaceEntry>,
+      ) =>
+        findSection(
+          buildSidebarProjection(
+            baseInput({
+              groupMode: "status",
+              projects: [makeProject(placements)],
+              pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
+              workspaceEntriesByKey: entries,
+            }),
+          ).sections,
+          "status:needs_input",
+        )?.header?.mark;
+
+      const entries = new Map([[commandEntry.workspaceKey, commandEntry]]);
+      expect(markOf([command.placement], entries)).toMatchObject({ commandsOnly: true });
+      const withQuestion = new Map(entries).set(question.entry.workspaceKey, question.entry);
+      expect(markOf([command.placement, question.placement], withQuestion)).toMatchObject({
+        commandsOnly: false,
+      });
+    });
+
     it("adds a name hint to a project header when another project shares its name", () => {
       const projection = buildSidebarProjection(
         baseInput({ projectNameHints: new Map([["project", "a"]]) }),

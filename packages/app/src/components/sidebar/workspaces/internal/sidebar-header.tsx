@@ -8,6 +8,7 @@ import ArrowUpDown from "lucide-react-native/icons/arrow-up-down";
 import ArrowUpToLine from "lucide-react-native/icons/arrow-up-to-line";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
 import CircleCheck from "lucide-react-native/icons/circle-check";
+import CircleChevronRight from "lucide-react-native/icons/circle-chevron-right";
 import CircleX from "lucide-react-native/icons/circle-x";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import ImageIcon from "lucide-react-native/icons/image";
@@ -98,6 +99,7 @@ const ThemedWaitingRingIcon = withUnistyles(WaitingRingIcon);
 const ThemedHalfCircle = withUnistyles(function HalfCircle(props: { size: number; color: string }) {
   return <PieCircleIcon {...props} fraction={0.5} />;
 });
+const ThemedCircleChevronRight = withUnistyles(CircleChevronRight);
 const ThemedCircleX = withUnistyles(CircleX);
 const ThemedArrowUpToLine = withUnistyles(ArrowUpToLine);
 const ThemedArrowDownToLine = withUnistyles(ArrowDownToLine);
@@ -111,6 +113,9 @@ const mutedGroupIconProps = densityIconProps("sm", (theme) => ({
 }));
 const needsInputGroupIconProps = densityIconProps("sm", (theme) => ({
   color: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
+}));
+const needsCommandGroupIconProps = densityIconProps("sm", (theme) => ({
+  color: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
 }));
 const failedGroupIconProps = densityIconProps("sm", (theme) => ({
   color: getStatusDotColor({ theme, bucket: "failed" }) ?? undefined,
@@ -681,13 +686,20 @@ function GroupHeaderMark({
     case "bucket":
       return (
         <View style={styles.leadingVisualSlot}>
-          <StatusBucketIcon bucket={mark.bucket} />
+          <StatusBucketIcon bucket={mark.bucket} commandsOnly={mark.commandsOnly} />
         </View>
       );
   }
 }
 
-function StatusBucketIcon({ bucket }: { bucket: StatusBucket }) {
+function StatusBucketIcon({
+  bucket,
+  commandsOnly = false,
+}: {
+  bucket: StatusBucket;
+  commandsOnly?: boolean;
+}) {
+  if (commandsOnly) return <ThemedCircleChevronRight uniProps={needsCommandGroupIconProps} />;
   switch (bucket) {
     case "needs_input":
       return <ThemedCircleAlert uniProps={needsInputGroupIconProps} />;
