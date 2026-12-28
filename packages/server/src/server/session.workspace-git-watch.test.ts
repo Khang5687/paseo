@@ -1271,6 +1271,7 @@ describe("active workspace observation rule", () => {
       );
       expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith(idleCwd, {
         force: true,
+        joinRunning: true,
         reason: "checkout-status-catchup",
       });
       expect(

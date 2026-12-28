@@ -273,6 +273,8 @@ export class CheckoutSession {
         ? await this.workspaceGitService.getGitSnapshot(resolvedCwd)
         : await this.workspaceGitService.getGitSnapshot(resolvedCwd, {
             force: true,
+            // The watch that starts with this request reads again when something changed since.
+            joinRunning: true,
             reason: "checkout-status-catchup",
           });
       this.host.emit({

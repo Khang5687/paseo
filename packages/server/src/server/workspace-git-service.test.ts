@@ -373,6 +373,20 @@ function createService(options?: CreateServiceTestOptions) {
   });
 }
 
+function startSlowForgeRead(status?: () => Promise<CheckoutStatusGit>) {
+  const forge = createDeferred<PullRequestStatusResult>();
+  const getPullRequestStatus = vi.fn(async () => forge.promise);
+  const getCheckoutStatus = vi.fn(status ?? (async () => createCheckoutStatus(REPO_CWD)));
+  const service = createService({ getCheckoutStatus, getPullRequestStatus });
+  const full = service.getSnapshot(REPO_CWD, { includeForge: true });
+  const finish = async () => {
+    forge.resolve(createPullRequestStatusResult());
+    await full;
+    await service.dispose();
+  };
+  return { service, full, finish, getCheckoutStatus, getPullRequestStatus };
+}
+
 type WatchCallback = (error: Error | null, events: Array<{ path: string; type: "update" }>) => void;
 
 interface FolderBackedGitOptions {
@@ -1145,6 +1159,79 @@ describe("WorkspaceGitServiceImpl", () => {
     expect(getPullRequestStatus).toHaveBeenCalledTimes(1);
 
     service.dispose();
+  });
+
+  test("a caller that asks for Git alone shares the running read and does not wait for the forge", async () => {
+    const git = createDeferred<CheckoutStatusGit>();
+    const slow = startSlowForgeRead(() => git.promise);
+    const status = slow.service.getGitSnapshot(REPO_CWD, {
+      force: true,
+      joinRunning: true,
+      reason: "status",
+    });
+    git.resolve(createCheckoutStatus(REPO_CWD, { currentBranch: "feature" }));
+
+    await expect(status).resolves.toMatchObject({ git: { currentBranch: "feature" } });
+    // What is read next is not older than the answer.
+    await expect(slow.service.getGitSnapshot(REPO_CWD)).resolves.toMatchObject({
+      git: { currentBranch: "feature" },
+    });
+    await slow.finish();
+    await expect(slow.full).resolves.toMatchObject({ forge: { pullRequest: { state: "open" } } });
+    expect(slow.getCheckoutStatus).toHaveBeenCalledTimes(1);
+    expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test("a caller that asks for Git alone gets the read that just ended while the forge is still asked", async () => {
+    const slow = startSlowForgeRead();
+    await vi.waitFor(() => expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1));
+
+    await expect(
+      slow.service.getGitSnapshot(REPO_CWD, {
+        force: true,
+        joinRunning: true,
+        reason: "status",
+      }),
+    ).resolves.toMatchObject({ git: { currentBranch: "main" } });
+    expect(slow.getCheckoutStatus).toHaveBeenCalledTimes(1);
+    await slow.finish();
+  });
+
+  test("a caller that asks for Git alone shares a read that a full one waits behind", async () => {
+    const git = createDeferred<CheckoutStatusGit>();
+    const forge = createDeferred<PullRequestStatusResult>();
+    const service = createService({
+      getCheckoutStatus: vi.fn(async () => git.promise),
+      getPullRequestStatus: vi.fn(async () => forge.promise),
+    });
+    const first = service.getGitSnapshot(REPO_CWD);
+    const full = service.getSnapshot(REPO_CWD, { includeForge: true });
+    const status = service.getGitSnapshot(REPO_CWD, {
+      force: true,
+      joinRunning: true,
+      reason: "status",
+    });
+    git.resolve(createCheckoutStatus(REPO_CWD));
+
+    await expect(first).resolves.toMatchObject({ git: { currentBranch: "main" } });
+    await expect(status).resolves.toMatchObject({ git: { currentBranch: "main" } });
+    forge.resolve(createPullRequestStatusResult());
+    await expect(full).resolves.toMatchObject({ forge: { pullRequest: { state: "open" } } });
+    await service.dispose();
+  });
+
+  test("a caller that asks for Git after a change still gets a new read", async () => {
+    let branch = "before";
+    const slow = startSlowForgeRead(async () =>
+      createCheckoutStatus(REPO_CWD, { currentBranch: branch }),
+    );
+    await vi.waitFor(() => expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1));
+    branch = "after";
+    const mutated = slow.service.getGitSnapshot(REPO_CWD, { force: true, reason: "mutation" });
+    await slow.finish();
+
+    await expect(mutated).resolves.toMatchObject({ git: { currentBranch: "after" } });
+    expect(slow.getCheckoutStatus).toHaveBeenCalledTimes(2);
   });
 
   test("a refresh requested after a mutation waits for a new snapshot", async () => {
