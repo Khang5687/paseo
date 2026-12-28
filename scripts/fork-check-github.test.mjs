@@ -552,7 +552,6 @@ async function stopEarly(t, { lists, build = null }) {
   writeFileSync(wayFile, JSON.stringify({ build }));
   const cancelled = [];
   const deleted = [];
-  let handle = null;
   await startGithubCheck({
     root: "/",
     repo: "o/r",
@@ -562,12 +561,11 @@ async function stopEarly(t, { lists, build = null }) {
     force: true,
     wayFile,
     findAttempts: 1,
-    onStart: (started) => (handle = started),
-    runGh: (args) => {
+    runGh: (args) =>
       // The stop ends the call that starts the run, which GitHub has taken already.
-      if (args[0] === "workflow") handle.cleanup();
-      return { ok: true, out: "[]", err: "" };
-    },
+      args[0] === "workflow"
+        ? { ok: false, out: "", err: "", signal: "SIGTERM" }
+        : { ok: true, out: "[]", err: "", signal: null },
     pause: () => {},
     lookAgainMs: 1,
     runGhNow: (args) => {
@@ -596,6 +594,45 @@ test("a stopped check leaves its run and branch to the fork build that has joine
     build: ourRun.databaseId,
   });
   assert.deepEqual([cancelled, deleted], [[], []]);
+});
+
+test("a build deletes the branch of the run it joined, once that run has ended", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "fork-way-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const joinedStamp = "yield-pr-7-2026-12-22T222938Z";
+  const going = {
+    ...ourRun,
+    createdAt: new Date().toISOString(),
+    displayTitle: `Fork check ${joinedStamp} tree ${treeUnderTest}`,
+    event: "workflow_dispatch",
+    headBranch: "main",
+    status: "in_progress",
+  };
+  const join = async (first) => {
+    const deleted = [];
+    const { handle, joined } = await startGithubCheck({
+      root: "/",
+      repo: "o/r",
+      sha: "a",
+      stamp,
+      log: () => {},
+      first,
+      wayFile: path.join(dir, "way.json"),
+      runGh: () => ({ ok: true, out: JSON.stringify([going]), err: "" }),
+      runGit: (args) => {
+        if (args.includes("--delete")) deleted.push(args.at(-1));
+        return { status: 0, stdout: `${treeUnderTest}\n`, stderr: "" };
+      },
+    });
+    assert.ok(joined);
+    handle.cleanup();
+    assert.deepEqual(deleted, [], "the run still needs its branch");
+    handle.finished = true;
+    handle.cleanup();
+    return deleted;
+  };
+  assert.deepEqual(await join(true), [`fork-check/${joinedStamp}`]);
+  assert.deepEqual(await join(false), []);
 });
 
 test("rule: a full run is beside no other check, and ends with what its tests said", async (t) => {

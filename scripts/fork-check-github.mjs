@@ -61,6 +61,7 @@ export function gh(args) {
     ok: result.status === 0,
     out: result.stdout ?? "",
     err: `${result.stderr ?? ""}${result.error ? String(result.error.message) : ""}`,
+    signal: result.signal,
   };
 }
 
@@ -194,18 +195,26 @@ async function letBuildPass({ repo, full, log, runGh, pause, wayFile }) {
 }
 
 /** The answer that needs no new run: this tree passed, or is being checked. Null when there is none. */
-async function earlierRun({ repo, tree, first, log, workflowRef, runGh, wayFile }) {
+async function earlierRun({ repo, tree, first, log, workflowRef, runGh, runGit, wayFile }) {
   const { passed, going } = await findTreeRuns({ repo, tree, log, workflowRef, runGh });
   if (passed) return { kind: "proven", runUrl: passed.url };
   if (first) await makeWay({ repo, keep: going?.databaseId, log, runGh, wayFile });
   if (going) {
     log(`these exact files are being checked already (not your run, leave it): ${going.url}`);
-    const joined = { repo, runId: going.databaseId, runUrl: going.url, finished: false, log };
-    // Whoever started it owns its branch and may still want its result.
-    return { kind: "started", joined: true, handle: { ...joined, cleanup: () => {} } };
+    const handle = { repo, runId: going.databaseId, runUrl: going.url, finished: false, log };
+    // Whoever started it owns its branch and may still want its result. But stopped, it leaves the
+    // branch to the build that joined; when it was not, one of the two finds the branch gone.
+    handle.cleanup = () => {
+      if (first && handle.finished) runGit(deleteBranch(branchOf(stampOf(going))));
+    };
+    return { kind: "started", joined: true, handle };
   }
   return null;
 }
+
+const branchOf = (stamp) => `fork-check/${stamp}`;
+const stampOf = (run) => run.displayTitle.replace(/^Fork check /, "").split(" tree ")[0];
+const deleteBranch = (branch) => ["push", "--quiet", "origin", "--delete", branch];
 
 /**
  * Starts the check. Returns `{ kind: "proven", runUrl }` when this exact tree already passed,
@@ -238,12 +247,13 @@ export async function startGithubCheck({
 }) {
   const tree = runGit(["rev-parse", `${sha}^{tree}`]).stdout.trim();
   if (!force && !full) {
-    const earlier = await earlierRun({ repo, tree, first, log, workflowRef, runGh, wayFile });
+    const seams = { runGh, runGit, wayFile };
+    const earlier = await earlierRun({ repo, tree, first, log, workflowRef, ...seams });
     if (earlier !== null) return earlier;
   }
   if (!full && !first) await makeWay({ repo, onlyFull: true, log, runGh, wayFile });
 
-  const branch = `fork-check/${stamp}`;
+  const branch = branchOf(stamp);
   const seams = { wayFile, runGit, runGhNow, lookAgainMs };
   const handle = newHandle({ repo, sha, stamp, branch, log, ...seams });
   onStart(handle);
@@ -280,7 +290,8 @@ export async function startGithubCheck({
     `times=${timesInput(readTimes())}`,
   ]);
   if (!dispatch.ok) {
-    handle.dispatched = false;
+    // A stop ends the call before this process hears of it, and GitHub may have taken it.
+    handle.dispatched = Boolean(dispatch.signal);
     handle.cleanup();
     return { kind: "fallback", reason: dispatchFailureReason(dispatch.err) };
   }
@@ -322,7 +333,7 @@ function newHandle({ wayFile, runGit, runGhNow = gh, lookAgainMs = 3_000, ...che
       }
       if (runId !== null) runGhNow(["run", "cancel", String(runId), "--repo", repo]);
     }
-    const git = runGit(["push", "--quiet", "origin", "--delete", branch]);
+    const git = runGit(deleteBranch(branch));
     if (git.status !== 0) log(`could not delete ${branch}: ${git.stderr.trim()}`);
   };
   return handle;
