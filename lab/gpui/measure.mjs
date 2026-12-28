@@ -384,6 +384,9 @@ async function calibrate() {
         await app.tapText("Allow").catch((e) => log(`allow: ${e.message.slice(0, 80)}`));
         await sleep(2000);
       }
+      // An app opens where it was left; the list is at its top on a new start here.
+      await app.go("/new").catch((e) => log(`new: ${e.message.slice(0, 80)}`));
+      await sleep(3000);
       let first = await rectOf(app, rowId("longA"), 6);
       if (!first) {
         // The GPUI app starts with the chat list closed, like a phone.
