@@ -295,10 +295,14 @@ export class SaveBeforeArchive {
     return items.length > 0 ? { agentId, title, items } : null;
   }
 
-  /** Archived by the press that covers `archiving`, or by one that still runs. */
+  /** Archived by the press that covers `archiving`, or by any archive that still runs. */
   private isLeaving({ workspaceId }: TakerChat, archiving: readonly string[]): boolean {
     if (workspaceId === null) return false;
-    return archiving.includes(workspaceId) || this.states.get(workspaceId)?.status === "saving";
+    return (
+      archiving.includes(workspaceId) ||
+      this.states.get(workspaceId)?.status === "saving" ||
+      this.deps.isArchiving(workspaceId)
+    );
   }
 
   /**

@@ -6237,7 +6237,7 @@ export const ja: TranslationResources = {
     freshChatWhy: "同じモデルとフォルダーの新しいチャット",
     otherChat: "別のチャット…",
     otherChatWhy: "名前で検索、または ID を貼り付け",
-    noChatFound: "その名前のチャットはありません",
+    noChatFound: "チャットが見つかりません",
     takerOnHold: "保留中です。先に再開してください。",
     takerPaused: "一時停止中です。先に再開してください。",
     takerHidden: "エージェントから隠されているため、引き継げません。",

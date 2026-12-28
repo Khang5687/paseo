@@ -614,39 +614,6 @@ test.describe("wide screen", () => {
     await runHeldHandover(page, fakeAgentHome, 1440);
   });
 
-  test("the keyboard finds and picks another chat, and Escape goes back to the box", async ({
-    page,
-    fakeAgentHome,
-  }) => {
-    const manager = await seedManager({ prefix: "handover-keys-", title: "Release manager" });
-    const takers = await seedTakers("handover-keys-");
-    await fakeAgentHome.setHandoverCheck(manager.agentId, MANAGER_CHECK);
-    const other = page.getByTestId(`archive-handover-other-${manager.agentId}`);
-    try {
-      await gotoAppShell(page);
-      await waitForSidebarHydration(page);
-      await (await openArchiveFromMenu(page, manager.workspaceId)).tap();
-      await other.click();
-      const search = page.getByTestId("archive-handover-search");
-      await expect(search).toBeFocused();
-      await page.keyboard.press("Escape");
-      await expect(other).toBeVisible();
-
-      await other.click();
-      await expect(search).toBeFocused();
-      await search.fill("paseo manager");
-      await expect(page.getByTestId(`archive-handover-chat-${takers.paseo}`)).toBeVisible();
-      await page.keyboard.press("Enter");
-      await expect(page.getByTestId(`archive-handover-taker-${takers.paseo}`)).toHaveAttribute(
-        "aria-checked",
-        "true",
-      );
-    } finally {
-      await manager.cleanup();
-      await takers.cleanup();
-    }
-  });
-
   test("a handed-over chat's row stays while its subagent works there, then goes by itself", async ({
     page,
     fakeAgentHome,
@@ -701,137 +668,43 @@ test.describe("wide screen", () => {
   });
 });
 
-// PICTURES, lab only.
-const LOOKS = {
-  dark: { colorScheme: "dark", skin: "off" },
-  light: { colorScheme: "light", skin: "off" },
-  picture: { colorScheme: "dark", skin: "bright" },
-} as const;
-const DEVICES = {
-  phone: { size: { width: 360, height: 792 }, keyboard: 300, text: 15, touch: true },
-  phone18: { size: { width: 360, height: 792 }, keyboard: 300, text: 18, touch: true },
-  ipad: { size: { width: 820, height: 1180 }, keyboard: 400, text: 15, touch: true },
-  mac: { size: { width: 1440, height: 900 }, keyboard: 0, text: 14, touch: false },
-};
-for (const [device, { size, keyboard, text, touch }] of Object.entries(DEVICES)) {
-  test.describe(`pictures ${device}`, () => {
-    test.use({ viewport: size, isMobile: touch, hasTouch: true, deviceScaleFactor: 2 });
-    for (const [look, { colorScheme, skin }] of Object.entries(LOOKS)) {
-      test(`pictures ${device} ${look}`, async ({ page, fakeAgentHome }) => {
-        test.setTimeout(240_000);
-        const { seedWorld, VIETNAMESE, LONG } = await import("../../../../lab/world.mjs");
-        const seeding = await seedWorkspace({ repoPrefix: "pictures-", title: "Notes" });
-        const root = await mkdtemp(path.join(tmpdir(), "pictures-"));
-        const world = await seedWorld(seeding.client, root);
-        const release = world.chats["Release manager"];
-        const school = world.chats["School manager"];
-        await fakeAgentHome.setHandoverCheck(release.id, world.check(["Manager", "Same project"]));
-        await fakeAgentHome.setHandoverCheck(school.id, world.check());
-        const dir = path.resolve(__dirname, "../../test-results/pictures");
-        let step = 0;
-        const shoot = async (name: string) => {
-          await page.waitForTimeout(700);
-          step += 1;
-          await page.screenshot({
-            path: path.join(dir, `${device}-${look}-${String(step).padStart(2, "0")}-${name}.png`),
-          });
-        };
-        const other = (id: string) => page.getByTestId(`archive-handover-other-${id}`);
-        const row = (title: string) => page.getByTestId(`archive-handover-chat-${world.id(title)}`);
-        const search = page.getByTestId("archive-handover-search");
-        const list = page.getByTestId("archive-handover-list");
-        const openSidebar = async () => {
-          const key = rowKey(release.workspaceId);
-          const inView = await page
-            .getByTestId(`sidebar-workspace-row-${key}`)
-            .isVisible()
-            .catch(() => false);
-          if (!inView) await page.getByRole("button", { name: "Open menu", exact: true }).tap();
-          await waitForSidebarHydration(page);
-        };
-        try {
-          await page.emulateMedia({ colorScheme });
-          await page.addInitScript(
-            ([labSkin, size]) => {
-              localStorage.setItem("lab-skin", String(labSkin));
-              const key = "@paseo:app-settings";
-              const kept = JSON.parse(localStorage.getItem(key) ?? "{}");
-              localStorage.setItem(
-                key,
-                JSON.stringify({ ...kept, uiBaseFontSize: size, contentFontSize: Math.max(16, Number(size)) }),
-              );
-            },
-            [skin, text] as const,
-          );
-          await gotoAppShell(page);
-          await openSidebar();
-          await (await openArchiveFromMenu(page, release.workspaceId)).tap();
-          await expect(other(release.id)).toBeVisible({ timeout: 10_000 });
-          await shoot("box");
-          await other(release.id).scrollIntoViewIfNeeded();
-          await shoot("box-bottom");
-          await other(release.id).tap();
-          await expect(row("Manager")).toBeVisible();
-          await shoot("list");
-          await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
-          await shoot("list-end");
-          await search.tap();
-          if (keyboard) await page.setViewportSize({ ...size, height: size.height - keyboard });
-          await search.fill("ban dich");
-          await expect(row(VIETNAMESE)).toBeVisible();
-          await shoot("search-vietnamese");
-          await search.fill("fretz shop");
-          await expect(row(LONG)).toBeVisible();
-          await search.fill("");
-          await shoot("keyboard-list");
-          await search.fill("ffffffff");
-          await expect(page.getByTestId("archive-handover-notice")).toBeVisible();
-          await shoot("unknown-id");
-          await search.fill(world.id("Old feed ideas"));
-          await expect(page.getByTestId("archive-handover-notice")).toHaveText("That chat is archived.");
-          await shoot("archived-id");
-          await search.fill(world.id("Windows build"));
-          await expect(row("Windows build")).toBeVisible();
-          await shoot("subagent-id");
-          await search.fill(world.id(LONG).slice(0, 8));
-          await expect(row(LONG)).toBeVisible();
-          await shoot("short-id");
-          await page.setViewportSize(size);
-          await row(LONG).tap();
-          await expect(other(release.id)).toBeVisible();
-          await page.mouse.move(0, 0);
-          await shoot("picked");
-          if (!touch) {
-            await other(release.id).click();
-            await page.keyboard.press("ArrowDown");
-            await page.keyboard.press("ArrowDown");
-            await shoot("arrow-keys");
-            await page.keyboard.press("Escape");
-          }
-          await tapInSettledSheet(page, "save-before-archive-cancel");
+// A touch screen counts as having no keyboard, so this one has a mouse.
+test.describe("wide screen with a mouse", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
 
-          // Two at once, with nobody suggested for the second.
-          await openSidebar();
-          const key = rowKey(release.workspaceId);
-          await page.getByTestId(`sidebar-workspace-row-${key}`).hover();
-          await page.getByTestId(`sidebar-workspace-kebab-${key}`).tap();
-          await page.getByTestId(`sidebar-workspace-menu-select-${key}`).tap();
-          await page.getByTestId(`sidebar-workspace-row-${rowKey(school.workspaceId)}`).tap();
-          await page.getByTestId("workspace-selection-archive").tap();
-          await expect(other(school.id)).toBeVisible({ timeout: 10_000 });
-          await shoot("two-box");
-          await other(school.id).tap();
-          await expect(row("Manager")).toBeVisible();
-          await shoot("two-list");
-          await row(VIETNAMESE).tap();
-          await expect(other(school.id)).toBeInViewport({ ratio: 1 });
-          await shoot("two-back-at-second");
-        } finally {
-          await world.cleanup();
-          await seeding.cleanup();
-          await rm(root, { recursive: true, force: true });
-        }
-      });
+  test("the keyboard finds and picks another chat, and Escape goes back to the box", async ({
+    page,
+    fakeAgentHome,
+  }) => {
+    const manager = await seedManager({ prefix: "handover-keys-", title: "Release manager" });
+    const takers = await seedTakers("handover-keys-");
+    await fakeAgentHome.setHandoverCheck(manager.agentId, MANAGER_CHECK);
+    const other = page.getByTestId(`archive-handover-other-${manager.agentId}`);
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      const key = rowKey(manager.workspaceId);
+      await page.getByTestId(`sidebar-workspace-row-${key}`).hover();
+      await page.getByTestId(`sidebar-workspace-kebab-${key}`).click();
+      await page.getByTestId(`sidebar-workspace-menu-archive-${key}`).click();
+      await other.click();
+      const search = page.getByTestId("archive-handover-search");
+      await expect(search).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(other).toBeVisible();
+
+      await other.click();
+      await expect(search).toBeFocused();
+      await search.fill("paseo manager");
+      await expect(page.getByTestId(`archive-handover-chat-${takers.paseo}`)).toBeVisible();
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId(`archive-handover-taker-${takers.paseo}`)).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+    } finally {
+      await manager.cleanup();
+      await takers.cleanup();
     }
   });
-}
+});

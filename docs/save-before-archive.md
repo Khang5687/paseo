@@ -67,10 +67,12 @@ the host refuses them before it saves or wakes anything:
   a role label other than `main` and `manager`. A plain chat with no role may: the handover makes it
   a main agent.
 - a chat on hold or paused, or hidden from agents, which agent-home cannot see.
-- an archived chat, one on another host, or one this press or a running save archives.
+- an archived chat, one on another host, or one this press or a running save or archive closes.
 
 agent-home refuses the same chats (`refuseTaker` in its `libexec/handover.ts`), but only once the
-other chats are saved. Keep `takerProblem` in `service.ts` and `taker-chats.ts` in step with it.
+other chats are saved. Keep `takerProblem` in `service.ts` and `taker-chats.ts` in step with it. Only
+agent-home knows a handover somebody started outside Paseo: a chat in the middle of one is refused
+there, and the row reads "Not handed over" with the reason.
 
 Archiving several selected workspaces asks once. The box lists the open work of every selected
 chat. Save hands the open ones to their hosts as one press and archives the clean ones at once,

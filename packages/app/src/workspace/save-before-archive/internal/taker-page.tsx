@@ -280,6 +280,7 @@ export function useTakerPage({
     body: (
       <TakerList
         rows={rows}
+        query={query}
         selected={target.selected}
         activeId={active?.id ?? null}
         onPick={pick}
@@ -290,11 +291,13 @@ export function useTakerPage({
 
 function TakerList({
   rows,
+  query,
   selected,
   activeId,
   onPick,
 }: {
   rows: PageRows;
+  query: string;
   selected: string;
   activeId: string | null;
   onPick: (chat: TakerChat) => void;
@@ -302,11 +305,11 @@ function TakerList({
   const { t } = useTranslation();
   const scrollRef = useRef<NativeScrollView>(null);
   const chats = useMemo(() => rows.groups.flatMap((group) => group.chats), [rows.groups]);
-  const listKey = useMemo(() => chats.map((chat) => chat.id).join(), [chats]);
   const { activeItemRef, contentRef, onItemLayout, onViewportLayout, onScroll } =
     useRevealActiveItem({
       activeIndex: activeId === null ? 0 : chats.findIndex((chat) => chat.id === activeId),
-      listKey,
+      // A new search starts at the top. A chat that comes or goes meanwhile moves nothing.
+      listKey: query,
       scrollRef,
     });
   return (

@@ -456,6 +456,16 @@ describe("handing over before the archive", () => {
     expect(calls).toEqual([]);
   });
 
+  test("neither offers nor takes a chat whose workspace a plain archive is closing", async () => {
+    const { service, archiving } = setup([MANAGER]);
+    archiving.add("ws-taker");
+    const [chat] = await service.openWork("ws1");
+    expect(chat?.handover?.suggest.map((taker) => taker.id)).toEqual(["other"]);
+    await expect(service.start(["ws1"], toTaker)).rejects.toThrow(
+      "Paseo manager is being archived too, so it cannot take over",
+    );
+  });
+
   test("refuses an id this host does not know", async () => {
     const { service, calls } = setup([MANAGER]);
     await expect(

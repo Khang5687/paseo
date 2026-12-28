@@ -6378,7 +6378,7 @@ export const fr: TranslationResources = {
     freshChatWhy: "Une nouvelle discussion avec le même modèle et le même dossier",
     otherChat: "Une autre discussion…",
     otherChatWhy: "Rechercher par nom ou coller un identifiant",
-    noChatFound: "Aucune discussion à ce nom",
+    noChatFound: "Aucune discussion trouvée",
     takerOnHold: "En attente. Reprenez-la d’abord.",
     takerPaused: "En pause. Reprenez-la d’abord.",
     takerHidden: "Masquée aux agents, elle ne peut pas prendre le relais.",

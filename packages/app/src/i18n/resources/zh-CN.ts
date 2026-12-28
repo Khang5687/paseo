@@ -6165,7 +6165,7 @@ export const zhCN: TranslationResources = {
     freshChatWhy: "使用相同模型和文件夹的新对话",
     otherChat: "其他对话…",
     otherChatWhy: "按名称搜索或粘贴 ID",
-    noChatFound: "没有该名称的对话",
+    noChatFound: "未找到对话",
     takerOnHold: "已搁置。请先恢复它。",
     takerPaused: "已暂停。请先恢复它。",
     takerHidden: "已对代理隐藏,无法接手。",
