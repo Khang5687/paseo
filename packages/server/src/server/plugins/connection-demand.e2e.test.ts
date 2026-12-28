@@ -38,6 +38,7 @@ export default function contribute(server) {
     capabilities: {
       selective_agent_timeline: false,
       explicit_event_subscriptions: false,
+      owned_subscriptions: false,
       provider_snapshot_references: false,
     },
   });
