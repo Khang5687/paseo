@@ -132,13 +132,17 @@ test.describe("Which chat asks", () => {
           { timeout: 30_000 },
         );
 
+        await page.goto("/needs-you");
+        const open = page.getByTestId(`needs-you-open-${chats.workspace.workspaceId}`);
+        await expect(open).toBeVisible({ timeout: 30_000 });
+        // The palette leaves out the workspace on screen, so it is opened from here.
         await openCommandCenterWithShortcut(page);
         const result = page.getByTestId(`command-center-workspace-${rowKey}`);
         await expect(result.getByTestId("status-icon-needs_command")).toBeVisible();
         await page.keyboard.press("Escape");
+        await expect(page.getByTestId("command-center-panel")).toHaveCount(0);
 
-        await page.goto("/needs-you");
-        await page.getByTestId(`needs-you-open-${chats.workspace.workspaceId}`).click();
+        await open.click();
         await expect(page.getByText("The build is ready.")).toBeInViewport({ timeout: 30_000 });
       } finally {
         await chats.workspace.cleanup();

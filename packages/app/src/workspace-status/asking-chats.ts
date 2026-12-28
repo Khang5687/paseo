@@ -63,22 +63,42 @@ export function findAskingChat(input: {
   const chatIds = listChatIds(session, workspace);
   if (chatIds.length < 2) return null;
 
-  const asking: { agentId: string; since: number }[] = [];
-  for (const agentId of chatIds) {
-    const ask = askOf(session, workspace, agentId);
-    // Beside a question, a chat that only wants a command run is not what coloured the row.
-    if (!ask || (!commandsOnly && ask.commandsOnly)) continue;
-    if (shownAgentIds.includes(agentId)) return null;
-    asking.push({ agentId, since: ask.since });
-  }
-  asking.sort((left, right) => left.since - right.since);
+  // Beside a question, a chat that only wants a command run is not what coloured the row.
+  const asking = listAsks(session, workspace, chatIds).filter(
+    (ask) => commandsOnly || !ask.commandsOnly,
+  );
   const [first] = asking;
-  if (!first) return null;
+  if (!first || asking.some((ask) => shownAgentIds.includes(ask.agentId))) return null;
   return {
     agentId: first.agentId,
     title: resolveAgentLabel(session.agents.get(first.agentId)?.title),
     more: asking.length - 1,
   };
+}
+
+/** The chat the row's mark stands for, whether or not the row needs to name it. */
+export function findLongestAsker(session: AskingSession, workspaceId: string): string | null {
+  const workspace = session.workspaces.get(workspaceId);
+  if (!workspace) return null;
+  const asks = listAsks(session, workspace, listChatIds(session, workspace));
+  return (asks.find((ask) => !ask.commandsOnly) ?? asks[0])?.agentId ?? null;
+}
+
+interface Ask {
+  agentId: string;
+  commandsOnly: boolean;
+  since: number;
+}
+
+/** What those chats ask, the longest waiting first. */
+function listAsks(
+  session: AskingSession,
+  workspace: WorkspaceDescriptor,
+  chatIds: readonly string[],
+): Ask[] {
+  return chatIds
+    .flatMap((agentId) => askOf(session, workspace, agentId) ?? [])
+    .sort((left, right) => left.since - right.since);
 }
 
 /** The chats that can colour the row: its own, and any the host names that it counts besides. */
@@ -97,15 +117,16 @@ function askOf(
   session: AskingSession,
   workspace: WorkspaceDescriptor,
   agentId: string,
-): { commandsOnly: boolean; since: number } | null {
+): Ask | null {
   const agent = session.agents.get(agentId);
   // Only the host's word puts a chat that is not loaded here in the list.
-  if (!agent) return { commandsOnly: workspace.commandsOnly === true, since: Infinity };
+  if (!agent) return { agentId, commandsOnly: workspace.commandsOnly === true, since: Infinity };
   const bucketInput = selectAgentBucketInput(session, agent);
   if (deriveAgentStateBucket(bucketInput) !== "needs_input") return null;
   const [firstAsked] = openAskTimes(agent);
   const since = firstAsked ? new Date(firstAsked) : stateEnteredAt(agent, "needs_input");
   return {
+    agentId,
     commandsOnly: isAgentWaitingOnlyOnCommands(bucketInput),
     since: since.getTime(),
   };
