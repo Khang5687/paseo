@@ -643,7 +643,7 @@ test("rule: a full run is beside no other check, and ends with what its tests sa
       const isFull = (run) => run.title.startsWith("Fork check full-");
       const own = github.runs.filter(isFull);
       assert.equal(code, own.at(-1).fate === "passed" ? 0 : 1, output);
-      assert.match(output, /all 1 unit and browser test files/);
+      assert.match(output, /all 1 test files/);
       for (const run of own) {
         assert.doesNotMatch(run.title, new RegExp(treeUnderTest), "it would pass for a check");
         const beside = github.runs.find(

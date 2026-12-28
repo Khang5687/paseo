@@ -11,8 +11,9 @@
 # out the commit it is given: a change to this file takes effect once it is on main, and the commit
 # must contain the scripts this file calls. Tags and pushes never trigger it.
 #
-# With `full` it runs every unit and browser test instead of the listed ones, and no specs. The name
-# then carries no tree, so such a run never spares another check (scripts/fork-check-weekly.mjs).
+# With `full` it runs every unit, browser, daemon, CLI and desktop test instead of the listed ones,
+# and no browser specs. The name then carries no tree, so such a run never spares another check
+# (scripts/fork-check-weekly.mjs).
 name: Fork Check
 
 run-name: Fork check ${{ inputs.build }}${{ inputs.tree && format(' tree {0}', inputs.tree) }}
@@ -38,7 +39,7 @@ on:
         type: string
 
       full:
-        description: "Every unit and browser test of the repo, also those no fork PR lists; no specs"
+        description: "Every test of the repo but the browser specs, also those no fork PR lists"
         required: false
         default: false
         type: boolean
@@ -63,7 +64,7 @@ jobs:
         job: >-
           ${{ fromJSON(inputs.full && '[
             "unit 1/8", "unit 2/8", "unit 3/8", "unit 4/8", "unit 5/8", "unit 6/8", "unit 7/8",
-            "unit 8/8"
+            "unit 8/8", "desktop"
           ]' || '[
             "static", "unit 1/5", "unit 2/5", "unit 3/5", "unit 4/5", "unit 5/5", "e2e 1/14",
             "e2e 2/14", "e2e 3/14", "e2e 4/14", "e2e 5/14", "e2e 6/14", "e2e 7/14", "e2e 8/14",
@@ -133,7 +134,7 @@ jobs:
 
       # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
       - name: Restore Metro cache
-        if: startsWith(matrix.job, 'e2e')
+        if: startsWith(matrix.job, 'e2e') || matrix.job == 'desktop'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /tmp/metro-cache
@@ -161,6 +162,10 @@ jobs:
           fi
           if [[ "$JOB" == e2e* ]]; then
             (cd packages/app && PASEO_WEB_PROFILING=1 npx expo export --platform web)
+          fi
+          if [[ "$JOB" == desktop ]]; then
+            sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool
+            (cd packages/app && PASEO_WEB_PLATFORM=electron npx expo export --platform web)
           fi
           if [[ "$JOB" != static ]]; then
             wait "$chromium"
@@ -249,5 +254,6 @@ jobs:
           path: |
             packages/app/test-results/
             packages/app/playwright-report/
+            packages/desktop/test-results/
             /tmp/fork-check-*/
           retention-days: 7
