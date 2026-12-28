@@ -112,9 +112,11 @@ export function SwitchCoverDeckView({
     null,
     undefined,
   );
+  // A spinner at opacity 0 still turns, and keeps the window drawing. Out of the layout it stops.
   const indicatorStyle = useAnimatedStyle(
     () => ({
       opacity: spinnerOpacity.value,
+      display: spinnerOpacity.value > 0 ? ("flex" as const) : ("none" as const),
     }),
     [spinnerOpacity],
   );

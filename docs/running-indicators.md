@@ -25,4 +25,8 @@ A fourth indicator runs for as long as an agent works: the blue dot of a working
 
 `resting` also covers the [Comfort switch](comfort.md): it asks for reduced motion as the system setting does.
 
+A spinner or a skeleton is a perpetual animation too, for as long as it is mounted. Out of sight is not enough to stop it: at opacity 0 or in a closed drawer an Android `ProgressBar` keeps `RenderThread` awake, and an `Animated.loop` keeps the main thread drawing, 60 frames a second in an idle app. Android then counts no rendered frames (`dumpsys gfxinfo` says 0), so look at the threads' CPU time or at an `atrace`. `useSkeletonPulse` runs only while `useIndicatorMotion()` says `moving`; a spinner that stays mounted while it is not needed leaves the layout (`display: "none"`).
+
+On web all loops pause while none of them is on screen: Chromium ticks such a loop 60 times a second and draws nothing, at 80% of the processor time of one that shows. Do not leave an `IntersectionObserver` in the page, or use `content-visibility: auto`, while a `transform` loop runs: either makes Chromium run a main-thread frame for each of its steps. `loop.web.ts` looks once every three seconds and disconnects, and keeps watching only while the loops rest.
+
 The words of a reply being written move on the same grid, for the same reason; see [chat-timeline.md](chat-timeline.md#in-the-fork).
