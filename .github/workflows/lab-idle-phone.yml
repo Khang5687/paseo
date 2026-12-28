@@ -26,6 +26,7 @@ jobs:
             echo "ROUNDS=$(line Rounds)"
             echo "BASE=$(git merge-base origin/main HEAD)"
             echo "LABEL=idle"
+            echo "AFTER=$(line Variants | grep -oP "after=\K\S+" || true)"
           } >> "$GITHUB_ENV"
       - id: keys
         run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
@@ -54,6 +55,25 @@ jobs:
         with:
           path: /tmp/apk
           key: idle-apk-${{ env.BASE }}-${{ hashFiles('lab/native/**') }}
+      # "after" has native changes: an app of its own.
+      - id: own
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/native
+          key: idle-native-${{ env.AFTER }}-${{ hashFiles('lab/native/**') }}
+      - if: env.AFTER != '' && steps.own.outputs.cache-hit != 'true'
+        run: |
+          mv /tmp/apk /tmp/apk-before
+          VARIANTS="after=$AFTER" bash /tmp/lab/native/apk.sh
+          mkdir -p /tmp/native
+          mv /tmp/apk/base.apk /tmp/native/after.apk
+          cp /tmp/apk/mapping-after.txt /tmp/native/ || true
+          rm -rf /tmp/apk && mv /tmp/apk-before /tmp/apk
+      - if: env.AFTER != '' && steps.own.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/native
+          key: idle-native-${{ env.AFTER }}-${{ hashFiles('lab/native/**') }}
       - run: bash /tmp/lab/idle/bundle.sh
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

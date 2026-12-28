@@ -18,7 +18,9 @@ for pair in $VARIANTS; do
     --dev false --minify false --entry-file index.ts --bundle-output "/tmp/bundle/$name/index.js" --assets-dest "/tmp/bundle/$name/res")
   node_modules/hermes-compiler/hermesc/linux64-bin/hermesc -w -O -emit-binary \
     -out "/tmp/bundle/$name/assets/index.android.bundle" "/tmp/bundle/$name/index.js"
-  cp /tmp/apk/base.apk "/tmp/bundle/$name/raw.apk"
+  native=/tmp/native/$name.apk
+  [ -f "$native" ] || native=/tmp/apk/base.apk
+  cp "$native" "/tmp/bundle/$name/raw.apk"
   (cd "/tmp/bundle/$name" && zip -q -0 raw.apk assets/index.android.bundle)
   "$tools/zipalign" -f -p 4 "/tmp/bundle/$name/raw.apk" "/tmp/apk/$name.apk"
   "$tools/apksigner" sign --ks /tmp/lab.keystore --ks-pass pass:android "/tmp/apk/$name.apk"

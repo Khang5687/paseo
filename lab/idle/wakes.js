@@ -205,7 +205,128 @@ const nextSwitch = () =>
     look();
   });
 
+/** How late each clock and animation is, in ms. Asked while the app has been idle for a while. */
+const late = (ms, start) =>
+  new Promise((resolve) => {
+    const at = performance.now();
+    const giveUp = plainTimeout(() => resolve("never"), ms + 6000);
+    start(() => {
+      clearTimeout(giveUp);
+      resolve(Math.round(performance.now() - at - ms));
+    });
+  });
+const quiet = () => new Promise((resolve) => plainTimeout(resolve, 2500));
+async function clocks() {
+  const result = {};
+  for (const ms of [0, 1, 20, 100, 1000, 4000]) {
+    await quiet();
+    result[`timer ${ms}`] = await late(ms, (done) => setTimeout(done, ms));
+  }
+  // A long timer sleeps; a short one set after it must not wait for it.
+  setTimeout(() => {}, 9000);
+  result["short after long"] = await late(100, (done) => setTimeout(done, 100));
+  let cleared = true;
+  clearTimeout(setTimeout(() => (cleared = false), 60));
+  result["8 x 250"] = await late(2000, (done) => {
+    let count = 0;
+    const timer = setInterval(() => ++count === 8 && (clearInterval(timer), done()), 250);
+  });
+  result.cleared = cleared;
+  result["30 frames"] = await late(500, (done) => {
+    let count = 0;
+    const step = () => (++count === 30 ? done() : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  });
+  return result;
+}
+async function animations() {
+  const { Animated } = require("react-native");
+  const { makeMutable, withTiming, withDelay, startMapper, stopMapper } = require("react-native-reanimated");
+  const { scheduleOnUI, scheduleOnRN } = require("react-native-worklets");
+  const result = {};
+  const native = new Animated.Value(0);
+  await quiet();
+  result["Animated 300, native"] = await late(300, (done) =>
+    Animated.timing(native, { toValue: 1, duration: 300, useNativeDriver: true }).start(({ finished }) => finished && done()),
+  );
+  await quiet();
+  result["Animated 3 x 200, native"] = await late(600, (done) =>
+    Animated.loop(Animated.timing(native, { toValue: 0, duration: 200, useNativeDriver: true }), { iterations: 3 }).start(
+      ({ finished }) => finished && done(),
+    ),
+  );
+  await quiet();
+  const plain = new Animated.Value(0);
+  result["Animated 300, JS"] = await late(300, (done) =>
+    Animated.timing(plain, { toValue: 1, duration: 300, useNativeDriver: false }).start(done),
+  );
+  const value = makeMutable(0);
+  await quiet();
+  result["withTiming 300"] = await late(300, (done) =>
+    scheduleOnUI(() => {
+      "worklet";
+      value.value = withTiming(1, { duration: 300 }, (finished) => {
+        "worklet";
+        if (finished) scheduleOnRN(done);
+      });
+    }),
+  );
+  await quiet();
+  result["withDelay 500 + withTiming 200, from JS"] = await late(700, (done) => {
+    value.value = withDelay(500, withTiming(0, { duration: 200 }, (finished) => {
+      "worklet";
+      if (finished) scheduleOnRN(done);
+    }));
+  });
+  const input = makeMutable(0);
+  for (const from of ["JS", "UI"]) {
+    await quiet();
+    let mapper;
+    let wrote = false;
+    result[`mapper after a write from ${from}`] = await late(0, (done) => {
+      const target = from === "JS" ? 1 : 2;
+      const seen = () => (wrote = true, done());
+      mapper = startMapper(() => {
+        "worklet";
+        if (input.value === target) scheduleOnRN(seen);
+      }, [input]);
+      plainTimeout(() => {
+        if (from === "JS") input.value = 1;
+        else scheduleOnUI(() => {
+          "worklet";
+          input.value = 2;
+        });
+      }, 500);
+    }) - 500;
+    if (!wrote) result[`mapper after a write from ${from}`] = "never";
+    stopMapper(mapper);
+  }
+  await quiet();
+  result["UI timer 200"] = await late(200, (done) =>
+    scheduleOnUI(() => {
+      "worklet";
+      setTimeout(() => {
+        "worklet";
+        scheduleOnRN(done);
+      }, 200);
+    }),
+  );
+  await quiet();
+  result["UI microtask"] = await late(0, (done) =>
+    scheduleOnUI(() => {
+      "worklet";
+      queueMicrotask(() => {
+        "worklet";
+        scheduleOnRN(done);
+      });
+    }),
+  );
+  return result;
+}
+
 const commands = {
+  clocks,
+  animations,
   moving,
   where,
   nextSwitch,

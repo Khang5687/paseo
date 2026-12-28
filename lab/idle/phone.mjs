@@ -35,7 +35,7 @@ const ask = (name, args) =>
     const id = nextId++;
     answers.set(id, { resolve, reject });
     phone.send(JSON.stringify({ id, name, args }));
-    setTimeout(() => answers.delete(id) && reject(new Error(`${name}: no answer`)), 60_000);
+    setTimeout(() => answers.delete(id) && reject(new Error(`${name}: no answer`)), 170_000);
   });
 
 /** Per thread of the app: processor ms, and how often it slept and was woken. */
@@ -192,6 +192,110 @@ async function switches(variant) {
   await filmed;
   adb("pull", "/sdcard/switch.mp4", `${out}/${variant}-${results.length}.mp4`);
 }
+const place = async (start) => (await ask("where", { start }))[0] ?? null;
+/** What must still work: clocks, animations, gestures, the keyboard, a sheet, scrolling, coming back. */
+async function checks(variant, client) {
+  const note = (name, value) => {
+    results.push({ variant, part: `check: ${name}`, value });
+    console.log("CHECK", variant, name, JSON.stringify(value));
+    save();
+  };
+  const shot = (name) =>
+    writeFileSync(`${out}/${variant}-${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  const drawn = async (run, wait = 1500) => {
+    await sleep(4000);
+    shell(`dumpsys gfxinfo ${APP} reset > /dev/null`);
+    await run();
+    await sleep(wait);
+    const text = shell(`dumpsys gfxinfo ${APP}`);
+    return Number(/Total frames rendered: (\d+)/.exec(text)?.[1] ?? 0);
+  };
+  const row = async () => {
+    const found = (await ask("where", { start: "sidebar-workspace-row-" })).filter(({ x }) => x > 0 && x < 411);
+    return found.length;
+  };
+  const step = async (name, run) => {
+    try {
+      note(name, await run());
+    } catch (error) {
+      note(name, `FAILED ${error.message.slice(0, 300)}`);
+    }
+    shot(name.replace(/\W+/g, "-"));
+  };
+  shell("settings put secure show_ime_with_hard_keyboard 1");
+  await step("clocks", () => ask("clocks"));
+  await step("animations", () => ask("animations"));
+  await step("sidebar by button", async () => {
+    const before = await row();
+    const menu = await place("menu-button");
+    const pictures = await drawn(async () => tap(menu));
+    return { before, open: await row(), pictures };
+  });
+  await step("sidebar closed by swipe", async () => {
+    const pictures = await drawn(async () => shell("input swipe 440 900 40 900 250"));
+    return { open: await row(), pictures };
+  });
+  await step("sidebar opened by a slow drag", async () => {
+    const pictures = await drawn(async () => shell("input swipe 60 900 500 900 900"));
+    return { open: await row(), pictures };
+  });
+  await step("sidebar closed again", async () => {
+    await drawn(async () => shell("input swipe 440 900 40 900 250"));
+    return { open: await row() };
+  });
+  await step("sheet", async () => {
+    const button = await place("message-input-attach-button");
+    const pictures = await drawn(async () => tap(button));
+    const menu = await place("message-input-attachment-menu");
+    shot("sheet-open");
+    shell("input keyevent BACK");
+    await sleep(1500);
+    return { open: menu, pictures, after: await place("message-input-attachment-menu") };
+  });
+  const keyboard = () => /mInputShown=true/.test(shell("dumpsys input_method"));
+  await step("keyboard", async () => {
+    const before = await place("message-input-root");
+    const pictures = await drawn(async () => tap({ x: before.x, y: before.y - 12 }), 3000);
+    const shown = keyboard();
+    const up = await place("message-input-root");
+    shell("input text idleframes");
+    await sleep(1500);
+    shot("keyboard-open");
+    shell("input keyevent BACK");
+    await sleep(2500);
+    const down = await place("message-input-root");
+    return { shown, movedUp: Math.round(before.y - up.y), back: Math.round(before.y - down.y), hidden: !keyboard(), pictures };
+  });
+  await step("scroll", async () => {
+    shot("scroll-before");
+    const pictures = await drawn(async () => {
+      for (let count = 0; count < 3; count += 1) shell("input swipe 270 500 270 900 120");
+    });
+    return { pictures };
+  });
+  await step("words while idle", async () => {
+    await sleep(6000);
+    const words = `NEWS${Date.now()}`;
+    const seen = ask("shown", { words });
+    const at = phoneClock();
+    await client.sendAgentMessage(home.agentId, `${words}: emit 1 coalesced agent stream updates`);
+    return { ms: (await seen) - at };
+  });
+  await step("back after 40 s away", async () => {
+    away();
+    await sleep(40_000);
+    open();
+    await sleep(3000);
+    return { clocks: await ask("clocks"), animations: await ask("animations") };
+  });
+  await step("sidebar after coming back", async () => {
+    const menu = await place("menu-button");
+    const pictures = await drawn(async () => tap(menu));
+    const opened = await row();
+    await drawn(async () => shell("input swipe 440 900 40 900 250"));
+    return { opened, closed: await row(), pictures };
+  });
+}
 const open = () => shell(`am start -n ${APP}/.MainActivity > /dev/null`);
 const away = () => shell("input keyevent HOME");
 const phoneClock = () => Number(shell("date +%s%3N"));
@@ -235,6 +339,11 @@ async function session(variant, client) {
   await sleep(20_000);
   writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
   await minute(variant, "in front, idle");
+  const trace = shell(`atrace -b 65536 -t 10 -a ${APP} gfx view sched 2>&1`);
+  const frames = trace.split(`B|${shell(`pidof ${APP}`).trim()}|Choreographer#doFrame`).length - 1;
+  results.push({ variant, part: "frames in 10 idle seconds", value: frames });
+  console.log("FRAMES", variant, frames, "in 10 s");
+  writeFileSync(`${out}/${variant}-atrace-idle.txt`, trace);
 
   const others = [streams[1], streams[2]];
   await write(others);
@@ -284,6 +393,9 @@ async function session(variant, client) {
   await sleep(5000);
   await minute(variant, "in front, the open chat writes");
   await stop([streams[0]]);
+  await go(home);
+  await sleep(10_000);
+  await checks(variant, client);
 }
 
 const client = new DaemonClient({
