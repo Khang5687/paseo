@@ -35,6 +35,9 @@ if [ "${PART:-}" = hour ]; then
   # The keyboard's pen page now lies over the app: no word may go in there, and the run goes on.
   TO="now + 13 minutes" BUILDS=after bash /tmp/lab/idle/phone-hour.sh emulator-5554 /tmp/apk "$PWD" "$out/covered" 2>&1 | tee "$out/covered.log"
   rm -rf "$out/covered/home" "$out/covered/projects"
+  # The order for the phone without typing, should the pen page win.
+  TYPES=no TO="now + 14 minutes" BUILDS=after bash /tmp/lab/idle/phone-hour.sh emulator-5554 /tmp/apk "$PWD" "$out/untyped" 2>&1 | tee "$out/untyped.log"
+  rm -rf "$out/untyped/home" "$out/untyped/projects"
   exit 0
 fi
 adb root; sleep 3; adb wait-for-device

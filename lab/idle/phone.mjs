@@ -542,6 +542,36 @@ const place = async (start) => (await ask("where", { start }))[0] ?? null;
 /** On the borrowed phone by swipe: the button sits where messages of other apps drop down. */
 const openSidebar = async () =>
   isPhone ? swipe(60, 900, 500, 900, 250) : tap((await ask("spot", { id: "menu-button" })) ?? (await place("menu-button")));
+/** Whether the phone's order has typing in it (TYPES=no takes it out). */
+const TYPES = process.env.TYPES !== "no";
+/**
+ * Before words go into the box of the borrowed phone. A keyboard can show a page of its own over the whole chat, a
+ * second after the finger: no word goes in there. Words only once the keyboard is up, and the box has moved up from
+ * where it was and is ours, twice in a row in the same place.
+ */
+async function mayType(wasAt, file) {
+  intrude("box");
+  let who = "";
+  let before = null;
+  const giveUp = Date.now() + 10_000;
+  while (Date.now() < giveUp) {
+    await sleep(700);
+    const now = await askSoon("spot", { id: "message-input-root" });
+    who = whoGets(Math.round(now.x * DENSITY), Math.round((now.y - 12) * DENSITY));
+    const isOurs = who.includes(` ${APP}/`);
+    if (!isOurs && !/^\S+ InputMethod$/.test(who)) stop("something else lies over our text box, no key", who);
+    const isUp = isOurs && now.y < wasAt - 100 && /mInputShown=true/.test(shell("dumpsys input_method"));
+    if (isUp && before !== null && Math.abs(now.y - before) < 2) return;
+    before = isUp ? now.y : null;
+  }
+  picture(file);
+  // Back only for the keyboard's own window, and press() sends it only while our activity is the front one.
+  for (let time = 0; time < 2 && /mInputShown=true/.test(shell("dumpsys input_method")); time += 1) {
+    press("input keyevent BACK");
+    await sleep(1500);
+  }
+  throw new Error(`nothing typed: the keyboard is not up under the box, there lies ${who}`);
+}
 /** What must still work: clocks, animations, gestures, the keyboard, a sheet, scrolling, coming back. */
 async function checks(variant, client) {
   const note = (name, value) => {
@@ -613,11 +643,12 @@ async function checks(variant, client) {
     return { open: menu, pictures, after: await place("message-input-attachment-menu") };
   });
   const keyboard = () => /mInputShown=true/.test(shell("dumpsys input_method"));
-  await step("keyboard", async () => {
+  if (TYPES || !isPhone) await step("keyboard", async () => {
     const before = await place("message-input-root");
     const pictures = await drawn(async () => tap({ x: before.x, y: before.y - 12 }), 3000);
     const shown = keyboard();
     const up = await place("message-input-root");
+    if (isPhone) await mayType(before.y, `${variant}-keyboard-covered`);
     type("idleframes");
     await sleep(1500);
     shot("keyboard-open");
@@ -777,68 +808,47 @@ async function returns(variant, client, onlyBuilt = false) {
         await sleep(500);
       }
       shot(`${name.replace(/\W+/g, "-")}-back`);
-      const box = await askSoon("spot", { id: "message-input-root" });
-      tap({ x: box.x, y: box.y - 12 });
-      await sleep(600);
-      if (isPhone) {
-        // A keyboard can show a page of its own over the whole chat, a second after the finger: no word goes in there.
-        // Words only once the keyboard is up, and the box has moved up and is ours, twice in a row in the same place.
-        intrude("box");
-        let who = "";
-        let isReady = false;
-        let before = null;
-        const giveUp = Date.now() + 10_000;
-        while (!isReady && Date.now() < giveUp) {
-          await sleep(700);
-          const now = await askSoon("spot", { id: "message-input-root" });
-          who = whoGets(Math.round(now.x * DENSITY), Math.round((now.y - 12) * DENSITY));
-          const isOurs = who.includes(` ${APP}/`);
-          if (!isOurs && !/^\S+ InputMethod$/.test(who)) stop("something else lies over our text box, no key", who);
-          const isUp = isOurs && now.y < box.y - 100 && /mInputShown=true/.test(shell("dumpsys input_method"));
-          isReady = isUp && before !== null && Math.abs(now.y - before) < 2;
-          before = isUp ? now.y : null;
+      const write = async () => {
+        const box = await askSoon("spot", { id: "message-input-root" });
+        tap({ x: box.x, y: box.y - 12 });
+        await sleep(600);
+        if (isPhone) await mayType(box.y, `${name.replace(/\W+/g, "-")}-covered`);
+        const typed = `TYPED${Date.now()}`;
+        type(`${typed}:%semit%s1%scoalesced%sagent%sstream%supdates`);
+        const send = await askSoon("spot", { label: "Send message" }, 15_000);
+        if (!send) throw new Error("no send button after typing");
+        row.keyboard = /mInputShown=true/.test(shell("dumpsys input_method"));
+        shot(`${name.replace(/\W+/g, "-")}-typed`);
+        const sentAt = phoneClock();
+        const own = ask("shown", { words: typed });
+        tap(send);
+        const shownAt = await own;
+        row.sentMs = shownAt ? shownAt - sentAt : "never";
+        // The words stand in the box as well: only the host knows that they were sent.
+        row.arrived = false;
+        while (!row.arrived && phoneClock() - sentAt < 30_000) {
+          const timeline = await client.fetchAgentTimeline(chat.agentId, { limit: 20 }).catch(String);
+          row.arrived = JSON.stringify(timeline).includes(typed);
+          if (!row.arrived) await sleep(100);
         }
-        if (!isReady) {
-          shot(`${name.replace(/\W+/g, "-")}-covered`);
-          // Back only for the keyboard's own window, and press() sends it only while our activity is the front one.
-          if (!who.includes(` ${APP}/`)) press("input keyevent BACK");
-          await sleep(1000);
-          throw new Error(`nothing typed: the keyboard is not up under the box, there lies ${who}`);
+        row.arrivedMs = phoneClock() - sentAt;
+        await sleep(1000);
+        // What stands in Android's own views, not what React believes.
+        // Not on the borrowed phone: the dump leaves a file there and stops its helper apps for a moment.
+        if (!isPhone) {
+          const views = shell("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml 2>&1; cat /sdcard/u.xml || true")
+            .split("<node ")
+            .filter((node) => node.includes(typed));
+          if (views.length === 0) row.noDump = true;
+          row.onScreen = views.some((node) => !node.includes("EditText"));
+          row.boxIsEmpty = !views.some((node) => node.includes("EditText"));
         }
-      }
-      const typed = `TYPED${Date.now()}`;
-      type(`${typed}:%semit%s1%scoalesced%sagent%sstream%supdates`);
-      const send = await askSoon("spot", { label: "Send message" }, 15_000);
-      if (!send) throw new Error("no send button after typing");
-      row.keyboard = /mInputShown=true/.test(shell("dumpsys input_method"));
-      shot(`${name.replace(/\W+/g, "-")}-typed`);
-      const sentAt = phoneClock();
-      const own = ask("shown", { words: typed });
-      tap(send);
-      const shownAt = await own;
-      row.sentMs = shownAt ? shownAt - sentAt : "never";
-      // The words stand in the box as well: only the host knows that they were sent.
-      row.arrived = false;
-      while (!row.arrived && phoneClock() - sentAt < 30_000) {
-        const timeline = await client.fetchAgentTimeline(chat.agentId, { limit: 20 }).catch(String);
-        row.arrived = JSON.stringify(timeline).includes(typed);
-        if (!row.arrived) await sleep(100);
-      }
-      row.arrivedMs = phoneClock() - sentAt;
-      await sleep(1000);
-      // What stands in Android's own views, not what React believes.
-      // Not on the borrowed phone: the dump leaves a file there and stops its helper apps for a moment.
-      if (!isPhone) {
-        const views = shell("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml 2>&1; cat /sdcard/u.xml || true")
-          .split("<node ")
-          .filter((node) => node.includes(typed));
-        if (views.length === 0) row.noDump = true;
-        row.onScreen = views.some((node) => !node.includes("EditText"));
-        row.boxIsEmpty = !views.some((node) => node.includes("EditText"));
-      }
-      shot(`${name.replace(/\W+/g, "-")}-sent`);
-      if (/mInputShown=true/.test(shell("dumpsys input_method"))) press("input keyevent BACK");
-      await sleep(1500);
+        shot(`${name.replace(/\W+/g, "-")}-sent`);
+        if (/mInputShown=true/.test(shell("dumpsys input_method"))) press("input keyevent BACK");
+        await sleep(1500);
+      };
+      if (!isPhone) await write();
+      else if (TYPES) await write().catch((error) => (row.notTyped = error.message.slice(0, 300)));
       const rows = async () =>
         (await ask("where", { start: "sidebar-workspace-row-" })).filter(({ x }) => x > 0 && x < WIDTH / DENSITY).length;
       await openSidebar();
