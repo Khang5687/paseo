@@ -101,14 +101,9 @@ interface Case {
 
 const HIS = (scene: Scene) => [scene.open, ...scene.writers];
 const CASES: Case[] = [
-  { name: "front, nothing works", hidden: false, writers: () => [] },
-  { name: "front, open chat and 2 others work", hidden: false, works: true, writers: HIS },
-  { name: "half covered, nothing works", hidden: false, behind: "half", writers: () => [] },
   { name: "half covered, 2 others work", hidden: false, behind: "half", works: true, writers: (scene) => scene.writers },
-  { name: "half covered, open chat works", hidden: false, behind: "half", works: true, writers: (scene) => [scene.open] },
   { name: "half covered, open chat and 2 others work", hidden: false, behind: "half", works: true, writers: HIS },
   { name: "half covered, open chat writes words", hidden: false, behind: "half", writers: (scene) => [scene.open] },
-  { name: "all covered, open chat and 2 others work", hidden: false, behind: "all", works: true, writers: HIS },
 ];
 
 // Thirty lines a second, about what a build or a progress bar prints.

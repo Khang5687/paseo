@@ -34,7 +34,7 @@ jobs:
           if [[ "$base" =~ ^[0-9a-f]{40}$ ]]; then
             echo "builds=[{\"name\":\"before\",\"sha\":\"$base\"},$after]" >> "$GITHUB_OUTPUT"
           else
-            echo "builds=[$after]" >> "$GITHUB_OUTPUT"
+            echo "builds=[$after,{\"name\":\"slow\",\"sha\":\"c6eaf6af4c4e8be4009efc36321135177c0d0d27\"},{\"name\":\"still\",\"sha\":\"d8a34b2795f5ace5523f69cc1525a017b240b5ef\"}]" >> "$GITHUB_OUTPUT"
           fi
 
   app:
