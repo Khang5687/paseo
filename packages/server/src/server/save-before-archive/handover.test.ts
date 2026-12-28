@@ -16,6 +16,9 @@ interface FakeChat {
   main?: boolean;
   /** On hold, or paused alone. */
   paused?: boolean;
+  role?: string;
+  hidden?: boolean;
+  archived?: boolean;
   reply?: string;
   /** What `agent-home retire check` prints for it. */
   check?: string;
@@ -40,6 +43,19 @@ const MANAGER: FakeChat = {
   handover: OPEN,
 };
 const BUILD: FakeChat = { agentId: "c1", title: "Build", parent: "m1", workspaceId: "ws1" };
+/** The chats `OPEN` suggests. Neither says that it is a main agent. */
+const TAKER: FakeChat = {
+  agentId: "taker",
+  title: "Paseo manager",
+  parent: null,
+  workspaceId: "ws-taker",
+};
+const OTHER: FakeChat = {
+  agentId: "other",
+  title: "Board",
+  parent: null,
+  workspaceId: "ws-other",
+};
 
 function memoryStore(
   records: HandoverRecord[] = [],
@@ -55,8 +71,9 @@ function memoryStore(
 }
 
 /**
- * A host whose chats close and move. `stages` scripts what `handover status` answers per chat; the
- * last one repeats, a test may push more, and `done` first moves the chat's subagents to its taker unless `leaves` them.
+ * A host whose chats close and move, `TAKER` and `OTHER` among them. `stages` scripts what
+ * `handover status` answers per chat; the last one repeats, a test may push more, and `done` first
+ * moves the chat's subagents to its taker unless `leaves` them.
  */
 function setup(
   initial: FakeChat[],
@@ -69,7 +86,10 @@ function setup(
     handoverTimeoutMs?: number;
   } = {},
 ) {
-  let chats = initial.map((chat) => ({ ...chat }));
+  const suggested = [TAKER, OTHER].filter(
+    ({ agentId }) => !initial.some((chat) => chat.agentId === agentId),
+  );
+  let chats = structuredClone([...initial, ...suggested]);
   const store = options.store ?? memoryStore();
   const calls: string[] = [];
   const archivedChats: string[] = [];
@@ -131,7 +151,20 @@ function setup(
       },
     },
     handoverStore: store,
-    pausedChat: async (agentId) => chats.find((c) => c.agentId === agentId && c.paused) ?? null,
+    findChat: async (agentId) => {
+      const chat = chats.find((c) => c.agentId === agentId);
+      if (!chat) return null;
+      return {
+        agentId,
+        title: chat.title,
+        workspaceId: chat.workspaceId,
+        parentId: chat.parent,
+        role: chat.role ?? (chat.main ? "main" : null),
+        onHold: chat.paused === true,
+        hidden: chat.hidden === true,
+        archived: chat.archived === true,
+      };
+    },
     endHold: async (agentId) => {
       const chat = chats.find((c) => c.agentId === agentId);
       if (!chat?.paused) return;
@@ -174,10 +207,7 @@ describe("open work of a main agent", () => {
   });
 
   test("leaves out a suggested chat that is archived in the same press", async () => {
-    const { service } = setup([
-      MANAGER,
-      { agentId: "taker", title: "Paseo manager", parent: null, workspaceId: "ws2" },
-    ]);
+    const { service } = setup([MANAGER, { ...TAKER, workspaceId: "ws2" }]);
     const [chat] = await service.openWork("ws1", ["ws1", "ws2"]);
     expect(chat?.handover?.suggest.map((taker) => taker.id)).toEqual(["other"]);
   });
@@ -201,7 +231,7 @@ describe("open work of a main agent", () => {
   test("says that the chat is on hold, and leaves out a taker that is", async () => {
     const { service } = setup([
       { ...MANAGER, paused: true },
-      { agentId: "taker", title: "Paseo manager", parent: null, workspaceId: "ws2", paused: true },
+      { ...TAKER, paused: true },
     ]);
     const [chat] = await service.openWork("ws1");
     expect(chat?.handover?.onHold).toBe(true);
@@ -392,11 +422,60 @@ describe("handing over before the archive", () => {
     expect(service.state("ws1")?.status).toBe("failed");
   });
 
+  test("refuses a taker that another press still hands over", async () => {
+    const { service, calls } = setup([MANAGER, { ...MANAGER, agentId: "m2", workspaceId: "ws2" }], {
+      stages: { m2: [{ stage: "taking" }] },
+    });
+    await service.start(["ws2"], [{ agentId: "m2", to: "other" }]);
+    await expect(service.start(["ws1"], [{ agentId: "m1", to: "m2" }])).rejects.toThrow(
+      "Release manager is being archived too, so it cannot take over",
+    );
+    await vi.waitFor(() => expect(calls).toEqual(["start m2 other"]));
+  });
+
+  test.each<[string, Partial<FakeChat>, string]>([
+    ["is archived", { archived: true }, "Paseo manager is archived"],
+    [
+      "is a subagent",
+      { parent: "other" },
+      "Paseo manager is a subagent, so its work belongs to its parent",
+    ],
+    [
+      "is taking over another chat",
+      { role: "incoming" },
+      "Paseo manager is taking over another chat right now",
+    ],
+    ["has another role", { role: "helper" }, 'Paseo manager has the role "helper"'],
+    ["is hidden from agents", { hidden: true }, "Paseo manager is hidden from agents"],
+  ])("refuses a taker that %s before anything starts", async (_name, change, reason) => {
+    const { service, calls } = setup([MANAGER, { ...TAKER, ...change }]);
+    await expect(service.start(["ws1"], toTaker)).rejects.toThrow(
+      `${reason}, so it cannot take over`,
+    );
+    expect(service.state("ws1")).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  test("neither offers nor takes a chat whose workspace a plain archive is closing", async () => {
+    const { service, archiving } = setup([MANAGER]);
+    archiving.add("ws-taker");
+    const [chat] = await service.openWork("ws1");
+    expect(chat?.handover?.suggest.map((taker) => taker.id)).toEqual(["other"]);
+    await expect(service.start(["ws1"], toTaker)).rejects.toThrow(
+      "Paseo manager is being archived too, so it cannot take over",
+    );
+  });
+
+  test("refuses an id this host does not know", async () => {
+    const { service, calls } = setup([MANAGER]);
+    await expect(
+      service.start(["ws1"], [{ agentId: "m1", to: "0cf5451b-1a2d-46b9-ac99-bb0f9b0a6e22" }]),
+    ).rejects.toThrow("This host has no chat 0cf5451b to take over");
+    expect(calls).toEqual([]);
+  });
+
   test("refuses a taker that is archived in the same press", async () => {
-    const { service, calls } = setup([
-      MANAGER,
-      { agentId: "taker", title: "Paseo manager", parent: null, workspaceId: "ws2" },
-    ]);
+    const { service, calls } = setup([MANAGER, { ...TAKER, workspaceId: "ws2" }]);
     await expect(service.start(["ws1", "ws2"], toTaker)).rejects.toThrow(
       "Paseo manager is being archived too, so it cannot take over",
     );

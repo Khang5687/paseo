@@ -179,8 +179,16 @@ async function askSaveBeforeArchiveForSelection(input: {
   if (open.size === 0) return [...resolved];
 
   const choice = await deps.askSaveBeforeArchive({
-    workspaces: [...open].map(([item, chats]) => ({ name: item.entry.name, chats })),
-    totalCount: resolved.length,
+    workspaces: [...open].map(([{ entry }, chats]) => ({
+      serverId: entry.serverId,
+      workspaceId: entry.workspaceId,
+      name: entry.name,
+      chats,
+    })),
+    archiving: resolved.map(({ entry }) => ({
+      serverId: entry.serverId,
+      workspaceId: entry.workspaceId,
+    })),
   });
   if (choice === null) return null;
   if (choice === "now") return [...resolved];

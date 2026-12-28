@@ -13,13 +13,20 @@ export type SaveBeforeArchiveChoice = "now" | { handovers: WorkspaceArchiveHando
 
 export interface SaveBeforeArchiveAsk {
   /** The workspaces whose chats still list open work, with what each lists. */
-  workspaces: Array<{ name: string; chats: WorkspaceOpenWorkChat[] }>;
-  /** How many workspaces the archive covers in all, open work or not. */
-  totalCount: number;
+  workspaces: Array<{
+    serverId: string;
+    workspaceId: string;
+    name: string;
+    chats: WorkspaceOpenWorkChat[];
+  }>;
+  /** Every workspace the archive covers, open work or not. None of their chats can take over. */
+  archiving: Array<{ serverId: string; workspaceId: string }>;
 }
 
 interface SaveBeforeArchiveAskState {
   ask: SaveBeforeArchiveAsk | null;
+  /** Counts the asks, so a box that replaces an open one starts afresh. */
+  askNumber: number;
   onAnswer: ((choice: SaveBeforeArchiveChoice | null) => void) | null;
   open: (
     ask: SaveBeforeArchiveAsk,
@@ -32,10 +39,11 @@ interface SaveBeforeArchiveAskState {
 /** Holds the open "save it first?" box. `SaveBeforeArchiveHost` renders it. */
 export const useSaveBeforeArchiveAskStore = create<SaveBeforeArchiveAskState>((set, get) => ({
   ask: null,
+  askNumber: 0,
   onAnswer: null,
   open: (ask, onAnswer) => {
     get().onAnswer?.(null);
-    set({ ask, onAnswer });
+    set({ ask, askNumber: get().askNumber + 1, onAnswer });
   },
   answer: (choice) => {
     const { onAnswer } = get();

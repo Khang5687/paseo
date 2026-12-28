@@ -50,9 +50,29 @@ confirm dialog has two buttons; this needs three.
 - **Cancel**: nothing happens.
 
 For a main agent with open work the box shows its first 5 items and adds "Who takes over?": the
-suggested chats, the first one picked, then "A fresh chat". The main button reads "Hand over, then
-archive". A suggested chat that the same press archives, or that is on hold or paused, is not
+suggested chats, the first one picked, then "A fresh chat" and "Another chat…". The main button
+reads "Hand over, then archive". A suggestion that could not take over (the list below) is not
 offered. A main agent on hold gets one more line: handing over wakes it and its subagents first.
+
+"Another chat…" turns the box into a page of the same sheet (`taker-page.tsx`; never a second sheet
+over it): every top chat of the host by project, the leaving chat's own project first, with one
+search over title, workspace and project. A pasted agent id, its first 8 characters or more, or a
+`paseo://` link finds that chat, archived and background ones by asking the host. When no chat fits,
+one line says why. The chat you pick gets a row of its own in the box, above "Another chat…".
+
+These cannot take over. The list shows them greyed with the reason, or says it for a pasted id, and
+the host refuses them before it saves or wakes anything:
+
+- a subagent (only a pasted id finds one), a chat that is taking over another right now, or one with
+  a role label other than `main` and `manager`. A plain chat with no role may: the handover makes it
+  a main agent.
+- a chat on hold or paused, or hidden from agents, which agent-home cannot see.
+- an archived chat, one on another host, or one this press or a running save or archive closes.
+
+agent-home refuses the same chats (`refuseTaker` in its `libexec/handover.ts`), but only once the
+other chats are saved. Keep `takerProblem` in `service.ts` and `taker-chats.ts` in step with it. Only
+agent-home knows a handover somebody started outside Paseo: a chat in the middle of one is refused
+there, and the row reads "Not handed over" with the reason.
 
 Archiving several selected workspaces asks once. The box lists the open work of every selected
 chat. Save hands the open ones to their hosts as one press and archives the clean ones at once,
@@ -148,11 +168,14 @@ flight stops, and a failed row goes back to a plain row. The reader's full text 
    open one; Save archives the clean one at once.
 6. For a handover, give the chat the label `role=main` and tap Archive. Pick who takes over, tap Hand
    over, then archive, and watch the row go from "Handing over…" to archived or "Handed over".
+7. In that box tap "Another chat…". Search a chat of another project by name, then paste its id. Pick
+   it: the box is back at "Who takes over?" with that chat picked.
 
 Without a real agent-home, point `PASEO_AGENT_HOME_BIN` at a script that prints `sure` or
 `needs-reader: ...` for `retire check` and JSON for `handover check|start|status`; the e2e spec does
 that. Never try a handover on a chat somebody uses: it wakes the chat and moves its subagents.
 
 Tests: `packages/server/src/server/save-before-archive/*.test.ts`,
-`packages/app/src/sidebar-selection/internal/archive-selected.test.ts` and
+`packages/app/src/sidebar-selection/internal/archive-selected.test.ts`,
+`packages/app/src/workspace/save-before-archive/internal/taker-chats.test.ts` and
 `packages/app/e2e/browser/save-before-archive.spec.ts`.

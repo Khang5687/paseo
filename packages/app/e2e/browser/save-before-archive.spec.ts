@@ -135,15 +135,46 @@ const MANAGER_CHECK: HandoverCheck = {
     { kind: "promise", text: "Told Board it hears when the release is out" },
     { kind: "command", text: "C5 was never run" },
   ],
-  suggest: [
-    { id: "taker-paseo", title: "Paseo manager", why: "Same project" },
-    {
-      id: "taker-board",
-      title: "Home board and the task cards on the Omen",
-      why: "Shares words: release, card, sidebar, store, maintainer",
-    },
-  ],
+  suggest: [],
 };
+
+/** Two chats of another project, which `check` suggests as takers. The daemon refuses unknown ids. */
+async function seedTakers(prefix: string) {
+  const workspace = await seedWorkspace({ repoPrefix: `${prefix}takers-`, title: "Takers" });
+  const seedChat = async (title: string) => {
+    const { id } = await workspace.client.createAgent({
+      provider: "mock",
+      cwd: workspace.repoPath,
+      workspaceId: workspace.workspaceId,
+      title,
+      modeId: "load-test",
+      model: "e2e-fast-stream",
+      initialPrompt: "Wait for work.",
+      labels: { role: "main" },
+    });
+    await workspace.client.waitForFinish(id, 30_000);
+    return id;
+  };
+  try {
+    const paseo = await seedChat("Paseo manager");
+    const board = await seedChat("Home board and the task cards on the Omen");
+    const check: HandoverCheck = {
+      ...MANAGER_CHECK,
+      suggest: [
+        { id: paseo, title: "Paseo manager", why: "Same project" },
+        {
+          id: board,
+          title: "Home board and the task cards on the Omen",
+          why: "Shares words: release, card, sidebar, store, maintainer",
+        },
+      ],
+    };
+    return { ...workspace, paseo, board, check };
+  } catch (error) {
+    await workspace.cleanup();
+    throw error;
+  }
+}
 
 /** A workspace whose main agent has open work, as `agent-home handover check` sees it. */
 async function seedManager(input: { prefix: string; title: string }) {
@@ -228,11 +259,12 @@ async function runHeldHandover(page: Page, fakeAgentHome: FakeAgentHome, width: 
   const prefix = `handover-held-${width}-`;
   const manager = await seedManager({ prefix, title: "Release manager" });
   const board = await seedManager({ prefix: `${prefix}taker-`, title: "Home board" });
+  const takers = await seedTakers(prefix);
   await fakeAgentHome.setHandoverCheck(manager.agentId, {
     ...MANAGER_CHECK,
     suggest: [
       { id: board.agentId, title: "Home board", why: "Shares words: release, card" },
-      { id: "taker-paseo", title: "Paseo manager", why: "Same project" },
+      { id: takers.paseo, title: "Paseo manager", why: "Same project" },
     ],
   });
   const pausedBy = async (agentId: string) => {
@@ -265,7 +297,7 @@ async function runHeldHandover(page: Page, fakeAgentHome: FakeAgentHome, width: 
         { timeout: 10_000 },
       );
     });
-    await expect(page.getByTestId("archive-handover-taker-taker-paseo")).toBeVisible();
+    await expect(page.getByTestId(`archive-handover-taker-${takers.paseo}`)).toBeVisible();
     await expect(page.getByTestId(`archive-handover-taker-${board.agentId}`)).toHaveCount(0);
     expect(await pausedBy(manager.agentId)).toBe(manager.agentId);
 
@@ -284,6 +316,7 @@ async function runHeldHandover(page: Page, fakeAgentHome: FakeAgentHome, width: 
   } finally {
     await manager.cleanup();
     await board.cleanup();
+    await takers.cleanup();
   }
 }
 
@@ -388,7 +421,8 @@ test.describe("phone width", () => {
     fakeAgentHome,
   }) => {
     const manager = await seedManager({ prefix: "handover-ok-", title: "Release manager" });
-    await fakeAgentHome.setHandoverCheck(manager.agentId, MANAGER_CHECK);
+    const takers = await seedTakers("handover-ok-");
+    await fakeAgentHome.setHandoverCheck(manager.agentId, takers.check);
     try {
       await gotoAppShell(page);
       await page.getByRole("button", { name: "Open menu", exact: true }).tap();
@@ -400,12 +434,12 @@ test.describe("phone width", () => {
       });
       await expect(page.getByText("Q12 which icon does the release card get?")).toBeVisible();
       await expect(page.getByText("and 2 more")).toBeVisible();
-      const first = page.getByTestId("archive-handover-taker-taker-paseo");
-      const second = page.getByTestId("archive-handover-taker-taker-board");
+      const first = page.getByTestId(`archive-handover-taker-${takers.paseo}`);
+      const second = page.getByTestId(`archive-handover-taker-${takers.board}`);
       await expect(first).toHaveAttribute("aria-checked", "true");
       await expect(page.getByTestId("archive-handover-taker-fresh")).toBeVisible();
 
-      await tapInSettledSheet(page, "archive-handover-taker-taker-board");
+      await tapInSettledSheet(page, `archive-handover-taker-${takers.board}`);
       await expect(second).toHaveAttribute("aria-checked", "true");
       await expect(first).toHaveAttribute("aria-checked", "false");
       await tapInSettledSheet(page, "save-before-archive-save");
@@ -413,12 +447,68 @@ test.describe("phone width", () => {
       await expect(saveBadge(page, manager.workspaceId)).toHaveText("Handing over…");
       await expect
         .poll(() => fakeAgentHome.calls())
-        .toContain(`handover start ${manager.agentId} --to taker-board --no-archive --json`);
+        .toContain(`handover start ${manager.agentId} --to ${takers.board} --no-archive --json`);
       await shootRow(page, "handover-running-390");
       await fakeAgentHome.setHandoverStatus(manager.agentId, { stage: "done" });
       await expectWorkspaceAbsentFromSidebar(page, manager.workspaceId);
     } finally {
       await manager.cleanup();
+      await takers.cleanup();
+    }
+  });
+
+  test("a chat of another project, found by name or pasted id, takes over", async ({
+    page,
+    fakeAgentHome,
+  }) => {
+    const manager = await seedManager({ prefix: "handover-other-", title: "Release manager" });
+    const takers = await seedTakers("handover-other-");
+    // Nobody is suggested: the box offers a fresh chat and the way to look one up.
+    await fakeAgentHome.setHandoverCheck(manager.agentId, MANAGER_CHECK);
+    const search = page.getByTestId("archive-handover-search");
+    const row = (agentId: string) => page.getByTestId(`archive-handover-chat-${agentId}`);
+    const picked = (agentId: string) => page.getByTestId(`archive-handover-taker-${agentId}`);
+    try {
+      await gotoAppShell(page);
+      await page.getByRole("button", { name: "Open menu", exact: true }).tap();
+      await waitForSidebarHydration(page);
+      await (await openArchiveFromMenu(page, manager.workspaceId)).tap();
+      await expect(picked("fresh")).toHaveAttribute("aria-checked", "true", { timeout: 10_000 });
+
+      await page.getByTestId(`archive-handover-other-${manager.agentId}`).tap();
+      await expect(row(takers.paseo)).toBeVisible();
+      await expect(row(manager.agentId)).toHaveCount(0);
+      // A phone shows the list first: the keyboard waits for a tap.
+      await expect(search).not.toBeFocused();
+      await search.fill("home board");
+      await expect(row(takers.paseo)).toHaveCount(0);
+      await row(takers.board).tap();
+      await expect(picked(takers.board)).toHaveAttribute("aria-checked", "true");
+      await expect(picked(takers.board)).toBeInViewport({ ratio: 1 });
+
+      await page.getByTestId(`archive-handover-other-${manager.agentId}`).tap();
+      await search.fill(manager.agentId);
+      await expect(page.getByTestId("archive-handover-notice")).toHaveText(
+        "That chat is being archived itself.",
+      );
+      await search.fill("ffffffff");
+      await expect(page.getByTestId("archive-handover-notice")).toHaveText(
+        "This host has no chat with that id.",
+      );
+      await search.fill(`paseo://h/${getServerId()}/agent/${takers.paseo}`);
+      await row(takers.paseo).tap();
+      await expect(picked(takers.paseo)).toHaveAttribute("aria-checked", "true");
+      await expect(picked(takers.board)).toHaveCount(0);
+
+      await tapInSettledSheet(page, "save-before-archive-save");
+      await expect
+        .poll(() => fakeAgentHome.calls())
+        .toContain(`handover start ${manager.agentId} --to ${takers.paseo} --no-archive --json`);
+      await fakeAgentHome.setHandoverStatus(manager.agentId, { stage: "done" });
+      await expectWorkspaceAbsentFromSidebar(page, manager.workspaceId);
+    } finally {
+      await manager.cleanup();
+      await takers.cleanup();
     }
   });
 
@@ -469,7 +559,8 @@ test.describe("phone width", () => {
   test("two selected main agents each get their own taker", async ({ page, fakeAgentHome }) => {
     const release = await seedManager({ prefix: "handover-two-a-", title: "Release manager" });
     const board = await seedManager({ prefix: "handover-two-b-", title: "Voice manager" });
-    await fakeAgentHome.setHandoverCheck(release.agentId, MANAGER_CHECK);
+    const takers = await seedTakers("handover-two-");
+    await fakeAgentHome.setHandoverCheck(release.agentId, takers.check);
     await fakeAgentHome.setHandoverCheck(board.agentId, {
       open: true,
       items: [{ kind: "question", text: "Q31 which voice reads the alerts?" }],
@@ -497,7 +588,7 @@ test.describe("phone width", () => {
         (await fakeAgentHome.calls()).filter(
           (call) => call.includes(release.agentId) || call.includes(board.agentId),
         );
-      await expect.poll(starts).toContain(start(release.agentId, "taker-paseo"));
+      await expect.poll(starts).toContain(start(release.agentId, takers.paseo));
       // One by one: the second waits for the first.
       expect(await starts()).not.toContain(start(board.agentId, "fresh"));
       await fakeAgentHome.setHandoverStatus(release.agentId, { stage: "done" });
@@ -508,6 +599,7 @@ test.describe("phone width", () => {
     } finally {
       await release.cleanup();
       await board.cleanup();
+      await takers.cleanup();
     }
   });
 });
@@ -527,7 +619,7 @@ test.describe("wide screen", () => {
     fakeAgentHome,
   }) => {
     const manager = await seedManager({ prefix: "handover-wide-", title: "Release manager" });
-    await fakeAgentHome.setHandoverCheck(manager.agentId, { ...MANAGER_CHECK, suggest: [] });
+    await fakeAgentHome.setHandoverCheck(manager.agentId, MANAGER_CHECK);
     try {
       const subagent = await manager.client.createAgent({
         provider: "mock",
@@ -572,6 +664,47 @@ test.describe("wide screen", () => {
       await expectWorkspaceAbsentFromSidebar(page, manager.workspaceId);
     } finally {
       await manager.cleanup();
+    }
+  });
+});
+
+// A touch screen counts as having no keyboard, so this one has a mouse.
+test.describe("wide screen with a mouse", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("the keyboard finds and picks another chat, and Escape goes back to the box", async ({
+    page,
+    fakeAgentHome,
+  }) => {
+    const manager = await seedManager({ prefix: "handover-keys-", title: "Release manager" });
+    const takers = await seedTakers("handover-keys-");
+    await fakeAgentHome.setHandoverCheck(manager.agentId, MANAGER_CHECK);
+    const other = page.getByTestId(`archive-handover-other-${manager.agentId}`);
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      const key = rowKey(manager.workspaceId);
+      await page.getByTestId(`sidebar-workspace-row-${key}`).hover();
+      await page.getByTestId(`sidebar-workspace-kebab-${key}`).click();
+      await page.getByTestId(`sidebar-workspace-menu-archive-${key}`).click();
+      await other.click();
+      const search = page.getByTestId("archive-handover-search");
+      await expect(search).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(other).toBeVisible();
+
+      await other.click();
+      await expect(search).toBeFocused();
+      await search.fill("paseo manager");
+      await expect(page.getByTestId(`archive-handover-chat-${takers.paseo}`)).toBeVisible();
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId(`archive-handover-taker-${takers.paseo}`)).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+    } finally {
+      await manager.cleanup();
+      await takers.cleanup();
     }
   });
 });

@@ -1,0 +1,11 @@
+{
+  "pr": 735,
+  "title": "feat(app): pick any chat, or paste an agent id, to take over an archived main agent",
+  "tests": [
+    "packages/app/src/sidebar-selection/internal/archive-selected.test.ts",
+    "packages/app/src/workspace/save-before-archive/internal/taker-chats.test.ts",
+    "packages/server/src/server/save-before-archive/handover.test.ts",
+    "packages/server/src/server/save-before-archive/service.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/save-before-archive.spec.ts"]
+}

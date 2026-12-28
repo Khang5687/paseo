@@ -142,10 +142,19 @@ export function createSaveBeforeArchive(host: SaveBeforeArchiveHost): SaveBefore
           (record) => !record.internal && getParentAgentIdFromLabels(record.labels) === agentId,
         )
         .map((record) => ({ agentId: record.id, title: record.title ?? null })),
-    pausedChat: async (agentId) => {
+    findChat: async (agentId) => {
       const record = await host.agentStorage.get(agentId);
-      const pausedAt = agentManager.getAgent(agentId)?.pausedAt ?? record?.pausedAt;
-      return record && pausedAt ? { agentId, title: record.title ?? null } : null;
+      if (!record || record.internal) return null;
+      return {
+        agentId,
+        title: record.title ?? null,
+        workspaceId: record.workspaceId ?? null,
+        parentId: getParentAgentIdFromLabels(record.labels),
+        role: record.labels.role ?? null,
+        onHold: Boolean(agentManager.getAgent(agentId)?.pausedAt ?? record.pausedAt),
+        hidden: host.agentStorage.isHiddenFromAgents(agentId),
+        archived: Boolean(record.archivedAt),
+      };
     },
     endHold: async (agentId) => {
       await agentManager.setPaused(agentId, false);
