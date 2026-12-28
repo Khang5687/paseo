@@ -183,19 +183,27 @@ function withMatcherPatterns(
  * keep the parsed tree alive.
  */
 function createBuiltInLinkCheck(builtInLinkPattern: string) {
-  const pattern = new RegExp(builtInLinkPattern);
-  return (text: string): boolean => pattern.test(text);
+  // Compiled on the first question: few texts get one, and Hermes compiles a pattern as soon as it
+  // is made, on every step of a text that is still being written.
+  let pattern: RegExp | undefined;
+  return (text: string): boolean => (pattern ??= new RegExp(builtInLinkPattern)).test(text);
 }
 
+// Keyed by its source, so the steps of a text share one pattern until it names another path.
+const inlineCodePatterns = new LRUCache<string, RegExp>(32);
 function inlineCodePattern(inlineCodePaths: ReadonlySet<string>): RegExp {
   // The engine accepts regexes on both platforms. Classify complete code spans
   // first, then pass literal matches rather than maintaining a second path grammar.
   const alternatives = [...inlineCodePaths].map((path) =>
     path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
   );
-  return new RegExp(
-    String.raw`^(?:https?://[^\s<>]+${alternatives.length ? `|${alternatives.join("|")}` : ""})$`,
-  );
+  const source = String.raw`^(?:https?://[^\s<>]+${alternatives.length ? `|${alternatives.join("|")}` : ""})$`;
+  let pattern = inlineCodePatterns.get(source);
+  if (!pattern) {
+    pattern = new RegExp(source);
+    inlineCodePatterns.set(source, pattern);
+  }
+  return pattern;
 }
 
 function collectInlineCodePaths(
