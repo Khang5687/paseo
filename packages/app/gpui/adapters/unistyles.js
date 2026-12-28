@@ -446,3 +446,7 @@ export function withUnistyles(Component, mappings) {
 }
 
 export const createUnistylesElement = withUnistyles;
+// Lab: styles always follow the app theme here, so a part that asks for the dark one stays as it is.
+export function ScopedTheme({ children }) {
+  return children;
+}

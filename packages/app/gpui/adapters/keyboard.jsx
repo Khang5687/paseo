@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { createContext, useEffect } from "react";
 import { Keyboard, ScrollView, useAnimatedValue } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 
@@ -7,6 +7,8 @@ import { useSharedValue } from "react-native-reanimated";
 export function KeyboardProvider({ children }) {
   return children;
 }
+// The Board hands its half of the screen a keyboard that is always closed.
+export const KeyboardContext = createContext({});
 export const KeyboardAwareScrollView = ScrollView;
 export const KeyboardController = {
   isVisible: () => Keyboard.isVisible(),

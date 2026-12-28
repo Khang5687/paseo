@@ -691,6 +691,12 @@ const phases = {
   measure,
   telex,
   background,
+  // The lab plugin, on or off for both apps.
+  plugin: async () => {
+    const client = await connect();
+    await client.patchDaemonConfig({ pluginsEnabled: roundsArg === "on" });
+    await client.close();
+  },
   extras: () =>
     extras({
       APPS,

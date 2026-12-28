@@ -1,0 +1,45 @@
+# Lab branch only (lab/mac-gpui): makes the GPUI app's JS alone, for the held Mac. Never merged.
+name: Lab GPUI JS
+
+on:
+  push:
+    branches: [lab/mac-gpui]
+    paths: ["lab/gpui/js.txt"]
+
+permissions:
+  contents: read
+
+jobs:
+  js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      RN_GPUI_JS_ENGINE: v8
+      PASEO_RENDERER: gpui
+      NODE_OPTIONS: --max-old-space-size=6144
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - run: node scripts/npm-retry.mjs ci
+      - run: npm run build:app-deps
+      - run: npm run gpui:install
+      - run: node lab/gpui/ascii.mjs
+      - run: npm run gpui:bundle -- --dev false
+      - run: node lab/gpui/audit.mjs .artifacts/gpui/paseo.bundle.map
+        if: always()
+      - run: |
+          mkdir js
+          cp .artifacts/gpui/paseo.bundle js/index.bundle
+          cp -R .artifacts/gpui/assets js/assets
+          find js -maxdepth 3 | head -20; du -sh js/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: js
+          path: js
+          retention-days: 14
