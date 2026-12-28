@@ -70,9 +70,10 @@ describe("the UI runtime's frames", () => {
   };
 
   beforeEach(async () => {
-    // @ts-expect-error The built file has no declarations at this path.
-    const built =
-      await import("react-native-worklets/lib/module/runLoop/uiRuntime/requestAnimationFrame.js");
+    const built = await import(
+      // @ts-expect-error The built file has no declarations at this path.
+      "react-native-worklets/lib/module/runLoop/uiRuntime/requestAnimationFrame.js"
+    );
     for (const list of [nativeFrames, microtasks, ran]) list.length = 0;
     runtime.queueMicrotask = (callback) => void microtasks.push(callback);
     runtime.__callMicrotasks = () => {
