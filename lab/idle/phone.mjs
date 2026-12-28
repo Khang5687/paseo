@@ -78,7 +78,7 @@ function press(...commands) {
 /** The window that would get a finger here: something of another app can lie over ours without being in front. */
 function whoGets(x, y) {
   const dump = shell("dumpsys input");
-  for (const [, name, config, region] of dump.matchAll(/^\s*\d+: name='(.*?)', id=.*?inputConfig=(.*?), alpha=.*?touchableRegion=([^,]\S*)/gm)) {
+  for (const [, name, config, region] of dump.matchAll(/^\s*\d+: name='?(.*?)'?, id=.*?inputConfig=(.*?), alpha=.*?touchableRegion=([^,]\S*)/gm)) {
     if (/NOT_VISIBLE|NOT_TOUCHABLE|\bSPY\b/.test(config)) continue;
     for (const rect of region.matchAll(/\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/g)) {
       const [left, top, right, bottom] = rect.slice(1).map(Number);
@@ -134,7 +134,7 @@ function intrude(moment) {
   shell(command);
   if (moment !== "overlay") return;
   // The volume bar lies over the app and never comes to the front: a finger there must be refused.
-  const region = /name='[^']*Volume.*?touchableRegion=\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(shell("dumpsys input"));
+  const region = /name='?[^,\n]*Volume.*?touchableRegion=\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(shell("dumpsys input"));
   if (!region) return void console.log("INTRUDER no volume bar found");
   const [left, top, right, bottom] = region.slice(1).map(Number);
   const [x, y] = [(left + right) >> 1, (top + bottom) >> 1];
@@ -777,6 +777,13 @@ async function session(variant, client) {
   open();
   if (!(await Promise.race([hello, sleep(90_000)]))) throw new Error("the app never said hello");
   staysLit = isPhone;
+  if (isPhone) {
+    // Another Android may write its windows down differently: better known now than after ten minutes.
+    mustBeOurs();
+    const who = whoGets(WIDTH >> 1, HEIGHT >> 1);
+    console.log("A finger would go to", who);
+    if (who.startsWith("nobody")) stop("cannot read who gets a finger on this phone");
+  }
   await sleep(4000);
   await ask("addHost", { serverId, endpoint: "localhost:6812" });
   await sleep(8000);
