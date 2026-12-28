@@ -34,6 +34,19 @@ export interface WorkspaceChat {
   cwd: string;
 }
 
+/** What decides whether a chat may take over, wherever it lives on this host. */
+export interface TakerChat extends Pick<WorkspaceChat, "agentId" | "title"> {
+  workspaceId: string | null;
+  /** Its parent chat, in any workspace. */
+  parentId: string | null;
+  role: string | null;
+  /** On hold or paused (docs/pause.md). */
+  onHold: boolean;
+  /** Hidden from agents (docs/hidden-chats.md): agent-home cannot see it. */
+  hidden: boolean;
+  archived: boolean;
+}
+
 export interface SaveBeforeArchiveDeps {
   /** The workspace's chats that are not archived, subagents included. */
   listChats: (workspaceId: string) => Promise<WorkspaceChat[]>;
@@ -57,8 +70,8 @@ export interface SaveBeforeArchiveDeps {
   handoverStore: HandoverStore;
   /** The chats not archived, in any workspace, whose parent is this chat. */
   listSubagents: (agentId: string) => Promise<Array<Pick<WorkspaceChat, "agentId" | "title">>>;
-  /** The chat when it is on hold or paused (docs/pause.md), else null. */
-  pausedChat: (agentId: string) => Promise<Pick<WorkspaceChat, "agentId" | "title"> | null>;
+  /** Any chat of this host, archived ones too; null for an id it does not know. */
+  findChat: (agentId: string) => Promise<TakerChat | null>;
   /** Resumes a chat that is on hold or paused, and what its hold took along. */
   endHold: (agentId: string) => Promise<void>;
   /** Archives one chat and leaves its workspace. */
@@ -78,6 +91,22 @@ export interface SaveBeforeArchiveDeps {
 
 function chatName(chat: Pick<WorkspaceChat, "agentId" | "title">): string {
   return chat.title?.trim() || shortId(chat.agentId);
+}
+
+/**
+ * Why agent-home would not let the chat take over, or null. Read it before anything is saved or
+ * woken: agent-home itself only says no once the handover starts. A chat with no role may; the
+ * handover makes it a main agent.
+ */
+function takerProblem(chat: TakerChat): string | null {
+  if (chat.archived) return "is archived";
+  if (chat.parentId) return "is a subagent, so its work belongs to its parent";
+  if (chat.role === "incoming") return "is taking over another chat right now";
+  if (chat.role && chat.role !== "main" && chat.role !== "manager") {
+    return `has the role "${chat.role}"`;
+  }
+  if (chat.hidden) return "is hidden from agents";
+  return chat.onHold ? "is on hold" : null;
 }
 
 // The reply's own marks make no sense in a dialog list.
@@ -232,7 +261,7 @@ export class SaveBeforeArchive {
     const reply = await this.deps.readReply(agentId);
     const items = reply ? replyOpenWork(reply) : [];
     if (chat.main) {
-      const onHold = (await this.deps.pausedChat(agentId)) ? { onHold: true } : {};
+      const onHold = (await this.deps.findChat(agentId))?.onHold ? { onHold: true } : {};
       let check: HandoverCheck | null;
       try {
         check = await this.deps.handover.check(agentId);
@@ -247,17 +276,16 @@ export class SaveBeforeArchive {
       }
       if (check?.open) {
         const found = check.items.map(handoverItem).filter(Boolean);
-        const lists = await Promise.all(archiving.map((id) => this.deps.listChats(id)));
-        const leaving = new Set(lists.flat().map((other) => other.agentId));
-        const paused = await Promise.all(
-          check.suggest.map((taker) => this.deps.pausedChat(taker.id)),
-        );
+        const takers = await Promise.all(check.suggest.map(({ id }) => this.deps.findChat(id)));
         return {
           agentId,
           title,
           items: found.length > 0 ? found : items,
           handover: {
-            suggest: check.suggest.filter((taker, i) => !leaving.has(taker.id) && !paused[i]),
+            suggest: check.suggest.filter((_, i) => {
+              const taker = takers[i];
+              return taker && !this.isLeaving(taker, archiving) && !takerProblem(taker);
+            }),
             error: null,
             ...onHold,
           },
@@ -265,6 +293,12 @@ export class SaveBeforeArchive {
       }
     }
     return items.length > 0 ? { agentId, title, items } : null;
+  }
+
+  /** Archived by the press that covers `archiving`, or by one that still runs. */
+  private isLeaving({ workspaceId }: TakerChat, archiving: readonly string[]): boolean {
+    if (workspaceId === null) return false;
+    return archiving.includes(workspaceId) || this.states.get(workspaceId)?.status === "saving";
   }
 
   /**
@@ -354,16 +388,17 @@ export class SaveBeforeArchive {
     startedAt: string,
   ): Promise<Map<string, HandoverRecord>> {
     for (const { to } of handovers) {
-      const paused = to === "fresh" ? null : await this.deps.pausedChat(to);
-      if (paused) throw new Error(`${chatName(paused)} is on hold, so it cannot take over`);
+      if (to === "fresh") continue;
+      const taker = await this.deps.findChat(to);
+      if (!taker) throw new Error(`This host has no chat ${shortId(to)} to take over`);
+      const problem = this.isLeaving(taker, workspaceIds)
+        ? "is being archived too"
+        : takerProblem(taker);
+      if (problem) throw new Error(`${chatName(taker)} ${problem}, so it cannot take over`);
     }
     const records = new Map<string, HandoverRecord>();
     for (const workspaceId of workspaceIds) {
       const chats = await this.deps.listChats(workspaceId);
-      const taker = chats.find((chat) => handovers.some(({ to }) => to === chat.agentId));
-      if (taker) {
-        throw new Error(`${chatName(taker)} is being archived too, so it cannot take over`);
-      }
       const own = chats.flatMap((chat) => {
         const choice = handovers.find(({ agentId }) => agentId === chat.agentId);
         return choice && !chat.parentId

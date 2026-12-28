@@ -63,7 +63,10 @@ export async function checkSaveBeforeArchive(input: {
   if (chats.length === 0) return "confirm";
 
   input.onAwaitingConfirmation();
-  const choice = await askSaveBeforeArchive({ workspaces: [{ name, chats }], totalCount: 1 });
+  const choice = await askSaveBeforeArchive({
+    workspaces: [{ serverId, workspaceId, name, chats }],
+    archiving: [{ serverId, workspaceId }],
+  });
   if (choice === "now") return "archive-now";
   if (choice) {
     try {

@@ -165,6 +165,7 @@ describe("archiveSelectedWorkspaces save before archive", () => {
     const client = createFakeClient({ w1: [OPEN_CHAT], w3: [{ ...OPEN_CHAT, agentId: "a3" }] });
     const deps = createSaveDeps(client, { handovers: [] });
     const onArchiveStarted = vi.fn();
+    const { serverId } = selection()[0]!;
 
     const ok = await archiveSelectedWorkspaces({
       workspaces: selection(),
@@ -177,10 +178,15 @@ describe("archiveSelectedWorkspaces save before archive", () => {
     expect(deps.asked).toEqual([
       {
         workspaces: [
-          { name: "Fork build", chats: [OPEN_CHAT] },
-          { name: "Upstream sync", chats: [{ ...OPEN_CHAT, agentId: "a3" }] },
+          { serverId, workspaceId: "w1", name: "Fork build", chats: [OPEN_CHAT] },
+          {
+            serverId,
+            workspaceId: "w3",
+            name: "Upstream sync",
+            chats: [{ ...OPEN_CHAT, agentId: "a3" }],
+          },
         ],
-        totalCount: 3,
+        archiving: ["w1", "w2", "w3"].map((workspaceId) => ({ serverId, workspaceId })),
       },
     ]);
     expect(client.saved).toEqual(["w1", "w3"]);

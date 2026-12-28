@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { WorkspaceOpenWorkChat } from "@getpaseo/protocol/messages";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
+import type { SheetReveal } from "@/components/ui/sheet-reveal";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { type SaveBeforeArchiveAsk, useSaveBeforeArchiveAskStore } from "./ask";
+import type { TakerChat } from "./taker-chats";
+import { useTakerPage, type TakerPageTarget } from "./taker-page";
 import { FRESH_TAKER, TakerPicker } from "./taker-picker";
 
 /** A main agent can leave dozens of items open, and all of them go to the taker. */
@@ -18,6 +21,8 @@ const HANDOVER_SNAP_POINTS = ["90%"];
 interface OpenWorkGroup {
   /** The chat's id. */
   key: string;
+  serverId: string;
+  workspaceId: string;
   heading: string | null;
   items: Array<{ key: string; text: string }>;
   /** Items left out of `items`. */
@@ -45,6 +50,8 @@ function groupOpenWork(ask: SaveBeforeArchiveAsk): OpenWorkGroup[] {
         .map((text, index) => ({ key: `${chat.agentId}:${index}`, text }));
       return {
         key: chat.agentId,
+        serverId: workspace.serverId,
+        workspaceId: workspace.workspaceId,
         heading,
         items,
         moreCount: chat.items.length - items.length,
@@ -91,8 +98,13 @@ function useSaveFailureToasts(): void {
 /** The "save it first?" box of an archive (docs/save-before-archive.md). Mount once at the app root. */
 export function SaveBeforeArchiveHost() {
   useSaveFailureToasts();
-  const { t } = useTranslation();
   const ask = useSaveBeforeArchiveAskStore((state) => state.ask);
+  const askNumber = useSaveBeforeArchiveAskStore((state) => state.askNumber);
+  return ask ? <SaveBeforeArchiveBox key={askNumber} ask={ask} /> : null;
+}
+
+function SaveBeforeArchiveBox({ ask }: { ask: SaveBeforeArchiveAsk }) {
+  const { t } = useTranslation();
   const answer = useSaveBeforeArchiveAskStore((state) => state.answer);
   const cancel = useCallback(() => answer(null), [answer]);
   const archiveNow = useCallback(() => answer("now"), [answer]);
@@ -102,17 +114,41 @@ export function SaveBeforeArchiveHost() {
     (agentId: string, to: string) => setPicked((current) => ({ ...current, [agentId]: to })),
     [],
   );
-  useEffect(() => setPicked({}), [ask]);
+  // The chats you looked up yourself. Each keeps its row when you pick another one.
+  const [others, setOthers] = useState<Record<string, TakerChat>>({});
+  /** The main agent whose list of chats is open, in place of the box. */
+  const [findingFor, setFindingFor] = useState<string | null>(null);
+  // Back from the list the box starts at its top, so it scrolls to the picker you came from.
+  const [returnedTo, setReturnedTo] = useState<string | null>(null);
+  const closeList = useCallback(() => {
+    setReturnedTo(findingFor);
+    setFindingFor(null);
+  }, [findingFor]);
+  const pickOther = useCallback(
+    (agentId: string, chat: TakerChat) => {
+      setOthers((current) => ({ ...current, [agentId]: chat }));
+      pick(agentId, chat.id);
+      closeList();
+    },
+    [closeList, pick],
+  );
+  const bodyRef = useRef<SheetReveal>(null);
+  const revealPicker = useCallback((view: View) => {
+    setReturnedTo(null);
+    void bodyRef.current?.reveal(view, { animated: false });
+  }, []);
 
-  const single = ask !== null && ask.totalCount === 1;
-  const title = useMemo(() => {
-    if (!ask) return "";
-    return single
-      ? t("saveBeforeArchive.titleOne", { name: ask.workspaces[0]?.name ?? "" })
-      : t("saveBeforeArchive.titleMany", { count: ask.totalCount });
-  }, [ask, single, t]);
-  const header = useMemo<SheetHeader>(() => ({ title }), [title]);
-  const groups = useMemo(() => (ask ? groupOpenWork(ask) : []), [ask]);
+  const totalCount = ask.archiving.length;
+  const single = totalCount === 1;
+  const header = useMemo<SheetHeader>(
+    () => ({
+      title: single
+        ? t("saveBeforeArchive.titleOne", { name: ask.workspaces[0]?.name ?? "" })
+        : t("saveBeforeArchive.titleMany", { count: totalCount }),
+    }),
+    [ask, single, t, totalCount],
+  );
+  const groups = useMemo(() => groupOpenWork(ask), [ask]);
   const takers = useMemo(
     () =>
       groups.flatMap(({ key: agentId, handover }) =>
@@ -141,9 +177,43 @@ export function SaveBeforeArchiveHost() {
     [archiveNow, cancel, handsOver, save, single, t],
   );
 
-  if (!ask) return null;
+  const target = useMemo<TakerPageTarget | null>(() => {
+    const group = groups.find(({ key }) => key === findingFor);
+    const taker = takers.find(({ agentId }) => agentId === findingFor);
+    if (!group || !taker) return null;
+    return {
+      serverId: group.serverId,
+      agentId: group.key,
+      workspaceId: group.workspaceId,
+      heading: group.heading,
+      selected: taker.to,
+    };
+  }, [findingFor, groups, takers]);
+  const page = useTakerPage({
+    target,
+    leaving: ask.archiving,
+    onPick: pickOther,
+    onBack: closeList,
+  });
+  if (page) {
+    return (
+      <AdaptiveModalSheet
+        header={page.header}
+        keyboard={page.keyboard}
+        visible
+        onClose={cancel}
+        scrollable={false}
+        desktopHeight="80%"
+        contentStyle={styles.page}
+        snapPoints={HANDOVER_SNAP_POINTS}
+        testID="save-before-archive"
+      >
+        {page.body}
+      </AdaptiveModalSheet>
+    );
+  }
 
-  const cleanCount = ask.totalCount - ask.workspaces.length;
+  const cleanCount = totalCount - ask.workspaces.length;
   let intro = t("saveBeforeArchive.introMany", { count: ask.workspaces.length });
   let note =
     cleanCount > 0
@@ -169,6 +239,7 @@ export function SaveBeforeArchiveHost() {
       visible
       onClose={cancel}
       footer={footer}
+      bodyRef={bodyRef}
       snapPoints={handsOver ? HANDOVER_SNAP_POINTS : undefined}
       testID="save-before-archive"
     >
@@ -192,8 +263,11 @@ export function SaveBeforeArchiveHost() {
               <TakerPicker
                 agentId={group.key}
                 handover={group.handover}
+                other={otherThanSuggested(others[group.key], group.handover)}
                 selected={takers.find(({ agentId }) => agentId === group.key)?.to ?? FRESH_TAKER}
                 onSelect={pick}
+                onFindOther={setFindingFor}
+                onReturn={returnedTo === group.key ? revealPicker : undefined}
               />
             ) : null}
           </View>
@@ -204,7 +278,22 @@ export function SaveBeforeArchiveHost() {
   );
 }
 
+/** A suggested chat you also find in the list keeps its one row. */
+function otherThanSuggested(
+  chat: TakerChat | undefined,
+  handover: NonNullable<OpenWorkGroup["handover"]>,
+): TakerChat | null {
+  return chat && !handover.suggest.some(({ id }) => id === chat.id) ? chat : null;
+}
+
 const styles = StyleSheet.create((theme) => ({
+  // The list pads itself, so it scrolls to the sheet's edges.
+  page: {
+    gap: 0,
+    padding: 0,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+  },
   body: {
     gap: theme.spacing[3],
   },

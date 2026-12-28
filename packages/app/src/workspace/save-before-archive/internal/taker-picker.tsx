@@ -1,31 +1,56 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import Search from "lucide-react-native/icons/search";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { WorkspaceOpenWorkChat } from "@getpaseo/protocol/messages";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { settingsStyles } from "@/styles/settings";
+import type { Theme } from "@/styles/theme";
+import type { TakerChat } from "./taker-chats";
+import { takerPlace, takerTitle } from "./taker-page";
 
 /** The host starts a new chat to take over. */
 export const FRESH_TAKER = "fresh";
 
-/** "Who takes over?" for one main agent: the host's suggestions, best first, then a fresh chat. */
+const ThemedSearch = withUnistyles(Search);
+const ThemedChevronRight = withUnistyles(ChevronRight);
+const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+
+/**
+ * "Who takes over?" for one main agent: the host's suggestions, best first, then a fresh chat, the
+ * chat you looked up yourself, and the way to look one up.
+ */
 export function TakerPicker({
   agentId,
   handover,
+  other,
   selected,
   onSelect,
+  onFindOther,
+  onReturn,
 }: {
   agentId: string;
   handover: NonNullable<WorkspaceOpenWorkChat["handover"]>;
+  /** The chat you picked that the host did not suggest. */
+  other: TakerChat | null;
   selected: string;
   onSelect: (agentId: string, to: string) => void;
+  onFindOther: (agentId: string) => void;
+  /** Called with the picker's view once it is back from the list of chats. */
+  onReturn?: (view: View) => void;
 }) {
   const { t } = useTranslation();
   const select = useCallback((to: string) => onSelect(agentId, to), [agentId, onSelect]);
+  const findOther = useCallback(() => onFindOther(agentId), [agentId, onFindOther]);
+  const viewRef = useRef<View>(null);
+  const handleLayout = useCallback(() => {
+    if (viewRef.current) onReturn?.(viewRef.current);
+  }, [onReturn]);
   const label = t("saveBeforeArchive.whoTakesOver");
   return (
-    <View style={styles.picker}>
+    <View ref={viewRef} onLayout={handleLayout} collapsable={false} style={styles.picker}>
       <Text style={styles.label}>{label}</Text>
       {handover.error ? (
         <Text style={styles.error}>
@@ -62,6 +87,35 @@ export function TakerPicker({
           withBorder={handover.suggest.length > 0}
           onSelect={select}
         />
+        {other ? (
+          <TakerRow
+            to={other.id}
+            title={takerTitle(other, t)}
+            why={takerPlace(other, t)}
+            selected={selected === other.id}
+            withBorder
+            onSelect={select}
+          />
+        ) : null}
+        <PressHighlight
+          style={FIND_ROW_STYLE}
+          highlightStyle={styles.rowPressed}
+          onPress={findOther}
+          accessibilityRole="button"
+          accessibilityLabel={t("saveBeforeArchive.otherChat")}
+          testID={`archive-handover-other-${agentId}`}
+        >
+          <ThemedSearch size={18} uniProps={mutedColor} />
+          <View style={styles.rowText}>
+            <Text style={styles.title} numberOfLines={1}>
+              {t("saveBeforeArchive.otherChat")}
+            </Text>
+            <Text style={styles.why} numberOfLines={2}>
+              {t("saveBeforeArchive.otherChatWhy")}
+            </Text>
+          </View>
+          <ThemedChevronRight size={16} uniProps={mutedColor} />
+        </PressHighlight>
       </View>
     </View>
   );
@@ -91,6 +145,7 @@ function TakerRow({
   return (
     <PressHighlight
       style={rowStyle}
+      highlightStyle={styles.rowPressed}
       onPress={handlePress}
       accessibilityRole="radio"
       accessibilityLabel={title}
@@ -136,6 +191,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[3],
     paddingHorizontal: theme.spacing[4],
   },
+  rowPressed: {
+    backgroundColor: theme.colors.surface2,
+  },
   rowText: {
     flex: 1,
     minWidth: 0,
@@ -171,3 +229,5 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.accent,
   },
 }));
+
+const FIND_ROW_STYLE = [styles.row, settingsStyles.rowBorder];

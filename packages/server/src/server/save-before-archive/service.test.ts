@@ -97,7 +97,7 @@ function setup(
     },
     handoverStore: { load: async () => [], save: async () => undefined },
     listSubagents: async () => [],
-    pausedChat: async () => null,
+    findChat: async () => null,
     endHold: async (agentId) => {
       held.delete(agentId);
     },
