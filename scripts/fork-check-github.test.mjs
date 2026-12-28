@@ -544,8 +544,14 @@ test("the log says which run is the build's, to be left alone, and which is ours
   assert.match(line(ours.url), /^your run: /);
 });
 
-test("a check stopped while its run is still being looked for cancels that run, and no other", async () => {
-  const asked = [];
+/** What a check asks of GitHub when it is stopped right after its start, before its run is found. */
+async function stopEarly(t, { lists, build = null }) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "fork-way-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const wayFile = path.join(dir, "way.json");
+  writeFileSync(wayFile, JSON.stringify({ build }));
+  const cancelled = [];
+  const deleted = [];
   let handle = null;
   await startGithubCheck({
     root: "/",
@@ -554,19 +560,42 @@ test("a check stopped while its run is still being looked for cancels that run, 
     stamp,
     log: () => {},
     force: true,
+    wayFile,
     findAttempts: 1,
     onStart: (started) => (handle = started),
-    // The search has found nothing yet when the stop comes.
-    runGh: () => ({ ok: true, out: "[]", err: "" }),
-    pause: () => handle.cleanup(),
-    runGhNow: (args) => {
-      asked.push(args);
-      return { ok: true, out: JSON.stringify([olderRun, ourRun]), err: "" };
+    runGh: (args) => {
+      // The stop ends the call that starts the run, which GitHub has taken already.
+      if (args[0] === "workflow") handle.cleanup();
+      return { ok: true, out: "[]", err: "" };
     },
-    runGit: () => ({ status: 0, stdout: "", stderr: "" }),
+    pause: () => {},
+    lookAgainMs: 1,
+    runGhNow: (args) => {
+      if (args[1] === "cancel") cancelled.push(Number(args[2]));
+      return { ok: true, out: JSON.stringify(lists.shift() ?? []), err: "" };
+    },
+    runGit: (args) => {
+      if (args.includes("--delete")) deleted.push(args.at(-1));
+      return { status: 0, stdout: "", stderr: "" };
+    },
   });
-  const cancelled = asked.filter((args) => args[1] === "cancel").map((args) => args[2]);
-  assert.deepEqual(cancelled, [String(ourRun.databaseId)]);
+  return { cancelled, deleted };
+}
+
+test("a check stopped before its run is known cancels that run, and no other", async (t) => {
+  const { cancelled, deleted } = await stopEarly(t, {
+    lists: [[olderRun], [ourRun, olderRun]],
+  });
+  assert.deepEqual(cancelled, [ourRun.databaseId]);
+  assert.deepEqual(deleted, [`fork-check/${stamp}`]);
+});
+
+test("a stopped check leaves its run and branch to the fork build that has joined it", async (t) => {
+  const { cancelled, deleted } = await stopEarly(t, {
+    lists: [[ourRun]],
+    build: ourRun.databaseId,
+  });
+  assert.deepEqual([cancelled, deleted], [[], []]);
 });
 
 test("rule: a full run is beside no other check, and ends with what its tests said", async (t) => {
