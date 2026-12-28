@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
@@ -354,6 +355,27 @@ test("hiding a running chat ends an agent CLI's wait on it and drops it from its
   } finally {
     stop();
   }
+});
+
+// agent-home's hooks list a chat's subagents this way, from the chat's own shell.
+test("a list filtered by a hidden parent is empty, as for an id nobody has", async () => {
+  const hidden = await owner.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Coach",
+    hiddenFromAgents: true,
+  });
+  const childrenOf = async (client: DaemonClient, parent: string) =>
+    (await client.fetchAgents({ filter: { labels: { [PARENT_AGENT_ID_LABEL]: parent } } })).entries;
+  await owner.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Builder",
+    labels: { [PARENT_AGENT_ID_LABEL]: hidden.id },
+  });
+  expect(await childrenOf(owner, hidden.id)).toHaveLength(1);
+  expect(await childrenOf(ctx.client, hidden.id)).toEqual([]);
+  expect(await childrenOf(ctx.client, randomUUID())).toEqual([]);
 });
 
 test("no agent schedules a prompt into a hidden chat, or learns that it exists by trying", async () => {

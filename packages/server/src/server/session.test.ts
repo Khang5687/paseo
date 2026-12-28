@@ -8649,7 +8649,7 @@ test("an agent's client that follows a chat's queue hears nothing once the owner
       agentManager: { getAgent: () => undefined },
       agentStorage: {
         get: async () => createStoredAgentRecord({ id: "agent-1", cwd: "/tmp/repo" }),
-        isHiddenFromAgents: () => hidden,
+        isHiddenFromAgents: (id) => hidden && id === "agent-1",
         hasHiddenChats: () => hidden,
       },
     });

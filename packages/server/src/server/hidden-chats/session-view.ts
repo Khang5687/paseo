@@ -1,6 +1,11 @@
 import type { WSClientType } from "@getpaseo/protocol/daemon-clients";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.js";
-import { scrubHiddenAgents, type AgentView } from "./agent-view.js";
+import {
+  findHiddenId,
+  scrubHiddenAgents,
+  type AgentView,
+  type HiddenIdRule,
+} from "./agent-view.js";
 
 /**
  * Sockets agents use (docs/hidden-chats.md): the `paseo` CLI an agent runs, agent-home's scripts,
@@ -70,32 +75,23 @@ export class HiddenChatWaits {
   }
 }
 
-// The last two say who sends. Nothing on such a socket proves it is that chat, so a hidden chat
-// sends and asks with its agent tools, which the daemon ties to the chat.
-const INBOUND_AGENT_KEYS = [
-  "agentId",
-  "parentAgentId",
-  "subagentId",
-  "targetAgentId",
-  "sourceAgentId",
-  "askerAgentId",
-] as const;
-
-/** The hidden chat an agent-facing request names, if any; the request then answers "not found". */
+/**
+ * The hidden chat an agent-facing request names, if any; the request then answers "not found". It
+ * looks at every field, whatever its name, so a new one needs no rule here. That includes who sends:
+ * nothing on such a socket proves it is that chat, so a hidden chat sends and asks with its agent
+ * tools, which the daemon ties to the chat.
+ */
 export function hiddenAgentInRequest(msg: SessionInboundMessage, view: AgentView): string | null {
-  // A sync request, such as one for a chat's queue, names the chat in `args`.
-  const holders: object[] = "args" in msg && msg.args ? [msg, msg.args] : [msg];
-  for (const holder of holders) {
-    for (const key of INBOUND_AGENT_KEYS) {
-      const id: unknown = Reflect.get(holder, key);
-      if (typeof id === "string" && view.hides(id.trim())) return id.trim();
-    }
+  // These answer for themselves, with what an id nobody has gets, so trying ids finds no hidden chat.
+  switch (msg.type) {
+    case "schedule/create":
+      return findHiddenId("agentId" in msg.target ? { ...msg, target: null } : msg, view);
+    case "fetch_agents_request":
+    case "fetch_agent_history_request":
+      return findHiddenId({ ...msg, filter: null }, view);
+    default:
+      return findHiddenId(msg, view);
   }
-  const ids = "agentIds" in msg ? msg.agentIds : undefined;
-  if (Array.isArray(ids)) {
-    for (const id of ids) if (typeof id === "string" && view.hides(id.trim())) return id.trim();
-  }
-  return null;
 }
 
 export const OWNER_ONLY = "Only the owner's app can do this";
@@ -106,11 +102,13 @@ export function agentSocketRefusal(
   view: Pick<SocketAgentView, "hides" | "isAgentFacing">,
 ): { error: string; code: string } | null {
   if (!view.isAgentFacing()) return null;
-  const hiddenAgentId = hiddenAgentInRequest(msg, view);
-  if (hiddenAgentId) return { error: `Agent not found: ${hiddenAgentId}`, code: "agent_not_found" };
   // A workspace create carries its first agent's create inside it.
   const agent = "agent" in msg ? msg.agent : undefined;
-  return createRefusal(msg, view) ?? createRefusal(agent, view);
+  const refused = createRefusal(msg, view) ?? createRefusal(agent, view);
+  if (refused) return refused;
+  const hiddenAgentId = hiddenAgentInRequest(msg, view);
+  if (!hiddenAgentId) return null;
+  return { error: `Agent not found: ${hiddenAgentId}`, code: "agent_not_found" };
 }
 
 /**
@@ -131,35 +129,75 @@ function createRefusal(create: unknown, view: AgentView): { error: string; code:
 
 /**
  * News an agent-facing socket must not hear: an unrequested message (an update, a stream event)
- * about a hidden chat. Replies and the progress of the socket's own creates (keyed by
- * `idempotencyKey`) pass: a request that names a hidden chat or would start one is refused before
- * it runs (agentSocketRefusal).
+ * about a hidden chat, so one that still names it once scrubHiddenChats took out its list items and
+ * links.
  *
  * An `agent_update` remove passes: the agent updates service sends one about a hidden chat only
  * when the owner hides it (Session.announceHiddenToAgents), so the socket drops a chat it knew.
  */
 export function isNewsAboutHiddenChat(msg: SessionOutboundMessage, view: AgentView): boolean {
   if (msg.type === "agent_update" && msg.payload.kind === "remove") return false;
-  const payload = "payload" in msg ? msg.payload : undefined;
-  if (!payload || typeof payload !== "object") return false;
-  if ("requestId" in payload || "idempotencyKey" in payload) return false;
-  if ("agentId" in payload && typeof payload.agentId === "string" && view.hides(payload.agentId))
-    return true;
-  const agent = "agent" in payload ? payload.agent : undefined;
-  return Boolean(
-    agent &&
-    typeof agent === "object" &&
-    "id" in agent &&
-    typeof agent.id === "string" &&
-    view.hides(agent.id),
-  );
+  return replyTo(msg) === null && findHiddenId(scrubHiddenChats(msg, view), view) !== null;
 }
 
-/** A message with hidden chats left out of its lists and links (see scrubHiddenAgents). */
+/** News to every client that also names the request, or the permission question, behind it. */
+const NEWS_WITH_REQUEST_ID: ReadonlySet<SessionOutboundMessage["type"]> = new Set([
+  "agent_permission_resolved",
+  "agent_archived",
+  "agent_deleted",
+]);
+
+/** The request a message answers; null for news. */
+function replyTo(msg: SessionOutboundMessage): string | null {
+  if (NEWS_WITH_REQUEST_ID.has(msg.type)) return null;
+  const payload = "payload" in msg ? msg.payload : undefined;
+  if (!payload || typeof payload !== "object" || !("requestId" in payload)) return null;
+  return typeof payload.requestId === "string" ? payload.requestId : null;
+}
+
+/** What a message can be about: a hidden id here is not a link that can go. */
+const SUBJECT_KEYS: ReadonlySet<string> = new Set([
+  "id",
+  "agentId",
+  "parentAgentId",
+  "authorAgentId",
+]);
+/** Links the protocol lets a message leave out, but not set to null. */
+const OPTIONAL_KEYS: ReadonlySet<string> = new Set(["ownerAgentId", "pausedBy"]);
+
+/**
+ * A new field that holds a chat's id gets null, so it never shows it. every-field.test.ts sends a
+ * hidden id through every field of every message, and fails when a client could not read the rest.
+ */
+const socketRule: HiddenIdRule = (key, inContent) => {
+  if (OPTIONAL_KEYS.has(key)) return "cut";
+  return SUBJECT_KEYS.has(key) && !inContent ? "keep" : "null";
+};
+
+/**
+ * A message with hidden chats left out of its lists and links (see scrubHiddenAgents). A reply about
+ * one becomes "not found": the owner hid the chat while its request ran.
+ */
 export function scrubHiddenChats(
   msg: SessionOutboundMessage,
   view: AgentView,
 ): SessionOutboundMessage {
-  // scrubHiddenAgents only removes list items and link fields, so the message keeps its type.
-  return scrubHiddenAgents(msg, view) as SessionOutboundMessage;
+  // The rules keep a message readable by its own schema.
+  const scrubbed = scrubHiddenAgents(msg, view, socketRule) as SessionOutboundMessage;
+  const requestId = replyTo(scrubbed);
+  if (requestId === null || findHiddenId(scrubbed, view) === null) return scrubbed;
+  return {
+    type: "rpc_error",
+    payload: {
+      requestId,
+      requestType: requestTypeOf(scrubbed.type),
+      error: "Agent not found",
+      code: "agent_not_found",
+    },
+  };
+}
+
+/** The request a reply's name stands for: `x.response`, `x_response` and `x/y/response`. */
+function requestTypeOf(replyType: string): string {
+  return replyType.replace(/([._])response$/, "$1request").replace(/\/response$/, "");
 }
