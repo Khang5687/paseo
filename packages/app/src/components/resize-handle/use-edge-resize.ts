@@ -1,10 +1,18 @@
 import { useCallback, useMemo, useState } from "react";
-import { Gesture } from "react-native-gesture-handler";
+import type { LayoutChangeEvent } from "react-native";
+import { Gesture, type GestureType } from "react-native-gesture-handler";
 import { useSharedValue, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useStableEvent } from "@/hooks/use-stable-event";
-import type { ResizeDrag } from "./handle";
-import { RESIZE_ACTIVATION_OFFSET, RESIZE_FAIL_OFFSET, type ResizeEdge } from "./geometry";
+import {
+  HANDLE_SLOP,
+  isLevelWithGrip,
+  RESIZE_ACTIVATION_OFFSET,
+  RESIZE_FAIL_OFFSET,
+  resolveEdgeGrabStrip,
+  type ResizeEdge,
+} from "./geometry";
 
 export interface EdgeResizeInput {
   /** The side of the panel that moves. */
@@ -23,8 +31,18 @@ export interface EdgeResize {
   /** The settled width, which the panel draws while no drag owns it. */
   width: number;
   enabled: boolean;
-  drag: ResizeDrag;
-  /** The handle is held, whether or not the pointer has moved far enough to resize. */
+  gesture: GestureType;
+  /**
+   * What the gesture goes on. A mouse grabs the handle. A finger drags the panel itself, from the
+   * strip under the grip: a grip that took the touch would keep taps from the buttons below it.
+   */
+  grabs: "handle" | "panel";
+  /** Reports the panel's size, which places the strip a finger can grab. */
+  onPanelLayout: (event: LayoutChangeEvent) => void;
+  /**
+   * The handle is held. A mouse holds it from the press on; a finger once it drags, since until
+   * then the touch may be a tap on what lies under the grip.
+   */
   pressed: boolean;
   /** A drag owns the width: draw `dragWidth` instead of the settled width. */
   dragging: boolean;
@@ -46,6 +64,14 @@ export function useEdgeResize({
   clampWidth,
   onResize,
 }: EdgeResizeInput): EdgeResize {
+  const grabs = usePointerCapabilities().finePointer ? "handle" : "panel";
+  const panelHeight = useSharedValue(0);
+  const onPanelLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      panelHeight.value = event.nativeEvent.layout.height;
+    },
+    [panelHeight],
+  );
   const dragWidth = useSharedValue(width);
   const pressX = useSharedValue(0);
   /** The settled width the current drag started from. */
@@ -81,33 +107,65 @@ export function useEdgeResize({
       "worklet";
       dragWidth.value = clampWidth(baseWidth.value + growth * (event.absoluteX - pressX.value));
     };
-    return (
-      Gesture.Pan()
+    const pan = Gesture.Pan()
+      .onBegin((event) => {
+        pressX.value = event.absoluteX;
+        if (grabs === "handle") scheduleOnRN(press);
+      })
+      // Movement across the handle only, so a finger dragging down the touch grip scrolls the
+      // panel instead of resizing.
+      .activeOffsetX([-RESIZE_ACTIVATION_OFFSET, RESIZE_ACTIVATION_OFFSET])
+      .failOffsetY([-RESIZE_FAIL_OFFSET, RESIZE_FAIL_OFFSET])
+      .onStart((event) => {
+        baseWidth.value = width;
+        follow(event);
+        if (grabs === "panel") scheduleOnRN(press);
+        scheduleOnRN(setDraggedFrom, width);
+      })
+      .onUpdate(follow)
+      .onEnd((_event, success) => {
+        scheduleOnRN(commit, dragWidth.value, baseWidth.value, success);
+      })
+      .onFinalize(() => {
+        scheduleOnRN(release);
+      });
+    if (grabs === "handle") {
+      return pan
         .enabled(enabled)
-        .hitSlop({ left: 8, right: 8, top: 0, bottom: 0 })
-        .onBegin((event) => {
-          pressX.value = event.absoluteX;
-          scheduleOnRN(press);
-        })
-        // Movement across the handle only, so a finger dragging down the touch grip scrolls the
-        // panel instead of resizing.
-        .activeOffsetX([-RESIZE_ACTIVATION_OFFSET, RESIZE_ACTIVATION_OFFSET])
-        .failOffsetY([-RESIZE_FAIL_OFFSET, RESIZE_FAIL_OFFSET])
-        .onStart((event) => {
-          baseWidth.value = width;
-          follow(event);
-          scheduleOnRN(setDraggedFrom, width);
-        })
-        .onUpdate(follow)
-        .onEnd((_event, success) => {
-          scheduleOnRN(commit, dragWidth.value, baseWidth.value, success);
-        })
-        .onFinalize(() => {
-          scheduleOnRN(release);
-        })
-    );
-  }, [baseWidth, clampWidth, commit, dragWidth, edge, enabled, press, pressX, release, width]);
-  const drag = useMemo(() => ({ gesture }), [gesture]);
+        .hitSlop({ left: HANDLE_SLOP, right: HANDLE_SLOP, top: 0, bottom: 0 });
+    }
+    return pan.hitSlop(resolveEdgeGrabStrip(edge)).onTouchesDown((event, stateManager) => {
+      if (event.numberOfTouches !== 1) return;
+      // Decided here and not by `.enabled()`: on Android a handler that was disabled and enabled
+      // again stays dead (RNGH 2.32), and a panel changes between dock and overlay while mounted.
+      if (!enabled || !isLevelWithGrip(event.allTouches[0].y, panelHeight.value)) {
+        stateManager.fail();
+      }
+    });
+  }, [
+    baseWidth,
+    clampWidth,
+    commit,
+    dragWidth,
+    edge,
+    enabled,
+    grabs,
+    panelHeight,
+    press,
+    pressX,
+    release,
+    width,
+  ]);
 
-  return { edge, width, enabled, drag, pressed, dragging, dragWidth };
+  return {
+    edge,
+    width,
+    enabled,
+    gesture,
+    grabs,
+    onPanelLayout,
+    pressed,
+    dragging,
+    dragWidth,
+  };
 }

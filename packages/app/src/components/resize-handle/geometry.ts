@@ -21,6 +21,8 @@ export const SCROLLBAR_EDGE_HANDLE_WIDTH = 5;
 export const DIVIDER_HANDLE_WIDTH = 10;
 export const TOUCH_HANDLE_WIDTH = 24;
 export const TOUCH_HANDLE_HEIGHT = 88;
+/** How far beside its target a grip still takes a press. */
+export const HANDLE_SLOP = 8;
 
 /**
  * A finger resting on the grip drifts before it commits. Requiring movement across the handle
@@ -64,6 +66,21 @@ export function resolvePointerHandleGeometry(
     offset: 0,
     thickness: scrollbarOnEdge ? SCROLLBAR_EDGE_HANDLE_WIDTH : POINTER_HANDLE_WIDTH,
   };
+}
+
+/**
+ * The strip of a panel where a finger can start to drag its edge, as a gesture's `hitSlop`. The
+ * gesture sits on the whole panel, so a tap in the strip still reaches what lies there.
+ */
+export function resolveEdgeGrabStrip(edge: ResizeEdge) {
+  const width = TOUCH_HANDLE_WIDTH + 2 * HANDLE_SLOP;
+  return edge === "left" ? { left: HANDLE_SLOP, width } : { right: HANDLE_SLOP, width };
+}
+
+/** Whether a point `y` down a panel is level with the grip on its edge. */
+export function isLevelWithGrip(y: number, panelHeight: number): boolean {
+  "worklet";
+  return Math.abs(y - panelHeight / 2) <= TOUCH_HANDLE_HEIGHT / 2;
 }
 
 /** A finger's hit area, a target part way along the line. */
