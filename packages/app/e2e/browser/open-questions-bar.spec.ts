@@ -3,6 +3,7 @@ import { expect, test, type Page } from "../support/fixtures";
 import { primeAdditionalPage } from "../support/helpers/archive-tab";
 import { composerLocator } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { waitForSettledRow } from "../support/helpers/sheet-layout";
 
 // The questions bar: an agent's ❓ questions become cards above the composer, one Send answers the
 // answered ones in one message, and a half answer shows on a second device. Driven by taps.
@@ -53,6 +54,15 @@ async function seedQuestions(prefix: string) {
   return workspace;
 }
 
+/**
+ * On a phone the questions slide up in a sheet, which holds its list at the top until it rests. A
+ * tap before that makes Playwright scroll the list, and the list is back before the tap lands.
+ */
+async function tapQuestionsPill(page: Page) {
+  await page.getByTestId("open-questions-pill").tap();
+  await waitForSettledRow(page.getByTestId("open-questions-send"));
+}
+
 async function openQuestions(page: Page) {
   const pill = page.getByTestId("open-questions-pill");
   await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
@@ -94,7 +104,7 @@ for (const { width, height, touch } of [
         await pill.click();
         const send = page.getByTestId("open-questions-send");
         const summary = page.getByTestId("open-questions-summary");
-        await expect(send).toBeInViewport({ ratio: 1 });
+        await waitForSettledRow(send);
         await expect(summary).toBeInViewport({ ratio: 1 });
 
         // The last card scrolls all the way out from under the row.
@@ -123,7 +133,7 @@ test.describe("phone width", () => {
       await openAgentRoute(page, workspace);
       const pill = page.getByTestId("open-questions-pill");
       await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
-      await pill.tap();
+      await tapQuestionsPill(page);
 
       await page.getByTestId("open-question-Q100-pick").tap();
       await expect(page.getByTestId("open-question-Q100-answered")).toBeVisible();
@@ -169,7 +179,7 @@ test.describe("phone width, All picks", () => {
       await openAgentRoute(page, workspace);
       const pill = page.getByTestId("open-questions-pill");
       await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
-      await pill.tap();
+      await tapQuestionsPill(page);
 
       const words = page.getByTestId("open-question-Q104-text");
       await words.fill("round chips first");
@@ -208,7 +218,7 @@ test.describe("phone width, taking an answer back", () => {
       await openAgentRoute(page, workspace);
       const pill = page.getByTestId("open-questions-pill");
       await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
-      await pill.tap();
+      await tapQuestionsPill(page);
 
       await page.getByTestId("open-question-Q100-pick").tap();
       await expect(page.getByTestId("open-question-Q100-answered")).toBeVisible();
