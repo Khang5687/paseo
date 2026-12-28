@@ -3,7 +3,7 @@
 // The measured apps carry no test hooks: the mouse and the screen recording come from screen.swift.
 // Only `calibrate` and `pictures` start them with CDP or the test driver, to learn where things are.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -794,7 +794,65 @@ async function profile() {
   await client.close();
 }
 
+const crashes = () => {
+  const dir = path.join(process.env.HOME, "Library/Logs/DiagnosticReports");
+  return existsSync(dir) ? readdirSync(dir).filter((file) => file.endsWith(".ips")) : [];
+};
+/** What Cmd+Q does, quiet and while a chat writes, and whether the app crashes on the way. */
+async function quitting() {
+  const client = await connect();
+  const { agentId } = seed.chats.writerOpen;
+  const places = JSON.parse(readFileSync(path.join(out, "places.json"), "utf8"));
+  for (const name of ["electron", "gpui"]) {
+    const { app } = APPS[name];
+    for (const writing of [false, true, false, true, false, true]) {
+      try {
+        await quit(APPS.electron.app);
+        await quit(APPS.gpui.app);
+        const known = crashes().length;
+        await tell("act", "open", "-n", "-a", app);
+        const win = await windowOf(app);
+        await sleep(12_000);
+        const at = places[name].writerOpen;
+        await tell("act", "click", win.x + at.x + at.w / 2, win.y + at.y + at.h / 2);
+        await sleep(3000);
+        if (writing) await client.sendAgentMessage(agentId, "Write for a long time");
+        await sleep(15_000);
+        const before = Boolean(mainPid(app));
+        press("press", "cmd-q");
+        await sleep(2500);
+        await tell("shot", `quit-${name}-${writing ? "writing" : "quiet"}.png`);
+        const once = Boolean(mainPid(app));
+        if (once) press("press", "cmd-q");
+        await sleep(4000);
+        const twice = Boolean(mainPid(app));
+        await sleep(12_000);
+        log(
+          `  quit ${name} ${writing ? "writing" : "quiet"}: running before ${before}, after one press ${once}, after two ${twice}, new crash reports ${crashes().length - known}`,
+        );
+      } catch (error) {
+        log(`  quit ${name}: ${error.stack}`);
+      }
+      await client.cancelAgent(agentId).catch(() => {});
+    }
+  }
+  await client.close();
+}
+
+/** Nothing left over from a job that was stopped. */
+async function clean() {
+  await quit(APPS.electron.app);
+  await quit(APPS.gpui.app);
+  await quit(DRIVER_APP);
+  const client = await connect();
+  for (const { agentId } of Object.values(seed.chats))
+    await client.cancelAgent(agentId).catch(() => {});
+  await client.close();
+}
+
 const phases = {
+  clean,
+  quitting,
   calibrate,
   measure,
   telex,

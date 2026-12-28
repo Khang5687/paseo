@@ -10,7 +10,10 @@ defaults write com.apple.CrashReporter DialogType none
 pkill UserNotificationCenter
 cp ~/Library/Logs/DiagnosticReports/*.ips "$OUT/"
 export PICTURES=0
+run clean
 run plugin off
 run calibrate || exit
 run profile
+run quitting
 run measure 5
+cp ~/Library/Logs/DiagnosticReports/*.ips "$OUT/"
