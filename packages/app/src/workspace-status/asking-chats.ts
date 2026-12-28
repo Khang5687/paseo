@@ -123,11 +123,17 @@ function askOf(
   if (!agent) return { agentId, commandsOnly: workspace.commandsOnly === true, since: Infinity };
   const bucketInput = selectAgentBucketInput(session, agent);
   if (deriveAgentStateBucket(bucketInput) !== "needs_input") return null;
-  const [firstAsked] = openAskTimes(agent);
-  const since = firstAsked ? new Date(firstAsked) : stateEnteredAt(agent, "needs_input");
   return {
     agentId,
     commandsOnly: isAgentWaitingOnlyOnCommands(bucketInput),
-    since: since.getTime(),
+    since: askedSince(agent),
   };
+}
+
+function askedSince(agent: Agent): number {
+  // A permission box has no time of its own, and the agent's moves with every event, which would
+  // change the order between two presses. It comes first: it stops the agent.
+  if (agent.pendingPermissions.length > 0) return -Infinity;
+  const [firstAsked] = openAskTimes(agent);
+  return (firstAsked ? new Date(firstAsked) : stateEnteredAt(agent, "needs_input")).getTime();
 }

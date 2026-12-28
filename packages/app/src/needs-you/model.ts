@@ -387,11 +387,21 @@ export function withoutAnswersOnTheWay(
       return questions.length > 0 ? [{ ...group, questions }] : [];
     });
     if (questionGroups.length > 0 || chat.questionGroups.length === 0) {
-      return [{ ...chat, questionGroups }];
+      return [withoutAnsweredAsker({ ...chat, questionGroups }, chat)];
     }
     const asksMore = chat.permissions.length > 0 || chat.waitingCommands.length > 0;
-    return asksMore ? [{ ...chat, questionGroups }] : [];
+    return asksMore ? [withoutAnsweredAsker({ ...chat, questionGroups }, chat)] : [];
   });
+}
+
+/** "Open chat" goes on to a card still there once he answered all that the asking agent asked. */
+function withoutAnsweredAsker(chat: NeedsYouChat, before: NeedsYouChat): NeedsYouChat {
+  const isAsker = ({ agentId }: { agentId: string }) => agentId === before.askingAgentId;
+  const cards = [...chat.questionGroups, ...chat.permissions];
+  if (cards.length === 0 || cards.some(isAsker) || !before.questionGroups.some(isAsker)) {
+    return chat;
+  }
+  return { ...chat, askingAgentId: undefined };
 }
 
 /** Since when each shown chat waits, as the page last placed it. */

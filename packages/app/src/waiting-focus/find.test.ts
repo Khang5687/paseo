@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messages";
+import { useOutboxStore } from "@/composer/outbox/store";
 import { useSessionStore, type Agent, type SessionState } from "@/stores/session-store";
 import { buildThreadAgentIndex } from "@/subagents/policies";
 import { findWaitingBoxes, findWaitingChat } from "./find";
@@ -16,6 +17,13 @@ const command: AgentOwnerTodo = {
   listedAt: "2026-01-01T10:00:00.000Z",
   commands: [{ label: "C1", code: "ls", info: "bash" }],
 };
+
+const box = {
+  id: "p",
+  provider: "claude",
+  name: "Bash",
+  kind: "tool",
+} as Agent["pendingPermissions"][number];
 
 function showChats(chats: Record<string, Partial<Agent>>): void {
   const agents = new Map(
@@ -37,7 +45,11 @@ function showChats(chats: Record<string, Partial<Agent>>): void {
     agents,
     threadAgents: buildThreadAgentIndex(agents),
     workspaceAgentActivity: new Map(),
-    pendingPermissions: new Map(),
+    pendingPermissions: new Map(
+      [...agents.values()].flatMap(({ id: agentId, pendingPermissions }) =>
+        pendingPermissions.map((request) => [agentId, { key: agentId, agentId, request }] as const),
+      ),
+    ),
     serverInfo: { features: { ownerTodoCommands: true } },
     workspaces: new Map([
       ["w", { id: "w", name: "w", status: "needs_input", statusEnteredAt: null }],
@@ -46,7 +58,12 @@ function showChats(chats: Record<string, Partial<Agent>>): void {
   useSessionStore.setState({ sessions: { omen } });
 }
 
-afterEach(() => useSessionStore.setState({ sessions: {} }));
+const NO_ANSWERS = { entries: {}, waiting: {} };
+
+afterEach(() => {
+  useSessionStore.setState({ sessions: {} });
+  useOutboxStore.setState(NO_ANSWERS);
+});
 
 describe("a waiting workspace", () => {
   test("opens at the chat whose command waits, which has no box", () => {
@@ -61,6 +78,30 @@ describe("a waiting workspace", () => {
       older: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
     });
     expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "older" });
-    expect(findWaitingBoxes(TARGET).map((box) => box.agentId)).toEqual(["older", "newer"]);
+    expect(findWaitingBoxes(TARGET).map(({ agentId }) => agentId)).toEqual(["older", "newer"]);
+  });
+
+  test("goes on to the other question while the first one's answer is on its way", () => {
+    showChats({
+      newer: { openQuestions: [question("2026-01-01T12:00:00.000Z")] },
+      older: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
+    });
+    const sent = { id: "m", serverId: "omen", agentId: "older", questionIds: ["q"], failure: null };
+    useOutboxStore.setState({ entries: { m: sent }, waiting: { m: true } } as never);
+    expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "newer" });
+    expect(findWaitingBoxes(TARGET).map(({ agentId }) => agentId)).toEqual(["newer"]);
+  });
+
+  test("keeps the order of its permission boxes while their agents work on", () => {
+    const order = (first: string, second: string) => {
+      showChats({
+        a: { pendingPermissions: [box], updatedAt: new Date(first) },
+        b: { pendingPermissions: [box], updatedAt: new Date(second) },
+        c: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
+      });
+      return findWaitingBoxes(TARGET).map(({ agentId }) => agentId);
+    };
+    expect(order("2026-01-02T10:00:00.000Z", "2026-01-02T11:00:00.000Z")).toEqual(["a", "b", "c"]);
+    expect(order("2026-01-02T12:00:00.000Z", "2026-01-02T11:00:00.000Z")).toEqual(["a", "b", "c"]);
   });
 });
