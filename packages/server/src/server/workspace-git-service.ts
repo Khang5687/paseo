@@ -1758,7 +1758,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   }
 
   private async readRepository(cwd: string, options?: WorkspaceGitReadOptions) {
-    const identity = await this.readCheckoutIdentity(cwd, options);
+    let identity = await this.readCheckoutIdentity(cwd, options);
+    if (!identity.isGit && !options?.force) {
+      // The answer may be older than the folder's `git init`, so ask Git before refusing.
+      identity = await this.readCheckoutIdentity(cwd, { force: true, reason: "recheck-not-git" });
+    }
     if (!identity.isGit) {
       throw new Error("Create worktree requires a git repository");
     }
