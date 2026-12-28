@@ -1,9 +1,10 @@
-import { useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { StyleSheet as ThemedStyleSheet } from "react-native-unistyles";
 import { ResizeHandle, usePanelGrab, type EdgeResize } from "@/components/resize-handle";
+import { useYieldEdge, YieldEdgeProvider } from "@/components/resize-handle/yield-edge";
 import { isNative } from "@/constants/platform";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { DOCK_DIVIDER_WIDTH } from "./solver";
@@ -72,6 +73,13 @@ export function ResizableDockFrame({
   );
   const panelRef = useRef<View>(null);
   usePanelGrab(panelRef, resize);
+  const { yieldFinger } = resize;
+  // The diff's file tree is such a panel inside the Explorer, so both let go.
+  const yieldOuterEdge = useYieldEdge();
+  const yieldEdge = useCallback(() => {
+    yieldFinger();
+    yieldOuterEdge();
+  }, [yieldFinger, yieldOuterEdge]);
   const containerStyle = useMemo<StyleProp<ViewStyle>>(
     () => [styles.frame, docked && !activeDrag ? inlineUnistylesStyle({ width }) : null, style],
     [activeDrag, docked, style, width],
@@ -83,7 +91,7 @@ export function ResizableDockFrame({
       onLayout={resize.onPanelLayout}
       style={activeDrag ? styles.draggingContent : styles.content}
     >
-      {children}
+      <YieldEdgeProvider value={yieldEdge}>{children}</YieldEdgeProvider>
       {divider ? (
         <View
           pointerEvents="none"

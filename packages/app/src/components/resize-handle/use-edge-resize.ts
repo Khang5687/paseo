@@ -27,6 +27,10 @@ export interface EdgeResizeInput {
 }
 
 export interface EdgeTouchDrag {
+  /** A finger landed on the grip. */
+  land: () => void;
+  /** Whether something in the panel took the finger since it landed. */
+  isTaken: () => boolean;
   /** The finger landed at window x `from` and has moved far enough sideways to resize. */
   start: (from: number) => void;
   move: (x: number) => void;
@@ -48,6 +52,8 @@ export interface EdgeResize {
   gesture: GestureType;
   /** The same drag of the panel for the web, reported by `usePanelGrab`. */
   touch: EdgeTouchDrag;
+  /** Lets go of the finger that is down; see `useYieldEdge`. */
+  yieldFinger: () => void;
   /** Reports the panel's size, which places the strip a finger can grab. */
   onPanelLayout: (event: LayoutChangeEvent) => void;
   /**
@@ -85,6 +91,7 @@ export function useEdgeResize({
   );
   const dragWidth = useSharedValue(width);
   const pressX = useSharedValue(0);
+  const taken = useSharedValue(false);
   /** The settled width the current drag started from. */
   const baseWidth = useSharedValue(width);
   const [pressed, setPressed] = useState(false);
@@ -121,6 +128,13 @@ export function useEdgeResize({
     [baseWidth, clampWidth, dragWidth, edge, pressX],
   );
 
+  const yieldFinger = useCallback(() => {
+    taken.value = true;
+  }, [taken]);
+  const land = useCallback(() => {
+    taken.value = false;
+  }, [taken]);
+  const isTaken = useCallback(() => taken.value, [taken]);
   const start = useStableEvent((from: number) => {
     pressX.value = from;
     baseWidth.value = width;
@@ -133,7 +147,10 @@ export function useEdgeResize({
     commit(dragWidth.value, baseWidth.value, success);
     release();
   });
-  const touch = useMemo(() => ({ start, move, end }), [end, move, start]);
+  const touch = useMemo(
+    () => ({ land, isTaken, start, move, end }),
+    [end, isTaken, land, move, start],
+  );
 
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
@@ -144,7 +161,6 @@ export function useEdgeResize({
       // Movement across the handle only, so a finger dragging down the touch grip scrolls the
       // panel instead of resizing.
       .activeOffsetX([-RESIZE_ACTIVATION_OFFSET, RESIZE_ACTIVATION_OFFSET])
-      .failOffsetY([-RESIZE_FAIL_OFFSET, RESIZE_FAIL_OFFSET])
       .onStart((event) => {
         baseWidth.value = width;
         follow(event.absoluteX);
@@ -163,16 +179,30 @@ export function useEdgeResize({
     if (grabs === "handle") {
       return pan
         .enabled(enabled)
+        .failOffsetY([-RESIZE_FAIL_OFFSET, RESIZE_FAIL_OFFSET])
         .hitSlop({ left: HANDLE_SLOP, right: HANDLE_SLOP, top: 0, bottom: 0 });
     }
-    return pan.hitSlop(resolveEdgeGrabStrip(edge)).onTouchesDown((event, stateManager) => {
-      if (event.numberOfTouches !== 1) return;
-      // Decided here and not by `.enabled()`: on Android a handler that was disabled and enabled
-      // again stays dead (RNGH 2.32), and a panel changes between dock and overlay while mounted.
-      if (!enabled || !isLevelWithGrip(event.allTouches[0].y, panelHeight.value)) {
-        stateManager.fail();
-      }
-    });
+    return (
+      pan
+        // As far down as across, so a scroll that leans stays a scroll.
+        .failOffsetY([-RESIZE_ACTIVATION_OFFSET, RESIZE_ACTIVATION_OFFSET])
+        // A second finger would move the middle point, and the width with it.
+        .maxPointers(1)
+        .hitSlop(resolveEdgeGrabStrip(edge))
+        .onTouchesDown((event, stateManager) => {
+          if (event.numberOfTouches !== 1) return;
+          taken.value = false;
+          // Decided here and not by `.enabled()`: on Android a handler that was disabled and enabled
+          // again stays dead (RNGH 2.32), and a panel changes between dock and overlay while mounted.
+          if (!enabled || !isLevelWithGrip(event.allTouches[0].y, panelHeight.value)) {
+            stateManager.fail();
+          }
+        })
+        // Runs before the pan looks at the same move, so a taken finger never starts a resize.
+        .onTouchesMove((_event, stateManager) => {
+          if (taken.value) stateManager.fail();
+        })
+    );
   }, [
     baseWidth,
     commit,
@@ -185,6 +215,7 @@ export function useEdgeResize({
     press,
     pressX,
     release,
+    taken,
     width,
   ]);
 
@@ -195,6 +226,7 @@ export function useEdgeResize({
     grabs,
     gesture,
     touch,
+    yieldFinger,
     onPanelLayout,
     pressed,
     dragging,

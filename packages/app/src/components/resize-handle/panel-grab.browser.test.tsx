@@ -1,6 +1,7 @@
-import React, { act } from "react";
+import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { View } from "react-native";
+import { GestureDetector } from "react-native-gesture-handler";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cdp, page } from "vitest/browser";
 import {
@@ -11,6 +12,7 @@ import {
 import { ResizableDockFrame } from "@/shell-layout/resizable-dock-frame";
 import { swipe } from "@/test/resize";
 import { useEdgeResize } from "./use-edge-resize";
+import { useYieldEdge, YieldEdgeProvider } from "./yield-edge";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -28,6 +30,7 @@ const LIST = { x: 185, y: 130 };
 
 const SCROLLER_STYLE = { width: "100%", height: "100%", overflow: "auto" } as const;
 const LONG_AND_WIDE_STYLE = { width: 800, height: 800 };
+const GESTURE_PANEL_STYLE = { width: 200, height: 200 } as const;
 const BUTTON_STYLE = { position: "absolute", top: 62, right: 0, width: 36, height: 36 } as const;
 
 let root: Root;
@@ -59,7 +62,23 @@ function stopPointerDown(button: HTMLButtonElement | null) {
   button?.addEventListener("pointerdown", (event) => event.stopPropagation());
 }
 
-function Panel({ enabled }: { enabled: boolean }) {
+let takeFinger = () => {};
+
+/** Stands for a row in the panel; `takeFinger` picks it up. */
+function Row() {
+  takeFinger = useYieldEdge();
+  return null;
+}
+
+/** Picks the row up right after the next touch lands. */
+function pickUpOnNextTouch() {
+  host.addEventListener("pointerdown", () => setTimeout(takeFinger, 0), {
+    capture: true,
+    once: true,
+  });
+}
+
+function useTestResize(enabled: boolean) {
   const resize = useEdgeResize({
     edge: "right",
     width: 200,
@@ -71,6 +90,25 @@ function Panel({ enabled }: { enabled: boolean }) {
     onResize,
   });
   if (resize.pressed) onHeld();
+  return resize;
+}
+
+/** The panel as iOS and Android have it: a gesture, and no touch events of the browser. */
+function GesturePanel() {
+  const resize = useTestResize(true);
+  return (
+    <GestureDetector gesture={resize.gesture}>
+      <View onLayout={resize.onPanelLayout} style={GESTURE_PANEL_STYLE}>
+        <YieldEdgeProvider value={resize.yieldFinger}>
+          <Row />
+        </YieldEdgeProvider>
+      </View>
+    </GestureDetector>
+  );
+}
+
+function Panel({ enabled }: { enabled: boolean }) {
+  const resize = useTestResize(enabled);
   return (
     <View>
       <ResizableDockFrame docked resize={resize} resizeHandleTestID="handle">
@@ -80,18 +118,19 @@ function Panel({ enabled }: { enabled: boolean }) {
         <button ref={stopPointerDown} type="button" onClick={onPress} style={BUTTON_STYLE}>
           Menu
         </button>
+        <Row />
       </ResizableDockFrame>
     </View>
   );
 }
 
-async function render({ pointer = TOUCH, enabled = true } = {}) {
+async function render({
+  pointer = TOUCH,
+  enabled = true,
+  panel = <Panel enabled={enabled} />,
+}: { pointer?: PointerCapabilitiesSource; enabled?: boolean; panel?: ReactNode } = {}) {
   await act(async () =>
-    root.render(
-      <PointerCapabilitiesProvider value={pointer}>
-        <Panel enabled={enabled} />
-      </PointerCapabilitiesProvider>,
-    ),
+    root.render(<PointerCapabilitiesProvider value={pointer}>{panel}</PointerCapabilitiesProvider>),
   );
   for (const mock of [onPress, onResize, onHeld]) mock.mockClear();
 }
@@ -152,17 +191,38 @@ it("resizes on a drag that starts on the button, and does not press it", async (
   await expect.poll(() => onPress.mock.calls.length).toBe(1);
 });
 
-it("lets go when something else takes the finger", async () => {
+it("leaves the finger to a row that was picked up, until the next touch", async () => {
   await render();
-  const button = host.querySelector("button")!;
-  // A row that is picked up captures the pointer.
-  button.addEventListener("pointerdown", (event) => {
-    setTimeout(() => list().setPointerCapture(event.pointerId), 0);
-  });
 
-  await swipe([BUTTON, BUTTON, BUTTON, ...path(BUTTON, { x: 100, y: 0 })]);
+  pickUpOnNextTouch();
+  await swipe([BUTTON, BUTTON, ...path(BUTTON, { x: 100, y: 0 })]);
+  await settle();
+  expect(onHeld).not.toHaveBeenCalled();
+  expect(onResize).not.toHaveBeenCalled();
+
+  await swipe(path(BUTTON, { x: 100, y: 0 }));
+  await expect.poll(() => onResize.mock.calls.length).toBe(1);
+});
+
+it("lets go of a resize when a row takes the finger halfway", async () => {
+  await render();
+  onHeld.mockImplementationOnce(() => setTimeout(takeFinger, 0));
+
+  await swipe(path(BUTTON, { x: 200, y: 0 }));
   await settle();
 
+  expect(onHeld).toHaveBeenCalled();
+  expect(onResize).not.toHaveBeenCalled();
+  expect(list().getBoundingClientRect().width).toBe(200);
+});
+
+it("scrolls the list on a drag down that leans sideways", async () => {
+  await render();
+
+  await swipe(path(LIST, { x: -70, y: -90 }));
+
+  await expect.poll(() => list().scrollTop).toBeGreaterThan(0);
+  await settle();
   expect(onHeld).not.toHaveBeenCalled();
   expect(onResize).not.toHaveBeenCalled();
 });
@@ -208,6 +268,38 @@ it("resizes after the panel could not be resized for a while", async () => {
 
   await render();
   await swipe(path(BUTTON, { x: 100, y: 0 }));
+  await expect.poll(() => onResize.mock.calls.length).toBe(1);
+});
+
+it("resizes with the gesture of iOS and Android", async () => {
+  await render({ panel: <GesturePanel /> });
+
+  await swipe(path(LIST, { x: 100, y: 0 }));
+
+  await expect.poll(() => onResize.mock.calls.length).toBe(1);
+  expect(onResize.mock.calls[0][0]).toBeCloseTo(300, -1);
+});
+
+it("does not resize with that gesture on a drag down that leans sideways", async () => {
+  await render({ panel: <GesturePanel /> });
+
+  await swipe(path(LIST, { x: -70, y: -90 }));
+  await settle();
+
+  expect(onHeld).not.toHaveBeenCalled();
+  expect(onResize).not.toHaveBeenCalled();
+});
+
+it("leaves the finger to a row with that gesture, until the next touch", async () => {
+  await render({ panel: <GesturePanel /> });
+
+  pickUpOnNextTouch();
+  await swipe([LIST, LIST, ...path(LIST, { x: 100, y: 0 })]);
+  await settle();
+  expect(onHeld).not.toHaveBeenCalled();
+  expect(onResize).not.toHaveBeenCalled();
+
+  await swipe(path(LIST, { x: 100, y: 0 }));
   await expect.poll(() => onResize.mock.calls.length).toBe(1);
 });
 

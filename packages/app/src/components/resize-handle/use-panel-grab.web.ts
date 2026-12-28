@@ -31,7 +31,7 @@ export function usePanelGrab(
   useEffect(() => {
     const panel = panelRef.current as unknown as HTMLElement | null;
     if (!grabbable || !panel) return;
-    let from: { x: number; y: number; target: EventTarget } | null = null;
+    let from: { x: number; y: number } | null = null;
     let resizing = false;
     const finish = (success: boolean) => {
       from = null;
@@ -44,10 +44,15 @@ export function usePanelGrab(
       finish(false);
       const [touch] = event.touches;
       if (event.touches.length > 1 || !isOnGrip(touch, panel, edge)) return;
-      from = { x: touch.clientX, y: touch.clientY, target: touch.target };
+      from = { x: touch.clientX, y: touch.clientY };
+      drag.land();
     };
     const handleMove = (event: TouchEvent) => {
       if (!from) return;
+      if (drag.isTaken()) {
+        finish(false);
+        return;
+      }
       const [touch] = event.touches;
       if (!resizing) {
         const acrossBy = Math.abs(touch.clientX - from.x);
@@ -70,21 +75,15 @@ export function usePanelGrab(
       finish(true);
     };
     const handleCancel = () => finish(false);
-    // A row that was picked up to be moved takes the finger for itself.
-    const handleCapture = (event: PointerEvent) => {
-      if (from && event.target !== from.target) finish(false);
-    };
     panel.addEventListener("touchstart", handleStart, { passive: true });
     panel.addEventListener("touchmove", handleMove, { passive: false });
     panel.addEventListener("touchend", handleEnd, { passive: false });
     panel.addEventListener("touchcancel", handleCancel);
-    panel.addEventListener("gotpointercapture", handleCapture);
     return () => {
       panel.removeEventListener("touchstart", handleStart);
       panel.removeEventListener("touchmove", handleMove);
       panel.removeEventListener("touchend", handleEnd);
       panel.removeEventListener("touchcancel", handleCancel);
-      panel.removeEventListener("gotpointercapture", handleCapture);
       finish(false);
     };
   }, [drag, edge, grabbable, panelRef]);

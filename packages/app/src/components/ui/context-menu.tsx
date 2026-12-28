@@ -20,6 +20,7 @@ import {
   type ViewProps,
   type ViewStyle,
 } from "react-native";
+import { useYieldEdge } from "@/components/resize-handle/yield-edge";
 import { isWeb } from "@/constants/platform";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import {
@@ -182,6 +183,7 @@ export function ContextMenuTrigger({
   }
 >): ReactElement {
   const ctx = useMenuContext("ContextMenuTrigger");
+  const yieldEdge = useYieldEdge();
   const { finePointer } = usePointerCapabilities();
   const menuConfig = useContext(ContextMenuConfigContext);
 
@@ -194,6 +196,7 @@ export function ContextMenuTrigger({
       if (!shouldEnableOnThisPlatform || disabled) return;
       const point = coerceEventPoint(event);
       if (!point) return;
+      yieldEdge();
 
       ctx.setAnchorRect({
         x: point.pageX,
@@ -203,7 +206,7 @@ export function ContextMenuTrigger({
       });
       ctx.setOpen(true);
     },
-    [ctx, disabled, shouldEnableOnThisPlatform],
+    [ctx, disabled, shouldEnableOnThisPlatform, yieldEdge],
   );
 
   const handleRef = useCallback(

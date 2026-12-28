@@ -99,4 +99,22 @@ test("a row's menu button under the sidebar's grip takes taps, and a drag from i
     await page.waitForTimeout(300);
     expect(await sidebarEdge(page)).toBe(widened);
   });
+
+  await test.step("a row that is held, then moved sideways, leaves the width alone", async () => {
+    const widened = await sidebarEdge(page);
+    const input = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove", x: number) =>
+      input.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: [{ x: point.x + 64 + x, y: point.y }],
+      });
+    await touch("touchStart", 0);
+    // Rows are picked up after 180 ms.
+    await page.waitForTimeout(500);
+    for (let x = 8; x <= 64; x += 8) await touch("touchMove", x);
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await input.detach();
+    await page.waitForTimeout(500);
+    expect(await sidebarEdge(page)).toBe(widened);
+  });
 });
