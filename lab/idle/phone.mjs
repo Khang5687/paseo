@@ -301,6 +301,160 @@ async function checks(variant, client) {
     return { opened, closed: await row(), pictures };
   });
 }
+/** Asks again until the app answers: it may still be starting or waking. */
+async function askSoon(name, args, ms = 60_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try {
+      const value = await Promise.race([ask(name, args), sleep(3000).then(() => "late")]);
+      if (value !== "late" && value !== null) return value;
+    } catch {
+      // The old connection of an ended app.
+    }
+    await sleep(100);
+  }
+  return null;
+}
+/** Long away, screen off, and taps on a push; after each he types at once and sends. */
+async function returns(variant, client) {
+  const saved = `/data/data/${APP}/shared_prefs/paseo-ready-at-push.xml`;
+  const pid = () => shell(`pidof ${APP} || true`).trim();
+  const shot = (name) =>
+    writeFileSync(`${out}/${variant}-${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  const newMessage = async (chat) => {
+    const words = `NEWS${Date.now()}`;
+    await client.sendAgentMessage(chat.agentId, `${words}: emit 1 coalesced agent stream updates`);
+    await client.waitForFinish(chat.agentId, 60_000);
+    return words;
+  };
+  const push = (chat, reason) => ({ serverId, workspaceId: chat.workspaceId, agentId: chat.agentId, reason });
+  const tapPush = (chat, reason) =>
+    shell(
+      `am start -n ${APP}/.MainActivity --es google.message_id lab-${Date.now()} --es body '${JSON.stringify(push(chat, reason))}' > /dev/null`,
+    );
+  const end = async () => {
+    away();
+    await sleep(4000);
+    shell(`am kill ${APP}`);
+    await sleep(2000);
+    if (pid()) throw new Error("the app is still there");
+  };
+  /** From the way back in: the chat with its news, words typed and sent, the sidebar, an animation. */
+  const step = async (name, chat, words, enter) => {
+    const row = { variant, part: `return: ${name}` };
+    try {
+      const at = phoneClock();
+      await enter();
+      const front = async () => {
+        const giveUp = Date.now() + 60_000;
+        while (Date.now() < giveUp) {
+          if (String(await askSoon("front", {}, 5000)).includes(chat.workspaceId)) return true;
+          await sleep(100);
+        }
+        return false;
+      };
+      row.rightChat = await front();
+      const seen = await askSoon("shown", { words }, 40_000);
+      row.newsMs = seen ? seen - at : "never";
+      shot(`${name.replace(/\W+/g, "-")}-back`);
+      const box = await askSoon("spot", { id: "message-input-root" });
+      tap({ x: box.x, y: box.y - 12 });
+      await sleep(600);
+      const typed = `TYPED${Date.now()}`;
+      shell(`input text '${typed}:%semit%s1%scoalesced%sagent%sstream%supdates'`);
+      const send = await askSoon("spot", { label: "Send message" }, 15_000);
+      if (!send) throw new Error("no send button after typing");
+      row.keyboard = /mInputShown=true/.test(shell("dumpsys input_method"));
+      shot(`${name.replace(/\W+/g, "-")}-typed`);
+      const sentAt = phoneClock();
+      const own = ask("shown", { words: typed });
+      tap(send);
+      const shownAt = await own;
+      row.sentMs = shownAt ? shownAt - sentAt : "never";
+      // What stands in Android's own views, not what React believes.
+      const views = shell("uiautomator dump /sdcard/u.xml > /dev/null 2>&1; cat /sdcard/u.xml")
+        .split("<node ")
+        .filter((node) => node.includes(typed));
+      row.onScreen = views.some((node) => !node.includes("EditText"));
+      row.boxIsEmpty = !views.some((node) => node.includes("EditText"));
+      if (/mInputShown=true/.test(shell("dumpsys input_method"))) shell("input keyevent BACK");
+      await sleep(1500);
+      const rows = async () =>
+        (await ask("where", { start: "sidebar-workspace-row-" })).filter(({ x }) => x > 0 && x < 411).length;
+      const menu = (await ask("spot", { id: "menu-button" })) ?? (await place("menu-button"));
+      tap(menu);
+      await sleep(1500);
+      row.sidebar = [await rows()];
+      shell("input swipe 440 900 40 900 250");
+      await sleep(1500);
+      row.sidebar.push(await rows());
+      row.clocks = await ask("clocks");
+      row.animations = await ask("animations");
+    } catch (error) {
+      row.failed = error.message.slice(0, 300);
+    }
+    shot(name.replace(/\W+/g, "-"));
+    results.push(row);
+    console.log("RETURN", variant, name, JSON.stringify(row));
+    save();
+  };
+  const show = async (chat) => {
+    await askSoon("front", {});
+    await ask("go", { serverId, workspaceId: chat.workspaceId });
+    await sleep(5000);
+  };
+  const readyLog = () => {
+    const xml = shell(`cat ${saved} 2>/dev/null || true`);
+    const list = JSON.parse((/name="log">([^<]*)</.exec(xml)?.[1] ?? "[]").replaceAll("&quot;", '"'));
+    const { outcome, workedMs, cpuMs, opened, used } = list.at(-1) ?? {};
+    console.log("READY", variant, JSON.stringify({ outcome, workedMs, cpuMs, opened, used }));
+  };
+  const [a, b, c] = [made[8], made[9], made[10]];
+  const news = async (chat, wait) => {
+    await sleep(wait);
+    return newMessage(chat);
+  };
+
+  for (const seconds of [15, 120]) {
+    await show(home);
+    shell("input keyevent SLEEP");
+    const words = await news(home, seconds * 1000);
+    await step(`screen off ${seconds} s`, home, words, () =>
+      shell("input keyevent WAKEUP; wm dismiss-keyguard"),
+    );
+  }
+  for (const chat of [a, b]) {
+    await show(home);
+    away();
+    const words = await news(chat, 20_000);
+    await step(`push tap warm ${chat === a ? 1 : 2}`, chat, words, () => tapPush(chat, "finished"));
+  }
+  for (const chat of [c, a]) {
+    await show(home);
+    await end();
+    const words = await newMessage(chat);
+    await step(`push tap cold ${chat === c ? 1 : 2}`, chat, words, () => tapPush(chat, "finished"));
+  }
+  for (const chat of [b, c]) {
+    await show(home);
+    await sleep(6000);
+    await end();
+    shell(`rm -f ${saved}`);
+    const words = await newMessage(chat);
+    shell(
+      `am broadcast -a com.google.android.c2dm.intent.RECEIVE -n ${APP}/sh.paseo.readyatpush.PushReceiver --es body '${JSON.stringify(push(chat, "question"))}' > /dev/null`,
+    );
+    await sleep(25_000);
+    console.log("BUILT", variant, Boolean(pid()));
+    readyLog();
+    await step(`push tap, built before ${chat === b ? 1 : 2}`, chat, words, () => tapPush(chat, "question"));
+    readyLog();
+  }
+  await show(home);
+  away();
+  const words = await news(home, 600_000);
+  await step("10 minutes away", home, words, () => open());
+}
 const open = () => shell(`am start -n ${APP}/.MainActivity > /dev/null`);
 const away = () => shell("input keyevent HOME");
 const phoneClock = () => Number(shell("date +%s%3N"));
@@ -341,6 +495,7 @@ async function session(variant, client) {
   }
   if (looks) return look(variant);
   if (variant.startsWith("loops")) return loops(variant);
+  if (process.env.GITHUB_ACTIONS) return returns(variant, client);
   await sleep(20_000);
   writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
   await minute(variant, "in front, idle");
@@ -352,9 +507,7 @@ async function session(variant, client) {
 
   if (process.env.GITHUB_ACTIONS) {
     // This run: only idle minutes and the checks.
-    await minute(variant, "in front, idle");
-    await minute(variant, "in front, idle");
-    await checks(variant, client);
+    await returns(variant, client);
     return;
   }
 

@@ -324,7 +324,37 @@ async function animations() {
   return result;
 }
 
+const findIn = (fiber, visit) => {
+  for (let node = fiber; node; node = node.sibling) {
+    if (visit(node)) return node;
+    const below = node.child && findIn(node.child, visit);
+    if (below) return below;
+  }
+  return null;
+};
+const frontPanel = () => {
+  const isFront = ({ memoizedProps: props }) =>
+    String(props?.testID ?? "").startsWith("workspace-deck-entry-") && props.active === true;
+  for (const root of roots) {
+    const panel = findIn(root.current.child, isFront);
+    if (panel) return panel;
+  }
+  return null;
+};
+/** The middle of a view in the chat on screen, by its testID or its label. */
+const spot = async ({ id, label }) => {
+  const panel = frontPanel();
+  const node = panel && findIn(panel.child, ({ type, memoizedProps: props }) =>
+    typeof type === "string" && (id ? props?.testID === id : props?.accessibilityLabel === label));
+  const view = node?.stateNode?.canonical?.publicInstance;
+  if (!view) return null;
+  return new Promise((resolve) =>
+    view.measureInWindow((x, y, width, height) => resolve({ x: x + width / 2, y: y + height / 2 })));
+};
+
 const commands = {
+  spot,
+  front: () => String(frontPanel()?.memoizedProps.testID ?? "none"),
   clocks,
   animations,
   moving,
