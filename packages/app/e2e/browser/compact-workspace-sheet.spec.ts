@@ -163,10 +163,10 @@ test("compact opens files and subagents in a sheet, leaving the tabs for agents"
       await closeSheet(page, "linked.ts");
     });
 
-    await test.step("a subagent's row shows the facts its sheet shows", async () => {
+    await test.step("a subagent's row shows its own subagents and the facts its sheet shows", async () => {
       await page.getByTestId("subagents-track-header").click();
       await expect(page.getByTestId(`subagents-track-row-facts-${child.id}`)).toHaveText(
-        "Ten second stream · Low · Load test",
+        "1 subagent · Ten second stream · Low · Load test",
       );
       await tapSheetBackdrop(page);
       await expectNoSheetOpen(page);
