@@ -887,7 +887,36 @@ async function list() {
   }
 }
 
+/** A hard flick of the wheel in a long chat: does the page stay empty? */
+async function jump() {
+  const places = JSON.parse(readFileSync(path.join(out, "places.json"), "utf8"));
+  for (const name of ["electron", "gpui"]) {
+    const { app } = APPS[name];
+    try {
+      await quit(app);
+      await tell("act", "open", "-n", "-a", app);
+      const win = await windowOf(app);
+      await sleep(15_000);
+      const at = places[name].longA;
+      await tell("act", "click", win.x + at.x + at.w / 2, win.y + at.y + at.h / 2);
+      await sleep(4000);
+      const middle = [win.x + 760, win.y + 450];
+      for (const [turn, step] of [300, 300, 300, -300, -300].entries()) {
+        await tell("act", "wheel", ...middle, step, 60, 8.333);
+        await sleep(700);
+        await tell("shot", `jump-${name}-${turn}-a.png`);
+        await sleep(6000);
+        await tell("shot", `jump-${name}-${turn}-b.png`);
+      }
+    } catch (error) {
+      log(`jump ${name}: ${error.stack}`);
+    }
+    await quit(app);
+  }
+}
+
 const phases = {
+  jump,
   show,
   list,
   clean,
