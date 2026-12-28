@@ -74,6 +74,7 @@ import {
   useAgentUserMessageExpansion,
 } from "@/components/user-message/expansion-context";
 import { ToolCallSheetProvider } from "@/components/tool-call-sheet";
+import { useLiveHead, useLiveHeadRows } from "./live-head";
 import { createStreamPresentation } from "./presentation";
 import { useUserAttribution } from "./use-user-attribution";
 import { isGroupableToolCall } from "@/tool-calls/detail-level/grouping";
@@ -162,7 +163,11 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { isLoadedHistoryWithinAutoLoadBudget } from "./history-start-pagination";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
 import { PluginMarkdownSurface } from "@/plugins/markdown-surface";
-import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
+import {
+  PluginTimelineItemView,
+  useInstalledTimelineTransform,
+  useIsReplyTransformed,
+} from "@/plugins/timeline";
 import { useElsewhereQuestionMarks } from "@/questions/elsewhere-line";
 import { ChatQuestionsProvider, useHeldQuestionLabels } from "@/questions/held-line";
 import { MarkUpChatProvider } from "@/markup/chat-context";
@@ -623,9 +628,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         selectCompactingAgent(state.sessions[resolvedServerId], agentId)?.compactingSince !==
         undefined,
     );
-    const sessionStreamHead = useSessionStreamStore((state) =>
-      state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId),
-    );
+    const isActive = useRetainedPanelActive();
+    const isReplyTransformed = useIsReplyTransformed(resolvedServerId);
+    const liveHead = useLiveHead({
+      serverId: resolvedServerId,
+      agentId,
+      shown: isActive,
+      // A turn that ends shows its whole text at once, so the rows bring it.
+      textApart: turnPresentation.isActive && !isReplyTransformed,
+    });
+    const sessionStreamHead = useLiveHeadRows(liveHead);
+    const getLiveReplies = useStableEvent(() => (providedStreamHead ? undefined : liveHead));
     const streamHead = providedStreamHead ?? sessionStreamHead;
     const forkAgent = useForkAgent({ serverId: resolvedServerId, toast, readOnly });
     const supportsAgentForkContextCursor = useSessionStore(
@@ -682,7 +695,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       toast,
     });
 
-    const isActive = useRetainedPanelActive();
     const openInlineFile = useStableEvent(
       (location: WorkspaceFileLocation, disposition: OpenFileDisposition) => {
         if (onOpenWorkspaceFile) {
@@ -1136,6 +1148,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   client={client}
                   spacing={layoutItem.assistantSpacing}
                   phase={layoutItem.phase}
+                  itemId={item.id}
+                  liveReplies={layoutItem.phase === "streaming" ? getLiveReplies() : undefined}
                 />
               </ChatNoteRowProvider>
             )}
@@ -1162,6 +1176,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         agentId,
         client,
         codeRunWorkspaceId,
+        getLiveReplies,
         openCodeRunTerminal,
         renderWithFileLinks,
         resolvedServerId,
