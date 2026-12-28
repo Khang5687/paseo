@@ -702,11 +702,101 @@ async function background() {
   await client.close();
 }
 
+/** Where the processor time goes: with less motion, with the app hidden, and by thread. */
+async function profile() {
+  const places = JSON.parse(readFileSync(path.join(out, "places.json"), "utf8"));
+  const client = await connect();
+  const { agentId } = seed.chats.writerOpen;
+  const other = [seed.chats.writerA.agentId, seed.chats.writerB.agentId];
+  const rows = [];
+  for (const motion of ["full", "reduced"]) {
+    execFileSync("sudo", [
+      "defaults",
+      "write",
+      "/Users/runner/Library/Preferences/com.apple.universalaccess",
+      "reduceMotion",
+      "-bool",
+      String(motion === "reduced"),
+    ]);
+    execFileSync("sudo", [
+      "chown",
+      "runner",
+      "/Users/runner/Library/Preferences/com.apple.universalaccess.plist",
+    ]);
+    execFileSync("killall", ["cfprefsd"]);
+    await sleep(2000);
+    for (const name of ["gpui", "electron"]) {
+      const { app } = APPS[name];
+      const row = { motion, app: name };
+      rows.push(row);
+      try {
+        await quit(APPS.electron.app);
+        await quit(APPS.gpui.app);
+        await tell("act", "open", "-n", "-a", app);
+        const win = await windowOf(app);
+        await sleep(15_000);
+        const at = places[name].writerOpen;
+        await tell("act", "click", win.x + at.x + at.w / 2, win.y + at.y + at.h / 2);
+        await sleep(3000);
+        await tell("act", "move", 5, 5);
+        const look = async (label, seconds = 40) => {
+          row[label] = (await processor(app, seconds * 1000)).appSecPerMin;
+          if (motion === "full") {
+            for (const { pid } of processes(app)
+              .own.toSorted((a, b) => b.seconds - a.seconds)
+              .slice(0, 2))
+              execFileSync(
+                "sample",
+                [
+                  String(pid),
+                  "6",
+                  "-mayDie",
+                  "-file",
+                  path.join(out, `sample-${name}-${label}-${pid}.txt`),
+                ],
+                { timeout: 90_000 },
+              );
+          }
+          log(`  ${motion} ${name} ${label} ${row[label]}`);
+        };
+        await look("idle");
+        for (const id of other) await client.sendAgentMessage(id, "Write for a long time");
+        await sleep(4000);
+        await look("unseen");
+        for (const id of other) await client.cancelAgent(id).catch(() => {});
+        await sleep(3000);
+        await client.sendAgentMessage(agentId, "Write for a long time");
+        await sleep(4000);
+        await look("onScreen");
+        execFileSync(
+          "osascript",
+          [
+            "-e",
+            `tell application "System Events" to set visible of (first process whose unix id is ${mainPid(app)}) to false`,
+          ],
+          { timeout: 20_000 },
+        );
+        await sleep(3000);
+        await look("hidden");
+      } catch (error) {
+        row.error = error.message;
+        log(`  ${motion} ${name}: ${error.stack}`);
+      }
+      for (const id of [...other, agentId]) await client.cancelAgent(id).catch(() => {});
+      writeFileSync(path.join(out, "profile.json"), JSON.stringify(rows, null, 1));
+    }
+  }
+  await quit(APPS.electron.app);
+  await quit(APPS.gpui.app);
+  await client.close();
+}
+
 const phases = {
   calibrate,
   measure,
   telex,
   background,
+  profile,
   // The lab plugin, on or off for both apps.
   plugin: async () => {
     const client = await connect();
