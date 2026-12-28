@@ -16,15 +16,16 @@ verdict() {
   adb shell "am force-stop com.android.settings; input keyevent HOME"
   sleep 3
 }
-wanted() { [[ " ${MOMENTS:-tap swipe text key idle enter overlay memory play playother playwords end any} " == *" $1 "* ]]; }
+wanted() { [[ " ${MOMENTS:-tap swipe text key idle enter overlay box memory play playother playwords end any} " == *" $1 "* ]]; }
 # "finger" only on its own, as the last of all: the emulator's finger counts as a pen, and from then on Google's
 # keyboard lays "Try out your stylus" over the app.
-for moment in tap swipe text key idle enter overlay memory finger; do
+for moment in tap swipe text key idle enter overlay box memory finger; do
   wanted "$moment" || continue
   least=1100; [ "$moment" = memory ] && least=99999
   LEAST_MB=$least INTRUDER=$moment BUILDS=after bash "$here/phone-hour.sh" "$ANDROID_SERIAL" "$1" "$2" "$3/$moment" > "$3/$moment.log" 2>&1
   other=com.android.settings/
   reason="nothing sent to the other one NOT OURS .*com.android.settings/"
+  [ "$moment" = box ] && reason="something else lies over our text box, no key .*com.android.settings/"
   [ "$moment" = idle ] && reason="not in front any more NOT OURS .*com.android.settings/"
   [ "$moment" = enter ] && reason="somebody uses the phone.*com.android.settings/"
   # The app is gone from under the finger, nothing else came.

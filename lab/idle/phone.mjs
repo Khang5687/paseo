@@ -782,9 +782,12 @@ async function returns(variant, client, onlyBuilt = false) {
       await sleep(600);
       if (isPhone) {
         // A keyboard can show a page of its own over the whole chat: no word goes in there.
+        // Back only for the keyboard's own window, and press() sends it only while our activity is the front one.
         const now = await askSoon("spot", { id: "message-input-root" });
+        intrude("box");
         const who = whoGets(Math.round(now.x * DENSITY), Math.round((now.y - 12) * DENSITY));
         if (!who.includes(` ${APP}/`)) {
+          if (!/^\S+ InputMethod$/.test(who)) stop("something else lies over our text box, no key", who);
           shot(`${name.replace(/\W+/g, "-")}-covered`);
           press("input keyevent BACK");
           await sleep(1000);

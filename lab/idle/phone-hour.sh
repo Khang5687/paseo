@@ -8,6 +8,8 @@
 # phone.mjs); another app there ends the run, and then no key is sent at all, not even HOME.
 set -uo pipefail
 export ANDROID_SERIAL=$1
+# What a rehearsal makes happen (a finger, another app, a stand-in for Google) never happens on a real phone.
+[[ $1 == emulator-* ]] || unset INTRUDER PLAY LEAST_MB
 here=$(dirname "$(realpath "$0")")
 apks=$(realpath "$2")
 tree=$(realpath "$3")
