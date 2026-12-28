@@ -257,7 +257,7 @@ afterEach(() => {
     descriptors: new Map(),
     hiddenFromTrack: new Set(),
     pendingArchivedIds: new Set(),
-    trackedParents: new Set(),
+    trackedParents: new Map(),
   });
   vi.restoreAllMocks();
 });
@@ -582,6 +582,7 @@ describe("a row says how many subagents its own subagent has", () => {
     providerSubagents: true,
     providerSubagentNesting: true,
     providerSubagentArchive: true,
+    providerSubagentsStoredOnly: true,
   };
 
   beforeAll(async () => {
@@ -598,7 +599,7 @@ describe("a row says how many subagents its own subagent has", () => {
       inProcess?: Record<string, ProviderSubagentDescriptorPayload[]>;
     } = {},
   ) {
-    const list = vi.fn(async (parentAgentId: string) => ({
+    const list = vi.fn(async (parentAgentId: string, _options?: { storedOnly?: boolean }) => ({
       requestId: "request",
       parentAgentId,
       subagents: options.inProcess?.[parentAgentId] ?? [],
@@ -751,7 +752,11 @@ describe("a row says how many subagents its own subagent has", () => {
       expect(line("here")).toBe("3 subagents, 1 working");
       expect(line("closed")).toBe("1 subagent");
     });
-    expect(list.mock.calls.map(([id]) => id).sort()).toEqual(["closed", "here"]);
+    // Stored only: a plain request starts the program of an agent whose history the host lacks.
+    expect(list.mock.calls).toEqual([
+      ["here", { storedOnly: true }],
+      ["closed", { storedOnly: true }],
+    ]);
 
     act(() =>
       useProviderSubagentStore
@@ -765,6 +770,22 @@ describe("a row says how many subagents its own subagent has", () => {
     openPanel();
     await settle();
     expect(line("here")).toBe("3 subagents");
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again when the first request failed and the list is opened again", async () => {
+    const rows = [agent("here", "parent")];
+    const list = host(SERVER_ID, rows, { inProcess: { here: [inProcess("x", "here")] } });
+    list.mockRejectedValueOnce(new Error("Request timed out"));
+    mountTrack(rows.map(toSubagentRow));
+    openPanel();
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(line("here")).toBeNull();
+
+    openPanel();
+    openPanel();
+    await vi.waitFor(() => expect(line("here")).toBe("1 subagent"));
     expect(list).toHaveBeenCalledTimes(2);
   });
 
@@ -783,7 +804,11 @@ describe("a row says how many subagents its own subagent has", () => {
   it("does not ask an older host about a closed agent, which would start its program", async () => {
     const rows = [agent("here", "parent"), agent("closed", "parent", { status: "closed" })];
     const list = host(SERVER_ID, rows, {
-      features: { providerSubagents: true, providerSubagentNesting: true },
+      features: {
+        providerSubagents: true,
+        providerSubagentNesting: true,
+        providerSubagentArchive: true,
+      },
     });
     mountTrack(rows.map(toSubagentRow));
     openPanel();

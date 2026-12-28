@@ -7,7 +7,11 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { selectSubagentBucket } from "@/stores/session-agent-index";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { parentPrefix, type DescriptorBucket, type ProviderDescriptors } from "./provider-index";
-import { refreshProviderSubagents, useProviderSubagentStore } from "./provider-store";
+import {
+  refreshProviderSubagents,
+  rowListRequest,
+  useProviderSubagentStore,
+} from "./provider-store";
 import type { ProviderSubagentDescriptorPayload } from "@getpaseo/protocol/messages";
 
 export interface PaseoSubagentRow {
@@ -299,10 +303,12 @@ export function useRefreshProviderSubagents({
   serverId,
   parentAgentId,
   enabled = true,
+  askedBy = "chat",
 }: {
   serverId: string;
   parentAgentId: string;
   enabled?: boolean;
+  askedBy?: "chat" | "row";
 }): void {
   const client = useSessionStore((state) => {
     if (!enabled) return null;
@@ -316,11 +322,11 @@ export function useRefreshProviderSubagents({
   useEffect(() => {
     if (!enabled || !client) return;
     return runAfterSwitch(() => {
-      void refreshProviderSubagents(client, serverId, parentAgentId).catch(
+      void refreshProviderSubagents(client, serverId, parentAgentId, askedBy).catch(
         ignoreProviderSubagentRefreshError,
       );
     });
-  }, [client, enabled, parentAgentId, runAfterSwitch, serverId]);
+  }, [askedBy, client, enabled, parentAgentId, runAfterSwitch, serverId]);
 }
 
 /** Lightweight presence check sharing the exact visibility rules of `useSubagentsForParent`. */
@@ -411,23 +417,21 @@ export function useSubagentsForParent(
  *
  * The app does not know which subagents a program runs inside itself until it has asked its host
  * once; from then on updates and the reconnect catch-up keep the list current. So a row asks only
- * when nothing asked before. A provider subagent's children come with its owner's list.
+ * while its host has not answered. A provider subagent's children come with its owner's list.
  */
 export function useSubagentsOfRow(serverId: string, row: SubagentRow): SubagentRow[] {
   const parentAgentId = row.kind === "paseo" ? row.id : row.parentAgentId;
-  const alreadyListed = useProviderSubagentStore((state) =>
-    state.trackedParents.has(parentPrefix(serverId, parentAgentId)),
+  const answered = useProviderSubagentStore(
+    (state) => state.trackedParents.get(parentPrefix(serverId, parentAgentId))?.answered === true,
   );
-  // COMPAT(providerSubagentArchive): drop with the gate. A host older than v0.23 may start an
-  // unloaded agent's program to answer, which looking at a list must not do.
-  const readsStoredHistory = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.features?.providerSubagentArchive === true,
+  const mayAsk = useSessionStore(
+    (state) => rowListRequest(state.sessions[serverId], parentAgentId) !== null,
   );
   useRefreshProviderSubagents({
     serverId,
     parentAgentId,
-    enabled:
-      row.kind === "paseo" && !alreadyListed && (row.status !== "closed" || readsStoredHistory),
+    enabled: row.kind === "paseo" && !answered && mayAsk,
+    askedBy: "row",
   });
   return useSubagentsForParent(
     {

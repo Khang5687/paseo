@@ -463,6 +463,6 @@ The popover opens 6 px above the pill and starts with a small gray title row rep
 
 Provider subagents are child executions owned by Claude, Codex, OpenCode, or OMP (its `task` tool, `packages/server/src/server/agent/providers/omp/subagent-index.ts`).
 
-A row's gray line starts with the subagents that subagent has itself, "3 subagents, 2 working". It counts with `useSubagentsForParent`, the hook of the pill in that subagent's own chat, so the two agree: direct ones only, on every host, without hidden ones. The app learns a provider's subagents only from a list request, so an open list sends one per row that nothing listed before, and none for a closed agent on a host older than v0.23, which would start its program to answer.
+A row's gray line starts with the subagents that subagent has itself, "3 subagents, 2 working". It counts with `useSubagentsForParent`, the hook of the pill in that subagent's own chat, so the two agree: direct ones only, on every host, without hidden ones. The app learns a provider's subagents only from a list request, so an open list sends one per row whose host has not answered yet. That request is `storedOnly`: the host answers from the history it holds and never starts the agent's program. A host without `providerSubagentsStoredOnly` is asked only about agents that are open there, and the reconnect catch-up (`resyncProviderSubagents`) follows the same rule for a parent known only from a row.
 
 After Detach the user stays in the parent chat; a toast offers to open the detached one.

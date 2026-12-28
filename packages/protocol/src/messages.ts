@@ -3201,6 +3201,9 @@ export const ProviderSubagentListRequestMessageSchema = z.object({
   parentAgentId: z.string(),
   requestId: z.string(),
   includeArchived: z.boolean().optional(),
+  // Answer only from history the host already holds, and fail instead of starting the parent for it.
+  // Gate on `server_info.features.providerSubagentsStoredOnly`: an older host starts it.
+  storedOnly: z.boolean().optional(),
 });
 
 // COMPAT(providerSubagentArchive): added in v0.23.0, remove gate after 2027-06-16.
@@ -6659,6 +6662,8 @@ export const ServerInfoStatusPayloadSchema = z
         liveHeartbeats: z.boolean().optional(),
         // COMPAT(providerSubagentArchive): added in v0.23.0, remove gate after 2027-06-16.
         providerSubagentArchive: z.boolean().optional(),
+        // COMPAT(providerSubagentsStoredOnly): added after v0.22.4, remove gate after 2027-06-29.
+        providerSubagentsStoredOnly: z.boolean().optional(),
         // COMPAT(fsEntryOps): added in v0.3.0, remove gate after 2027-02-08.
         fsEntryOps: z.boolean().optional(),
         // COMPAT(fsEntryDuplicate): added in v0.3.0, remove gate after 2027-02-09.

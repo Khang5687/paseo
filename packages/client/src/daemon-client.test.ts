@@ -14778,6 +14778,11 @@ const gatedCalls: Record<string, GatedCall> = {
     has: { providerSubagents: true },
     feature: "providerSubagentArchive",
   },
+  "listProviderSubagents from stored history": {
+    call: (c) => c.listProviderSubagents("a", { storedOnly: true }),
+    has: { providerSubagents: true },
+    feature: "providerSubagentsStoredOnly",
+  },
   archiveProviderSubagents: {
     call: (c) => c.archiveProviderSubagents("a"),
     feature: "providerSubagentArchive",
