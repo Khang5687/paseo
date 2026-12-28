@@ -4,6 +4,7 @@
   "tests": [
     "packages/server/src/server/daemon-e2e/hidden-chats.e2e.test.ts",
     "packages/server/src/server/hidden-chats/every-field.test.ts",
-    "packages/server/src/server/hidden-chats/hidden-chats.test.ts"
+    "packages/server/src/server/hidden-chats/hidden-chats.test.ts",
+    "packages/server/src/server/session/agent-updates/agent-updates-service.test.ts"
   ]
 }
