@@ -1,10 +1,1 @@
-e2e/browser/dictation-save-recording.spec.ts
-e2e/browser/plugin-file-panel-examples.spec.ts
-e2e/browser/question-prompt-pagination.spec.ts
-e2e/browser/routed-host-frame-compression.spec.ts
-e2e/browser/subagent-origin-pane.spec.ts
-e2e/browser/terminal-protocol-query.spec.ts
-e2e/browser/turn-collapse.spec.ts
-e2e/browser/user-message-preview.spec.ts
-e2e/browser/workspace-models-and-navigation.spec.ts
-e2e/browser/settings-list-and-item.spec.ts
+e2e/browser/assistant-file-link-tooltip.spec.ts
