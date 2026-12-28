@@ -109,7 +109,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest]
+        os: [ubuntu-24.04]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -147,13 +147,15 @@ jobs:
           run=(npx playwright test --config=playwright.config.ts --project=desktop --retries=0 battery-meter)
           cd packages/desktop
           if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo apt-get update && sudo apt-get install -y xvfb xauth
+            sudo apt-get update && sudo apt-get install -y xvfb xauth ffmpeg
             xvfb-run -a --server-args="-screen 0 1440x900x24" "${run[@]}"
           else
             "${run[@]}"
           fi
         env:
           PASEO_BATTERY_METER: "1"
+          PASEO_BATTERY_FILM: "1"
+          PASEO_BATTERY_WORKSPACES: "15"
           PASEO_BATTERY_WINDOW_MS: "45000"
           PASEO_BATTERY_SOAK_MINUTES: ${{ needs.plan.outputs.soak || '0' }}
           PASEO_BATTERY_OUT: ${{ runner.temp }}/battery

@@ -569,6 +569,44 @@ async function measureBuild(input: {
   }
 }
 
+/** Lab only: how each build looks when its window is not in front. */
+async function film(build: Build, url: string, scene: Scene): Promise<void> {
+  const app = await launch(build, url);
+  try {
+    await app.drive(async (page) => {
+      await hideDeveloperToasts(page);
+      await settleStartup(page, scene);
+      for (const chat of [...scene.writers, scene.open]) await openChat(page, chat);
+      await page.waitForTimeout(5_000);
+    });
+    await app.page.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    for (const [clip, text] of [
+      ["works", "Work like a real agent."],
+      ["writes", "Write."],
+    ]) {
+      const chats = [scene.open, ...scene.writers];
+      for (const { agentId } of chats) await scene.client.sendAgentMessage(agentId, text);
+      await delay(4_000);
+      await app.page.evaluate(
+        "document.hasFocus = () => false; dispatchEvent(new Event('blur')); true",
+      );
+      await delay(2_000);
+      execFileSync("ffmpeg", [
+        ...["-loglevel", "error", "-y", "-f", "x11grab", "-framerate", "30"],
+        ...["-video_size", "1440x900", "-i", process.env.DISPLAY ?? ":99", "-t", "12"],
+        ...["-c:v", "libx264", "-preset", "ultrafast", "-crf", "12"],
+        path.join(OUT, `${clip}-${build.name}.mp4`),
+      ]);
+      for (const { agentId } of chats) await scene.client.cancelAgent(agentId);
+      await delay(3_000);
+    }
+  } finally {
+    await app.close();
+  }
+}
+
 interface MemoryReading {
   phase: string;
   minute: number;
@@ -838,6 +876,11 @@ describe("Battery meter", () => {
         const summary = summarizeSoak(await soak(builds[0], urls[0], scene));
         await writeFile(path.join(OUT, "report.md"), summary);
         console.log(summary);
+        return;
+      }
+      if (process.env.PASEO_BATTERY_FILM === "1") {
+        for (const [index, build] of builds.entries()) await film(build, urls[index], scene);
+        await writeFile(path.join(OUT, "report.md"), "film");
         return;
       }
       for (let round = 0; round < ROUNDS; round += 1) {
