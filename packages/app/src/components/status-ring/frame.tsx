@@ -80,10 +80,10 @@ function getBackdropStyle(backdrop: SurfaceBackdrop | null | undefined) {
   }
 }
 
-// The rotating quarter's geometry, deliberately plain React Native rather than Unistyles: on
-// native this style lands on an `Animated.View` the native animation driver writes to, and a
-// theme-tracked style on the same node gives it two writers. See docs/unistyles.md. The colour it
-// needs lives on `styles.arc`, one level in, on a view nothing animates.
+// The rotating quarter's geometry on native, deliberately plain React Native rather than Unistyles:
+// this style lands on an `Animated.View` the native animation driver writes to, and a theme-tracked
+// style on the same node gives it two writers. See docs/unistyles.md. The colour it needs lives on
+// `styles.arc`, one level in, on a view nothing animates.
 export const rotatorStyles = RNStyleSheet.create({
   rotator: {
     position: "absolute",
@@ -129,8 +129,9 @@ export const styles = StyleSheet.create((theme) => {
       opacity: STATUS_RING_TRACK_OPACITY,
     },
 
-    // The moving quarter. Three sides transparent leaves the top border alone, which on a fully
-    // rounded box is a 90° arc — the edge that makes the rotation legible against the track.
+    // The moving quarter on native; web draws the same quarter as a path. Three sides transparent
+    // leaves the top border alone, which on a fully rounded box is a 90° arc — the edge that makes
+    // the rotation legible against the track.
     arc: {
       ...circle,
       borderColor: "transparent",

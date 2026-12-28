@@ -85,8 +85,11 @@ export async function openIdleChatBesideRunningAgent(page: Page): Promise<{
   }
 }
 
-/** Every angle the first visible status ring's quarter is seen at over the window, in degrees. */
-export async function recordRingAngles(page: Page, windowMs: number): Promise<number[]> {
+/**
+ * Every place the first visible status ring's strip of positions is seen at over the window, as a
+ * share of the strip.
+ */
+export async function recordRingPositions(page: Page, windowMs: number): Promise<number[]> {
   return statusRings(page)
     .first()
     .evaluate(
@@ -97,19 +100,19 @@ export async function recordRingAngles(page: Page, windowMs: number): Promise<nu
             .map((animation) => animation.effect)
             .filter((effect): effect is KeyframeEffect => effect instanceof KeyframeEffect)
             .find((effect) => effect.target && ring.contains(effect.target));
-          const quarter = turning?.target;
-          if (!quarter) {
+          const strip = turning?.target;
+          if (!strip) {
             reject(new Error("The status ring is not turning"));
             return;
           }
-          const angles = new Set<number>();
+          const positions = new Set<number>();
           const startedAt = performance.now();
           const sample = () => {
-            const { a, b } = new DOMMatrixReadOnly(getComputedStyle(quarter).transform);
-            const degrees = (Math.atan2(b, a) * 180) / Math.PI;
-            angles.add(Math.round(((degrees + 360) % 360) * 100) / 100);
+            const { f: top } = new DOMMatrixReadOnly(getComputedStyle(strip).transform);
+            const share = -top / strip.getBoundingClientRect().height;
+            positions.add(Math.round(share * 100_000) / 100_000);
             if (performance.now() - startedAt >= sampleWindowMs) {
-              resolve([...angles].sort((first, second) => first - second));
+              resolve([...positions].sort((first, second) => first - second));
               return;
             }
             requestAnimationFrame(sample);
@@ -123,7 +126,7 @@ export async function recordRingAngles(page: Page, windowMs: number): Promise<nu
 export interface IndicatorTurnovers {
   /** Frames sampled, one per animation frame. */
   frames: number;
-  /** The frames on which the ring's quarter moved. */
+  /** The frames on which the ring moved. */
   ring: number[];
   /** The frames on which the tool-call shimmer's band moved. */
   shimmer: number[];
@@ -150,9 +153,9 @@ export async function recordIndicatorTurnovers(
             .map((animation) => animation.effect)
             .filter((effect): effect is KeyframeEffect => effect instanceof KeyframeEffect)
             .find((effect) => effect.target && root?.contains(effect.target))?.target;
-        const quarter = movingTarget(ringRoot);
+        const strip = movingTarget(ringRoot);
         const band = movingTarget(shimmerRoot);
-        if (!quarter || !band) {
+        if (!strip || !band) {
           reject(new Error("The status ring and the shimmer are not both moving"));
           return;
         }
@@ -164,10 +167,10 @@ export async function recordIndicatorTurnovers(
           shimmerOffsets: [],
         };
         const offsets = new Set<number>();
-        let previous = { ring: read(quarter), shimmer: read(band) };
+        let previous = { ring: read(strip), shimmer: read(band) };
         const startedAt = performance.now();
         const sample = () => {
-          const current = { ring: read(quarter), shimmer: read(band) };
+          const current = { ring: read(strip), shimmer: read(band) };
           turnovers.frames += 1;
           if (current.ring !== previous.ring) turnovers.ring.push(turnovers.frames);
           if (current.shimmer !== previous.shimmer) turnovers.shimmer.push(turnovers.frames);
