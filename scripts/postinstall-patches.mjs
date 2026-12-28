@@ -71,6 +71,10 @@ const patchedPackages = [
   // Backport of React 19.3.0 to the development builds: clear each render timing after reporting
   // it. The browser keeps every performance measure for the life of the page, so a development
   // session held millions of them and gigabytes of memory. Remove when react-dom is >= 19.3.0.
+  // Context walk: https://github.com/react/react/pull/38383, open and not reviewed by the React
+  // team. A skipped component looks through its parents for a changed context only when one of
+  // them changed. The same hunks are in ReactFabric in the react-native patch. At a new version of
+  // React run `node scripts/compare-react-dom.mjs`; remove the hunks when React does it itself.
   {
     nodeModulesPath: "node_modules/react-dom",
     patchPrefix: "react-dom+",
