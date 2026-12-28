@@ -463,6 +463,9 @@ async function checks(variant, client) {
     return { clocks: await ask("clocks"), animations: await ask("animations") };
   });
   await step("sidebar after coming back", async () => {
+    // Android brings the keyboard back with the app, and that is another app's window.
+    if (keyboard()) press("input keyevent BACK");
+    await sleep(1500);
     const pictures = await drawn(openSidebar);
     const opened = await row();
     await drawn(async () => swipe(440, 900, 40, 900, 250));
@@ -608,6 +611,15 @@ async function returns(variant, client, onlyBuilt = false) {
       tap(send);
       const shownAt = await own;
       row.sentMs = shownAt ? shownAt - sentAt : "never";
+      // The words stand in the box as well: only the host knows that they were sent.
+      row.arrived = false;
+      while (!row.arrived && phoneClock() - sentAt < 30_000) {
+        const timeline = await client.fetchAgentTimeline(chat.agentId, { limit: 20 }).catch(String);
+        row.arrived = JSON.stringify(timeline).includes(typed);
+        if (!row.arrived) await sleep(100);
+      }
+      row.arrivedMs = phoneClock() - sentAt;
+      await sleep(1000);
       // What stands in Android's own views, not what React believes.
       // Not on the borrowed phone: the dump leaves a file there and stops its helper apps for a moment.
       if (!isPhone) {

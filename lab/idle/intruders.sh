@@ -6,7 +6,7 @@ here=$(dirname "$(realpath "$0")")
 front() { adb shell dumpsys window | grep -E "mCurrentFocus=|mFocusedApp=" | grep -v =null | tr -s ' \r\n' ' '; }
 verdict() {
   log=$3/$1/control.log
-  after=$(sed -n '/^INTRUDER/,$p' "$log" | grep -c 'SENT 1' || true)
+  after=$(sed -n '/^INTRUDER/,$p' "$log" | grep -c '^INPUT.*SENT 1' || true)
   shown=$(front)
   adb exec-out screencap -p > "$3/$1-other-app.png"
   if grep '^STOP' "$log" | grep -qE "$5" && [ "$2" -ge "$after" ] && [[ $shown == *"$4"* ]] && grep -q '^CLEAN' "$3/$1.log"; then said=PASS; else said=FAIL; fi
