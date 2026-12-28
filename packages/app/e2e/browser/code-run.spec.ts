@@ -84,6 +84,12 @@ const ASSISTANT_MARKDOWN = [
   "```sh",
   "echo \"Open https://example.com/sign-in?state=$(printf 'a%.0s' $(seq 400))&end=1\"",
   "```",
+  "",
+  "A script in a pty of its own, the way sudo runs one:",
+  "",
+  "```sh",
+  "SHELL=/bin/bash script -qec 'read -rsp \"Google client secret (hidden): \" key; echo; echo key=${#key}' /dev/null",
+  "```",
 ].join("\n");
 
 async function openSeededChat(page: Page, viewport = PHONE) {
@@ -407,6 +413,33 @@ test("masks the answer while the command reads with echo off, whatever its promp
     await expect(card).not.toContainText(SECRET);
     const stored = await page.evaluate(() => JSON.stringify({ ...window.localStorage }));
     expect(stored).not.toContain(SECRET);
+  } finally {
+    await agent.cleanup();
+  }
+});
+
+test("masks an answer the question calls hidden when sudo's own pty hides the echo flag", async ({
+  page,
+}) => {
+  const agent = await openSeededChat(page);
+  try {
+    await page.getByTestId("code-block-run").last().click();
+    await page.getByTestId("code-run-confirm").click();
+
+    const card = page.getByTestId("code-run-card");
+    await expect(card.getByTestId("code-run-output")).toContainText("(hidden):", {
+      timeout: 20_000,
+    });
+    const key = card.getByTestId("code-run-answer");
+    await expect(key).toHaveAttribute("type", "password");
+    await key.fill(SECRET);
+    await shot(page, "code-run-hidden-in-own-pty-390");
+    await key.press("Enter");
+
+    await expect(card.getByTestId("code-run-output")).toContainText(`key=${SECRET.length}`, {
+      timeout: 20_000,
+    });
+    await expect(card).not.toContainText(SECRET);
   } finally {
     await agent.cleanup();
   }

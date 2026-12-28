@@ -19,6 +19,9 @@ const CONSOLE_PROMPT = /^\s*\$ ?(.*)$/;
 const CONSOLE_CONTINUATION_PREFIX = /^\s*> ?/;
 const COMMENT_LINE = /^\s*#/;
 const PASSWORD_PROMPT = /\[sudo\] password for|password:|passphrase/i;
+/** A line that ends by asking (`:`, `?` or `>`) and names a secret or says the answer stays hidden. */
+const SECRET_PROMPT =
+  /\b(?:password|passcode|secret|token|pin|(?:api|access|private|secret|2fa|recovery) (?:key|code)|hidden|(?:not|won't|will not) (?:be )?(?:shown|show|echoed|displayed)|no echo)\b.*[:?>]\s*$/i;
 
 /**
  * The command a fence runs, or null when the fence is not a runnable shell block. Untagged
@@ -206,6 +209,7 @@ export function readRunPrompt(lines: readonly string[], screen = false): RunProm
     if (PASSWORD_PROMPT.test(line))
       return { kind: "password", sudo: /\[sudo\]/i.test(line), named: true };
     if (CONFIRM_PROMPT.test(line)) return { kind: "confirm" };
+    if (SECRET_PROMPT.test(line)) return { kind: "password", sudo: false, named: false };
   }
   return null;
 }
@@ -213,7 +217,8 @@ export function readRunPrompt(lines: readonly string[], screen = false): RunProm
 /**
  * The pty's echo flag beats the printed line when the host reads it (`secretInput` from a
  * capture). The text guess decides only when the pty cannot tell: raw mode (a password asked
- * inside ssh or tmux) or a host without the reading.
+ * inside ssh or tmux, or by a script under sudo, which runs it in a pty of its own) or a host
+ * without the reading.
  */
 export function resolveRunPrompt(input: {
   lines: readonly string[];
