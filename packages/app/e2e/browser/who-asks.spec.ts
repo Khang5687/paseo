@@ -92,7 +92,6 @@ test.describe("Which chat asks", () => {
         const asker = rowPart(page, chats, "sidebar-workspace-asker");
         await expect(asker).toContainText("Tutorial helper", { timeout: 30_000 });
         await expect(asker).toContainText("asks you");
-        await expect(asker.getByText("Tutorial helper")).toHaveCSS("color", ASKING_PURPLE);
         await expect(row).toHaveAccessibleName(/Tutorial helper asks you/);
 
         const askingTab = page.getByTestId(`workspace-tab-agent_${chats.askingId}`);
@@ -128,9 +127,9 @@ test.describe("Which chat asks", () => {
 
         const asker = rowPart(page, chats, "sidebar-workspace-asker");
         await expect(asker).toContainText("has a command for you", { timeout: 30_000 });
-        await expect(asker.getByText("Tutorial helper")).toHaveCSS("color", COMMAND_TEAL);
 
         const mark = rowPart(page, chats, "sidebar-workspace-asker-mark");
+        await expect(mark.locator("svg")).toHaveCSS("fill", COMMAND_TEAL);
         const target = await mark.boundingBox();
         const row = await rowPart(page, chats, "sidebar-workspace-row").boundingBox();
         if (!target || !row) throw new Error("the row is not laid out");

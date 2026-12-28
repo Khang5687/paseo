@@ -434,7 +434,8 @@ const StoredWorkspaceSchema = z.strictObject({
   metadata: z.record(z.string(), z.unknown() as z.ZodType<JsonValue>),
   status: z.enum(["needs_input", "failed", "running", "waiting", "attention", "done"]),
   statusEnteredAt: IsoDateSchema.nullable(),
-  // Optional: hosts that predate it send none, and it comes only with needs_input.
+  // Optional, both: hosts that predate them send none, and they come only with needs_input.
+  commandsOnly: z.boolean().optional(),
   askedBy: z.strictObject({ agentIds: z.array(z.string()), terminal: z.boolean() }).optional(),
   // Optional because entries written before the count existed have none.
   runningSubagentCount: z.number().optional(),
@@ -544,9 +545,10 @@ const DirectoryCheckpointSchema = z.strictObject({
 // daemon persisted asleep modes and capabilities). Version 5 was written by two lines of builds:
 // one dropped those fields, the other dropped questions, to-dos and permission requests, and a
 // current cursor never sends either again. Version 6 was written before chats kept whether their
-// unread reply asks something. Rejecting them revalidates directory contents once
-// without evicting cached rows or timelines.
-const DIRECTORY_CHECKPOINT_VERSION = 7;
+// unread reply asks something. Version 7 was written before workspaces kept whether they ask only
+// for commands, which painted such a row as a question. Rejecting them revalidates directory
+// contents once without evicting cached rows or timelines.
+const DIRECTORY_CHECKPOINT_VERSION = 8;
 
 const StoredDirectoryCheckpointSchema = z.strictObject({
   version: z.literal(DIRECTORY_CHECKPOINT_VERSION),
@@ -1018,6 +1020,7 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
     metadata: workspace.metadata ?? {},
     status: workspace.status,
     statusEnteredAt: workspace.statusEnteredAt?.toISOString() ?? null,
+    commandsOnly: workspace.commandsOnly,
     askedBy: workspace.askedBy,
     runningSubagentCount: workspace.runningSubagentCount,
     waitingOn: workspace.waitingOn ?? null,
