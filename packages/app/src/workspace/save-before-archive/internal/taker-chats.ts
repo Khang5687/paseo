@@ -41,7 +41,6 @@ type TakerAgent = Pick<
   | "background"
   | "lastActivityAt"
   | "pausedAt"
-  | "pausedBy"
   | "hiddenFromAgents"
 >;
 type TakerWorkspace = Pick<
