@@ -232,56 +232,12 @@ async function session(variant, client) {
   }
   if (looks) return look(variant);
   if (variant.startsWith("loops")) return loops(variant);
-  await sleep(20_000);
-  writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
-  await minute(variant, "in front, idle");
-
-  const others = [streams[1], streams[2]];
-  await write(others);
-  await sleep(5000);
-  await minute(variant, "in front, 2 write elsewhere");
-  if (isRecording(variant)) await ask("start");
-  away();
-  await minute(variant, "away, minute 1, 2 write");
-  await minute(variant, "away, minute 2, 2 write");
-  await stop(others);
-  if (isRecording(variant)) {
-    open();
-    await sleep(3000);
-    results.push({ variant, part: "away for both minutes and 3 s back", record: await ask("stop") });
-    away();
-    await sleep(1000);
-  }
-  open();
-  await sleep(6000);
-  away();
-  await minute(variant, "away, minute 1, nobody writes");
-  await minute(variant, "away, minute 2, nobody writes");
-
-  // Coming back: how long until the words of meanwhile stand there.
-  for (let time = 0; time < 8; time += 1) {
-    open();
-    await sleep(5000);
-    away();
-    await sleep(time % 2 ? 3000 : 16_000);
-    const words = `NEWS${Date.now()}`;
-    await client.sendAgentMessage(home.agentId, `${words}: emit 1 coalesced agent stream updates`);
-    await client.waitForFinish(home.agentId, 60_000);
-    await sleep(500);
-    const at = phoneClock();
-    open();
-    const seen = await ask("shown", { words });
-    const part = time % 2 ? "back after 3 s" : "back after 16 s";
-    results.push({ variant, part, ms: seen && seen - at });
-    console.log(`${variant}, ${part}: ${seen && seen - at} ms`);
-  }
-  await switches(variant).catch((error) => console.log(variant, "SWITCHES FAILED", error.stack));
-  await sleep(4000);
-  await minute(variant, "in front, idle, sidebar seen");
   await go(streams[0]);
   await sleep(4000);
   await write([streams[0]]);
   await sleep(5000);
+  await minute(variant, "in front, the open chat writes");
+  writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
   await minute(variant, "in front, the open chat writes");
   await stop([streams[0]]);
 }

@@ -1,8 +1,8 @@
 # Lab only, never merged. Push a commit with a `Variants: name=sha name=sha` line to lab/idle-wakes.
-name: Lab idle phone
+name: Lab phone writing
 on:
   push:
-    branches: ["lab/idle-wakes"]
+    branches: ["lab/phone-writing"]
 permissions:
   contents: read
 env:
