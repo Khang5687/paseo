@@ -422,6 +422,8 @@ export const ko: TranslationResources = {
       untitledChat: "채팅",
     },
     errors: {
+      daemonClientDisconnected:
+        "호스트가 오프라인이라 파일을 추가하지 못했습니다. 다시 연결되면 다시 시도하세요.",
       notSentHostOffline: "보내지 않음: 호스트가 5분 동안 오프라인입니다.",
       removePluginCommandAttachments: "/{{command}} 명령을 실행하려면 첨부 파일을 제거하세요.",
       failedToSend: "메시지를 보내지 못했습니다",
@@ -1113,6 +1115,7 @@ export const ko: TranslationResources = {
         reservedName: "예약된 이름입니다. 다른 이름을 선택하세요.",
         invalidName: "80자 이하의 이름을 입력하세요.",
         notFound: "이 프로필은 더 이상 존재하지 않습니다.",
+        loadFailed: "브라우저 프로필을 불러오지 못했습니다.",
         saveFailed: "프로필을 저장하지 못했습니다. 다시 시도하세요.",
         attachFailed: "이 탭을 해당 브라우저 프로필로 열지 못했습니다.",
       },

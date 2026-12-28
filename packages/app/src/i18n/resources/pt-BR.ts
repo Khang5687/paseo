@@ -424,6 +424,8 @@ export const ptBR: TranslationResources = {
       untitledChat: "um chat",
     },
     errors: {
+      daemonClientDisconnected:
+        "O host está offline e o arquivo não foi adicionado. Tente novamente quando ele voltar.",
       notSentHostOffline: "Não enviado: o host está offline há 5 minutos.",
       removePluginCommandAttachments: "Remova os anexos para executar /{{command}}.",
       failedToSend: "Falha ao enviar mensagem",
@@ -1118,6 +1120,7 @@ export const ptBR: TranslationResources = {
         reservedName: "Este nome é reservado. Escolha outro nome.",
         invalidName: "Informe um nome com até 80 caracteres.",
         notFound: "Este perfil não existe mais.",
+        loadFailed: "Não foi possível carregar os perfis do navegador.",
         saveFailed: "Não foi possível salvar o perfil. Tente novamente.",
         attachFailed: "Não foi possível abrir esta aba no seu perfil do navegador.",
       },

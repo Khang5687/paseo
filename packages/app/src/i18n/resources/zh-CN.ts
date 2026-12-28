@@ -422,6 +422,7 @@ export const zhCN: TranslationResources = {
       untitledChat: "对话",
     },
     errors: {
+      daemonClientDisconnected: "主机已离线，文件未添加。恢复连接后请重试。",
       notSentHostOffline: "未发送：主机已离线 5 分钟。",
       removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
       failedToSend: "发送消息失败",
@@ -1107,6 +1108,7 @@ export const zhCN: TranslationResources = {
         reservedName: "此名称为保留名称，请选择其他名称。",
         invalidName: "请输入不超过 80 个字符的名称。",
         notFound: "该配置文件已不存在。",
+        loadFailed: "无法加载浏览器配置文件。",
         saveFailed: "无法保存配置文件，请重试。",
         attachFailed: "无法在其浏览器配置文件中打开此标签页。",
       },

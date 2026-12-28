@@ -418,6 +418,8 @@ export const vi: TranslationResources = {
       untitledChat: "cuộc trò chuyện",
     },
     errors: {
+      daemonClientDisconnected:
+        "Máy chủ đang ngoại tuyến nên chưa thêm được tệp. Thử lại khi có kết nối.",
       notSentHostOffline: "Chưa gửi: máy chủ đã ngoại tuyến 5 phút.",
       removePluginCommandAttachments: "Gỡ tệp đính kèm để chạy /{{command}}.",
       failedToSend: "Không gửi được tin nhắn",
@@ -1110,6 +1112,7 @@ export const vi: TranslationResources = {
         reservedName: "Tên này đã được dành riêng",
         invalidName: "Dùng tối đa 80 ký tự",
         notFound: "Không tìm thấy hồ sơ",
+        loadFailed: "Không tải được hồ sơ trình duyệt",
         saveFailed: "Không lưu được hồ sơ",
         attachFailed: "Không mở được hồ sơ trình duyệt",
       },
