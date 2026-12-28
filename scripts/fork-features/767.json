@@ -1,0 +1,9 @@
+{
+  "pr": 767,
+  "title": "fix(server): agents see no trace of a hidden chat, whatever the field is called",
+  "tests": [
+    "packages/server/src/server/daemon-e2e/hidden-chats.e2e.test.ts",
+    "packages/server/src/server/hidden-chats/every-field.test.ts",
+    "packages/server/src/server/hidden-chats/hidden-chats.test.ts"
+  ]
+}
