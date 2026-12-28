@@ -11,6 +11,10 @@ tree=$(realpath "$3")
 mkdir -p "$4"
 out=$(realpath "$4")
 app=sh.paseo.debug
+# The lab's own seed: fork main's has no streams in its list.
+seed=$here/../seed-app-speed.mjs
+[ -f "$seed" ] || seed=$here/../../packages/app/scripts/seed-app-speed.mjs
+seed=$(realpath "$seed")
 [ "$(adb get-state)" = device ] || exit 1
 if adb shell pm list packages "$app" | tr -d '\r' | grep -qx "package:$app"; then
   echo "$app is on this phone already, not ours to remove"
@@ -43,7 +47,7 @@ env -u PASEO_AGENT_ID PASEO_HOME="$out/home" PASEO_LISTEN=127.0.0.1:6812 PASEO_R
   >> "$out/daemon.log" 2>&1 &
 host=$!
 export WORLD="$out/world.json" APKS="$apks" PART=phone
-node packages/app/scripts/seed-app-speed.mjs --url http://127.0.0.1:6812 --projects "$out/projects" --world "$WORLD" \
+node "$seed" --url http://127.0.0.1:6812 --projects "$out/projects" --world "$WORLD" \
   --client "$tree/packages/client/dist/daemon-client.js" || exit 1
 cp "$here/phone.mjs" packages/app/scripts/lab-idle-phone.mjs
 adb shell "input keyevent WAKEUP; wm dismiss-keyguard"
