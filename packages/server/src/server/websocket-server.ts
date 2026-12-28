@@ -85,7 +85,6 @@ import { join } from "path";
 import { getCachedHostMachineKind } from "./host-machine-kind.js";
 import { getHostName } from "./host-name.js";
 import { randomUUID } from "node:crypto";
-import { monitorEventLoopDelay } from "node:perf_hooks";
 import type {
   AgentAttentionEvent,
   AgentManager,
@@ -325,7 +324,7 @@ import {
   sendBoundedPhysicalFrameAndWait,
   sendBoundedPhysicalFrame,
 } from "./websocket/physical-socket.js";
-import { noteWork, startStopRecorder } from "./stop-recorder.js";
+import { noteWork, startStopRecorder, type StopRecorder } from "./stop-recorder.js";
 import { isBackgroundBinaryFrame, isBackgroundMessage } from "./websocket/background-output.js";
 
 const WS_CLOSE_TRY_AGAIN_LATER = 1013;
@@ -1241,8 +1240,7 @@ export class VoiceAssistantWebSocketServer {
   private runtimeMetricsInterval: ReturnType<typeof setInterval> | null = null;
   private applicationSocketLeaseInterval: ReturnType<typeof setInterval> | null = null;
   private readonly applicationSocketLease = new ApplicationSocketLease<WebSocketLike>();
-  private eventLoopDelayMonitor: ReturnType<typeof monitorEventLoopDelay> | null = null;
-  private stopRecording: (() => void) | null = null;
+  private stopRecorder: StopRecorder | null = null;
   private unsubscribeSpeechReadiness: (() => void) | null = null;
   private unsubscribeDaemonConfigChange: (() => void) | null = null;
   private unsubscribePasswordChange: (() => void) | null = null;
@@ -1800,9 +1798,7 @@ export class VoiceAssistantWebSocketServer {
 
   private startRuntimeMetricsInterval(): void {
     this.suspendGapDetector.start();
-    this.eventLoopDelayMonitor = monitorEventLoopDelay({ resolution: 10 });
-    this.eventLoopDelayMonitor.enable();
-    this.stopRecording = startStopRecorder(this.logger);
+    this.stopRecorder = startStopRecorder(this.logger);
     const runtimeMetricsInterval = setInterval(() => {
       this.flushRuntimeMetrics();
     }, WS_RUNTIME_METRICS_FLUSH_MS);
@@ -1821,23 +1817,6 @@ export class VoiceAssistantWebSocketServer {
     }, APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS);
     this.applicationSocketLeaseInterval = interval;
     (interval as unknown as { unref?: () => void }).unref?.();
-  }
-
-  // Main-loop stall visibility: terminal frames and agent traffic share one event
-  // loop, so delay percentiles here are the ground truth for "the daemon is busy".
-  private snapshotEventLoopDelay(): { p50Ms: number; p99Ms: number; maxMs: number } | null {
-    const monitor = this.eventLoopDelayMonitor;
-    if (!monitor) {
-      return null;
-    }
-    const toMs = (nanoseconds: number): number => Math.round(nanoseconds / 1e5) / 10;
-    const snapshot = {
-      p50Ms: toMs(monitor.percentile(50)),
-      p99Ms: toMs(monitor.percentile(99)),
-      maxMs: toMs(monitor.max),
-    };
-    monitor.reset();
-    return snapshot;
   }
 
   private verifyWsUpgrade(
@@ -2191,10 +2170,8 @@ export class VoiceAssistantWebSocketServer {
     this.applicationSocketLease.clear();
     this.notifiedUnreadFinishAt.clear();
     this.flushRuntimeMetrics({ final: true });
-    this.eventLoopDelayMonitor?.disable();
-    this.eventLoopDelayMonitor = null;
-    this.stopRecording?.();
-    this.stopRecording = null;
+    this.stopRecorder?.stop();
+    this.stopRecorder = null;
 
     const uniqueConnections = this.snapshotSessionConnections();
 
@@ -6037,7 +6014,9 @@ export class VoiceAssistantWebSocketServer {
       outboundAgentStreamAgentsTop: runtimeMetrics.outboundAgentStreamAgentsTop,
       outboundBinaryFrameTypesTop: runtimeMetrics.outboundBinaryFrameTypesTop,
       bufferedAmount: runtimeMetrics.bufferedAmount,
-      eventLoopDelay: this.snapshotEventLoopDelay(),
+      // Terminal frames and agent traffic share one event loop, so this is the ground truth for
+      // "the daemon is busy".
+      eventLoopDelay: this.stopRecorder?.takeDelay() ?? null,
       uptimeSeconds: getProcessUptimeSeconds(),
       memory: getProcessMemoryDiagnostics(),
       runtime: sessionMetrics,

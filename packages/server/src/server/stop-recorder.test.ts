@@ -1,5 +1,5 @@
 import path from "node:path";
-import { performance, PerformanceObserver } from "node:perf_hooks";
+import { monitorEventLoopDelay, performance, PerformanceObserver } from "node:perf_hooks";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
@@ -10,27 +10,40 @@ import { createTempDirSync, removeTempDirSync } from "../test-utils/temp-dir.js"
 import { createTestLogger } from "../test-utils/test-logger.js";
 import { openDaemonDatabase, type ReadSql } from "./database/index.js";
 import { SqliteDaemonDatabase } from "./database/internal/daemon-database.js";
-import { noteWork, startStopRecorder } from "./stop-recorder.js";
+import { noteWork, startStopRecorder, type StopRecorder } from "./stop-recorder.js";
 
 interface StopLine {
   msg: string;
   stopMs: number;
+  upTo?: boolean;
+  maybeSlept?: boolean;
   cpuMs: number;
   gcMs: number;
   majorGcMs: number;
   work: Record<string, { count: number; ms: number; slowestMs: number; slowest: string }>;
 }
 
-const stops: (() => void)[] = [];
+const recorders: StopRecorder[] = [];
 afterEach(() => {
-  for (const stop of stops.splice(0)) stop();
+  for (const recorder of recorders.splice(0)) recorder.stop();
 });
 
 function record(options?: { stopMs: number }): StopLine[] {
   const lines: StopLine[] = [];
   const logger = pino({}, { write: (line: string) => lines.push(JSON.parse(line)) });
-  stops.push(startStopRecorder(logger, options));
+  recorders.push(startStopRecorder(logger, options));
   return lines;
+}
+
+/** Waits until the recorder has gone idle, as the daemon's does at a quiet metrics line. */
+async function becomeIdle(recorder: StopRecorder): Promise<void> {
+  const isIdle = async () => {
+    recorder.takeDelay();
+    await sleep(300);
+    // The monitor is off now, so it has no samples.
+    expect(recorder.takeDelay().p50Ms).toBe(0);
+  };
+  await vi.waitFor(isIdle, { timeout: 4_000, interval: 300 });
 }
 
 /** Runs until the thread has used `ms` of CPU, so a busy machine only makes it longer. */
@@ -163,6 +176,80 @@ describe("the stop recorder", () => {
     waiter.close();
     removeTempDirSync(directory);
     expect(line.work.database).toMatchObject({ count: 1, slowest: "BEGIN IMMEDIATE" });
+  });
+
+  it("catches the first stop after an idle spell, between two slow beats", async () => {
+    const lines = record();
+    await becomeIdle(recorders[0]!);
+    const line = await stopLine(lines, () => {
+      const start = performance.now();
+      burnCpu(300);
+      noteWork("request", start, "first");
+    });
+    expect(line).toMatchObject({ upTo: true, work: { request: { count: 1, slowest: "first" } } });
+    expect(line.stopMs).toBeGreaterThanOrEqual(line.work.request!.ms);
+    expect(line.maybeSlept).toBeUndefined();
+  });
+
+  it("says that several short jobs of an idle second are a sum, not one stop", async () => {
+    const lines = record();
+    const recorder = recorders[0]!;
+    // The idle beat can fall between the jobs and split them; then the next try starts over.
+    const addUp = async () => {
+      await becomeIdle(recorder);
+      lines.length = 0;
+      for (let job = 0; job < 5; job++) {
+        burnCpu(60);
+        await sleep(5);
+      }
+      await sleep(1_300);
+      expect(lines.at(0)?.upTo).toBe(true);
+    };
+    await vi.waitFor(addUp, { timeout: 12_000 });
+    expect(recorder.takeDelay()).toMatchObject({ maxUpTo: true });
+    burnCpu(100);
+    await sleep(60);
+    expect(recorder.takeDelay()).not.toHaveProperty("maxUpTo");
+  }, 15_000);
+
+  it("measures a stop that starts the moment it wakes", async () => {
+    const lines = record();
+    const recorder = recorders[0]!;
+    await becomeIdle(recorder);
+    lines.length = 0;
+    // The monitor has no sample yet when this stop begins, so it cannot measure it.
+    const plain = globalThis.setInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementationOnce((...args) => {
+      setImmediate(burnCpu, 300);
+      return plain(...args);
+    });
+    burnCpu(100);
+    const stop = await vi.waitFor(() => lines.at(0) ?? expect.fail("no stop was recorded"), 5_000);
+    expect(stop.upTo).toBeUndefined();
+    expect(recorder.takeDelay().maxMs).toBeGreaterThan(200);
+    vi.restoreAllMocks();
+  });
+
+  it("measures the same longest delay as a monitor that never rests", async () => {
+    const lines = record();
+    const recorder = recorders[0]!;
+    const reference = monitorEventLoopDelay({ resolution: 10 });
+    reference.enable();
+    const expectSameMax = () => {
+      const referenceMs = reference.max / 1e6;
+      reference.reset();
+      expect(Math.abs(recorder.takeDelay().maxMs - referenceMs)).toBeLessThan(30);
+      return referenceMs;
+    };
+    await becomeIdle(recorder);
+    reference.reset();
+    await stopLine(lines, () => burnCpu(300));
+    expect(expectSameMax()).toBeGreaterThan(250);
+    // Awake again: neither the idle spell nor the stop before may show up here.
+    const awake = await stopLine(lines, () => burnCpu(400));
+    expect(awake.upTo).toBeUndefined();
+    expect(expectSameMax()).toBeGreaterThan(350);
+    reference.disable();
   });
 
   it("writes nothing for a shorter stop", async () => {
