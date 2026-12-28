@@ -3,7 +3,7 @@ on: push
 permissions: { contents: read }
 jobs:
   lock:
-    strategy: { fail-fast: false, matrix: { os: [macos-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-26-intel] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
