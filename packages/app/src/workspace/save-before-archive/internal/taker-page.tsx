@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import Check from "lucide-react-native/icons/check";
 import { useTranslation } from "react-i18next";
-import { Text, View, type ScrollView as NativeScrollView } from "react-native";
+import { Keyboard, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import {
@@ -212,18 +212,23 @@ export function useTakerPage({
     setQuery(text);
     setActiveId(null);
   }, []);
-  const back = useCallback(() => {
+  const leave = useCallback(() => {
+    // Android keeps the keyboard up when the field it types in goes away.
+    Keyboard.dismiss();
     search("");
+  }, [search]);
+  const back = useCallback(() => {
+    leave();
     onBack();
-  }, [onBack, search]);
+  }, [leave, onBack]);
   const agentId = target?.agentId;
   const pick = useCallback(
     (chat: TakerChat) => {
       if (!agentId) return;
-      search("");
+      leave();
       onPick(agentId, chat);
     },
-    [agentId, onPick, search],
+    [agentId, leave, onPick],
   );
 
   const pickable = useMemo(
