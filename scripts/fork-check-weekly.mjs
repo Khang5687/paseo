@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Fork-only (Khang5687/paseo); never upstreamed.
-// Once a week, at night: every unit and browser test of fork main on GitHub, also the ones no fork
-// PR lists, which no other check runs. The Paseo manager gets one message when it is not green. See
-// "The check" in docs/fork-integrator.md.
+// Once a week, at night: every unit, browser, daemon, CLI and desktop test of fork main on GitHub,
+// also the ones no fork PR lists, which no other check runs. The Paseo manager gets one message when
+// it is not green. See "The check" in docs/fork-integrator.md.
 //
 //   node scripts/fork-check-weekly.mjs             run it now, and wait for it
 //   node scripts/fork-check-weekly.mjs install     write and enable the user systemd timer
@@ -66,7 +66,7 @@ function install(checkout) {
     unitFile("service"),
     `${header}
 [Unit]
-Description=Paseo fork: every unit and browser test of main, on GitHub
+Description=Paseo fork: every test of main but the browser specs, on GitHub
 
 [Service]
 Type=oneshot

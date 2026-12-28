@@ -7,8 +7,9 @@
 //
 //   node scripts/fork-check-github.mjs --pr 58            fork main with #58 merged into it
 //   node scripts/fork-check-github.mjs --pr 58 --pr 61    both, in this order
-//   node scripts/fork-check-github.mjs --full             every unit and browser test of fork main, also
-//                                                         those no fork PR lists; --pr adds PRs to it
+//   node scripts/fork-check-github.mjs --full             every test of fork main but the browser
+//                                                         specs, also those no fork PR lists; --pr
+//                                                         adds PRs to it
 //   ... --force            check even when this exact tree already passed
 //   ... --workflow-ref b   take the workflow file from branch b instead of main (to try a change to
 //                          it); such a run never counts as proof for a build

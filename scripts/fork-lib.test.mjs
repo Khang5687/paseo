@@ -103,7 +103,7 @@ test("test runs split by package, with app browser tests in the browser project"
   );
 });
 
-test("a full run takes every unit and browser test, and only the named ones that need more", () => {
+test("a full run takes every test that needs only the code, and the named ones that need more", () => {
   const unit = [
     "packages/app/src/a.test.ts",
     "packages/app/src/b.browser.test.tsx",
@@ -112,15 +112,18 @@ test("a full run takes every unit and browser test, and only the named ones that
     "plugins/muse-provider/test/provider.test.ts",
     "packages/desktop/scripts/e.test.mjs",
     "scripts/fork-lib.test.mjs",
-  ];
-  const named = ["packages/server/src/server/f.e2e.test.ts"];
-  const other = [
     "packages/server/src/server/makes-repos.e2e.test.ts",
+    "packages/cli/tests/01-foundation.test.ts",
+  ];
+  const named = ["packages/server/src/server/f.local.e2e.test.ts"];
+  const other = [
+    "packages/server/src/server/throughput.perf.e2e.test.ts",
     "packages/server/src/server/login.real.e2e.test.ts",
     "packages/server/src/server/model.local.e2e.test.ts",
     "packages/app/src/page.live.test.tsx",
     "packages/app/e2e/browser/composer.spec.ts",
-    "packages/cli/tests/01-foundation.test.ts",
+    "packages/cli/tests/15-provider.test.ts",
+    "packages/cli/tests/e2e/permissions.test.ts",
     "packages/app/src/a.ts",
     "packages/app/src/a.test.ts.snap",
     "",

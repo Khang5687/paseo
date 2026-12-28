@@ -784,7 +784,7 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features, full
   const lines = [
     `## Fork check: ${ok ? "PASS" : "FAIL"} (GitHub Actions)`,
     "",
-    `Commit ${head}. ${passing} of ${verdicts.length} features pass (${full ? `all ${files.size} unit and browser test files` : "unit + e2e"}).`,
+    `Commit ${head}. ${passing} of ${verdicts.length} features pass (${full ? `all ${files.size} test files` : "unit + e2e"}).`,
     "",
     `Run: ${runUrl}`,
     `- ${jobs
