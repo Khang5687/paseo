@@ -117,6 +117,8 @@ export function SplitPaneHost({
     () => onToggleMaximized(paneId),
     [onToggleMaximized, paneId],
   );
+  // A split before the tabs are known would store a layout that the host's chats are missing from.
+  const canSplit = !focusModeEnabled && !placeholder;
   const compactHeaderActions = useMemo(
     () => ({
       ...(compact
@@ -124,8 +126,8 @@ export function SplitPaneHost({
         : {
             pane: {
               id: paneId,
-              splitRight: focusModeEnabled ? undefined : handleSplitRight,
-              splitDown: focusModeEnabled ? undefined : handleSplitDown,
+              splitRight: canSplit ? handleSplitRight : undefined,
+              splitDown: canSplit ? handleSplitDown : undefined,
               toggleMaximized: canMaximize ? handleToggleMaximized : undefined,
               maximized,
             },
@@ -137,7 +139,7 @@ export function SplitPaneHost({
     [
       compact,
       paneId,
-      focusModeEnabled,
+      canSplit,
       handleSplitRight,
       handleSplitDown,
       canMaximize,
