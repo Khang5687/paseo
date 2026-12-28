@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ["desktop"]
+        job: ["server main", "server 752"]
     env:
       JOB: ${{ matrix.job }}
     steps:
@@ -25,6 +25,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - if: matrix.job == 'server 752'
+        run: |
+          git config user.name lab
+          git config user.email lab@example.com
+          git merge --no-edit origin/fix/server-worktree-after-git-init
       - id: name
         run: echo "slug=$(tr ' /' '--' <<< "$JOB")" >> "$GITHUB_OUTPUT"
       - id: keys
@@ -67,7 +72,9 @@ jobs:
         working-directory: packages/server
         run: |
           set -o pipefail
-          npx vitest run --fileParallelism --maxWorkers=2 --shard="${JOB#server }" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/out/results.json" $(cat ../../lab/server.txt) 2>&1 | tee "$RUNNER_TEMP/out/log.txt"
+          code=0
+          for i in 1 2 3; do npx vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/out/results-$i.json" src/server/workspace-archive/workspace-archive-safety.e2e.test.ts 2>&1 | tee -a "$RUNNER_TEMP/out/log.txt" || code=1; done
+          exit $code
       - name: CLI
         if: matrix.job == 'cli'
         run: |

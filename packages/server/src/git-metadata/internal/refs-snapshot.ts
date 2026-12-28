@@ -178,6 +178,8 @@ export async function readRepoRefsSnapshot(
 ): Promise<RepoRefsSnapshot> {
   const result = await executeRepoRefsRead(options);
   if (result.kind === "failed") {
+    Error.stackTraceLimit = 60;
+    console.error("LAB STACK", options.cwd, new Error("lab").stack);
     throw result.error;
   }
   if (result.kind === "truncated") {
