@@ -30,6 +30,7 @@ import {
   usePluginWorkspaceRowBadgeItems,
 } from "@/plugins/workspace-row-badge-items";
 import { DiffStat } from "@/components/diff-stat";
+import { isWeb } from "@/constants/platform";
 import { CheckIndicator } from "./check-indicator";
 import type { CheckSummary, CheckSummaryState } from "./check-summary";
 
@@ -489,7 +490,9 @@ const styles = StyleSheet.create((theme) => {
     afterAsker: {
       flex: 1,
       height: metrics.metaLine,
-      overflow: "hidden",
+      // The browser scrolls a `hidden` box to a link inside it that takes the focus, and the line
+      // would show other facts. React Native's types do not know `clip`.
+      overflow: isWeb ? ("clip" as "hidden") : "hidden",
     },
     item: {
       flexDirection: "row",

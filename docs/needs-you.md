@@ -73,7 +73,8 @@ rest of the row opens the workspace as before.
 - `findAskingChat` (`packages/app/src/workspace-status/asking-chats.ts`) picks the chat. It names
   none when a chat on screen asks, or when the workspace holds one chat: the row says it already.
   A workspace that is not open has no chat on screen, so with several chats the name always shows.
-- Beside a question a waiting command is not named, since the mark is the question's.
+- Beside a question a waiting command is not named, since the mark is the question's. An agent that
+  asks in a terminal is not named either: it is no chat, and the terminal's own tab has the mark.
 - A chat's tab follows the same rule as the row (`selectAgentBucketInput`), so the two always show
   the same mark, also while the chat is closed. A subagent asks its parent: its question marks
   neither, unless the host names it.
