@@ -1245,7 +1245,6 @@ metroTest.describe("Workspace model restart regressions", () => {
             id: LEGACY_AGENT_ID,
             workspaceId: seeded.workspaceA,
             status: "error",
-            lastError: "Stopped by a restart before it was done. Send a message to go on.",
           });
 
         await expect

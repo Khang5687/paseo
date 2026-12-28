@@ -7,6 +7,7 @@ import {
   userScrollsTimelineToHistoryStart,
   waitForTimelineGeometryToSettle,
 } from "../support/helpers/timeline-pagination";
+import { scrollAgentChatToBottom } from "../support/helpers/agent-bottom-anchor";
 import { getActiveTabTestId } from "../support/helpers/launcher";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
@@ -629,6 +630,9 @@ async function reloadWithThinkingDisplay(
   autoExpandReasoning: boolean,
   chatDisplay: ChatDisplay,
 ) {
+  // A chat left halfway reopens there, with the turn it was read in opened.
+  await scrollAgentChatToBottom(page);
+  await expect(page.getByTestId("scroll-to-bottom-button")).toHaveCount(0);
   await page.evaluate(
     (settings) => sessionStorage.setItem("e2e-thinking-display", JSON.stringify(settings)),
     { autoExpandReasoning, chatDisplay },

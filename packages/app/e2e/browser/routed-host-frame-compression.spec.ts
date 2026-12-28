@@ -112,7 +112,7 @@ function observeBrowserCompressionTraffic(
         routed.byteLength <= 4 ||
         routed[0] !== 0x31 ||
         routed[2] !== 1 ||
-        routed[3] !== 0x07 // START | END | ENCODED
+        (routed[3]! & 0x07) !== 0x07 // START | END | ENCODED, in the background lane or not
       ) {
         return;
       }
