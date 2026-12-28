@@ -488,9 +488,10 @@ async function returns(variant, client) {
       const shownAt = await own;
       row.sentMs = shownAt ? shownAt - sentAt : "never";
       // What stands in Android's own views, not what React believes.
-      const views = shell("uiautomator dump /sdcard/u.xml > /dev/null 2>&1; cat /sdcard/u.xml")
+      const views = shell("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml 2>&1; cat /sdcard/u.xml || true")
         .split("<node ")
         .filter((node) => node.includes(typed));
+      if (views.length === 0) row.noDump = true;
       row.onScreen = views.some((node) => !node.includes("EditText"));
       row.boxIsEmpty = !views.some((node) => node.includes("EditText"));
       if (/mInputShown=true/.test(shell("dumpsys input_method"))) shell("input keyevent BACK");
@@ -559,7 +560,7 @@ async function returns(variant, client) {
     shell(`rm -f ${saved}`);
     const words = await newMessage(chat);
     shell(
-      `am broadcast -a com.google.android.c2dm.intent.RECEIVE -n ${APP}/sh.paseo.readyatpush.PushReceiver --es body '${JSON.stringify(push(chat, "question"))}' > /dev/null`,
+      `am broadcast -a com.google.android.c2dm.intent.RECEIVE -n ${APP}/sh.paseo.readyatpush.PushReceiver --es body '${JSON.stringify(push(chat, "permission"))}' > /dev/null`,
     );
     await sleep(25_000);
     console.log("BUILT", variant, Boolean(pid()));
@@ -666,6 +667,22 @@ async function session(variant, client) {
     if (variant === "before") return;
     await checks(variant, client);
     return returns(variant, client);
+  }
+  if (process.env.PART === "dump") {
+    // Why Android's own dump of the views works on one build and not on the other.
+    for (let time = 0; time < 4; time += 1) {
+      await sleep(8000);
+      if (time === 2) {
+        const box = await askSoon("spot", { id: "message-input-root" });
+        tap({ x: box.x, y: box.y - 12 });
+        await sleep(3000);
+      }
+      const said = shell("rm -f /sdcard/u.xml; time uiautomator dump /sdcard/u.xml 2>&1; ls -la /sdcard/u.xml 2>&1 || true");
+      console.log("DUMP", variant, time, said.replace(/\s+/g, " "));
+      console.log("EVENTS", variant, time, shell("timeout 10 uiautomator events 2>&1 | cut -c1-330 | head -60 || true"));
+    }
+    writeFileSync(`${out}/${variant}-logcat.txt`, shell("logcat -d -t 4000"));
+    return;
   }
   if (process.env.PART) {
     const result = await clash(variant);
