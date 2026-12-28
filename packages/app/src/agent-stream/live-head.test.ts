@@ -15,6 +15,7 @@ function reply(text: string, id = "a1"): AssistantMessageItem {
 
 const notice: StreamItem = {
   kind: "notification",
+  sourceType: "notification",
   id: "n1",
   level: "info",
   message: "Working",
