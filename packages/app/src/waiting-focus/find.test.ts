@@ -105,6 +105,15 @@ describe("a waiting workspace", () => {
     expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "build" });
   });
 
+  test("goes on to a subagent's permission box once the only question is answered", () => {
+    showChats({
+      asks: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
+      sub: { parentAgentId: "asks", createdAt: new Date(0), pendingPermissions: [box] },
+    });
+    answer("asks");
+    expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "sub" });
+  });
+
   test("stays at the answered chat when the command that still waits is its own", () => {
     showChats({
       quiet: {},

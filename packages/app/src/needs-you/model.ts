@@ -401,8 +401,8 @@ function withoutAnsweredAskers(chat: NeedsYouChat, before: NeedsYouChat): NeedsY
     before.questionGroups.some(({ agentId }) => agentId === asker) &&
     !cards.some(({ agentId }) => agentId === asker);
   const left = chat.askers?.filter((asker) => !isAnswered(asker)) ?? [];
-  // None left: what still waits is a command of an agent he answered.
-  return left.length > 0 ? { ...chat, askers: left } : chat;
+  // Nobody and no card left: what still waits is a command of an agent he answered.
+  return left.length > 0 || cards.length > 0 ? { ...chat, askers: left } : chat;
 }
 
 /** Since when each shown chat waits, as the page last placed it. */
