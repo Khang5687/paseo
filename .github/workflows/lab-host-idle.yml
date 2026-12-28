@@ -1,0 +1,33 @@
+# Lab only, never merged.
+name: Lab host idle
+on:
+  push:
+    branches: ["lab/host-idle"]
+permissions:
+  contents: read
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+jobs:
+  host:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+      - run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp lab/host/measure.mjs packages/server/lab-host-idle.mjs
+          ls packages/server/dist packages/server/dist/scripts | head -40
+          node packages/server/lab-host-idle.mjs packages/server/dist "$RUNNER_TEMP/out"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-${{ matrix.os }}
+          path: ${{ runner.temp }}/out
