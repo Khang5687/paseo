@@ -36,10 +36,12 @@ function showChats(chats: Record<string, Partial<Agent>>): void {
   const omen = {
     agents,
     threadAgents: buildThreadAgentIndex(agents),
-    workspaceAgentActivity: new Map([["w", { status: "needs_input", enteredAt: null }]]),
+    workspaceAgentActivity: new Map(),
     pendingPermissions: new Map(),
     serverInfo: { features: { ownerTodoCommands: true } },
-    workspaces: new Map([["w", { id: "w", status: "needs_input", name: "w" }]]),
+    workspaces: new Map([
+      ["w", { id: "w", name: "w", status: "needs_input", statusEnteredAt: null }],
+    ]),
   } as unknown as SessionState;
   useSessionStore.setState({ sessions: { omen } });
 }
