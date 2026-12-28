@@ -1,0 +1,13 @@
+{
+    "reactNative": "0.86.3",
+    "sourcesSha256": "3f283e69e50240f7f697db8d83b07a51b065c828b04940f5e61500ffe329f83d",
+    "sources": [
+        "ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedModule.kt",
+        "ReactAndroid/src/main/java/com/facebook/react/animated/NativeAnimatedNodesManager.kt",
+        "ReactAndroid/src/main/java/com/facebook/react/fabric/FabricUIManager.java",
+        "ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/MountItemDispatcher.kt",
+        "ReactAndroid/src/main/java/com/facebook/react/modules/core/JavaTimerManager.kt",
+        "ReactAndroid/src/main/java/com/facebook/react/uimanager/events/FabricEventDispatcher.kt"
+    ],
+    "classesSha256": "dd9d99698a7342567b3b79827125df6f551ff6400bdb2c3244e85020e402b998"
+}
