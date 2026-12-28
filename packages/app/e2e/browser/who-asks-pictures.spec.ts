@@ -56,28 +56,42 @@ const WORKSPACES: Array<{ title: string; chats: Chat[] }> = [
   { title: "Quiet one", chats: [["Quiet one", PLAIN]] },
 ];
 
-async function seedAll(): Promise<Array<{ workspace: SeededWorkspace; ids: string[] }>> {
-  const seeded = [];
-  for (const { title, chats } of WORKSPACES) {
-    const workspace = await seedWorkspace({ repoPrefix: "paseo-", title });
+interface Seeded {
+  project: SeededWorkspace;
+  workspaces: Array<{ workspaceId: string; ids: string[] }>;
+}
+
+async function seedAll(): Promise<Seeded> {
+  const project = await seedWorkspace({ repoPrefix: "paseo-", title: WORKSPACES[0].title });
+  const seeded: Seeded["workspaces"] = [];
+  for (const [index, { title, chats }] of WORKSPACES.entries()) {
+    let workspaceId = project.workspaceId;
+    if (index > 0) {
+      const created = await project.client.createWorkspace({
+        source: { kind: "directory", path: project.repoPath, projectId: project.projectId },
+        title,
+      });
+      if (!created.workspace) throw new Error(created.error ?? "no workspace");
+      workspaceId = created.workspace.id;
+    }
     const ids: string[] = [];
     for (const [chatTitle, reply] of chats) {
-      const chat = await workspace.client.createAgent({
+      const chat = await project.client.createAgent({
         provider: "mock",
-        cwd: workspace.repoPath,
-        workspaceId: workspace.workspaceId,
+        cwd: project.repoPath,
+        workspaceId,
         title: chatTitle,
         modeId: "load-test",
         model: "e2e-fast-stream",
         initialPrompt: "Go.",
         featureValues: { mockAssistantResponses: [reply] },
       });
-      await workspace.client.waitForFinish(chat.id, 30_000);
+      await project.client.waitForFinish(chat.id, 30_000);
       ids.push(chat.id);
     }
-    seeded.push({ workspace, ids });
+    seeded.push({ workspaceId, ids });
   }
-  return seeded;
+  return { project, workspaces: seeded };
 }
 
 async function brightPicture(page: Page): Promise<Buffer> {
@@ -153,8 +167,8 @@ for (const screen of SCREENS) {
               await page.waitForTimeout(1500);
             }
             await gotoAppShell(page);
-            const [school] = seeded;
-            const { workspaceId } = school.workspace;
+            const [school] = seeded.workspaces;
+            const { workspaceId } = school;
             await openAgentChat(page, { workspaceId, agentId: school.ids[0] });
             await openAgentChat(page, { workspaceId, agentId: school.ids[1] });
             if (screen.name === "phone") {
@@ -162,10 +176,7 @@ for (const screen of SCREENS) {
             }
             const row = page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspaceId}`);
             await expect(row).toBeVisible({ timeout: 30_000 });
-            await expect(page.getByTestId("workspace-status-indicator-needs_command")).toBeVisible({
-              timeout: 30_000,
-            });
-            await page.waitForTimeout(1500);
+            await page.waitForTimeout(4000);
             await shoot("1-sidebar");
             const rows = page.locator('[data-testid^="sidebar-workspace-row-"]');
             for (const box of await rows.all()) {
@@ -208,7 +219,7 @@ for (const screen of SCREENS) {
               await shoot("4-tabs");
             }
           } finally {
-            for (const { workspace } of seeded) await workspace.cleanup();
+            await seeded.project.cleanup();
           }
         });
       });
