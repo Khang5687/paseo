@@ -37,8 +37,10 @@ still open keeps its red dot, and waits here all the same.
   the line would come and go on every return, moving what is under his thumb (`useHostReaches`).
   Every page reads the same clock, which stands still in the background (`hosts/dropped-hosts.ts`).
 - Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`), at the end
-  of its chat. A notification does the same, and so does the asking chat's name on a sidebar row; the
-  rest of the row opens a chat where he was reading it (`packages/app/src/navigation/open-latest.ts`).
+  of its chat: the one the sidebar row's mark stands for (`findLongestAsker`), so the two never
+  disagree, else the one whose question or permission box is on the card. A notification does the
+  same, and so does the asking chat's name on a sidebar row; the rest of the row opens a chat where
+  he was reading it (`packages/app/src/navigation/open-latest.ts`).
 - Back from that chat returns here, where he left the page ([docs/back-forward.md](back-forward.md)).
 - Each chat shows every card its agents have: one `QuestionCard` per open ❓ question, and the same
   `PermissionRequestCard` the chat draws for each pending box. A chat with no card, one whose reply
@@ -79,6 +81,10 @@ rest of the row opens the workspace as before.
 - A chat's tab follows the same rule as the row (`selectAgentBucketInput`), so the two always show
   the same mark, also while the chat is closed. A subagent asks its parent: its question marks
   neither, unless the host names it.
+- Every other place that shows a workspace's mark reads `useWorkspaceDotBucket`: the command palette,
+  the workspace switcher, the Watch column. "Next for you" and the status list's Needs you group are
+  teal only while nothing in them asks a question. The Needs you count and the board keep the needs-you
+  color, as they stand for the whole list.
 - The mark's touch target is the row's full height. The words' target is the second line only: a tap
   on the title above must keep opening the workspace.
 

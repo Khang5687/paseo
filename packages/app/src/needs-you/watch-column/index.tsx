@@ -27,6 +27,7 @@ import { WindowChromeRegion } from "@/utils/desktop-window";
 import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "../chat-cards";
 import { chatLabel, openChatInput, type NeedsYouChat } from "../model";
 import { openNeedsYou } from "../open";
+import { useWorkspaceDotBucket } from "@/workspace-status";
 import { OwnerTodosSection } from "../owner-todos";
 import { countAnswers, useAnswerFor } from "../send-every-chat";
 import { useAnswerableChats, useOwnerTodos, useWorkingChats } from "../use-needs-you";
@@ -183,12 +184,13 @@ export function WatchColumnShowButton(): ReactElement | null {
 
 function OpenChatLine({ chat }: { chat: NeedsYouChat }): ReactElement {
   const { t } = useTranslation();
+  const bucket = useWorkspaceDotBucket(chat.serverId, chat.workspaceId);
   const handleOpen = useCallback(() => {
     navigateToWorkspace(openChatInput(chat));
   }, [chat]);
   return (
     <WatchRow
-      dot="needsInput"
+      dot={bucket === "needs_command" ? "command" : "needsInput"}
       title={chatLabel(chat)}
       meta={t("needsYou.watch.openNow")}
       selected
@@ -228,7 +230,7 @@ function WatchRow({
   onPress,
   testID,
 }: {
-  dot: "needsInput" | "running";
+  dot: "needsInput" | "command" | "running";
   title: string;
   meta: string;
   selected: boolean;

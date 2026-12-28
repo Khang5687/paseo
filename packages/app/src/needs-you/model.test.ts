@@ -16,6 +16,7 @@ import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messa
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import { answerKey } from "@/questions/answer-store";
 import type { PendingPermission } from "@/types/shared";
+import { findAskingChat } from "@/workspace-status/asking-chats";
 import {
   chatListState,
   countNeedsYouChats,
@@ -483,6 +484,180 @@ test("rule: Open chat goes to the agent whose question or box waits, also beside
 });
 
 const minute = (count: number) => new Date(Date.UTC(2026, 0, 1, 0, count)).toISOString();
+
+const command = (listedAt: string, extra: Partial<AgentOwnerTodo> = {}): AgentOwnerTodo => ({
+  id: `run-${listedAt}`,
+  text: "run C1",
+  commands: [{ label: "C1", code: "ls", info: "bash" }],
+  listedAt,
+  ...extra,
+});
+
+function hostWith(agents: Record<string, Partial<Agent>>): NeedsYouSessionInput {
+  const omen = session({
+    workspaces: [workspace("w", "needs_input", minute(9))],
+    agents: Object.fromEntries(Object.keys(agents).map((id) => [id, { workspaceId: "w" }])),
+  });
+  omen.agents = new Map(
+    Object.entries(agents).map(([id, agent]) => [
+      id,
+      {
+        id,
+        workspaceId: "w",
+        status: "idle",
+        turn: { phase: "idle", cancellationRequestId: null },
+        pendingPermissions: [],
+        updatedAt: new Date(minute(9)),
+        labels: {},
+        ...agent,
+      } as Agent,
+    ]),
+  );
+  omen.serverInfo = {
+    serverId: "omen",
+    hostname: null,
+    version: null,
+    features: { ownerTodos: true, ownerTodoCommands: true },
+  };
+  return omen;
+}
+
+function openChatAgent(agents: Record<string, Partial<Agent>>): string | null {
+  const [chat] = listNeedsYouChats({ omen: hostWith(agents) });
+  const target = openChatInput(chat).target;
+  return target?.kind === "agent" ? target.agentId : null;
+}
+
+const atWork: Partial<Agent> = {
+  status: "running",
+  turn: { phase: "open", turnId: "t", startedAt: null, cancellationRequestId: null },
+};
+const endsInQuestion: Partial<Agent> = {
+  requiresAttention: true,
+  attentionReason: "finished",
+  awaitingAnswer: true,
+};
+
+describe("Open chat, with several agents in the chat", () => {
+  test("it goes to the agent whose command waits longest", () => {
+    expect(
+      openChatAgent({
+        shown: {},
+        ran: {
+          ownerTodos: [
+            command(minute(1), {
+              commands: [{ label: "C1", code: "ls", info: "bash", ranAt: minute(2) }],
+            }),
+          ],
+        },
+        newer: { ownerTodos: [command(minute(5))] },
+        older: { ownerTodos: [command(minute(3))] },
+      }),
+    ).toBe("older");
+  });
+
+  test("a question goes before a command", () => {
+    expect(
+      openChatAgent({
+        command: { ownerTodos: [command(minute(1))] },
+        question: { openQuestions: [question("Q1")] },
+      }),
+    ).toBe("question");
+  });
+
+  test("a reply that ends in a question goes before an older command, as on the row", () => {
+    expect(
+      openChatAgent({ command: { ownerTodos: [command(minute(1))] }, asks: endsInQuestion }),
+    ).toBe("asks");
+  });
+
+  test("a subagent asks its parent, not him", () => {
+    expect(
+      openChatAgent({
+        subagent: { parentAgentId: "parent", ownerTodos: [command(minute(1))] },
+        parent: { ownerTodos: [command(minute(3))] },
+      }),
+    ).toBe("parent");
+  });
+
+  test("a chat that works again gives way to one that waits", () => {
+    expect(
+      openChatAgent({
+        busy: { ...atWork, ownerTodos: [command(minute(1))] },
+        waits: { ownerTodos: [command(minute(3))] },
+      }),
+    ).toBe("waits");
+  });
+
+  test("a failed chat's command still leads to it", () => {
+    expect(
+      openChatAgent({
+        shown: {},
+        failed: {
+          status: "error",
+          requiresAttention: true,
+          attentionReason: "error",
+          ownerTodos: [command(minute(1))],
+        },
+      }),
+    ).toBe("failed");
+  });
+});
+
+/** An agent that asks in one of the ways the sidebar row knows, since minute `at`. */
+function agentThatAsks(id: string, entry: { kind: string; at: number }): Partial<Agent> {
+  const asked = minute(entry.at);
+  const ownerTodos = [command(asked)];
+  switch (entry.kind) {
+    case "question":
+      return { openQuestions: [{ ...question("Q1"), askedAt: asked }] };
+    case "command":
+      return { ownerTodos };
+    case "plain":
+      return { ...endsInQuestion, attentionTimestamp: new Date(asked) };
+    case "box":
+      return { pendingPermissions: [permissionBox(id, "p").request] };
+    case "busy":
+      return { ...atWork, ownerTodos };
+    case "subagent":
+      return { parentAgentId: "a0", ownerTodos, openQuestions: [question("Q2")] };
+    default:
+      return {};
+  }
+}
+
+test("rule: Open chat goes to the chat the sidebar row names", () => {
+  const kind = constantFrom("quiet", "question", "command", "plain", "box", "busy", "subagent");
+  const agent = record({ kind, at: nat({ max: 50 }) });
+  assertProperty(
+    property(array(agent, { minLength: 2, maxLength: 5 }), (inChat) => {
+      // The first agent is the others' parent, so it is none itself.
+      const kinds = inChat.map((entry, index) =>
+        index === 0 && entry.kind === "subagent" ? { ...entry, kind: "quiet" } : entry,
+      );
+      const host = hostWith(
+        Object.fromEntries(
+          kinds.map((entry, index) => [`a${index}`, agentThatAsks(`a${index}`, entry)]),
+        ),
+      );
+      for (const { id, pendingPermissions } of host.agents.values()) {
+        for (const { id: box } of pendingPermissions) {
+          const permission = permissionBox(id, box);
+          host.pendingPermissions.set(permission.key, permission);
+        }
+      }
+      const named = findAskingChat({
+        session: host,
+        workspaceId: "w",
+        commandsOnly: !kinds.some((entry) => ["question", "plain", "box"].includes(entry.kind)),
+        shownAgentIds: [],
+      });
+      if (!named) return;
+      const [chat] = listNeedsYouChats({ omen: host });
+      expect(openChatInput(chat).target).toEqual({ kind: "agent", agentId: named.agentId });
+    }),
+  );
+});
 
 test("answers on their way to a host that is away take their cards, and only those, off the list", () => {
   const omen = session({

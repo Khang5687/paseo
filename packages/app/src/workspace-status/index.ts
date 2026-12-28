@@ -1,6 +1,6 @@
-import { useShallow } from "zustand/shallow";
 import { useCreateFlowStore, type PendingCreateAttempt } from "@/stores/create-flow-store";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
+import type { StatusDotBucket } from "@/utils/status-dot-color";
 import { hostStillAsks, type WorkspaceAgentActivity } from "@/utils/workspace-agent-activity";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 
@@ -88,21 +88,40 @@ function getPendingInitialAgentCreateStartedAt(input: {
   return latestStartedAt;
 }
 
+/** The workspace's status. For its mark read `useWorkspaceDotBucket`, which tells commands apart. */
 export function useWorkspaceStatus(serverId: string, workspaceId: string) {
+  return useEffectiveWorkspaceStatus(serverId, workspaceId, (effective) => effective.status);
+}
+
+/** What the workspace's mark paints, the same as on its sidebar row. */
+export function useWorkspaceDotBucket(
+  serverId: string,
+  workspaceId: string,
+): StatusDotBucket | null {
+  return useEffectiveWorkspaceStatus(serverId, workspaceId, (effective) =>
+    effective.commandsOnly ? "needs_command" : effective.status,
+  );
+}
+
+function useEffectiveWorkspaceStatus<T extends string>(
+  serverId: string,
+  workspaceId: string,
+  select: (effective: EffectiveWorkspaceStatus) => T,
+): T | null {
   const pendingCreateAttempts = useCreateFlowStore((state) => state.pendingByDraftId);
-  return useSessionStore(
-    useShallow((state) => {
-      const session = state.sessions[serverId];
-      if (!session) return null;
-      const key = resolveWorkspaceMapKeyByIdentity({ workspaces: session.workspaces, workspaceId });
-      const workspace = key ? session.workspaces.get(key) : null;
-      if (!workspace) return null;
-      return deriveEffectiveWorkspaceStatus({
+  return useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    if (!session) return null;
+    const key = resolveWorkspaceMapKeyByIdentity({ workspaces: session.workspaces, workspaceId });
+    const workspace = key ? session.workspaces.get(key) : null;
+    if (!workspace) return null;
+    return select(
+      deriveEffectiveWorkspaceStatus({
         serverId,
         workspace,
         pendingCreateAttempts,
         workspaceAgentActivity: session.workspaceAgentActivity,
-      }).status;
-    }),
-  );
+      }),
+    );
+  });
 }

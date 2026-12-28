@@ -62,7 +62,7 @@ import { rememberListBehind } from "@/archived-chat/list-behind";
 import { ArchivedBadge } from "@/components/archived-mark";
 import type { PlacedRow } from "@/search";
 import { StatusIcon } from "@/components/status-icon";
-import { useWorkspaceStatus } from "@/workspace-status";
+import { useWorkspaceDotBucket } from "@/workspace-status";
 import { useOptionalToast } from "@/contexts/toast-api-context";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { SPACING, type Theme } from "@/styles/theme";
@@ -1553,7 +1553,7 @@ function WorkspaceResultIcon({
   result: CommandCenterWorkspaceResult;
   backdrop: SurfaceBackdrop;
 }) {
-  const statusBucket = useWorkspaceStatus(result.serverId, result.workspaceId);
+  const statusBucket = useWorkspaceDotBucket(result.serverId, result.workspaceId);
   return (
     <StatusIcon statusBucket={statusBucket} size={16} backdrop={backdrop}>
       <DecorativeProjectIcon project={result.project} />

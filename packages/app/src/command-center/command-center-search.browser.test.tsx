@@ -487,6 +487,25 @@ describe("CommandCenter jank-free search", () => {
     });
   });
 
+  it("marks a workspace that waits only on a command as its sidebar row does", async () => {
+    const asks: WorkspaceDescriptor = { ...activeWorkspaceDescriptor(), status: "needs_input" };
+    const command: WorkspaceDescriptor = {
+      ...asks,
+      id: "command-1",
+      name: "Release",
+      commandsOnly: true,
+    };
+    const workspaces = [asks, command];
+    setHostRuntimeState(SERVER_ID, { client: createFakeArchiveClient(requests, workspaces) });
+    seedSessionWorkspaces(SERVER_ID, new Map(workspaces.map((entry) => [entry.id, entry])));
+    const view = mountCommandCenter();
+
+    const row = (id: string) =>
+      view.findByTestId(`command-center-workspace-${SERVER_ID}:${id}`, {}, { timeout: 5000 });
+    expect(within(await row("active-1")).getByTestId("status-icon-needs_input")).toBeTruthy();
+    expect(within(await row("command-1")).getByTestId("status-icon-needs_command")).toBeTruthy();
+  });
+
   it("finds workspaces with no project, active and archived, without drawing a project", async () => {
     const scratch: WorkspaceDescriptor = {
       ...activeWorkspaceDescriptor(),

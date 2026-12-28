@@ -12,7 +12,9 @@ import { hostSupportsFeature } from "@/runtime/host-features";
 import type { NavigateToWorkspaceInput } from "@/stores/navigation-active-workspace-store";
 import type { SessionState, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
+import { isWorkspaceActivityRoot } from "@/utils/workspace-agent-activity";
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
+import { findLongestAsker } from "@/workspace-status/asking-chats";
 import { commandName, pendingCommands } from "./command-steps";
 
 /** The parts of a host's session Needs you reads. */
@@ -51,6 +53,8 @@ export interface NeedsYouChat {
    * They are run from "Your to-dos", not from a card here.
    */
   waitingCommands: string[];
+  /** Who the sidebar row's mark stands for; "Open chat" goes there. */
+  askingAgentId?: string;
   /** What each of `waitingCommands` does, or its C-number; absent when it waits on none. */
   waitingCommandNames?: string[];
   /** He is typing here, or a card holds words he has not sent: the chat keeps its place. */
@@ -84,13 +88,17 @@ export function questionKey(serverId: string, agentId: string, questionId: strin
 }
 
 /**
- * Where "Open chat" goes: a chat can hold several agents, so to the one that asks, at the end of
- * its chat, where the question is.
+ * Where "Open chat" goes: a chat can hold several agents, so to the one its sidebar row names, at
+ * the end of its chat, where the question or the command is. Else to one that has a card here.
  */
 export function openChatInput(
-  chat: Pick<NeedsYouChat, "serverId" | "workspaceId" | "questionGroups" | "permissions">,
+  chat: Pick<
+    NeedsYouChat,
+    "serverId" | "workspaceId" | "questionGroups" | "permissions" | "askingAgentId"
+  >,
 ): NavigateToWorkspaceInput {
-  const agentId = chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId;
+  const agentId =
+    chat.askingAgentId ?? chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId;
   return {
     serverId: chat.serverId,
     workspaceId: chat.workspaceId,
@@ -271,6 +279,22 @@ function waitingCommandsOf(
   );
 }
 
+/** The chat the sidebar row's mark stands for, so both lead to the same one. */
+function askingAgentIdOf(session: NeedsYouSessionInput, workspaceId: string): string | undefined {
+  const asker = findLongestAsker(session, workspaceId);
+  if (asker) return asker;
+  // A failed chat's row is red, for its error; the command it left still waits on him.
+  if (!hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) return undefined;
+  return askingAgentIds(session, workspaceId).find((agentId) => {
+    const agent = session.agents.get(agentId);
+    return (
+      agent !== undefined &&
+      isWorkspaceActivityRoot(agent, session.agents) &&
+      waitingCommandTodos(agent.ownerTodos).length > 0
+    );
+  });
+}
+
 /** When the newest of the questions was asked, in ms. */
 function lastAskedAt(groups: readonly NeedsYouQuestionGroup[]): number | null {
   const times = groups.flatMap((group) =>
@@ -321,6 +345,7 @@ export function listNeedsYouChats(
       if (!waiting && !inHand) continue;
       const inChat = new Set(askingAgentIds(session, workspaceId));
       const commands = waitingCommandsOf(session, workspaceId);
+      const askingAgentId = askingAgentIdOf(session, workspaceId);
       chats.push({
         key: `${serverId}:${workspaceId}`,
         serverId,
@@ -333,6 +358,7 @@ export function listNeedsYouChats(
         permissions: [...session.pendingPermissions.values()].filter((permission) =>
           inChat.has(permission.agentId),
         ),
+        ...(askingAgentId ? { askingAgentId } : {}),
         waitingCommands: commands.map((command) => command.label),
         ...(commands.length > 0 ? { waitingCommandNames: commands.map(commandName) } : {}),
         ...(inHand ? { inHand } : {}),
