@@ -97,11 +97,7 @@ interface Case {
 
 const CASES: Case[] = [
   { name: "window idle", hidden: false, writers: () => [] },
-  { name: "window hidden", hidden: true, writers: () => [] },
-  { name: "window hidden, 2 agents write", hidden: true, writers: (scene) => scene.writers },
-  { name: "2 agents write in other chats", hidden: false, writers: (scene) => scene.writers },
   { name: "1 agent writes in the open chat", hidden: false, writers: (scene) => [scene.open] },
-  { name: "a terminal prints in a hidden tab", hidden: false, terminal: true, writers: () => [] },
 ];
 
 // Thirty lines a second, about what a build or a progress bar prints.
@@ -400,9 +396,74 @@ async function settleStartup(page: Page, scene: Scene): Promise<void> {
 }
 
 /** Where the time went, for reading by hand. It runs after the window, so it costs that nothing. */
+/**
+ * Lab only. The React path from the last message on the screen up to the root: at each step the
+ * number of children, because React visits every one of them when something below changes.
+ */
+async function readReactPath(page: DevTools): Promise<unknown> {
+  const scripts = new Map<string, string>();
+  page.on("Debugger.scriptParsed", (params) => {
+    const { scriptId, url } = params as { scriptId: string; url: string };
+    scripts.set(scriptId, url);
+  });
+  await page.send("Debugger.enable");
+  const steps = await page.evaluate<object[] | null>(`(() => {
+    const shown = [...document.querySelectorAll('[data-testid="assistant-message"]')]
+      .filter((node) => node.checkVisibility({ visibilityProperty: true }));
+    const node = shown.at(-1);
+    if (!node) return null;
+    let last = node;
+    while (last.lastElementChild) last = last.lastElementChild;
+    const key = Object.keys(last).find((name) => name.startsWith("__reactFiber$"));
+    const types = [];
+    const steps = [];
+    for (let fiber = last[key]; fiber; fiber = fiber.return) {
+      let children = 0;
+      for (let child = fiber.child; child; child = child.sibling) children += 1;
+      const type = typeof fiber.type === "function" ? fiber.type
+        : (fiber.type && (fiber.type.render ?? fiber.type.type?.render ?? fiber.type.type)) ?? null;
+      const isFunction = typeof type === "function";
+      steps.push({
+        tag: fiber.tag,
+        children,
+        name: typeof fiber.type === "string" ? fiber.type : isFunction ? type.displayName ?? type.name : null,
+        key: fiber.key,
+        testId: fiber.memoizedProps?.["data-testid"] ?? fiber.memoizedProps?.testID,
+        type: isFunction ? types.push(type) - 1 : null,
+      });
+    }
+    globalThis.__labTypes = types;
+    return steps;
+  })()`);
+  const { result } = await page.send<{ result: { objectId: string } }>("Runtime.evaluate", {
+    expression: "globalThis.__labTypes",
+  });
+  const places: Record<string, unknown> = {};
+  if (steps && result.objectId) {
+    const { result: entries } = await page.send<{
+      result: { name: string; value?: { objectId?: string } }[];
+    }>("Runtime.getProperties", { objectId: result.objectId, ownProperties: true });
+    for (const { name, value } of entries) {
+      if (!value?.objectId || !/^\d+$/.test(name)) continue;
+      const { internalProperties } = await page.send<{
+        internalProperties?: {
+          name: string;
+          value?: { value?: { scriptId: string; lineNumber: number; columnNumber: number } };
+        }[];
+      }>("Runtime.getProperties", { objectId: value.objectId, ownProperties: true });
+      const place = internalProperties?.find((entry) => entry.name === "[[FunctionLocation]]")
+        ?.value?.value;
+      if (place) places[name] = { ...place, url: scripts.get(place.scriptId) };
+    }
+  }
+  await page.send("Debugger.disable");
+  return { steps, places };
+}
+
 async function recordProfile(page: DevTools, name: string): Promise<void> {
   const file = path.join(OUT, name.replaceAll(/[^a-z0-9]+/gi, "-"));
   await page.send("Profiler.enable");
+  await page.send("Profiler.setSamplingInterval", { interval: 100 });
   await page.send("Profiler.start");
   await delay(PROFILE_MS);
   const { profile } = await page.send("Profiler.stop");
@@ -417,6 +478,7 @@ async function recordProfile(page: DevTools, name: string): Promise<void> {
     shown: animation.effect?.target?.checkVisibility({ visibilityProperty: true }),
   }))`);
   await writeFile(`${file}.animations.json`, JSON.stringify(moving, null, 2));
+  await writeFile(`${file}.path.json`, JSON.stringify(await readReactPath(page), null, 2));
 
   const events: unknown[] = [];
   page.on("Tracing.dataCollected", (params) => {
@@ -446,14 +508,17 @@ async function measureBuild(input: {
   url: string;
   scene: Scene;
   profile: boolean;
+  alone: boolean;
 }): Promise<Launch> {
-  const { build, url, scene, profile } = input;
+  const { url, scene, profile, alone } = input;
+  const build = { ...input.build, name: alone ? "alone" : input.build.name };
   const app = await launch(build, url);
   try {
     await app.drive(async (page) => {
       await hideDeveloperToasts(page);
       await settleStartup(page, scene);
-      for (const chat of [...scene.read, ...scene.writers, scene.open]) await openChat(page, chat);
+      const others = alone ? [] : [...scene.read, ...scene.writers];
+      for (const chat of [...others, scene.open]) await openChat(page, chat);
       await page.waitForTimeout(5_000);
       await page.screenshot({ path: path.join(OUT, `${build.name}.png`) });
     });
@@ -487,6 +552,7 @@ async function measureBuild(input: {
 
     const switchMs = await app.drive(async (page) => {
       const times: number[] = [];
+      if (alone) return [0];
       for (let index = 0; index < SWITCHES; index += 1) {
         times.push(await timeSwitch(page, scene.read[index % 2]));
         await page.waitForTimeout(500);
@@ -771,10 +837,12 @@ describe("Battery meter", () => {
         return;
       }
       for (let round = 0; round < ROUNDS; round += 1) {
-        const order = builds.map((build, index) => ({ build, url: urls[index] }));
+        const order = [false, true].map((alone) => ({ build: builds[0], url: urls[0], alone }));
         if (round % 2 === 1) order.reverse();
-        for (const { build, url } of order) {
-          launches.push(await measureBuild({ build, url, scene, profile: round === ROUNDS - 1 }));
+        for (const { build, url, alone } of order) {
+          launches.push(
+            await measureBuild({ build, url, scene, profile: round === ROUNDS - 1, alone }),
+          );
           const report = {
             machine: execFileSync("uname", ["-a"], { encoding: "utf8" }).trim(),
             windowMs: WINDOW_MS,
@@ -783,7 +851,7 @@ describe("Battery meter", () => {
           await writeFile(path.join(OUT, "report.json"), JSON.stringify(report, null, 2));
         }
       }
-      const summary = summarize(builds, launches);
+      const summary = summarize([...builds, { ...builds[0], name: "alone" }], launches);
       await writeFile(path.join(OUT, "report.md"), summary);
       console.log(summary);
     } finally {
