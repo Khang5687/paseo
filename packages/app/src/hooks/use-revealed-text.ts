@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { stepTogether } from "@/components/indicator-motion/step-together";
 import { isWeb } from "@/constants/platform";
 import {
   advanceTextReveal,
@@ -75,11 +76,11 @@ export function useRevealedText(text: string, phase: MarkdownPhase, liveText?: L
     const onStep = () => {
       if (isWeb && document.visibilityState === "hidden") {
         // The first frame drawn once the window shows again.
-        const frameId = requestAnimationFrame(reveal);
+        const frameId = requestAnimationFrame(onStep);
         cancelNextStepRef.current = () => cancelAnimationFrame(frameId);
         return;
       }
-      reveal();
+      stepTogether(reveal);
     };
     const reveal = () => {
       cancelNextStepRef.current = null;

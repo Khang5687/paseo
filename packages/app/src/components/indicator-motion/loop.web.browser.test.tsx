@@ -3,15 +3,16 @@ import { createRoot, type Root } from "react-dom/client";
 import { View } from "react-native";
 import { afterEach, expect, it, vi } from "vitest";
 import { STATUS_RING_PERIOD_MS, STATUS_RING_STEPS } from "@/components/status-ring/geometry";
-import { type IndicatorLoop, useIndicatorLoop } from "./loop.web";
+import { type IndicatorLoop, leadLoops, useIndicatorLoop } from "./loop.web";
+import { stepTogether } from "./step-together.web";
 import { INDICATOR_STEP_MS } from "./steps";
 
 // A ring and a shimmer: two stepped loops of different lengths on the step grid, one counted from
 // the timeline's origin and one from the step it started in.
 const RING: IndicatorLoop = {
   keyframes: [
-    { transform: "rotate(0deg)", easing: `steps(${STATUS_RING_STEPS})` },
-    { transform: "rotate(360deg)" },
+    { transform: "translateY(0px)", easing: `steps(${STATUS_RING_STEPS})` },
+    { transform: "translateY(-378px)" },
   ],
   durationMs: STATUS_RING_PERIOD_MS,
   phase: "shared",
@@ -249,4 +250,49 @@ it("runs every loop again when one more appears where it shows", async () => {
   act(() => second.unmount());
   await letLoopsLook();
   expect(ring.playState).toBe("paused");
+});
+
+/** The step of the grid a loop shows. */
+function shownStep(animation: Animation, startMs: number): number {
+  return Math.floor((Number(animation.currentTime) + startMs) / INDICATOR_STEP_MS);
+}
+
+it("moves the loops in the same task as the words, and lets go of them in step", async () => {
+  const { ring, shimmer } = mountIndicators();
+  const starts = [Number(ring.startTime), Number(shimmer.startTime)];
+  const steps = () => [shownStep(ring, starts[0]), shownStep(shimmer, starts[1])];
+
+  let atTheWords: number[] = [];
+  const before = Math.floor(performance.now() / INDICATOR_STEP_MS);
+  stepTogether(() => {
+    atTheWords = steps();
+  });
+  const after = Math.floor(performance.now() / INDICATOR_STEP_MS);
+  expect(atTheWords[0]).toBeGreaterThanOrEqual(before);
+  expect(atTheWords[0]).toBeLessThanOrEqual(after);
+  expect(atTheWords[1]).toBe(atTheWords[0]);
+  expect([ring.playState, shimmer.playState]).toEqual(["paused", "paused"]);
+
+  // They go on without words, and run by themselves from the place they would have had.
+  await expect.poll(() => steps()[0]).toBeGreaterThan(after + 2);
+  expect(steps()[1]).toBe(steps()[0]);
+  await expect.poll(() => [ring.playState, shimmer.playState]).toEqual(["running", "running"]);
+  expect([Number(ring.startTime), Number(shimmer.startTime)]).toEqual(starts);
+});
+
+it("leaves loops that nobody sees at rest when words come", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { ring } = mountIndicators();
+  document.body.firstElementChild!.setAttribute("style", "display: none");
+  await letLoopsLook();
+  const restsAt = ring.currentTime;
+
+  leadLoops();
+  vi.advanceTimersByTime(1_000);
+  expect(ring.playState).toBe("paused");
+  expect(ring.currentTime).toBe(restsAt);
+
+  act(() => root!.unmount());
+  root = null;
+  expect(vi.getTimerCount()).toBe(0);
 });

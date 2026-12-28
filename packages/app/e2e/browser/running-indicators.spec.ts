@@ -15,7 +15,7 @@ import {
   readRunningAnimations,
   recordIndicatorTurnovers,
   recordLoaderStepChanges,
-  recordRingAngles,
+  recordRingPositions,
   runningToolCall,
   statusRings,
   workingLoader,
@@ -143,10 +143,10 @@ test.describe("Running indicators", () => {
         page,
         windowMs: SAMPLE_WINDOW_MS,
       });
-      const angles = await recordRingAngles(page, STATUS_RING_PERIOD_MS * 3);
+      const positions = await recordRingPositions(page, STATUS_RING_PERIOD_MS * 3);
       await writeFile(
         testInfo.outputPath("evidence.json"),
-        JSON.stringify({ animating, activity, angles }, null, 2),
+        JSON.stringify({ animating, activity, positions }, null, 2),
       );
 
       expect
@@ -154,14 +154,13 @@ test.describe("Running indicators", () => {
         .toBeLessThan(RING_ONLY_FRAMES_PER_SECOND_BUDGET);
 
       // The cadence is part of the design: the quarter is only ever at one of its even steps.
-      const stepDegrees = 360 / STATUS_RING_STEPS;
-      const offStep = angles.filter((angle) => {
-        const stepsAlong = angle / stepDegrees;
-        return Math.abs(stepsAlong - Math.round(stepsAlong)) * stepDegrees > 0.05;
+      const offStep = positions.filter((share) => {
+        const stepsAlong = share * STATUS_RING_STEPS;
+        return Math.abs(stepsAlong - Math.round(stepsAlong)) > 0.01;
       });
       expect.soft(offStep).toEqual([]);
-      expect.soft(angles.length).toBeGreaterThan(STATUS_RING_STEPS / 2);
-      expect.soft(angles.length).toBeLessThanOrEqual(STATUS_RING_STEPS);
+      expect.soft(positions.length).toBeGreaterThan(STATUS_RING_STEPS / 2);
+      expect.soft(positions.length).toBeLessThanOrEqual(STATUS_RING_STEPS);
 
       // Nothing runs while nobody can see it, or when the system asks for less motion.
       await setTabVisibility(page, "hidden");
