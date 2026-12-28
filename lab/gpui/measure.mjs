@@ -742,7 +742,7 @@ async function profile() {
         await sleep(15_000);
         const at = places[name].writerOpen;
         await tell("act", "click", win.x + at.x + at.w / 2, win.y + at.y + at.h / 2);
-        await sleep(3000);
+        await sleep(20_000);
         await tell("act", "move", 5, 5);
         const look = async (label, seconds = 40) => {
           row[label] = (await processor(app, seconds * 1000)).appSecPerMin;
@@ -762,6 +762,7 @@ async function profile() {
                 { timeout: 90_000 },
               );
           }
+          await tell("shot", `profile-${motion}-${name}-${label}.png`);
           log(`  ${motion} ${name} ${label} ${row[label]}`);
         };
         await look("idle");
@@ -852,28 +853,25 @@ async function clean() {
   await client.close();
 }
 
-/** Opens apps we have no driver for: what do they show, and does their address open a chat? */
+/** The native app of upstream has no driver and starts with its chat list closed: open it by hand. */
 async function show() {
-  for (const name of ["gpui", "electron"]) {
-    const { app } = APPS[name];
-    try {
-      await tell("act", "open", "-n", "-a", app);
-      await windowOf(app);
-      await sleep(15_000);
-      await tell("shot", `show-${name}.png`);
-      execFileSync("open", [
-        "-a",
-        app,
-        `paseo://h/${seed.serverId}/workspace/${seed.chats.writerOpen.workspaceId}`,
-      ]);
-      await sleep(6000);
-      await tell("shot", `show-${name}-chat.png`);
-      log(`show ${name} ${JSON.stringify(memory(app))}`);
-      await quit(app);
-    } catch (error) {
-      log(`show ${name}: ${error.stack}`);
-    }
-  }
+  const { app } = APPS.gpui;
+  const row = { x: 43, y: 231, w: 200, h: 36 };
+  writeFileSync(
+    path.join(out, "places.json"),
+    JSON.stringify({ gpui: { writerOpen: row }, electron: { writerOpen: row } }),
+  );
+  await tell("act", "open", "-n", "-a", app);
+  const win = await windowOf(app);
+  await sleep(20_000);
+  await tell("shot", "show-first.png");
+  await tell("act", "click", win.x + 94, win.y + 18);
+  await sleep(3000);
+  await tell("shot", "show-list.png");
+  await tell("act", "click", win.x + 143, win.y + 249);
+  await sleep(4000);
+  await tell("shot", "show-chat.png");
+  await quit(app);
 }
 
 /** The native app's chat list after a restart: how many chats, and what its log says. */
