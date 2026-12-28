@@ -2542,35 +2542,42 @@ test("rule: nothing starts a recipient the start left stopped until someone asks
   );
 });
 
-test("a stopped recipient with an empty queue is not woken by a notice either", async () => {
-  const recipient = createRecipient({ running: false });
-  await recipient.delivery.start({ stopped: new Set(["recipient"]) });
-  await recipient.delivery.enqueue({
-    recipientId: "recipient",
-    messageId: "notice",
-    text: "A subagent finished",
-    source: { kind: "agent-notification", agentId: "child", event: "finished" },
-  });
-  await recipient.tick(60_000);
-  expect(recipient.received).toEqual([]);
+const notices: AgentPromptSource[] = [
+  { kind: "agent-notification", agentId: "child", event: "finished" },
+  { kind: "command-ended", runId: "paseo-run-1", title: "C6 ended" },
+];
+test.each(notices)(
+  "a stopped recipient with an empty queue is not woken by $kind",
+  async (source) => {
+    const recipient = createRecipient({ running: false });
+    await recipient.delivery.start({ stopped: new Set(["recipient"]) });
+    await recipient.delivery.enqueue({
+      recipientId: "recipient",
+      messageId: "notice",
+      text: "It finished",
+      source,
+    });
+    await recipient.tick(60_000);
+    expect(recipient.received).toEqual([]);
 
-  await recipient.person("go on", "someone");
-  await recipient.endTurn();
-  await recipient.tick();
-  expect(recipient.received).toEqual(["someone", "notice"]);
+    await recipient.person("go on", "someone");
+    await recipient.endTurn();
+    await recipient.tick();
+    expect(recipient.received).toEqual(["someone", "notice"]);
 
-  // It works again, so the next notice comes in as usual.
-  await recipient.endTurn();
-  await recipient.delivery.enqueue({
-    recipientId: "recipient",
-    messageId: "later",
-    text: "A subagent finished",
-    source: { kind: "agent-notification", agentId: "child", event: "finished" },
-  });
-  await recipient.tick();
-  expect(recipient.received).toEqual(["someone", "notice", "later"]);
-  await recipient.delivery.close();
-});
+    // It works again, so the next notice comes in as usual.
+    await recipient.endTurn();
+    await recipient.delivery.enqueue({
+      recipientId: "recipient",
+      messageId: "later",
+      text: "It finished",
+      source,
+    });
+    await recipient.tick();
+    expect(recipient.received).toEqual(["someone", "notice", "later"]);
+    await recipient.delivery.close();
+  },
+);
 
 test("Stop holds an interrupt that was still waiting for the provider", async () => {
   const recipient = createRecipient();

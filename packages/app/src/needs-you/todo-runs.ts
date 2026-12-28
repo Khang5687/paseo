@@ -12,6 +12,8 @@ export interface RunnableCommand {
   shell: string;
   /** The block's `host=`/`cwd=`; none runs where the chat runs. */
   request: FenceRunRequest;
+  /** The block's `tell=agent`. */
+  tell: boolean;
 }
 
 /** The commands Run can start: a shell block, as the chat's Run button needs. Inline ones are shell. */
@@ -21,7 +23,7 @@ export function runnableCommands(
   return (commands ?? []).flatMap((command) => {
     const info = parseFenceInfo(command.info || "bash", null);
     const shell = shellFenceCommand(info.language, command.code);
-    return shell === null ? [] : [{ command, shell, request: info.request }];
+    return shell === null ? [] : [{ command, shell, request: info.request, tell: info.tell }];
   });
 }
 

@@ -82,6 +82,7 @@ import { useMarkdownOccurrenceContext } from "./occurrence-context";
 import { MarkdownImageSizesContext } from "./image-sizes";
 
 import { drawRunnableFence, drawRunnableTaggedFence } from "@/code-run/fence";
+import { mayHaveFenceOption } from "@/code-run/target";
 import { useCodeRunScope } from "@/code-run/scope";
 import { usePictureMarkUp } from "@/markup/use-picture-mark-up";
 import { CodeFenceDocument, useCodeFenceSegments, type DrawPlainFence } from "./fence";
@@ -131,8 +132,6 @@ function pickMd4cFlags(softBreaks: MarkdownSoftBreaks, marked: boolean) {
   }
   return marked ? MARKED_MD4C_FLAGS : MD4C_FLAGS;
 }
-/** Cheap check before parsing: only a message naming a run host or folder splits on web. */
-const FENCE_RUN_OPTION = /\b(?:host|cwd)=/;
 
 const markdownStyle =
   ({ compact, muted, blockGap }: { compact: boolean; muted: boolean; blockGap: number }) =>
@@ -496,7 +495,7 @@ function useRunnableFences(markdown: string): DrawPlainFence | null {
   const canRun = useCodeRunScope() !== null;
   if (!canRun) return null;
   if (!isWeb) return drawRunnableFence;
-  return FENCE_RUN_OPTION.test(markdown) ? drawRunnableTaggedFence : null;
+  return mayHaveFenceOption(markdown) ? drawRunnableTaggedFence : null;
 }
 
 interface MarkdownPartBodyProps {

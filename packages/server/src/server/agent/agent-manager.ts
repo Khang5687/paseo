@@ -169,6 +169,7 @@ import type {
   AgentTodoRunResult,
 } from "../messages.js";
 import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
+import type { AgentRunTell } from "@getpaseo/protocol/run-tells/schemas";
 import { answerFromToolPolicy, inheritToolPolicy, preapprovedMcpTools } from "./tool-policy.js";
 import { startAgentRun } from "./agent-prompt.js";
 import { parseCompactCommand } from "./providers/compact-command.js";
@@ -530,6 +531,7 @@ interface ResumeAgentOptions {
   ownerTodos?: AgentOwnerTodo[];
   ownerTodosDone?: string[];
   runResults?: AgentTodoRunResult[];
+  runTells?: AgentRunTell[];
   internal?: boolean;
   approveProjectResources?: boolean;
   caller?: DaemonCaller;
@@ -1341,6 +1343,7 @@ interface ManagedAgentBase {
   /** Normalized words of to-dos the owner ticked off, so a later reply cannot bring them back. */
   ownerTodosDone?: string[];
   runResults?: AgentTodoRunResult[];
+  runTells?: AgentRunTell[];
   /** "3 of 7 steps" from the newest `todo` timeline item. Memory only; absent when none. */
   todoProgress?: TodoProgress;
   /** Plugin-owned data. Paseo persists and forwards it and never reads a key. */
@@ -1824,6 +1827,7 @@ type ChatMarks = Pick<
   | "ownerTodos"
   | "ownerTodosDone"
   | "runResults"
+  | "runTells"
   | "hiddenFromAgents"
   | "ownerDrafts"
 >;
@@ -1842,6 +1846,7 @@ function chatMarks(chat: ChatMarks): ChatMarks {
     ownerTodos: chat.ownerTodos,
     ownerTodosDone: chat.ownerTodosDone,
     runResults: chat.runResults,
+    runTells: chat.runTells,
     hiddenFromAgents: chat.hiddenFromAgents,
     ownerDrafts: chat.ownerDrafts,
   };
@@ -6321,6 +6326,39 @@ export class AgentManager {
     );
   }
 
+  /** Whether the host tells the agent about this run, or did, and settles its to-do. */
+  async tellsAgentOfRun(agentId: string, runId: string): Promise<boolean> {
+    let tells = false;
+    await this.changeRunTells(agentId, (entries) => {
+      tells = entries.findLast((entry) => entry.runId === runId)?.tell === true;
+      return null;
+    });
+    return tells;
+  }
+
+  /**
+   * A run the host itself told the agent about: its result goes nowhere else. Its to-do hears the
+   * exit code (null when the run was stopped, which ticks nothing), and its chip leaves the
+   * composer.
+   */
+  async settleToldRun(
+    agentId: string,
+    run: { runId: string; cNumber: string | null; exitCode: number | null },
+  ): Promise<void> {
+    const { runId, cNumber, exitCode } = run;
+    if (cNumber !== null && exitCode !== null) {
+      const at = new Date().toISOString();
+      await this.changeOwnerTodos(agentId, (todos, done) => {
+        const todo = todos.find((entry) =>
+          entry.commands?.some((command) => command.label === cNumber && !command.ranAt),
+        );
+        if (!todo) return null;
+        return recordTodoRun(todos, done, { todoId: todo.id, label: cNumber, exitCode, runId, at });
+      });
+    }
+    await this.dropRunResult(agentId, runId);
+  }
+
   /**
    * Folds away every chat's to-dos that no reply has listed for 7 days (owner decision Q643). They
    * stop making the chat wait on every device, with no new message.
@@ -6388,15 +6426,42 @@ export class AgentManager {
   }
 
   /** Applies one change to an agent's waiting run results, live or stored, and sends them everywhere. */
-  private async changeRunResults(
+  private changeRunResults(
     agentId: string,
     change: (results: AgentTodoRunResult[]) => AgentTodoRunResult[] | null,
   ): Promise<AgentTodoRunResult[] | null> {
+    return this.changeRunList(
+      agentId,
+      (chat) => change(chat.runResults ?? []),
+      (runResults) => ({ runResults: runResults.length > 0 ? runResults : undefined }),
+    );
+  }
+
+  /**
+   * Applies one change to the "Tell the agent when it ends" switches of a chat's Run boxes
+   * (docs/run-tells.md), live or stored, and sends them everywhere. Null when nothing changed.
+   */
+  changeRunTells(
+    agentId: string,
+    change: (tells: readonly AgentRunTell[]) => AgentRunTell[] | null,
+  ): Promise<AgentRunTell[] | null> {
+    return this.changeRunList(
+      agentId,
+      (chat) => change(chat.runTells ?? []),
+      (runTells) => ({ runTells: runTells.length > 0 ? runTells : undefined }),
+    );
+  }
+
+  private async changeRunList<Entry>(
+    agentId: string,
+    change: (chat: Pick<ManagedAgent, "runResults" | "runTells">) => Entry[] | null,
+    patch: (entries: Entry[]) => Pick<ManagedAgent, "runResults" | "runTells">,
+  ): Promise<Entry[] | null> {
     const liveAgent = this.agents.get(agentId);
     if (liveAgent) {
-      const changed = change(liveAgent.runResults ?? []);
+      const changed = change(liveAgent);
       if (!changed) return null;
-      liveAgent.runResults = changed.length > 0 ? changed : undefined;
+      Object.assign(liveAgent, patch(changed));
       await this.persistAndEmitState(liveAgent);
       return changed;
     }
@@ -6404,12 +6469,9 @@ export class AgentManager {
     const registry = this.requireRegistry();
     const record = await registry.get(agentId);
     if (!record || record.archivedAt) return null;
-    const changed = change(record.runResults ?? []);
+    const changed = change(record);
     if (!changed) return null;
-    const nextRecord: StoredAgentRecord = {
-      ...record,
-      runResults: changed.length > 0 ? changed : undefined,
-    };
+    const nextRecord: StoredAgentRecord = { ...record, ...patch(changed) };
     await registry.upsert(nextRecord);
     this.dispatchStoredAgentUpdated(nextRecord);
     return changed;
@@ -8990,6 +9052,7 @@ export class AgentManager {
       ownerTodos?: AgentOwnerTodo[];
       ownerTodosDone?: string[];
       runResults?: AgentTodoRunResult[];
+      runTells?: AgentRunTell[];
       /**
        * Bringing a known agent back, rather than starting a new one. Its timestamps and
        * attention come from what was already recorded, and installing the session is not
@@ -9340,6 +9403,7 @@ export class AgentManager {
           ownerTodos?: AgentOwnerTodo[];
           ownerTodosDone?: string[];
           runResults?: AgentTodoRunResult[];
+          runTells?: AgentRunTell[];
           launchEnv?: Record<string, string>;
         }
       | undefined;
@@ -9402,6 +9466,7 @@ export class AgentManager {
       ownerTodos: options.ownerTodos,
       ownerTodosDone: options.ownerTodosDone,
       runResults: options.runResults,
+      runTells: options.runTells,
     } as ActiveManagedAgent;
   }
 

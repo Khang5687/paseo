@@ -350,6 +350,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
   elsewhereQuestions: AgentSnapshotPayloadSchema.shape.elsewhereQuestions,
   ownerTodos: AgentSnapshotPayloadSchema.shape.ownerTodos,
   runResults: AgentSnapshotPayloadSchema.shape.runResults,
+  runTells: AgentSnapshotPayloadSchema.shape.runTells,
   todoProgress: AgentSnapshotPayloadSchema.shape.todoProgress,
   pausedAt: AgentSnapshotPayloadSchema.shape.pausedAt,
   compactingSince: AgentSnapshotPayloadSchema.shape.compactingSince,

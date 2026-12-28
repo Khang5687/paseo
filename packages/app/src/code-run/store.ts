@@ -1,9 +1,9 @@
+import { INTERRUPTED_EXIT_CODE } from "@getpaseo/protocol/command-run";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { z } from "zod";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
-import { INTERRUPTED_EXIT_CODE } from "./command";
 import type { HostRun } from "./host-runs";
 import { codeRunKey } from "./run-key";
 

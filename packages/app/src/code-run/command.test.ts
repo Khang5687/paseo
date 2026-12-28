@@ -1,9 +1,9 @@
+import { formatRunDuration } from "@getpaseo/protocol/command-run";
 import { array, assert as assertProperty, constantFrom, nat, option, property } from "fast-check";
 import { describe, expect, it, test } from "vitest";
 import {
   buildRunInput,
   commandRisk,
-  formatRunDuration,
   formatRunReport,
   readRunOutput,
   readRunPrompt,

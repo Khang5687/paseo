@@ -1,3 +1,4 @@
+import { commandHash } from "@getpaseo/protocol/command-run";
 import { useEffect, useMemo } from "react";
 import { findTodoForRun } from "@/needs-you/todo-runs";
 import { useSessionStore } from "@/stores/session-store";
@@ -10,7 +11,6 @@ import {
   type WantedRun,
 } from "./host-runs";
 import { codeRunChatKey, fenceHashOfKey } from "./run-key";
-import { commandHash } from "./run-name";
 import type { CodeRunScope } from "./scope";
 import { useCodeRunStore } from "./store";
 import type { RunPlace } from "./target";

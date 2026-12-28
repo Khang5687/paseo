@@ -436,6 +436,26 @@ test("an owner relay goes out in a prompt of its own and keeps its hidden chat a
   await second.delivery.close();
 });
 
+test("the end of a command never shares a prompt with the owner's words", async () => {
+  const home = await createHome();
+  const typed = {
+    recipientId: "parent",
+    author: { accountId: "o", label: "O", avatarRevision: null },
+  };
+  const daemon = openDaemon(home, { running: true });
+  await daemon.delivery.enqueue({ ...typed, messageId: "before", text: "a" });
+  await queue(daemon.delivery, "ended", {
+    source: { kind: "command-ended", runId: "paseo-run-1", title: "C6 ended" },
+  });
+  await daemon.delivery.enqueue({ ...typed, messageId: "after", text: "b" });
+  for (let turn = 0; turn < 3; turn++) {
+    await daemon.endTurn();
+    await daemon.tick();
+  }
+  expect(daemon.ids()).toEqual([["before"], ["ended"], ["after"]]);
+  await daemon.delivery.close();
+});
+
 test("a retried admission is the same message, and a reused id for another request is refused", async () => {
   const home = await createHome();
   const first = openDaemon(home, { running: true });

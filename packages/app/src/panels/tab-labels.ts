@@ -1,4 +1,4 @@
-import { terminalNameLabel } from "@/code-run/run-name";
+import { terminalNameLabel } from "@getpaseo/protocol/command-run";
 
 /** Naming rules shared by a tab's React descriptor and the title read outside React. */
 

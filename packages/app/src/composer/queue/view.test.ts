@@ -239,6 +239,24 @@ describe("presentQueue", () => {
     ]);
   });
 
+  it("names the end of a command by its title, not by the output for the agent", () => {
+    const { notes } = present([
+      item("run-ended:paseo-run-1", {
+        text: "Command output, sent by Paseo. C6 failed.",
+        sender: {
+          kind: "agent_message",
+          agentId: "command",
+          title: "C6 failed (exit 3), 41m 03s",
+          commandEnded: {},
+        },
+      }),
+    ]);
+
+    expect(notes).toMatchObject([
+      { icon: "command", label: "Command", preview: "C6 failed (exit 3), 41m 03s", canEdit: false },
+    ]);
+  });
+
   it("disables a row that is dispatching or already running a command", () => {
     const rows = present([item("a", { state: "dispatching" }), item("b"), item("c")], {
       busy: ["b"],

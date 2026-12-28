@@ -5,25 +5,35 @@ import { join } from "node:path";
 export const MAX_RUN_LOGS = 50;
 const NAME_LENGTH = 64;
 
+/** The run's `[start …]` and `[exit …]` lines, which the app's wrapper prints with the nonce. */
+export function findRunLines(
+  lines: readonly string[],
+  nonce: string,
+): {
+  start?: { index: number; at: number };
+  exit?: { index: number; code: number; at: number };
+} {
+  const end = `] ${nonce}`;
+  let start: { index: number; at: number } | undefined;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trimEnd();
+    if (!line.endsWith(end)) continue;
+    const started = /^\[start (\d+)\] /.exec(line);
+    if (started) start = { index, at: Number(started[1]) };
+    const exited = /^\[exit (\d+) (\d+)\] /.exec(line);
+    if (exited) return { start, exit: { index, code: Number(exited[1]), at: Number(exited[2]) } };
+  }
+  return { start };
+}
+
 /**
  * One Run's output from the terminal's plain text: the lines between the run's `[start …]` and
  * `[exit …]` lines (the app's wrapper prints both with the nonce). A start line that scrolled out
  * of the terminal's history leaves the output from the top; a missing exit line, to the end.
  */
 export function extractRunOutput(lines: readonly string[], nonce: string): string[] {
-  const start = `] ${nonce}`;
-  let first = 0;
-  let end = lines.length;
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (!line.endsWith(start)) continue;
-    if (/^\[start \d+\] /.test(line)) first = index + 1;
-    else if (/^\[exit \d+ \d+\] /.test(line)) {
-      end = index;
-      break;
-    }
-  }
-  const output = lines.slice(first, end);
+  const { start, exit } = findRunLines(lines, nonce);
+  const output = lines.slice(start ? start.index + 1 : 0, exit?.index);
   while (output.length > 0 && output[output.length - 1].trim() === "") output.pop();
   return output;
 }

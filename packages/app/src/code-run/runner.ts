@@ -1,13 +1,13 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import {
-  buildRunInput,
-  createRunNonce,
-  hasRunStarted,
   INTERRUPTED_EXIT_CODE,
-  readRunOutput,
-} from "./command";
+  RUN_START_WITHIN_MS,
+  createRunNonce,
+  formatRunName,
+  runTitle,
+} from "@getpaseo/protocol/command-run";
+import { buildRunInput, hasRunStarted, readRunOutput } from "./command";
 import { codeRunChatKey, fenceHashOfKey } from "./run-key";
-import { formatRunName, runTitle } from "./run-name";
 import { closeSpentRuns, spentRuns } from "./spent-runs";
 import type { RunPlace } from "./target";
 import {
@@ -37,6 +37,7 @@ const CAPTURE_LINES = 400;
 const CAPTURE_COALESCE_MS = 120;
 /** A shell that prints no prompt still gets the command once its rc files had time to run. */
 const SHELL_READY_TIMEOUT_MS = 3000;
+const TYPE_WITHIN_MS = RUN_START_WITHIN_MS - 15_000;
 /** The command is typed by then; a screen still without its wrapper is the command's own. */
 const SCREEN_SETTLE_MS = SHELL_READY_TIMEOUT_MS + 2000;
 
@@ -59,8 +60,10 @@ export async function startCodeRun(input: {
   command: string;
   /** The terminal the chat's open drawer shows; it stays open. */
   shownTerminalId: string | null;
+  /** The terminal is open and the command is not typed yet. */
+  onOpened?: (run: { terminalId: string; nonce: string }) => void;
 }): Promise<void> {
-  const { client, place, key, command, shownTerminalId } = input;
+  const { client, place, key, command, shownTerminalId, onOpened } = input;
   const nonce = createRunNonce();
   const name = formatRunName(command, fenceHashOfKey(key), nonce);
   const payload = await client.createTerminal(place.cwd, name, undefined, {
@@ -70,6 +73,7 @@ export async function startCodeRun(input: {
   });
   if (!payload.terminal) throw new CodeRunStartError(payload.error ?? "Terminal was not created");
   const terminalId = payload.terminal.id;
+  const openedAt = Date.now();
   const { records } = useCodeRunStore.getState();
   const spent = place.drawerAgentId
     ? spentRuns(records, codeRunChatKey(place.serverId, place.drawerAgentId), records[key] ?? null)
@@ -79,13 +83,22 @@ export async function startCodeRun(input: {
     workspaceId: place.workspaceId,
     command,
     nonce,
-    startedAt: Date.now(),
+    startedAt: openedAt,
     exitCode: null,
     durationSeconds: null,
     stopped: false,
     ...(place.drawerAgentId ? { inDrawer: true } : {}),
   });
+  onOpened?.({ terminalId, nonce });
   await waitForShellOutput(client, terminalId);
+  // The phone slept in between. The host says by now that the command never started, so it must not.
+  if (Date.now() - openedAt > TYPE_WITHIN_MS) {
+    forgetCodeRun(key);
+    void client.killTerminal(terminalId).catch((error) => {
+      console.error("Unable to close the terminal of a run that did not start", error);
+    });
+    throw new CodeRunStartError("The command was not typed in time");
+  }
   if (spent.length > 0) {
     // Asked before the command is typed, so the capture shows the bare prompt.
     void client
