@@ -2,35 +2,58 @@ import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { listOtherWaiting, nextWaitingWorkspace } from "@/components/sidebar/jump-targets";
+import { useShallow } from "zustand/shallow";
+import { isWaitingWorkspace, listOtherWaiting } from "@/components/sidebar/jump-targets";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useWaitingWorkspaces } from "@/hooks/use-waiting-workspaces";
+import { useQuestionsOnTheWay } from "@/questions/on-the-way";
+import { selectOpenWorkspaceAgentIds } from "@/screens/workspace/visible-agent-ids";
 import {
   navigateToWorkspace,
   useLastWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
+import { useSessionStore } from "@/stores/session-store";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { getStatusDotColor } from "@/utils/status-dot-color";
-import { findWaitingChat } from "@/waiting-focus/find";
+import { asksOffScreen, goOnByTouch } from "@/waiting-focus/find";
+
+const NO_AGENT_IDS: string[] = [];
 
 /** Brings the pill's 37 px up to a 44 px target. */
 const TOUCH_SLOP = 4;
 
 /**
- * The touch answer to Cmd+J, on a phone and on a tablet's docked sidebar: opens the next workspace
- * waiting on you, in any project, at the chat that asks. It shows only while some other workspace
- * is waiting.
+ * The touch answer to Cmd+J, on a phone and on a tablet's docked sidebar: opens the next chat
+ * waiting on you, in the open workspace and then in any other. It shows only while one that is not
+ * on screen is waiting.
  */
 export function NextWaitingButton({ onNavigate }: { onNavigate: () => void }) {
   const { t } = useTranslation();
   const waiting = useWaitingWorkspaces();
   const openWorkspace = useLastWorkspaceSelection();
-  const others = useMemo(() => listOtherWaiting(waiting, openWorkspace), [openWorkspace, waiting]);
+  const focusedPaneOnly = useIsCompactFormFactor();
+  const shownAgentIds = useWorkspaceLayoutStore(
+    useShallow((state) =>
+      openWorkspace
+        ? selectOpenWorkspaceAgentIds(state, openWorkspace, { focusedPaneOnly })
+        : NO_AGENT_IDS,
+    ),
+  );
+  // Not in the session: an answer that waits for its host takes its question out of the count.
+  useQuestionsOnTheWay();
+  const openAsks = openWorkspace !== null && isWaitingWorkspace(waiting, openWorkspace);
+  const moreHere = useSessionStore(() => openAsks && asksOffScreen(openWorkspace, shownAgentIds));
+  const others = useMemo(
+    () => listOtherWaiting(waiting, openWorkspace, moreHere),
+    [moreHere, openWorkspace, waiting],
+  );
   const handlePress = useCallback(() => {
-    const target = nextWaitingWorkspace(waiting, openWorkspace);
-    if (!target) return;
-    navigateToWorkspace(findWaitingChat(target));
+    const next = goOnByTouch({ waiting, open: openWorkspace, shownAgentIds });
+    if (!next) return;
+    navigateToWorkspace(next);
     onNavigate();
-  }, [onNavigate, openWorkspace, waiting]);
+  }, [onNavigate, openWorkspace, shownAgentIds, waiting]);
 
   if (others.length === 0) return null;
   const label = t("sidebar.projectStrip.nextWaiting", { count: others.length });

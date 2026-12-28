@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { useActionHandler, useActionRegistry } from "@/actions";
 import { getDisplayPlatform, useKeybindings } from "@/keyboard";
 import { returnFocusToMessageBox } from "@/keyboard/focus-return";
+import { isWeb } from "@/constants/platform";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import {
   useGetCurrentRouteLocation,
@@ -18,8 +19,15 @@ import { useAgentListOverlays } from "@/shell-layout/provider";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { triggerWorkspaceSwitcherCycle } from "@/workspace-switcher";
-import { focusWaitingBox, isInWaitingBox, isWaitingBoxHere } from "@/waiting-focus";
-import { findWaitingBoxes, findWaitingChat } from "@/waiting-focus/find";
+import { selectOpenWorkspaceAgentIds } from "@/screens/workspace/visible-agent-ids";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import {
+  focusWaitingBox,
+  forgetWaitingBox,
+  isInWaitingBox,
+  isWaitingBoxHere,
+} from "@/waiting-focus";
+import { findWaitingStops } from "@/waiting-focus/find";
 import { type AppShell, createAppShellRuns, returnFromSettings } from "./app-shell-runs";
 import { useGoToMessageBox } from "./message-box";
 import { useCoreActionRuns } from "./provider";
@@ -121,11 +129,16 @@ export function useAppShellActions({
       }
       navigateToWorkspace(target);
     },
-    findWaitingChat,
-    findWaitingBoxes,
+    findWaitingStops,
+    agentIdsOnScreen: (workspace) =>
+      selectOpenWorkspaceAgentIds(useWorkspaceLayoutStore.getState(), workspace, {
+        focusedPaneOnly: true,
+      }),
+    boxesTakeKeyboard: isWeb,
     isWaitingBoxHere,
     isInWaitingBox,
     focusWaitingBox: (box) => focusWaitingBox(box, returnFocusToMessageBox),
+    forgetWaitingBox,
     navigateToLastWorkspace,
     cycleWorkspaceSwitcher: (delta) => {
       const currentWorkspace = readSelectedWorkspace();

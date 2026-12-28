@@ -3,7 +3,8 @@ import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messa
 import { useOutboxStore } from "@/composer/outbox/store";
 import { useSessionStore, type Agent, type SessionState } from "@/stores/session-store";
 import { buildThreadAgentIndex } from "@/subagents/policies";
-import { findWaitingBoxes, findWaitingChat } from "./find";
+import { asksOffScreen, findWaitingChat, findWaitingStops, goOnByTouch } from "./find";
+import { rememberStop } from "./stops";
 
 const TARGET = { serverId: "omen", workspaceId: "w" };
 
@@ -63,13 +64,34 @@ const NO_ANSWERS = { entries: {}, waiting: {} };
 afterEach(() => {
   useSessionStore.setState({ sessions: {} });
   useOutboxStore.setState(NO_ANSWERS);
+  rememberStop(null);
 });
+
+/** "build" for a chat without a box, "build: questions" for one with. */
+const listStops = () =>
+  findWaitingStops(TARGET).map((stop) =>
+    stop.box ? `${stop.agentId}: ${stop.box.kind}` : stop.agentId,
+  );
+
+function answer(agentId: string): void {
+  const sent = { id: "m", serverId: "omen", agentId, questionIds: ["q"], failure: null };
+  useOutboxStore.setState({ entries: { m: sent }, waiting: { m: true } } as never);
+}
 
 describe("a waiting workspace", () => {
   test("opens at the chat whose command waits, which has no box", () => {
     showChats({ shown: {}, build: { ownerTodos: [command] } });
     expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "build" });
-    expect(findWaitingBoxes(TARGET)).toEqual([]);
+    expect(listStops()).toEqual(["build"]);
+  });
+
+  test("a chat with a command comes after those with a box, and once when it has both", () => {
+    showChats({
+      runs: { ownerTodos: [command] },
+      both: { openQuestions: [question("2026-01-01T12:00:00.000Z")], ownerTodos: [command] },
+      asks: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
+    });
+    expect(listStops()).toEqual(["both: questions", "asks: questions", "runs"]);
   });
 
   test("opens at the question that waits longest, and its box comes before the others", () => {
@@ -78,13 +100,8 @@ describe("a waiting workspace", () => {
       older: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
     });
     expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "older" });
-    expect(findWaitingBoxes(TARGET).map(({ agentId }) => agentId)).toEqual(["older", "newer"]);
+    expect(listStops()).toEqual(["older: questions", "newer: questions"]);
   });
-
-  function answer(agentId: string): void {
-    const sent = { id: "m", serverId: "omen", agentId, questionIds: ["q"], failure: null };
-    useOutboxStore.setState({ entries: { m: sent }, waiting: { m: true } } as never);
-  }
 
   test("goes on to the other question while the first one's answer is on its way", () => {
     showChats({
@@ -93,7 +110,7 @@ describe("a waiting workspace", () => {
     });
     answer("older");
     expect(findWaitingChat(TARGET).target).toEqual({ kind: "agent", agentId: "newer" });
-    expect(findWaitingBoxes(TARGET).map(({ agentId }) => agentId)).toEqual(["newer"]);
+    expect(listStops()).toEqual(["newer: questions"]);
   });
 
   test("goes on to a command, which has no card, once the only question is answered", () => {
@@ -130,9 +147,65 @@ describe("a waiting workspace", () => {
         b: { pendingPermissions: [box], updatedAt: new Date(second) },
         c: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
       });
-      return findWaitingBoxes(TARGET).map(({ agentId }) => agentId);
+      return listStops();
     };
-    expect(order("2026-01-02T10:00:00.000Z", "2026-01-02T11:00:00.000Z")).toEqual(["a", "b", "c"]);
-    expect(order("2026-01-02T12:00:00.000Z", "2026-01-02T11:00:00.000Z")).toEqual(["a", "b", "c"]);
+    const kept = ["a: permission", "b: permission", "c: questions"];
+    expect(order("2026-01-02T10:00:00.000Z", "2026-01-02T11:00:00.000Z")).toEqual(kept);
+    expect(order("2026-01-02T12:00:00.000Z", "2026-01-02T11:00:00.000Z")).toEqual(kept);
+  });
+});
+
+describe("Next for you, by touch", () => {
+  const OTHER = { serverId: "omen", workspaceId: "elsewhere" };
+
+  /** Taps from the chat on screen, so many times; the chats it opens, or the other workspace. */
+  function tap(shown: string, times: number, waiting = [TARGET, OTHER]): (string | null)[] {
+    let onScreen = shown;
+    return Array.from({ length: times }, () => {
+      const next = goOnByTouch({ waiting, open: TARGET, shownAgentIds: [onScreen] });
+      if (next?.target?.kind !== "agent") return next && next.workspaceId;
+      onScreen = next.target.agentId;
+      return onScreen;
+    });
+  }
+
+  test("goes to the other chats of the open workspace, then to the next workspace", () => {
+    showChats({
+      shown: {},
+      asks: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
+      runs: { ownerTodos: [command] },
+    });
+    expect(tap("shown", 3)).toEqual(["asks", "runs", "elsewhere"]);
+  });
+
+  test("goes to the next workspace when only the chat on screen asks", () => {
+    showChats({ runs: { ownerTodos: [command] } });
+    expect(tap("runs", 1)).toEqual(["elsewhere"]);
+    expect(tap("runs", 1, [TARGET])).toEqual([null]);
+  });
+
+  test("shows only while a tap has a chat to go to", () => {
+    showChats({
+      shown: {},
+      asks: { openQuestions: [question("2026-01-01T11:00:00.000Z")] },
+    });
+    expect(asksOffScreen(TARGET, ["shown"])).toBe(true);
+    expect(asksOffScreen(TARGET, ["asks"])).toBe(false);
+    // The host is away, so its row still says that the chat asks.
+    answer("asks");
+    expect(asksOffScreen(TARGET, ["shown"])).toBe(false);
+    expect(tap("shown", 1, [TARGET])).toEqual([null]);
+
+    showChats({
+      shown: {},
+      sub: { parentAgentId: "shown", createdAt: new Date(0), pendingPermissions: [box] },
+    });
+    expect(asksOffScreen(TARGET, ["shown"])).toBe(true);
+    expect(tap("shown", 1, [TARGET])).toEqual(["sub"]);
+  });
+
+  test("goes round in the open workspace when no other one waits", () => {
+    showChats({ first: { ownerTodos: [command] }, second: { ownerTodos: [command] } });
+    expect(tap("first", 3, [TARGET])).toEqual(["second", "first", "second"]);
   });
 });
