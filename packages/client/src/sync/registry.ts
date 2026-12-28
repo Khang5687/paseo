@@ -497,17 +497,19 @@ export class SyncedStoreRegistry {
   }
 
   private hydrateAndStart(entry: Entry): void {
-    const generation = entry.generation;
     const loaded = this.persistence.load(entry.key);
     if (!(loaded instanceof Promise)) {
       this.hydrate(entry, loaded);
       this.start(entry);
       return;
     }
+    // The read can take most of a second while an app starts, and other updates of the host would
+    // show before this partition. So the host is asked for a snapshot now, without the cursor of
+    // the copy, and the copy only shows until it answers.
+    this.start(entry);
+    const { generation } = entry;
     void loaded.then((value) => {
-      if (generation !== entry.generation || this.entries.get(entry.key) !== entry) return;
-      if (!entry.view) this.hydrate(entry, value);
-      this.start(entry);
+      if (generation === entry.generation && !entry.view) this.hydrate(entry, value);
       return undefined;
     });
   }
