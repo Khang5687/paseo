@@ -2050,6 +2050,11 @@ export const ru: TranslationResources = {
       statusReorderHint: "Сгруппируйте по проекту, чтобы изменить порядок",
       reorderRow: "Изменить порядок: {{name}}",
       newAgent: "Новый",
+      asker: {
+        asksYou: "спрашивает вас",
+        hasCommand: "ждёт запуска команды",
+        unnamed: "Чат",
+      },
       status: {
         serviceRunning: "Сервис {{name}} запущен",
         serviceUnhealthy: "Сервис {{name}} работает некорректно",

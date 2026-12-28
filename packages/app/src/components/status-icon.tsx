@@ -1,10 +1,10 @@
 import { useMemo, type ReactElement, type ReactNode } from "react";
 import { View } from "react-native";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
+import CircleChevronRight from "lucide-react-native/icons/circle-chevron-right";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { knockoutRing, type SurfaceBackdrop } from "@/styles/surface-backdrop";
-import { getStatusDotColor } from "@/utils/status-dot-color";
+import { getStatusDotColor, type StatusDotBucket } from "@/utils/status-dot-color";
 import { StatusRing } from "@/components/status-ring";
 import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { getStatusRingOffset } from "@/components/status-ring/geometry";
@@ -16,16 +16,21 @@ import type { Theme } from "@/styles/theme";
 
 interface StatusIconProps {
   children: ReactNode;
-  statusBucket: SidebarStateBucket | null;
+  statusBucket: StatusDotBucket | null;
   size?: number;
   backdrop: SurfaceBackdrop;
 }
 const DEFAULT_STATUS_DOT_OFFSET = -2;
 const STATUS_ALERT_OFFSET = -3;
 const ThemedCircleAlert = withUnistyles(CircleAlert);
+const ThemedCircleChevronRight = withUnistyles(CircleChevronRight);
 const needsInputAlertMapping = (theme: Theme) => ({
   color: theme.colors.surface0,
   fill: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
+});
+const needsCommandMapping = (theme: Theme) => ({
+  color: theme.colors.surface0,
+  fill: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
 });
 
 export function StatusIcon({
@@ -40,7 +45,6 @@ export function StatusIcon({
   let statusDotColor: string | undefined;
   if (bucket === "failed") statusDotColor = styles.statusDotFailed.color;
   else if (bucket === "attention") statusDotColor = styles.statusDotAttention.color;
-  const showNeedsInputAlert = bucket === "needs_input";
   const agentIconWrapperStyle = useMemo(
     () => [styles.agentIconWrapper, { width: size, height: size }],
     [size],
@@ -68,9 +72,17 @@ export function StatusIcon({
         </View>
       ) : null}
       {statusDotColor ? <View style={statusDotStyle} /> : null}
-      {showNeedsInputAlert ? (
-        <View style={styles.statusAlertOverlay}>
+      {bucket === "needs_input" ? (
+        <View style={styles.statusAlertOverlay} testID="status-icon-needs_input">
           <ThemedCircleAlert size={STATUS_INDICATOR_ALERT_SIZE} uniProps={needsInputAlertMapping} />
+        </View>
+      ) : null}
+      {bucket === "needs_command" ? (
+        <View style={styles.statusAlertOverlay} testID="status-icon-needs_command">
+          <ThemedCircleChevronRight
+            size={STATUS_INDICATOR_ALERT_SIZE}
+            uniProps={needsCommandMapping}
+          />
         </View>
       ) : null}
     </View>

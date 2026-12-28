@@ -2001,6 +2001,11 @@ export const vi: TranslationResources = {
       statusReorderHint: "Nhóm theo dự án để sắp xếp lại",
       reorderRow: "Sắp xếp lại {{name}}",
       newAgent: "Mới",
+      asker: {
+        asksYou: "đang hỏi bạn",
+        hasCommand: "có lệnh chờ bạn chạy",
+        unnamed: "Một chat",
+      },
       status: {
         serviceRunning: "Dịch vụ {{name}} đang chạy",
         serviceUnhealthy: "Dịch vụ {{name}} gặp lỗi",

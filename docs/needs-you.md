@@ -37,8 +37,8 @@ still open keeps its red dot, and waits here all the same.
   the line would come and go on every return, moving what is under his thumb (`useHostReaches`).
   Every page reads the same clock, which stands still in the background (`hosts/dropped-hosts.ts`).
 - Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`), at the end
-  of its chat. A notification does the same; the sidebar opens a chat where he was reading it
-  (`packages/app/src/navigation/open-latest.ts`).
+  of its chat. A notification does the same, and so does the asking chat's name on a sidebar row; the
+  rest of the row opens a chat where he was reading it (`packages/app/src/navigation/open-latest.ts`).
 - Back from that chat returns here, where he left the page ([docs/back-forward.md](back-forward.md)).
 - Each chat shows every card its agents have: one `QuestionCard` per open ❓ question, and the same
   `PermissionRequestCard` the chat draws for each pending box. A chat with no card, one whose reply
@@ -61,6 +61,26 @@ On a phone the page opens with the first three chats and builds the rest right a
 
 `listNeedsYouChats` in `packages/app/src/needs-you/model.ts` builds the list; it is pure, and
 `model.test.ts` pins the order and the per-chat cards.
+
+## Which chat a sidebar row's mark stands for
+
+A row's purple or teal mark stands for any chat of its workspace, also a closed one behind the chat
+on screen. When the chat on screen is not the one, the row's second line starts with the name:
+"Tutorial helper asks you", or "has a command for you". The longest waiting chat is named, and
+"+1" counts the others. The words are in the text color, since the purple and the teal are too faint
+to read on a selected row. One tap on the words or on the mark opens that chat at its end; a tap on the
+rest of the row opens the workspace as before.
+
+- `findAskingChat` (`packages/app/src/workspace-status/asking-chats.ts`) picks the chat. It names
+  none when a chat on screen asks, or when the workspace holds one chat: the row says it already.
+  A workspace that is not open has no chat on screen, so with several chats the name always shows.
+- Beside a question a waiting command is not named, since the mark is the question's. An agent that
+  asks in a terminal is not named either: it is no chat, and the terminal's own tab has the mark.
+- A chat's tab follows the same rule as the row (`selectAgentBucketInput`), so the two always show
+  the same mark, also while the chat is closed. A subagent asks its parent: its question marks
+  neither, unless the host names it.
+- The mark's touch target is the row's full height. The words' target is the second line only: a tap
+  on the title above must keep opening the workspace.
 
 ## One Send for many chats
 
@@ -164,6 +184,10 @@ the chip. Screenshots land in `test-results/`.
 
 `packages/app/e2e/browser/owner-todos.spec.ts` checks the number shows 1 for a chat whose only
 waiting item is a command to-do, and that a clean Run removes the row and drops the number.
+
+`packages/app/e2e/browser/who-asks.spec.ts` puts an asking chat behind the open one, in one
+workspace: at desktop width it reads the name on the row and the mark on the tab, and clicks the
+name; at 360×792 it does the same for a waiting command, and taps the mark.
 
 `packages/app/e2e/browser/project-peek.spec.ts` hovers a waiting project's rail icon and clicks
 the pick, then at 390×844 holds the chip and sends typed words; both check the open chat stayed

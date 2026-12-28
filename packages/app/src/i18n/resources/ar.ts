@@ -2077,6 +2077,11 @@ export const ar: TranslationResources = {
       statusReorderHint: "جمّع حسب المشروع لإعادة الترتيب",
       reorderRow: "إعادة ترتيب {{name}}",
       newAgent: "جديد",
+      asker: {
+        asksYou: "يسألك",
+        hasCommand: "لديه أمر لك",
+        unnamed: "محادثة",
+      },
       status: {
         serviceRunning: "الخدمة {{name}} قيد التشغيل",
         serviceUnhealthy: "الخدمة {{name}} غير سليمة",

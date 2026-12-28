@@ -1993,6 +1993,11 @@ export const zhCN: TranslationResources = {
       statusReorderHint: "按项目分组后即可重新排序",
       reorderRow: "重新排序 {{name}}",
       newAgent: "新",
+      asker: {
+        asksYou: "在问你",
+        hasCommand: "有命令等你运行",
+        unnamed: "一个聊天",
+      },
       status: {
         serviceRunning: "服务 {{name}} 运行中",
         serviceUnhealthy: "服务 {{name}} 异常",

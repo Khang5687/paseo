@@ -12,6 +12,7 @@ import {
   useSidebarSurfaceBackdrops,
   useSidebarSurfaceStyles,
 } from "@/components/sidebar-surface";
+import { rowAskerLabel, useRowAsker } from "@/components/sidebar/row-asker";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
 import { SidebarRowGrip } from "@/components/sidebar/sidebar-row-grip";
 import { SidebarThreadChildren } from "@/components/sidebar/sidebar-thread-children";
@@ -350,7 +351,19 @@ function SidebarWorkspaceRowInner({
   const isEditingTitle = titleEditor !== null;
   const disableDrag = isEditingTitle || isSelectionMode;
 
-  const { didDragRef, onPressIn: clearDidDrag } = useSidebarDragPressGuard(isDragging);
+  const {
+    didDragRef,
+    onPressIn: clearDidDrag,
+    consumeDidDrag,
+  } = useSidebarDragPressGuard(isDragging);
+  const asker = useRowAsker({
+    workspace,
+    selected,
+    enabled: !isSelectionMode && !isEditingTitle && !showArchiveIndicator,
+    consumeDidDrag,
+    onPressIn: clearDidDrag,
+  });
+  const askerLabel = asker ? rowAskerLabel(asker) : null;
 
   const {
     onPress: handleNavigatePress,
@@ -446,6 +459,7 @@ function SidebarWorkspaceRowInner({
               leadingProjectName={leadingProjectName}
               hostBadgeLabel={hostBadge?.label}
               serviceSummary={serviceSummary}
+              askerLabel={askerLabel}
               actions={menuActions}
               openInFileManagerPath={workspace.workspaceDirectory}
               disabled={isArchiving}
@@ -468,6 +482,7 @@ function SidebarWorkspaceRowInner({
                 leadingProjectName={leadingProjectName}
                 leadingProjectIconDataUri={leadingProjectIconDataUri}
                 serviceSummary={serviceSummary}
+                asker={asker}
                 backdrop={backdrop}
                 isHovered={isHovered}
                 isLoading={false}

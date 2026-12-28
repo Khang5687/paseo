@@ -1,3 +1,4 @@
+import { RowAskerText, type RowAsker } from "@/components/sidebar/row-asker";
 import { sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
 
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
@@ -29,6 +30,7 @@ import {
   usePluginWorkspaceRowBadgeItems,
 } from "@/plugins/workspace-row-badge-items";
 import { DiffStat } from "@/components/diff-stat";
+import { isWeb } from "@/constants/platform";
 import { CheckIndicator } from "./check-indicator";
 import type { CheckSummary, CheckSummaryState } from "./check-summary";
 
@@ -72,6 +74,7 @@ const dangerMapping = (theme: Theme) => ({ color: theme.colors.statusDanger });
  * allow. `WorkspaceMetaLine` is the line itself, for a surface that chooses its own items.
  */
 export function WorkspaceMetaRow({
+  asker = null,
   currentBranch,
   projectName,
   hostBadge,
@@ -85,6 +88,11 @@ export function WorkspaceMetaRow({
   labels = EMPTY_LABELS,
   workspace = null,
 }: {
+  /**
+   * The chat behind the row's asking mark. It leads the line and takes the width it needs; a fact
+   * after it that no longer fits whole is left out.
+   */
+  asker?: RowAsker | null;
   currentBranch: string | null;
   projectName: string | null;
   hostBadge: HostBadgeModel | null;
@@ -120,7 +128,21 @@ export function WorkspaceMetaRow({
     visible: rowItems,
     checksDisplay,
   });
-  return <WorkspaceMetaLine items={items} hostBadge={hostBadge} workspace={workspace} />;
+  const line = (
+    <WorkspaceMetaLine
+      items={items}
+      hostBadge={hostBadge}
+      workspace={workspace}
+      wholeItemsOnly={asker !== null}
+    />
+  );
+  if (!asker) return line;
+  return (
+    <View style={styles.askerRow}>
+      <RowAskerText asker={asker} />
+      <View style={styles.afterAsker}>{line}</View>
+    </View>
+  );
 }
 
 /**
@@ -145,18 +167,23 @@ export function WorkspaceMetaLine({
   items,
   hostBadge,
   workspace = null,
+  wholeItemsOnly = false,
 }: {
   items: readonly MetaRowItem[];
   hostBadge: HostBadgeModel | null;
   /** The real workspace behind the line; leave it out and the line gets no plugin items. */
   workspace?: { serverId: string; workspaceId: string } | null;
+  /** Wrap what does not fit, for a parent that shows one line: no item is cut in half. */
+  wholeItemsOnly?: boolean;
 }) {
   const pluginItems = usePluginWorkspaceRowBadgeItems(workspace?.serverId ?? null);
 
   if (items.length === 0 && (!workspace || pluginItems.length === 0)) return null;
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, wholeItemsOnly && styles.rowWrapped]}>
+      {/* Holds the first line, or an item too wide for it would stay there, cut. */}
+      {wholeItemsOnly ? <View /> : null}
       {items.map((item, index) => (
         <MetaItemNode key={item.kind} item={item} hostBadge={hostBadge} leading={index === 0} />
       ))}
@@ -452,6 +479,20 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       gap: theme.spacing[2],
       minWidth: 0,
+    },
+    rowWrapped: {
+      flexWrap: "wrap",
+    },
+    askerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    afterAsker: {
+      flex: 1,
+      height: metrics.metaLine,
+      // The browser scrolls a `hidden` box to a link inside it that takes the focus, and the line
+      // would show other facts. React Native's types do not know `clip`.
+      overflow: isWeb ? ("clip" as "hidden") : "hidden",
     },
     item: {
       flexDirection: "row",
