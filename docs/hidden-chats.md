@@ -45,7 +45,8 @@ chats with `send_agent_prompt` and `ask_agent`, never with `paseo send`.
 - Links are cut: a child of a hidden parent shows no parent, and a label filter on the hidden
   parent's id finds nothing.
 - Agent-facing sockets hear no news about a hidden chat: `agent_update`, `agent_stream` and other
-  unrequested messages naming it are dropped.
+  unrequested messages naming it are dropped. An `agent.queue.update` names no chat, so hiding ends
+  the follow itself; asking again answers "not found".
 - A schedule or heartbeat that prompts a hidden chat answers "Schedule not found: <id>" and is in no
   list. An agent-facing socket cannot make one: `schedule/create` for a hidden chat answers "Agent
   not found: <id>", and so does an id nobody has, so trying ids finds no hidden chat. The owner's

@@ -83,9 +83,13 @@ const INBOUND_AGENT_KEYS = [
 
 /** The hidden chat an agent-facing request names, if any; the request then answers "not found". */
 export function hiddenAgentInRequest(msg: SessionInboundMessage, view: AgentView): string | null {
-  for (const key of INBOUND_AGENT_KEYS) {
-    const id = key in msg ? msg[key as keyof typeof msg] : undefined;
-    if (typeof id === "string" && view.hides(id.trim())) return id.trim();
+  // A sync request, such as one for a chat's queue, names the chat in `args`.
+  const holders: object[] = "args" in msg && msg.args ? [msg, msg.args] : [msg];
+  for (const holder of holders) {
+    for (const key of INBOUND_AGENT_KEYS) {
+      const id: unknown = Reflect.get(holder, key);
+      if (typeof id === "string" && view.hides(id.trim())) return id.trim();
+    }
   }
   const ids = "agentIds" in msg ? msg.agentIds : undefined;
   if (Array.isArray(ids)) {
