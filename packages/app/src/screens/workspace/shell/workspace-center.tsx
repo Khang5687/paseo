@@ -167,10 +167,7 @@ export function WorkspaceCenter({
     isMobile || centerChrome.headerVariant === "compact" ? "compact" : "full";
   const hideCompactHeader = isMobile && composerFullscreen;
   const compactHeaderFloating = !composerFullscreen && floatsHeaderOverContent(activeTabDescriptor);
-  const rendersDesktopSplitContent = rendersSplitPanes({
-    hasLayout: screen.layoutTabs.workspaceLayout !== null,
-    isMissingWorkspaceDirectory,
-  });
+  const rendersDesktopSplitContent = rendersSplitPanes({ isMissingWorkspaceDirectory });
 
   const chromeState = resolveCenterColumnChromeState({
     isMobile,
