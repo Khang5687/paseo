@@ -1072,6 +1072,7 @@ function useRunObservation(input: {
           exitCode,
           runId: nonce,
           adoptedAt,
+          stopped: useCodeRunStore.getState().records[runKey]?.stopped === true,
           run: { serverId, terminalId, lines },
         });
       },

@@ -75,6 +75,8 @@ export function reportTodoRun(input: {
   runId: string;
   /** When a run another device started began; null for this device's own. */
   adoptedAt: number | null;
+  /** He pressed Ctrl-C on this device's card. Only a host too old to say how it ended needs it. */
+  stopped: boolean;
   /** Where the command ran and the output the Run card last read (`runId` marks its lines). */
   run: { serverId: string; terminalId: string; lines: readonly string[] };
 }): void {
@@ -84,19 +86,40 @@ export function reportTodoRun(input: {
   const match = findTodoForRun(session.agents.get(input.agentId)?.ownerTodos, input.command);
   if (!match) return;
   if (input.adoptedAt !== null && !answersTodo(match.todo, match.label, input.adoptedAt)) return;
-  void saveRunLog(input.run, match.label, input.runId)
-    .then((log) =>
-      client.reportAgentTodoRun({
-        agentId: input.agentId,
-        todoId: match.todo.id,
-        label: match.label,
-        exitCode: input.exitCode,
-        runId: input.runId,
-        output: {
-          lines: input.run.lines.slice(-TODO_RUN_TAIL_LINES),
-          ...(log ? { log } : {}),
-        },
-      }),
-    )
-    .catch((error) => console.error("Unable to report to-do run", error));
+  const report = async () => {
+    // He stopped it, so it says nothing about the to-do, whatever code the program gave then.
+    if (await wasStopped(input)) return;
+    const log = await saveRunLog(input.run, match.label, input.runId);
+    await client.reportAgentTodoRun({
+      agentId: input.agentId,
+      todoId: match.todo.id,
+      label: match.label,
+      exitCode: input.exitCode,
+      runId: input.runId,
+      output: {
+        lines: input.run.lines.slice(-TODO_RUN_TAIL_LINES),
+        ...(log ? { log } : {}),
+      },
+    });
+  };
+  void report().catch((error) => console.error("Unable to report to-do run", error));
+}
+
+/** The host the command ran on saw every Ctrl-C, also one from another device or its terminal. */
+async function wasStopped(input: {
+  runId: string;
+  stopped: boolean;
+  run: { serverId: string; terminalId: string };
+}): Promise<boolean> {
+  const { serverId, terminalId } = input.run;
+  const session = useSessionStore.getState().sessions[serverId];
+  if (!session?.client || !hostSupportsFeature(session.serverInfo, "runTells"))
+    return input.stopped;
+  try {
+    const end = await session.client.waitForRunEnd({ terminalId, runId: input.runId });
+    return end.interrupted ?? input.stopped;
+  } catch (error) {
+    console.error("Unable to ask how a run ended", error);
+    return input.stopped;
+  }
 }
