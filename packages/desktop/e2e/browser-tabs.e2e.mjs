@@ -257,7 +257,18 @@ async function settleDesktopStartup(page, { approveSeededPlugin = false } = {}) 
   // The plugin-links regression adds a second host with the same workspace IDs.
   await expect(
     page.getByTestId(/^sidebar-workspace-row-.*:desktop-browser-original$/).first(),
-  ).toBeVisible({ timeout: desktopStartupTimeoutMs });
+  )
+    .toBeVisible({ timeout: desktopStartupTimeoutMs })
+    .catch(async (error) => {
+      const dir = process.env.PASEO_DESKTOP_BROWSER_E2E_ARTIFACT_DIR;
+      await page.screenshot({ path: path.join(dir, "startup.png") }).catch(console.log);
+      console.log(await page.locator("body").ariaSnapshot());
+      const ids = await page
+        .locator("[data-testid^=sidebar-]")
+        .evaluateAll((all) => all.map((one) => one.getAttribute("data-testid")));
+      console.log(page.url(), ids);
+      throw error;
+    });
   if (approveSeededPlugin) {
     const approvalPrompt = page.getByTestId("plugin-execution-approval");
     await expect(approvalPrompt).toBeVisible({ timeout: desktopStartupTimeoutMs });

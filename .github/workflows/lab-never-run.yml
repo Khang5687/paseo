@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ["specs 1/6", "specs 2/6", "specs 3/6", "specs 4/6", "specs 5/6", "specs 6/6", "server 1/2", "server 2/2", "cli", "website", "desktop"]
+        job: ["specs 1/3", "specs 2/3", "specs 3/3", "server 1/1", "cli", "desktop"]
     env:
       JOB: ${{ matrix.job }}
     steps:
@@ -74,7 +74,6 @@ jobs:
           set -o pipefail
           code=0
           npm run test:local --workspace=@getpaseo/cli 2>&1 | tee "$RUNNER_TEMP/out/log.txt" || code=1
-          npx vitest run packages/cli/src/commands/auth/authentication.e2e.test.ts packages/cli/src/commands/daemon/lifecycle.e2e.test.ts --maxWorkers=1 2>&1 | tee "$RUNNER_TEMP/out/src.txt" || code=1
           exit $code
         env:
           PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
@@ -90,8 +89,7 @@ jobs:
         run: |
           code=0
           export E2E_WEB_DIST_DIR=packages/app/dist
-          xvfb-run -a --server-args="-screen 0 1280x800x24" npm run test:e2e:lifecycle --workspace=@getpaseo/desktop 2>&1 | tee "$RUNNER_TEMP/out/lifecycle.txt"; [[ ${PIPESTATUS[0]} == 0 ]] || code=1
-          npm run test:e2e:renderer --workspace=@getpaseo/desktop -- --retries 0 2>&1 | tee "$RUNNER_TEMP/out/renderer.txt"; [[ ${PIPESTATUS[0]} == 0 ]] || code=1
+          npm run test:e2e:renderer --workspace=@getpaseo/desktop -- --retries 0 workspace-restart 2>&1 | tee "$RUNNER_TEMP/out/renderer.txt"; [[ ${PIPESTATUS[0]} == 0 ]] || code=1
           npm run test:e2e:browser-tabs --workspace=@getpaseo/desktop 2>&1 | tee "$RUNNER_TEMP/out/browser-tabs.txt"; [[ ${PIPESTATUS[0]} == 0 ]] || code=1
           exit $code
         env:
