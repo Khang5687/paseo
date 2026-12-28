@@ -14,7 +14,7 @@ import {
   parentPrefix,
   providerSubagentKey,
 } from "./provider-index";
-import { useSessionStore, type SessionState } from "@/stores/session-store";
+import { useSessionStore, type SessionStateWithoutStream } from "@/stores/session-store";
 import { applyStreamEvent } from "@/types/stream";
 import {
   processTimelineResponse,
@@ -106,7 +106,7 @@ const pendingListRequests = new WeakMap<ProviderSubagentListClient, Map<string, 
  * does not hold.
  */
 export function rowListRequest(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   parentAgentId: string,
 ): "storedOnly" | "plain" | null {
   // COMPAT(providerSubagentsStoredOnly): added after v0.22.4, remove gate after 2027-06-29. An
