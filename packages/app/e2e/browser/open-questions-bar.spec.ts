@@ -55,8 +55,8 @@ async function seedQuestions(prefix: string) {
 }
 
 /**
- * On a phone the questions slide up in a sheet, which holds its list at the top until it rests. A
- * tap before that makes Playwright scroll the list, and the list is back before the tap lands.
+ * On a phone the questions slide up in a sheet. A tap before the sheet rests is aimed at a button
+ * that moves on, and Playwright scrolls the list by itself when it tries such a tap again.
  */
 async function tapQuestionsPill(page: Page) {
   await page.getByTestId("open-questions-pill").tap();
@@ -105,14 +105,14 @@ for (const { width, height, touch } of [
         const send = page.getByTestId("open-questions-send");
         const summary = page.getByTestId("open-questions-summary");
         await waitForSettledRow(send);
-        await expect(summary).toBeInViewport({ ratio: 1 });
+        await waitForSettledRow(summary);
 
         // The last card scrolls all the way out from under the row.
         const last = page.getByTestId(`open-question-Q${199 + MANY}-pick`);
         await last.scrollIntoViewIfNeeded();
         await last.click();
         await expect(summary).toHaveText(`1 of ${MANY} answered · ${MANY - 1} stay open`);
-        await expect(send).toBeInViewport({ ratio: 1 });
+        await waitForSettledRow(send);
         await send.click({ trial: true });
         await page.screenshot({ path: test.info().outputPath("send-row.png") });
       } finally {
