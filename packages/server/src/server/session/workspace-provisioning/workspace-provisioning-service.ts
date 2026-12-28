@@ -780,6 +780,8 @@ export function createWorkspaceProvisioningService(deps: {
     }
     const snapshot = await workspaceGitService.getSnapshot(workspace.cwd, {
       force: true,
+      // A read already running may have begun before the folder was removed or recreated.
+      afterInFlight: true,
       includeForge: true,
       reason: "workspace-restore-auto-archive-latch",
     });

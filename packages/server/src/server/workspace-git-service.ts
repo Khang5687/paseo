@@ -1593,6 +1593,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       // shared snapshot current before exposing the new project capability.
       await this.getGitSnapshot(normalizedCwd, {
         force: true,
+        // A read already running may have begun before the transition.
+        afterInFlight: true,
         reason: "checkout-classification-changed",
       });
     }
