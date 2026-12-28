@@ -87,7 +87,11 @@ export function createLiveHead(source: LiveHeadSource): LiveHead {
   };
   const listen = (listeners: Set<() => void>) => (listener: () => void) => {
     listeners.add(listener);
-    stop ??= source.subscribe(onNews);
+    if (!stop) {
+      stop = source.subscribe(onNews);
+      // Text can have come since the rows were read: a render lies between, or a while unread.
+      onNews();
+    }
     return () => {
       listeners.delete(listener);
       if (rowListeners.size > 0 || textListeners.size > 0) return;
@@ -111,7 +115,10 @@ export function createLiveHead(source: LiveHeadSource): LiveHead {
     },
     subscribe: listen(textListeners),
     setShown(next) {
+      const isBack = next && !shown;
       shown = next;
+      if (!isBack || source.read() === rows) return;
+      for (const listener of textListeners) listener();
     },
   };
 }

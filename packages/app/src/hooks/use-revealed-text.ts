@@ -112,13 +112,14 @@ export function useRevealedText(text: string, phase: MarkdownPhase, liveText?: L
       // A step that is waited for goes on with the new text as its target.
       if (!cancelNextStepRef.current) waitForNextStep();
     };
-    resume();
-    return liveText?.subscribe(() => {
-      const now = liveText.read();
-      if (now === null) return;
-      stateRef.current = retargetTextReveal(stateRef.current, now);
+    const follow = () => {
+      const now = liveText?.read() ?? null;
+      if (now !== null) stateRef.current = retargetTextReveal(stateRef.current, now);
       resume();
-    });
+    };
+    // Text can have come between the render and this effect.
+    follow();
+    return liveText?.subscribe(follow);
   }, [text, pacingSupported, phase, liveText]);
 
   useEffect(
