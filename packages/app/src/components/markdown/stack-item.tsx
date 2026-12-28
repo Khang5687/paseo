@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { StillView } from "@/components/still-view";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { MARKDOWN_BLOCK_GAP, MARKDOWN_LIST_ITEM_GAP } from "@/styles/density";
 
@@ -15,7 +15,7 @@ export function MarkdownStackItem({
 }) {
   const isCompact = useIsCompactFormFactor();
   const nextListItem = isCompact ? styles.nextListItemCompact : styles.nextListItemWide;
-  return <View style={continuesList && nextListItem}>{children}</View>;
+  return <StillView style={continuesList && nextListItem}>{children}</StillView>;
 }
 
 const styles = StyleSheet.create({
