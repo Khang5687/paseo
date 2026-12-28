@@ -35,12 +35,19 @@ export function forgetWaitingBox(): void {
   wanted = null;
 }
 
-/** Tries until the box has the focus: the Command Center or a menu may still be closing over it. */
+/**
+ * Tries until the box keeps the focus from one try to the next: the Command Center or a menu that
+ * is still closing over it can take the focus back a moment after the box got it.
+ */
 function take(box: WaitingBox): void {
   stopTrying?.();
+  let keepsFocus = false;
   stopTrying = focusWithRetries({
-    focus: box.focus,
-    isFocused: box.hasFocus,
+    focus: () => {
+      keepsFocus = box.hasFocus();
+      if (!keepsFocus) box.focus();
+    },
+    isFocused: () => keepsFocus,
     onSuccess: forgetWaitingBox,
     onTimeout: forgetWaitingBox,
   });
