@@ -56,7 +56,7 @@ async function returnToAgent(page: Page): Promise<void> {
 }
 
 async function switchToFileTab(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "guide.md", exact: true }).click();
+  await page.getByRole("tab", { name: "guide.md", exact: true }).click();
   await expect(page.getByTestId("markdown-live-editor")).toContainText("Example guide");
   await leaveFileLink(page);
 }
