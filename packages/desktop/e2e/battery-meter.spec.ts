@@ -318,7 +318,63 @@ interface DesktopApp {
   close(): Promise<void>;
 }
 
-async function launch(build: Build, url: string): Promise<DesktopApp> {
+/** Lab only: lays a window over all of ours and says whether the page was told, with nothing attached to the page. */
+async function lookCovered(main: DevTools, stage: string): Promise<void> {
+  const ask = (code: string) =>
+    main.evaluate(
+      `(() => { const [win] = process.mainModule.require("electron").BrowserWindow.getAllWindows(); return ${code} })()`,
+    );
+  const page = (code: string) => ask(`win.webContents.executeJavaScript(${JSON.stringify(code)})`);
+  const { x, y, width, height } = (await ask("win.getBounds()")) as {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  await page(
+    "globalThis.__log = []; document.addEventListener('visibilitychange', () => globalThis.__log.push([Math.round(performance.now()), document.visibilityState])); true",
+  );
+  const uncover = await coverWith({ x: x - 20, y: Math.max(0, y - 20), width: width + 40, height: height + 60 });
+  await delay(4_000);
+  const state = await page(
+    "({ visibility: document.visibilityState, focus: document.hasFocus(), log: globalThis.__log })",
+  );
+  const throttling = await ask("win.webContents.getBackgroundThrottling()");
+  const windows = await ask(
+    "process.mainModule.require('electron').webContents.getAllWebContents().map((c) => [c.getType(), c.getURL().slice(0, 40), c.isDevToolsOpened()])",
+  );
+  console.log("STAGE", stage, JSON.stringify({ bounds: { x, y, width, height }, state, throttling, windows }));
+  await uncover();
+  await delay(2_000);
+}
+
+async function coverLab(build: Build, url: string, scene: Scene): Promise<void> {
+  const app = await launch(build, url, true);
+  try {
+    await lookCovered(app.main, "3 page debugger attached");
+    await app.drive(async (page) => {
+      await hideDeveloperToasts(page);
+      await settleStartup(page, scene);
+    });
+    await lookCovered(app.main, "4 Playwright came and went");
+    await app.drive((page) => openChat(page, scene.open));
+    await lookCovered(app.main, "5 a chat open");
+    await app.drive(async (page) => {
+      await page.screenshot({ path: path.join(OUT, "stage.png") });
+    });
+    await lookCovered(app.main, "6 after a screenshot");
+    await app.page.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    await lookCovered(app.main, "7 motion asked for");
+    app.page.close();
+    await lookCovered(app.main, "8 page debugger gone");
+  } finally {
+    await app.close();
+  }
+}
+
+async function launch(build: Build, url: string, looks = false): Promise<DesktopApp> {
   const paseoHome = process.env.E2E_PASEO_HOME;
   if (!paseoHome) throw new Error("E2E_PASEO_HOME is not set");
   const userData = await mkdtemp(path.join(tmpdir(), "battery-user-data-"));
@@ -350,6 +406,14 @@ async function launch(build: Build, url: string): Promise<DesktopApp> {
   child.stderr.pipe(log, { end: false });
   if (child.pid === undefined) throw new Error("Electron did not start");
   const main = await DevTools.connect(mainPort, () => true);
+  if (looks) {
+    await delay(20_000);
+    await lookCovered(main, "1 just started, his window size");
+    await main.evaluate(
+      `process.mainModule.require("electron").BrowserWindow.getAllWindows()[0].setContentSize(1440, 900)`,
+    );
+    await lookCovered(main, "2 made 1440 by 900");
+  }
   const page = await DevTools.connect(pagePort, (address) => address.startsWith(url));
   const inWindow = (code: string) =>
     main.evaluate(
@@ -843,6 +907,11 @@ describe("Battery meter", () => {
         const summary = summarizeSoak(await soak(builds[0], urls[0], scene));
         await writeFile(path.join(OUT, "report.md"), summary);
         console.log(summary);
+        return;
+      }
+      if (process.env.PASEO_BATTERY_COVER === "1") {
+        await coverLab(builds[0], urls[0], scene);
+        await writeFile(path.join(OUT, "report.md"), "cover");
         return;
       }
       for (let round = 0; round < ROUNDS; round += 1) {
