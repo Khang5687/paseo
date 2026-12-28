@@ -456,6 +456,8 @@ async function e2eStep({ reserveGb }) {
       "test",
       "--project=browser",
       "--retries=1",
+      // Nobody watches the weekly run, so the first failure of a shaky test has to explain itself.
+      ...(args.all ? ["--trace=retain-on-failure"] : []),
       // A few spec files hold minutes of tests; kept on one worker, the longest would set the time
       // of the whole check while the job's other workers sit idle.
       ...(job === null ? [] : ["--fully-parallel"]),
