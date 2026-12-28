@@ -157,6 +157,22 @@ function wordsAfterTitle(said: string, title: string | undefined): string | null
   return hasText(rest) ? withoutLeading(rest).trim() : null;
 }
 
+// A label right behind a letter or number.
+const GLUED_LABEL = /(?<=[\p{L}\p{N}])q(\d+)(?![A-Za-z0-9])/giu;
+
+/**
+ * Gives a card's answer its own line again when it was pasted right behind other words: "see what
+ * we can doQ5 (Theme) yes". Only the question's own title after the label proves that; any other
+ * label inside a word names nothing.
+ */
+function ungluedAnswers(message: string, open: readonly NamedQuestion[]): string {
+  return message.replace(GLUED_LABEL, (label: string, number: string, index: number) => {
+    const title = open.find((question) => question.label === `Q${number}`)?.title;
+    const isAnswer = wordsAfterTitle(message.slice(index + label.length), title) !== null;
+    return isAnswer ? `\n${label}` : label;
+  });
+}
+
 /**
  * The labels a line names. A line that opens as a card writes it, "Q5 (title) …", answers Q5
  * alone: its title and its words may mention other questions ("Q5 (Same as Q3?) yes: like Q4 no")
@@ -203,7 +219,7 @@ export function wordsByLabel(
   open: readonly NamedQuestion[],
 ): Map<string, OwnerWords> {
   const words = new Map<string, OwnerWords>();
-  for (const line of message.split("\n")) {
+  for (const line of ungluedAnswers(message, open).split("\n")) {
     const matches = namedLabels(line, open);
     const after = (index: number) =>
       line.slice(matches[index].index + matches[index][0].length, matches[index + 1]?.index);

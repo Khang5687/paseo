@@ -108,6 +108,7 @@ import { ComposerResizeGrip } from "./resize-grip";
 import { MIN_INPUT_HEIGHT, useComposerInputHeight } from "./use-input-height";
 import type { SendTapHandlers } from "./use-send-tap-guard";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
+import { onOwnLines } from "@/composer/insert-text";
 import { convertLinkedPasteToMarkdown } from "@/composer/pasted-text";
 import {
   type PrimaryActionKind,
@@ -558,6 +559,7 @@ function handleDesktopKeyPressImpl(event: PromptKeyEvent, ctx: DesktopKeyPressCo
 
 interface ComposerPasteArgs {
   documentKey: string;
+  readInputSnapshot: () => ComposerInputSnapshot;
   isConnected: boolean;
   isSubmitLoading: boolean;
   disabled: boolean;
@@ -588,6 +590,7 @@ function splitPastedFiles(files: PromptPaste["files"]): {
 function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => string | null {
   const {
     documentKey,
+    readInputSnapshot,
     isConnected,
     isSubmitLoading,
     disabled,
@@ -624,7 +627,8 @@ function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => stri
 
       if (imageFiles.length === 0) {
         if (didPasteFiles) return null;
-        return convertLinkedPasteToMarkdown(paste.html, paste.text) ?? paste.text;
+        const text = convertLinkedPasteToMarkdown(paste.html, paste.text) ?? paste.text;
+        return onOwnLines(readInputSnapshot(), text);
       }
       if (!isConnected || !onAddImages) return didPasteFiles ? null : paste.text;
 
@@ -651,6 +655,7 @@ function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => stri
       onAddImages,
       onPasteFiles,
       onPasteImages,
+      readInputSnapshot,
     ],
   );
 }
@@ -2037,6 +2042,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const handlePaste = useComposerPaste({
       documentKey: textReplacement.documentKey,
+      readInputSnapshot,
       isConnected,
       isSubmitLoading,
       disabled,

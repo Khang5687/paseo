@@ -1,6 +1,7 @@
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { expect, test, type Page } from "../support/fixtures";
 import { primeAdditionalPage } from "../support/helpers/archive-tab";
+import { composerLocator } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
 // The questions bar: an agent's ❓ questions become cards above the composer, one Send answers the
@@ -294,6 +295,24 @@ test("Copy answers copies what Send would send and leaves every question open", 
     );
     await expect(page.getByTestId("user-message").filter({ hasText: "Q100" })).toHaveCount(0);
     await expect(copy).toHaveText("Copy answers", { timeout: 5_000 });
+
+    // Pasted right behind other words they still get lines of their own, and answer their questions.
+    await page.keyboard.press("Escape");
+    const box = composerLocator(page);
+    await box.click();
+    await box.pressSequentially("see what we can do");
+    await box.press("ControlOrMeta+v");
+    await box.press("Enter");
+    await expect(page.getByTestId("user-message").last()).toContainText("see what we can do");
+    await expect(page.getByTestId("open-questions-pill")).toHaveText(/1 open question/);
+    await workspace.client.waitForAgentUpsert(
+      workspace.agentId,
+      (snapshot) =>
+        (snapshot as Pick<AgentSnapshotPayload, "openQuestions">).openQuestions
+          ?.map((question) => question.id)
+          .join() === "Q101",
+      30_000,
+    );
   } finally {
     await workspace.cleanup();
   }

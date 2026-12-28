@@ -286,6 +286,20 @@ describe("answers a card sends", () => {
     expect(remaining("Q12 (Snooze) no: why?")).toEqual(["Q12", "Q13", "Q14"]);
   });
 
+  it("reads an answer pasted right behind other words", () => {
+    const pasted = [
+      'see what we can doQ12 (Snooze) yes: the agent\'s pick "ask again later, like Q14?"',
+      "Q13 (Port) 6768",
+    ].join("\n");
+    expect(remaining(pasted)).toEqual(["Q14"]);
+    expect(remaining("Q13 (Port) 6768Q12 (Snooze) ten minutes")).toEqual(["Q14"]);
+    // Pushback stays pushback, and a label in a word without its own title names nothing.
+    expect(remaining("one moreQ12 (Snooze) why?")).toEqual(["Q12", "Q13", "Q14"]);
+    expect(remaining("faqQ12 yes")).toEqual(["Q12", "Q13", "Q14"]);
+    expect(remaining("doQ12 (Port) yes")).toEqual(["Q12", "Q13", "Q14"]);
+    expect(remaining("doQ12 (Snooze)")).toEqual(["Q12", "Q13", "Q14"]);
+  });
+
   it("does not read an attached file's name as pushback", () => {
     expect(remaining("Q13 (Port) 6768 [files: why.png, later.txt]")).toEqual(["Q12", "Q14"]);
   });

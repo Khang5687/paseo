@@ -115,7 +115,7 @@ A quick second tap on "Go with pick" never answers the question that comes up un
 
 **All picks** takes the agent's pick on every card you did nothing with and folds it, and sends nothing. What you did yourself stays: an answer, half-typed words, a draft from another device, and words you sent that the agent has not answered. It shows when two or more questions have a pick, here, on each chat of [Needs you](needs-you.md) and on the [Board](control-board.md), which adds one for all chats. The rule is `listAgentPicks` in `packages/app/src/questions/take-picks.ts`.
 
-Copy answers sits left of Send and puts that same text on the clipboard without sending anything, so every question stays open. It is disabled at 0 answered and reads "Copied" for 1.5 s after a tap. It calls `buildAnswerMessage`, the builder Send uses, never a second formatter; the Needs you page copies the same lines per chat ([docs/needs-you.md](needs-you.md#one-send-for-many-chats)).
+Copy answers sits left of Send and puts that same text on the clipboard without sending anything, so every question stays open. It is disabled at 0 answered and reads "Copied" for 1.5 s after a tap. It calls `buildAnswerMessage`, the builder Send uses, never a second formatter; the Needs you page copies the same lines per chat ([docs/needs-you.md](needs-you.md#one-send-for-many-chats)). Pasted into a message box behind other words, the answers start a line of their own (`onOwnLines` in `packages/app/src/composer/insert-text.ts`). A phone's own paste cannot do that, so the host also reads "we can doQ12 (Theme) yes" as an answer to Q12: a label glued to a word counts only with its question's own title behind it (`ungluedAnswers` in `question-words.ts`).
 
 ### Half answers on every device
 
