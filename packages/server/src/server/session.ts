@@ -8224,6 +8224,10 @@ export class Session {
     const metadata = this.currentClientMetadata();
     const previousFocusedAgentId = metadata.activity?.focusedAgentId ?? null;
     const previousFocusedTerminalId = metadata.activity?.focusedTerminalId ?? null;
+    // After a change of network the phone's old connection lingers and still says what he did then.
+    if (msg.deviceType === "mobile") {
+      for (const other of this.clientSources.values()) other.activity = null;
+    }
     metadata.activity = {
       deviceType: msg.deviceType,
       focusedAgentId: msg.focusedAgentId,

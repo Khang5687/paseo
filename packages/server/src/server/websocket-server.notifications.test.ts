@@ -72,7 +72,8 @@ import { createTestServerAuth, createTestServerResources } from "./test-utils/se
 import { VoiceAssistantWebSocketServer } from "./websocket-server.js";
 
 interface WebSocketServerInternals {
-  sessions: Map<unknown, unknown>;
+  sessions: Map<unknown, { session: unknown }>;
+  heardFromClient(ws: unknown, session: unknown): void;
   broadcastAgentAttention(params: AgentAttentionEvent): Promise<void>;
   broadcastSpendWarning(event: SpendWarningEvent): Promise<void>;
 }
@@ -558,6 +559,41 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
 
     expect(pushNotifications.sent.map((payload) => payload.title)).toEqual(["Agent finished"]);
     expect(pushNotifications.sent[0].data.question).toBeUndefined();
+  });
+
+  it("pushes once when the watched chat finished several times before the phone was found gone", async () => {
+    const attentionTimestamp = new Date();
+    const { server, pushNotifications } = createServer({
+      getAgent: () => ({
+        workspaceId: WORKSPACE_ID,
+        pendingPermissions: new Map(),
+        config: { title: null },
+        lastUserMessageAt: new Date(),
+        attention: { requiresAttention: true, attentionReason: "finished", attentionTimestamp },
+      }),
+    });
+    const internals = asInternals<WebSocketServerInternals>(server);
+    const activity = {
+      deviceType: "mobile" as const,
+      appVisible: true,
+      focusedAgentId: "agent-1",
+      lastActivityAt: new Date(),
+    };
+    const ws = connectClient(server, activity);
+    const finished: AgentAttentionEvent = {
+      agentId: "agent-1",
+      provider: "claude",
+      reason: "finished",
+      attentionTimestamp,
+    };
+    for (let turn = 0; turn < 3; turn += 1) await internals.broadcastAgentAttention(finished);
+    expect(pushNotifications.sent).toEqual([]);
+
+    activity.appVisible = false;
+    internals.heardFromClient(ws, internals.sessions.get(ws)!.session);
+    await vi.waitFor(() => expect(pushNotifications.sent).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pushNotifications.sent).toHaveLength(1);
   });
 
   it("alerts a question in the reply as a question, under the needs-input switch", async () => {

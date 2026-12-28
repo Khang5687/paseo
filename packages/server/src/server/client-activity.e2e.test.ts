@@ -36,7 +36,8 @@ class RecordingPushNotificationSender implements PushNotificationSender {
  *
  * Rules:
  * 1. If a present client is focused on the agent → no notification
- * 2. Otherwise, notify the most recently active present client
+ * 2. Otherwise, notify the most recently active present client. A phone the user left is none: it
+ *    shows alerts only as pushes
  * 3. If no client is present → send push for non-error attention
  *
  * Heartbeat contains:
@@ -45,6 +46,14 @@ class RecordingPushNotificationSender implements PushNotificationSender {
  * - lastActivityAt: timestamp of last user interaction
  * - appVisible: whether the app/tab is in foreground
  */
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function expectOnePush(sender: RecordingPushNotificationSender): Promise<void> {
+  await expect.poll(() => sender.sent.length, { timeout: 10_000 }).toBe(1);
+}
+
 describe("client activity tracking", () => {
   const TEST_PROVIDER = "claude";
   const TEST_MODEL = "haiku";
@@ -65,8 +74,9 @@ describe("client activity tracking", () => {
     await daemon.close();
   }, 30000);
 
-  async function createClient(): Promise<DaemonClient> {
+  async function createClient(clientId?: string): Promise<DaemonClient> {
     const client = new DaemonClient({
+      ...(clientId ? { clientId } : {}),
       url: `ws://127.0.0.1:${daemon.port}/ws`,
       messageQueueLimit: null,
     });
@@ -520,7 +530,7 @@ describe("client activity tracking", () => {
       expect(attention2.shouldNotify).toBe(false);
     }, 120000);
 
-    test("notify mobile only when web is stale and mobile is present", async () => {
+    test("pushes when web is stale and the user just left the app on mobile", async () => {
       client1 = await createClient(); // web
       client2 = await createClient(); // mobile
 
@@ -537,7 +547,7 @@ describe("client activity tracking", () => {
         appVisible: true,
       });
 
-      // Mobile: present but not focused on the agent
+      // Mobile: still connected, but the app is away
       client2.sendHeartbeat({
         deviceType: "mobile",
         focusedAgentId: null,
@@ -554,8 +564,147 @@ describe("client activity tracking", () => {
       const [attention1, attention2] = await Promise.all([attention1Promise, attention2Promise]);
 
       expect(attention1.shouldNotify).toBe(false);
-      expect(attention2.shouldNotify).toBe(true);
+      expect(attention2.shouldNotify).toBe(false);
+      expect(pushNotifications.sent).toHaveLength(1);
+    }, 120000);
+
+    test.each(["he left the app", "the connection was gone"])(
+      "pushes an alert that went to an open phone when it turns out that %s",
+      async (reason) => {
+        client1 = await createClient(); // the sender, never a recipient: no heartbeat
+        client2 = await createClient(); // mobile
+
+        const agent = await createAgent({ client: client1, title: "Open Phone Test" });
+        const phone = {
+          deviceType: "mobile" as const,
+          focusedAgentId: null,
+          lastActivityAt: new Date().toISOString(),
+        };
+        client2.sendHeartbeat({ ...phone, appVisible: true });
+        await wait(100);
+
+        const attentionPromise = waitForAttentionRequired(client2, agent.id);
+        await client1.sendMessage(agent.id, "Say 'hello' and nothing else");
+        expect((await attentionPromise).shouldNotify).toBe(true);
+        expect(pushNotifications.sent).toEqual([]);
+
+        if (reason === "he left the app") client2.sendHeartbeat({ ...phone, appVisible: false });
+        else await client2.close();
+
+        await expectOnePush(pushNotifications);
+      },
+      120000,
+    );
+
+    test("does not push an alert he read on the phone before he left the app", async () => {
+      client1 = await createClient(); // the sender, never a recipient: no heartbeat
+      client2 = await createClient(); // mobile
+
+      const agent = await createAgent({ client: client1, title: "Read On Phone Test" });
+      const phone = {
+        deviceType: "mobile" as const,
+        focusedAgentId: null,
+        lastActivityAt: new Date().toISOString(),
+      };
+      client2.sendHeartbeat({ ...phone, appVisible: true });
+      await wait(100);
+
+      const attentionPromise = waitForAttentionRequired(client2, agent.id);
+      await client1.sendMessage(agent.id, "Say 'hello' and nothing else");
+      expect((await attentionPromise).shouldNotify).toBe(true);
+
+      await client2.clearAgentAttention(agent.id);
+      client2.sendHeartbeat({ ...phone, appVisible: false });
+      await wait(300);
       expect(pushNotifications.sent).toEqual([]);
+    }, 120000);
+
+    // The phone is open on another chat, so it gets each alert and shows no banner.
+    async function openPhone(title: string) {
+      client1 = await createClient(); // the sender, never a recipient: no heartbeat
+      client2 = await createClient("phone");
+      const agent = await createAgent({ client: client1, title });
+      const phone = {
+        deviceType: "mobile" as const,
+        focusedAgentId: null as string | null,
+        lastActivityAt: new Date().toISOString(),
+      };
+      client2.sendHeartbeat({ ...phone, appVisible: true });
+      await wait(100);
+      return { agent, phone };
+    }
+
+    async function alertedBy(agentId: string, message: string) {
+      const attention = waitForAttentionRequired(client2, agentId);
+      await client1.sendMessage(agentId, message);
+      return attention;
+    }
+
+    test("pushes when he leaves the app from the chat itself just as it finishes", async () => {
+      const { agent, phone } = await openPhone("Left The Chat Test");
+      client2.sendHeartbeat({ ...phone, focusedAgentId: agent.id, appVisible: true });
+      await wait(100);
+
+      const attention = await alertedBy(agent.id, "Say 'hello' and nothing else");
+      expect(attention.shouldNotify).toBe(false);
+      client2.sendHeartbeat({ ...phone, focusedAgentId: agent.id, appVisible: false });
+      await expectOnePush(pushNotifications);
+    }, 120000);
+
+    test("goes by the phone's newest connection while an old one lingers", async () => {
+      const { agent, phone } = await openPhone("New Connection Test");
+      client2.sendHeartbeat({ ...phone, focusedAgentId: agent.id, appVisible: true });
+      await wait(100);
+      const newConnection = await createClient("phone");
+      try {
+        newConnection.sendHeartbeat({ ...phone, focusedAgentId: agent.id, appVisible: false });
+        await wait(100);
+
+        await alertedBy(agent.id, "Say 'hello' and nothing else");
+        await expectOnePush(pushNotifications);
+      } finally {
+        await newConnection.close();
+      }
+    }, 120000);
+
+    test("a late push leaves out the finish he already read", async () => {
+      const { agent, phone } = await openPhone("Two Finishes Test");
+      await alertedBy(agent.id, "Say 'hello' and nothing else");
+      await client2.clearAgentAttention(agent.id);
+      await alertedBy(agent.id, "Say 'bye' and nothing else");
+
+      client2.sendHeartbeat({ ...phone, appVisible: false });
+      await wait(300);
+      expect(pushNotifications.sent).toHaveLength(1);
+    }, 120000);
+
+    test("a late push leaves out the request he already answered", async () => {
+      const { agent, phone } = await openPhone("Answered Request Test");
+      await client1.setAgentMode(agent.id, "default");
+      const askFirst = "Use your Bash tool to run `rm -f permission.txt` and then stop.";
+      expect((await alertedBy(agent.id, askFirst)).reason).toBe("permission");
+      const waiting = await client1.waitForFinish(agent.id, 10_000);
+      const finished = waitForAttentionRequired(client2, agent.id);
+      await client1.respondToPermission(agent.id, waiting.final!.pendingPermissions[0].id, {
+        behavior: "allow",
+      });
+      await finished;
+      await client2.clearAgentAttention(agent.id);
+      expect((await alertedBy(agent.id, askFirst)).reason).toBe("permission");
+
+      client2.sendHeartbeat({ ...phone, appVisible: false });
+      await wait(300);
+      expect(pushNotifications.sent).toMatchObject([{ data: { reason: "permission" } }]);
+    }, 120000);
+
+    test("pushes what the open phone has not confirmed when the daemon stops", async () => {
+      const { agent } = await openPhone("Daemon Stop Test");
+      await alertedBy(agent.id, "Say 'hello' and nothing else");
+      expect(pushNotifications.sent).toEqual([]);
+
+      await daemon.close();
+      expect(pushNotifications.sent).toHaveLength(1);
+      daemon = await createTestPaseoDaemon({ pushNotificationSender: pushNotifications });
     }, 120000);
 
     test("notify web when user active on web but looking at different agent", async () => {
@@ -702,7 +851,7 @@ describe("client activity tracking", () => {
 
     test("notifies only the lower-index client when both have identical recent activity", async () => {
       client1 = await createClient(); // web
-      client2 = await createClient(); // mobile
+      client2 = await createClient(); // web
 
       const agent = await createAgent({
         client: client1,
@@ -719,9 +868,9 @@ describe("client activity tracking", () => {
         appVisible: false,
       });
 
-      // Mobile: connected, also recent activity
+      // The other computer: also recent activity
       client2.sendHeartbeat({
-        deviceType: "mobile",
+        deviceType: "web",
         focusedAgentId: null,
         lastActivityAt: recentTime,
         appVisible: false,

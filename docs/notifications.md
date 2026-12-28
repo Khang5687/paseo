@@ -9,6 +9,14 @@ Use `notification-open` for OS notification taps (module-scope router, process-l
 - **Foreground pushes:** remain in Notification Center without a banner or sound to handle stale presence.
 - **Native presence gap:** touches inside a native `Modal` open a separate window and do not reach the root `GestureHandlerRootView`.
 
+## Who Gets an Alert
+
+`agent-attention-policy.ts` picks one way for each alert: nothing when the user looks at the chat, else the client he touched last, else a push. Two things to know before changing it:
+
+- **A phone cannot show an alert that comes over its connection.** `sendOsNotification` does nothing on native. While the app is open that is wanted: he sees the chat in its lists. Once the app is away the phone is no recipient, also when its connection is still up (10 s after he left, longer while photos send, up to 45 s when the system froze the app).
+- **The daemon hears late that he left.** When an open phone is the reason not to push, `UnconfirmedAlerts` keeps the alert until the phone's next word. The app is away, the connection is gone, or the daemon stops: the push goes out then, unless he has read or answered exactly that alert.
+- **A phone has one state, however many connections.** After a change of network the old connection lingers for up to 45 s. Each heartbeat of the phone replaces what its other connections said.
+
 ## QA Payload Shapes
 
 - **iOS simulator:** push data must live under `userInfo.body`:
