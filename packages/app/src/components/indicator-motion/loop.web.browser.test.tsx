@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { View } from "react-native";
 import { afterEach, expect, it, vi } from "vitest";
 import { STATUS_RING_PERIOD_MS, STATUS_RING_STEPS } from "@/components/status-ring/geometry";
+import { LabelShimmer } from "@/components/label-shimmer/index.web";
 import { StatusBlink } from "@/components/sidebar/status-blink/index.web";
 import { setAppBehind } from "@/desktop/app-behind/state";
 import { type IndicatorLoop, leadLoops, useIndicatorLoop } from "./loop.web";
@@ -346,4 +347,37 @@ it("draws a mark that appears behind another app, and a fading one at its full s
 
   setAppBehind(false);
   expect(loops.map((loop) => loop.playState)).toEqual(["running", "running", "running"]);
+});
+
+const LABEL_AT_30 = {
+  rowSize: { width: 300, height: 20 },
+  labelSpan: { x: 30, width: 60 },
+  secondarySpan: { x: 0, width: 0 },
+};
+
+it("leaves the whole label readable while its shimmer stands still", async () => {
+  const container = document.createElement("div");
+  container.style.cssText = "position: relative; width: 300px; height: 20px";
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() =>
+    root!.render(
+      <LabelShimmer
+        label="Thinking"
+        labelStyle={null}
+        secondaryLabelStyle={null}
+        qualifierStyle={null}
+        qualifierTextStyle={null}
+        measurements={LABEL_AT_30}
+      />,
+    ),
+  );
+  const [band, text] = container.getAnimations({ subtree: true });
+  // Half way, over the label.
+  for (const loop of [band, text]) loop.currentTime = 600;
+
+  setAppBehind(true);
+  const highlight = (band.effect as KeyframeEffect).target as HTMLElement;
+  const x = new DOMMatrix(getComputedStyle(highlight).transform).m41;
+  expect(x + parseFloat(getComputedStyle(highlight).maskSize)).toBeCloseTo(30, 1);
 });

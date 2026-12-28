@@ -15,8 +15,8 @@ export interface IndicatorLoop {
    */
   phase: "shared" | "own";
   /**
-   * The place in the cycle to stand still at behind another app. Give it to a loop that fades, which
-   * would look off at its faintest; any other stands where it is.
+   * The place in the cycle to stand still at behind another app, for a loop that would look wrong at
+   * some of its places, such as one that fades. Any other stands where it is.
    */
   standsAtMs?: number;
 }
