@@ -1,0 +1,5 @@
+{
+  "pr": 751,
+  "title": "test(app): the loops' looks do not hang on a fraction of a pixel",
+  "tests": ["packages/app/src/components/indicator-motion/loop.web.browser.test.tsx"]
+}
