@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const pkg = require("./package.json");
 const withAndroidAsyncStorageSize = require("./plugins/with-android-async-storage-size");
+const withAndroidIdleFrames = require("./plugins/with-android-idle-frames");
 const withAndroidIgnoreBoldText = require("./plugins/with-android-ignore-bold-text");
 const withAndroidOptionalCamera = require("./plugins/with-android-optional-camera");
 const withAndroidProfileable = require("./plugins/with-android-profileable");
@@ -47,6 +48,8 @@ function resolveBuildProfile(isFdroidBuild) {
         "android.permission.MODIFY_AUDIO_SETTINGS",
       ],
       cameraPlugins: [],
+      // F-Droid takes no compiled classes from the repository.
+      framePlugins: [],
       fdroidPlugins: [withFdroidAutolinking],
       notificationPlugins: [],
     };
@@ -70,6 +73,7 @@ function resolveBuildProfile(isFdroidBuild) {
       ],
     ],
     fdroidPlugins: [],
+    framePlugins: [withAndroidIdleFrames],
     notificationPlugins: [
       [
         "expo-notifications",
@@ -244,6 +248,7 @@ module.exports = ({ config } = {}) => {
         },
       ],
       ...buildProfile.fdroidPlugins,
+      ...buildProfile.framePlugins,
       ...(isProfileBuild || isWatchdogBuild ? [withAndroidProfileable] : []),
     ],
     experiments: {

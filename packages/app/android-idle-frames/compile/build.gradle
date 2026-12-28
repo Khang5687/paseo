@@ -1,0 +1,74 @@
+// Compiles React Native's patched files against its published package and writes ../classes.jar and
+// ../classes.json. Run by .github/workflows/android-idle-frames.yml.
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
+plugins {
+    id("com.android.library")
+    id("org.jetbrains.kotlin.android")
+}
+
+def reactNative = file("../../../../node_modules/react-native")
+def version = new JsonSlurper().parse(new File(reactNative, "package.json")).version
+def java = "ReactAndroid/src/main/java"
+def patched = file("../../../../patches/react-native+${version}.patch").readLines()
+    .findAll { it.startsWith("+++ b/node_modules/react-native/${java}/") }
+    .collect { it.substring("+++ b/node_modules/react-native/${java}/".length()) }
+    .sort()
+
+android {
+    namespace = "sh.paseo.idleframes"
+    compileSdk = 36
+    defaultConfig { minSdk = 24 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    sourceSets.main {
+        java.srcDirs = [new File(reactNative, java)]
+        java.filter.setIncludes(patched)
+    }
+}
+
+dependencies {
+    compileOnly("com.facebook.react:react-android:${version}")
+    compileOnly("com.google.code.findbugs:jsr305:3.0.2")
+    compileOnly("com.facebook.infer.annotation:infer-annotation:0.18.0")
+}
+
+// `internal` names carry the module's name, and only a friend may use them.
+kotlin {
+    jvmToolchain(17)
+    compilerOptions {
+        moduleName = "ReactAndroid_release"
+        freeCompilerArgs.add("-Xjvm-default=all")
+        freeCompilerArgs.addAll(provider {
+            def jars = configurations.releaseCompileClasspath.incoming.artifactView {
+                attributes { attribute(Attribute.of("artifactType", String), "android-classes-jar") }
+            }.files.files.findAll { it.path.contains("react-android") }
+            ["-Xfriend-paths=" + jars.join(",")]
+        })
+    }
+}
+
+tasks.register("idleFrameClasses", Jar) {
+    dependsOn("compileReleaseKotlin", "compileReleaseJavaWithJavac")
+    from(tasks.named("compileReleaseKotlin").map { it.destinationDirectory })
+    from(tasks.named("compileReleaseJavaWithJavac").map { it.destinationDirectory })
+    include("com/facebook/**/*.class")
+    archiveFileName = "classes.jar"
+    destinationDirectory = file("..")
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    doLast {
+        def sources = patched.collect { "${java}/${it}".toString() }
+        def digest = MessageDigest.getInstance("SHA-256")
+        sources.each { digest.update(new File(reactNative, it).bytes) }
+        file("../classes.json").text = JsonOutput.prettyPrint(JsonOutput.toJson([
+            reactNative: version,
+            sourcesSha256: digest.digest().encodeHex().toString(),
+            sources: sources,
+        ])) + "\n"
+    }
+}

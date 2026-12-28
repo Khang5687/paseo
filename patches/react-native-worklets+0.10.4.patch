@@ -1,0 +1,236 @@
+diff --git a/node_modules/react-native-worklets/lib/module/runLoop/uiRuntime/requestAnimationFrame.js b/node_modules/react-native-worklets/lib/module/runLoop/uiRuntime/requestAnimationFrame.js
+--- a/node_modules/react-native-worklets/lib/module/runLoop/uiRuntime/requestAnimationFrame.js
++++ b/node_modules/react-native-worklets/lib/module/runLoop/uiRuntime/requestAnimationFrame.js
+@@ -11,26 +11,46 @@
+   let flushedCallbacksBegin = 0;
+   let flushedCallbacksEnd = 0;
+   let queuedFinalizers = [];
++  let frameRequested = false;
++  let isFlushing = false;
+   function executeQueue(timestamp) {
+     flushedCallbacks = queuedCallbacks;
+     queuedCallbacks = [];
+     flushedCallbacksBegin = queuedCallbacksBegin;
+     flushedCallbacksEnd = queuedCallbacksEnd;
+     queuedCallbacksBegin = queuedCallbacksEnd;
+-    for (const callback of flushedCallbacks) {
+-      callback(timestamp);
++    try {
++      for (const callback of flushedCallbacks) {
++        callback(timestamp);
++      }
++    } finally {
++      flushedCallbacksBegin = flushedCallbacksEnd;
++      flushedCallbacks = [];
+     }
+-    flushedCallbacksBegin = flushedCallbacksEnd;
++
+     callMicrotasks();
++
+     const finalizers = queuedFinalizers;
+     queuedFinalizers = [];
+-    for (const finalizer of finalizers) {
+-      finalizer();
++    let finalizerIndex = 0;
++    try {
++      for (; finalizerIndex < finalizers.length; finalizerIndex++) {
++        finalizers[finalizerIndex]();
++      }
++    } finally {
++      if (finalizerIndex < finalizers.length) {
++        queuedFinalizers = finalizers
++          .slice(finalizerIndex + 1)
++          .concat(queuedFinalizers);
++      }
+     }
++    callMicrotasks();
+   }
++
+   function requestAnimationFrame(callback) {
+     const handle = queuedCallbacksEnd++;
+     queuedCallbacks.push(callback);
++    requestFrame();
+     return handle;
+   }
+   function cancelAnimationFrame(handle) {
+@@ -43,25 +63,49 @@
+       queuedCallbacks[handle - queuedCallbacksBegin] = () => {};
+     }
+   }
+-  function nativeFlushQueue(timestamp) {
+-    flushQueue(timestamp);
++  function requestAnimationFrameFinalizer(callback) {
++    queuedFinalizers.push(callback);
++    requestFrame();
++  }
+ 
+-    /* Schedule next frame */
++  function requestFrame() {
++    if (frameRequested || isFlushing) {
++      return;
++    }
++    frameRequested = true;
+     globalThis.__nativeRequestAnimationFrame(nativeFlushQueue);
+   }
++
++  function nativeFlushQueue(timestamp) {
++    frameRequested = false;
++    flushQueue(timestamp);
++  }
++
+   function flushQueue(timestamp) {
++    isFlushing = true;
+     globalThis.__frameTimestamp = timestamp;
+-    executeQueue(timestamp);
+-    globalThis.__frameTimestamp = undefined;
++    try {
++      executeQueue(timestamp);
++    } finally {
++      globalThis.__frameTimestamp = undefined;
++      isFlushing = false;
++      if (queuedCallbacks.length > 0 || queuedFinalizers.length > 0) {
++        requestFrame();
++      }
++    }
+   }
++
+   globalThis.requestAnimationFrame = requestAnimationFrame;
+   globalThis.cancelAnimationFrame = cancelAnimationFrame;
+-  globalThis.requestAnimationFrameFinalizer = callback => {
+-    queuedFinalizers.push(callback);
+-  };
++  globalThis.requestAnimationFrameFinalizer = requestAnimationFrameFinalizer;
+ 
+-  /* Start the loop */
+-  globalThis.__nativeRequestAnimationFrame(nativeFlushQueue);
++  // This version leaves the microtasks of a synchronous call queued. No frame comes by itself any
++  // more, so each one asks for the frame that runs it. Upstream drains them in C++ instead (#11410).
++  const queueMicrotask = globalThis.queueMicrotask;
++  globalThis.queueMicrotask = (callback) => {
++    queueMicrotask(callback);
++    requestFrame();
++  };
+ 
+   // TODO: Remove it after support for Reanimated 4.3 is dropped.
+   globalThis.__flushAnimationFrame = eventTimestamp => {
+diff --git a/node_modules/react-native-worklets/src/runLoop/uiRuntime/requestAnimationFrame.ts b/node_modules/react-native-worklets/src/runLoop/uiRuntime/requestAnimationFrame.ts
+--- a/node_modules/react-native-worklets/src/runLoop/uiRuntime/requestAnimationFrame.ts
++++ b/node_modules/react-native-worklets/src/runLoop/uiRuntime/requestAnimationFrame.ts
+@@ -14,6 +14,9 @@
+ 
+   let queuedFinalizers: (() => void)[] = [];
+ 
++  let frameRequested = false;
++  let isFlushing = false;
++
+   function executeQueue(timestamp: number) {
+     flushedCallbacks = queuedCallbacks;
+     queuedCallbacks = [];
+@@ -22,19 +25,32 @@
+     flushedCallbacksEnd = queuedCallbacksEnd;
+     queuedCallbacksBegin = queuedCallbacksEnd;
+ 
+-    for (const callback of flushedCallbacks) {
+-      callback(timestamp);
++    try {
++      for (const callback of flushedCallbacks) {
++        callback(timestamp);
++      }
++    } finally {
++      flushedCallbacksBegin = flushedCallbacksEnd;
++      flushedCallbacks = [];
+     }
+ 
+-    flushedCallbacksBegin = flushedCallbacksEnd;
+-
+     callMicrotasks();
+ 
+     const finalizers = queuedFinalizers;
+     queuedFinalizers = [];
+-    for (const finalizer of finalizers) {
+-      finalizer();
++    let finalizerIndex = 0;
++    try {
++      for (; finalizerIndex < finalizers.length; finalizerIndex++) {
++        finalizers[finalizerIndex]();
++      }
++    } finally {
++      if (finalizerIndex < finalizers.length) {
++        queuedFinalizers = finalizers
++          .slice(finalizerIndex + 1)
++          .concat(queuedFinalizers);
++      }
+     }
++    callMicrotasks();
+   }
+ 
+   function requestAnimationFrame(
+@@ -42,6 +58,7 @@
+   ): number {
+     const handle = queuedCallbacksEnd++;
+     queuedCallbacks.push(callback);
++    requestFrame();
+     return handle;
+   }
+ 
+@@ -57,28 +74,50 @@
+     }
+   }
+ 
+-  function nativeFlushQueue(timestamp: number) {
+-    flushQueue(timestamp);
++  function requestAnimationFrameFinalizer(callback: () => void) {
++    queuedFinalizers.push(callback);
++    requestFrame();
++  }
+ 
+-    /* Schedule next frame */
++  function requestFrame() {
++    if (frameRequested || isFlushing) {
++      return;
++    }
++    frameRequested = true;
+     globalThis.__nativeRequestAnimationFrame(nativeFlushQueue);
+   }
+ 
++  function nativeFlushQueue(timestamp: number) {
++    frameRequested = false;
++    flushQueue(timestamp);
++  }
++
+   function flushQueue(timestamp: number) {
++    isFlushing = true;
+     globalThis.__frameTimestamp = timestamp;
+-    executeQueue(timestamp);
+-    globalThis.__frameTimestamp = undefined;
++    try {
++      executeQueue(timestamp);
++    } finally {
++      globalThis.__frameTimestamp = undefined;
++      isFlushing = false;
++      if (queuedCallbacks.length > 0 || queuedFinalizers.length > 0) {
++        requestFrame();
++      }
++    }
+   }
+ 
+   globalThis.requestAnimationFrame = requestAnimationFrame;
+   globalThis.cancelAnimationFrame =
+     cancelAnimationFrame as typeof globalThis.cancelAnimationFrame;
+-  globalThis.requestAnimationFrameFinalizer = (callback: () => void) => {
+-    queuedFinalizers.push(callback);
+-  };
++  globalThis.requestAnimationFrameFinalizer = requestAnimationFrameFinalizer;
+ 
+-  /* Start the loop */
+-  globalThis.__nativeRequestAnimationFrame(nativeFlushQueue);
++  // This version leaves the microtasks of a synchronous call queued. No frame comes by itself any
++  // more, so each one asks for the frame that runs it. Upstream drains them in C++ instead (#11410).
++  const queueMicrotask = globalThis.queueMicrotask;
++  globalThis.queueMicrotask = (callback: () => void) => {
++    queueMicrotask(callback);
++    requestFrame();
++  };
+ 
+   // TODO: Remove it after support for Reanimated 4.3 is dropped.
+   globalThis.__flushAnimationFrame = (eventTimestamp: number) => {
