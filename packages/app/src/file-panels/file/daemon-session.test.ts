@@ -110,7 +110,7 @@ describe("createDaemonFileSession conditional file cache", () => {
       },
     } as unknown as DaemonClient;
 
-    const features = { workspaceFileEditing: true, fileByteWrites: true };
+    const features = { workspaceFileEditing: true, fileByteWrites: true, fileRangeReads: true };
     const sessionOptions = {
       serverId: "srv-panel",
       fileCache,

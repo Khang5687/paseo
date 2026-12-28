@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule, type NativeModule } from "expo-modules-core";
+import { requireOptionalNativeModule } from "expo-modules-core";
 
 /** One connection's request: the request line and headers, as they came. */
 export interface LoopbackRequest {
@@ -11,9 +11,8 @@ export interface LoopbackRequest {
  * request from each and writes what JavaScript gives it; it knows nothing about files or HTTP
  * answers. Its user is src/media-stream/address.ts, and docs/media-streaming.md says why it exists.
  */
-export interface PaseoLoopback extends NativeModule<{
-  onRequest(request: LoopbackRequest): void;
-}> {
+export interface PaseoLoopback {
+  addListener(event: "onRequest", listener: (request: LoopbackRequest) => void): unknown;
   /**
    * Starts listening, or keeps the listener that runs, and answers its port. With `restart` it
    * listens anew on the same port, for when the system took the old socket away.
