@@ -125,6 +125,44 @@ async function look(variant) {
   writeFileSync(`${out}/${variant}-gfx.txt`, shell(`dumpsys gfxinfo ${APP}`));
   await sample(variant, "still, after the trace");
 }
+/** The idle app with every frame loop, with none, and with each one alone. */
+async function loops(variant) {
+  const keep = (which) => {
+    shell("logcat -c");
+    shell(`am broadcast -a idle.loops -p ${APP} --es keep ${which}`);
+    execFileSync("sleep", ["1"]);
+    const said = shell("logcat -d -s IdleLoops:I").split("\n").filter((line) => line.includes("keep="));
+    return said.at(-1)?.replace(/^.*?keep=/, "keep=") ?? "nothing said";
+  };
+  const first = keep("all");
+  console.log(variant, first);
+  const count = (first.match(/\d+:\d+:\S+/g) ?? []).length;
+  const states = ["all", "none", ...Array.from({ length: count }, (_, index) => String(index))];
+  for (let round = 0; round < 3; round += 1)
+    for (const state of round % 2 ? states.toReversed() : states) {
+      const said = keep(state);
+      await sleep(3000);
+      const before = threads();
+      await sleep(30_000);
+      const after = threads();
+      const per = 60_000 / (after.at - before.at);
+      const of = (kind, name) => Math.round(((after[kind][name] ?? 0) - (before[kind][name] ?? 0)) * per);
+      const row = {
+        variant, state, said,
+        all: Math.round((sum(after.cpu) - sum(before.cpu)) * per),
+        main: of("cpu", "main"), mainWakes: of("wakes", "main"),
+        js: of("cpu", "mqt_v_js"), drawing: of("cpu", "RenderThread"),
+      };
+      console.log("LOOPS", JSON.stringify(row));
+      appendFileSync(`${out}/${variant}-loops.json`, `${JSON.stringify(row)}\n`);
+      if (round > 0) continue;
+      const trace = shell(`atrace -b 65536 -t 10 -a ${APP} gfx view sched 2>&1`);
+      const pid = shell(`pidof ${APP}`).trim();
+      console.log("FRAMES", state, trace.split(`B|${pid}|Choreographer#doFrame`).length - 1, "in 10 s");
+      writeFileSync(`${out}/${variant}-atrace-${state}.txt`, trace);
+    }
+  keep("all");
+}
 const tap = ({ x, y }) => shell(`input tap ${Math.round(x * DENSITY)} ${Math.round(y * DENSITY)}`);
 /** Taps chats in the sidebar one after the other, as he does, and films it. */
 async function switches(variant) {
@@ -193,6 +231,7 @@ async function session(variant, client) {
     if (looks) await sample(variant, `opened chat ${chat.workspaceId}`);
   }
   if (looks) return look(variant);
+  if (variant.startsWith("loops")) return loops(variant);
   await sleep(20_000);
   writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
   await minute(variant, "in front, idle");

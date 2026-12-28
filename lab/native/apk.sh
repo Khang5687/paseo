@@ -30,7 +30,8 @@ npx expo prebuild --platform android --no-install --clean
 cd android
 main=$(find app/src/main/java -name MainApplication.kt)
 { grep -m1 '^package' "$main"; cat /tmp/lab/native/SpeedProfile.kt; } > "$(dirname "$main")/SpeedProfile.kt"
-sed -i 's/^    loadReactNative(this)$/    loadReactNative(this)\n    SpeedProfile.start(this)/' "$main"
+{ grep -m1 '^package' "$main"; cat /tmp/lab/native/IdleLoops.kt; } > "$(dirname "$main")/IdleLoops.kt"
+sed -i 's/^    loadReactNative(this)$/    loadReactNative(this)\n    SpeedProfile.start(this)\n    IdleLoops.start(this)/' "$main"
 grep -n SpeedProfile "$main"
 [[ $LABEL != *boot* && $LABEL != *marks* ]] || node /tmp/lab/native/boot/patch.mjs "$PWD" "${pair%%=*}"
 build() {
