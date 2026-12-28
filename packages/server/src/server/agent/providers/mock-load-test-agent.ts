@@ -1203,6 +1203,11 @@ export class MockLoadTestAgentSession implements AgentSession {
       this.emitSettledAssistantTurn(turn, "Done.");
       return true;
     }
+    if (text === "Work like a real agent.") {
+      this.emitTurnStarted(turn);
+      this.workLikeARealAgent(turn);
+      return true;
+    }
     if (text === "Stream separate Thinking paragraphs.") {
       this.emitTurnStarted(turn);
       this.emitTimeline(turn.turnId, { type: "reasoning", text: "Diagnostic first paragraph." });
@@ -1219,6 +1224,57 @@ export class MockLoadTestAgentSession implements AgentSession {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Lab only. What the owner's chats send, from his host's log of 28 December: about one message
+   * every two seconds, eight in ten of them tool lines, and now and then a few seconds of words.
+   */
+  private workLikeARealAgent(turn: ActiveTurn): void {
+    let step = 0;
+    const next = () => {
+      if (this.activeTurn !== turn) return;
+      const round = Math.floor(step / 4);
+      const part = step % 4;
+      step += 1;
+      if (part === 3 && round % 8 === 7) {
+        let words = 0;
+        const write = () => {
+          if (this.activeTurn !== turn) return;
+          this.emitTimeline(turn.turnId, {
+            type: "assistant_message",
+            text: `${words % 12 === 0 ? "\n\n" : ""}The check of part ${words} is done and it looks right. `,
+            messageId: `${turn.assistantMessageId}-${round}`,
+          });
+          words += 1;
+          turn.timer = setTimeout(words < 40 ? write : next, 110);
+        };
+        write();
+        return;
+      }
+      if (part === 3) {
+        this.emitTimeline(turn.turnId, {
+          type: "reasoning",
+          text: `Looking at what step ${round} says before going on. `,
+        });
+      } else {
+        this.emitTimeline(
+          turn.turnId,
+          createToolCall({
+            callId: `${turn.turnId}:work:${round}`,
+            name: "shell",
+            status: part === 2 ? "completed" : "running",
+            detail: {
+              type: "shell",
+              command: `npm run check -- part-${round}`,
+              output: Array.from({ length: 12 * (part + 1) }, (_, i) => `line ${i} ok`).join("\n"),
+            },
+          }),
+        );
+      }
+      turn.timer = setTimeout(next, 1_800);
+    };
+    next();
   }
 
   async listCommands(): Promise<AgentSlashCommand[]> {

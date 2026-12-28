@@ -93,15 +93,22 @@ interface Case {
   /** Has a terminal print in a tab of the open workspace that is behind the chat's. */
   terminal?: boolean;
   writers: (scene: Scene) => Chat[];
+  /** Another app's window over this much of ours, with that app in front. */
+  behind?: "half" | "all";
+  /** The writers work as his chats do, with tool lines, and write words only now and then. */
+  works?: boolean;
 }
 
+const HIS = (scene: Scene) => [scene.open, ...scene.writers];
 const CASES: Case[] = [
-  { name: "window idle", hidden: false, writers: () => [] },
-  { name: "window hidden", hidden: true, writers: () => [] },
-  { name: "window hidden, 2 agents write", hidden: true, writers: (scene) => scene.writers },
-  { name: "2 agents write in other chats", hidden: false, writers: (scene) => scene.writers },
-  { name: "1 agent writes in the open chat", hidden: false, writers: (scene) => [scene.open] },
-  { name: "a terminal prints in a hidden tab", hidden: false, terminal: true, writers: () => [] },
+  { name: "front, nothing works", hidden: false, writers: () => [] },
+  { name: "front, open chat and 2 others work", hidden: false, works: true, writers: HIS },
+  { name: "half covered, nothing works", hidden: false, behind: "half", writers: () => [] },
+  { name: "half covered, 2 others work", hidden: false, behind: "half", works: true, writers: (scene) => scene.writers },
+  { name: "half covered, open chat works", hidden: false, behind: "half", works: true, writers: (scene) => [scene.open] },
+  { name: "half covered, open chat and 2 others work", hidden: false, behind: "half", works: true, writers: HIS },
+  { name: "half covered, open chat writes words", hidden: false, behind: "half", writers: (scene) => [scene.open] },
+  { name: "all covered, open chat and 2 others work", hidden: false, behind: "all", works: true, writers: HIS },
 ];
 
 // Thirty lines a second, about what a build or a progress bar prints.
@@ -306,6 +313,8 @@ interface DesktopApp {
   /** Drives the page with Playwright and lets go of it, so that it is alone while measured. */
   drive<T>(work: (page: Page) => Promise<T>): Promise<T>;
   setHidden(hidden: boolean): Promise<void>;
+  bounds(): Promise<{ x: number; y: number; width: number; height: number }>;
+  toFront(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -372,6 +381,10 @@ async function launch(build: Build, url: string): Promise<DesktopApp> {
         .poll(() => page.evaluate("document.visibilityState"))
         .toBe(hidden ? "hidden" : "visible");
     },
+    bounds: () => inWindow("return win.getBounds();"),
+    async toFront() {
+      await inWindow('process.mainModule.require("electron").app.focus({ steal: true }); win.focus();');
+    },
     async close() {
       page.close();
       main.close();
@@ -381,6 +394,42 @@ async function launch(build: Build, url: string): Promise<DesktopApp> {
     },
   };
 }
+
+/** A second app with one plain window over the given place, in front of ours. */
+async function coverWith(bounds: { x: number; y: number; width: number; height: number }) {
+  const directory = await mkdtemp(path.join(tmpdir(), "cover-"));
+  await writeFile(path.join(directory, "package.json"), '{"name":"cover","main":"main.js"}');
+  await writeFile(
+    path.join(directory, "main.js"),
+    `const { app, BrowserWindow } = require("electron");
+app.whenReady().then(() => {
+  const win = new BrowserWindow({ ...${JSON.stringify(bounds)}, frame: false, enableLargerThanScreen: true, backgroundColor: "#335577" });
+  win.setBounds(${JSON.stringify(bounds)});
+  win.loadURL("data:text/html,<body style='background:%23335577'>another app");
+  app.focus({ steal: true });
+  win.focus();
+  setTimeout(() => console.log("COVER", JSON.stringify(win.getBounds()), "focused", win.isFocused()), 2000);
+});`,
+  );
+  const child = spawn(createRequire(__filename)("electron") as unknown as string, [directory], {
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  await delay(5_000);
+  return async () => {
+    await killProcessTree(child);
+    await rm(directory, { recursive: true, force: true });
+  };
+}
+
+/** What the page believes, and how often it is drawn. */
+const PAGE_STATE = `new Promise((resolve) => {
+  let frames = 0;
+  const from = performance.now();
+  let stop = false;
+  const count = () => { frames += 1; if (!stop) requestAnimationFrame(count); };
+  requestAnimationFrame(count);
+  setTimeout(() => { stop = true; resolve({ visibility: document.visibilityState, focus: document.hasFocus(), frames: Math.round(frames / (performance.now() - from) * 1000) }); }, 2000);
+})`;
 
 async function settleStartup(page: Page, scene: Scene): Promise<void> {
   await expect(page.getByTestId(`sidebar-workspace-row-${workspaceKey(scene.open)}`)).toBeVisible({
@@ -469,7 +518,22 @@ async function measureBuild(input: {
       const writers = item.writers(scene);
       const terminalId = item.terminal ? await openHiddenTerminal(app, scene) : null;
       if (item.hidden) await app.setHidden(true);
-      for (const { agentId } of writers) await scene.client.sendAgentMessage(agentId, "Write.");
+      let uncover: (() => Promise<void>) | null = null;
+      if (item.behind) {
+        const { x, y, width, height } = await app.bounds();
+        uncover = await coverWith(
+          item.behind === "all"
+            ? { x: x - 20, y: Math.max(0, y - 20), width: width + 40, height: height + 60 }
+            : { x: x + Math.round(width / 2), y, width: Math.round(width / 2), height },
+        );
+      } else {
+        await app.toFront();
+      }
+      for (const { agentId } of writers)
+        await scene.client.sendAgentMessage(
+          agentId,
+          item.works ? "Work like a real agent." : "Write.",
+        );
       // Past the start of the turns, and past the seconds a hidden window takes to go quiet.
       await delay(5_000);
       cases[item.name] = await measureUse({
@@ -478,10 +542,21 @@ async function measureBuild(input: {
         page: app.page,
         work: () => delay(WINDOW_MS),
       });
+      console.log(
+        "STATE",
+        item.name,
+        JSON.stringify(await app.bounds()),
+        JSON.stringify(await app.page.evaluate(PAGE_STATE)),
+      );
+      if (profile) {
+        const shot = path.join(OUT, `${item.name.replaceAll(/[^a-z0-9]+/gi, "-")}.png`);
+        if (process.platform === "darwin") spawn("screencapture", ["-x", shot]);
+      }
       if (profile) await recordProfile(app.page, `${build.name} ${item.name}`);
       for (const { agentId } of writers) await scene.client.cancelAgent(agentId);
       if (terminalId) await scene.client.killTerminal(terminalId);
       if (item.hidden) await app.setHidden(false);
+      await uncover?.();
       await delay(3_000);
     }
 
