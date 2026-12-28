@@ -8,10 +8,10 @@ import { openMobileAgentSidebar } from "../support/helpers/sidebar";
 
 // Lab only: pictures of the sidebar rows and tabs, for the code before and after.
 
-const QUESTION = [
+const question = (label: string) => [
   "One thing before I build.",
   "",
-  "❓ **Q24** - **Icons**: round or square?",
+  `❓ **${label}** - **Icons**: round or square?`,
   "",
   "➡️ square",
 ].join("\n");
@@ -33,15 +33,15 @@ const WORKSPACES: Array<{ title: string; chats: Chat[] }> = [
   {
     title: "School manager",
     chats: [
-      ["COSC2539 tutorial 9 quiz", QUESTION],
+      ["COSC2539 tutorial 9 quiz", question("Q24")],
       ["Exam study plan guide", PLAIN],
     ],
   },
   {
     title: "Ôn thi cuối kỳ",
     chats: [
-      ["Trợ lý ôn tập bài kiểm tra cuối kỳ môn An ninh mạng", QUESTION],
-      ["Lịch học", QUESTION],
+      ["Trợ lý ôn tập bài kiểm tra cuối kỳ môn An ninh mạng", question("Q25")],
+      ["Lịch học", question("Q26")],
       ["Ghi chú", PLAIN],
     ],
   },
@@ -52,7 +52,7 @@ const WORKSPACES: Array<{ title: string; chats: Chat[] }> = [
       ["Notes", PLAIN],
     ],
   },
-  { title: "One chat that asks", chats: [["One chat that asks", QUESTION]] },
+  { title: "One chat that asks", chats: [["One chat that asks", question("Q27")]] },
   { title: "Quiet one", chats: [["Quiet one", PLAIN]] },
 ];
 
@@ -178,6 +178,23 @@ for (const screen of SCREENS) {
             await expect(row).toBeVisible({ timeout: 30_000 });
             await page.waitForTimeout(4000);
             await shoot("1-sidebar");
+            const client = seeded.project.client as unknown as {
+              fetchAgents(input: object): Promise<{ entries: Array<{ agent: Record<string, unknown> }> }>;
+              fetchWorkspaces(input: object): Promise<{ entries: Array<Record<string, unknown>> }>;
+            };
+            if (look === "light" && screen.name === "mac") {
+              for (const { agent } of (await client.fetchAgents({})).entries) {
+                const { title, status, requiresAttention, attentionReason, awaitingAnswer } = agent;
+                const { openQuestions, ownerTodos } = agent;
+                console.log(
+                  `ROW DUMP ${JSON.stringify({ title, status, requiresAttention, attentionReason, awaitingAnswer, openQuestions, ownerTodos })}`,
+                );
+              }
+              for (const { name, status, commandsOnly, askedBy } of (await client.fetchWorkspaces({}))
+                .entries) {
+                console.log(`ROW DUMP ${JSON.stringify({ name, status, commandsOnly, askedBy })}`);
+              }
+            }
             const rows = page.locator('[data-testid^="sidebar-workspace-row-"]');
             for (const box of await rows.all()) {
               const { height } = (await box.boundingBox())!;
