@@ -223,6 +223,19 @@ async function checks(variant, client) {
     shot(name.replace(/\W+/g, "-"));
   };
   shell("settings put secure show_ime_with_hard_keyboard 1");
+  await step("words while idle", async () => {
+    const times = [];
+    for (let count = 0; count < 5; count += 1) {
+      await sleep(8000);
+      const words = `NEWS${Date.now()}`;
+      const seen = ask("shown", { words });
+      const at = phoneClock();
+      await client.sendAgentMessage(home.agentId, `${words}: emit 1 coalesced agent stream updates`);
+      const shownAt = await seen;
+      times.push(shownAt ? shownAt - at : "never");
+    }
+    return times;
+  });
   await step("clocks", () => ask("clocks"));
   await step("animations", () => ask("animations"));
   await step("sidebar by button", async () => {
@@ -272,14 +285,6 @@ async function checks(variant, client) {
       for (let count = 0; count < 3; count += 1) shell("input swipe 270 500 270 900 120");
     });
     return { pictures };
-  });
-  await step("words while idle", async () => {
-    await sleep(6000);
-    const words = `NEWS${Date.now()}`;
-    const seen = ask("shown", { words });
-    const at = phoneClock();
-    await client.sendAgentMessage(home.agentId, `${words}: emit 1 coalesced agent stream updates`);
-    return { ms: (await seen) - at };
   });
   await step("back after 40 s away", async () => {
     away();
@@ -344,6 +349,14 @@ async function session(variant, client) {
   results.push({ variant, part: "frames in 10 idle seconds", value: frames });
   console.log("FRAMES", variant, frames, "in 10 s");
   writeFileSync(`${out}/${variant}-atrace-idle.txt`, trace);
+
+  if (process.env.GITHUB_ACTIONS) {
+    // This run: only idle minutes and the checks.
+    await minute(variant, "in front, idle");
+    await minute(variant, "in front, idle");
+    await checks(variant, client);
+    return;
+  }
 
   const others = [streams[1], streams[2]];
   await write(others);

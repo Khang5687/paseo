@@ -251,7 +251,7 @@ async function animations() {
   );
   await quiet();
   result["Animated 3 x 200, native"] = await late(600, (done) =>
-    Animated.loop(Animated.timing(native, { toValue: 0, duration: 200, useNativeDriver: true }), { iterations: 3 }).start(
+    Animated.sequence([0, 1, 0].map((toValue) => Animated.timing(native, { toValue, duration: 200, useNativeDriver: true }))).start(
       ({ finished }) => finished && done(),
     ),
   );
