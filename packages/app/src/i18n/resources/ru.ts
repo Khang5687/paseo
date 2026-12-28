@@ -4003,6 +4003,17 @@ export const ru: TranslationResources = {
       parentAgent: "Родительский агент",
       openParent: "Открыть родителя",
     },
+    recipient: {
+      hint: 'Сообщение субагенту "{{name}}"',
+      hintUnnamed: "Сообщение субагенту",
+      to: "Субагенту: {{name}}",
+      toUnnamed: "Этому субагенту",
+      moveTo: "Лучше сюда: {{name}}",
+      parent: "родительский агент",
+      moved: "Перенесено в чат: {{name}}",
+      filesStay:
+        "Файлы этого сообщения находятся на другом компьютере, чем {{name}}. Ничего не перенесено.",
+    },
     title: "Субагенты",
     pillLabelOne: "1 субагент",
     pillLabelMany: "Субагентов: {{count}}",

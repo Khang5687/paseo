@@ -3885,6 +3885,17 @@ export const ko: TranslationResources = {
       parentAgent: "상위 에이전트",
       openParent: "상위 에이전트 열기",
     },
+    recipient: {
+      hint: '하위 에이전트 "{{name}}"에게 메시지',
+      hintUnnamed: "하위 에이전트에게 메시지",
+      to: "받는 하위 에이전트: {{name}}",
+      toUnnamed: "이 하위 에이전트에게",
+      moveTo: "대신 {{name}}에게",
+      parent: "상위 에이전트",
+      moved: "{{name}}(으)로 옮겼습니다",
+      filesStay:
+        "이 메시지의 파일은 {{name}}와(과) 다른 컴퓨터에 있습니다. 아무것도 옮기지 않았습니다.",
+    },
     title: "하위 에이전트",
     pillLabelOne: "하위 에이전트 1개",
     pillLabelMany: "하위 에이전트 {{count}}개",

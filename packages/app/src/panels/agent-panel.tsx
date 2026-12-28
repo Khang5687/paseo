@@ -2383,6 +2383,7 @@ interface AgentComposerSurfaceProps {
   autoFocus: boolean;
   inputMode?: ComposerInputMode;
   placeholder?: string;
+  namesSubagent?: boolean;
   /** Sits on the composer's top edge: the phone's composer status line. */
   topAccessory?: ReactNode;
   pinnedCards?: ReactNode;
@@ -2408,6 +2409,7 @@ function AgentComposer({
   autoFocus,
   inputMode,
   placeholder,
+  namesSubagent,
   topAccessory,
   pinnedCards,
 }: AgentComposerProps & AgentComposerSurfaceProps) {
@@ -2457,6 +2459,7 @@ function AgentComposer({
         onClientSlashCommand={onClientSlashCommand}
         inputMode={inputMode}
         placeholder={placeholder}
+        namesSubagent={namesSubagent}
         isCompactLayout={isCompactComposerLayout}
         topAccessory={topAccessory}
         pinnedCards={pinnedCards}
@@ -2574,6 +2577,7 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
       attachmentScopeKeys={attachmentScopeKeys}
       onOpenWorkspaceAttachment={handleOpenWorkspaceAttachment}
       autoFocus
+      namesSubagent
       pinnedCards={pinnedCards}
     />
   );

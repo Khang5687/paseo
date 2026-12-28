@@ -1,0 +1,458 @@
+import { PARENT_AGENT_ID_LABEL, PARENT_SERVER_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { act, useEffect, useState } from "react";
+import { makeMutable } from "react-native-reanimated";
+import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { createStore } from "zustand";
+import type { UserComposerAttachment } from "@/attachments/types";
+import { CommandCenterProvider } from "@/command-center/provider";
+import { Composer } from "@/composer";
+import { useAgentInputDraft } from "@/composer/draft/input-draft";
+import { dictationStore, type DictationStatus, type DictationStoreState } from "@/dictation";
+import { KeyboardShiftContext } from "@/keyboard/shift/internal/context";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
+import { useSessionStore, type Agent } from "@/stores/session-store";
+import { makeChat } from "@/test/chat-family";
+import { createConnectedHostClient, createHostConnection } from "@/test/connected-host";
+import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
+import { seedSessionHostClient } from "@/test/seed-session";
+import { installComposerTextReader } from "../../../e2e/support/composer-text.mjs";
+import { SubagentRecipientLine, useMoveToParent, useSubagentRecipient } from "./index";
+
+const HOST = "omen";
+const OTHER_HOST = "macbook";
+const NAME = "battery on the Mac";
+const FEATURES = { inlineAttachmentRefs: true, uploadedImageAttachments: true };
+
+const opened = vi.hoisted(() => [] as string[]);
+/** Gives the pane with this chat the focus, as opening a chat does. */
+const showChat = vi.hoisted(() => ({ current: (_agentId: string) => {} }));
+const buttonRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/utils/navigate-to-agent", () => ({
+  navigateToAgent: ({ agentId }: { agentId: string }) => {
+    opened.push(agentId);
+    showChat.current(agentId);
+  },
+}));
+vi.mock("@/components/ui/press-highlight", async () => {
+  const { PressHighlight } = await import("@/components/ui/press-highlight.immediate");
+  return {
+    PressHighlight: (props: { testID?: string }) => {
+      if (props.testID === "subagent-recipient-move") buttonRenders.count += 1;
+      return <PressHighlight {...props} />;
+    },
+  };
+});
+
+const NO_KEYBOARD = {
+  shift: makeMutable(0),
+  rawHeight: makeMutable(0),
+  layoutShift: makeMutable(0),
+  isMoving: makeMutable(false),
+  bottomInset: makeMutable(0),
+};
+
+const connections = { [HOST]: createHostConnection(), [OTHER_HOST]: createHostConnection() };
+
+beforeAll(async () => {
+  installComposerTextReader();
+  for (const [index, serverId] of [HOST, OTHER_HOST].entries()) {
+    const connection = connections[serverId];
+    await seedSessionHostClient(
+      serverId,
+      createConnectedHostClient({ serverId, features: FEATURES, connection }),
+      `127.0.0.1:${6767 + index}`,
+    );
+    useSessionStore.getState().updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: serverId,
+      version: "0.23.0",
+      features: FEATURES,
+    });
+  }
+});
+afterAll(unmountFromApp);
+
+beforeEach(async () => {
+  unmountFromApp();
+  await page.viewport(1280, 800);
+  opened.length = 0;
+  for (const connection of Object.values(connections)) {
+    if (connection.getState().status === "connected") continue;
+    // A host that is back sends its list of chats, which has none of the ones made here.
+    connection.reconnect();
+    await settle();
+  }
+  useDraftStore.setState({ drafts: {}, textReplacementRequestByDraftKey: {} });
+  useSessionStore.getState().setAgents(OTHER_HOST, () => new Map());
+});
+
+const CHILD = { serverId: HOST, agentId: "battery" };
+const PARENT = { serverId: HOST, agentId: "manager" };
+const FAR_PARENT = { serverId: OTHER_HOST, agentId: "manager" };
+type Chat = typeof CHILD;
+
+function ChatBox({ agentId, isFocused }: { agentId: string; isFocused: boolean }) {
+  const draftKey = buildDraftStoreKey({ serverId: HOST, agentId });
+  const draft = useAgentInputDraft({ draftKey });
+  return (
+    <div data-testid={`chat-${agentId}`}>
+      <Composer
+        agentId={agentId}
+        serverId={HOST}
+        dictationTarget={DICTATION_TARGETS[agentId]!}
+        isPaneFocused={isFocused}
+        textSource={draft.textSource}
+        onChangeText={draft.editText}
+        onReplaceText={draft.replaceText}
+        onReturnDraft={draft.returnDraft}
+        textReplacement={draft.textReplacement}
+        attachments={draft.attachments}
+        onChangeAttachments={draft.setAttachments}
+        cwd="/repo/side"
+        getDraftRevision={draft.getRevision}
+        clearDraft={draft.clear}
+        namesSubagent
+      />
+    </div>
+  );
+}
+
+function Panes({ chats }: { chats: string[] }) {
+  const [focused, setFocused] = useState(chats[0]);
+  useEffect(() => {
+    showChat.current = setFocused;
+  }, []);
+  return chats.map((agentId) => (
+    <ChatBox key={agentId} agentId={agentId} isFocused={agentId === focused} />
+  ));
+}
+
+const DICTATION_TARGETS = Object.fromEntries(
+  [CHILD, PARENT].map((chat) => {
+    const key = buildDraftStoreKey(chat);
+    return [chat.agentId, { key, sendsTo: key, open: null }];
+  }),
+);
+
+const manager = (overrides: Partial<Agent> = {}) =>
+  makeChat({ id: "manager", serverId: HOST, title: "Bible Instead: manager", ...overrides });
+
+async function open(
+  chats: string[],
+  { parent = manager(), child = {} }: { parent?: Agent | null; child?: Partial<Agent> } = {},
+): Promise<void> {
+  const battery = makeChat({
+    id: "battery",
+    serverId: HOST,
+    title: NAME,
+    cwd: "/repo/side",
+    parentAgentId: "manager",
+    ...child,
+  });
+  const agents = [battery, ...(parent ? [parent] : [])];
+  useSessionStore
+    .getState()
+    .setAgents(HOST, () => new Map(agents.map((agent) => [agent.id, agent])));
+  await mountInApp(
+    <CommandCenterProvider>
+      <KeyboardShiftContext.Provider value={NO_KEYBOARD}>
+        <Panes chats={chats} />
+      </KeyboardShiftContext.Provider>
+    </CommandCenterProvider>,
+  );
+}
+
+const box = (agentId: string) =>
+  document.querySelector<HTMLElement>(`[data-testid="chat-${agentId}"] [data-prompt-editor]`);
+const shown = (agentId: string) => window.__readComposerText?.(box(agentId)!) ?? null;
+const line = () => find("subagent-recipient")?.textContent ?? null;
+const button = () => find("subagent-recipient-move");
+const undo = () => find("move-to-parent-undo");
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+
+const draftOf = (chat: Chat) => {
+  const draft = useDraftStore.getState().getDraftInput(buildDraftStoreKey(chat));
+  return {
+    text: draft?.text ?? "",
+    holds: (draft?.attachments ?? []).map((attachment) => {
+      if (attachment.kind === "image") return attachment.metadata.id;
+      return attachment.kind === "workspace_file" ? attachment.path : attachment.kind;
+    }),
+  };
+};
+const EMPTY = { text: "", holds: [] };
+
+const picture = (id: string): UserComposerAttachment => ({
+  kind: "image",
+  metadata: {
+    id,
+    mimeType: "image/png",
+    storageType: "web-indexeddb",
+    storageKey: id,
+    createdAt: 1,
+    fileName: `${id}.png`,
+    byteSize: 3,
+  },
+});
+const FILE: UserComposerAttachment = {
+  kind: "workspace_file",
+  path: "src/a.ts",
+  selection: { kind: "whole_file" },
+};
+const seed = (chat: Chat, text: string, attachments: UserComposerAttachment[] = []) =>
+  useDraftStore
+    .getState()
+    .saveDraftInput({ draftKey: buildDraftStoreKey(chat), draft: { text, attachments } });
+
+async function type(agentId: string, text: string): Promise<void> {
+  await expect.poll(() => box(agentId)).not.toBeNull();
+  box(agentId)!.focus();
+  await userEvent.keyboard(text);
+  await expect.poll(() => shown(agentId)).toContain(text);
+}
+
+async function pressMove(): Promise<void> {
+  await expect.poll(button).not.toBeNull();
+  await act(async () => button()!.click());
+}
+
+it("names the subagent in the empty box, and above the words while he types", async () => {
+  await open(["battery"]);
+  await expect.poll(line).toBe(`To subagent: ${NAME}ToBible Instead: managerinstead`);
+  expect(button()!.getAttribute("aria-label")).toBe("To Bible Instead: manager instead");
+  expect(document.body.innerHTML).toContain("Message subagent");
+  await type("battery", "try it again");
+  expect(line()).toContain(`To subagent: ${NAME}`);
+});
+
+it("says it short on a phone", async () => {
+  await page.viewport(360, 792);
+  await open(["battery"]);
+  await expect.poll(line).toBe(`To subagent: ${NAME}Toparentinstead`);
+  expect(button()!.getAttribute("aria-label")).toBe("To Bible Instead: manager instead");
+  await expect.poll(() => document.body.innerHTML).toContain("Message this subagent");
+});
+
+it("leaves a main agent's box as it is", async () => {
+  await open(["manager"]);
+  await expect.poll(() => box("manager")).not.toBeNull();
+  expect(line()).toBeNull();
+  expect(document.body.innerHTML).not.toContain("subagent");
+});
+
+it("draws nothing of the line anew while he types", async () => {
+  await open(["battery"]);
+  await expect.poll(button).not.toBeNull();
+  await settle();
+  const before = buttonRenders.count;
+  expect(before).toBeGreaterThan(0);
+  await type("battery", "twelve words");
+  await settle();
+  expect(buttonRenders.count).toBe(before);
+});
+
+it("moves words, photo and file under what the other box held, with the cursor behind them", async () => {
+  seed(PARENT, "ship it [Image #1]", [picture("cat")]);
+  seed(CHILD, "look [Image #1]", [picture("dog"), FILE]);
+  await open(["battery", "manager"]);
+  await expect.poll(() => shown("battery")).toBe("look [Image #1]");
+  await pressMove();
+
+  const joined = "ship it [Image #1]\n\nlook [Image #2]";
+  await expect.poll(() => shown("manager")).toBe(joined);
+  // The parent works in another folder, so the file keeps its place.
+  expect(draftOf(PARENT)).toEqual({ text: joined, holds: ["cat", "dog", "/repo/side/src/a.ts"] });
+  expect(draftOf(CHILD)).toEqual(EMPTY);
+  expect(shown("battery")).toBe("");
+  await expect.poll(() => box("manager")!.contains(document.activeElement)).toBe(true);
+  await userEvent.keyboard("!");
+  await expect.poll(() => shown("manager")).toBe(`${joined}!`);
+});
+
+it("takes the letter he typed right before the press", async () => {
+  await open(["battery", "manager"]);
+  await type("battery", "loo");
+  await userEvent.keyboard("k");
+  await pressMove();
+  await expect.poll(() => shown("manager")).toBe("look");
+  await settle();
+  expect(draftOf(CHILD)).toEqual(EMPTY);
+});
+
+it("Undo puts both boxes back", async () => {
+  seed(PARENT, "ship it");
+  seed(CHILD, "look [Image #1]", [picture("dog")]);
+  await open(["battery", "manager"]);
+  await pressMove();
+  await expect.poll(() => shown("manager")).toBe("ship it\n\nlook [Image #1]");
+  await expect.poll(undo).not.toBeNull();
+  await act(async () => undo()!.click());
+  await expect.poll(() => shown("battery")).toBe("look [Image #1]");
+  await expect.poll(() => shown("manager")).toBe("ship it");
+  expect(draftOf(CHILD)).toEqual({ text: "look [Image #1]", holds: ["dog"] });
+  expect(draftOf(PARENT)).toEqual({ text: "ship it", holds: [] });
+});
+
+it("Undo never takes away what he wrote in the other box since", async () => {
+  seed(CHILD, "look");
+  await open(["battery", "manager"]);
+  await pressMove();
+  await expect.poll(() => shown("manager")).toBe("look");
+  await type("manager", " here");
+  const written = shown("manager");
+  await act(async () => undo()!.click());
+  await expect.poll(() => shown("battery")).toBe("look");
+  expect(shown("manager")).toBe(written);
+});
+
+it("reaches a chat that is not on screen, and opens it", async () => {
+  seed(CHILD, "look");
+  await open(["battery"]);
+  await pressMove();
+  await expect.poll(() => opened).toEqual(["manager"]);
+  expect(draftOf(PARENT)).toEqual({ text: "look", holds: [] });
+  expect(draftOf(CHILD)).toEqual(EMPTY);
+});
+
+it("an empty box only opens the other chat", async () => {
+  await open(["battery"]);
+  await pressMove();
+  await expect.poll(() => opened).toEqual(["manager"]);
+  expect(undo()).toBeNull();
+});
+
+const voice = createStore<DictationStoreState>(() => dictationStore.getInitialState());
+const say = (kind: DictationStatus["kind"]) =>
+  act(async () =>
+    voice.setState({
+      sessionsByTargetKey: {
+        [buildDraftStoreKey(CHILD)]: {
+          status: { kind },
+          failureReason: null,
+          canSaveRecording: false,
+          duration: 0,
+          volume: 0,
+        },
+      },
+    }),
+  );
+const attachFailures = { current: 0 };
+const noWord = async () => {};
+
+/** The line on its own, for a message that is not whole yet. */
+function Line({ isAttaching }: { isAttaching: boolean }) {
+  const recipient = useSubagentRecipient(HOST, CHILD.agentId, true);
+  const { move, isWaiting } = useMoveToParent({
+    ...CHILD,
+    cwd: "/repo/side",
+    recipient,
+    isAttaching,
+    attachFailures,
+    dictationKey: buildDraftStoreKey(CHILD),
+    finishWord: noWord,
+  });
+  if (!recipient) return null;
+  return <SubagentRecipientLine recipient={recipient} isMoving={isWaiting} onMove={move} />;
+}
+
+async function openLine(isAttaching: boolean): Promise<(isAttaching: boolean) => Promise<void>> {
+  attachFailures.current = 0;
+  seed(CHILD, "look");
+  await open([]);
+  let change = (_next: boolean) => {};
+  function Holder() {
+    const [attaching, setAttaching] = useState(isAttaching);
+    change = setAttaching;
+    return <Line isAttaching={attaching} />;
+  }
+  await mountInApp(<Holder />);
+  return (next) => act(async () => change(next));
+}
+
+it("waits for a photo that still loads, and stays put when it fails", async () => {
+  let attach = await openLine(true);
+  await pressMove();
+  await settle();
+  expect(draftOf(PARENT)).toEqual(EMPTY);
+  seed(CHILD, "look [Image #1]", [picture("dog")]);
+  await attach(false);
+  await expect.poll(() => draftOf(PARENT)).toEqual({ text: "look [Image #1]", holds: ["dog"] });
+
+  useDraftStore.setState({ drafts: {}, textReplacementRequestByDraftKey: {} });
+  opened.length = 0;
+  attach = await openLine(true);
+  await pressMove();
+  attachFailures.current += 1;
+  await attach(false);
+  await settle();
+  expect(draftOf(PARENT)).toEqual(EMPTY);
+  expect(draftOf(CHILD).text).toBe("look");
+  expect(opened).toEqual([]);
+});
+
+it("ends a recording and takes its words along, and stays put when that fails", async () => {
+  vi.spyOn(dictationStore, "getState").mockImplementation(voice.getState);
+  vi.spyOn(dictationStore, "subscribe").mockImplementation(voice.subscribe);
+  const confirm = vi.spyOn(dictationStore, "confirm").mockImplementation(async () => {
+    await say("uploading");
+  });
+  onTestFinished(() => vi.restoreAllMocks());
+
+  await say("recording");
+  await openLine(false);
+  await pressMove();
+  expect(confirm).toHaveBeenCalledWith(buildDraftStoreKey(CHILD), { autoSend: false });
+  await settle();
+  expect(draftOf(PARENT)).toEqual(EMPTY);
+  seed(CHILD, "look here");
+  await say("idle");
+  await expect.poll(() => draftOf(PARENT).text).toBe("look here");
+
+  useDraftStore.setState({ drafts: {}, textReplacementRequestByDraftKey: {} });
+  await say("recording");
+  await openLine(false);
+  await pressMove();
+  await say("failed");
+  // The recording asks what to do with it, so the way out waits for that answer.
+  await expect.poll(button).toBeNull();
+  await say("idle");
+  await settle();
+  expect(draftOf(CHILD).text).toBe("look");
+  expect(draftOf(PARENT)).toEqual(EMPTY);
+});
+
+it("has no button when the main agent is archived, gone or away, and still names the subagent", async () => {
+  for (const parent of [manager({ archivedAt: new Date() }), null]) {
+    await open(["battery"], { parent });
+    await expect.poll(line).toBe(`To subagent: ${NAME}`);
+  }
+  await open(["battery"]);
+  await expect.poll(button).not.toBeNull();
+  await act(async () => connections[HOST]!.disconnect());
+  await expect.poll(line).toBe(`To subagent: ${NAME}`);
+});
+
+it("takes words to a main agent on another computer, but not files only this one has", async () => {
+  const child = {
+    parentAgentId: null,
+    labels: { [PARENT_AGENT_ID_LABEL]: "manager", [PARENT_SERVER_ID_LABEL]: OTHER_HOST },
+  };
+  useSessionStore
+    .getState()
+    .setAgents(OTHER_HOST, () => new Map([["manager", manager({ serverId: OTHER_HOST })]]));
+  seed(CHILD, "look", [FILE]);
+  await open(["battery"], { parent: null, child });
+  await pressMove();
+  await expect
+    .poll(() => find("app-toast-message")?.textContent)
+    .toContain("on another computer than Bible Instead: manager");
+  expect(draftOf(CHILD)).toEqual({ text: "look", holds: ["src/a.ts"] });
+  expect(draftOf(FAR_PARENT)).toEqual(EMPTY);
+
+  seed(CHILD, "look");
+  await settle();
+  await pressMove();
+  await expect.poll(() => draftOf(FAR_PARENT).text).toBe("look");
+});

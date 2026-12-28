@@ -341,8 +341,10 @@ const AgentTracksContent = memo(function AgentTracksContent({
       {/* Track instances stay mounted across agent switches; each pill resets its own panel on
           targetKey. The pills keyed here hold more of one chat than their panel, so a switch
           starts them anew. */}
-      {/* His own queue first: behind the others a waiting message is scrolled out of sight. Then by
-          who has to act: what waits for him, what runs by itself, then the rest. */}
+      {/* In a subagent's chat the way back stands first, so he sees whose chat this is. Then his
+          own queue: behind the others a waiting message is scrolled out of sight. Then by who has
+          to act: what waits for him, what runs by itself, then the rest. */}
+      {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
       <ComposerQueuePill
         key={`queue:${trackTargetKey}`}
         serverId={serverId}
@@ -410,7 +412,6 @@ const AgentTracksContent = memo(function AgentTracksContent({
         compact={isCompact}
       />
       <AgentHeartbeatsTrack serverId={serverId} agentId={agentId} />
-      {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
       <WorkspaceDiffStatPill
         serverId={serverId}
         workspaceId={workspaceId}

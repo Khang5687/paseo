@@ -3897,6 +3897,17 @@ export const ptBR: TranslationResources = {
       parentAgent: "Agente pai",
       openParent: "Abrir pai",
     },
+    recipient: {
+      hint: 'Mensagem ao subagente "{{name}}"',
+      hintUnnamed: "Mensagem ao subagente",
+      to: "Para o subagente: {{name}}",
+      toUnnamed: "Para este subagente",
+      moveTo: "Melhor para {{name}}",
+      parent: "o agente pai",
+      moved: "Movido para {{name}}",
+      filesStay:
+        "Os arquivos desta mensagem estão em outro computador que não o de {{name}}. Nada foi movido.",
+    },
     title: "Subagentes",
     pillLabelOne: "1 subagente",
     pillLabelMany: "{{count}} subagentes",

@@ -173,7 +173,13 @@ import {
 } from "@/attachments/service";
 import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
-import { phoneMessageHint } from "@/composer/message-hint";
+import { phoneMessageHint, phoneSubagentHint } from "@/composer/message-hint";
+import {
+  SubagentRecipientLine,
+  useMoveToParent,
+  useSubagentRecipient,
+  type SubagentRecipient,
+} from "@/subagents/parent";
 import type { DraftInput } from "@/stores/draft-store";
 import { useIsInputLive } from "./input/use-input-live";
 import { useSendTapGuard } from "./input/use-send-tap-guard";
@@ -326,6 +332,7 @@ function resolveMessagePlaceholder(
   override: string | undefined,
   screenWidth: number,
   fontSize: number,
+  recipient: SubagentRecipient | null,
 ): string {
   // A terminal placeholder names what it launches ("Prompt Codex", "Run a
   // command"), which depends on the selected profile. Only the caller knows
@@ -335,6 +342,12 @@ function resolveMessagePlaceholder(
   }
   if (inputMode === "terminal") {
     return t("composer.placeholders.terminal");
+  }
+  if (recipient) {
+    if (!isDesktopWebBreakpoint) return phoneSubagentHint(t, screenWidth, fontSize);
+    return recipient.name
+      ? t("subagents.recipient.hint", { name: recipient.name })
+      : t("subagents.recipient.hintUnnamed");
   }
   return isDesktopWebBreakpoint
     ? t("composer.placeholders.desktop")
@@ -724,6 +737,8 @@ interface ComposerBaseProps {
   submitLabel?: string;
   /** Overrides the mode's default placeholder, for text only the caller can build. */
   placeholder?: string;
+  /** In a subagent's chat, the box says that it writes to a subagent and offers its main agent. */
+  namesSubagent?: boolean;
   /**
    * The host that also lays out the dock and chrome shares this session so its
    * fullscreen state and the composer's agree. Defaults to the tab's session for
@@ -1197,6 +1212,7 @@ function ComposerContentImpl({
   readOnly = false,
   submitLabel,
   placeholder,
+  namesSubagent = false,
   topAccessory,
   pinnedCards,
   onStartVoiceChat,
@@ -1318,6 +1334,7 @@ function ComposerContentImpl({
   const isDesktopWebBreakpoint = resolveIsDesktopWebBreakpoint(isCompactFormFactor);
   const { finePointer: hasFinePointer } = usePointerCapabilities();
   const isDesktopLayout = resolveIsDesktopWebBreakpoint(isCompactLayout);
+  const recipient = useSubagentRecipient(serverId, agentId, namesSubagent);
   const messagePlaceholder = resolveMessagePlaceholder(
     inputMode,
     isDesktopLayout,
@@ -1325,6 +1342,7 @@ function ComposerContentImpl({
     placeholder,
     viewportWidth,
     appSettings.contentFontSize * fontScale,
+    recipient,
   );
   const setUserInput = onChangeText;
   const workspaceAttachments = useWorkspaceAttachmentsForScopes(attachmentScopeKeys);
@@ -1415,6 +1433,35 @@ function ComposerContentImpl({
   const isUploadingFile = pendingFiles.length > 0;
   const [attachingImageTargets, setAttachingImageTargets] = useState<readonly string[]>([]);
   const isAttachingImages = attachingImageTargets.includes(targetKey);
+  const attachFailures = useRef(0);
+  const finishWord = useCallback(async (pressedAt: number) => {
+    const input = messageInputRef.current;
+    const heard = input?.finishWord(pressedAt);
+    // iOS settles the last word only as the box loses its focus.
+    if (heard && Platform.OS === "ios") input?.blur();
+    await heard;
+  }, []);
+  const { move: moveToParent, isWaiting: isMovingToParent } = useMoveToParent({
+    serverId,
+    agentId,
+    cwd,
+    recipient,
+    isAttaching: isUploadingFile || isAttachingImages,
+    attachFailures,
+    dictationKey: dictationTarget.key,
+    finishWord,
+  });
+  const recipientLine = useMemo(
+    () =>
+      recipient ? (
+        <SubagentRecipientLine
+          recipient={recipient}
+          isMoving={isMovingToParent}
+          onMove={moveToParent}
+        />
+      ) : null,
+    [isMovingToParent, moveToParent, recipient],
+  );
   const editingSession = useComposerEditingSession(inputMode, providedEditingSession);
   const isFullscreen = useComposerFullscreen(editingSession);
   const trayOccupied = selectedAttachments.length > 0 || isUploadingFile || isAttachingImages;
@@ -2300,6 +2347,7 @@ function ComposerContentImpl({
           addImages(newImages);
         }
       } catch (error) {
+        attachFailures.current += 1;
         console.error("[Composer] Failed to attach images:", error);
         toastErrorRef.current(failureMessage);
       } finally {
@@ -2370,6 +2418,7 @@ function ComposerContentImpl({
         const uploaded = await uploadFileAttachments({ client, files });
         addFiles(uploaded);
       } catch (error) {
+        attachFailures.current += 1;
         console.error("[Composer] Failed to upload file:", error);
         toastErrorRef.current(
           error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
@@ -3266,6 +3315,7 @@ function ComposerContentImpl({
         onSelectionChange={handleSelectionChange}
         onFocusChange={handleFocusChange}
         inputWrapperStyle={inputWrapperStyle}
+        recipientLine={recipientLine}
         attachmentSlot={attachmentSlot}
         inputMode={inputMode}
         readOnly={readOnly}

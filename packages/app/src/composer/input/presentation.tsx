@@ -83,6 +83,7 @@ export function ComposerInputPresentation({
   inputWrapperRef,
   inputWrapperStyle,
   inputPointerEvents,
+  recipientLine,
   attachmentSlot,
   showFullscreenButton,
   onEnter,
@@ -103,6 +104,8 @@ export function ComposerInputPresentation({
   inputWrapperRef: Ref<View>;
   inputWrapperStyle: ViewProps["style"];
   inputPointerEvents: ViewProps["pointerEvents"];
+  /** Who gets the message, above everything else in the box. */
+  recipientLine: ReactNode;
   attachmentSlot: ReactNode;
   showFullscreenButton: boolean;
   onEnter: () => void;
@@ -173,6 +176,7 @@ export function ComposerInputPresentation({
           {...framePress}
         >
           {fullscreen ? null : resizeGrip}
+          {recipientLine}
           {attachmentSlot}
           <View style={fullscreen ? styles.fullscreenTextSurface : styles.inlineTextSurface}>
             {surface}

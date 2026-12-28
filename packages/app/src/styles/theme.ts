@@ -282,6 +282,18 @@ const lightStatusDotColors = {
   signatureInk: SIGNATURE_INK as string,
 };
 
+// The frame of a subagent's message box. Pink says no state, and no other box or pill uses it. It
+// is quiet at rest and full while he types there.
+const lightSubagentFrame = subagentFrameColors(DOT_COLOR_SWATCHES.pink.light);
+const darkSubagentFrame = subagentFrameColors(DOT_COLOR_SWATCHES.pink.dark);
+
+function subagentFrameColors(pink: string) {
+  return {
+    subagentFrame: hexColorWithAlpha(pink, 0.4),
+    subagentFrameFocused: hexColorWithAlpha(pink, 0.7),
+  };
+}
+
 const darkStatusDotColors = {
   // L=0.72, chroma 90% of gamut max
   statusDotSuccess: DOT_COLOR_SWATCHES.green.dark as string,
@@ -408,6 +420,7 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     ...lightStatusColors,
     ...lightStatusTints,
     ...lightStatusDotColors,
+    ...lightSubagentFrame,
 
     terminal: {
       background: tint.surface0,
@@ -561,6 +574,7 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     ...darkStatusColors,
     ...darkStatusTints,
     ...darkStatusDotColors,
+    ...darkSubagentFrame,
 
     terminal: {
       background: tint.surface0,

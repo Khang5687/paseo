@@ -141,6 +141,7 @@ afterEach(() => {
 });
 
 const PILLS = {
+  parent: "composer-parent-agent-pill",
   question: "open-questions-pill",
   "plugin that asks": "plugin-asks",
   queue: "composer-queue-pill",
@@ -150,20 +151,21 @@ const PILLS = {
   plugin: "plugin-rest",
 };
 
-async function rowOf(width: number, unread: boolean) {
+async function rowOf(width: number, unread: boolean, parentAgentId: string | null = null) {
   await page.viewport(width, 792);
   topics(unread);
   await mountInApp(
     <PaneProvider value={PANE} target={TARGET}>
       <QueueMessageBoxProvider>
         <ComposerStatusLine trailing={null}>
-          <AgentTracks agentId={AGENT} parentAgentId={null} />
+          <AgentTracks agentId={AGENT} parentAgentId={parentAgentId} />
         </ComposerStatusLine>
       </QueueMessageBoxProvider>
     </PaneProvider>,
   );
   await expect.poll(() => find("composer-queue-pill")).not.toBeNull();
   return Object.entries(PILLS)
+    .filter(([name]) => name !== "parent" || parentAgentId)
     .map(([name, testID]) => ({ name, left: find(testID)?.getBoundingClientRect().left ?? -1 }))
     .sort((a, b) => a.left - b.left)
     .map(({ name }) => name);
@@ -181,6 +183,27 @@ const ORDER = [
 
 it("puts his queue first, then what waits for him, then what runs, then the rest", async () => {
   for (const width of [360, 1280]) expect(await rowOf(width, false)).toEqual(ORDER);
+});
+
+it("puts the way back to the main agent before all of them, with his queue next to it", async () => {
+  const parent = { ...CHAT, id: "manager", title: "Bible Instead: manager" };
+  useSessionStore.getState().setAgents(
+    HOST,
+    new Map([
+      [AGENT, CHAT],
+      ["manager", parent],
+    ]),
+  );
+  for (const width of [360, 1280]) {
+    expect(await rowOf(width, false, "manager")).toEqual(["parent", ...ORDER]);
+    const row = find("composer-track-scroll")!.getBoundingClientRect();
+    expect(find("composer-parent-agent-pill")!.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      row.left,
+    );
+    expect(find("composer-queue-pill")!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      row.right,
+    );
+  }
 });
 
 it("puts a side topic right after his queue while its answer is unread", async () => {

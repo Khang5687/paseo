@@ -419,7 +419,8 @@ not act on takes room of its own above the message box, so do not add a second l
 
 - **Your messages** (what you typed, and what a hidden chat passed on for you) have the first pill
   of the row, before open questions and waiting commands: further along, a long pill pushes them out
-  of sight and you miss that they wait. One waiting message shows its words ("Next: ..."), more
+  of sight and you miss that they wait. Only a subagent's pill back to its parent stands before
+  them. One waiting message shows its words ("Next: ..."), more
   show their number. A held queue says "Paused · N" there, so you see it without opening the list.
 - **Notes for the agent** are the rest: what scripts and plugins send in your name, agent
   messages, finish notifications, change-request updates. They are a quiet group under your messages
@@ -456,6 +457,25 @@ To check it again: `packages/app/src/composer/queue/pill.browser.test.tsx` opens
 phone's and a computer's size, and `packages/app/e2e/browser/queue-controls.spec.ts` drives it on a
 real host. By hand, start a long turn, queue two messages and send a finish notice from another
 agent: you see one pill with "2 queued", and the notice under your messages in its list.
+
+### A subagent's message box
+
+A subagent's chat looks like any other, so people write to it by mistake. Its box therefore says who
+gets the message (`packages/app/src/subagents/parent/`): in the hint of the empty box, and on a line
+at the top that stays while you type or speak. The box also has a frame color of its own
+(`subagentFrame`), which nothing else in the composer uses. All of it hangs on the parent label, so
+a main agent's box is untouched, and a detached subagent's box too.
+
+The line ends with a button that moves the unsent message to the direct parent's box, under what
+waits there, and opens that chat. It sends nothing, and Undo puts both boxes back. What to keep:
+
+- A photo still loading and a voice text still being written belong to the message, so the move
+  waits for them. When one fails, nothing moves.
+- No button while the parent is archived or its host is away; the line stays.
+- A parent on another host cannot read files uploaded to this one, so such a message stays and the
+  app says why.
+- After Undo, words written in the parent's box since the move stay there, and the subagent's box
+  gets its copy back.
 
 ### The subagents track
 
