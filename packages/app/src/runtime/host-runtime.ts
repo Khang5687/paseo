@@ -4059,14 +4059,20 @@ export class HostRuntimeStore {
     this.closeSocketsPastTheirTime();
     const release = this.holdSocketsOpen();
     const route = this.getSnapshot(serverId)?.activeConnection;
-    if (route?.type === "routed") this.controllers.get(route.endpoint)?.resume();
-    this.controllers.get(serverId)?.resume();
+    if (route?.type === "routed") this.wakeHost(route.endpoint);
+    this.wakeHost(serverId);
     return async () => {
       // Nothing else saves the news before Android puts the app to rest.
       if (!this.appVisible) await this.replicaCache.flush();
       release();
       this.closeSocketsPastTheirTime();
     };
+  }
+
+  /** A sign of life waits its turn behind a file, and the wait for one would end its connection. */
+  private wakeHost(serverId: string): void {
+    if (this.getClient(serverId)?.isUploading) return;
+    this.controllers.get(serverId)?.resume();
   }
 
   private closeSocketsPastTheirTime(): void {

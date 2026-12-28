@@ -49,7 +49,7 @@ Nothing is opened, no page changes and no chat is marked read: that all needs a 
 What to know before you change it:
 
 - **The first line opens the link.** JavaScript's timers stand still in the background and go on when the task starts. The timer that closes the links 10 s after you left may still wait there. It leaves them alone once somebody holds them.
-- **A link that should be closed by now is not trusted.** Android cuts the links of an app at rest without a word, and the client needs 10 s to notice. So `openWhileHidden` closes what is past its time and opens a new one. Links held for photos stay. When one of those is dead, the work fails and the tap works as without it.
+- **A link that should be closed by now is not trusted.** Android cuts the links of an app at rest without a word, and the client needs 10 s to notice. So `openWhileHidden` closes what is past its time and opens a new one. Links held for photos stay, and while a file uploads the app does not even ask such a link for a sign of life: the question waits behind the file, and the client would take the silence for a dead link and lose the upload. The news then wait behind the file too, and the work can end without them.
 - **No host may hear of you.** On a new link the app tells its host when you last touched it. For three minutes after a touch the host shows alerts in the app instead of sending a push, and a hidden app shows none: the next chat that asks would stay silent. `isUnattended` keeps that message back, in both kinds of work, until you open the app.
 - **You tap while the answer is on its way:** the opening chat asks the same question, and `fetchAgentTimelineOnce` lets it join the first one.
 
