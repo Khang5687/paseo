@@ -69,24 +69,29 @@ export function validateFeatures(features, { exists, mergedPrs }) {
   return errors;
 }
 
-// Their own runners start these: Playwright, the CLI's run-all.ts, the GPUI app with its own install
-// (ghostty-vt.yml), and the repo a store screenshot shows.
-const OTHER_RUNNER = /^(packages\/[^/]+\/e2e|packages\/cli\/tests|packages\/app\/gpui|assets)\//;
-// They need a provider's login, a local model or a built app, or start a real daemon each.
-const NEEDS_MORE = /\.(e2e|real|live|local)\.test\.\w+$/;
+// Their own runners start these: Playwright, the GPUI app with its own install (ghostty-vt.yml), and
+// the repo a store screenshot shows.
+const OTHER_RUNNER = /^(packages\/[^/]+\/e2e|packages\/app\/gpui|assets)\//;
+// They need a provider's login or a local model, or a machine whose speed is known.
+const NEEDS_MORE = /\.((real|live|local)\.(e2e\.)?|perf\.e2e\.)test\.\w+$/;
+// The CLI's own tests are scripts, each with a daemon of its own. Its run-all.ts takes these, and
+// leaves out the folders beside them.
+const CLI_SCRIPT = /^packages\/cli\/tests\/(\d{2}-[^/]*\.test\.ts$)?/;
+// Asks OpenCode for its models, and on a GitHub machine it gives no answer within the minute.
+const NOT_ON_GITHUB = "packages/cli/tests/15-provider.test.ts";
 
 /**
- * Every unit and browser test among the repo's `files`: what `npm test` runs in each package. Of the
- * tests that need more than the code, only the `named` ones: those a fork PR lists, and the server's
- * integration list.
+ * Every test among the repo's `files` that needs only the code: unit and browser tests, the ones
+ * that start a daemon, and the CLI's. Of those that need more, only the `named` ones.
  */
 export function everyTestFile(files, named) {
   const always = new Set(named);
-  return files.filter(
-    (file) =>
-      always.has(file) ||
-      (/\.test\.(ts|tsx|mjs)$/.test(file) && !OTHER_RUNNER.test(file) && !NEEDS_MORE.test(file)),
-  );
+  return files.filter((file) => {
+    if (always.has(file)) return true;
+    const cliTest = CLI_SCRIPT.exec(file);
+    if (cliTest) return cliTest[1] !== undefined && file !== NOT_ON_GITHUB;
+    return /\.test\.(ts|tsx|mjs)$/.test(file) && !OTHER_RUNNER.test(file) && !NEEDS_MORE.test(file);
+  });
 }
 
 const OUR_ANDROID_CODE =
@@ -139,6 +144,8 @@ export function planTestRuns(files, isNodeTest = (file) => file.startsWith("scri
     const cwd = /^(packages\/[^/]+|plugins)\//.exec(file)?.[1];
     if (isNodeTest(file)) {
       add("node-test", { kind: "node-test", cwd: "." }, file);
+    } else if (CLI_SCRIPT.test(file)) {
+      add("cli-script", { kind: "cli-script", cwd: "packages/cli" }, file);
     } else if (cwd === undefined || cwd === "packages/website") {
       add("root", { kind: "vitest", cwd: "." }, file);
     } else if (cwd === "packages/app" && /\.browser\.(test|spec)\.tsx?$/.test(file)) {

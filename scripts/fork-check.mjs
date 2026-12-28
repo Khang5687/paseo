@@ -20,10 +20,14 @@
 //                                                origin/main, its compile; unit and e2e are one slice
 //                                                of the test files, split by how long each took
 //                                                before (FORK_CHECK_TIMES, JSON of file to seconds)
+//                      --job desktop             the desktop app's own end-to-end tests, for the
+//                                                weekly run (needs xvfb and the Electron web app in
+//                                                E2E_WEB_DIST_DIR)
 //   node scripts/fork-check.mjs --job list       only the feature list, which reads the merge history
 //   node scripts/fork-check.mjs --shard 3/8      the same as --job "e2e 3/8"
-//   node scripts/fork-check.mjs --all            every unit and browser test of the repo, listed or
-//                                                not (with --job "unit 2/8" on GitHub)
+//   node scripts/fork-check.mjs --all            every unit, browser, daemon and CLI test of the
+//                                                repo, listed or not (with --job "unit 2/8" on
+//                                                GitHub)
 //
 // Workspace declarations must be built first (npm run build:server && npm run build:plugin).
 import { spawn, spawnSync } from "node:child_process";
@@ -31,6 +35,7 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   rmSync,
@@ -79,10 +84,12 @@ const { values: args } = parseArgs({
 /** `--job`: which part of the check this machine runs. Null runs everything the other flags ask for. */
 function parseJob(text) {
   if (text === undefined) return null;
-  if (text === "static" || text === "list") return { name: text, kind: text };
+  if (["static", "list", "desktop"].includes(text)) return { name: text, kind: text };
   const [, kind, index, count] = /^(unit|e2e) ([1-9]\d*)\/([1-9]\d*)$/.exec(text) ?? [];
   if (kind === undefined || Number(index) > Number(count)) {
-    throw new Error(`--job must look like static, list, "unit 2/5" or "e2e 3/14", got "${text}"`);
+    throw new Error(
+      `--job must look like static, list, desktop, "unit 2/5" or "e2e 3/14", got "${text}"`,
+    );
   }
   return { name: text, kind, index: Number(index), count: Number(count) };
 }
@@ -175,13 +182,6 @@ const active = features.filter((f) => f.retired === undefined);
 const listedFiles = (field) =>
   [...new Set(active.flatMap((f) => f[field] ?? []))].filter((f) => existsSync(path.join(root, f)));
 
-/** The server's integration tests that need no login: the ones its `npm test` names. */
-const integrationTests = () =>
-  (readJson(path.join(root, "packages/server/package.json")).scripts["test:integration"] ?? "")
-    .split(" ")
-    .filter((word) => word.endsWith(".test.ts") && !/\.(real|live|local)\./.test(word))
-    .map((file) => `packages/server/${file}`);
-
 const unitFiles = () => {
   const listed = listedFiles("tests");
   if (!args.all) return listed;
@@ -190,7 +190,7 @@ const unitFiles = () => {
     encoding: "utf8",
     maxBuffer: 2 ** 26,
   });
-  return everyTestFile(tracked.stdout.split("\n"), listed.concat(integrationTests()));
+  return everyTestFile(tracked.stdout.split("\n"), listed);
 };
 const isNodeTest = (file) =>
   file.endsWith(".mjs") &&
@@ -280,6 +280,42 @@ async function unitStep() {
   ]);
 }
 
+// As the CLI's run-all.ts runs one: a home of its own, and none of the settings of the daemon this
+// check may run under.
+async function runCliScript(file) {
+  const home = mkdtempSync(path.join(os.tmpdir(), "cli-test-home-"));
+  const paseoVars = Object.keys(baseEnv).filter((key) => key.startsWith("PASEO_"));
+  const env = {
+    ...Object.fromEntries(paseoVars.map((key) => [key, undefined])),
+    HOME: home,
+    PATH: [path.join(root, "node_modules/.bin"), baseEnv.PATH].join(path.delimiter),
+    PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0",
+    PASEO_DICTATION_ENABLED: "0",
+    PASEO_VOICE_MODE_ENABLED: "0",
+  };
+  const attempt = (suffix) =>
+    run(`cli-${path.basename(file, ".test.ts")}${suffix}`, "npx", ["tsx", path.join(root, file)], {
+      cwd: "packages/cli",
+      env,
+    });
+  try {
+    await withRetry(file, attempt);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/** Runs a test file that is a command, and once more when it fails, like the Vitest ones. */
+async function withRetry(file, attempt) {
+  let last = await attempt("");
+  if (!last.ok) {
+    last = await attempt("-retry");
+    if (last.ok) flaky.push(file);
+  }
+  results.set(file, last.ok);
+  fileSeconds.set(file, last.seconds);
+}
+
 async function runTests(prefix, testFiles) {
   for (const [index, testRun] of planTestRuns(testFiles, isNodeTest).entries()) {
     if (testRun.kind === "node-test") {
@@ -288,6 +324,10 @@ async function runTests(prefix, testFiles) {
         results.set(file, nodeTest.ok);
         fileSeconds.set(file, nodeTest.seconds);
       }
+      continue;
+    }
+    if (testRun.kind === "cli-script") {
+      for (const file of testRun.files) await runCliScript(file);
       continue;
     }
     if (testRun.project === "browser") await installBrowser();
@@ -334,6 +374,39 @@ async function runTests(prefix, testFiles) {
       results.set(file, ok);
     }
   }
+}
+
+// The Electron app itself, as upstream's CI runs it.
+async function desktopStep() {
+  const cwd = "packages/desktop";
+  await run("install-electron", "npx", ["install-electron"], { cwd });
+  const command = (name, program, commandArgs) =>
+    withRetry(`${cwd}/e2e/${name}.e2e.mjs`, (suffix) =>
+      run(`desktop-${name}${suffix}`, program, commandArgs, {
+        cwd,
+        env: {
+          PASEO_DESKTOP_LIFECYCLE_ARTIFACT_DIR: path.join(logDir, "desktop-lifecycle"),
+          PASEO_DESKTOP_BROWSER_E2E_ARTIFACT_DIR: path.join(logDir, "desktop-browser"),
+        },
+      }),
+    );
+  const screen = ["-a", "--server-args=-screen 0 1280x800x24"];
+  await command("daemon-lifecycle", "xvfb-run", [...screen, "npm", "run", "test:e2e:lifecycle"]);
+  const specs = gitLines("ls-files", `${cwd}/e2e/*.spec.ts`);
+  const jsonPath = path.join(logDir, "desktop-renderer.json");
+  await run(
+    "desktop-renderer",
+    "npm",
+    ["run", "test:e2e:renderer", "--", "--retries=1", "--reporter=list,json"],
+    { cwd, env: { PLAYWRIGHT_JSON_OUTPUT_NAME: jsonPath } },
+  );
+  const report = readJson(jsonPath);
+  const testDir = `${cwd}/e2e`;
+  for (const [file, passed] of playwrightFileResults(report, testDir, specs)) {
+    results.set(file, passed);
+  }
+  flaky.push(...playwrightRetried(report, testDir));
+  await command("browser-tabs", "npm", ["run", "test:e2e:browser-tabs"]);
 }
 
 // The unit tests may still be running when the e2e step starts (see below), so leave them
@@ -416,6 +489,7 @@ if (job !== null) {
   if (job.kind === "static") await staticStep();
   else if (job.kind === "unit") await unitStep();
   else if (job.kind === "e2e") await e2eStep({ reserveGb: 0 });
+  else if (job.kind === "desktop") await desktopStep();
 } else {
   await staticStep();
   if (args.e2e && !args.bail) {
