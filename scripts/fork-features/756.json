@@ -1,0 +1,5 @@
+{
+  "pr": 756,
+  "title": "fix(server): restore a workspace right after its archive",
+  "tests": ["packages/server/src/server/workspace-git-service.primitive.test.ts"]
+}
