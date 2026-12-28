@@ -13,6 +13,7 @@ import {
   type SidebarShortcutWorkspaceTarget,
 } from "@/utils/sidebar-shortcuts";
 import type { WaitingBoxAddress } from "@/waiting-focus";
+import { findStopWithoutBox, rememberStop, type WaitingStop } from "@/waiting-focus/stops";
 
 const DECLINED: ActionDeclined = { handled: false };
 
@@ -53,14 +54,16 @@ export interface AppShell {
   /** The workspace navigation last selected, which can be ahead of the route. */
   selectedWorkspace(): SidebarShortcutWorkspaceTarget | null;
   navigateToWorkspace(target: NavigateToWorkspaceInput): void;
-  /** Where a waiting workspace opens: at the chat that asks. */
-  findWaitingChat(target: SidebarShortcutWorkspaceTarget): NavigateToWorkspaceInput;
-  /** The boxes a waiting workspace wants answered, in the order he goes through them. */
-  findWaitingBoxes(target: SidebarShortcutWorkspaceTarget): readonly WaitingBoxAddress[];
+  /** The chats a waiting workspace wants him in, in the order he goes through them. */
+  findWaitingStops(target: SidebarShortcutWorkspaceTarget): readonly WaitingStop[];
+  /** The chat in the focused pane of the open workspace, if it shows one. */
+  agentIdsOnScreen(workspace: SidebarShortcutWorkspaceTarget): readonly string[];
   /** Whether the box belongs to the chat on screen. */
   isWaitingBoxHere(box: WaitingBoxAddress): boolean;
   isInWaitingBox(box: WaitingBoxAddress): boolean;
   focusWaitingBox(box: WaitingBoxAddress): void;
+  /** Gives up on a box on its way, which else keeps the keyboard from the next chat. */
+  forgetWaitingBox(): void;
   /** Returns whether there was a workspace to go back to. */
   navigateToLastWorkspace(): boolean;
   /** Returns whether the switcher took the step. */
@@ -84,28 +87,37 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
 
   function jumpTo(target: SidebarShortcutWorkspaceTarget | null): void | ActionDeclined {
     if (!target) return DECLINED;
+    shell.forgetWaitingBox();
     shell.navigateToWorkspace({ serverId: target.serverId, workspaceId: target.workspaceId });
   }
 
-  /** Opens a waiting workspace at the chat that asks, in its box when it has one. */
-  function goToWaitingWorkspace(target: SidebarShortcutWorkspaceTarget): void {
-    const chat = shell.findWaitingChat(target);
-    const agentId = chat.target?.kind === "agent" ? chat.target.agentId : null;
-    const box = shell.findWaitingBoxes(target).find((entry) => entry.agentId === agentId);
-    if (box) goToBox(target, box);
-    else shell.navigateToWorkspace(chat);
-  }
-
-  /** Opens the chat the box is in, with the keyboard in the box. */
-  function goToBox(target: SidebarShortcutWorkspaceTarget, box: WaitingBoxAddress): void {
+  /** Opens the chat that asks, with the keyboard in its box when it has one. */
+  function goToStop(target: SidebarShortcutWorkspaceTarget, { agentId, box }: WaitingStop): void {
+    shell.forgetWaitingBox();
     shell.navigateToWorkspace({
       serverId: target.serverId,
       workspaceId: target.workspaceId,
-      target: { kind: "agent", agentId: box.agentId },
-      // A permission is at the end of the chat; the questions bar is there wherever he reads.
-      latest: box.kind === "permission",
+      target: { kind: "agent", agentId },
+      // What waits is at the end of the chat, but the questions bar is there wherever he reads.
+      latest: box?.kind !== "questions",
     });
-    shell.focusWaitingBox(box);
+    if (box) shell.focusWaitingBox(box);
+    rememberStop(agentId);
+  }
+
+  /** The stops of the open workspace, and the one after where he is. */
+  function stopsHere(current: SidebarShortcutWorkspaceTarget) {
+    const stops = shell.findWaitingStops(current);
+    const onScreen = shell.agentIdsOnScreen(current);
+    const isAt = (test: (box: WaitingBoxAddress) => boolean) => (stop: WaitingStop) =>
+      stop.box !== null && test(stop.box);
+    let at = findStopWithoutBox(stops, onScreen);
+    if (at === -1) at = stops.findIndex(isAt((box) => shell.isInWaitingBox(box)));
+    if (at !== -1) return { stops, next: stops[at + 1] };
+    const next =
+      stops.find(isAt((box) => shell.isWaitingBoxHere(box))) ??
+      stops.find(({ agentId, box }) => box !== null || !onScreen.includes(agentId));
+    return { stops, next };
   }
 
   function currentWorkspace(): SidebarShortcutWorkspaceTarget | null {
@@ -175,21 +187,20 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
       if (index === undefined) return DECLINED;
       return jumpTo(sidebarTargets()[index - 1] ?? null);
     },
-    // The chat he is in comes first: its box, then the others of its workspace, then the next
+    // The chat he is in comes first: its box, then the other chats of its workspace, then the next
     // workspace. With no other one waiting it goes round in this one.
     "paseo/workspace.waiting.next": () => {
       const waiting = useKeyboardShortcutsStore.getState().waitingWorkspaces;
       const current = currentWorkspace();
-      const boxes =
-        current && isWaitingWorkspace(waiting, current) ? shell.findWaitingBoxes(current) : [];
-      const at = boxes.findIndex((box) => shell.isInWaitingBox(box));
-      const nextHere =
-        at === -1 ? (boxes.find((box) => shell.isWaitingBoxHere(box)) ?? boxes[0]) : boxes[at + 1];
-      if (current && nextHere) return goToBox(current, nextHere);
+      const here = current && isWaitingWorkspace(waiting, current) ? stopsHere(current) : null;
+      if (current && here?.next) return goToStop(current, here.next);
       const next = nextWaitingWorkspace(waiting, current);
-      if (next) return goToWaitingWorkspace(next);
-      if (!current || boxes.length < 2) return DECLINED;
-      goToBox(current, boxes[0]);
+      if (next) {
+        const [first] = shell.findWaitingStops(next);
+        return first ? goToStop(next, first) : jumpTo(next);
+      }
+      if (!current || !here || here.stops.length < 2) return DECLINED;
+      goToStop(current, here.stops[0]);
     },
     "paseo/workspace.previous": () => jumpRelative(-1),
     "paseo/workspace.next": () => jumpRelative(1),

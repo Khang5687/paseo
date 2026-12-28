@@ -2,7 +2,8 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { openCommandCenterWithShortcut } from "../support/helpers/command-center";
-import { openAgentChat } from "../support/helpers/mock-agent";
+import { composerLocator, expectComposerFocused } from "../support/helpers/composer";
+import { openAgentChat, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { openMobileAgentSidebar } from "../support/helpers/sidebar";
@@ -150,6 +151,70 @@ test.describe("Which chat asks", () => {
     });
   });
 
+  test.describe("Alt+J", () => {
+    test.use({ viewport: { width: 1280, height: 800 } });
+
+    test("goes to the command in another chat of the open workspace, ready to type", async ({
+      page,
+    }) => {
+      const chats = await seedTwoChats(COMMAND_REPLY);
+      try {
+        await gotoAppShell(page);
+        await openChat(page, chats, chats.shownId);
+        await expect(rowPart(page, chats, "sidebar-workspace-asker")).toContainText(
+          "has a command for you",
+          { timeout: 30_000 },
+        );
+
+        await page.keyboard.press("Alt+J");
+        await expect(page.getByText("The build is ready.")).toBeInViewport({ timeout: 30_000 });
+        await expectComposerFocused(page);
+      } finally {
+        await chats.workspace.cleanup();
+      }
+    });
+
+    test("two fast presses leave the keyboard in the message box of a chat without a box", async ({
+      page,
+    }) => {
+      // It waits longer, so the first press goes to its box and the second one to the command.
+      const plan = await seedMockAgentWorkspace({
+        repoPrefix: "who-asks-plan-",
+        title: "Plan work",
+        initialPrompt: "emit a synthetic plan approval",
+      });
+      const chats = await seedTwoChats(COMMAND_REPLY);
+      const other = await seedWorkspace({ repoPrefix: "who-asks-other-", title: "Other work" });
+      const rowOf = (workspaceId: string) =>
+        page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspaceId}`);
+      try {
+        await gotoAppShell(page);
+        await openChat(page, chats, chats.askingId);
+        await expect(page.getByText("The build is ready.")).toBeInViewport({ timeout: 30_000 });
+        await rowOf(other.workspaceId).click();
+        await expect(page).toHaveURL(new RegExp(`/workspace/${other.workspaceId}`));
+        for (const waiting of [
+          rowOf(plan.workspaceId).getByTestId("workspace-status-indicator-needs_input"),
+          rowPart(page, chats, "sidebar-workspace-asker"),
+        ]) {
+          await expect(waiting).toBeVisible({ timeout: 30_000 });
+        }
+
+        await page.keyboard.press("Alt+J");
+        await page.keyboard.press("Alt+J");
+        await expect(page).toHaveURL(new RegExp(`/workspace/${chats.workspace.workspaceId}`));
+        // Kept for the first chat's box, the keyboard would come only after 5 seconds.
+        await expect(composerLocator(page).filter({ visible: true })).toBeFocused({
+          timeout: 3_000,
+        });
+      } finally {
+        await other.cleanup();
+        await chats.workspace.cleanup();
+        await plan.cleanup();
+      }
+    });
+  });
+
   test.describe("phone", () => {
     test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
 
@@ -179,6 +244,29 @@ test.describe("Which chat asks", () => {
         await page.getByTestId("workspace-tab-switcher-trigger").filter({ visible: true }).tap();
         const tabMark = page.getByTestId("status-icon-needs_command").filter({ visible: true });
         await expect(tabMark).toHaveCount(1);
+      } finally {
+        await chats.workspace.cleanup();
+      }
+    });
+
+    test("Next for you goes to the command in another chat of the open workspace", async ({
+      page,
+    }) => {
+      const chats = await seedTwoChats(COMMAND_REPLY);
+      try {
+        await gotoAppShell(page);
+        await openChat(page, chats, chats.shownId);
+        await openMobileAgentSidebar(page);
+
+        const next = page.getByTestId("sidebar-next-waiting");
+        await expect(next).toHaveText("Next for you · 1", { timeout: 30_000 });
+        await page.screenshot({ path: test.info().outputPath("next-in-open-workspace.png") });
+        await next.tap();
+        await expect(page.getByText("The build is ready.")).toBeInViewport({ timeout: 30_000 });
+
+        // Nothing off screen waits now.
+        await openMobileAgentSidebar(page);
+        await expect(next).toHaveCount(0);
       } finally {
         await chats.workspace.cleanup();
       }

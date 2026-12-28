@@ -7,17 +7,12 @@ import { sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
-import { selectVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
+import { selectOpenWorkspaceAgentIds } from "@/screens/workspace/visible-agent-ids";
 import { useWorkspaceSelectionPress } from "@/sidebar-selection";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
-import {
-  collectAllTabs,
-  selectExplorerSidebarPaneId,
-  useWorkspaceLayoutStore,
-} from "@/stores/workspace-layout-store";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { findAskingChat } from "@/workspace-status/asking-chats";
-import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 
 const NO_AGENT_IDS: string[] = [];
 
@@ -58,19 +53,11 @@ export function useRowAsker(input: {
   const commandsOnly = workspace.commandsOnly === true;
 
   const shownAgentIds = useWorkspaceLayoutStore(
-    useShallow((state) => {
-      const key = asks && selected ? buildWorkspaceTabPersistenceKey(workspace) : null;
-      const layout = key ? state.layoutByWorkspace[key] : undefined;
-      if (!key || !layout) return NO_AGENT_IDS;
-      return selectVisibleAgentIds({
-        layout,
-        tabs: collectAllTabs(layout.root),
-        routeFocused: true,
-        focusedPaneOnly: isCompact,
-        explorerPaneId: selectExplorerSidebarPaneId(state, key),
-        explorerVisible: isCompact ? false : undefined,
-      });
-    }),
+    useShallow((state) =>
+      asks && selected
+        ? selectOpenWorkspaceAgentIds(state, workspace, { focusedPaneOnly: isCompact })
+        : NO_AGENT_IDS,
+    ),
   );
   const chat = useSessionStore(
     useShallow((state) => {

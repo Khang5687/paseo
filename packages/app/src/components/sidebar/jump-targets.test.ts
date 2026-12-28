@@ -24,8 +24,10 @@ describe("resolveWaitingWorkspaces", () => {
 });
 
 describe("listOtherWaiting", () => {
-  it("leaves out the workspace that is already open", () => {
-    expect(listOtherWaiting([ws("a"), ws("b")], ws("a"))).toEqual([ws("b")]);
-    expect(listOtherWaiting([ws("a"), ws("b")], null)).toEqual([ws("a"), ws("b")]);
+  it("leaves out the workspace that is already open, unless another chat there asks", () => {
+    expect(listOtherWaiting([ws("a"), ws("b")], ws("a"), false)).toEqual([ws("b")]);
+    expect(listOtherWaiting([ws("a"), ws("b")], ws("a"), true)).toEqual([ws("a"), ws("b")]);
+    expect(listOtherWaiting([ws("b")], ws("a"), false)).toEqual([ws("b")]);
+    expect(listOtherWaiting([ws("a"), ws("b")], null, false)).toEqual([ws("a"), ws("b")]);
   });
 });

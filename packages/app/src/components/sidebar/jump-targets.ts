@@ -51,10 +51,15 @@ export function nextWaitingWorkspace(
   return waiting[(position + 1) % waiting.length] ?? null;
 }
 
-/** The waiting workspaces "Next waiting" can still take you to. */
+/**
+ * The waiting workspaces "Next waiting" can still take you to. The open one is among them while a
+ * chat there that is not on screen asks.
+ */
 export function listOtherWaiting<T extends JumpTarget>(
   waiting: readonly T[],
   current: JumpTarget | null,
+  asksOffScreen: boolean,
 ): readonly T[] {
-  return current ? waiting.filter((entry) => !sameTarget(entry, current)) : waiting;
+  if (!current || asksOffScreen) return waiting;
+  return waiting.filter((entry) => !sameTarget(entry, current));
 }

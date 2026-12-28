@@ -27,7 +27,8 @@ let stopTrying: (() => void) | null = null;
 const isSame = (left: WaitingBoxAddress, right: WaitingBoxAddress) =>
   left.serverId === right.serverId && left.agentId === right.agentId && left.kind === right.kind;
 
-function forget(): void {
+/** Gives up on a box on its way, such as when he goes on to another chat before it shows. */
+export function forgetWaitingBox(): void {
   stopTrying?.();
   stopTrying = null;
   wanted?.forget();
@@ -40,8 +41,8 @@ function take(box: WaitingBox): void {
   stopTrying = focusWithRetries({
     focus: box.focus,
     isFocused: box.hasFocus,
-    onSuccess: forget,
-    onTimeout: forget,
+    onSuccess: forgetWaitingBox,
+    onTimeout: forgetWaitingBox,
   });
 }
 
@@ -51,10 +52,10 @@ function take(box: WaitingBox): void {
  * keyboard to `focusInstead`.
  */
 export function focusWaitingBox(address: WaitingBoxAddress, focusInstead: () => void): void {
-  forget();
-  const stopListening = onNextWordOrPress(forget);
+  forgetWaitingBox();
+  const stopListening = onNextWordOrPress(forgetWaitingBox);
   const timer = setTimeout(() => {
-    forget();
+    forgetWaitingBox();
     if (isFocusNowhere()) focusInstead();
   }, WANTED_MS);
   wanted = {
