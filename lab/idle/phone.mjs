@@ -582,6 +582,17 @@ async function returns(variant, client, onlyBuilt = false) {
       staysLit = isPhone;
       const seen = await askSoon("shown", { words }, 40_000);
       row.newsMs = seen ? seen - at : "never";
+      if (name.includes("built before")) {
+        // React had the words before the tap; what counts is when the black launch mark is gone from the middle.
+        const isMark = () => {
+          const raw = execFileSync("adb", ["exec-out", "screencap"], { maxBuffer: 1 << 26 });
+          const at = raw.length - WIDTH * HEIGHT * 4 + (HEIGHT / 2 * WIDTH + WIDTH / 2) * 4;
+          return raw[at] < 60 && raw[at + 1] < 60 && raw[at + 2] < 60;
+        };
+        while (isMark() && phoneClock() - at < 30_000);
+        row.seenMs = phoneClock() - at;
+        await sleep(500);
+      }
       shot(`${name.replace(/\W+/g, "-")}-back`);
       const box = await askSoon("spot", { id: "message-input-root" });
       tap({ x: box.x, y: box.y - 12 });
