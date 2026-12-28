@@ -142,7 +142,7 @@ import {
 } from "./new-workspace/setup-model";
 import { resolveCreateNotice, resolveCreateReadiness } from "./new-workspace/create-notice";
 import { CreateNoticeLine } from "./new-workspace/create-notice-line";
-import type { PickedProject } from "./new-workspace/picked-project";
+import { encodePickedProject, type PickedProject } from "./new-workspace/picked-project";
 import { useSubmitWhenReady, type HeldRequests } from "./new-workspace/use-submit-when-ready";
 import type { IsolationChoice } from "./new-workspace/form";
 import { shortenPath } from "@/utils/shorten-path";
@@ -1300,6 +1300,7 @@ export function NewWorkspaceScreen({
       displayName: routeDisplayName,
       draftId,
       draftKey: routeDraftKey,
+      picked: pickedProject ? encodePickedProject(pickedProject) : undefined,
       noProject: routeNoProject,
       launch,
     },

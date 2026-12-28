@@ -288,6 +288,12 @@ describe("global routes", () => {
     );
   });
 
+  it("buildNewWorkspaceRoute carries the project picked in the form", () => {
+    expect(buildNewWorkspaceRoute({ projectId: "first", picked: '{"projectId":"second"}' })).toBe(
+      "/new?projectId=first&picked=%7B%22projectId%22%3A%22second%22%7D",
+    );
+  });
+
   it("buildNewWorkspaceRoute carries what to launch", () => {
     expect(buildNewWorkspaceRoute({ serverId: "local", launch: "terminal:claude code" })).toBe(
       "/new?serverId=local&launch=terminal%3Aclaude+code",

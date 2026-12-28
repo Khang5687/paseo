@@ -490,6 +490,8 @@ export interface NewWorkspaceRouteOptions {
   draftId?: string;
   /** The unsent words the form shows, when they are not the ones kept for the project it names. */
   draftKey?: string;
+  /** The project picked in the form since, written by `encodePickedProject`. */
+  picked?: string;
   /** Starts the workspace with no project. */
   noProject?: boolean;
   /** What the composer starts on, written by `formatLaunchTarget`. Omit to use the saved choice. */
@@ -516,6 +518,9 @@ function buildNewWorkspaceSearch(options: NewWorkspaceRouteOptions): string {
   }
   if (options.draftKey) {
     params.set("draftKey", options.draftKey);
+  }
+  if (options.picked) {
+    params.set("picked", options.picked);
   }
   if (options.noProject) {
     params.set("noProject", "1");

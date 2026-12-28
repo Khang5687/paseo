@@ -46,7 +46,9 @@ export default function NewWorkspaceRoute() {
   // Picking a project writes it into this address, which keeps the form. A project's "+" opens an
   // address without a pick, for a form of that project again. "New workspace" names no project, so
   // the form on screen stays as it is.
-  const namesProject = Boolean(sourceDirectory || projectId || draftId || noProject);
+  const namesProject = Boolean(
+    sourceDirectory || projectId || draftId || routeDraftKey || noProject,
+  );
   const pickedParam = textParam(params.picked);
   const [form, setForm] = useState({ picked: pickedParam, opened: 0 });
   const picked = pickedParam ?? (namesProject ? undefined : form.picked);

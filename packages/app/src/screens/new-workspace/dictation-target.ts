@@ -26,7 +26,7 @@ export function useNewWorkspaceDictationTarget({
   /** The route this screen is showing. */
   currentRoute: NewWorkspaceRouteOptions;
   /** What the user chose since, which only this screen's state holds. */
-  selection: Omit<NewWorkspaceRouteOptions, "draftId" | "draftKey" | "launch">;
+  selection: Omit<NewWorkspaceRouteOptions, "draftId" | "draftKey" | "picked" | "launch">;
   /** See `placementKeyOf`. The route does not carry it. */
   placementKey: string;
 }): DictationTarget {
