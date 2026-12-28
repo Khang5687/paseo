@@ -257,7 +257,9 @@ async function tapInSettledSheet(page: Page, testId: string) {
 /** On hold until the handover starts: the box says so, offers no held taker, and pressing it wakes both. */
 async function runHeldHandover(page: Page, fakeAgentHome: FakeAgentHome, width: 390 | 1440) {
   const prefix = `handover-held-${width}-`;
-  const manager = await seedManager({ prefix, title: "Release manager" });
+  // Projects sort by folder name, which ends at random. This one stays on top: on a wide touch
+  // screen the sidebar's resize grip covers the menu button of a row halfway down.
+  const manager = await seedManager({ prefix: `${prefix}a-`, title: "Release manager" });
   const board = await seedManager({ prefix: `${prefix}taker-`, title: "Home board" });
   const takers = await seedTakers(prefix);
   await fakeAgentHome.setHandoverCheck(manager.agentId, {

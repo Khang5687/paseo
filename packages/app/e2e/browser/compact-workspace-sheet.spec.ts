@@ -57,6 +57,8 @@ test("compact offers file actions from a link and from the file sheet", async ({
       "Download",
       "Copy path",
       "Copy relative path",
+      "Copy file name",
+      "Save offline",
     ]);
     await linkMenu.getByRole("menuitem", { name: "Open file" }).click();
 

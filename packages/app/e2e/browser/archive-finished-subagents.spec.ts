@@ -218,14 +218,14 @@ test.describe("Provider subagent archival journeys", () => {
         expect(dialogOpened).toBe(false);
         await expectSubagentRowGone(page, childId);
 
-        await page.getByRole("button", { name: "Parent provider child" }).click();
+        await page.getByRole("tab", { name: "Parent provider child" }).click();
         const panel = page.getByTestId("provider-subagent-panel");
         await expect(panel).toContainText("Parent provider child transcript");
       });
 
       await test.step("archived provider subagent tab hydrates its title and transcript after reload while track remains clear", async () => {
         await page.reload();
-        await expect(page.getByRole("button", { name: "Parent provider child" })).toBeVisible({
+        await expect(page.getByRole("tab", { name: "Parent provider child" })).toBeVisible({
           timeout: 30_000,
         });
         const panel = page.getByTestId("provider-subagent-panel");

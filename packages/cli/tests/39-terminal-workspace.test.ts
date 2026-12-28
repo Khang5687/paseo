@@ -33,9 +33,14 @@ try {
     cwd: ctx.workDir,
     workspaceId: second.id,
   });
-  assert.deepEqual(await cli(["terminal", "ls", "--workspace", second.id]), [feature]);
-  assert.deepEqual(await cli(["terminal", "ls", "--cwd", ctx.workDir]), [main, feature]);
-  assert.deepEqual(await cli(["terminal", "ls", "--all"]), [main, feature]);
+  // A list also carries what the shell set since, such as its title.
+  const list = async (...args: string[]) =>
+    (await cli(["terminal", "ls", ...args])).map(
+      ({ id, name, cwd, workspaceId }: typeof feature) => ({ id, name, cwd, workspaceId }),
+    );
+  assert.deepEqual(await list("--workspace", second.id), [feature]);
+  assert.deepEqual(await list("--cwd", ctx.workDir), [main, feature]);
+  assert.deepEqual(await list("--all"), [main, feature]);
   const invalid = await ctx.paseo([
     "terminal",
     "create",

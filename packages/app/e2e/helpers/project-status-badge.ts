@@ -68,7 +68,7 @@ export async function startNeedsInputWorkspace(project: StatusProject): Promise<
 export async function expectCollapsedProjectStatus(
   page: Page,
   project: StatusProject,
-  status: "Working" | "Needs input",
+  status: "Working" | "Needs you",
 ): Promise<void> {
   await expect(projectRow(page, project).getByRole("status", { name: status })).toBeVisible({
     timeout: 60_000,
