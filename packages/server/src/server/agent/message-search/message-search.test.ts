@@ -226,6 +226,55 @@ describe("MessageSearch", () => {
     ]);
   });
 
+  it("shows each chat's best ranked message, and the newest of equal ones", async () => {
+    const f = fixture();
+    const later = "2026-12-02T00:00:00.000Z";
+    await chat(f, "ranked", [
+      entry({ type: "user_message", text: "parser parser parser", messageId: "m1" }),
+      entry({ type: "assistant_message", text: `The parser ${"and more ".repeat(40)}` }, later),
+    ]);
+    await chat(f, "equal", [
+      entry({ type: "user_message", text: "parser now", messageId: "m2" }),
+      entry({ type: "assistant_message", text: "Something else." }),
+      entry({ type: "user_message", text: "parser now", messageId: "m3" }, later),
+    ]);
+    await chat(f, "short", [
+      entry({ type: "user_message", text: "go go go", messageId: "m4" }),
+      entry({ type: "assistant_message", text: "Letting go of it." }, later),
+    ]);
+    const search = await f.open();
+    const hits = async (query: string) =>
+      new Map(
+        (await search.search({ requestId: "r", query })).results.map(({ agentId, hit }) => [
+          agentId,
+          [hit.role, hit.at],
+        ]),
+      );
+    expect(await hits("parser")).toEqual(
+      new Map([
+        ["ranked", ["user", TIMESTAMP]],
+        ["equal", ["user", later]],
+      ]),
+    );
+    // The index cannot rank words this short, so the newest message is shown.
+    expect(await hits("go")).toEqual(new Map([["short", ["assistant", later]]]));
+  });
+
+  it("lets other work in between the steps of a search", async () => {
+    const f = fixture();
+    await chat(f, "a1", [entry({ type: "user_message", text: "fix the parser", messageId: "m1" })]);
+    const search = await f.open();
+    let turns = 0;
+    let next = setImmediate(function count() {
+      turns += 1;
+      next = setImmediate(count);
+    });
+    const page = await search.search({ requestId: "r", query: "parser" });
+    clearImmediate(next);
+    expect(page.results).toHaveLength(1);
+    expect(turns).toBeGreaterThanOrEqual(2);
+  });
+
   it("filters archived and internal chats, and by author", async () => {
     const f = fixture();
     await chat(f, "live", [

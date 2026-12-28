@@ -198,14 +198,18 @@ export class MessageSearch {
 
   /**
    * Searches this host's chats, or with `sourceServerId` the copy another host pushed here. A
-   * copied chat's fields are as its host last sent them.
+   * copied chat's fields are as its host last sent them. Each step reads the whole index once, and
+   * the event loop runs between them.
    */
   async search(request: SearchRequest): Promise<MessageSearchPage> {
     const host = request.sourceServerId ?? LOCAL_HOST;
     let indexing: SearchPayload["indexing"];
     let chatOf: (agentId: string) => SearchChat | null;
     if (host === LOCAL_HOST) {
-      this.indexer.sync(SEARCH_SYNC_BUDGET_MS);
+      const deadline = performance.now() + SEARCH_SYNC_BUDGET_MS;
+      while (!this.indexer.sync(SLICE_BUDGET_MS) && performance.now() < deadline) {
+        await this.nextTurn();
+      }
       indexing = this.indexingProgress();
       const context = await this.loadContext();
       chatOf = (agentId) => {
@@ -228,29 +232,40 @@ export class MessageSearch {
 
     const filter = request.filter ?? {};
     const docFilter = toDocFilter(filter);
-    const find = (query: CompiledQuery) =>
-      this.store.matchAgents(query, docFilter, host).flatMap((match) => {
+    const find = async (query: CompiledQuery) => {
+      await this.nextTurn();
+      return this.store.matchAgents(query, docFilter, host).flatMap((match) => {
         const chat = chatOf(match.agentId);
         return chat && matchesFilter(chat, filter) ? [{ ...match, chat }] : [];
       });
+    };
 
     let query = exact;
     let needles: string[] = terms;
-    let matches = find(query);
+    let matches = await find(query);
     if (matches.length === 0) {
       const alternatives = typoAlternatives(terms, (predicate) => this.store.words(predicate));
       if (alternatives.size > 0) {
         query = compileQuery(terms, alternatives)!;
         needles = [...terms, ...[...alternatives.values()].flat()];
-        matches = find(query);
+        matches = await find(query);
       }
     }
 
     const limit = Math.min(request.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
     const offset = request.cursor ?? 0;
+    const page = matches.slice(offset, offset + limit);
+    await this.nextTurn();
+    // Read in one step with the matches, so a hit's seq and its head are one state of the history.
     const scopes = this.store.scopes(host);
-    const results = matches.slice(offset, offset + limit).flatMap((match) => {
-      const best = this.store.bestMatch(match.agentId, query, docFilter, host);
+    const bestMatches = this.store.bestMatches(
+      page.map((match) => match.agentId),
+      query,
+      docFilter,
+      host,
+    );
+    const results = page.flatMap((match) => {
+      const best = bestMatches.get(match.agentId);
       const scope = scopes.get(match.agentId);
       if (!best || !scope) return [];
       return [
@@ -300,8 +315,17 @@ export class MessageSearch {
       // One turn each, so searches that wait together hold the event loop no longer than one does.
       this.findTurn = this.findTurn.then(() => nextTurn());
       await this.findTurn;
-      if (this.closed) throw new Error("Search is not available on this host");
+      this.assertOpen();
     }
+  }
+
+  private async nextTurn(): Promise<void> {
+    await nextTurn();
+    this.assertOpen();
+  }
+
+  private assertOpen(): void {
+    if (this.closed) throw new Error("Search is not available on this host");
   }
 
   /**
