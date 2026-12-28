@@ -809,10 +809,19 @@ let sending = null;
 commands.sendPhoto = async ({ serverId, agentId, uri }) => {
   const { persistAttachmentFromFileUri } = require("./attachments/service");
   const metadata = await persistAttachmentFromFileUri({ uri, mimeType: "image/png", fileName: "photo.png" });
-  sending = { startedAt: Date.now(), size: metadata.byteSize };
+  const id = `lab-${Date.now()}`;
+  const mine = { id, startedAt: Date.now(), size: metadata.byteSize, tries: 0 };
+  sending = mine;
+  const { useOutboxStore } = require("./composer/outbox/store");
+  const stop = useOutboxStore.subscribe(({ entries, waiting }, before) => {
+    if (waiting[id] && !before.waiting[id]) mine.tries += 1;
+    if (entries[id] || !before.entries[id]) return;
+    mine.arrivedMs = Date.now() - mine.startedAt;
+    stop();
+  });
   void require("./composer/outbox")
     .sendThroughOutbox({
-      id: `lab-${Date.now()}`,
+      id,
       serverId,
       agentId,
       text: "Photo: emit 1 coalesced agent stream updates",

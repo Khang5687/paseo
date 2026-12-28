@@ -24,7 +24,13 @@ if (isFar)
         carried[way] += chunk.length;
         if (way === "down" && chunk.includes("fetch_agent_timeline_response")) pages.push(performance.now());
         const now = performance.now();
-        free = Math.max(free, now) + (way === "up" && slowUp ? (chunk.length / slowUp) * 1000 : 0);
+        const takes = way === "up" && slowUp ? (chunk.length / slowUp) * 1000 : 0;
+        free = Math.max(free, now) + takes;
+        // The phone must feel that the way is slow: nothing more is taken from it meanwhile.
+        if (takes > 0) {
+          from.pause();
+          setTimeout(() => from.resume(), free - now);
+        }
         setTimeout(() => to.destroyed || to.write(chunk), roundTrip / 2 + free - now);
       });
       from.on("close", () => setTimeout(() => to.destroy(), roundTrip / 2));
@@ -2348,7 +2354,7 @@ async function readySession(variant) {
         await sleep(500);
         await press(part, seen, tap(chat), { ...facts, linkAtPush, link, memory: memory() }, film);
       });
-    const isRest = process.env.LABEL.includes("aliverest");
+    const isRest = /aliverest|alivephoto/.test(process.env.LABEL);
     if (!isRest) {
     // The twenty that count: a chat he had open before, his links closed as ten seconds after he left.
     for (let time = 0; time < 10; time += 1) await tapped("alive-tap", targets[time % targets.length]);
@@ -2396,7 +2402,7 @@ async function readySession(variant) {
       shell(`chmod 666 ${FILES}/lab-photo.png`);
       return `file://${FILES}/lab-photo.png`;
     };
-    for (let time = 0; time < 3; time += 1)
+    for (let time = 0; time < 5; time += 1)
     await quietly("alive-photo", async () => {
       const before = () => {
         slowUp = 150_000;
@@ -2411,15 +2417,16 @@ async function readySession(variant) {
       const during = await ask("photo", {});
       const linkAfter = await ask("link", { serverId });
       let photo = during;
-      for (let time = 0; time < 60 && !photo.tookMs && !photo.error; time += 1) {
+      for (let time = 0; time < 60 && !photo.arrivedMs; time += 1) {
         await sleep(3000);
         photo = await ask("photo", {});
       }
       await sleep(1000);
       const linkEnd = await ask("link", { serverId });
-      record(variant, "alive-photo", { ...facts, linkBefore, during, linkAfter, photo, linkEnd, work: work().at(-1) });
+      record(variant, "alive-photo", { ...facts, linkBefore, during, linkAfter, photo, linkEnd, isThere: JSON.stringify(await client.fetchAgentTimeline(d.agentId, { direction: "tail", limit: 6 })).includes(photo.id), work: work().at(-1) });
     });
     slowUp = 0;
+    if (process.env.LABEL.includes("alivephoto")) return;
     await quietly("alive-voice", async () => {
       let inFront = null;
       const before = async () => {
