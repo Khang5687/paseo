@@ -1,5 +1,8 @@
 // Lab only. phone.mjs <out> <rounds> <variant...>: processor time of the Android app per minute while nobody touches it.
 import { execFile, execFileSync } from "node:child_process";
+import { randomFillSync } from "node:crypto";
+import { connect, createServer } from "node:net";
+import { crc32, deflateSync } from "node:zlib";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
@@ -14,6 +17,23 @@ const home = made[3];
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
 const shell = (command) => adb("shell", command);
 
+/** The host as the phone sees it: bytes a second on the way up, 0 for no limit. */
+let slowUp = 0;
+createServer((socket) => {
+  const far = connect(6812, "127.0.0.1");
+  far.pipe(socket);
+  let free = 0;
+  socket.on("data", (chunk) => {
+    if (slowUp === 0) return void far.write(chunk);
+    socket.pause();
+    free = Math.max(free, Date.now()) + (chunk.length / slowUp) * 1000;
+    setTimeout(() => (far.write(chunk), socket.resume()), free - Date.now());
+  });
+  for (const [one, other] of [[socket, far], [far, socket]]) {
+    one.on("error", () => {});
+    one.on("close", () => other.destroy());
+  }
+}).listen(6813, "127.0.0.1");
 const server = new WebSocketServer({ port: 6900, host: "127.0.0.1" });
 let phone = null;
 let onHello = () => {};
@@ -315,6 +335,58 @@ async function askSoon(name, args, ms = 60_000) {
   }
   return null;
 }
+/** A picture of noise, 4.5 MB that nothing makes smaller. */
+function noise() {
+  const [width, height] = [1200, 1250];
+  const rows = randomFillSync(Buffer.alloc(height * (1 + width * 3)));
+  for (let y = 0; y < height; y += 1) rows[y * (1 + width * 3)] = 0;
+  const part = (name, data) => {
+    const body = Buffer.concat([Buffer.from(name), data]);
+    const ends = Buffer.alloc(8);
+    ends.writeUInt32BE(data.length, 0);
+    ends.writeUInt32BE(crc32(body), 4);
+    return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  const start = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  writeFileSync(
+    "/tmp/photo.png",
+    Buffer.concat([start, part("IHDR", head), part("IDAT", deflateSync(rows, { level: 0 })), part("IEND", Buffer.alloc(0))]),
+  );
+  const files = `/data/data/${APP}/files`;
+  shell(`mkdir -p ${files}; chmod 777 ${files}`);
+  adb("push", "/tmp/photo.png", `${files}/lab-photo.png`);
+  shell(`chmod 666 ${files}/lab-photo.png`);
+  return `file://${files}/lab-photo.png`;
+}
+/** The freeze the review found: a held frame that scrolls, while JavaScript moves the sidebar. */
+async function clash(variant) {
+  const times = 12;
+  await askSoon("front", {});
+  const answer = ask("clash", { times }).catch((error) => `FAILED ${error.message}`);
+  await sleep(1000);
+  shell(`am broadcast -a frame.hold --ei times ${times} --ei ms 300 > /dev/null`);
+  const result = await Promise.race([answer, sleep(90_000).then(() => "FROZEN")]);
+  results.push({ variant, part: "clash", result });
+  console.log("CLASH", variant, JSON.stringify(result), shell("logcat -d -s IdleLoops | grep -c hold || true").trim(), "frames held");
+  writeFileSync(`${out}/${variant}-clash.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  if (result === "FROZEN") {
+    // Where each thread stands.
+    shell(`kill -3 $(pidof ${APP})`);
+    await sleep(6000);
+    writeFileSync(`${out}/${variant}-clash-threads.txt`, shell("cat $(ls -t /data/anr/* | head -1)"));
+    shell(`am force-stop ${APP}`);
+    await sleep(2000);
+    open();
+    await askSoon("front", {});
+    await sleep(8000);
+  }
+  save();
+  return result;
+}
 /** Long away, screen off, and taps on a push; after each he types at once and sends. */
 async function returns(variant, client) {
   const saved = `/data/data/${APP}/shared_prefs/paseo-ready-at-push.xml`;
@@ -450,6 +522,43 @@ async function returns(variant, client) {
     await step(`push tap, built before ${chat === b ? 1 : 2}`, chat, words, () => tapPush(chat, "question"));
     readyLog();
   }
+  // A dialog above the app: it is paused, and still to be seen.
+  await show(home);
+  shell("am start -a android.settings.panel.action.VOLUME > /dev/null");
+  let latest = await news(home, 15_000);
+  await sleep(3000);
+  shot("dialog-above");
+  await step("dialog above closed", home, latest, () => shell("input keyevent BACK"));
+  // Turned, news while it is, and turned back.
+  await show(home);
+  shell("settings put system accelerometer_rotation 0; settings put system user_rotation 1");
+  await sleep(3000);
+  latest = await news(home, 5000);
+  console.log("TURNED", variant, await askSoon("shown", { words: latest }, 20_000), JSON.stringify(await ask("clocks")));
+  shot("turned");
+  await step("turned back", home, latest, () => shell("settings put system user_rotation 0; sleep 1"));
+  // A photo on a slow line, and he leaves at once: it goes out while the app is away.
+  for (const time of [1, 2]) {
+    await show(home);
+    const text = `PHOTO${Date.now()}`;
+    slowUp = 150_000;
+    await ask("sendPhoto", { serverId, agentId: b.agentId, uri: noise(), text: `${text}: emit 1 coalesced agent stream updates` });
+    await sleep(1500);
+    away();
+    const leftAt = Date.now();
+    let arrivedMs = "never";
+    while (arrivedMs === "never" && Date.now() - leftAt < 120_000) {
+      await sleep(1000);
+      const timeline = await client.fetchAgentTimeline(b.agentId, { limit: 20 }).catch((error) => String(error));
+      if (JSON.stringify(timeline).includes(text)) arrivedMs = Date.now() - leftAt;
+    }
+    slowUp = 0;
+    console.log("PHOTO", variant, time, JSON.stringify({ arrivedMs }));
+    results.push({ variant, part: "photo sent while away", arrivedMs });
+    await sleep(15_000);
+    await step(`photo sent while away ${time}`, b, text, () => tapPush(b, "finished"));
+    console.log("PHOTO", variant, time, JSON.stringify(await ask("photo")));
+  }
   await show(home);
   away();
   const words = await news(home, 600_000);
@@ -471,7 +580,7 @@ async function session(variant, client) {
   shell(`pm uninstall ${APP} || true`);
   adb("install", "-g", `/tmp/apk/${variant}.apk`);
   adb("reverse", "tcp:6900", "tcp:6900");
-  adb("reverse", "tcp:6812", "tcp:6812");
+  adb("reverse", "tcp:6812", "tcp:6813");
   const hello = new Promise((resolve) => {
     onHello = resolve;
   });
@@ -495,7 +604,16 @@ async function session(variant, client) {
   }
   if (looks) return look(variant);
   if (variant.startsWith("loops")) return loops(variant);
-  if (process.env.GITHUB_ACTIONS) return returns(variant, client);
+  if (process.env.PART) {
+    const result = await clash(variant);
+    if (process.env.PART === "clash") return;
+    if (result === "FROZEN") throw new Error("frozen");
+    await sleep(20_000);
+    await minute(variant, "in front, idle");
+    await minute(variant, "in front, idle");
+    await returns(variant, client);
+    return checks(variant, client);
+  }
   await sleep(20_000);
   writeFileSync(`${out}/${variant}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
   await minute(variant, "in front, idle");
@@ -504,12 +622,6 @@ async function session(variant, client) {
   results.push({ variant, part: "frames in 10 idle seconds", value: frames });
   console.log("FRAMES", variant, frames, "in 10 s");
   writeFileSync(`${out}/${variant}-atrace-idle.txt`, trace);
-
-  if (process.env.GITHUB_ACTIONS) {
-    // This run: only idle minutes and the checks.
-    await returns(variant, client);
-    return;
-  }
 
   const others = [streams[1], streams[2]];
   await write(others);

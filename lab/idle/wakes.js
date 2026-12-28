@@ -352,7 +352,78 @@ const spot = async ({ id, label }) => {
     view.measureInWindow((x, y, width, height) => resolve({ x: x + width / 2, y: y + height / 2 })));
 };
 
+/** During each frame the lab holds: the chat scrolls into a worklet handler, and JavaScript opens or closes the sidebar. */
+const clash = ({ times }) =>
+  new Promise((resolve) => {
+    const { DeviceEventEmitter } = require("react-native");
+    const { makeMutable } = require("react-native-reanimated");
+    const { registerEventHandler } = require("react-native-reanimated/src/core");
+    const scrollView = require("react-native/Libraries/Components/ScrollView/ScrollViewCommands").default;
+    const { usePanelStore } = require("./stores/panel-store");
+    const node = findIn(frontPanel().child, ({ type, stateNode }) =>
+      type === "RCTScrollView" && stateNode?.canonical?.publicInstance);
+    const view = node.stateNode.canonical.publicInstance;
+    const seen = makeMutable(0);
+    registerEventHandler(() => {
+      "worklet";
+      seen.value += 1;
+    }, "onScroll", node.stateNode.canonical.nativeTag);
+    let y = 200;
+    const scroll = () => scrollView.scrollTo(view, 0, (y = y === 200 ? 260 : 200), false);
+    const calls = [];
+    // Keeps mounting frames coming, as a finger that scrolls does.
+    let isOver = false;
+    const keep = () => (scroll(), isOver || plainTimeout(keep, 50));
+    keep();
+    const listener = DeviceEventEmitter.addListener("labHold", () => {
+      const busy = (until) => {
+        while (performance.now() < until);
+      };
+      const at = performance.now();
+      scroll();
+      busy(at + 100);
+      const before = performance.now();
+      usePanelStore.getState().toggleMobileAgentList();
+      calls.push(Math.round(performance.now() - before));
+      if (calls.length < times) return;
+      isOver = true;
+      listener.remove();
+      plainTimeout(() => resolve({ calls, scrollsSeen: seen.value }), 1500);
+    });
+  });
+let photo = null;
+/** A message with a photo, sent as the text box sends it. */
+const sendPhoto = async ({ serverId, agentId, uri, text }) => {
+  const { persistAttachmentFromFileUri } = require("./attachments/service");
+  const metadata = await persistAttachmentFromFileUri({ uri, mimeType: "image/png", fileName: "photo.png" });
+  photo = { size: metadata.byteSize };
+  void require("./composer/outbox")
+    .sendThroughOutbox({
+      id: `lab-${Date.now()}`,
+      serverId,
+      agentId,
+      text,
+      spoken: false,
+      attachments: [{ kind: "image", metadata }],
+      attachmentSubmitFormat: "forge",
+      activeTurnBehavior: null,
+      uploads: [],
+      sendStarted: false,
+      since: null,
+      createdAt: Date.now(),
+      failure: null,
+    })
+    .then(
+      (result) => Object.assign(photo, { result }),
+      (error) => (photo.error = String(error)),
+    );
+  return photo;
+};
+
 const commands = {
+  clash,
+  sendPhoto,
+  photo: () => photo,
   spot,
   front: () => String(frontPanel()?.memoizedProps.testID ?? "none"),
   clocks,

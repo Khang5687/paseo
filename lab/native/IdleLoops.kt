@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Choreographer
+import com.facebook.react.ReactApplication
 import com.facebook.react.modules.core.ReactChoreographer
 import java.util.ArrayDeque
 
@@ -30,6 +31,23 @@ object IdleLoops {
           }
         }
     context.registerReceiver(receiver, IntentFilter("idle.loops"), Context.RECEIVER_EXPORTED)
+    val holder =
+        object : BroadcastReceiver() {
+          override fun onReceive(context: Context, intent: Intent) =
+              hold(context, intent.getIntExtra("times", 1), intent.getIntExtra("ms", 250).toLong())
+        }
+    context.registerReceiver(holder, IntentFilter("frame.hold"), Context.RECEIVER_EXPORTED)
+  }
+
+  /** A frame that takes `ms`, as a slow draw does, with the rest of React Native's frame after it. JavaScript hears when it begins. */
+  private fun hold(context: Context, times: Int, ms: Long) {
+    if (times == 0) return
+    ReactChoreographer.getInstance().postFrameCallback(ReactChoreographer.CallbackType.PERF_MARKERS) {
+      (context.applicationContext as ReactApplication).reactHost?.currentReactContext?.emitDeviceEvent("labHold", null)
+      Log.i("IdleLoops", "hold $times")
+      Thread.sleep(ms)
+      Handler(Looper.getMainLooper()).postDelayed({ hold(context, times - 1, ms) }, 1500)
+    }
   }
 
   @Suppress("UNCHECKED_CAST")
