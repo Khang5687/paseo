@@ -4,7 +4,7 @@ import { REGISTERED_THEMES, type Theme } from "@/styles/theme";
 
 const ALL_THEME_KEYS = Object.keys(REGISTERED_THEMES) as (keyof typeof REGISTERED_THEMES)[];
 
-type CanvasToken = "canvas" | "canvasSidebar" | "canvasWorkspace";
+type CanvasToken = "canvas" | "canvasSidebar";
 
 /** Which page areas show the art while a skin is drawn. */
 export interface SkinSurfacesInput {
@@ -38,7 +38,6 @@ function buildCanvasColors(t: Theme, input: SkinSurfacesInput | null): Record<Ca
   return {
     canvas: input?.showBehindContent ? "transparent" : colors.surface0,
     canvasSidebar: input?.showBehindSidebar ? "transparent" : colors.surfaceSidebar,
-    canvasWorkspace: input?.showBehindContent ? "transparent" : colors.surfaceWorkspace,
   };
 }
 

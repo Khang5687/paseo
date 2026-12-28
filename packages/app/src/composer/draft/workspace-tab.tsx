@@ -8,6 +8,8 @@ import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
 import invariant from "tiny-invariant";
 import { Composer } from "@/composer";
+import type { DictationTarget } from "@/dictation";
+import { useReturnToPaneTab } from "@/panels/use-return-to-pane-tab";
 import { type ComposerEditingSession, useComposerFullscreen } from "@/composer/editing-session";
 import { ComposerImportPill } from "@/composer/draft/import-pill";
 import { COMPOSER_PILL_CLEARANCE } from "@/composer/pill-styles";
@@ -23,7 +25,7 @@ import { keepDraftOnDevice } from "@/stores/draft-store";
 import type { Agent } from "@/stores/session-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submission-store";
-import { prepareImageAttachmentsForSend } from "@/attachments/service";
+import { requestDraftTabAgent } from "@/composer/draft/create-agent-request";
 import { shouldAutoFocusWorkspaceDraftComposer } from "@/screens/workspace/workspace-draft-pane-focus";
 import {
   resolveDraftWorkingDirectory,
@@ -32,7 +34,6 @@ import {
 } from "@/composer/draft/workspace-tab-core";
 import { DRAFT_CAPABILITIES } from "@/composer/draft/timeline";
 import type { AgentSnapshotPayload, InlineAttachmentRef } from "@getpaseo/protocol/messages";
-import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, WorkspaceComposerAttachment } from "@/attachments/types";
 import {
@@ -46,7 +47,6 @@ import type { WorkspaceDraftTabSetup } from "@/workspace-tabs/model";
 import type { WorkspaceRef } from "@/workspace/ref";
 import { openWorkspaceChanges } from "@/workspace-tabs/open-supporting-view";
 import { useSettings } from "@/hooks/use-settings";
-import { draftCreationKey } from "@/composer/draft/creation-key";
 import type { MessagePayload } from "@/composer/types";
 import { recordTap } from "@/usage-store/taps";
 
@@ -194,28 +194,22 @@ async function submitDraftCreateRequest(input: {
     composerState,
   });
 
-  const attachmentsArray = Array.isArray(attachments) ? attachments : [];
-  const imagePayload = await prepareImageAttachmentsForSend({ client, images });
-  const mergedAttachments = [...attachmentsArray, ...(imagePayload.attachments ?? [])];
-  const request = {
-    config,
-    workspaceId,
-    initialPrompt: text,
-    clientMessageId: attempt.clientMessageId,
-    ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
-    ...(labels ? { labels } : {}),
-    ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
-    ...(imagePayload.images ? { images: imagePayload.images } : {}),
-    ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
-    attachmentRefs: remapImageRefsToUploadedAttachments(attempt.attachmentRefs, {
-      uploadedCount: imagePayload.attachments?.length ?? 0,
-      imageCount: images?.length ?? 0,
-      attachmentOffset: attachmentsArray.length,
-    }),
-  };
-  const result = await client.createAgent({
-    ...request,
-    idempotencyKey: draftCreationKey(input.draftId, request),
+  const result = await requestDraftTabAgent(client, {
+    draftId: input.draftId,
+    request: {
+      config,
+      workspaceId,
+      initialPrompt: text,
+      clientMessageId: attempt.clientMessageId,
+      ...(Object.keys(composerState.metadata).length > 0
+        ? { metadata: composerState.metadata }
+        : {}),
+      ...(labels ? { labels } : {}),
+      ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    },
+    images,
+    attachments: Array.isArray(attachments) ? attachments : [],
+    attachmentRefs: attempt.attachmentRefs,
   });
 
   return {
@@ -358,6 +352,11 @@ export function WorkspaceDraftComposer({
         draftId,
       }),
     [draftId, serverId, tabId],
+  );
+  const returnToTab = useReturnToPaneTab();
+  const dictationTarget = useMemo<DictationTarget>(
+    () => ({ key: draftStoreKey, sendsTo: draftStoreKey, open: returnToTab }),
+    [draftStoreKey, returnToTab],
   );
   const draftInput = useAgentInputDraft({
     draftKey: draftStoreKey,
@@ -618,6 +617,7 @@ export function WorkspaceDraftComposer({
       <Composer
         agentId={tabId}
         serverId={serverId}
+        dictationTarget={dictationTarget}
         workspaceId={workspaceId}
         isPaneFocused={isPaneFocused}
         onSubmitMessage={handleSubmitNewChat}

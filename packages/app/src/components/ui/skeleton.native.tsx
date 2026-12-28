@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Animated, type StyleProp, type ViewStyle } from "react-native";
+import { useIndicatorMotion } from "@/components/indicator-motion";
 
 /** Opaque handle shared by a skeleton's shapes so they animate in lockstep. */
 class SkeletonPulseHandle {
@@ -23,9 +24,17 @@ export function useSkeletonPulse(): SkeletonPulseHandle {
     handleRef.current = new SkeletonPulseHandle(new Animated.Value(0));
   }
   const handle = handleRef.current;
+  // A closed drawer keeps its skeleton mounted, and a loop nobody sees still draws every frame.
+  const isMoving = useIndicatorMotion() === "moving";
 
   useEffect(() => {
     const value = SkeletonPulseHandle.valueOf(handle);
+    if (!isMoving) {
+      // Where the loop starts, so it does not jump when the panel is shown again. Not in the cleanup:
+      // on an unmount that would make a native node again that nothing drops.
+      value.setValue(0);
+      return;
+    }
     const animation = Animated.loop(
       Animated.sequence([
         Animated.timing(value, { toValue: 1, duration: 1000, useNativeDriver: true }),
@@ -34,7 +43,7 @@ export function useSkeletonPulse(): SkeletonPulseHandle {
     );
     animation.start();
     return () => animation.stop();
-  }, [handle]);
+  }, [handle, isMoving]);
 
   return handle;
 }

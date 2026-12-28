@@ -6,18 +6,21 @@ import type { SheetBackdropPress, SheetBackdropProps } from "./sheet-backdrop";
 
 export type { SheetBackdropPress, SheetBackdropProps };
 
-export function SheetBackdrop({ pressBehavior, onInertPress, ...props }: SheetBackdropProps) {
+export function SheetBackdrop({ pressBehavior, onPress, ...props }: SheetBackdropProps) {
   const { dismiss } = useBottomSheetModal();
   const { close } = useBottomSheet();
   const { t } = useTranslation();
   const handlePress = useCallback(() => {
+    if (pressBehavior === "none") {
+      onPress?.();
+      return;
+    }
     // A sheet that may veto its close slides itself down and lets its owner decide. The other
     // sheets ask the provider for the top modal, so a lower backdrop caught mid-transition still
     // dismisses the sheet the user sees.
-    if (pressBehavior === "none") onInertPress?.();
-    else if (pressBehavior === "close") close();
+    if (pressBehavior === "close") close();
     else dismiss();
-  }, [close, dismiss, onInertPress, pressBehavior]);
+  }, [close, dismiss, onPress, pressBehavior]);
 
   return (
     <View style={StyleSheet.absoluteFill}>

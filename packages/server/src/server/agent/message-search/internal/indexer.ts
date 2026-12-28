@@ -3,10 +3,10 @@ import {
   readTimelineMessageHead,
   readTimelineMessageHeads,
   readTimelineMessages,
+  searchableBlocks,
   type TimelineMessage,
   type TimelineMessageHead,
 } from "../../timeline/index.js";
-import { searchableBlocks } from "../../chat-search/index.js";
 import type { IndexedMessage, IndexedScope, MessageSearchStore } from "./store.js";
 
 const BATCH = 100;

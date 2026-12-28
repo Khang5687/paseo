@@ -79,9 +79,8 @@ afterEach(() => {
 
 it("keeps a closed drawer ready only once the host has listed the workspace", async () => {
   await show({ isWorkspaceActive: true });
-  await expect.poll(content).toBe("waits");
   await pass();
-  expect(content()).toBe("waits");
+  expect(content()).toBeNull();
 
   await listWorkspaces();
   await expect.poll(content, { timeout: 5000 }).toBe("ready");
@@ -90,9 +89,8 @@ it("keeps a closed drawer ready only once the host has listed the workspace", as
 it("does not keep the drawer of a workspace that is not on screen ready", async () => {
   await listWorkspaces();
   await show({ isWorkspaceActive: false });
-  await expect.poll(content).toBe("waits");
   await pass();
-  expect(content()).toBe("waits");
+  expect(content()).toBeNull();
 
   await show({ isWorkspaceActive: true });
   await expect.poll(content, { timeout: 5000 }).toBe("ready");

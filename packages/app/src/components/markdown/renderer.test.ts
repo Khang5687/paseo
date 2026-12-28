@@ -1,3 +1,4 @@
+import type { ReactElement } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toNativeLinkRecognition } from "react-native-enriched-markdown/src/utils/regexParser";
 import {
@@ -24,6 +25,8 @@ import {
 } from "@getpaseo/highlight/themes";
 import { darkTheme, lightTheme, type Theme } from "@/styles/theme";
 import { createMarkdownStyles } from "./styles";
+import { resolveHostImageContext } from "./renderer";
+import type { PlainFence } from "./fence/split";
 import {
   collectFileMentions,
   isRecognizedLink,
@@ -733,29 +736,30 @@ it("keeps explicit and inline-code links distinct when their URL strings match",
   });
 });
 
-it("extracts only Mermaid fences for the native diagram host", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const source =
-    "First.\n\n```ts\nconst n = 1;\n```\n\n```mermaid\ngraph TD\nA-->B\n```\n\n> Last.";
-  expect(splitNativeFences(source)).toEqual([
-    { kind: "markdown", id: "0", source: "First.\n\n```ts\nconst n = 1;\n```\n\n" },
-    { kind: "mermaid", id: "1", source: "graph TD\nA-->B" },
-    { kind: "markdown", id: "2", source: "\n\n> Last." },
-  ]);
-  expect(splitNativeFences("```md\n```mermaid\n```")).toEqual([
-    { kind: "markdown", id: "0", source: "```md\n```mermaid\n```" },
-  ]);
-});
+/** What a reply is cut into where nothing but its runnable fences leaves the text. */
+async function splitRunnable(source: string, fences: "none" | "every" | "tagged" = "every") {
+  const { splitCodeFences } = await import("./fence/split");
+  const { createCodeFenceRegistry } = await import("./fence/registry");
+  const { drawRunnableFence, drawRunnableTaggedFence } = await import("@/code-run/fence");
+  const drawPlainFence = { none: null, every: drawRunnableFence, tagged: drawRunnableTaggedFence };
+  return splitCodeFences(source, {
+    registry: createCodeFenceRegistry([]),
+    streaming: false,
+    drawPlainFence: drawPlainFence[fences],
+  }).map((segment) =>
+    segment.kind === "markdown"
+      ? segment.source
+      : (segment.element as ReactElement<PlainFence>).props,
+  );
+}
 
 it("extracts runnable shell fences only when the message can run them", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const { isRunnableShellFence } = await import("@/code-run/fence");
   const source = "Run:\n\n```bash\nnpm test\n```\n\n```ts\nconst n = 1;\n```\n\n```sh\n# note\n```";
-  expect(splitNativeFences(source)).toEqual([{ kind: "markdown", id: "0", source }]);
-  expect(splitNativeFences(source, isRunnableShellFence)).toEqual([
-    { kind: "markdown", id: "0", source: "Run:\n\n" },
-    { kind: "shell", id: "1", source: "npm test", language: "bash", meta: null },
-    { kind: "markdown", id: "2", source: "\n\n```ts\nconst n = 1;\n```\n\n```sh\n# note\n```" },
+  expect(await splitRunnable(source, "none")).toEqual([source]);
+  expect(await splitRunnable(source)).toEqual([
+    "Run:\n\n",
+    { code: "npm test", language: "bash", meta: null, phase: "complete" },
+    "\n\n```ts\nconst n = 1;\n```\n\n```sh\n# note\n```",
   ]);
 });
 
@@ -779,8 +783,6 @@ const shellFence = record({
 });
 
 it("rule: a command the agent gives him has its Run button, also when it is only the name of a file", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const { isRunnableShellFence } = await import("@/code-run/fence");
   await assertProperty(
     asyncProperty(array(shellFence, { minLength: 1, maxLength: 3 }), async (fences) => {
       const commands = fences.map(({ language, meta, marker, lines }) => ({
@@ -794,94 +796,44 @@ it("rule: a command the agent gives him has its Run button, also when it is only
           `C${index + 1}: what it does\n${marker}${language}${meta ? ` ${meta}` : ""}\n${code}\n${marker}`,
       );
       const shown = prepareMarkdownSource(reply.join("\n\n"), "/home/k/project").render();
-      const runnable = splitNativeFences(shown, isRunnableShellFence).flatMap((segment) =>
-        segment.kind === "shell" ? [[segment.language, segment.meta, segment.source]] : [],
+      const runnable = (await splitRunnable(shown)).filter((part) => typeof part !== "string");
+      expect(runnable).toEqual(
+        commands.map(({ language, meta, code }) => ({ language, meta, code, phase: "complete" })),
       );
-      expect(runnable).toEqual(commands.map(({ language, meta, code }) => [language, meta, code]));
     }),
   );
 });
 
 it("keeps a shell fence that holds only a script path runnable", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const { isRunnableShellFence } = await import("@/code-run/fence");
   const source =
     "C36: saves your key\n```bash host=srv_35EKhrgh8qqs\n/home/k/jobs/keys-and-restart.sh\n```";
   const shown = prepareMarkdownSource(source, "/home/k/project").render();
-  expect(splitNativeFences(shown, isRunnableShellFence)).toEqual([
-    { kind: "markdown", id: "0", source: "C36: saves your key\n" },
+  expect(await splitRunnable(shown)).toEqual([
+    "C36: saves your key\n",
     {
-      kind: "shell",
-      id: "1",
-      source: "/home/k/jobs/keys-and-restart.sh",
+      code: "/home/k/jobs/keys-and-restart.sh",
       language: "bash",
       meta: "host=srv_35EKhrgh8qqs",
+      phase: "complete",
     },
   ]);
 });
 
 it("extracts an untagged fence only when it reads as a command", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const { isRunnableShellFence } = await import("@/code-run/fence");
   const source = "Run this:\n```\nsudo bash /tmp/apply.sh\n```\n\nOutput:\n```\nDone in 3s.\n```";
-  expect(splitNativeFences(source, isRunnableShellFence)).toEqual([
-    { kind: "markdown", id: "0", source: "Run this:\n" },
-    { kind: "shell", id: "1", source: "sudo bash /tmp/apply.sh", language: "", meta: null },
-    { kind: "markdown", id: "2", source: "\n\nOutput:\n```\nDone in 3s.\n```" },
+  expect(await splitRunnable(source)).toEqual([
+    "Run this:\n",
+    { code: "sudo bash /tmp/apply.sh", language: "", meta: null, phase: "complete" },
+    "\n\nOutput:\n```\nDone in 3s.\n```",
   ]);
 });
 
 it("keeps a fence's host and folder, and web splits out only those fences", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const { isRunnableShellFence, isRunnableTaggedShellFence } = await import("@/code-run/fence");
   const tagged = "```bash host=mac cwd=~/src\nls\n```";
   const rest = "\n\n```bash\npwd\n```\n\n```mermaid\ngraph TD\n```";
-  const shell = {
-    kind: "shell",
-    id: "0",
-    source: "ls",
-    language: "bash",
-    meta: "host=mac cwd=~/src",
-  };
-  expect(splitNativeFences(tagged + rest, isRunnableShellFence)[0]).toEqual(shell);
-  expect(splitNativeFences(tagged + rest, isRunnableTaggedShellFence, { diagrams: false })).toEqual(
-    [shell, { kind: "markdown", id: "1", source: rest }],
-  );
-});
-
-it("keeps reference links available across native Mermaid boundaries", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const parts = splitNativeFences(
-    "[Before][file]\n\n```mermaid\ngraph TD\nA-->B\n```\n\n[After][file]\n\n[file]: src/file.ts",
-  );
-  for (const part of parts.filter((candidate) => candidate.kind === "markdown"))
-    expect(part.source).toContain("[file]: <src/file.ts>");
-});
-
-it("recognizes mixed-case Mermaid fence info and incomplete streaming fences", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  expect(splitNativeFences("```Mermaid title\ngraph TD\nA-->B")).toEqual([
-    { kind: "mermaid", id: "0", source: "graph TD\nA-->B" },
-  ]);
-});
-
-it("carries reference definitions nested in quotes across a diagram", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const parts = splitNativeFences(
-    "[open][file]\n\n```mermaid\ngraph TD\nA-->B\n```\n\n> [file]: src/file.ts",
-  );
-  expect(parts[0].source).toContain("[file]: <src/file.ts>");
-});
-
-it("keeps diagram identity when an earlier workspace image resolves", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const source = "![image](a.png)\n\n```mermaid\ngraph TD\nA-->B\n```";
-  const before = splitNativeFences(source).find((part) => part.kind === "mermaid");
-  const after = splitNativeFences(
-    source.replace("a.png", "file:///long/cache/path/image.png"),
-  ).find((part) => part.kind === "mermaid");
-  expect(before).toHaveProperty("id");
-  expect(after?.id).toBe(before?.id);
+  const shell = { code: "ls", language: "bash", meta: "host=mac cwd=~/src", phase: "complete" };
+  expect((await splitRunnable(tagged + rest))[0]).toEqual(shell);
+  expect(await splitRunnable(tagged + rest, "tagged")).toEqual([shell, rest]);
 });
 
 it("keeps workspace-relative hover titles on explicit absolute file links", () => {
@@ -1575,27 +1527,6 @@ it("retries transient image decoding failures instead of caching an unavailable 
   client.clear();
 });
 
-it("keeps the document's first reference definition across every native Mermaid segment", async () => {
-  const { splitNativeFences } = await import("./fence/segments");
-  const before = '[first]: /repo/first.ts "Original"\n\n';
-  const after = '\n\n[open][first]\n\n[first]: /repo/second.ts "Later"';
-  const source = `${before}\`\`\`mermaid\ngraph TD\nA-->B\n\`\`\`${after}`;
-  const firstDefinition = (markdown: string) =>
-    fromMarkdown(markdown).children.find((node) => node.type === "definition");
-  const canonical = firstDefinition(source);
-  const segments = splitNativeFences(source);
-  for (const segment of segments.filter((candidate) => candidate.kind === "markdown")) {
-    expect(firstDefinition(segment.source)).toMatchObject({
-      identifier: canonical?.identifier,
-      url: canonical?.url,
-      title: canonical?.title,
-    });
-  }
-  expect(segments[0].source.endsWith(before)).toBe(true);
-  expect(segments[2].source.endsWith(after)).toBe(true);
-  expect(segments[1]).toEqual({ kind: "mermaid", id: "1", source: "graph TD\nA-->B" });
-});
-
 it("reserves pending image geometry until decode succeeds and collapses only confirmed failures", () => {
   const source = "![Local](shot.png)\n\n![Remote](https://example.com/image.png)";
   const prepared = prepareMarkdownSource(source);
@@ -1781,6 +1712,105 @@ it("makes the web Markdown container selectable in Safari as well as unprefixed 
     userSelect: "text",
     WebkitUserSelect: "text",
   });
+});
+
+it("caches static markdown styles per theme and variant options", () => {
+  const darkRegular1 = createMarkdownStyles(darkTheme, {
+    compact: false,
+    muted: false,
+    blockGap: 16,
+  });
+  const darkRegular2 = createMarkdownStyles(darkTheme, {
+    compact: false,
+    muted: false,
+    blockGap: 16,
+  });
+  const darkCompact = createMarkdownStyles(darkTheme, {
+    compact: true,
+    muted: false,
+    blockGap: 16,
+  });
+  const darkCompactMuted = createMarkdownStyles(darkTheme, {
+    compact: true,
+    muted: true,
+    blockGap: 16,
+  });
+  const darkTightGap = createMarkdownStyles(darkTheme, {
+    compact: false,
+    muted: false,
+    blockGap: 12,
+  });
+  const lightRegular = createMarkdownStyles(lightTheme, {
+    compact: false,
+    muted: false,
+    blockGap: 16,
+  });
+  const clonedDark = createMarkdownStyles({ ...darkTheme }, { compact: false, blockGap: 16 });
+
+  expect(darkRegular2).toBe(darkRegular1);
+  expect(darkRegular2.markdownStyle).toBe(darkRegular1.markdownStyle);
+  expect(darkCompact).not.toBe(darkRegular1);
+  expect(darkCompactMuted).not.toBe(darkCompact);
+  expect(darkTightGap).not.toBe(darkRegular1);
+  expect(lightRegular).not.toBe(darkRegular1);
+  expect(clonedDark).not.toBe(darkRegular1);
+});
+
+it("resolves host workspaceRoot consistently for omitted, explicit undefined, and cross-host image contexts", () => {
+  const envClient = {
+    readFileConditional: async () => ({
+      status: "not_modified" as const,
+      kind: "image" as const,
+      path: "shot.png",
+      mime: "image/png",
+      size: 0,
+      modifiedAt: "2026-12-27T00:00:00.000Z",
+    }),
+  };
+  const environment = {
+    serverId: "srv_a",
+    workspaceRoot: "/repo-a",
+    workspace: undefined,
+    client: envClient as never,
+    onOpenWorkspaceFile: undefined,
+  };
+
+  // Omitted workspaceRoot inherits environment.workspaceRoot
+  const omitted = resolveHostImageContext("host", {}, environment);
+  expect(omitted.workspaceRoot).toBe("/repo-a");
+  expect(omitted.serverId).toBe("srv_a");
+  expect(omitted.client).toBeDefined();
+
+  // Explicit workspaceRoot: undefined also inherits environment.workspaceRoot (does not wipe fallback)
+  const explicitUndefined = resolveHostImageContext(
+    "host",
+    { serverId: "srv_a", workspaceRoot: undefined },
+    environment,
+  );
+  expect(explicitUndefined.workspaceRoot).toBe("/repo-a");
+  expect(explicitUndefined.serverId).toBe("srv_a");
+  expect(explicitUndefined.client).toBeDefined();
+
+  // Different host never inherits environment.workspaceRoot or environment.client
+  const crossHost = resolveHostImageContext(
+    "host",
+    { serverId: "srv_b", workspaceRoot: undefined },
+    environment,
+  );
+  expect(crossHost.workspaceRoot).toBeUndefined();
+  expect(crossHost.serverId).toBe("srv_b");
+  expect(crossHost.client).toBeUndefined();
+
+  // Explicit workspaceRoot override wins
+  const overridden = resolveHostImageContext(
+    "host",
+    { serverId: "srv_a", workspaceRoot: "/repo-override" },
+    environment,
+  );
+  expect(overridden.workspaceRoot).toBe("/repo-override");
+
+  // https-only strips host context
+  expect(resolveHostImageContext("https", { workspaceRoot: "/repo-a" }, environment)).toEqual({});
 });
 
 it.each([false, true])(

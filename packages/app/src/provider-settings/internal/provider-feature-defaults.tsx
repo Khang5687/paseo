@@ -8,10 +8,10 @@ import { FEATURE_DEFAULTS_CWD, FeatureDefaultRow } from "@/components/feature-de
 import { SettingsSection } from "@/components/settings";
 import { type ControlSize } from "@/components/ui/control-geometry";
 import { useToast } from "@/contexts/toast-context";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
 import { toErrorMessage } from "@/utils/error-messages";
 
@@ -28,22 +28,19 @@ export function ProviderFeatureDefaultsSection({
   const { t } = useTranslation();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsFeatureDefaults = useHostFeature(serverId, "providerFeatureDefaults");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const [savingFeatureId, setSavingFeatureId] = useState<string | null>(null);
 
-  const featuresQuery = useFetchQuery({
+  const featuresQuery = useHostQuery({
+    serverId,
     queryKey: ["providerFeatureDefaults", serverId, provider],
     dataShape: "value",
     staleTimeMs: 5 * 60 * 1000,
-    enabled: Boolean(client && isConnected && supportsFeatureDefaults),
+    enabled: supportsFeatureDefaults,
     retry: false,
-    queryFn: async () => {
-      if (!client) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
+    read: async (client) => {
       const payload = await client.listProviderFeatures({ provider, cwd: FEATURE_DEFAULTS_CWD });
       if (payload.error) {
         throw new Error(payload.error);
@@ -93,7 +90,7 @@ export function ProviderFeatureDefaultsSection({
             feature={feature}
             stored={featureDefaults[feature.id]}
             isFirst={index === 0}
-            disabled={savingFeatureId !== null}
+            disabled={!isConnected || savingFeatureId !== null}
             size={CONTROL_SIZE}
             onChange={handleChange}
           />

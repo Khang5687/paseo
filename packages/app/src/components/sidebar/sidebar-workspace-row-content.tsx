@@ -22,7 +22,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { OpenRowAnchor } from "@/components/sidebar/open-row-anchor";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
 
-import { type SidebarSurface, useSidebarSurface } from "@/components/sidebar/sidebar-row-backdrop";
+import { useSidebarSurfaceBackdrops } from "@/components/sidebar-surface";
 import { knockoutRing, type SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import {
   WorkspaceMetaRow,
@@ -672,8 +672,8 @@ function WorkspaceStatusIndicator({
 }
 
 function StatusDotOverlay({ dotColorStyle }: { dotColorStyle: ViewStyle }) {
-  const sidebarSurface = useSidebarSurface();
-  return <View style={[styles.statusDotOverlay(sidebarSurface), dotColorStyle]} />;
+  const sidebarBackdrop = useSidebarSurfaceBackdrops().base;
+  return <View style={[styles.statusDotOverlay(sidebarBackdrop), dotColorStyle]} />;
 }
 
 // A new main agent nobody has opened yet. Always visible (no hover), so phones see it too;
@@ -1119,7 +1119,7 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       justifyContent: "center",
     },
-    statusDotOverlay: (sidebar: SidebarSurface) => ({
+    statusDotOverlay: (sidebar: SidebarSurfaceBackdrop) => ({
       position: "absolute",
       right: 0,
       bottom: 0,

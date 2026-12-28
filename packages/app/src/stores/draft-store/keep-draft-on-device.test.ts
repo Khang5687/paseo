@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { keepDraftOnDevice, useDraftStore } from "./index";
-import { mergeDraftStoreStates, type DraftStoreState } from "./state";
+import { editDraftRecordText, mergeDraftStoreStates, type DraftStoreState } from "./state";
 
 const draftKey = buildDraftStoreKey({ serverId: "host", agentId: "tab", draftId: "draft" });
 const store = () => useDraftStore.getState();
@@ -41,6 +41,33 @@ function sendFirstMessage(): () => void {
   store().editDraftText({ draftKey, text: "" });
   return endKeeping;
 }
+
+it("words typed in another window while a send of an hour ran stay there", async () => {
+  store().editDraftText({ draftKey, text: "Hello" });
+  const written = store().drafts[draftKey];
+  await wait(1000);
+  store().editDraftText({ draftKey, text: "" });
+  const emptied = store().drafts[draftKey];
+  await wait(1000);
+  const typedThere = editDraftRecordText(emptied, "typed there", Date.now());
+  await wait(60 * 60 * 1000);
+  store().clearDraftInput({ draftKey, lifecycle: "sent" });
+  await wait(1000);
+
+  // The clean-up here leaves the mark for the other windows to read.
+  const mark = saved.at(-1);
+  expect(mark?.drafts[draftKey]?.lifecycle).toBe("sent");
+  const after = (record: DraftStoreState["drafts"][string]) =>
+    textOf(
+      mergeDraftStoreStates(
+        { drafts: { [draftKey]: record }, createModalDraft: null },
+        mark ?? { drafts: {}, createModalDraft: null },
+      ),
+    );
+  expect(after(typedThere)).toBe("typed there");
+  // A window that still shows the sent words drops them.
+  expect(after(written)).toBe("");
+});
 
 it("an app closed right after Send has every letter on the device, and an empty box until then", () => {
   sendFirstMessage()();

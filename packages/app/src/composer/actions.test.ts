@@ -30,6 +30,7 @@ import type {
   ForgeSearchItem,
   UploadedFileAttachment,
 } from "@getpaseo/protocol/messages";
+import type { StagedProviderSwitch } from "@/composer/provider-switch";
 import type {
   AttachmentMetadata,
   ComposerAttachment,
@@ -212,6 +213,7 @@ interface FakeSendCall {
   options: {
     messageId: string;
     activeTurnBehavior?: "interrupt" | "steer" | "queue";
+    providerSwitch?: StagedProviderSwitch;
     images?: Array<{ data: string; mimeType: string }>;
     attachments: AgentAttachment[];
   };
@@ -235,6 +237,9 @@ function createFakeSendClient(
     getLastServerInfoMessage: () => ({
       features: { uploadedImageAttachments: options.uploadedImageAttachments ?? true },
     }),
+    switchAgentProvider: () => Promise.reject(new Error("Unexpected provider switch")),
+    switchAgentProviderAndSendLegacy: () => Promise.reject(new Error("Unexpected provider switch")),
+    listAgentQueue: async () => ({ items: [] }),
     sendAgentMessage: async (agentId, text, opts) => {
       const call = { agentId, text, options: opts };
       calls.push(call);
@@ -1511,28 +1516,22 @@ describe("enqueueComposerAgentMessage", () => {
 
   it("queues a staged provider switch with the message so the host runs it on that provider", async () => {
     const client = createFakeSendClient();
-    const switches: unknown[] = [];
     let queuedSwitches = 0;
+    const stagedProviderSwitch = {
+      provider: "codex",
+      model: "gpt-5.4",
+      modeId: "auto",
+      thinkingOptionId: null,
+      providerOptions: { fast_mode: true },
+    };
 
     const input: Parameters<typeof enqueueComposerAgentMessage>[0] = {
-      client: {
-        ...client,
-        switchAgentProvider: async (agentId, options) => {
-          switches.push({ agentId, options });
-          return {};
-        },
-      },
+      client,
       agentId: "agent",
       text: "do Z",
       attachments: [{ kind: "image", metadata: imageWithId("img-switch") }],
       uploadImages: passthroughUploadImages,
-      stagedProviderSwitch: {
-        provider: "codex",
-        model: "gpt-5.4",
-        modeId: "auto",
-        thinkingOptionId: null,
-        providerOptions: { fast_mode: true },
-      },
+      stagedProviderSwitch,
       onProviderSwitchQueued: () => {
         queuedSwitches += 1;
       },
@@ -1546,19 +1545,14 @@ describe("enqueueComposerAgentMessage", () => {
     });
 
     expect(queuedSwitches).toBe(1);
-    expect(client.calls).toEqual([]);
-    expect(switches).toEqual([
+    expect(client.calls).toEqual([
       {
         agentId: "agent",
+        text: "do Z",
         options: {
-          provider: "codex",
-          model: "gpt-5.4",
-          modeId: "auto",
-          thinkingOptionId: null,
-          providerOptions: { fast_mode: true },
-          text: "do Z",
           messageId: expect.any(String),
           activeTurnBehavior: "queue",
+          providerSwitch: stagedProviderSwitch,
           attachments: [expect.objectContaining({ id: "upload_img-switch", role: "image" })],
           attachmentRefs: [{ attachmentIndex: 0, label: "Image #1" }],
         },
@@ -1768,10 +1762,7 @@ describe("attachments restored from a queued message", () => {
 
   it("clears the optimistic timeline bubble and settles staged switch via queued callback when a direct provider switch is queued", async () => {
     const client = createFakeSendClient();
-    client.switchAgentProvider = async () => ({
-      deliveryStatus: "queued",
-      agent: undefined,
-    });
+    client.switchAgentProviderAndSendLegacy = async () => ({ deliveryStatus: "queued" });
     const stream = createFakeStream();
     let committed = 0;
     let queued = 0;

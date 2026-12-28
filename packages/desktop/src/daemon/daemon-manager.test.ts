@@ -13,6 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDesktopAttachmentManager } from "../features/attachments";
+import type { OutputMuteController } from "../features/output-mute/index";
 import { DEFAULT_DESKTOP_SETTINGS } from "../settings/desktop-settings";
 import { ExternalCliCommandError } from "./cli/external";
 import {
@@ -48,6 +49,7 @@ const mocks = vi.hoisted(() => ({
     env: {},
   })),
   spawnProcess: vi.fn(),
+  stopDaemonInstance: vi.fn(),
   logInfo: vi.fn(),
   logError: vi.fn(),
   appLogPath: "",
@@ -85,6 +87,7 @@ vi.mock("electron-log/main", () => ({
 vi.mock("@getpaseo/server/daemon-control", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   spawnProcess: mocks.spawnProcess,
+  stopDaemonInstance: mocks.stopDaemonInstance,
 }));
 
 vi.mock("../settings/desktop-settings-electron.js", () => ({
@@ -165,6 +168,7 @@ describe("daemon-manager commands", () => {
     mocks.createNodeEntrypointInvocation.mockReset();
     mocks.createNodeEntrypointInvocation.mockReturnValue({ command: "node", args: [], env: {} });
     mocks.spawnProcess.mockReset();
+    mocks.stopDaemonInstance.mockReset();
     mocks.logInfo.mockReset();
     mocks.logError.mockReset();
     mocks.getElectronLogFile.mockReset();
@@ -180,6 +184,11 @@ describe("daemon-manager commands", () => {
     rmSync(fixtureRoot, { recursive: true, force: true });
   });
 
+  const noopOutputMute: OutputMuteController = {
+    setWindowDesired: async () => {},
+    restoreAll: async () => {},
+  };
+
   it("rule: opening the app never stops a daemon my own launcher runs, whatever its version", async () => {
     const part = integer({ min: 0, max: 30 });
     const daemon = record({
@@ -190,7 +199,9 @@ describe("daemon-manager commands", () => {
     await assertProperty(
       asyncProperty(daemon, async (running) => {
         runLaunchedDaemon(running);
-        const status = await createDaemonCommandHandlers().start_desktop_daemon().catch(String);
+        const status = await createDaemonCommandHandlers({ outputMute: noopOutputMute })
+          .start_desktop_daemon()
+          .catch(String);
         const asked = mocks.runExternalCliJsonCommand.mock.calls.flat(2);
         expect(asked).not.toContain("stop");
         expect(status).toMatchObject({
@@ -206,7 +217,7 @@ describe("daemon-manager commands", () => {
       mocks.appLogPath,
       Array.from({ length: 105 }, (_value, index) => `main log line ${index + 1}`).join("\n"),
     );
-    const handlers = createDaemonCommandHandlers();
+    const handlers = createDaemonCommandHandlers({ outputMute: noopOutputMute });
 
     expect(handlers.desktop_app_logs()).toEqual({
       logPath: mocks.appLogPath,
@@ -217,7 +228,9 @@ describe("daemon-manager commands", () => {
   });
 
   it("exposes updater diagnostics through the desktop command boundary", () => {
-    const diagnostics = createDaemonCommandHandlers().desktop_update_diagnostics();
+    const diagnostics = createDaemonCommandHandlers({
+      outputMute: noopOutputMute,
+    }).desktop_update_diagnostics();
 
     expect(diagnostics).toMatchObject({
       platform: process.platform,
@@ -239,7 +252,9 @@ describe("daemon-manager commands", () => {
       connectedDaemon: "not_probed",
     });
 
-    const status = await createDaemonCommandHandlers().desktop_daemon_status();
+    const status = await createDaemonCommandHandlers({
+      outputMute: noopOutputMute,
+    }).desktop_daemon_status();
 
     expect(status).toMatchObject({ serverId: "", status: "stopped", pid: null });
     expect(mocks.runExternalCliJsonCommand).not.toHaveBeenCalled();
@@ -257,7 +272,9 @@ describe("daemon-manager commands", () => {
     };
     writeFileSync(path.join(mocks.paseoHome, "paseo.pid"), JSON.stringify(instance));
     mocks.runExternalCliJsonCommand.mockResolvedValue({ ...instance, localDaemon: "running" });
-    const status = await createDaemonCommandHandlers().desktop_daemon_status();
+    const status = await createDaemonCommandHandlers({
+      outputMute: noopOutputMute,
+    }).desktop_daemon_status();
     expect(status.listen).toBe(instance.listen);
     expect(status.ownerEndpoint).toBe(instance.ownerEndpoint);
     mocks.runExternalCliJsonCommand.mockResolvedValue({
@@ -265,7 +282,9 @@ describe("daemon-manager commands", () => {
       ownerEndpoint: undefined,
       localDaemon: "running",
     });
-    const older = await createDaemonCommandHandlers().desktop_daemon_status();
+    const older = await createDaemonCommandHandlers({
+      outputMute: noopOutputMute,
+    }).desktop_daemon_status();
     expect(older.ownerEndpoint).toBeUndefined();
     expect(older.listen).toBe(instance.listen);
   });
@@ -273,7 +292,9 @@ describe("daemon-manager commands", () => {
     mkdirSync(mocks.paseoHome);
     writeFileSync(path.join(mocks.paseoHome, "paseo.pid"), "garbage");
 
-    const status = await createDaemonCommandHandlers().desktop_daemon_status();
+    const status = await createDaemonCommandHandlers({
+      outputMute: noopOutputMute,
+    }).desktop_daemon_status();
 
     expect(status).toMatchObject({ serverId: "", status: "errored", pid: null });
     expect(status.error).toBeTruthy();
@@ -311,7 +332,9 @@ describe("daemon-manager commands", () => {
       throw new ExternalCliCommandError("connect ECONNREFUSED", { code: "DAEMON_UNREACHABLE" });
     });
 
-    const status = await createDaemonCommandHandlers().start_desktop_daemon();
+    const status = await createDaemonCommandHandlers({
+      outputMute: noopOutputMute,
+    }).start_desktop_daemon();
 
     expect(status).toMatchObject({ status: "running", serverId: "srv_mac", version: "1.2.2" });
     expect(mocks.runExternalCliJsonCommand.mock.calls.map(([args]) => args[1])).not.toContain(
@@ -339,7 +362,7 @@ describe("daemon-manager commands", () => {
 
     mocks.settingsError = new SyntaxError("Unexpected token } in JSON");
     try {
-      await createDaemonCommandHandlers().check_app_update({
+      await createDaemonCommandHandlers({ outputMute: noopOutputMute }).check_app_update({
         intent: "manual",
         releaseChannel: "nightly",
       });
@@ -349,14 +372,16 @@ describe("daemon-manager commands", () => {
         intent: "manual",
       });
 
-      await createDaemonCommandHandlers().check_app_update({ intent: "automatic" });
+      await createDaemonCommandHandlers({ outputMute: noopOutputMute }).check_app_update({
+        intent: "automatic",
+      });
       expect(mocks.checkForAppUpdate).toHaveBeenLastCalledWith({
         currentVersion: "1.2.3",
         releaseChannel: "stable",
         intent: "automatic",
       });
 
-      await createDaemonCommandHandlers().install_app_update({});
+      await createDaemonCommandHandlers({ outputMute: noopOutputMute }).install_app_update({});
       expect(mocks.downloadAndInstallUpdate).toHaveBeenLastCalledWith(
         { currentVersion: "1.2.3", releaseChannel: "stable" },
         expect.any(Function),
@@ -366,6 +391,89 @@ describe("daemon-manager commands", () => {
       consoleWarn.mockRestore();
     }
   }, 15_000);
+
+  it("awaits outputMute.restoreAll() before stopping the daemon on install_app_update", async () => {
+    mkdirSync(mocks.paseoHome);
+    const instance = {
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      hostname: hostname(),
+      uid: process.getuid?.() ?? 0,
+      listen: "127.0.0.1:6799",
+      desktopManaged: true,
+    };
+    writeFileSync(path.join(mocks.paseoHome, "paseo.pid"), JSON.stringify(instance));
+
+    const events: string[] = [];
+    let markRestoreStarted!: () => void;
+    const restoreStarted = new Promise<void>((resolve) => {
+      markRestoreStarted = resolve;
+    });
+    let releaseRestore!: () => void;
+    const restoreDone = new Promise<void>((resolve) => {
+      releaseRestore = resolve;
+    });
+    mocks.stopDaemonInstance.mockImplementation(async () => {
+      events.push("stop-daemon");
+      return { action: "stopped", pid: instance.pid, forced: false, usedLifecycleRpc: true };
+    });
+    mocks.downloadAndInstallUpdate.mockImplementation(
+      async (_input: unknown, onBeforeQuit?: () => Promise<void>) => {
+        await onBeforeQuit?.();
+        events.push("quit-and-install");
+        return { installed: true, version: "1.2.4", message: "Update downloaded." };
+      },
+    );
+
+    const handlers = createDaemonCommandHandlers({
+      outputMute: {
+        setWindowDesired: async () => {},
+        restoreAll: async () => {
+          events.push("restore-mute:start");
+          markRestoreStarted();
+          await restoreDone;
+          events.push("restore-mute:done");
+        },
+      },
+    });
+
+    const installPromise = handlers.install_app_update({});
+    await restoreStarted;
+    expect(events).toEqual(["restore-mute:start"]);
+
+    releaseRestore();
+    await installPromise;
+    expect(events).toEqual([
+      "restore-mute:start",
+      "restore-mute:done",
+      "stop-daemon",
+      "quit-and-install",
+    ]);
+  });
+
+  it("registers set_output_mute_desired keyed on senderWebContentsId", async () => {
+    const calls: string[] = [];
+    const handlers = createDaemonCommandHandlers({
+      outputMute: {
+        setWindowDesired: async (windowId, muted) => {
+          calls.push(`desired:${windowId}:${muted}`);
+        },
+        restoreAll: async () => {
+          calls.push("restoreAll");
+        },
+      },
+    });
+
+    await handlers.set_output_mute_desired?.(
+      { muted: true, windowId: 999 },
+      { senderWebContentsId: 7 },
+    );
+    await handlers.set_output_mute_desired?.(
+      { muted: false, windowId: 999 },
+      { senderWebContentsId: 7 },
+    );
+    expect(calls).toEqual(["desired:7:true", "desired:7:false"]);
+  });
 });
 
 describe("desktop stops and terminals", () => {
@@ -508,7 +616,13 @@ describe("desktop stops and terminals", () => {
       const attachments = createDesktopAttachmentManager();
       attachments.registerWindow(10);
       attachments.registerWindow(20);
-      const handlers = createDaemonCommandHandlers({ attachments });
+      const handlers = createDaemonCommandHandlers({
+        attachments,
+        outputMute: {
+          setWindowDesired: async () => {},
+          restoreAll: async () => {},
+        },
+      });
 
       const written = (await handlers.write_attachment_bytes(
         { attachmentId: "att_win10", bytes: new Uint8Array([1, 2, 3]), extension: ".png" },

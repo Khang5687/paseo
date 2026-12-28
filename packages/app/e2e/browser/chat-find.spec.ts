@@ -27,6 +27,12 @@ import {
   expectPromptsDrawnByPlugin,
   withPromptTimelinePlugin,
 } from "../support/helpers/plugin-timeline";
+import {
+  chatFindQuery,
+  chatFindStatus,
+  expectChatFindHighlight,
+  openChatFind,
+} from "../support/helpers/chat-find";
 
 const MAC_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -51,74 +57,28 @@ const TALL_RESPONSE = Array.from({ length: 30 }, (_, index) => {
   return `Paragraph ${index}. ${PARAGRAPH_PADDING}`;
 }).join("\n\n");
 
-function query(page: Page) {
-  return page.getByRole("textbox", { name: "Find in this chat", exact: true });
-}
-function status(page: Page) {
-  return page.getByRole("status", { name: "Find matches" });
-}
-async function openChatFind(page: Page) {
-  await page.getByTestId("assistant-message").filter({ visible: true }).last().click();
-  await page.keyboard.press("ControlOrMeta+f");
-  await expect(query(page)).toBeFocused();
-}
 async function searchChat(page: Page, text: string) {
   await openChatFind(page);
-  await query(page).fill(text);
-}
-async function expectHighlight(page: Page, text: string) {
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const entries = Array.from(CSS.highlights.entries()).filter(([name]) =>
-          name.startsWith("paseo-chat-find-"),
-        );
-        const texts: string[] = [];
-        for (const [, highlight] of entries) {
-          for (const range of highlight) texts.push(range.toString());
-        }
-        return texts;
-      }),
-    )
-    .toEqual([text]);
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const entry = Array.from(CSS.highlights.entries()).find(([name]) =>
-          name.startsWith("paseo-chat-find-"),
-        );
-        const range = entry && Array.from(entry[1])[0];
-        if (!(range instanceof Range)) return false;
-        const rect = range.getBoundingClientRect();
-        const row = range.startContainer.parentElement?.closest(
-          '[data-testid="agent-chat-scroll"]',
-        );
-        const viewport = row?.getBoundingClientRect();
-        return (
-          !!viewport && rect.height > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom
-        );
-      }),
-    )
-    .toBe(true);
+  await chatFindQuery(page).fill(text);
 }
 async function nextMatch(page: Page) {
-  await query(page).press("Enter");
+  await chatFindQuery(page).press("Enter");
 }
 async function previousMatch(page: Page) {
-  await query(page).press("Shift+Enter");
+  await chatFindQuery(page).press("Shift+Enter");
 }
 async function expectFindStatus(page: Page, search: string, matches: string) {
-  await query(page).fill(search);
-  await expect(status(page)).toHaveText(matches, { timeout: 15_000 });
+  await chatFindQuery(page).fill(search);
+  await expect(chatFindStatus(page)).toHaveText(matches, { timeout: 15_000 });
 }
 async function expectNextMatch(page: Page, matches: string, highlighted: string) {
   await nextMatch(page);
-  await expect(status(page)).toHaveText(matches);
-  await expectHighlight(page, highlighted);
+  await expect(chatFindStatus(page)).toHaveText(matches);
+  await expectChatFindHighlight(page, highlighted);
 }
 async function closeFind(page: Page) {
-  await query(page).press("Escape");
-  await expect(query(page)).toHaveCount(0);
+  await chatFindQuery(page).press("Escape");
+  await expect(chatFindQuery(page)).toHaveCount(0);
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -154,17 +114,17 @@ test("keeps keyboard scrolling the chat after closing Find", async ({ page }, te
     await openAgentRoute(page, agent);
     await expect(page.getByTestId("assistant-message").first()).toBeVisible();
     await searchChat(page, "Closing paragraph");
-    await expectHighlight(page, "Closing paragraph");
+    await expectChatFindHighlight(page, "Closing paragraph");
     await waitForTimelineGeometryToSettle(page);
     await closeFind(page);
     await expectChatKeyboardScroll(page, "PageUp");
     await page.screenshot({ path: testInfo.outputPath("chat-after-find-page-up.png") });
     await expectChatKeyboardScroll(page, "PageDown");
     await searchChat(page, "Closing paragraph");
-    await expectHighlight(page, "Closing paragraph");
+    await expectChatFindHighlight(page, "Closing paragraph");
     await waitForTimelineGeometryToSettle(page);
     await page.getByRole("button", { name: "Close Find", exact: true }).click();
-    await expect(query(page)).toHaveCount(0);
+    await expect(chatFindQuery(page)).toHaveCount(0);
     await expectChatKeyboardScroll(page, "PageUp");
   } finally {
     await agent.cleanup();
@@ -186,11 +146,11 @@ test("the phone's chat menu opens find on the open chat", async ({ page }, testI
     await page.getByTestId("workspace-header-menu-trigger").click();
     await expect(page.getByTestId("workspace-header-find")).toHaveText("Find in this chat");
     await page.getByTestId("workspace-header-find").click();
-    await expect(query(page)).toBeInViewport({ ratio: 1 });
-    await expect(query(page)).toBeFocused();
-    await query(page).fill("Closing paragraph");
-    await expect(status(page)).toHaveText("1 of 1");
-    await expectHighlight(page, "Closing paragraph");
+    await expect(chatFindQuery(page)).toBeInViewport({ ratio: 1 });
+    await expect(chatFindQuery(page)).toBeFocused();
+    await chatFindQuery(page).fill("Closing paragraph");
+    await expect(chatFindStatus(page)).toHaveText("1 of 1");
+    await expectChatFindHighlight(page, "Closing paragraph");
     await page.screenshot({ path: testInfo.outputPath("chat-find-phone-menu.png") });
   } finally {
     await agent.cleanup();
@@ -224,26 +184,26 @@ test("loads older history through prompt navigation and finds repeated rendered 
     );
     expect(ownRules).toBe(0);
     await searchChat(page, "hello world");
-    await expectHighlight(page, "hello world");
+    await expectChatFindHighlight(page, "hello world");
     // The newest match is loaded already.
-    await expect(status(page)).toHaveText("1 of 90");
+    await expect(chatFindStatus(page)).toHaveText("1 of 90");
     await page.screenshot({ path: testInfo.outputPath("chat-find-highlight.png") });
     await nextMatch(page);
-    await expect(status(page)).toHaveText("2 of 90");
-    await expectHighlight(page, "hello world");
+    await expect(chatFindStatus(page)).toHaveText("2 of 90");
+    await expectChatFindHighlight(page, "hello world");
     await previousMatch(page);
-    await expect(status(page)).toHaveText("1 of 90");
+    await expect(chatFindStatus(page)).toHaveText("1 of 90");
     // One more step down starts over at the oldest match, whose page has to be loaded.
     await previousMatch(page);
-    await expect(status(page)).toHaveText("90 of 90");
-    await expectHighlight(page, "hello world");
+    await expect(chatFindStatus(page)).toHaveText("90 of 90");
+    await expectChatFindHighlight(page, "hello world");
     expect(jumps.requests()[0]).toMatchObject({ limit: 40, mergeWindow: true });
-    await query(page).fill("hello & world");
-    await expectHighlight(page, "hello & world");
-    await query(page).fill("a.b");
-    await expectHighlight(page, "a.b");
-    await query(page).fill("Prompt number 0");
-    await expectHighlight(page, "Prompt number 0");
+    await chatFindQuery(page).fill("hello & world");
+    await expectChatFindHighlight(page, "hello & world");
+    await chatFindQuery(page).fill("a.b");
+    await expectChatFindHighlight(page, "a.b");
+    await chatFindQuery(page).fill("Prompt number 0");
+    await expectChatFindHighlight(page, "Prompt number 0");
     await closeFind(page);
   } finally {
     await agent.cleanup();
@@ -288,8 +248,8 @@ test("counts and steps through every match in the chat, not just the selected me
     await expect(page.getByTestId("assistant-message").first()).toBeVisible();
     // One hit in the prompt and two in the reply: three across the chat.
     await searchChat(page, "scope-needle");
-    await expect(status(page)).toHaveText("1 of 3");
-    await expectHighlight(page, "scope-needle");
+    await expect(chatFindStatus(page)).toHaveText("1 of 3");
+    await expectChatFindHighlight(page, "scope-needle");
     await expectHighlightedMessage(page, "assistant-message");
     await page.screenshot({ path: testInfo.outputPath("chat-find-across-messages.png") });
     await expectNextMatch(page, "2 of 3", "scope-needle");
@@ -300,14 +260,14 @@ test("counts and steps through every match in the chat, not just the selected me
     await expectNextMatch(page, "1 of 3", "scope-needle");
     await expectHighlightedMessage(page, "assistant-message");
     await previousMatch(page);
-    await expect(status(page)).toHaveText("3 of 3");
-    await expectHighlight(page, "scope-needle");
+    await expect(chatFindStatus(page)).toHaveText("3 of 3");
+    await expectChatFindHighlight(page, "scope-needle");
     await expectHighlightedMessage(page, "user-message");
     // The up arrow goes the way Enter does, to the older match.
     await previousMatch(page);
-    await expect(status(page)).toHaveText("2 of 3");
+    await expect(chatFindStatus(page)).toHaveText("2 of 3");
     await page.getByRole("button", { name: "Next match", exact: true }).click();
-    await expect(status(page)).toHaveText("3 of 3");
+    await expect(chatFindStatus(page)).toHaveText("3 of 3");
     await expectHighlightedMessage(page, "user-message");
     await closeFind(page);
   } finally {
@@ -330,9 +290,9 @@ test("finds text in a prompt a timeline plugin draws", async ({ page }, testInfo
       await approveClientPluginsInUi(page, [PROMPT_PLUGIN_ID]);
       await expectPromptsDrawnByPlugin(page);
       await openChatFind(page);
-      await query(page).fill("scope-needle");
-      await expect(status(page)).toHaveText("1 of 3");
-      await expectHighlight(page, "scope-needle");
+      await chatFindQuery(page).fill("scope-needle");
+      await expect(chatFindStatus(page)).toHaveText("1 of 3");
+      await expectChatFindHighlight(page, "scope-needle");
       await expectHighlightedMessage(page, "assistant-message");
       await expectNextMatch(page, "2 of 3", "scope-needle");
       await expectNextMatch(page, "3 of 3", "scope-needle");
@@ -360,19 +320,19 @@ test("rejects invisible source matches and ignores a late reply after closing", 
     await openAgentRoute(page, agent);
     await expect(page.getByTestId("assistant-message").first()).toBeVisible();
     await searchChat(page, "hidden-destination");
-    await expect(status(page)).toHaveText("No matches");
-    await query(page).fill("first cell second cell");
-    await expect(status(page)).toHaveText("No matches");
+    await expect(chatFindStatus(page)).toHaveText("No matches");
+    await chatFindQuery(page).fill("first cell second cell");
+    await expect(chatFindStatus(page)).toHaveText("No matches");
     gate.holdNextServerMessage("agent.timeline.search.response");
-    await query(page).fill("hello world");
+    await chatFindQuery(page).fill("hello world");
     // The loaded match shows without the host; the count may still grow.
-    await expect(status(page)).toHaveText("1 of 2+");
-    await expectHighlight(page, "hello world");
+    await expect(chatFindStatus(page)).toHaveText("1 of 2+");
+    await expectChatFindHighlight(page, "hello world");
     await gate.waitForHeldServerMessage("agent.timeline.search.response");
     await closeFind(page);
     gate.releaseHeldServerMessage("agent.timeline.search.response");
     await searchChat(page, "a.b");
-    await expectHighlight(page, "a.b");
+    await expectChatFindHighlight(page, "a.b");
     await closeFind(page);
   } finally {
     await agent.cleanup();
@@ -394,10 +354,10 @@ test("finds loaded text while disconnected, says so, and recovers with Retry", a
     await gate.drop();
     await expectReconnectingToastVisible(page);
     await searchChat(page, "not in this chat");
-    await expect(status(page)).toHaveText("Failed");
-    await query(page).fill("hello world");
-    await expect(status(page)).toHaveText("1 of 2+");
-    await expectHighlight(page, "hello world");
+    await expect(chatFindStatus(page)).toHaveText("Failed");
+    await chatFindQuery(page).fill("hello world");
+    await expect(chatFindStatus(page)).toHaveText("1 of 2+");
+    await expectChatFindHighlight(page, "hello world");
     await expect(
       page.getByText("Could not search this chat. Check the host connection and retry.", {
         exact: true,
@@ -407,8 +367,8 @@ test("finds loaded text while disconnected, says so, and recovers with Retry", a
     gate.restore();
     await expectReconnectingToastGone(page);
     await page.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(status(page)).toHaveText("1 of 2");
-    await expectHighlight(page, "hello world");
+    await expect(chatFindStatus(page)).toHaveText("1 of 2");
+    await expectChatFindHighlight(page, "hello world");
   } finally {
     await agent.cleanup();
   }
@@ -461,7 +421,7 @@ test("finds a hit in a message that streamed while the chat was open", async ({ 
     await expectFindStatus(page, "beta-needle", "1 of 1");
     // One message, two paragraphs, one count across both.
     await expectFindStatus(page, "pair-needle", "1 of 2");
-    await expectHighlight(page, "pair-needle");
+    await expectChatFindHighlight(page, "pair-needle");
     await expectNextMatch(page, "2 of 2", "pair-needle");
     await closeFind(page);
   } finally {
@@ -506,7 +466,7 @@ test("counts every occurrence of a virtualized message and steps between them", 
   try {
     await openChatFind(page);
     await expectFindStatus(page, "span-needle", `1 of ${VIRTUALIZED_TURN_COUNT * 2}`);
-    await expectHighlight(page, "span-needle");
+    await expectChatFindHighlight(page, "span-needle");
     await expectNextMatch(page, `2 of ${VIRTUALIZED_TURN_COUNT * 2}`, "span-needle");
     await closeFind(page);
   } finally {
@@ -532,7 +492,7 @@ test("finds text beyond the normal render cap and restores the cap when Find clo
     await expect(message).toBeVisible();
     await expect(message).not.toContainText(tail);
     await searchChat(page, tail);
-    await expectHighlight(page, tail);
+    await expectChatFindHighlight(page, tail);
     await closeFind(page);
     await expect(message).not.toContainText(tail);
     await expect(message.getByTestId("assistant-message-capped-notice")).toBeVisible();
@@ -576,7 +536,7 @@ async function expectControlFStaysInComposer(page: Page) {
   await expect
     .poll(() => recordedComposerFindKeydown(page))
     .toEqual([{ key: "f", defaultPrevented: false }]);
-  await expect(query(page)).toHaveCount(0);
+  await expect(chatFindQuery(page)).toHaveCount(0);
   await expectComposerFocused(page);
   await expectComposerText(page, "Keep this draft");
 }
@@ -637,7 +597,7 @@ async function recordedComposerFindKeydown(page: Page): Promise<RecordedKeydown[
 
 async function openFindFromComposer(page: Page, shortcut: string) {
   await page.keyboard.press(shortcut);
-  await expect(query(page)).toBeFocused();
+  await expect(chatFindQuery(page)).toBeFocused();
 }
 
 async function searchFromComposerWithoutLosingDraft(page: Page, shortcut: string) {
@@ -645,22 +605,22 @@ async function searchFromComposerWithoutLosingDraft(page: Page, shortcut: string
   await expectComposerFocused(page);
   await openFindFromComposer(page, shortcut);
   await expectComposerText(page, "Keep this draft");
-  await query(page).fill("hello world");
-  await expectHighlight(page, "hello world");
+  await chatFindQuery(page).fill("hello world");
+  await expectChatFindHighlight(page, "hello world");
 }
 
 async function refocusFindAndReplaceQuery(page: Page, shortcut: string) {
   await composerLocator(page).click();
   await expectComposerFocused(page);
   await openFindFromComposer(page, shortcut);
-  await expect(query(page)).toHaveValue("hello world");
+  await expect(chatFindQuery(page)).toHaveValue("hello world");
   await expectComposerText(page, "Keep this draft");
   await page.keyboard.type("a.b");
-  await expect(query(page)).toHaveValue("a.b");
-  await expectHighlight(page, "a.b");
+  await expect(chatFindQuery(page)).toHaveValue("a.b");
+  await expectChatFindHighlight(page, "a.b");
   await typeInTheSameTaskAsShortcut(page, shortcut, "x");
   await page.keyboard.type(".y");
-  await expect(query(page)).toHaveValue("x.y");
+  await expect(chatFindQuery(page)).toHaveValue("x.y");
 }
 
 /**
@@ -686,14 +646,14 @@ async function typeInTheSameTaskAsShortcut(page: Page, shortcut: string, text: s
     },
     { metaKey: shortcut.startsWith("Meta"), typed: text },
   );
-  await expect(query(page)).toBeFocused();
+  await expect(chatFindQuery(page)).toBeFocused();
 }
 
 async function expectCommandCenterOwnsFindShortcut(page: Page, shortcut: string) {
   await openCommandCenter(page);
   await page.keyboard.press(shortcut);
   await expect(page.getByTestId("command-center-panel")).toBeVisible();
-  await expect(query(page)).toHaveCount(0);
+  await expect(chatFindQuery(page)).toHaveCount(0);
   await closeCommandCenter(page);
 }
 
@@ -714,15 +674,15 @@ test("the magnifier after a phone's chat title opens find", async ({ page }, tes
     const messageBox = page.getByTestId("message-input-root").filter({ visible: true });
     await expect(messageBox).toHaveCount(1);
     await findInTitle.click();
-    await expect(query(page)).toBeInViewport({ ratio: 1 });
-    await expect(query(page)).toBeFocused();
+    await expect(chatFindQuery(page)).toBeInViewport({ ratio: 1 });
+    await expect(chatFindQuery(page)).toBeFocused();
     // The keyboard is up now, and the message box under it would leave the chat a few lines.
     await expect(messageBox).toHaveCount(0);
     await page.keyboard.type("Closing paragraph");
-    await expect(status(page)).toHaveText("1 of 1");
-    await expectHighlight(page, "Closing paragraph");
+    await expect(chatFindStatus(page)).toHaveText("1 of 1");
+    await expectChatFindHighlight(page, "Closing paragraph");
     await page.screenshot({ path: testInfo.outputPath("chat-find-phone-title.png") });
-    await query(page).blur();
+    await chatFindQuery(page).blur();
     await expect(messageBox).toHaveCount(1);
 
     // A wide window with a mouse has Cmd+F / Ctrl+F instead.

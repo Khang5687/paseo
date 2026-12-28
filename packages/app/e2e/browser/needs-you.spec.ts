@@ -90,7 +90,7 @@ async function answerAndSend(page: Page, { alpha, beta }: Seeded, tap: boolean) 
   await expect
     .poll(() => readClipboard(page))
     .toMatch(
-      /^[^\n]+ › [^\n]+\nQ200 \(Alpha colors\) yes: the agent's pick "blue"\n\n[^\n]+ › [^\n]+\nQ300 /,
+      /^[^\n]+ › [^\n]+\nQ200 \(Alpha colors\) go with the agent's pick "blue"\n\n[^\n]+ › [^\n]+\nQ300 /,
     );
   const copiedText = await readClipboard(page);
   expect(copiedText).toContain("Q300 (Beta layout) cards in a list");
@@ -110,7 +110,7 @@ async function answerAndSend(page: Page, { alpha, beta }: Seeded, tap: boolean) 
 async function expectOwnAnswersOnly(page: Page, { alpha, beta }: Seeded) {
   await openAgentRoute(page, alpha);
   const alphaSent = page.getByTestId("user-message").filter({ hasText: "Q200" });
-  await expect(alphaSent).toContainText('Q200 (Alpha colors) yes: the agent\'s pick "blue"', {
+  await expect(alphaSent).toContainText('Q200 (Alpha colors) go with the agent\'s pick "blue"', {
     timeout: 30_000,
   });
   await expect(alphaSent).not.toContainText("Q201");

@@ -1,6 +1,6 @@
 import { assert as assertProperty, boolean, constantFrom, property, record } from "fast-check";
 import { expect, test } from "vitest";
-import type { SessionInboundMessage } from "../messages.js";
+import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.js";
 import { agentSocketRefusal, createSocketAgentView } from "./session-view.js";
 
 const hidden = "hidden-chat";
@@ -30,4 +30,21 @@ test("rule: only the owner's app starts a hidden chat, or work in a hidden chat'
     expect(agentSocketRefusal(message, view) !== null).toBe(agentFacing && startsHidden);
   });
   assertProperty(run);
+});
+
+test("an agent's client does not see a heartbeat that prompts a hidden chat", () => {
+  const entry = (id: string, agentId: string) => ({
+    id,
+    seq: 1,
+    value: { id, target: { type: "agent", agentId } },
+  });
+  const message = {
+    type: "heartbeat.live.sync.response",
+    payload: { items: [entry("a", hidden), entry("b", "visible-chat")] },
+  } as unknown as SessionOutboundMessage;
+  expect(createSocketAgentView(storage, () => true).visible(message)).toEqual({
+    type: "heartbeat.live.sync.response",
+    payload: { items: [entry("b", "visible-chat")] },
+  });
+  expect(createSocketAgentView(storage, () => false).visible(message)).toBe(message);
 });

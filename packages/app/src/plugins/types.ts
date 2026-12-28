@@ -2,6 +2,7 @@ import type { PluginText } from "@getpaseo/plugin/client";
 import type { PaseoApi } from "@getpaseo/client";
 import type { QueryClient } from "@tanstack/react-query";
 import type { PluginRequirements } from "@getpaseo/protocol/messages";
+import type { PluginMarkdownMatcher } from "./markdown-matchers/contribution";
 import type {
   PluginAttachmentSourceContribution as SDKPluginAttachmentSourceContribution,
   PluginCleanup,
@@ -30,6 +31,7 @@ import type {
   PluginSettingsScreenContribution as SDKPluginSettingsScreenContribution,
   PluginChatFooterItemContribution,
   PluginComposerCardContribution,
+  PluginCodeBlockRendererContribution,
   PluginTimelineRendererContribution,
   PluginTimelineTransformerContribution,
   PluginNotificationOpenHandler,
@@ -135,6 +137,8 @@ export interface EvaluatedPlugin {
   chatFooterItems: PluginChatFooterItemContribution[];
   /** Optional so placeholder installations and fixtures without the field stay valid. */
   composerCards?: PluginComposerCardContribution[];
+  codeBlockRenderers: PluginCodeBlockRendererContribution[];
+  markdownMatchers: PluginMarkdownMatcher[];
   timelineTransformers: PluginTimelineTransformerContribution[];
   timelineRenderers: PluginTimelineRendererContribution[];
   notificationOpenHandlers: PluginNotificationOpenHandler[];

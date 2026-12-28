@@ -74,14 +74,23 @@ export function withVisibleLinks<T extends { labels?: Record<string, string> }>(
 const AGENT_ID_KEYS = ["id", "agentId", "targetAgentId"] as const;
 const LINK_KEYS = ["parentAgentId"] as const;
 
-/** A list item about a hidden chat: it names one directly, or wraps one as `agent` (entries). */
+// Entries hold the chat as `agent`, a synced collection its record as `value`, a heartbeat the chat
+// it prompts as `target`.
+const WRAPPER_KEYS = ["agent", "value", "target"] as const;
+
+/** A list item about a hidden chat: it names one directly, or wraps one. */
 function namesHiddenAgent(value: unknown, view: AgentView): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const named = AGENT_ID_KEYS.some((key) => {
     const id = key in value ? value[key as keyof typeof value] : undefined;
     return typeof id === "string" && view.hides(id);
   });
-  return named || ("agent" in value && namesHiddenAgent(value.agent, view));
+  return (
+    named ||
+    WRAPPER_KEYS.some(
+      (key) => key in value && namesHiddenAgent(value[key as keyof typeof value], view),
+    )
+  );
 }
 
 const NO_RELAY_SENDER = {};

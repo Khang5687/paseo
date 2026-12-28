@@ -63,6 +63,7 @@ function createFakeVoiceSpeechService(spokenTexts: string[]): SpeechService {
     }),
     resolveSttLanguage: () => "en",
     resolveTts: () => ({
+      id: "fake",
       async synthesizeSpeech(text: string) {
         spokenTexts.push(text);
         return { stream: Readable.from([Buffer.from("pcm")]), format: "pcm;rate=24000" };

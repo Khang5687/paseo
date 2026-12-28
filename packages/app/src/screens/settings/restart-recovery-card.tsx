@@ -56,7 +56,7 @@ export function RestartRecoveryRow({ serverId }: { serverId: string }) {
     [t],
   );
 
-  if (!isConnected || !isSupported || !config) return null;
+  if (!isSupported || !config) return null;
 
   const isEnabled = config.resumeOnStartup === true;
 
@@ -73,7 +73,7 @@ export function RestartRecoveryRow({ serverId }: { serverId: string }) {
           <Button
             variant="outline"
             onPress={sheet.open}
-            disabled={!isEnabled || mutation.isPending}
+            disabled={!isConnected || !isEnabled || mutation.isPending}
             accessibilityLabel={t("settings.host.agents.resumeOnStartup.editAccessibilityLabel")}
             testID="host-page-restart-recovery-edit"
           >
@@ -82,7 +82,7 @@ export function RestartRecoveryRow({ serverId }: { serverId: string }) {
           <Switch
             value={isEnabled}
             onValueChange={handleValueChange}
-            disabled={mutation.isPending}
+            disabled={!isConnected || mutation.isPending}
             accessibilityLabel={t("settings.host.agents.resumeOnStartup.title")}
             testID="host-page-restart-recovery-switch"
           />
@@ -96,6 +96,7 @@ export function RestartRecoveryRow({ serverId }: { serverId: string }) {
           placeholder={DEFAULT_RESUME_PROMPT}
           savedText={config.resumePrompt ?? DEFAULT_RESUME_PROMPT}
           required
+          isOffline={!isConnected}
           onSave={handleSave}
           onClose={sheet.close}
           testID="host-page-restart-recovery"

@@ -454,6 +454,60 @@ test("a creation the daemon stopped during reports an unknown outcome and is nev
   expect(provisions).toBe(1);
 });
 
+test("a retry starts the agent when the daemon stopped before the agent was stored", async () => {
+  const f = await fixture();
+  const recoveredDirectory = await createTempDir("creation-killed-");
+  f.input.agentId = undefined;
+  const createAgent = f.input.createAgent!;
+  let starts = 0;
+  f.input.createAgent = async (...args) => {
+    if (starts++ === 0) snapshotReceipts(f.directory, recoveredDirectory);
+    return createAgent(...args);
+  };
+  f.provider.resolve();
+  await f.service.create(f.input);
+  const recovered = createService(openDatabase(recoveredDirectory), { home: recoveredDirectory });
+  const unknown = { phase: "failed", failedStage: "agent", outcomeUnknown: true };
+  // The app asks what happened first, and the retry comes after.
+  const subscription = await recovered.subscribe("workspace", f.input.key, () => {});
+  expect(subscription.snapshot).toMatchObject(unknown);
+  // With the agent stored the retry stays refused: it would make a second one.
+  expect(await recovered.create({ ...f.input, exists: async () => true })).toMatchObject(unknown);
+  // A client that picked the id may mean an agent it has deleted since, whose id takes no writes.
+  expect(await recovered.create({ ...f.input, agentId: agent.id })).toMatchObject(unknown);
+  expect(starts).toBe(1);
+
+  expect(await recovered.create(f.input)).toMatchObject({
+    phase: "completed",
+    error: null,
+    agent,
+  });
+  expect(starts).toBe(2);
+  // The workspace made before the stop is used again, not made twice.
+  expect(f.calls).toEqual(["workspace", "agent", "prompt", "agent", "prompt"]);
+});
+
+test("a retry after the user removed a failed agent starts one under a new id", async () => {
+  const f = await fixture();
+  f.input.agentId = undefined;
+  const createAgent = f.input.createAgent!;
+  const ids: string[] = [];
+  let isStored = false;
+  f.input.exists = async () => isStored;
+  f.input.createAgent = async (...args) => {
+    ids.push(args[0]);
+    if (ids.length > 1) return createAgent(...args);
+    isStored = true;
+    throw new Error("The provider failed after the agent was registered");
+  };
+  f.provider.resolve();
+  expect(await f.service.create(f.input)).toMatchObject({ outcomeUnknown: true });
+
+  isStored = false;
+  expect(await f.service.create(f.input)).toMatchObject({ phase: "completed" });
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 test("finished receipts and their claims are pruned after 14 days, unfinished ones never", async () => {

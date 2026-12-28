@@ -83,6 +83,7 @@ const OpenAiReadFields = {
   ...ModelFields,
   hasApiKey: z.boolean(),
   baseUrl: z.string().optional(),
+  hasCustomBaseUrl: z.boolean().optional(),
 };
 const SttReadFields = {
   language: z.string().optional(),
@@ -121,7 +122,11 @@ export const SpeechSttSettingsSchema = z.union([
 export const SpeechTtsSettingsSchema = z.union([
   z.object({ provider: z.literal("local"), ...ModelFields, ...LocalTtsFields }).passthrough(),
   z
-    .object({ provider: z.literal("openai"), ...OpenAiReadFields, voice: z.string().optional() })
+    .object({
+      provider: z.literal("openai"),
+      ...OpenAiReadFields,
+      voice: z.string().optional(),
+    })
     .passthrough(),
   // The key lives in the daemon environment; `hasApiKey` says whether the daemon found it.
   // `route` says which key it found: "direct" (ELEVENLABS_API_KEY) or "openrouter"

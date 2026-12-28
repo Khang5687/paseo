@@ -7,7 +7,8 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useContainerWidth } from "@/hooks/use-container-width";
 import { useAppSettings } from "@/hooks/use-settings";
-import { darkTheme, lightTheme, type Theme } from "@/styles/theme";
+import type { Theme } from "@/styles/theme";
+import type { SystemThemePreview } from "./theme-catalog";
 import { useThemeOptions } from "./theme-options";
 
 const PREVIEW_ASPECT_RATIO = 16 / 9;
@@ -70,8 +71,7 @@ function ThemeTile({
   label: string;
   selected: boolean;
   onPress: () => void;
-  /** "system" follows the OS, so its preview shows both halves. */
-  previewTheme: Theme | "system";
+  previewTheme: Theme | SystemThemePreview;
   columns: number;
 }) {
   const cellStyle = useMemo(
@@ -98,10 +98,10 @@ function ThemeTile({
         aria-checked={selected}
       >
         <View style={styles.previewFrame}>
-          {previewTheme === "system" ? (
-            <SystemThemePreview />
-          ) : (
+          {"colorScheme" in previewTheme ? (
             <ThemePreview theme={previewTheme} />
+          ) : (
+            <SplitThemePreview light={previewTheme.light} dark={previewTheme.dark} />
           )}
         </View>
         <Text style={styles.label} numberOfLines={2}>
@@ -143,13 +143,13 @@ function ThemePreview({ theme }: { theme: Theme }) {
 }
 
 /** "System" follows the OS: light on the left half, dark on the right. */
-function SystemThemePreview() {
+function SplitThemePreview({ light, dark }: SystemThemePreview) {
   return (
     <View style={styles.preview}>
-      <ThemePreview theme={lightTheme} />
+      <ThemePreview theme={light} />
       <View style={styles.systemDarkHalf}>
         <View style={styles.systemDarkOffset}>
-          <ThemePreview theme={darkTheme} />
+          <ThemePreview theme={dark} />
         </View>
       </View>
     </View>

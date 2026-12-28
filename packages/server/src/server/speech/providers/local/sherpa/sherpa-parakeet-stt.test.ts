@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import pino from "pino";
 
 import { SherpaOnnxParakeetSTT } from "./sherpa-parakeet-stt.js";
-import type { PauseDetector, SherpaParakeetSttConfig } from "./sherpa-parakeet-stt.js";
+import type {
+  PauseDetector,
+  SherpaParakeetEngine,
+  SherpaParakeetSttConfig,
+} from "./sherpa-parakeet-stt.js";
 import type {
   StreamingTranscriptionSession,
   TranscriptionResult,
@@ -96,6 +100,46 @@ describe("SherpaOnnxParakeetSTT session", () => {
         isFinal: true,
       }),
     ]);
+  });
+
+  it("declares a 15-second preferred auto-commit window", () => {
+    const provider = new TestSherpaOnnxParakeetStt();
+    const session = provider.createSession({
+      logger: pino({ level: "silent" }),
+      language: "en",
+    });
+
+    expect(session.preferredAutoCommitSeconds).toBe(15);
+  });
+
+  it("applies shared peak-gain normalization once in transcribeAudio", async () => {
+    let capturedSamples: Float32Array | null = null;
+    const engine: SherpaParakeetEngine = {
+      sampleRate: 16000,
+      createStream: () => ({ acceptWaveform: () => {}, free: () => {} }),
+      acceptWaveform: (_stream, _rate, samples) => {
+        capturedSamples = samples;
+      },
+      recognizer: {
+        createStream: () => ({ acceptWaveform: () => {}, free: () => {} }),
+        decode: () => {},
+        getResult: () => ({ text: "quiet hello" }),
+      },
+    };
+
+    const provider = new SherpaOnnxParakeetSTT({ engine }, pino({ level: "silent" }));
+    // Peak 300 hits the 50x gain cap (15000 / 32768 ≈ 0.4578); a second pass would reach 0.6.
+    const quiet = Int16Array.from([300, -150, 0]);
+    const result = await provider.transcribeAudio(
+      Buffer.from(quiet.buffer, quiet.byteOffset, quiet.byteLength),
+      "audio/pcm;rate=16000",
+    );
+
+    expect(result.text).toBe("quiet hello");
+    expect(capturedSamples).not.toBeNull();
+    expect(capturedSamples![0]).toBeCloseTo(15000 / 32768, 3);
+    expect(capturedSamples![1]).toBeCloseTo(-7500 / 32768, 3);
+    expect(capturedSamples![2]).toBe(0);
   });
 
   it("sends the opening of an utterance as partials, and only the opening", async () => {

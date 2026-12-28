@@ -30,9 +30,7 @@ vi.mock("@/hooks/use-schedules", async (importOriginal) => {
       loadState: data ? { status: "loaded", data } : { status: "loading" },
       hostWarnings: [],
       isError: false,
-      error: null,
       refetch: () => {},
-      isRefetching: false,
     };
   };
   return { ...real, useHostSchedules };

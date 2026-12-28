@@ -16,7 +16,7 @@ function subscribeToQueryCache(onChange: () => void): () => void {
  */
 export function useTerminalSecretInput(input: {
   serverId: string;
-  workspaceDirectory: string;
+  workspaceDirectory: string | null;
   workspaceId: string;
   terminalId: string;
 }): boolean {

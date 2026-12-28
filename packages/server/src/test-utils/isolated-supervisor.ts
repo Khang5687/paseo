@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createIsolatedTestDaemonEnv } from "./isolated-daemon-env.mjs";
 
 const SERVER_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SUPERVISOR_ENTRY = path.join(SERVER_ROOT, "scripts/supervisor-entrypoint.ts");
@@ -13,26 +14,27 @@ export interface IsolatedSupervisor {
   diagnostics: () => string;
 }
 
-// Launches the dev supervisor on its own home with network services off. No PASEO_ variable from
-// `env` reaches it; a test names the ones it needs in `paseoEnv`.
+// Launches the dev supervisor on its own home with network services off. No PASEO_ variable and no
+// provider login from `env` reaches it; a test names the ones it needs in `ownEnv`.
 export function spawnIsolatedSupervisor({
   home,
   env = process.env,
-  paseoEnv = {},
+  ownEnv = {},
 }: {
   home: string;
   env?: NodeJS.ProcessEnv;
-  paseoEnv?: Record<string, string>;
+  ownEnv?: Record<string, string>;
 }): IsolatedSupervisor {
+  const withoutPaseo = Object.fromEntries(
+    Object.entries(env).filter(([key]) => !key.startsWith("PASEO_")),
+  );
   const supervisor = spawn(
     process.execPath,
     ["--import", "tsx", SUPERVISOR_ENTRY, "--dev", "--no-relay"],
     {
       cwd: SERVER_ROOT,
       env: {
-        ...Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("PASEO_"))),
-        HOME: home,
-        USERPROFILE: home,
+        ...createIsolatedTestDaemonEnv(withoutPaseo, home),
         PASEO_HOME: home,
         PASEO_LISTEN: "127.0.0.1:0",
         PASEO_RELAY_ENABLED: "false",
@@ -41,7 +43,7 @@ export function spawnIsolatedSupervisor({
         PASEO_DICTATION_ENABLED: "0",
         PASEO_VOICE_MODE_ENABLED: "0",
         CI: "true",
-        ...paseoEnv,
+        ...ownEnv,
       },
       stdio: ["ignore", "pipe", "pipe"],
     },

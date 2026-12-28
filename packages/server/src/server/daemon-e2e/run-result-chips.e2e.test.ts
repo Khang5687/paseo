@@ -198,21 +198,46 @@ test("a message that did not go gives its results back to every device", async (
   );
 });
 
-test.each([
-  ["at once", undefined],
-  ["from the queue", "queue" as const],
-])("a message that switches the provider %s carries every waiting result", async (_name, when) => {
+const MOVED = { text: "respond with exactly: moved", messageId: "switch-with-chips" };
+
+test.each<[string, (agentId: string) => Promise<unknown>]>([
+  [
+    "at once",
+    async (agentId) => {
+      await ctx.client.switchAgentProvider(agentId, { provider: "claude" });
+      await ctx.client.sendMessage(agentId, MOVED.text, { messageId: MOVED.messageId });
+    },
+  ],
+  [
+    "from the queue",
+    (agentId) =>
+      ctx.client.sendMessage(agentId, MOVED.text, {
+        messageId: MOVED.messageId,
+        activeTurnBehavior: "queue",
+        providerSwitch: { provider: "claude" },
+      }),
+  ],
+  [
+    "at once by an older app",
+    (agentId) =>
+      ctx.client.switchAgentProviderAndSendLegacy(agentId, { provider: "claude", ...MOVED }),
+  ],
+  [
+    "from the queue by an older app",
+    (agentId) =>
+      ctx.client.switchAgentProviderAndSendLegacy(agentId, {
+        provider: "claude",
+        ...MOVED,
+        activeTurnBehavior: "queue",
+      }),
+  ],
+])("a message that switches the provider %s carries every waiting result", async (_name, send) => {
   const { agentId } = await chatWithCommandTodo();
   const run = { agentId, command: "make", exitCode: 2, runId: "paseo-run-switch", lines: ["no"] };
   await ctx.client.addAgentRunResult(run);
   await waitOnB(agentId, (snapshot) => snapshot.runResults?.length === 1);
 
-  await ctx.client.switchAgentProvider(agentId, {
-    provider: "claude",
-    text: "respond with exactly: moved",
-    messageId: "switch-with-chips",
-    ...(when ? { activeTurnBehavior: when } : {}),
-  });
+  await send(agentId);
   await waitOnB(agentId, (snapshot) => snapshot.provider === "claude" && !snapshot.runResults);
   await ctx.client.waitForFinish(agentId, 10000);
   expect(splitTodoRunResults((await userMessages(agentId)).at(-1)!)).toEqual({
@@ -231,7 +256,7 @@ test("a switch that did not go gives its results back", async () => {
     lines: [],
   });
   await expect(
-    ctx.client.switchAgentProvider(agentId, {
+    ctx.client.switchAgentProviderAndSendLegacy(agentId, {
       provider: "no-such-provider",
       text: "move",
       messageId: "switch-refused",

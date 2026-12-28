@@ -1,5 +1,5 @@
 import { useCallback, useRef } from "react";
-import { Alert } from "react-native";
+import { Alert, Linking } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { useTranslation } from "react-i18next";
 import { getDesktopHost, isElectronRuntime } from "@/desktop/host";
@@ -9,9 +9,14 @@ import {
   type PickedImageAttachmentInput,
 } from "@/hooks/image-attachment-picker";
 import { isWeb } from "@/constants/platform";
+import { takePhotoOrOfferSettings } from "@/hooks/take-photo";
+import { capturePhoto } from "@/photo-capture";
+import { confirmDialog } from "@/utils/confirm-dialog";
 
+/** Both resolve to null when the user backs out, and reject when an image could not be read. */
 interface UseImageAttachmentPickerResult {
   pickImages: () => Promise<PickedImageAttachmentInput[] | null>;
+  takePhoto: () => Promise<PickedImageAttachmentInput[] | null>;
 }
 
 /**
@@ -62,37 +67,69 @@ export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
     return true;
   }, [mediaPermission, requestMediaPermission, t]);
 
-  const pickImages = useCallback(async () => {
-    if (isPickingRef.current) {
-      return null;
-    }
-
-    isPickingRef.current = true;
-
-    try {
-      if (isWeb && isElectronRuntime()) {
-        const selectedImages = await pickImagesWithDesktopDialog(getDesktopHost()?.dialog);
-        if (selectedImages.length === 0) {
-          return null;
-        }
-        return selectedImages;
-      }
-
-      const hasPermission = await ensurePermission();
-      if (!hasPermission) {
+  /** The system shows one picker or camera at a time, so a second request is ignored. */
+  const pickOneAtATime = useCallback(
+    async (
+      pick: () => Promise<PickedImageAttachmentInput[] | null>,
+    ): Promise<PickedImageAttachmentInput[] | null> => {
+      if (isPickingRef.current) {
         return null;
       }
 
-      const assets = await launchImageLibrary(["images"]);
-      return assets ? await normalizePickedImageAssets(assets) : null;
-    } catch (error) {
-      console.error("[ImageAttachmentPicker] Failed to pick image:", error);
-      Alert.alert(t("imageAttachmentPicker.errorTitle"), t("imageAttachmentPicker.failedToSelect"));
-      return null;
-    } finally {
-      isPickingRef.current = false;
-    }
-  }, [ensurePermission, t]);
+      isPickingRef.current = true;
+      try {
+        return await pick();
+      } finally {
+        isPickingRef.current = false;
+      }
+    },
+    [],
+  );
 
-  return { pickImages };
+  const pickImages = useCallback(
+    () =>
+      pickOneAtATime(async () => {
+        if (isWeb && isElectronRuntime()) {
+          const selectedImages = await pickImagesWithDesktopDialog(getDesktopHost()?.dialog);
+          if (selectedImages.length === 0) {
+            return null;
+          }
+          return selectedImages;
+        }
+
+        const hasPermission = await ensurePermission();
+        if (!hasPermission) {
+          return null;
+        }
+
+        const pendingResult = await ImagePicker.getPendingResultAsync();
+        if (pendingResult && "canceled" in pendingResult && !pendingResult.canceled) {
+          return await normalizePickedImageAssets(pendingResult.assets);
+        }
+
+        const assets = await launchImageLibrary(["images"]);
+        return assets ? await normalizePickedImageAssets(assets) : null;
+      }),
+    [ensurePermission, pickOneAtATime],
+  );
+
+  const takePhoto = useCallback(
+    () =>
+      pickOneAtATime(() =>
+        takePhotoOrOfferSettings({
+          capturePhoto,
+          confirmOpenSettings: () =>
+            confirmDialog({
+              title: t("imageAttachmentPicker.permissionTitle"),
+              message: t("imageAttachmentPicker.cameraPermissionMessage"),
+              confirmLabel: t("imageAttachmentPicker.openSettings"),
+              cancelLabel: t("common.actions.cancel"),
+            }),
+          openSettings: () => Linking.openSettings(),
+        }),
+      ),
+    [pickOneAtATime, t],
+  );
+
+  return { pickImages, takePhoto };
 }

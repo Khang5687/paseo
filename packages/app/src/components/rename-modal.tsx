@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
-import type { EditingTextInputHandle } from "@/components/ui/text-input";
-import { isWeb } from "@/constants/platform";
 import { useKeyedState } from "@/hooks/use-keyed-state";
+import { useSelectOnOpen } from "@/hooks/use-select-on-open";
 
 export interface AdaptiveRenameModalProps {
   visible: boolean;
@@ -39,47 +38,12 @@ export function AdaptiveRenameModal({
   const [draft, setDraft] = useKeyedState(`${visible}:${initialValue}`, initialValue);
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
-  const inputRef = useRef<EditingTextInputHandle>(null);
+  const selectOnOpen = useSelectOnOpen(visible, initialValue);
 
   useEffect(() => {
     if (!visible) return;
     setError(null);
     setIsPending(false);
-  }, [visible, initialValue]);
-
-  // Web focuses the field as it mounts (`autoFocus`) and selects the name, ready to type over. A
-  // name he already typed is not selected: the caret goes to its end.
-  const attachInput = useCallback(
-    (input: EditingTextInputHandle | null) => {
-      inputRef.current = input;
-      if (!isWeb || !input) return;
-      const text = input.getText();
-      input.setSelection({ start: text === initialValue ? 0 : text.length, end: text.length });
-    },
-    [initialValue],
-  );
-
-  // A dialog reopened before it has faded out kept its field, so `autoFocus` does not run again.
-  useEffect(() => {
-    const input = inputRef.current;
-    if (!isWeb || !visible || !input || input.isFocused()) return;
-    input.focus();
-    input.setSelection({ start: 0, end: input.getText().length });
-  }, [visible]);
-
-  // Native focuses shortly after the sheet mounts.
-  useEffect(() => {
-    if (isWeb || !visible) return;
-    const length = initialValue.length;
-    const timeout = setTimeout(() => {
-      const node = inputRef.current;
-      if (!node) return;
-      node.focus();
-      if (length > 0) {
-        node.setSelection({ start: 0, end: length });
-      }
-    }, 50);
-    return () => clearTimeout(timeout);
   }, [visible, initialValue]);
 
   const computeError = useCallback(
@@ -145,8 +109,7 @@ export function AdaptiveRenameModal({
     >
       <View style={styles.body}>
         <FormTextInput
-          ref={attachInput}
-          autoFocus={isWeb}
+          {...selectOnOpen}
           // A window that turns from wide to phone width swaps the dialog for a sheet, and the new
           // field starts with what he typed.
           initialValue={draft}

@@ -12,7 +12,6 @@ import type pino from "pino";
 import { curateAgentActivity } from "../../agent/activity-curator.js";
 import type { AgentManager } from "../../agent/agent-manager.js";
 import type { AgentRunResult, AgentTimelineItem, AgentUsage } from "../../agent/agent-sdk-types.js";
-import { selectItemsByProjectedLimit } from "../../agent/timeline-projection.js";
 import type { VoiceChat, VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { similarity, spokenNameScore, wordsOf } from "@getpaseo/protocol/voice/chat-match";
 import {
@@ -296,12 +295,7 @@ export interface SideHelperTimeline {
 
 /** The last messages of a chat, oldest first, each entry cut to a few hundred characters. */
 export function curateSideHelperTimeline(timeline: readonly AgentTimelineItem[]): string {
-  const { items } = selectItemsByProjectedLimit({
-    items: timeline,
-    direction: "tail",
-    limit: TIMELINE_ITEMS,
-  });
-  return curateAgentActivity(items, {
+  return curateAgentActivity(timeline.slice(-TIMELINE_ITEMS), {
     labelAssistantMessages: true,
     includeKinds: ["user_message", "assistant_message", "tool_call", "error"],
   })
@@ -594,8 +588,8 @@ export interface VoiceSideHelperDeps {
     agents: HelperAgentState[];
     workspaces?: HelperWorkspace[];
   }>;
-  /** A chat's timeline; loads the chat's history when it is not loaded. */
-  loadTimeline(agentId: string): Promise<readonly AgentTimelineItem[]>;
+  /** The newest `limit` items of a chat, oldest first; loads the chat's history when it is not loaded. */
+  loadTimeline(agentId: string, limit: number): Promise<readonly AgentTimelineItem[]>;
   /** The configured model, read at every question so a settings change applies at once. */
   model(): string | undefined;
   /** An empty folder the hidden agent starts in. */
@@ -628,10 +622,12 @@ export function createVoiceSideHelper(deps: VoiceSideHelperDeps) {
     }
     const timelines = await Promise.all(
       targets.map(async ({ project, chat, isCurrent }) => {
-        const timeline = await deps.loadTimeline(chat.agentId).catch((error: unknown) => {
-          deps.logger.warn({ err: error, agentId: chat.agentId }, "Voice helper: no timeline");
-          return [];
-        });
+        const timeline = await deps
+          .loadTimeline(chat.agentId, TIMELINE_ITEMS)
+          .catch((error: unknown) => {
+            deps.logger.warn({ err: error, agentId: chat.agentId }, "Voice helper: no timeline");
+            return [];
+          });
         return {
           projectName: project.name,
           title: chat.title,

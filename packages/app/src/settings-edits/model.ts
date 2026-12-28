@@ -8,6 +8,8 @@ import equal from "fast-deep-equal";
 export interface SettingsEdit<Value> {
   /** Holds changes he neither saved nor threw away. */
   isDirty: () => boolean;
+  /** Leaving now would lose words: there are changes, and more than what Save is already sending. */
+  wouldLoseWords: () => boolean;
   read: () => Value;
   change: (value: Value) => void;
   /**
@@ -18,8 +20,11 @@ export interface SettingsEdit<Value> {
   saveFailed: () => void;
   /** `saved` is stored now. `draft` is what he has if he kept typing while it was being stored. */
   settle: (saved: Value, draft?: Value) => void;
+  /** He threw his changes away. What is on its way to the host stays. */
+  discard: () => void;
   /** Whether the editor may close: asks him first when there are changes, once at a time. */
   confirmDiscard: () => Promise<boolean>;
+  /** Hears when `isDirty` or `wouldLoseWords` changes. */
   subscribeDirty: (listener: () => void) => () => void;
 }
 
@@ -45,37 +50,51 @@ export function createSettingsEdits(askToDiscard: () => Promise<boolean>): Setti
     let sent: { draft: unknown } | null = null;
     const listeners = new Set<() => void>();
     const isDirty = () => kept.has(key);
+    const wouldLoseWords = () => isDirty() && !(sent && equal(sent.draft, current.draft));
 
-    function store(next: KeptEdit): void {
+    function update(apply: () => void): void {
       const wasDirty = isDirty();
-      current = next;
-      if (equal(next.draft, next.saved)) kept.delete(key);
-      else kept.set(key, next);
-      if (wasDirty === isDirty()) return;
+      const wouldHaveLost = wouldLoseWords();
+      apply();
+      if (wasDirty === isDirty() && wouldHaveLost === wouldLoseWords()) return;
       for (const listener of listeners) listener();
     }
 
+    function store(next: KeptEdit): void {
+      current = next;
+      if (equal(next.draft, next.saved)) kept.delete(key);
+      else kept.set(key, next);
+    }
+
+    // What is on its way to the host stays his; only the words after it go.
+    const discard = () =>
+      update(() => store({ saved: current.saved, draft: sent ? sent.draft : current.saved }));
+
     return {
       isDirty,
+      wouldLoseWords,
+      discard,
       read: () => current.draft as Value,
-      change: (draft) => store({ saved: current.saved, draft }),
-      saveStarted: () => {
-        sent = { draft: current.draft };
-      },
-      saveFailed: () => {
-        sent = null;
-      },
-      settle: (stored, draft = stored) => {
-        sent = null;
-        store({ saved: stored, draft });
-      },
+      change: (draft) => update(() => store({ saved: current.saved, draft })),
+      saveStarted: () =>
+        update(() => {
+          sent = { draft: current.draft };
+        }),
+      saveFailed: () =>
+        update(() => {
+          sent = null;
+        }),
+      settle: (stored, draft = stored) =>
+        update(() => {
+          sent = null;
+          store({ saved: stored, draft });
+        }),
       confirmDiscard: () => {
-        if (!isDirty() || (sent && equal(sent.draft, current.draft))) return Promise.resolve(true);
+        if (!wouldLoseWords()) return Promise.resolve(true);
         question ??= askToDiscard()
-          .then((discard) => {
-            // What is on its way to the host stays his; only the words after it go.
-            if (discard) store({ saved: current.saved, draft: sent ? sent.draft : current.saved });
-            return discard;
+          .then((discarded) => {
+            if (discarded) discard();
+            return discarded;
           })
           .finally(() => {
             question = null;

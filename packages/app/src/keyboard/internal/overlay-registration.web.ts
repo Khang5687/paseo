@@ -72,8 +72,17 @@ const activeWebEntries = new Set<WebOverlayEntry>();
 let webOverlayListenersAttached = false;
 let webOverlayFocusCheckQueued = false;
 let isEnforcingWebOverlayFocus = false;
+let isRestoringWebOverlayFocus = false;
 let yieldedExternalModal: ExternalFocusModal | null = null;
 let focusTrapBurst: FocusTrapBurst | null = null;
+
+/**
+ * True while a closing overlay is returning focus to its opener, so hover surfaces can tell
+ * restored focus apart from the user moving onto them.
+ */
+export function isRestoringOverlayFocus(): boolean {
+  return isRestoringWebOverlayFocus;
+}
 
 interface RemoveWebOverlayOptions {
   restoreFocus?: boolean;
@@ -369,7 +378,14 @@ function addWebOverlay(entry: WebOverlayEntry): (options?: RemoveWebOverlayOptio
       ) {
         return;
       }
-      if (canRestoreFocusTo(target)) target.focus();
+      if (canRestoreFocusTo(target)) {
+        isRestoringWebOverlayFocus = true;
+        try {
+          target.focus();
+        } finally {
+          isRestoringWebOverlayFocus = false;
+        }
+      }
       // An overlay that names its own place, such as a menu and its trigger, goes nowhere else.
       if (!entry.returnsToOpener) return;
       // The opener may be gone, such as the menu row that opened a dialog. The closing overlay can

@@ -2,15 +2,18 @@ import { sidebarMetrics, SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/
 import { useWorkspaceRowPress } from "../../../../../modules/paseo-press-feedback";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { View, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { useArtBehindSidebar } from "@/skins/apply-surfaces";
 import {
-  getSidebarRowBackdrop,
+  getSidebarBackdropStyle,
   useSidebarSurface,
-} from "@/components/sidebar/sidebar-row-backdrop";
-import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
+  useSidebarSurfaceBackdrops,
+  useSidebarSurfaceStyles,
+} from "@/components/sidebar-surface";
+import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { SidebarRowGrip } from "@/components/sidebar/sidebar-row-grip";
 import { SidebarThreadChildren } from "@/components/sidebar/sidebar-thread-children";
 import { useChatMenuImportSession } from "@/chat-menu/import-session";
 import { useChatRename } from "@/chat-menu/rename-chat";
@@ -30,19 +33,18 @@ import {
   type SidebarWorkspaceTrailingPresentation,
   type SidebarWorkspaceTrailingSlotReservation,
 } from "@/components/sidebar/sidebar-workspace-row-content";
-import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
-import { useOpenKebabMenuVisibility } from "@/components/sidebar/use-open-kebab-menu-visibility";
+import { useOpenKebabMenuVisibility } from "@/components/ui/use-open-kebab-menu-visibility";
 import { selectWorkspaceServiceSummary } from "@/components/sidebar/workspace-meta-row";
 import {
   SidebarWorkspaceTrailingContent,
   useSidebarWorkspaceTrailing,
   type SidebarWorkspaceTrailing,
 } from "@/components/sidebar/workspace-trailing";
-import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb as platformIsWeb } from "@/constants/platform";
 import { showsSidebarServiceStatus } from "@/constants/presentation";
 import { useToast } from "@/contexts/toast-context";
+import { DragHandle } from "@/dnd";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { readThreadRootAgentId } from "@/hooks/use-copy-agent-id";
 import { useIsProjectLastOpenRow } from "@/hooks/use-is-project-last-open-row";
@@ -70,6 +72,7 @@ import {
   useSidebarWorkspaceEntry,
 } from "./model-provider";
 import { useIsNearRow } from "./near-rows-context";
+import { useSidebarDragPressGuard } from "./sidebar-drag-sequence";
 import { useSidebarWorkspaceSwitch } from "./sidebar-workspace-switch-context";
 import type { SidebarRowPlacement } from "./types";
 
@@ -77,9 +80,8 @@ export interface SidebarWorkspaceRowProps {
   row: SidebarRowPlacement;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   reserveIdleStatusIndicatorSpace?: boolean;
-  drag?: () => void;
+  draggable?: boolean;
   isDragging?: boolean;
-  dragHandleProps?: DraggableListDragHandleProps;
 }
 
 /**
@@ -92,9 +94,8 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
   row,
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace = true,
-  drag,
+  draggable = false,
   isDragging = false,
-  dragHandleProps,
 }: SidebarWorkspaceRowProps) {
   const workspace = useSidebarWorkspaceEntry(row.key);
   const isNear = useIsNearRow(row.key);
@@ -106,9 +107,8 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
       workspace={workspace}
       onToggleWorkspacePin={onToggleWorkspacePin}
       reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
-      drag={drag}
+      draggable={draggable}
       isDragging={isDragging}
-      dragHandleProps={dragHandleProps}
     />
   );
 });
@@ -118,12 +118,12 @@ function SidebarWorkspaceRowBound({
   workspace,
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace,
-  drag,
+  draggable,
   isDragging,
-  dragHandleProps,
 }: SidebarWorkspaceRowProps & {
   workspace: SidebarWorkspaceEntry;
   reserveIdleStatusIndicatorSpace: boolean;
+  draggable: boolean;
   isDragging: boolean;
 }) {
   const { hostBadge, project, canPin, nestingDepth, childWorkspaceCount } = row;
@@ -279,9 +279,8 @@ function SidebarWorkspaceRowBound({
         rowMenuActions={menuActions}
         titleEditor={rename.titleEditor}
         reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
-        drag={drag}
+        draggable={draggable}
         isDragging={isDragging}
-        dragHandleProps={dragHandleProps}
         nestingDepth={nestingDepth}
       />
       {rename.modal}
@@ -311,9 +310,8 @@ interface SidebarWorkspaceRowInnerProps {
   rowMenuActions: SidebarWorkspaceMenuActions;
   titleEditor?: ReactNode;
   reserveIdleStatusIndicatorSpace?: boolean;
-  drag?: () => void;
+  draggable: boolean;
   isDragging: boolean;
-  dragHandleProps?: DraggableListDragHandleProps;
   /** Fork: indent level under the parent thread row; 0 for a top-level row. */
   nestingDepth: number;
 }
@@ -329,9 +327,8 @@ function SidebarWorkspaceRowInner({
   rowMenuActions,
   titleEditor = null,
   reserveIdleStatusIndicatorSpace = true,
-  drag,
+  draggable,
   isDragging,
-  dragHandleProps,
   nestingDepth,
 }: SidebarWorkspaceRowInnerProps) {
   const { t } = useTranslation();
@@ -353,16 +350,7 @@ function SidebarWorkspaceRowInner({
   const isEditingTitle = titleEditor !== null;
   const disableDrag = isEditingTitle || isSelectionMode;
 
-  const interaction = useLongPressDragInteraction({
-    drag: disableDrag ? undefined : drag,
-    menuController: null,
-  });
-  const {
-    role: _dragRole,
-    tabIndex: _dragTabIndex,
-    "aria-roledescription": _dragRoleDescription,
-    ...dragAttributes
-  } = dragHandleProps?.attributes ?? {};
+  const { didDragRef, onPressIn: clearDidDrag } = useSidebarDragPressGuard(isDragging);
 
   const {
     onPress: handleNavigatePress,
@@ -370,7 +358,7 @@ function SidebarWorkspaceRowInner({
     delayPressIn,
     feedback,
   } = useWorkspaceRowPress({
-    didLongPressRef: interaction.didLongPressRef,
+    didLongPressRef: didDragRef,
     onPress,
     selected,
   });
@@ -379,7 +367,7 @@ function SidebarWorkspaceRowInner({
     workspaceKey: workspace.workspaceKey,
     onNavigate: handleNavigatePress,
     onNavigatePressIn: handleNavigatePressIn,
-    onPressIn: interaction.handlePressIn,
+    onPressIn: clearDidDrag,
   });
 
   const serviceSummary = showsServiceStatus
@@ -387,6 +375,8 @@ function SidebarWorkspaceRowInner({
     : null;
   const sidebarSurface = useSidebarSurface();
   const hasArtBehind = useArtBehindSidebar();
+  const restBackdrop = useSidebarSurfaceBackdrops().base;
+  const surfaceStyles = useSidebarSurfaceStyles();
   const rowSelected = isSelectionMode ? isBulkSelected : selected;
   const lastOpen = useIsProjectLastOpenRow(workspace, selected);
   // Fork: the web marks the open chat as the current page: `aria-selected` is not allowed on a
@@ -410,7 +400,7 @@ function SidebarWorkspaceRowInner({
       {({ isHovered, contextMenuOpen, onContextMenuOpenChange, hoverHandlers }) => {
         const showShortcut = showShortcutBadge && shortcutNumber !== null;
         const backdrop = getSidebarRowBackdrop({
-          sidebar: sidebarSurface,
+          surface: sidebarSurface,
           isDragging,
           isHighlighted,
           selected: rowSelected,
@@ -435,28 +425,20 @@ function SidebarWorkspaceRowInner({
           showArchiveIndicator,
           isSeeThrough: hasArtBehind && backdrop === "canvasSidebar",
         });
-        const workspaceRowStyle = getSidebarWorkspaceRowStyle({
+        const restingBackdrop = getSidebarRowBackdrop({
+          surface: sidebarSurface,
+          isDragging,
           selected: rowSelected,
           isHovered,
+        });
+        const workspaceRowStyle = getSidebarWorkspaceRowStyle({
           isDragging,
           nestingDepth,
+          fillStyle:
+            restingBackdrop === restBackdrop ? undefined : getSidebarBackdropStyle(restingBackdrop),
         });
-        const { grip, rowActivatorRef } = sidebarRowGripParts({
-          dragHandleProps,
-          enabled: !isCompact && !disableDrag,
-          rowHovered: isHovered,
-          dragging: isDragging,
-          accessibilityLabel: gripLabel,
-          testID: `sidebar-workspace-grip-${workspace.workspaceKey}`,
-        });
-        return (
-          <View
-            {...dragAttributes}
-            {...(disableDrag ? null : dragHandleProps?.listeners)}
-            ref={rowActivatorRef}
-            style={styles.workspaceRowContainer}
-            {...hoverHandlers}
-          >
+        const rowNode = (
+          <View style={styles.workspaceRowContainer} {...hoverHandlers}>
             <SidebarWorkspaceContextMenu
               contextMenuOpen={contextMenuOpen}
               onContextMenuOpenChange={onContextMenuOpenChange}
@@ -473,12 +455,10 @@ function SidebarWorkspaceRowInner({
               accessibilityRole={isSelectionMode ? "checkbox" : "button"}
               accessibilityState={accessibilityState}
               style={workspaceRowStyle}
-              highlightStyle={isEditingTitle ? undefined : styles.workspaceRowPressed}
+              highlightStyle={isEditingTitle ? undefined : surfaceStyles.selected}
               onHighlightChange={setIsHighlighted}
               delayPressIn={delayPressIn}
               onPressIn={isEditingTitle ? undefined : handleRowPressIn}
-              onTouchMove={isEditingTitle ? undefined : interaction.handleTouchMove}
-              onPressOut={isEditingTitle ? undefined : interaction.handlePressOut}
               onPress={isEditingTitle ? undefined : handleRowPress}
               testID={`sidebar-workspace-row-${workspace.workspaceKey}`}
             >
@@ -518,8 +498,22 @@ function SidebarWorkspaceRowInner({
               </SidebarWorkspaceRowContent>
               {feedback}
             </SidebarWorkspaceContextMenu>
-            {grip}
+            {draggable && !isCompact && !disableDrag ? (
+              <SidebarRowGrip
+                rowHovered={isHovered}
+                dragging={isDragging}
+                accessibilityLabel={gripLabel}
+                testID={`sidebar-workspace-grip-${workspace.workspaceKey}`}
+              />
+            ) : null}
           </View>
+        );
+        return draggable ? (
+          <DragHandle variant="container" disabled={disableDrag}>
+            {rowNode}
+          </DragHandle>
+        ) : (
+          rowNode
         );
       }}
     </SidebarWorkspaceRowFrame>
@@ -585,21 +579,18 @@ function SidebarWorkspaceActionSlot({
 }
 
 function getSidebarWorkspaceRowStyle({
-  selected,
-  isHovered,
   isDragging,
   nestingDepth,
+  fillStyle,
 }: {
-  selected: boolean;
-  isHovered: boolean;
   isDragging: boolean;
   nestingDepth: number;
+  fillStyle: ViewStyle | undefined;
 }) {
   return [
     styles.workspaceRow,
     nestingDepth > 0 && sidebarWorkspaceRowStyles.rowNested(nestingDepth),
-    isHovered && styles.workspaceRowHovered,
-    selected && styles.sidebarRowSelected,
+    fillStyle,
     isDragging && styles.workspaceRowDragging,
   ];
 }
@@ -627,22 +618,12 @@ const styles = StyleSheet.create((theme) => {
       gap: theme.spacing[1],
       userSelect: "none",
     },
-    workspaceRowHovered: {
-      backgroundColor: theme.colors.surfaceSidebarHover,
-    },
-    workspaceRowPressed: {
-      backgroundColor: theme.colors.surfaceSidebarSelected,
-    },
     workspaceRowDragging: {
-      backgroundColor: theme.colors.surfaceSidebarSelected,
       borderWidth: 1,
       borderColor: theme.colors.border,
       transform: [{ scale: 1.02 }],
       zIndex: 3,
       ...theme.shadow.md,
-    },
-    sidebarRowSelected: {
-      backgroundColor: theme.colors.surfaceSidebarSelected,
     },
   };
 });

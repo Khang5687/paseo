@@ -29,9 +29,24 @@ export type SurfaceBackdrop =
   | "surfaceSidebarHover"
   | "surfaceSidebarSelected";
 
+/**
+ * The background surface role owned by a sidebar (`LeftSidebar` or `Explorer`).
+ * - `"surfaceSidebar"`: docked sidebar beside workspace content. At rest it paints `canvasSidebar`,
+ *   so a background picture shows through it.
+ * - `"surface0"`: overlay sidebar, or docked Explorer flush against a trailing vertical bar.
+ */
+export type SidebarSurface = "surfaceSidebar" | "surface0";
+
 export type SidebarSurfaceBackdrop = Extract<
   SurfaceBackdrop,
-  "canvasSidebar" | "surfaceSidebar" | "surfaceSidebarHover" | "surfaceSidebarSelected" | "surface2"
+  | "canvasSidebar"
+  | "surface0"
+  | "surfaceHover"
+  | "surfaceSelected"
+  | "surfaceSidebar"
+  | "surfaceSidebarHover"
+  | "surfaceSidebarSelected"
+  | "surface2"
 >;
 
 /**
@@ -47,4 +62,27 @@ export function knockoutRing(surface: string, { size, width }: { size: number; w
   if (isWeb) return { ...alone, boxShadow: `0 0 0 ${width}px ${surface}` };
   if (surface === "transparent") return { ...alone, borderWidth: 0, borderColor: surface };
   return { minWidth: size, height: size, margin: 0, borderWidth: width, borderColor: surface };
+}
+
+export interface SidebarSurfaceBackdrops {
+  readonly base: Extract<SurfaceBackdrop, "canvasSidebar" | "surface0">;
+  readonly hover: Extract<SurfaceBackdrop, "surfaceSidebarHover" | "surfaceHover">;
+  readonly selected: Extract<SurfaceBackdrop, "surfaceSidebarSelected" | "surfaceSelected">;
+}
+
+const SIDEBAR_SURFACE_BACKDROPS: Record<SidebarSurface, SidebarSurfaceBackdrops> = {
+  surfaceSidebar: {
+    base: "canvasSidebar",
+    hover: "surfaceSidebarHover",
+    selected: "surfaceSidebarSelected",
+  },
+  surface0: {
+    base: "surface0",
+    hover: "surfaceHover",
+    selected: "surfaceSelected",
+  },
+};
+
+export function getSidebarSurfaceBackdrops(surface: SidebarSurface): SidebarSurfaceBackdrops {
+  return SIDEBAR_SURFACE_BACKDROPS[surface];
 }

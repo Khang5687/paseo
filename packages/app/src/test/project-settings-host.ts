@@ -1,11 +1,11 @@
 import { act } from "react";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { getHostRuntimeStore, type HostRuntimeController } from "@/runtime/host-runtime";
+import { queryClient } from "@/data/query-client";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
-import { makeHost } from "@/test/seed-hosts";
+import { createConnectedHostClient, createHostConnection } from "@/test/connected-host";
 import { seedSessionWorkspaces } from "@/test/seed-session";
-import type { HostProfile } from "@/types/host-connection";
 
 export const SERVER_ID = "srv-project-settings";
 export const PROJECT_ID = "prj-settings-1";
@@ -21,66 +21,90 @@ export const SEEDED_PROJECT = {
 };
 
 export function createFakeClient(options?: {
-  readProjectConfigImpl?: () => Promise<unknown>;
+  connection?: ReturnType<typeof createHostConnection>;
+  projectRemoveSupported?: boolean;
+  readProjectConfigImpl?: DaemonClient["readProjectConfig"];
+  writeProjectConfigImpl?: DaemonClient["writeProjectConfig"];
   removeProjectImpl?: (projectId: string) => Promise<{ removedWorkspaceIds: string[] }>;
 }): {
+  connection: ReturnType<typeof createHostConnection>;
   client: DaemonClient;
-  removeProject: ReturnType<typeof vi.fn>;
+  readProjectConfig: ReturnType<typeof vi.fn<DaemonClient["readProjectConfig"]>>;
+  removeProject: ReturnType<typeof vi.fn<DaemonClient["removeProject"]>>;
+  renameProject: ReturnType<typeof vi.fn<DaemonClient["renameProject"]>>;
+  writeProjectConfig: ReturnType<typeof vi.fn<DaemonClient["writeProjectConfig"]>>;
 } {
-  const removeProject = vi.fn(
+  const connection = options?.connection ?? createHostConnection();
+  const removeProject = vi.fn<DaemonClient["removeProject"]>(
     options?.removeProjectImpl ?? (async () => ({ removedWorkspaceIds: [] })),
   );
-  const client = {
-    isConnected: true,
-    getLastServerInfoMessage: () => null,
-    supportsBackgroundWorkspaces: () => false,
-    on: () => () => {},
-    subscribeRawMessages: () => () => {},
-    observeEvents: () => ({ subscribe: () => () => {}, release: async () => {} }),
-    listLabels: async () => ({ labels: [] }),
-    listProjects: async () => ({ projects: [SEEDED_PROJECT] }),
-    listWorkspaces: async () => ({ workspaces: [] }),
-    fetchWorkspaces: async () => ({ workspaces: [] }),
-    fetchAgents: async () => ({ agents: [] }),
-    readProjectConfig: vi.fn(
-      options?.readProjectConfigImpl ??
-        (async () => ({
-          ok: true,
-          requestId: "req-1",
-          repoRoot: REPO_ROOT,
-          config: {},
-          revision: { mtimeMs: 1, size: 2 },
-        })),
-    ),
-    writeProjectConfig: vi.fn(),
+  const renameProject = vi.fn<DaemonClient["renameProject"]>(async (_projectId, customName) => ({
+    customName,
+  }));
+  const readProjectConfig = vi.fn<DaemonClient["readProjectConfig"]>(
+    options?.readProjectConfigImpl ??
+      (async () => ({
+        ok: true,
+        requestId: "req-1",
+        repoRoot: REPO_ROOT,
+        config: {},
+        revision: { mtimeMs: 1, size: 2 },
+      })),
+  );
+  const writeProjectConfig = vi.fn<DaemonClient["writeProjectConfig"]>(
+    options?.writeProjectConfigImpl ??
+      (async (input) => ({
+        ok: true,
+        requestId: "write-1",
+        repoRoot: REPO_ROOT,
+        config: input.config,
+        revision: { mtimeMs: 2, size: 3 },
+      })),
+  );
+  const client = createConnectedHostClient({
+    serverId: SERVER_ID,
+    connection,
+    features: {
+      projectRemove: options?.projectRemoveSupported ?? true,
+    },
+    answers: {
+      listProjects: async () => ({
+        requestId: "projects",
+        projects: [SEEDED_PROJECT],
+        sync: { generation: "g", headSeq: 1, mode: "snapshot" as const, removals: [] },
+      }),
+      readProjectConfig,
+      writeProjectConfig,
+      renameProject,
+      removeProject,
+    },
+  });
+  return {
+    connection,
+    client,
+    readProjectConfig,
     removeProject,
-  } as unknown as DaemonClient;
-  return { client, removeProject };
+    renameProject,
+    writeProjectConfig,
+  };
 }
 
-export function seedProjectSession(input: {
+export async function seedProjectSession(input: {
   client: DaemonClient;
   projectRemoveSupported?: boolean;
-}): void {
-  const runtime = getHostRuntimeStore() as unknown as {
-    setHostsAndSync: (hosts: HostProfile[]) => void;
-    acceptProjectSnapshot: (serverId: string, project: typeof SEEDED_PROJECT) => void;
-    controllers: Map<string, HostRuntimeController>;
-  };
+}): Promise<void> {
+  const runtime = getHostRuntimeStore();
+  await runtime.upsertDirectConnection({
+    serverId: SERVER_ID,
+    endpoint: "127.0.0.1:1",
+    existingClient: input.client,
+  });
+  await expect.poll(() => runtime.getSnapshot(SERVER_ID)?.connectionStatus).toBe("online");
   act(() => {
-    runtime.setHostsAndSync([makeHost(SERVER_ID, "Local")]);
-    const controller = runtime.controllers.get(SERVER_ID) as unknown as {
-      updateSnapshot: (patch: Record<string, unknown>) => void;
-    };
-    controller?.updateSnapshot({
-      connectionStatus: "online",
-      client: input.client,
-    });
-    useSessionStore.getState().initializeSession(SERVER_ID, input.client, 1);
     useSessionStore.getState().updateSessionServerInfo(SERVER_ID, {
       serverId: SERVER_ID,
       hostname: "localhost",
-      version: "0.20.3",
+      version: "0.23.0",
       features: {
         projectRemove: input.projectRemoveSupported ?? true,
       },
@@ -90,19 +114,10 @@ export function seedProjectSession(input: {
   });
 }
 
-export function setProjectHostStatus(connectionStatus: "online" | "offline"): void {
-  const runtime = getHostRuntimeStore() as unknown as {
-    controllers: Map<string, { updateSnapshot: (patch: Record<string, unknown>) => void }>;
-  };
-  act(() => runtime.controllers.get(SERVER_ID)?.updateSnapshot({ connectionStatus }));
-}
-
-export function clearProjectSession(): void {
-  const runtime = getHostRuntimeStore() as unknown as {
-    setHostsAndSync: (hosts: HostProfile[]) => void;
-  };
+export async function clearProjectSession(): Promise<void> {
+  await getHostRuntimeStore().removeHost(SERVER_ID);
   act(() => {
-    runtime.setHostsAndSync([]);
     useSessionStore.getState().clearSession(SERVER_ID);
   });
+  queryClient.clear();
 }

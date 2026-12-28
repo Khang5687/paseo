@@ -332,6 +332,7 @@ function BoardContent(): ReactElement {
   useEffect(() => leaveBoardFor(null), []);
   const viewport = useViewportSnapshot();
   const isCompact = useIsCompactFormFactor();
+  // Top and bottom only: the window's shell already keeps the board off the sides.
   const insets = viewport.safeArea;
 
   const waiting = useNeedsYouChats();
@@ -506,8 +507,7 @@ function BoardContent(): ReactElement {
               {
                 paddingTop: WIDE_GAP + insets.top,
                 paddingBottom: WIDE_GAP + insets.bottom,
-                paddingLeft: WIDE_GAP + insets.left,
-                paddingRight: WIDE_GAP + insets.right,
+                paddingHorizontal: WIDE_GAP,
               },
             ]}
             testID="board-screen"
@@ -688,8 +688,7 @@ function BoardContent(): ReactElement {
     const padding = {
       paddingTop: 6 + insets.top,
       paddingBottom: LOW_BOTTOM + insets.bottom,
-      paddingLeft: 14 + insets.left,
-      paddingRight: 14 + insets.right,
+      paddingHorizontal: 14,
     };
     // Beside the chat the counts stand in the strip, and Settings waits for the board's own page.
     const beside = mode === "split" && side !== null;

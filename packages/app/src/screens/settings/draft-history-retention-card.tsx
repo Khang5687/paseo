@@ -34,10 +34,10 @@ export function DraftHistoryRetentionCard({ serverId }: { serverId: string }) {
       RETENTION_DAY_CHOICES.map((days) => ({
         value: String(days),
         label: t("settings.host.agents.draftHistory.days", { count: days }),
-        disabled: mutation.isPending,
+        disabled: !isConnected || mutation.isPending,
         testID: `host-page-draft-history-retention-option-${days}`,
       })),
-    [t, mutation.isPending],
+    [isConnected, t, mutation.isPending],
   );
 
   const handleValueChange = useCallback(
@@ -47,7 +47,7 @@ export function DraftHistoryRetentionCard({ serverId }: { serverId: string }) {
     [mutation],
   );
 
-  if (!isConnected || !isSupported || !config) return null;
+  if (!isSupported || !config) return null;
 
   const days = config.draftHistoryRetentionDays ?? DEFAULT_RETENTION_DAYS;
 

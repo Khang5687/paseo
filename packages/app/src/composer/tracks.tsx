@@ -40,6 +40,7 @@ import { STATUS_RING_HALO_INSET } from "@/components/status-ring/geometry";
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { usePanelAwareHorizontalScrollGesture } from "@/mobile-panels/gestures";
 import { getStatusDotColor, type StatusDotBucket } from "@/utils/status-dot-color";
 import {
@@ -203,6 +204,11 @@ export interface ComposerTrackPillSegment {
 
 export interface ComposerTrackPillProps {
   /**
+   * The agent or target the pill's panel belongs to. Changing it closes an open panel without
+   * unmounting the pill trigger.
+   */
+  targetKey?: string;
+  /**
    * The whole pill, left to right, at most one segment per state. One segment is the common case;
    * a tracker whose children are in several states at once gives each state its own mark so none
    * of them is hidden behind the others.
@@ -304,6 +310,7 @@ function ComposerTrackPanelTitle({
 }
 
 export function ComposerTrackPill({
+  targetKey,
   segments,
   panelTitle,
   testID,
@@ -314,15 +321,24 @@ export function ComposerTrackPill({
   panelTrailing,
   roomy = false,
   ownScroll = false,
-  open,
+  open: controlledOpen,
   onOpenChange,
   startsInField,
 }: ComposerTrackPillProps): ReactElement {
+  const [targetOpen, setTargetOpen] = useKeyedState(targetKey ?? "", false);
+  const followsTarget = targetKey !== undefined && controlledOpen === undefined;
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      setTargetOpen(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange, setTargetOpen],
+  );
   return (
     <MenuRoot
       compactMode="sheet"
-      open={open}
-      onOpenChange={onOpenChange}
+      open={followsTarget ? targetOpen : controlledOpen}
+      onOpenChange={followsTarget ? handleOpenChange : onOpenChange}
       startsInField={startsInField}
     >
       <ComposerTrackPillTrigger

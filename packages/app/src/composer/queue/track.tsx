@@ -1,6 +1,8 @@
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useMemo,
   useState,
   type ReactElement,
@@ -25,8 +27,6 @@ import Pencil from "lucide-react-native/icons/pencil";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import X from "lucide-react-native/icons/x";
 import type { AgentQueueModel } from "@/agent-queue";
-import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
-import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
 import { Button } from "@/components/ui/button";
 import {
   extraMutedIconColorMapping,
@@ -41,6 +41,7 @@ import {
 import { paneContentToolbarIconSize, ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { DragHandle, SortableList, type SortableListRenderItemInfo } from "@/dnd";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import type { SendBehavior } from "@/composer/input/state";
 import { ComposerTrackScroll } from "@/composer/track-scroll";
@@ -71,6 +72,9 @@ const moveDownIcon = <ThemedArrowDown size={ICON_SIZE.sm} uniProps={mutedIconCol
 const destructiveIconColorMapping = (theme: Theme) => ({ color: theme.colors.destructive });
 const editIcon = <ThemedPencil size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
 const removeIcon = <ThemedX size={ICON_SIZE.sm} uniProps={destructiveIconColorMapping} />;
+
+/** False for the copy that follows the pointer in a drag: it is drawn outside the list's menu. */
+const InQueueListContext = createContext(false);
 
 const DRAG_GRIP_SIZE = 14;
 /** In the list, and on its own page, where two notes that begin alike can be told apart. */
@@ -216,7 +220,7 @@ export function ComposerQueueTrack({
     },
     [allowsPress, onEdit, selectItem],
   );
-  const handleDragEnd = useCallback(
+  const handleReorder = useCallback(
     (moved: QueueRowView[], movedId: string) => {
       const place = moved.findIndex((row) => row.id === movedId);
       if (place === -1) return;
@@ -230,12 +234,12 @@ export function ComposerQueueTrack({
     [onMove, rows],
   );
   const renderDraggableRow = useCallback(
-    ({ item, isActive }: DraggableRenderItemInfo<QueueRowView>) => (
+    ({ item, isDragging }: SortableListRenderItemInfo<QueueRowView>) => (
       <QueueRow
         row={item}
         canMove
         hasGripRail
-        dragging={isActive}
+        dragging={isDragging}
         onEdit={handleEdit}
         onCancel={handleCancel}
         onSendNow={handleSendNow}
@@ -273,33 +277,37 @@ export function ComposerQueueTrack({
         </View>
       ) : null}
       {rows.length > 0 ? (
-        <View role="list" aria-label={t("composer.queue.title")}>
-          {canMove ? (
-            <DraggableList
-              data={rows}
-              keyExtractor={rowKey}
-              renderItem={renderDraggableRow}
-              onDragEnd={handleDragEnd}
-              scrollEnabled={false}
-              useDragHandle
-              testID="composer-queue-list"
-            />
-          ) : (
-            <View testID="composer-queue-list">{rows.map(plainRow)}</View>
-          )}
-        </View>
+        <InQueueListContext value>
+          <View role="list" aria-label={t("composer.queue.title")}>
+            {canMove ? (
+              <SortableList
+                data={rows}
+                keyExtractor={rowKey}
+                renderItem={renderDraggableRow}
+                onReorder={handleReorder}
+                handleOnly
+                keepsMoveOnDataChange
+                testID="composer-queue-list"
+              />
+            ) : (
+              <View testID="composer-queue-list">{rows.map(plainRow)}</View>
+            )}
+          </View>
+        </InQueueListContext>
       ) : null}
       {notes.length > 0 ? (
-        <View role="list" aria-label={t("composer.queue.notes")} testID="composer-queue-notes">
-          {rows.length > 0 ? (
-            <View style={styles.status}>
-              <Text style={styles.muted}>
-                {t("composer.queue.notesHeader", { count: notes.length })}
-              </Text>
-            </View>
-          ) : null}
-          {notes.map(plainRow)}
-        </View>
+        <InQueueListContext value>
+          <View role="list" aria-label={t("composer.queue.notes")} testID="composer-queue-notes">
+            {rows.length > 0 ? (
+              <View style={styles.status}>
+                <Text style={styles.muted}>
+                  {t("composer.queue.notesHeader", { count: notes.length })}
+                </Text>
+              </View>
+            ) : null}
+            {notes.map(plainRow)}
+          </View>
+        </InQueueListContext>
       ) : null}
     </ComposerTrackScroll>
   );
@@ -358,6 +366,33 @@ function QueueRowContent({ row, lines }: { row: QueueRowView; lines: number }): 
   );
 }
 
+/** The row's ⋮, which opens its page in the panel's menu. */
+function QueueRowMenuButton({ row }: { row: QueueRowView }): ReactElement {
+  const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+  const { anchorRef, open } = useMenuSubTrigger({
+    id: rowPageId(row.id),
+    disabled: row.disabled,
+  });
+  return (
+    <View ref={anchorRef} collapsable={false}>
+      <ToolbarButton
+        label={t("composer.queue.actions")}
+        tooltipSide="top"
+        compact={isCompact}
+        disabled={row.disabled}
+        onPress={open}
+        testID={`composer-queue-menu-${row.id}`}
+      >
+        <ThemedMoreVertical
+          size={paneContentToolbarIconSize(isCompact)}
+          uniProps={mutedIconColorMapping}
+        />
+      </ToolbarButton>
+    </View>
+  );
+}
+
 /**
  * One queued message inside its hover target. The drag grip shows while the pointer is over the
  * row, keyboard focus is inside it, or the row is dragged, and always where there is no hover.
@@ -386,10 +421,7 @@ const QueueRow = memo(function QueueRow({
   const handleEdit = useCallback(() => onEdit(row.id), [onEdit, row.id]);
   const handleCancel = useCallback(() => onCancel(row.id), [onCancel, row.id]);
   const handleSendNow = useCallback(() => onSendNow(row.id), [onSendNow, row.id]);
-  const { anchorRef: menuRef, open: openMenu } = useMenuSubTrigger({
-    id: rowPageId(row.id),
-    disabled: row.disabled,
-  });
+  const inList = useContext(InQueueListContext);
   const [isHovered, setIsHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
@@ -417,13 +449,13 @@ const QueueRow = memo(function QueueRow({
         role="listitem"
       >
         {canMove ? (
-          <DraggableListHandle
+          <DragHandle
             accessibilityLabel={t("composer.queue.reorder")}
             style={gripVisible ? styles.dragHandle : styles.dragHandleHidden}
             testID={`composer-queue-drag-${row.id}`}
           >
             <ThemedGripVertical size={DRAG_GRIP_SIZE} uniProps={extraMutedIconColorMapping} />
-          </DraggableListHandle>
+          </DragHandle>
         ) : null}
         {isCompact && row.canEdit ? (
           <PressHighlight
@@ -443,20 +475,7 @@ const QueueRow = memo(function QueueRow({
           </View>
         )}
         <View style={styles.actions}>
-          {isCompact || canMove ? (
-            <View ref={menuRef} collapsable={false}>
-              <ToolbarButton
-                label={t("composer.queue.actions")}
-                tooltipSide="top"
-                compact={isCompact}
-                disabled={row.disabled}
-                onPress={openMenu}
-                testID={`composer-queue-menu-${row.id}`}
-              >
-                <ThemedMoreVertical size={iconSize} uniProps={mutedIconColorMapping} />
-              </ToolbarButton>
-            </View>
-          ) : null}
+          {inList && (isCompact || canMove) ? <QueueRowMenuButton row={row} /> : null}
           {!isCompact && row.canEdit ? (
             <ToolbarButton
               label={t("composer.queue.edit")}

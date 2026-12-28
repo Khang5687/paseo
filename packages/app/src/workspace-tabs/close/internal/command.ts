@@ -27,6 +27,7 @@ import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { hasUnsavedDraft, useDraftStore } from "@/stores/draft-store";
 import { useSessionStore, type Agent } from "@/stores/session-store";
+import { killTerminal } from "@/terminal/kill-terminal";
 import {
   canDismissPaneInLayout,
   collectAllTabs,
@@ -45,7 +46,6 @@ import {
   buildBulkCloseConfirmationMessage,
   classifyBulkClosableTabs,
   closeBulkWorkspaceTabs,
-  describeUnsavedTabs,
 } from "./bulk";
 import {
   createClosedWorkspaceTabsStore,
@@ -75,6 +75,10 @@ export interface WorkspaceTabClosePorts {
     onUndo: () => void;
     onDismiss: () => void;
   }) => DismissToast;
+  pendingTerminals?: {
+    has(workspaceKey: string, terminalId: string): boolean;
+    cancel(workspaceKey: string, terminalId: string): void;
+  };
   queryClient: QueryClient;
 }
 
@@ -564,15 +568,12 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     return confirmed;
   }
 
-  async function killTerminal(serverId: string, terminalId: string): Promise<void> {
+  async function killHostTerminal(serverId: string, terminalId: string): Promise<void> {
     const client = ports.getClient(serverId);
     if (!client) {
       throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
     }
-    const payload = await client.killTerminal(terminalId);
-    if (!payload.success) {
-      throw new Error("Unable to close terminal");
-    }
+    await killTerminal(client, terminalId);
   }
 
   async function closeTerminalTab(input: {
@@ -582,6 +583,11 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     terminalId: string;
   }): Promise<boolean> {
     const { workspaceKey, serverId, tabId, terminalId } = input;
+    if (ports.pendingTerminals?.has(workspaceKey, terminalId)) {
+      removeTab(workspaceKey, serverId, tabId, { kind: "terminal", terminalId });
+      ports.pendingTerminals.cancel(workspaceKey, terminalId);
+      return true;
+    }
     const confirmed = await ports.confirm({
       title: i18n.t("workspace.tabs.confirmations.closeTerminalTitle"),
       message: i18n.t("workspace.tabs.confirmations.closeTerminalMessage"),
@@ -607,7 +613,7 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     );
     removeTab(workspaceKey, serverId, tabId, { kind: "terminal", terminalId });
 
-    void killTerminal(serverId, terminalId).catch(
+    void killHostTerminal(serverId, terminalId).catch(
       () => void ports.queryClient.invalidateQueries({ queryKey }),
     );
     return true;
@@ -743,34 +749,43 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
       return false;
     }
     const { serverId } = identity;
-    const tabsToClose = pickTabs(workspaceKey, tabIds);
-    if (tabsToClose.length === 0) {
+    const classifyTabs = (tabs: WorkspaceTabDescriptor[]) =>
+      classifyBulkClosableTabs(
+        tabs,
+        (agentId) =>
+          getAgentClosePolicy(serverId, agentId).policy.kind === "layout-only"
+            ? "layout-only"
+            : "archive",
+        (terminalId) => ports.pendingTerminals?.has(workspaceKey, terminalId) ?? false,
+      );
+    const tabsToConfirm = pickTabs(workspaceKey, tabIds);
+    if (tabsToConfirm.length === 0) {
       return true;
     }
     const { titleKey, logLabel } = BULK_CLOSE_PROMPTS[prompt];
 
-    const groups = classifyBulkClosableTabs(tabsToClose, (agentId) =>
-      getAgentClosePolicy(serverId, agentId).policy.kind === "layout-only"
-        ? "layout-only"
-        : "archive",
-    );
+    const promptGroups = classifyTabs(tabsToConfirm);
     const saved = await Promise.all(
-      tabsToClose.map((tab) => saveBeforeClosing(workspaceKey, tab.tabId)),
+      tabsToConfirm.map((tab) => saveBeforeClosing(workspaceKey, tab.tabId)),
     );
-    const modifiedCount = tabsToClose.filter(
+    const modifiedCount = tabsToConfirm.filter(
       (tab, index) => isDraftModified(serverId, tab.target) || !saved[index],
     ).length;
     const stops = getCurrentAgentArchiveImpact({
       serverId,
-      agentIds: groups.archiveAgentTabs.map((tab) => tab.agentId),
-      closingTabAgentIds: new Set(groups.layoutOnlyAgentTabs.map((tab) => tab.agentId)),
+      agentIds: promptGroups.archiveAgentTabs.map((tab) => tab.agentId),
+      closingTabAgentIds: new Set(promptGroups.layoutOnlyAgentTabs.map((tab) => tab.agentId)),
     });
-    const message = [buildBulkCloseConfirmationMessage(groups), ...describeStoppedWork(stops)].join(
-      "\n",
-    );
+    const message = [
+      buildBulkCloseConfirmationMessage(promptGroups),
+      ...describeStoppedWork(stops),
+    ].join("\n");
     const confirmed = await ports.confirm({
       title: i18n.t(titleKey),
-      message: modifiedCount > 0 ? `${message}\n\n${describeUnsavedTabs(modifiedCount)}` : message,
+      message:
+        modifiedCount > 0
+          ? `${message}\n\n${i18n.t("workspace.tabs.confirmations.bulkUnsaved", { count: modifiedCount })}`
+          : message,
       confirmLabel: i18n.t("workspace.tabs.confirmations.close"),
       cancelLabel: i18n.t("workspace.tabs.confirmations.cancel"),
       destructive: true,
@@ -778,6 +793,14 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     if (!confirmed) {
       return false;
     }
+
+    // Re-check tabs and pending-vs-live state after confirmation: a starting terminal may have
+    // attached while the dialog was open, so it must be killed rather than cancelled.
+    const tabsToClose = pickTabs(workspaceKey, tabIds);
+    if (tabsToClose.length === 0) {
+      return true;
+    }
+    const groups = classifyTabs(tabsToClose);
 
     const batchId = `batch-${++nextEntryId}`;
     const archivedAgentIds = new Set(groups.archiveAgentTabs.map((item) => item.agentId));
@@ -865,6 +888,11 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
       groups,
       closeLayoutTabs: (targets) => {
         removeTabsBatch(workspaceKey, serverId, targets);
+      },
+      cancelPendingTerminals: (terminalIds) => {
+        for (const terminalId of terminalIds) {
+          ports.pendingTerminals?.cancel(workspaceKey, terminalId);
+        }
       },
       archiveAgentBatch: (agentIds) => {
         const snapshotByAgentId = new Map<string, Agent>();

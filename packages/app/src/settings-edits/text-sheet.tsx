@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import { settingsStyles } from "@/styles/settings";
@@ -17,6 +18,8 @@ interface SettingsTextSheetProps {
   savedText: string;
   /** An empty text cannot be saved. */
   required?: boolean;
+  /** The host is away: he can go on typing, and Save waits until it is back. */
+  isOffline?: boolean;
   /** Rejects when the text was not stored; the sheet then says why and keeps the words. */
   onSave: (text: string) => Promise<void>;
   onClose: () => void;
@@ -34,6 +37,7 @@ export function SettingsTextSheet({
   placeholder,
   savedText,
   required = false,
+  isOffline = false,
   onSave,
   onClose,
   testID,
@@ -90,14 +94,15 @@ export function SettingsTextSheet({
     }
   }, [onClose, onSave, saveFailed, saveStarted, settle, text, title]);
 
-  const canSave = hasChanges && !isSaving && !(required && text.trim().length === 0);
+  const canSave = hasChanges && !isOffline && !isSaving && !(required && text.trim().length === 0);
 
   return (
     <AdaptiveModalSheet
       header={header}
       visible
       onClose={handleClose}
-      dismissible={sheetDismissal({ hasChanges, isSaving })}
+      dismissible={!isSaving}
+      preventAutoDismiss={hasChanges}
       testID={`${testID}-sheet`}
       desktopMaxWidth={560}
     >
@@ -114,6 +119,14 @@ export function SettingsTextSheet({
         invalid={error !== null}
         testID={`${testID}-input`}
       />
+      {isOffline ? (
+        <Alert
+          size="sm"
+          variant="warning"
+          title={t("workspace.terminal.hostDisconnected")}
+          testID={`${testID}-offline`}
+        />
+      ) : null}
       {error ? (
         <Text accessibilityRole="alert" style={settingsStyles.rowError} testID={`${testID}-error`}>
           {error}
@@ -135,11 +148,6 @@ export function SettingsTextSheet({
       </View>
     </AdaptiveModalSheet>
   );
-}
-
-function sheetDismissal({ hasChanges, isSaving }: { hasChanges: boolean; isSaving: boolean }) {
-  if (isSaving) return false;
-  return hasChanges ? "ask" : true;
 }
 
 /** Whether a text sheet is open. One whose words were cut off unsaved opens again by itself. */

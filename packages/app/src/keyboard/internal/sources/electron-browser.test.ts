@@ -243,6 +243,74 @@ describe("buildBrowserKeyboardPolicy", () => {
     });
   });
 
+  it("publishes Cmd+J / Ctrl+J and both terminal Backquote keys, dropping only New terminal's when it is overridden", () => {
+    const backquoteKeys = [
+      {
+        alt: false,
+        code: "Backquote",
+        control: true,
+        key: "`",
+        meta: false,
+        shift: false,
+        shiftedKey: "~",
+      },
+      {
+        alt: false,
+        code: "Backquote",
+        control: true,
+        key: "`",
+        meta: false,
+        shift: true,
+        shiftedKey: "~",
+      },
+    ];
+
+    const macPolicy = buildBrowserKeyboardPolicy({
+      bindings: effectiveBindings({}),
+      isMac: true,
+      usesDesktopBindings: true,
+    });
+    expect(macPolicy.prefixes).toContainEqual({
+      alt: false,
+      code: "KeyJ",
+      control: false,
+      key: "j",
+      repeat: false,
+      meta: true,
+      shift: false,
+    });
+    for (const key of backquoteKeys) {
+      expect(macPolicy.prefixes).toContainEqual(key);
+    }
+
+    const nonMacPolicy = buildBrowserKeyboardPolicy({
+      bindings: effectiveBindings({}),
+      isMac: false,
+      usesDesktopBindings: true,
+    });
+    expect(nonMacPolicy.prefixes).toContainEqual({
+      alt: false,
+      code: "KeyJ",
+      control: true,
+      key: "j",
+      repeat: false,
+      meta: false,
+      shift: false,
+    });
+    for (const key of backquoteKeys) {
+      expect(nonMacPolicy.prefixes).toContainEqual(key);
+    }
+
+    const overriddenPolicy = buildBrowserKeyboardPolicy({
+      bindings: effectiveBindings({ "workspace-terminal-new-ctrl-shift-t-non-mac": "Ctrl+Alt+Y" }),
+      isMac: false,
+      usesDesktopBindings: true,
+    });
+    expect(
+      overriddenPolicy.prefixes.filter((prefix) => prefix.code === "Backquote" && prefix.control),
+    ).toEqual([backquoteKeys[0]]);
+  });
+
   it("publishes the physical code needed for macOS Option shortcuts", () => {
     const bindings = effectiveBindings({});
     const policy = buildBrowserKeyboardPolicy({ bindings, isMac: true, usesDesktopBindings: true });

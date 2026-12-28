@@ -16,13 +16,9 @@ import {
   type Virtualizer,
 } from "@tanstack/react-virtual";
 import { flushSync } from "react-dom";
-import { withUnistyles } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useStableEvent } from "@/hooks/use-stable-event";
-import { useTranslation } from "react-i18next";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
-import type { Theme } from "@/styles/theme";
 import { WEB_SCROLLBAR_SIZE_PX } from "@/styles/web-scrollbar";
 import { DomOverlayScrollbar } from "@/components/ui/overlay-scrollbar/dom-overlay-scrollbar";
 import { estimateStreamItemHeight } from "./web-virtualization";
@@ -33,9 +29,10 @@ import type { StreamRenderInput, StreamStrategy, StreamViewportHandle } from "./
 import { useRevisedHistoryRows } from "./history-row-revision";
 import { createStreamStrategy } from "./strategy";
 import {
-  isHistoryStartLoadingOperation,
+  canManuallyLoadOlderHistory,
   type HistoryStartPaginationInput,
 } from "./history-start-pagination";
+import { HISTORY_START_SLOT_HEIGHT_PX, HistoryStartSlot } from "./history-start-slot";
 import { useHistoryStartPagination } from "./use-history-start-pagination";
 import { useInitialHistoryVisibilityReport } from "./use-initial-history-visibility-report";
 import {
@@ -60,7 +57,6 @@ const AUTO_SCROLL_RESUME_THRESHOLD_PX = 1;
 const LANDING_SETTLES_MS = 5000;
 const HISTORY_START_SETTLE_FRAMES = 2;
 const HISTORY_START_SETTLE_MAX_PASSES = 24;
-const HISTORY_START_SLOT_HEIGHT_PX = 32;
 const CONTENT_PADDING_TOP_PX = 16;
 const CONTENT_PADDING_BOTTOM_PX = 16;
 const UPWARD_INPUT_EVIDENCE_TIMEOUT_MS = 100;
@@ -68,19 +64,6 @@ const UPWARD_INPUT_EVIDENCE_TIMEOUT_MS = 100;
 const SCROLL_PAGE_RATIO = 0.875;
 const VIRTUALIZER_SCROLL_MARGIN_PX = HISTORY_START_SLOT_HEIGHT_PX + CONTENT_PADDING_TOP_PX;
 const MAX_SYNC_LAYOUT_PASSES = 16;
-
-const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
-const foregroundMutedColorMapping = (theme: Theme) => ({
-  color: theme.colors.foregroundMuted,
-});
-
-const historyStartSlotStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  height: HISTORY_START_SLOT_HEIGHT_PX,
-  flexShrink: 0,
-};
 
 const streamRowsHostStyle: CSSProperties = { position: "relative", width: "100%" };
 
@@ -493,6 +476,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
+    isLocalHistoryReveal,
+    canAutoLoadOlderHistory,
     olderHistoryProgressKey,
     scrollEnabled,
     contentMaxWidth,
@@ -511,7 +496,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     [historyMounted, historyVirtualized, inputSegments],
   );
   const isActive = useRetainedPanelActive();
-  const { t } = useTranslation();
   const rowsHostRef = useRef<HTMLDivElement | null>(null);
   const virtualSpacerRef = useRef<HTMLDivElement | null>(null);
   const auxiliaryRef = useRef<HTMLDivElement | null>(null);
@@ -762,6 +746,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       isUnderfilled,
       hasOlderHistory,
       isLoadingOlderHistory,
+      isLocalHistoryReveal,
+      canAutoLoadOlder: canAutoLoadOlderHistory,
       // An explicit jump owns the landing position. Revealing another local
       // page here changes the virtual index before the target has mounted.
       // Reveal an already-filled viewport during initial layout before paint;
@@ -788,6 +774,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   );
   const finishInitialFill = useStableEvent(() => historyStartPagination.reveal());
   const rearmHistoryStartFromUserIntent = useStableEvent(() => historyStartPagination.rearm());
+  const loadEarlierHistoryStart = useStableEvent(() => historyStartPagination.loadManual());
   const scheduleHistoryStartPrependSettle = useStableEvent(() => {
     let scheduler = historyStartSettleSchedulerRef.current;
     if (!scheduler) {
@@ -1442,6 +1429,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   }, [
     evaluateHistoryStart,
     hasOlderHistory,
+    isLocalHistoryReveal,
+    canAutoLoadOlderHistory,
     isActive,
     isAuthoritativeHistoryReady,
     isLoadingOlderHistory,
@@ -1469,6 +1458,12 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       updateScrollMetrics();
       evaluateHistoryStart();
     }
+    // Whatever moves the bottom again reports here again, so no frame is asked for to look once
+    // more: while a reply is written, that draws the window an extra time for every change.
+    const followContent = () => {
+      cancelPendingStickToBottom();
+      scrollMessagesToBottom("auto");
+    };
     const observer = new ResizeObserver(() => {
       flushSync(() => {
         measureVirtualizedRows();
@@ -1507,7 +1502,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       }
       // ResizeObserver runs before paint. Following in the next frame exposes
       // the newly grown row at the old offset for one painted frame.
-      forceStickToBottom();
+      followContent();
     });
     observer.observe(scrollContainer);
     if (contentNode) {
@@ -1517,7 +1512,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     // Observe those commits too, so the next frame sees the grown content at the
     // bottom instead of waiting for the resize notification after animation frames.
     const contentChanges = new MutationObserver(() => {
-      if (isActiveRef.current && followOutputRef.current) forceStickToBottom();
+      if (isActiveRef.current && followOutputRef.current) followContent();
     });
     if (contentNode)
       contentChanges.observe(contentNode, { childList: true, characterData: true, subtree: true });
@@ -1532,7 +1527,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     reportReadingPosition,
     scheduleHistoryStartPrependSettle,
     isHistoryStartSettling,
-    forceStickToBottom,
+    cancelPendingStickToBottom,
+    scrollMessagesToBottom,
     updateScrollMetrics,
     measureVirtualizedRows,
   ]);
@@ -1867,25 +1863,21 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   const liveAuxiliary = useMemo(() => {
     return renderLiveAuxiliary();
   }, [renderLiveAuxiliary]);
-  const historyStartSlot = useMemo(() => {
-    const isLoadingOperation = isHistoryStartLoadingOperation(historyStartPaginationState);
-    return (
-      <div style={historyStartSlotStyle} data-testid="older-history-slot">
-        {isLoadingOperation && (
-          <div data-testid="load-older-history-spinner">
-            <ThemedLoadingSpinner size="small" uniProps={foregroundMutedColorMapping} />
-          </div>
-        )}
-        {!isLoadingOperation &&
-          historyStartPaginationState.status === "failed" &&
-          hasOlderHistory && (
-            <button type="button" onClick={rearmHistoryStartFromUserIntent}>
-              {t("paneFind.retry")}
-            </button>
-          )}
-      </div>
-    );
-  }, [historyStartPaginationState, hasOlderHistory, rearmHistoryStartFromUserIntent, t]);
+  const canLoadEarlier = canManuallyLoadOlderHistory({
+    isAuthoritativeHistoryReady,
+    progressKey: olderHistoryProgressKey,
+  });
+  const historyStartSlot = useMemo(
+    () => (
+      <HistoryStartSlot
+        paginationState={historyStartPaginationState}
+        hasOlderHistory={hasOlderHistory}
+        canLoadEarlier={canLoadEarlier}
+        onLoadEarlier={loadEarlierHistoryStart}
+      />
+    ),
+    [historyStartPaginationState, hasOlderHistory, canLoadEarlier, loadEarlierHistoryStart],
+  );
   const shouldRenderEmpty =
     !boundary.hasMountedHistory &&
     !boundary.hasVirtualizedHistory &&

@@ -10,7 +10,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { findPattern } from "@getpaseo/protocol/search/find-text";
 import type { z } from "zod";
-import { SearchPageBuilder, type SearchPage } from "../chat-search/index.js";
+import { SearchPageBuilder, type SearchPage } from "../timeline/index.js";
 import { openDaemonDatabase, type DaemonDatabase } from "../../database/index.js";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentRow, AgentStorage } from "../agent-storage.js";

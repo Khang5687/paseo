@@ -1,0 +1,5 @@
+{
+  "pr": 714,
+  "title": "perf(app): wake for a host only when one of its addresses is due",
+  "tests": ["packages/app/src/runtime/host-runtime.test.ts"]
+}

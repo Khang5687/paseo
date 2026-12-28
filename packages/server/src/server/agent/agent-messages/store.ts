@@ -121,10 +121,7 @@ export interface PersistedQueuedMessage {
 export type EnqueueStoreInput = Omit<
   PersistedQueuedMessage,
   "seq" | "state" | "dispatchAttemptedAt"
-> & {
-  /** Insert immediately before this queued item when present, preserving its position. */
-  insertBeforeId?: string;
-};
+>;
 
 export type EnqueueStoreResult =
   | { status: "inserted"; record: PersistedQueuedMessage }

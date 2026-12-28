@@ -24,7 +24,6 @@ import {
   REPO_ROOT,
   seedProjectSession,
   SERVER_ID,
-  setProjectHostStatus,
 } from "@/test/project-settings-host";
 import { SETTINGS_SECTION_SLUGS } from "@/utils/host-routes";
 
@@ -72,13 +71,14 @@ const SHORTCUTS_VIEW = { kind: "section", section: "shortcuts" } as const;
 const NOOP = () => {};
 
 let queryClient: QueryClient;
+let connection: ReturnType<typeof createFakeClient>["connection"];
 let fileVersion = 1;
 let setupOnDisk: string[] = [];
 let write: (request: { config: unknown }) => Promise<unknown> = () => new Promise(() => {});
 
-afterEach(() => {
+afterEach(async () => {
   unmountFromApp();
-  clearProjectSession();
+  await clearProjectSession();
   vi.restoreAllMocks();
 });
 
@@ -90,9 +90,9 @@ async function openProjectPage(scripts: Record<string, { command: string }> = {}
 
 async function showProjectPage(scripts: Record<string, { command: string }> = {}): Promise<void> {
   unmountFromApp();
-  clearProjectSession();
+  await clearProjectSession();
   router.opened.length = 0;
-  const { client } = createFakeClient({
+  const host = createFakeClient({
     readProjectConfigImpl: async () => ({
       ok: true,
       requestId: "req-1",
@@ -101,8 +101,11 @@ async function showProjectPage(scripts: Record<string, { command: string }> = {}
       revision: { mtimeMs: fileVersion, size: 2 },
     }),
   });
-  Object.assign(client, { writeProjectConfig: (request: { config: unknown }) => write(request) });
-  seedProjectSession({ client });
+  connection = host.connection;
+  Object.assign(host.client, {
+    writeProjectConfig: (request: { config: unknown }) => write(request),
+  });
+  await seedProjectSession({ client: host.client });
   queryClient = await mountInApp(<SettingsScreen view={PROJECT_VIEW} onContentLayout={NOOP} />, {
     navigation,
   });
@@ -113,6 +116,11 @@ function readSetup(): string | null {
   return find<HTMLTextAreaElement>("worktree-setup-input")?.value ?? null;
 }
 
+/** Save waits while the computer is away. */
+function isSaveOff(): boolean {
+  return find("save-button")?.getAttribute("aria-disabled") === "true";
+}
+
 const MEANWHILE = {
   "opens another settings page": async () => {
     await act(async () => find("settings-section-appearance")?.click());
@@ -121,10 +129,10 @@ const MEANWHILE = {
     await act(async () => find("settings-host-section-providers")?.click());
   },
   "loses the host for a moment": async () => {
-    setProjectHostStatus("offline");
-    await expect.poll(readSetup).toBeNull();
-    setProjectHostStatus("online");
-    await expect.poll(readSetup).not.toBeNull();
+    act(() => connection.disconnect());
+    await expect.poll(isSaveOff).toBe(true);
+    act(() => connection.reconnect());
+    await expect.poll(isSaveOff).toBe(false);
   },
   "gets a newer paseo.json from the host": async () => {
     fileVersion += 1;

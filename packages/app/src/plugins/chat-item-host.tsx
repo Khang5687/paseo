@@ -1,7 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { PluginHostProps, PluginOpenScreenInput } from "@getpaseo/plugin/client";
+import type { PluginOpenScreenInput, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useCallback, type ComponentType, type ReactElement } from "react";
 import { withUnistyles } from "react-native-unistyles";
+import { usePluginHostNavigation } from "./host-navigation";
 import { pluginThemeMapping, usePluginItemHost } from "./item-host";
 import { usePluginOpenScreen } from "./navigation";
 import { PluginEnvironmentProvider } from "./popover";
@@ -13,7 +14,7 @@ interface ChatItemProps {
   workspaceId?: string;
 }
 
-type ChatItemHostProps = PluginHostProps & { openScreen(input: PluginOpenScreenInput): void };
+type ChatItemHostProps = PluginSurfaceProps & { openScreen(input: PluginOpenScreenInput): void };
 
 interface PluginChatItemHostProps<Target extends ChatItemProps> {
   plugin: InstalledPlugin;
@@ -61,9 +62,10 @@ function ChatItemHost({
 }) {
   const { environment, props } = usePluginItemHost(plugin, theme);
   const openScreen = usePluginOpenScreen(plugin);
+  const navigation = usePluginHostNavigation(plugin.serverId);
   return (
     <PluginEnvironmentProvider environment={environment}>
-      {renderItem({ ...props, openScreen })}
+      {renderItem({ ...props, openScreen, navigation })}
     </PluginEnvironmentProvider>
   );
 }

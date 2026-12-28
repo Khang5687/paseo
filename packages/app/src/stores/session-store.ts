@@ -1,7 +1,8 @@
 import equal from "fast-deep-equal";
-import { create } from "zustand";
+import { create, useStore, type Mutate, type StoreApi } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { AccessAccountSummary } from "@getpaseo/protocol/access";
 import type { ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
 import type { AgentDirectoryEntry } from "@/types/agent-directory";
 import {
@@ -566,20 +567,22 @@ export interface AgentTimelineRewind {
   seq: number;
 }
 
-export type AgentTimelineState =
-  | { status: "cold" }
-  | { status: "painted"; items: StreamItem[] }
-  | {
-      status: "synced";
-      items: StreamItem[];
-      range: AgentTimelineCursorState | null;
-      older: "available" | "none";
-      newer: "available" | "none";
-    };
+/** What of the daemon's history is loaded. A live row can start `range` before the first page. */
+interface AgentTimelineCoverage {
+  range: AgentTimelineCursorState | null;
+  older: "available" | "none";
+}
+
+export type AgentTimelineState = AgentTimelineCoverage &
+  (
+    | { status: "cold" }
+    | { status: "painted"; items: StreamItem[] }
+    | { status: "synced"; items: StreamItem[]; newer: "available" | "none" }
+  );
 
 /** The agent's cached history has been read, so a cold timeline now waits on the host. */
 export function hasRestoredCachedTimeline(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): boolean {
   return session?.agentCachedTimelineRestored.get(agentId) === true;
@@ -592,7 +595,7 @@ export interface AgentLoadingWait {
 }
 
 export function selectAgentLoadingWait(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): AgentLoadingWait {
   const hasAgent = Boolean(session?.agents.has(agentId) || session?.agentDetails.has(agentId));
@@ -612,18 +615,34 @@ export function selectAgentTimelineState(
   session: SessionState | undefined,
   agentId: string,
 ): AgentTimelineState {
-  if (!session) return { status: "cold" };
+  if (!session) return { status: "cold", range: null, older: "none" };
   const items = session.agentStreamTail.get(agentId) ?? [];
+  const coverage: AgentTimelineCoverage = {
+    range: session.agentTimelineCursor.get(agentId) ?? null,
+    older: session.agentTimelineHasOlder.get(agentId) === true ? "available" : "none",
+  };
   if (session.agentAuthoritativeHistoryApplied.get(agentId) === true) {
     return {
       status: "synced",
+      ...coverage,
       items,
-      range: session.agentTimelineCursor.get(agentId) ?? null,
-      older: session.agentTimelineHasOlder.get(agentId) === true ? "available" : "none",
       newer: session.agentTimelineHasNewer.get(agentId) === true ? "available" : "none",
     };
   }
-  return items.length > 0 ? { status: "painted", items } : { status: "cold" };
+  // The first rows of a new chat can still be streaming, with nothing settled below them yet.
+  const isStreamingFirstRows =
+    coverage.range !== null && (session.agentStreamHead.get(agentId)?.length ?? 0) > 0;
+  if (items.length === 0 && !isStreamingFirstRows) return { status: "cold", ...coverage };
+  return { status: "painted", ...coverage, items };
+}
+
+/** Where the loaded history ends, live rows included. A display-only saved copy has no such place. */
+export function selectLoadedTimelineEnd(
+  session: SessionState | undefined,
+  agentId: string,
+): { epoch: string; endSeq: number } | undefined {
+  const { range } = selectAgentTimelineState(session, agentId);
+  return range ? { epoch: range.epoch, endSeq: range.endSeq } : undefined;
 }
 
 /**
@@ -651,13 +670,16 @@ export function selectAgentSentMessages(
   return messages;
 }
 
-function hostPromptedAt(session: SessionState | undefined, agentId: string): number | null {
+function hostPromptedAt(
+  session: SessionStateWithoutStream | undefined,
+  agentId: string,
+): number | null {
   const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
   return agent?.lastUserMessageAt?.getTime() ?? null;
 }
 
 export function selectAgentTurnPresentation(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): TurnPresentation {
   return resolveTurnPresentation(
@@ -673,7 +695,7 @@ export function selectAgentTurnPresentation(
 
 /** Turn state for the chat's own timeline. Every other surface reads the true status above. */
 export function selectAgentTimelineTurnPresentation(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): TurnPresentation {
   return resolveTimelineTurnPresentation(
@@ -685,7 +707,7 @@ export function selectAgentTimelineTurnPresentation(
 
 /** The unsettled turn a chat's messages carry: the one open right now, or the one it holds. */
 export function selectAgentUnsettledTurn(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): UnsettledTurn | undefined {
   const turn = session?.agents.get(agentId)?.turn ?? session?.agentDetails.get(agentId)?.turn;
@@ -825,6 +847,8 @@ export interface SessionState {
 
   // Server metadata (from server_info handshake)
   serverInfo: DaemonServerInfo | null;
+  /** The accounts on this host as it last listed them, null while that is not known yet. */
+  accounts: readonly AccessAccountSummary[] | null;
 
   // Hydration status
   hasHydratedAgents: boolean;
@@ -896,9 +920,14 @@ export interface SessionState {
   fileExplorer: Map<string, AgentFileExplorerState>;
 }
 
+type StreamContentField = "agentStreamTail" | "agentStreamHead" | "agentTimelineCursor";
+
+/** What `useSessionStore` shows of a session: all but the fields whose writes it does not hear. */
+export type SessionStateWithoutStream = Omit<SessionState, StreamContentField>;
+
 // Global store state
-interface SessionStoreState {
-  sessions: Record<string, SessionState>;
+interface SessionStoreState<Session = SessionState> {
+  sessions: Record<string, Session>;
 
   // Agent activity timestamps (top-level, keyed by agentId to prevent cascade rerenders)
   agentLastActivity: Map<string, Date>;
@@ -917,6 +946,7 @@ interface SessionStoreActions {
   updateSessionClient: (serverId: string, client: DaemonClient, clientGeneration?: number) => void;
   setViewedTimelineSync: (serverId: string, sync: ViewedTimelineOwner | null) => void;
   updateSessionServerInfo: (serverId: string, info: DaemonServerInfo) => void;
+  setAccounts: (serverId: string, accounts: readonly AccessAccountSummary[]) => void;
 
   // Audio state
   setIsPlayingAudio: (serverId: string, playing: boolean) => void;
@@ -1107,6 +1137,7 @@ interface SessionStoreActions {
 }
 
 type SessionStore = SessionStoreState & SessionStoreActions;
+type SessionStoreWithoutStream = SessionStoreState<SessionStateWithoutStream> & SessionStoreActions;
 
 const agentLastActivityCoalescer = createAgentLastActivityCoalescer();
 
@@ -1122,6 +1153,7 @@ function createInitialSessionState(
     clientGeneration,
     viewedTimelineSync: null,
     serverInfo: null,
+    accounts: null,
     hasHydratedAgents: false,
     hasHydratedWorkspaces: false,
     hasWorkspaceDirectorySnapshot: false,
@@ -1302,7 +1334,12 @@ function isSessionServerInfoUnchanged(input: {
   );
 }
 
-export const useSessionStore = create<SessionStore>()(
+/**
+ * The session store for readers of a chat's rows or timeline cursor (`agentStreamTail`,
+ * `agentStreamHead`, `agentTimelineCursor`). It hears every write, many a second while an agent
+ * answers. Everything else reads through `useSessionStore`.
+ */
+export const useSessionStreamStore = create<SessionStore>()(
   subscribeWithSelector((set, get) => {
     const commitActivityUpdates: AgentLastActivityCommitter = (updates) => {
       set((prev) => {
@@ -1420,6 +1457,19 @@ export const useSessionStore = create<SessionStore>()(
               ...prev.sessions,
               [serverId]: { ...session, viewedTimelineSync },
             },
+          };
+        });
+      },
+
+      setAccounts: (serverId, accounts) => {
+        set((prev) => {
+          const session = prev.sessions[serverId];
+          if (!session) {
+            return prev;
+          }
+          return {
+            ...prev,
+            sessions: { ...prev.sessions, [serverId]: { ...session, accounts } },
           };
         });
       },
@@ -2144,6 +2194,9 @@ export const useSessionStore = create<SessionStore>()(
           if (!session) return prev;
           const committed = commitSessionFields(prev, serverId, {
             agentTimelineHasNewer: withEntry(session.agentTimelineHasNewer, agentId, state.newer),
+            agentAuthoritativeHistoryApplied: state.synchronized
+              ? withEntry(session.agentAuthoritativeHistoryApplied, agentId, true)
+              : session.agentAuthoritativeHistoryApplied,
             agentHistorySyncGeneration: withEntry(
               session.agentHistorySyncGeneration,
               agentId,
@@ -2446,8 +2499,7 @@ export const useSessionStore = create<SessionStore>()(
           if (!session || nextEntries.length === 0) {
             return prev;
           }
-          const next = new Map(session.workspaces);
-          let changed = false;
+          let next: Map<string, WorkspaceDescriptor> | undefined;
           // A descriptor arriving is the success signal for a pending restore:
           // clear it at the source so every entry point converges to "ready".
           let nextRestoring: Map<string, WorkspaceRestoreStatus> | null = null;
@@ -2455,9 +2507,8 @@ export const useSessionStore = create<SessionStore>()(
             if (session.restoringWorkspaces.has(workspace.id)) {
               nextRestoring ??= new Map(session.restoringWorkspaces);
               nextRestoring.delete(workspace.id);
-              changed = true;
             }
-            const existing = next.get(workspace.id);
+            const existing = (next ?? session.workspaces).get(workspace.id);
             const nextWorkspace = preserveWorkspaceDescriptorIdentity(
               keepAnsweredAsks(workspace, existing),
               existing,
@@ -2465,10 +2516,9 @@ export const useSessionStore = create<SessionStore>()(
             if (existing === nextWorkspace) {
               continue;
             }
-            next.set(workspace.id, nextWorkspace);
-            changed = true;
+            (next ??= new Map(session.workspaces)).set(workspace.id, nextWorkspace);
           }
-          if (!changed) {
+          if (!next && !nextRestoring) {
             return prev;
           }
           return {
@@ -2477,7 +2527,7 @@ export const useSessionStore = create<SessionStore>()(
               ...prev.sessions,
               [serverId]: {
                 ...session,
-                workspaces: next,
+                workspaces: next ?? session.workspaces,
                 restoringWorkspaces: nextRestoring ?? session.restoringWorkspaces,
               },
             },
@@ -2702,6 +2752,93 @@ export const useSessionStore = create<SessionStore>()(
       },
     };
   }),
+);
+
+const STREAM_CONTENT_FIELDS: Record<StreamContentField, true> = {
+  agentStreamTail: true,
+  agentStreamHead: true,
+  agentTimelineCursor: true,
+};
+
+function sameFields<T extends object>(
+  next: T,
+  previous: T,
+  except: Partial<Record<keyof T, true>>,
+): boolean {
+  const fields = Object.keys(next) as (keyof T)[];
+  return (
+    fields.length === Object.keys(previous).length &&
+    fields.every((field) => next[field] === previous[field] || except[field] === true)
+  );
+}
+
+function changesOnlyStreamContent(next: SessionStore, previous: SessionStore): boolean {
+  if (!sameFields(next, previous, { sessions: true })) return false;
+  const serverIds = Object.keys(next.sessions);
+  return (
+    serverIds.length === Object.keys(previous.sessions).length &&
+    serverIds.every((serverId) => {
+      const session = next.sessions[serverId];
+      const before = previous.sessions[serverId];
+      if (session === before) return true;
+      return Boolean(before) && sameFields(session, before, STREAM_CONTENT_FIELDS);
+    })
+  );
+}
+
+const listenersWithoutStream = new Set<Parameters<StoreApi<SessionStore>["subscribe"]>[0]>();
+
+// The one place that decides, once per write, who hears it.
+useSessionStreamStore.subscribe((state, previous) => {
+  if (changesOnlyStreamContent(state, previous)) return;
+  for (const listener of listenersWithoutStream) {
+    // An earlier listener may have written again; as in zustand, the next one gets the newest state.
+    listener(useSessionStreamStore.getState(), previous);
+  }
+});
+
+const storeWithoutStream: StoreApi<SessionStore> = {
+  setState: useSessionStreamStore.setState,
+  getState: useSessionStreamStore.getState,
+  getInitialState: useSessionStreamStore.getInitialState,
+  subscribe: (listener) => {
+    listenersWithoutStream.add(listener);
+    return () => listenersWithoutStream.delete(listener);
+  },
+};
+// Gives this `subscribe` the `(selector, listener)` form too.
+subscribeWithSelector(storeWithoutStream.getState)(
+  storeWithoutStream.setState,
+  storeWithoutStream.getState,
+  storeWithoutStream,
+);
+
+type SubscribeWithoutStream = Mutate<
+  StoreApi<SessionStoreWithoutStream>,
+  [["zustand/subscribeWithSelector", never]]
+>["subscribe"];
+
+interface SessionStoreHook {
+  <Selected>(selector: (state: SessionStoreWithoutStream) => Selected): Selected;
+  setState: StoreApi<SessionStore>["setState"];
+  getInitialState: StoreApi<SessionStore>["getInitialState"];
+  /**
+   * The whole state, always current. The second signature is for types derived from `getState`
+   * (`ReturnType`, `useStoreWithEqualityFn`), which take the last one: they get what a subscriber
+   * may read.
+   */
+  getState: { (): SessionStore; (): SessionStoreWithoutStream };
+  subscribe: SubscribeWithoutStream;
+}
+
+/**
+ * The session store for everything but a chat's rows and timeline cursor. It does not hear a write
+ * that changes only those, and its type leaves them out: read them through `useSessionStreamStore`.
+ */
+export const useSessionStore: SessionStoreHook = Object.assign(
+  <Selected>(selector: (state: SessionStoreWithoutStream) => Selected): Selected =>
+    useStore(storeWithoutStream, selector),
+  storeWithoutStream,
 );
 
 export function useWorkspaceRestoreStatus(

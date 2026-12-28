@@ -49,7 +49,8 @@ export interface TerminalPaneNotes {
 
 interface TerminalPaneNotesInput {
   serverId: string;
-  cwd: string;
+  /** Null until the workspace's directory is known; a note needs it. */
+  cwd: string | null;
   terminalId: string;
   workspaceId: string;
   emulatorRef: RefObject<TerminalEmulatorHandle | null>;
@@ -62,7 +63,7 @@ function useAddTerminalNote(input: TerminalPaneNotesInput): () => void {
   const { serverId, cwd, terminalId, workspaceId, emulatorRef } = input;
   return useCallback(() => {
     const selection = emulatorRef.current?.getSelectionNoteContext();
-    if (!selection) return;
+    if (!selection || cwd === null) return;
     const terminals = queryClient.getQueryData<ListTerminalsResponse["payload"]>(
       buildTerminalsQueryKey(serverId, cwd, workspaceId || null),
     );
@@ -178,7 +179,7 @@ function useSelectionNoteAction(
 /** Everything the terminal pane needs for notes: entry points, highlights and jump. */
 export function useTerminalPaneNotes(input: TerminalPaneNotesInput): TerminalPaneNotes {
   const { t } = useTranslation();
-  const supportsNotes = useHostSupportsNotes(input.serverId);
+  const supportsNotes = useHostSupportsNotes(input.serverId) && input.cwd !== null;
   const isElectron = getIsElectron();
   const addNote = useAddTerminalNote(input);
   const noteHighlights = useTerminalNoteHighlights(input.serverId, input.terminalId);

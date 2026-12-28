@@ -118,7 +118,7 @@ describe("submitAgentInput", () => {
 
     expect(result).toBe("failed");
     expect(draft).toBe("hello");
-    expect(sendError).toBe("Connection lost. Paseo could not confirm that your message was sent.");
+    expect(sendError).toBe("Connection lost. Reconnect to check if your message was sent.");
   });
 
   it("restores the draft without copying an error the caller already shows", async () => {
@@ -402,9 +402,7 @@ describe("submitAgentInput", () => {
 
     await expect(submit()).resolves.toBe("failed");
 
-    expect(composer.error).toBe(
-      "Connection lost. Paseo could not confirm that your message was sent.",
-    );
+    expect(composer.error).toBe("Connection lost. Reconnect to check if your message was sent.");
   });
 
   it("says delivery is unconfirmed when the host itself cannot tell", async () => {
@@ -416,7 +414,7 @@ describe("submitAgentInput", () => {
 
     expect(composer).toMatchObject({
       text: "queued message",
-      error: "Connection lost. Paseo could not confirm that your message was sent.",
+      error: "Connection lost. Reconnect to check if your message was sent.",
     });
   });
 

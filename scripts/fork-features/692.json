@@ -3,7 +3,7 @@
   "title": "feat(app): the message queue is one pill above the message box",
   "tests": [
     "packages/app/src/composer/input/send-tap-guard.test.ts",
-    "packages/app/src/components/draggable-list.web.browser.test.tsx",
+    "packages/app/src/dnd/sortable.browser.test.tsx",
     "packages/app/src/composer/queue/pill.browser.test.tsx",
     "packages/app/src/composer/queue/view.test.ts",
     "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx"

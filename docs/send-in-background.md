@@ -59,7 +59,7 @@ The client's own backoff grows to 30 s. `reconnectNow` (`packages/app/src/runtim
 
 The first message of a new chat has no agent to go to, so it is not on the list either. The box empties at Send, but the saved draft keeps the words and photos until the host has made the chat (`keepDraftOnDevice` in `stores/draft-store`). An app closed before that opens with them in the box. Sending the same words again makes no second chat, because the creation key is the same (`composer/draft/creation-key.ts`); photos get new upload ids, so with them it does.
 
-"Paseo could not confirm that your message was sent" is left for a host that stays away for 5 minutes or cannot account for the message itself. Retry then uses a new message id, so the app first asks the host about the earlier one.
+"Connection lost. Reconnect to check if your message was sent." is left for a host that stays away for 5 minutes or cannot account for the message itself. Retry then uses a new message id, so the app first asks the host about the earlier one.
 
 A steer the agent process took counts as sent even when the turn ended while it answered. A steer it did not take starts its own turn when the chat is idle by then.
 

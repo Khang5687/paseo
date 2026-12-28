@@ -36,6 +36,7 @@ vi.mock("@/panels/pane-context", async (importActual) => ({
 const ROOM = { width: 1180, height: 374 };
 const keyboard = {
   shift: makeMutable(0),
+  rawHeight: makeMutable(0),
   layoutShift: makeMutable(0),
   isMoving: makeMutable(false),
   bottomInset: makeMutable(0),

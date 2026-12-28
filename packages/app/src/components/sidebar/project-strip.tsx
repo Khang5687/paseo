@@ -28,8 +28,12 @@ import {
   View,
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
-import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
+import {
+  DragHandle,
+  SortableList,
+  type SortableListRenderItemInfo,
+  useDragScrollContainer,
+} from "@/dnd";
 import {
   useCanChangeProjectIcon,
   useOpenChangeProjectIcon,
@@ -187,6 +191,13 @@ function projectInitial(displayName: string): string {
 // Desktop: a vertical rail of project icons left of the sidebar
 // ---------------------------------------------------------------------------
 
+/** The room the rail takes from the sidebar's own column, 0 where it does not show. */
+const SidebarProjectRailWidthContext = createContext(0);
+
+export function useSidebarProjectRailWidth(): number {
+  return useContext(SidebarProjectRailWidthContext);
+}
+
 /**
  * The desktop sidebar body: the rail on the left, the sidebar's own column beside it. Off on the
  * phone, which has the chip row instead; the wrapper stays so the column keeps its place in the
@@ -199,10 +210,14 @@ export function SidebarProjectRailLayout({
   enabled?: boolean;
   children: ReactNode;
 }) {
+  const { allProjects } = useSidebarDisplayModel();
+  const railWidth = enabled && shouldShowProjectStrip(allProjects.length) ? RAIL_WIDTH : 0;
   return (
     <View style={styles.railLayout}>
       {enabled ? <SidebarProjectRail /> : null}
-      <View style={styles.railLayoutMain}>{children}</View>
+      <SidebarProjectRailWidthContext value={railWidth}>
+        <View style={styles.railLayoutMain}>{children}</View>
+      </SidebarProjectRailWidthContext>
     </View>
   );
 }
@@ -241,12 +256,17 @@ function SidebarProjectRail() {
     unfoldChatList?.();
   }, [clearProjectFilters, unfoldChatList]);
 
-  const handleDragEnd = useCallback((reordered: SidebarProjectEntry[]) => {
+  const handleReorder = useCallback((reordered: SidebarProjectEntry[]) => {
     saveProjectStripOrder(reordered.map((project) => project.viewKey));
   }, []);
+  const listScrollRef = useRef<NativeScrollView>(null);
+  const { scrollProps, ScrollScope } = useDragScrollContainer({
+    scrollRef: listScrollRef,
+    axis: "vertical",
+  });
 
   const renderItem = useCallback(
-    ({ item, index }: DraggableRenderItemInfo<SidebarProjectEntry>) => (
+    ({ item, index }: SortableListRenderItemInfo<SidebarProjectEntry>) => (
       <RailProjectButton
         project={item}
         nameHint={model?.nameHints.get(item.viewKey) ?? null}
@@ -267,11 +287,6 @@ function SidebarProjectRail() {
       showNumbers,
     ],
   );
-  const extraData = useMemo(
-    () => ({ selectedKeys: model?.selectedKeys, open }),
-    [model?.selectedKeys, open],
-  );
-
   const quietFooter = useMemo(
     () =>
       model && model.quietProjects.length > 0 ? (
@@ -319,18 +334,24 @@ function SidebarProjectRail() {
         />
         <View style={styles.railDivider} />
         <View style={styles.railListArea}>
-          <DraggableList
-            testID="sidebar-project-rail-list"
-            data={model.projects}
-            keyExtractor={projectViewKeyExtractor}
-            renderItem={renderItem}
-            onDragEnd={handleDragEnd}
-            extraData={extraData}
-            ListFooterComponent={quietFooter}
-            useDragHandle
+          <ScrollView
+            ref={listScrollRef}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.railListContent}
-          />
+            {...scrollProps}
+          >
+            <ScrollScope>
+              <SortableList
+                testID="sidebar-project-rail-list"
+                data={model.projects}
+                keyExtractor={projectViewKeyExtractor}
+                renderItem={renderItem}
+                onReorder={handleReorder}
+                footer={quietFooter}
+                handleOnly
+              />
+            </ScrollScope>
+          </ScrollView>
         </View>
         {hasPluginItems ? (
           <View style={styles.railPluginItems} testID="sidebar-project-rail-plugins">
@@ -811,11 +832,7 @@ const RailProjectButton = memo(function RailProjectButton({
     >
       <ContextMenu>
         <ContextMenuTrigger contextOnly>
-          <DraggableListHandle
-            accessibilityLabel={label}
-            wrapsControl
-            testID={`sidebar-project-rail-handle-${project.viewKey}`}
-          >
+          <DragHandle variant="container" testID={`sidebar-project-rail-handle-${project.viewKey}`}>
             <RailPeek
               project={project}
               hasChats={hasProjectStatusChats(statusCounts)}
@@ -848,7 +865,7 @@ const RailProjectButton = memo(function RailProjectButton({
                 />
               </PressHighlight>
             </RailPeek>
-          </DraggableListHandle>
+          </DragHandle>
         </ContextMenuTrigger>
         <ContextMenuContent
           align="start"

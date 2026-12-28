@@ -14,7 +14,8 @@ import { MessageInput } from "./input";
 
 const DRAFT_KEY = "draft:remote";
 const EMPTY_ATTACHMENTS: [] = [];
-const EMPTY_MENU_ITEMS: [] = [];
+const getEmptyMenuItems = (): [] => [];
+const DICTATION_TARGET = { key: DRAFT_KEY, sendsTo: DRAFT_KEY, open: null };
 
 const sent: string[] = [];
 const submit = (payload: MessagePayload) => void sent.push(payload.text);
@@ -30,7 +31,9 @@ function Composer() {
       onSubmit={submit}
       attachments={EMPTY_ATTACHMENTS}
       cwd="/workspace"
-      attachmentMenuItems={EMPTY_MENU_ITEMS}
+      getAttachmentMenuItems={getEmptyMenuItems}
+      dictationTarget={DICTATION_TARGET}
+      muteAudioWhileDictating={false}
       client={null}
       defaultSendBehavior="interrupt"
       alternateSendBehavior="queue"

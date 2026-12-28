@@ -4,6 +4,7 @@ import { createTempDirSync } from "../../test-utils/temp-dir.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClient } from "../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { readAllAgentTimelineItems } from "../agent/test-utils/read-timeline.js";
 
 const WITHIN = { timeout: 10_000 };
 const cleanups: Array<() => Promise<void>> = [];
@@ -61,7 +62,7 @@ async function setup() {
         ({ item }) => item,
       ),
     chat: async () =>
-      (await agentManager.getTimeline(id)).flatMap((item) => {
+      (await readAllAgentTimelineItems(agentManager, id)).flatMap((item) => {
         if (item.type === "user_message") return [`him: ${item.text}`];
         if (item.type === "notification") return [`${item.level}: ${item.message}`];
         return item.type === "assistant_message" && item.text.includes("limit") ? [item.text] : [];

@@ -69,7 +69,7 @@ import {
   WorkspaceDiscoveryItemSchema,
   WorkspaceInspectPayloadSchema,
 } from "../discovery-projections.js";
-import { summarizeAgentActivity } from "../activity-curator.js";
+import { summarizeRecentAgentActivity } from "../activity-curator.js";
 import {
   COPY_BLOCKED_MESSAGE,
   DEFAULT_ASK_THREAD_SETTINGS,
@@ -117,6 +117,8 @@ import {
   AgentModelSchema,
   AgentProviderEnum,
   AgentStatusEnum,
+  CreateAgentSettingsInputSchema,
+  normalizeSystemPrompt,
   ProviderModeSchema,
   ProviderSummarySchema,
   parseDurationString,
@@ -816,6 +818,13 @@ export function createPaseoAgentToolManifest(
   return { tools: createToolCatalog(options, "agent").tools };
 }
 
+function readCallerContext({
+  callerAgentId,
+  resolveCallerContext,
+}: PaseoToolHostDependencies): VoiceCallerContext | null {
+  return callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
+}
+
 function createToolCatalog(
   options: PaseoToolHostDependencies,
   scope: "agent" | "top-level",
@@ -830,12 +839,11 @@ function createToolCatalog(
     daemonConfigStore,
     callerAgentId,
     resolveSpeakHandler,
-    resolveCallerContext,
     logger,
   } = options;
   const childLogger = logger.child({ module: "agent", component: "paseo-tool-catalog" });
   const agentProjector = new AgentProjector({ agentManager, providerSnapshotManager });
-  const callerContext = callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
+  const callerContext = readCallerContext(options);
   // Fork (docs/hidden-chats.md): every tool caller is an agent, so hidden chats are out of sight.
   const agentView = createAgentView(agentStorage, callerAgentId);
   const callerIsHidden = (): boolean =>
@@ -1440,7 +1448,7 @@ function createToolCatalog(
     rawSystemPrompt?: string,
   ): Partial<AgentSessionConfig> | undefined => {
     const inheritedConfig = resolveInheritedProviderConfig(selectedProvider);
-    const systemPrompt = rawSystemPrompt?.trim();
+    const systemPrompt = normalizeSystemPrompt(rawSystemPrompt);
     if (!inheritedConfig && !systemPrompt) {
       return undefined;
     }
@@ -1684,20 +1692,6 @@ function createToolCatalog(
       },
       { message: "provider must be a provider ID or use the <provider>/<model> format" },
     );
-  const CreateAgentSettingsInputSchema = z
-    .object({
-      modeId: z.string().optional().describe("Session mode to configure before the first run."),
-      thinkingOptionId: z.string().optional().describe("Thinking option ID."),
-      features: z
-        .record(z.string(), z.unknown())
-        .optional()
-        .describe("Provider-specific feature values, for example { fast_mode: true } for Codex."),
-      systemPrompt: z
-        .string()
-        .optional()
-        .describe("Optional system prompt applied to the new agent."),
-    })
-    .strict();
   const UpdateAgentSettingsInputSchema = z
     .object({
       modeId: z.string().optional().describe("Session mode ID."),
@@ -1812,7 +1806,9 @@ function createToolCatalog(
       .min(1)
       .optional()
       .describe(
-        "Existing workspace id. Agent-scoped calls default to the caller workspace; top-level calls create a new local workspace when omitted.",
+        scope === "agent"
+          ? "Existing workspace id. Defaults to your workspace."
+          : "Existing workspace id. Creates a new local workspace when omitted.",
       ),
   };
   // COMPAT(notifyOnFinish): fork alias, remove after agent-home moves to subscribe
@@ -2475,7 +2471,10 @@ function createToolCatalog(
     {
       title: "Create agent",
       description:
-        'Create an agent. Agent-scoped creation defaults to your workspace, attaches it as your subagent, and creates a durable subscription so you hear when it settles (idle with no active work or PR watches), errors, needs input, or closes while active. Pass detached: true when the user asks for a separate, main, or top-level agent rather than a helper: no parent link or archive cascade, subscribe defaults to false, and it gets its own sidebar row (a new workspace in your directory) unless workspaceId is given. Use fork_agent instead when the new agent needs this conversation\'s context. Top-level creation without workspaceId creates a new local workspace. Requires a <provider>/<model> pair and an initial prompt. For a different provider, set settings.modeId from inspect_provider; omission is accepted for targets with no modes and for unattended execution supported by the target. Do not guess; call list_providers and list_models first if uncertain. Returns agentId, status, cwd, workspaceId, and currentModeId; detail "full" also returns availableModes.',
+        (scope === "agent"
+          ? "Create an agent. Agent-scoped creation defaults to your workspace, attaches it as your subagent, and creates a durable subscription so you hear when it settles (idle with no active work or PR watches), errors, needs input, or closes while active. Pass detached: true when the user asks for a separate, main, or top-level agent rather than a helper: no parent link or archive cascade, subscribe defaults to false, and it gets its own sidebar row (a new workspace in your directory) unless workspaceId is given. Use fork_agent instead when the new agent needs this conversation's context."
+          : "Create an agent. Top-level creation without workspaceId creates a new local workspace.") +
+        ' Requires a <provider>/<model> pair and an initial prompt. For a different provider, set settings.modeId from inspect_provider; omission is accepted for targets with no modes and for unattended execution supported by the target. Do not guess; call list_providers and list_models first if uncertain. Returns agentId, status, cwd, workspaceId, and currentModeId; detail "full" also returns availableModes.',
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -4777,17 +4776,20 @@ function createToolCatalog(
     "get_agent_activity",
     {
       title: "Get agent activity",
-      description: "Return recent agent timeline entries as a curated summary.",
+      description:
+        "Return recent agent timeline entries as a curated summary. Defaults to the newest 200 entries when limit is omitted.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         limit: z
           .number()
           .optional()
-          .describe("Optional limit for number of activities to include (most recent first)."),
+          .describe(
+            "Maximum number of most recent activities to include. Defaults to 200 when omitted; pass a larger positive number to include more.",
+          ),
       },
       outputSchema: {
         agentId: z.string(),
-        updateCount: z.number(),
+        updateCount: z.number().optional(),
         currentModeId: z.string().nullable(),
         content: z.string(),
       },
@@ -4804,7 +4806,12 @@ function createToolCatalog(
         }
         throw error;
       });
-      const timeline = await agentManager.getTimeline(agentId);
+      const head = await agentManager.describeTimeline(agentId);
+      const activity = await summarizeRecentAgentActivity({
+        head,
+        limit,
+        walkBack: (walkOptions) => agentManager.walkTimelineBack(agentId, walkOptions),
+      });
       const currentModeId =
         source.kind === "live"
           ? (agentManager.getAgent(agentId) ?? source.agent).currentModeId
@@ -4814,7 +4821,7 @@ function createToolCatalog(
         content: [],
         structuredContent: ensureValidJson({
           agentId,
-          ...summarizeAgentActivity(timeline, limit),
+          ...activity,
           currentModeId: currentModeId ?? null,
         }),
       };

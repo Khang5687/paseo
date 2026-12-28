@@ -112,18 +112,32 @@ async function fetchSeqTimeline(
   target: SeqLookupTarget,
 ): Promise<SeqTimeline<AgentTimelineEntry | SeqSpannedSubagentRow>> {
   if (target.subagentId === null) {
-    const timeline = await client.fetchAgentTimeline(target.agentId, {
-      direction: "tail",
-      limit: 0,
+    const timeline = await client.fetchAllAgentTimeline(target.agentId, {
       projection: "projected",
     });
-    return { epoch: timeline.epoch, window: timeline.window, rows: timeline.entries };
+    return { epoch: timeline.epoch, window: timeline.window, rows: [...timeline.entries] };
   }
-  const timeline = await client.fetchProviderSubagentTimeline(target.agentId, target.subagentId, {
+  // The host answers in bounded pages, so walk back from the newest one.
+  const newest = await client.fetchProviderSubagentTimeline(target.agentId, target.subagentId, {
     direction: "tail",
-    limit: 0,
   });
-  return { epoch: timeline.epoch, window: timeline.window, rows: timeline.rows.map(withSeqSpan) };
+  const pages = [newest.rows];
+  let oldest = newest;
+  while (oldest.hasOlder && oldest.startCursor) {
+    oldest = await client.fetchProviderSubagentTimeline(target.agentId, target.subagentId, {
+      direction: "before",
+      cursor: oldest.startCursor,
+    });
+    if (oldest.epoch !== newest.epoch) {
+      throw new Error("The subagent's timeline was replaced while it was read. Try again.");
+    }
+    pages.push(oldest.rows);
+  }
+  return {
+    epoch: newest.epoch,
+    window: newest.window,
+    rows: pages.toReversed().flat().map(withSeqSpan),
+  };
 }
 
 /**
