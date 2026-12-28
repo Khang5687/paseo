@@ -127,6 +127,7 @@ describe("WorkspaceSwitcherHud focus and ARIA composite-widget behavior", () => 
         name: id,
         status: "needs_input",
         ...(commandsOnly ? { commandsOnly } : {}),
+        statusEnteredAt: null,
         activityAt: null,
         archivingAt: null,
         diffStat: null,

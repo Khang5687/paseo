@@ -32,6 +32,8 @@ interface ShellState {
   projectPickerHost?: boolean;
   /** The boxes each waiting workspace wants answered, by workspace. */
   waitingBoxes?: Record<string, WaitingBoxAddress[]>;
+  /** The chat that asks in each waiting workspace, by workspace; else the one with the first box. */
+  askers?: Record<string, string>;
   /** The box of the chat he looks at. */
   boxHere?: WaitingBoxAddress;
   overrides?: ShortcutOverrides;
@@ -54,6 +56,11 @@ function createShell(state: ShellState = {}) {
     },
     selectedWorkspace: () => state.selectedWorkspace ?? null,
     navigateToWorkspace: (target) => did.push(["navigate-workspace", target]),
+    findWaitingChat: (target) => {
+      const agentId =
+        state.askers?.[target.workspaceId] ?? state.waitingBoxes?.[target.workspaceId]?.[0].agentId;
+      return agentId ? { ...target, target: { kind: "agent", agentId }, latest: true } : target;
+    },
     findWaitingBoxes: (target) => state.waitingBoxes?.[target.workspaceId] ?? [],
     isWaitingBoxHere: (box) => box === state.boxHere,
     isInWaitingBox: (box) => box === focusedBox,
@@ -259,6 +266,13 @@ describe("workspace.waiting.next", () => {
     const { actions, did } = createShell({ waitingBoxes });
     expect(actions.dispatch("paseo/workspace.waiting.next")).toBe(true);
     expect(did).toEqual([openAt("ws-5", "srv", "agent-5", true), ["focus-box", permission]]);
+  });
+
+  it("opens the chat whose command waits, not another chat's box", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const { actions, did } = createShell({ askers: { "ws-5": "runs-c1" }, waitingBoxes });
+    expect(actions.dispatch("paseo/workspace.waiting.next")).toBe(true);
+    expect(did).toEqual([openAt("ws-5", "srv", "runs-c1", true)]);
   });
 
   it("goes to the open chat's own box first, then to the next chat", () => {

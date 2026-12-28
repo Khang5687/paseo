@@ -132,13 +132,17 @@ test.describe("Which chat asks", () => {
           { timeout: 30_000 },
         );
 
+        await page.goto("/needs-you");
+        const open = page.getByTestId(`needs-you-open-${chats.workspace.workspaceId}`);
+        await expect(open).toBeVisible({ timeout: 30_000 });
+        // The palette leaves out the workspace on screen, so it is opened from here.
         await openCommandCenterWithShortcut(page);
         const result = page.getByTestId(`command-center-workspace-${rowKey}`);
         await expect(result.getByTestId("status-icon-needs_command")).toBeVisible();
         await page.keyboard.press("Escape");
+        await expect(page.getByTestId("command-center-panel")).toHaveCount(0);
 
-        await page.goto("/needs-you");
-        await page.getByTestId(`needs-you-open-${chats.workspace.workspaceId}`).click();
+        await open.click();
         await expect(page.getByText("The build is ready.")).toBeInViewport({ timeout: 30_000 });
       } finally {
         await chats.workspace.cleanup();
@@ -176,6 +180,33 @@ test.describe("Which chat asks", () => {
         const tabMark = page.getByTestId("status-icon-needs_command").filter({ visible: true });
         await expect(tabMark).toHaveCount(1);
       } finally {
+        await chats.workspace.cleanup();
+      }
+    });
+
+    test("Next for you opens the chat with the command, not the one shown last", async ({
+      page,
+    }) => {
+      const chats = await seedTwoChats(COMMAND_REPLY);
+      const other = await seedWorkspace({ repoPrefix: "who-asks-other-", title: "Other work" });
+      try {
+        await gotoAppShell(page);
+        await openChat(page, chats, chats.shownId);
+        await openMobileAgentSidebar(page);
+        await page.getByTestId(`sidebar-workspace-row-${getServerId()}:${other.workspaceId}`).tap();
+        await expect(page).toHaveURL(new RegExp(`/workspace/${other.workspaceId}`));
+
+        await openMobileAgentSidebar(page);
+        const next = page.getByTestId("sidebar-next-waiting");
+        await expect(next).toHaveText("Next for you · 1", { timeout: 30_000 });
+        await expect(page.getByTestId("sidebar-next-waiting-dot-needs_command")).toHaveCSS(
+          "background-color",
+          COMMAND_TEAL,
+        );
+        await next.tap();
+        await expect(page.getByText("The build is ready.")).toBeInViewport({ timeout: 30_000 });
+      } finally {
+        await other.cleanup();
         await chats.workspace.cleanup();
       }
     });
