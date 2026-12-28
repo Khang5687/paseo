@@ -68,9 +68,14 @@ def rewriteZip = { File from, File to, Closure<byte[]> replace, Closure addMore 
 
 def writePatchedPackage = {
     def official = { String notation ->
-        configurations.detachedConfiguration(
+        def configuration = configurations.detachedConfiguration(
             dependencies.create("com.facebook.react:react-android:${version}${notation}")
-        ).with { transitive = false; singleFile }
+        )
+        configuration.transitive = false
+        configuration.attributes.attribute(
+            Attribute.of("com.android.build.api.attributes.BuildTypeAttr", String), "release"
+        )
+        configuration.singleFile
     }
     folder.deleteDir()
     folder.mkdirs()
