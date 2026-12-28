@@ -7,11 +7,11 @@ import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-
 import { questionsReply } from "../support/helpers/control-board-chats";
 
 const VARIANTS = [
-  { name: "as the test, no picture", early: false, slow: 1 },
-  { name: "Enter right after the words", early: true, slow: 1 },
-  { name: "as the test, slow machine", early: false, slow: 6 },
-  { name: "Enter right after the words, slow machine", early: true, slow: 6 },
-  { name: "words and Enter in one go before the field", early: true, slow: 6, blind: true },
+  { name: "to and fro, picture", slow: 1, picture: true, early: false },
+  { name: "to and fro", slow: 1, picture: false, early: true },
+  { name: "to and fro, picture, slow", slow: 4, picture: true, early: false },
+  { name: "to and fro, slow", slow: 4, picture: false, early: true },
+  { name: "to and fro, very slow", slow: 10, picture: false, early: true },
 ];
 
 test.use({ viewport: { width: 1000, height: 800 } });
@@ -40,6 +40,7 @@ for (const variant of VARIANTS) {
     });
     const box = page.getByTestId("waiting-permission-box").filter({ visible: true });
     const panel = page.getByTestId("command-center-panel");
+    const firstAnswer = page.getByTestId("open-question-Q700-text");
     let bad = 0;
     let done = 0;
     const kinds: Record<string, number> = {};
@@ -51,6 +52,19 @@ for (const variant of VARIANTS) {
           node instanceof Element
             ? `${node.tagName}#${node.getAttribute("data-testid") ?? node.getAttribute("aria-label") ?? ""}`
             : String(node);
+        const told = (label: string, node: Node) => {
+          if (!(node instanceof Element)) return;
+          const found = node.matches('[data-testid="waiting-permission-box"]')
+            ? node
+            : node.querySelector('[data-testid="waiting-permission-box"]');
+          if (found) log.push(`${Math.round(performance.now())} BOX ${label}`);
+        };
+        new MutationObserver((records) => {
+          for (const record of records) {
+            for (const node of record.addedNodes) told("added", node);
+            for (const node of record.removedNodes) told("removed", node);
+          }
+        }).observe(document, { childList: true, subtree: true });
         for (const type of ["focusin", "focusout", "keydown", "pointerdown"]) {
           window.addEventListener(
             type,
@@ -63,18 +77,33 @@ for (const variant of VARIANTS) {
         }
       });
       await openAgentRoute(page, plan);
-      const planUrl = page.url();
       await expect(box).toBeVisible({ timeout: 30_000 });
+      // The first round goes there and back, so that the address is the one a jump leaves.
+      await box.focus();
+      await page.keyboard.press("Alt+J");
+      await expect(firstAnswer).toBeFocused({ timeout: 30_000 });
+      await page.keyboard.press("Alt+J");
+      await expect(box).toBeFocused({ timeout: 30_000 });
+      const planUrl = page.url();
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: variant.slow });
-      for (let index = 0; index < 60; index += 1) {
+      for (let index = 0; index < 50; index += 1) {
+        await box.focus();
+        await page.keyboard.press("Alt+J");
+        await expect(firstAnswer).toBeFocused({ timeout: 30_000 });
+        await page.waitForTimeout((index % 5) * 40);
+        await page.keyboard.press("Alt+J");
+        await expect.poll(() => page.url(), { timeout: 30_000 }).toBe(planUrl);
+        await expect(box).toBeFocused({ timeout: 30_000 });
         await composerLocator(page).filter({ visible: true }).click();
         await page.getByTestId("sidebar-search").click();
-        if (!variant.blind) await expect(panel).toBeVisible();
-        await page.waitForTimeout(variant.blind ? 0 : (index % 12) * 15);
+        await expect(panel).toBeVisible();
         await page.keyboard.type("waits");
         if (!variant.early) {
           await expect(panel.getByText("Go to what waits for me")).toBeVisible();
+        }
+        if (variant.picture) {
+          await page.screenshot({ path: test.info().outputPath(`palette.png`) });
         }
         await page.keyboard.press("Enter");
         done += 1;
@@ -82,6 +111,7 @@ for (const variant of VARIANTS) {
           await expect(box).toBeFocused({ timeout: 6_500 });
         } catch {
           bad += 1;
+          await page.screenshot({ path: test.info().outputPath(`no-focus-${index}.png`) });
           const told = await page.evaluate(() => {
             const active = document.activeElement;
             const field = document.querySelector<HTMLInputElement>('[data-testid="command-center-input"]');
@@ -91,7 +121,7 @@ for (const variant of VARIANTS) {
               active: active?.getAttribute("data-testid") ?? active?.outerHTML.slice(0, 200),
               palette: document.querySelector('[data-testid="command-center-panel"]') !== null,
               typed: field ? (field.value ?? field.textContent) : null,
-              log: (window as unknown as { __focusLog: string[] }).__focusLog.slice(-26),
+              log: (window as unknown as { __focusLog: string[] }).__focusLog.slice(-45),
             };
           });
           const kind = `${told.palette ? `palette still open, typed ${JSON.stringify(told.typed)}` : "palette closed"}, ${page.url() === planUrl ? "same chat" : "other chat"}, focus on ${told.active}`;

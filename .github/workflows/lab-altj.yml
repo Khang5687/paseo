@@ -19,7 +19,7 @@ jobs:
           - { name: with, sha: 8f9cfa8e29322a072719e422f499f786e7f5ce64 }
           - { name: without, sha: dfab124f01039c737218fdb5ee64cf39e7066c54 }
         workers: [3]
-        copy: [1, 2]
+        copy: [1, 2, 3]
         job: ["e2e 1/1"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -144,6 +144,6 @@ jobs:
           path: |
             ${{ runner.temp }}/out.txt
             ${{ runner.temp }}/out.json
-            packages/app/test-results/**/no-focus.png
-            packages/app/test-results/**/jump-command-center.png
+            packages/app/test-results/**/no-focus-*.png
+            packages/app/test-results/**/error-context.md
           retention-days: 7
