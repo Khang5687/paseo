@@ -215,13 +215,13 @@ describe("Agent MCP per-agent capability token authentication", () => {
       expect(toolNames).toContain("update_agent");
       expect(toolNames).toContain("set_agent_mode");
 
-      // Agent A cannot respond to permissions on unrelated Agent B (lineage enforced via token-bound callerAgentId).
-      const respondOther = await mcpA.callTool({
+      // Agent A cannot answer its own request (the token alone says who the caller is).
+      const respondSelf = await mcpA.callTool({
         name: "respond_to_permission",
-        arguments: { agentId: agentB.id, requestId: "req-1", response: { behavior: "allow" } },
+        arguments: { agentId: agentA.id, requestId: "req-1", response: { behavior: "allow" } },
       });
-      expect(respondOther.isError).toBe(true);
-      expect(JSON.stringify(respondOther.content)).toMatch(/descendant/i);
+      expect(respondSelf.isError).toBe(true);
+      expect(JSON.stringify(respondSelf.content)).toMatch(/cannot answer its own request/i);
 
       // Agent A cannot write reserved `paseo.*` labels via update_agent.
       const reservedLabel = await mcpA.callTool({

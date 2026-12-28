@@ -289,8 +289,9 @@ test("daemon bootstrap migrates cwd-only legacy agents before same-cwd workspace
   try {
     await client.connect();
     expect(await legacyAgentWorkspaceId(client)).toBe(LEGACY_OWNER_WORKSPACE);
+    // The start cut its turn off, and without a saved session nothing resumes it.
     expect(await statusByWorkspaceId(client)).toEqual(
-      new Map([[LEGACY_OWNER_WORKSPACE, "running"]]),
+      new Map([[LEGACY_OWNER_WORKSPACE, "failed"]]),
     );
 
     const created = await client.createWorkspace({

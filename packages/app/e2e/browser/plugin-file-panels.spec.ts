@@ -93,6 +93,7 @@ const BUILTIN_MARKDOWN_OPTION = "Markdown — Paseo";
 const PLUGIN_MARKDOWN_OPTION = `Rich Markdown — ${MARKDOWN_PANEL_PLUGIN_ID}`;
 const ASK_EVERY_TIME = "Ask every time";
 const SOURCE_OPTION = "Source — Paseo";
+const BUILTIN_PDF_OPTION = "PDF — Paseo";
 
 const MARKDOWN_PICKER_SOURCE = `import React from "react";
 import { Text, View } from "react-native";
@@ -211,6 +212,8 @@ async function runDirectoryPluginFilePanelsJourney(page: Page) {
 
     await test.step("renders PDF bytes and opens a plugin screen from the file panel", async () => {
       await openWorkspaceFile(page, "report.pdf");
+      // Paseo shows PDFs itself, so a plugin panel for them has to be picked.
+      await choosePanel(page, `PDF — ${FILE_PANEL_PLUGIN_ID}`, { remember: false });
       await expect(page.getByText("PDF plugin: report.pdf", { exact: true })).toBeVisible();
       await expect(
         page.getByText(`Bytes ${PDF.length}; URL bytes ${PDF.length}`, { exact: true }),
@@ -514,7 +517,7 @@ test("Settings > Chat & panes hides file panels when no plugin adds one", async 
   await expect(page.getByTestId("file-panel-settings")).toHaveCount(0);
 });
 
-test("Settings > Chat & panes offers Source in place of a panel no host has, and forgets it", async ({
+test("Settings > Chat & panes offers Paseo's panel in place of one no host has, and forgets it", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -528,9 +531,9 @@ test("Settings > Chat & panes offers Source in place of a panel no host has, and
   const dropdown = row.getByRole("button", { name: ".pdf: Not on a connected host" });
   await expect(dropdown).toBeEnabled({ timeout: 30_000 });
   await dropdown.click();
-  await expect(page.getByRole("menuitem", { name: SOURCE_OPTION })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: BUILTIN_PDF_OPTION })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("menuitem", { name: SOURCE_OPTION })).toBeHidden();
+  await expect(page.getByRole("menuitem", { name: BUILTIN_PDF_OPTION })).toBeHidden();
   await row.getByRole("button", { name: "Ask again for .pdf", exact: true }).click();
   await expect(page.getByTestId("file-panel-settings")).toHaveCount(0);
 });

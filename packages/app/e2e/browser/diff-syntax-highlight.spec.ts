@@ -127,12 +127,12 @@ test.describe("diff and patch syntax highlighting", () => {
             ? {
                 addition: "rgb(152, 195, 121)",
                 deletion: "rgb(224, 108, 117)",
-                meta: "rgb(92, 99, 112)",
+                meta: "rgb(139, 144, 153)",
               }
             : {
                 addition: "rgb(52, 130, 51)",
                 deletion: "rgb(214, 59, 47)",
-                meta: "rgb(160, 161, 167)",
+                meta: "rgb(111, 111, 117)",
               };
 
         const diffAdd = message.getByText("+  const trimmed = name.trim();", { exact: true });
@@ -211,7 +211,7 @@ test.describe("diff and patch syntax highlighting", () => {
 
     await expect(addLine).toHaveCSS("color", "rgb(152, 195, 121)");
     await expect(delLine).toHaveCSS("color", "rgb(224, 108, 117)");
-    await expect(metaLine).toHaveCSS("color", "rgb(92, 99, 112)");
+    await expect(metaLine).toHaveCSS("color", "rgb(139, 144, 153)");
 
     await saveScreenshot(page, "files-viewer-diff-dark.png");
   });
@@ -252,7 +252,7 @@ test.describe("diff and patch syntax highlighting", () => {
 
     await expect(addLine).toHaveCSS("color", "rgb(52, 130, 51)");
     await expect(delLine).toHaveCSS("color", "rgb(214, 59, 47)");
-    await expect(metaLine).toHaveCSS("color", "rgb(160, 161, 167)");
+    await expect(metaLine).toHaveCSS("color", "rgb(111, 111, 117)");
 
     await saveScreenshot(page, "files-viewer-patch-light.png");
   });

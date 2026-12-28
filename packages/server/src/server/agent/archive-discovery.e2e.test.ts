@@ -46,7 +46,7 @@ test.each(["codex", "claude"] as const)(
     const list = async (includeArchived: boolean) =>
       ListSchema.parse(await call("list_agents", { cwd, includeArchived })).agents;
     const status = async (agentId: string) =>
-      StatusSchema.parse(await call("get_agent_status", { agentId })).snapshot;
+      StatusSchema.parse(await call("get_agent_status", { agentId, detail: "full" })).snapshot;
     try {
       await client.connect();
       const localRequest = ownerRequest(daemon.ownerEndpoint!);

@@ -816,7 +816,10 @@ describe("Suite A: Core Fixes", () => {
     let agentId: string | null = null;
     try {
       agentId = await createTopLevelAgent({ settings: { features: { test_feature: true } } });
-      const status = await callToolStructured(topLevelClient, "get_agent_status", { agentId });
+      const status = await callToolStructured(topLevelClient, "get_agent_status", {
+        agentId,
+        detail: "full",
+      });
       const snapshot = z.record(z.string(), z.unknown()).parse(status.snapshot);
       expectAgentFeatureValue(snapshot, "test_feature", true);
     } finally {
@@ -831,7 +834,10 @@ describe("Suite A: Core Fixes", () => {
         provider: "claude/claude-test-model",
         settings: { features: { test_feature: true } },
       });
-      const status = await callToolStructured(topLevelClient, "get_agent_status", { agentId });
+      const status = await callToolStructured(topLevelClient, "get_agent_status", {
+        agentId,
+        detail: "full",
+      });
       const snapshot = z.record(z.string(), z.unknown()).parse(status.snapshot);
       expectAgentFeatureValue(snapshot, "test_feature", true);
     } finally {
@@ -848,7 +854,10 @@ describe("Suite A: Core Fixes", () => {
         settings: { features: { test_feature: true } },
       });
       expect(updated.success).toBe(true);
-      const status = await callToolStructured(topLevelClient, "get_agent_status", { agentId });
+      const status = await callToolStructured(topLevelClient, "get_agent_status", {
+        agentId,
+        detail: "full",
+      });
       const snapshot = z.record(z.string(), z.unknown()).parse(status.snapshot);
       expectAgentFeatureValue(snapshot, "test_feature", true);
     } finally {
@@ -937,7 +946,9 @@ describe("Suite B: Terminal Tools", () => {
       });
       terminalId = str(created.id);
 
-      const listed = await callToolStructured(agentScopedClient, "list_terminals");
+      const listed = await callToolStructured(agentScopedClient, "list_terminals", {
+        detail: "full",
+      });
       const terminals = recordArr(listed.terminals);
       expect(terminals).toEqual(
         expect.arrayContaining([
@@ -1445,6 +1456,7 @@ describe("Suite E: Workspace Tools", () => {
       );
       const inherited = await callToolStructured(scoped, "create_workspace", {
         isolation: "local",
+        detail: "full",
       });
       ownedWorkspaces.push(str(inherited.workspaceId));
       expect(inherited.background).toBe(true);
@@ -1452,6 +1464,7 @@ describe("Suite E: Workspace Tools", () => {
       const visible = await callToolStructured(scoped, "create_workspace", {
         isolation: "local",
         background: false,
+        detail: "full",
       });
       ownedWorkspaces.push(str(visible.workspaceId));
       expect(visible.background).toBe(false);
@@ -1461,6 +1474,7 @@ describe("Suite E: Workspace Tools", () => {
         branchName: "parentage-child",
         baseBranch: "main",
         background: false,
+        detail: "full",
       });
       ownedWorkspaces.push(str(worktree.workspaceId));
       expect(worktree.parentWorkspaceId).toBe(parentWorkspaceId);
