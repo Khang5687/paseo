@@ -141,7 +141,7 @@ jobs:
       - name: The app before the change
         if: matrix.job == 'e2e before'
         run: |
-          git fetch --quiet --depth=1 origin 29f108fa75de1612326bc50012f54df5d514486b
+          git fetch --quiet --depth=1 origin aaa0cbcb823441d6ef74e02c700e48471e664486
           rm -rf packages/app/src
           git checkout --quiet FETCH_HEAD -- packages/app/src
 
@@ -226,7 +226,7 @@ jobs:
           printf '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>%s</fontconfig>' \
             "$(for f in system-ui sans-serif ui-sans-serif; do printf '<match target="pattern"><test name="family"><string>%s</string></test><edit name="family" mode="prepend" binding="strong"><string>Roboto</string></edit></match>' $f; done)" > ~/.config/fontconfig/fonts.conf
           fc-cache -f; fc-match system-ui
-          specs=(e2e/browser/who-asks-pictures.spec.ts)
+          specs=(e2e/browser/teal-pictures.spec.ts)
           [[ "$JOB" == "e2e before" ]] || specs+=(e2e/browser/who-asks.spec.ts)
           cd packages/app && npx playwright test --project=browser --retries=0 "${specs[@]}"
         env:
