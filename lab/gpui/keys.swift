@@ -26,6 +26,14 @@ func press(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
   }
 }
 
+func modifier(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
+  let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: code, keyDown: down)!
+  event.type = .flagsChanged
+  event.flags = flags
+  event.post(tap: .cghidEventTap)
+  usleep(20_000)
+}
+
 func text(_ source: TISInputSource, _ key: CFString) -> String {
   guard let value = TISGetInputSourceProperty(source, key) else { return "" }
   return Unmanaged<CFString>.fromOpaque(value).takeUnretainedValue() as String
@@ -68,14 +76,19 @@ case "press":
   for word in words.dropFirst() {
     var flags: CGEventFlags = []
     var key = word
-    for (name, flag) in [("cmd-", CGEventFlags.maskCommand), ("ctrl-", .maskControl), ("shift-", .maskShift), ("alt-", .maskAlternate)]
+    var held: [CGKeyCode] = []
+    for (name, flag, code) in [("cmd-", CGEventFlags.maskCommand, CGKeyCode(55)), ("ctrl-", .maskControl, 59), ("shift-", .maskShift, 56), ("alt-", .maskAlternate, 58)]
     where key.hasPrefix(name) && key.count > name.count {
       flags.insert(flag)
+      held.append(code)
       key.removeFirst(name.count)
     }
     // A real arrow key carries these two; without them an input method takes it for something else.
     if ["left", "right", "up", "down"].contains(key) { flags.formUnion([.maskNumericPad, .maskSecondaryFn]) }
+    // The held keys go down and up too: the chat switcher acts when Control is let go.
+    for code in held { modifier(code, true, flags) }
     press(codes[key]!, flags)
+    for code in held { modifier(code, false, []) }
     usleep(80_000)
   }
 default:

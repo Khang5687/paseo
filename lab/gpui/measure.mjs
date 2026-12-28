@@ -32,8 +32,15 @@ const screen = spawn(process.env.SCREEN, [], { stdio: ["pipe", "pipe", "inherit"
 const waiting = [];
 createInterface({ input: screen.stdout }).on("line", (line) => waiting.shift()(JSON.parse(line)));
 const tell = (...words) =>
-  new Promise((resolve) => {
-    waiting.push(resolve);
+  new Promise((resolve, reject) => {
+    const late = setTimeout(
+      () => reject(new Error(`the screen tool gave no answer to: ${words.slice(0, 5).join(" ")}`)),
+      180_000,
+    );
+    waiting.push((answer) => {
+      clearTimeout(late);
+      resolve(answer);
+    });
     screen.stdin.write(`${words.join("\t")}\n`);
   });
 
@@ -126,13 +133,17 @@ async function quit(appPath) {
 /** Both apps at one place and size, tall enough for every chat row the mouse needs. */
 async function sameWindow(pid, bounds) {
   try {
-    execFileSync("osascript", [
-      "-e",
-      `tell application "System Events" to tell (first process whose unix id is ${pid})
+    execFileSync(
+      "osascript",
+      [
+        "-e",
+        `tell application "System Events" to tell (first process whose unix id is ${pid})
         set position of window 1 to {300, 40}
         set size of window 1 to {1280, 1000}
       end tell`,
-    ]);
+      ],
+      { timeout: 20_000 },
+    );
     await sleep(700);
     const now = await tell("window", pid);
     return now.none ? bounds : now;
@@ -721,6 +732,7 @@ if (existsSync(path.join(import.meta.dirname, "pictures.mjs"))) {
 try {
   log(JSON.stringify(await tell("mode", 1920, 1080)));
   log(JSON.stringify(await tell("info")));
+  log(`phase ${phase}`);
   await phases[phase]();
 } finally {
   screen.stdin.end();

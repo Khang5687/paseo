@@ -21,7 +21,14 @@ export async function pictures({ OPEN, seed, out, log, rowId, sleep, connect }) 
   log(`terminal ${JSON.stringify(terminal).slice(0, 200)}`);
 
   const route = (name, to) => [name, (app) => app.go(to)];
-  const chat = (name, key) => [name, (app) => app.tapId(rowId(key))];
+  // A row below the edge of the list cannot be tapped in the GPUI app: its address opens it.
+  const chat = (name, key) => [
+    name,
+    (app) =>
+      app
+        .tapId(rowId(key))
+        .catch(() => app.go(`/h/${host}/workspace/${seed.chats[key].workspaceId}`)),
+  ];
   const steps = [
     chat("chat-reply", "features"),
     ["chat-reply-top", (app) => app.scroll("agent-chat-scroll", 2000)],
@@ -43,7 +50,7 @@ export async function pictures({ OPEN, seed, out, log, rowId, sleep, connect }) 
     ["file-html", (app) => app.tapText("page.html")],
     ["files-src", (app) => app.tapText("src")],
     ["file-code", (app) => app.tapText("part-1.ts")],
-    ["changes", (app) => app.tapId("workspace-tab-changes")],
+    ["changes", (app) => app.tapId("workspace-tab-changes_tree")],
     ["changes-file", (app) => app.tapText("part-0.ts")],
     ["files-gone", (app) => app.tapId("workspace-explorer-toggle")],
     chat("tools-chat", "toolsA"),
@@ -54,7 +61,7 @@ export async function pictures({ OPEN, seed, out, log, rowId, sleep, connect }) 
     ["rail-closed", (app) => app.tapId("sidebar-project-rail-toggle")],
     ["by-the-way-menu", (app) => app.tapId("workspace-header-menu-trigger")],
     ["by-the-way", (app) => app.tapText("By the way")],
-    ["by-the-way-gone", (app) => app.press("escape")],
+    ["by-the-way-gone", (app) => app.press("cmd-w")],
     ["find", (app) => app.press("cmd-f")],
     ["find-typed", (app) => app.type("scroll", true)],
     ["find-gone", (app) => app.press("escape")],
@@ -62,7 +69,6 @@ export async function pictures({ OPEN, seed, out, log, rowId, sleep, connect }) 
     ["palette-typed", (app) => app.type("Long", true)],
     ["palette-gone", (app) => app.press("escape")],
     route("needs-you", "/needs-you"),
-    route("board", "/board"),
     route("spend", "/spend"),
     route("notes", "/notes"),
     route("sessions", "/sessions"),
@@ -88,6 +94,8 @@ export async function pictures({ OPEN, seed, out, log, rowId, sleep, connect }) 
     chat("picture-reply", "features"),
     route("picture-settings", "/settings/appearance"),
     route("picture-end", "/needs-you"),
+    route("board", "/board"),
+    route("board-later", "/board"),
   ];
 
   const seen = {};
@@ -117,6 +125,12 @@ export async function pictures({ OPEN, seed, out, log, rowId, sleep, connect }) 
         entry.error = String(error.message).slice(0, 300);
       }
       await sleep(2500);
+      if (/ran into a problem/.test(await app.texts().catch(() => ""))) {
+        log(`${name} ${step} CRASHED: ${(await app.texts()).slice(0, 700)}`);
+        await app.shot(path.join(out, `crash-${step}-${name}.png`)).catch(() => {});
+        await app.close();
+        await start();
+      }
       try {
         const file = `p${String(index).padStart(2, "0")}-${step}-${name}.png`;
         await app.shot(path.join(out, file));

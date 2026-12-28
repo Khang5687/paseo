@@ -37,7 +37,7 @@ export async function extras({
       await sleep(12_000);
       const click = (rect) =>
         tell("act", "click", win.x + rect.x + rect.w / 2, win.y + rect.y + rect.h / 2);
-      await click(at.toolsA);
+      await click(at.toolsB);
       await sleep(3000);
       await click(at.composer);
       await sleep(500);
@@ -55,6 +55,7 @@ export async function extras({
       await step("find-typed", ["enter"]);
       await step("find-gone", ["escape"]);
       await step("switcher", ["ctrl-tab"]);
+      await step("new-chat", ["cmd-n"]);
       await step("settings", ["cmd-,"]);
       await step("settings-gone", ["escape"]);
       await step("plain-capture", ["cmd-shift-2"], 2500);
