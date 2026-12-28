@@ -3910,6 +3910,10 @@ export const ja: TranslationResources = {
       moved: "{{name}} に移動しました",
       filesStay:
         "このメッセージのファイルは {{name}} とは別のコンピューターにあります。何も移動していません。",
+      reviewStays:
+        "このメッセージのレビューコメントは {{name}} とは別のワークスペースのものです。何も移動していません。",
+      parentArchived: "{{name}} はアーカイブ済みです。何も移動していません。",
+      undoArchived: "サブエージェントはアーカイブ済みです。メッセージは {{name}} に残ります。",
     },
     title: "サブエージェント",
     pillLabelOne: "サブエージェント 1 件",

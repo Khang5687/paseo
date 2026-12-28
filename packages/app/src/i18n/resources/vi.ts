@@ -3904,6 +3904,10 @@ export const vi: TranslationResources = {
       parent: "agent cha",
       moved: "Đã chuyển sang {{name}}",
       filesStay: "Các tệp trong tin nhắn này nằm trên máy khác với {{name}}. Chưa chuyển gì cả.",
+      reviewStays:
+        "Các nhận xét review trong tin nhắn này thuộc workspace khác với {{name}}. Chưa chuyển gì cả.",
+      parentArchived: "{{name}} đã được lưu trữ. Chưa chuyển gì cả.",
+      undoArchived: "Subagent đã được lưu trữ. Tin nhắn vẫn ở {{name}}.",
     },
     title: "Subagent",
     pillLabelOne: "1 subagent",

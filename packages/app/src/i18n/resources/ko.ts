@@ -3895,6 +3895,10 @@ export const ko: TranslationResources = {
       moved: "{{name}}(으)로 옮겼습니다",
       filesStay:
         "이 메시지의 파일은 {{name}}와(과) 다른 컴퓨터에 있습니다. 아무것도 옮기지 않았습니다.",
+      reviewStays:
+        "이 메시지의 리뷰 댓글은 {{name}}와(과) 다른 워크스페이스에 있습니다. 아무것도 옮기지 않았습니다.",
+      parentArchived: "{{name}}은(는) 보관되었습니다. 아무것도 옮기지 않았습니다.",
+      undoArchived: "하위 에이전트가 보관되었습니다. 메시지는 {{name}}에 남습니다.",
     },
     title: "하위 에이전트",
     pillLabelOne: "하위 에이전트 1개",

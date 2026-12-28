@@ -1,9 +1,11 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import equal from "fast-deep-equal";
-import type { UserComposerAttachment } from "@/attachments/types";
+import type { UserComposerAttachment, WorkspaceComposerAttachment } from "@/attachments/types";
+import { moveWorkspaceAttachments } from "@/attachments/workspace-attachments-store";
 import { agentComposer } from "@/composer/agent-composer";
 import { hasDraftContent } from "@/composer/draft/input-draft-core";
 import { joinDrafts } from "@/composer/draft/join-drafts";
+import { mapFileMentions, mentionsFile } from "@/rich-text";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore, type DraftInput } from "@/stores/draft-store";
 
@@ -27,21 +29,56 @@ function writeDraft(chat: AgentAddress, draft: DraftInput): void {
 
 /** Whether what the draft holds lives on its own host, so no other host can read it. */
 export function holdsFilesOfItsHost(chat: AgentAddress): boolean {
-  return readDraft(chat).attachments.some(
-    ({ kind }) =>
-      kind === "file" ||
-      kind === "workspace_file" ||
-      kind === "agent_attachment" ||
-      kind === "plugin_resource",
+  const { text, attachments } = readDraft(chat);
+  return (
+    mentionsFile(text) ||
+    attachments.some(
+      ({ kind }) =>
+        kind === "file" ||
+        kind === "workspace_file" ||
+        kind === "agent_attachment" ||
+        kind === "plugin_resource",
+    )
   );
 }
 
-/** A file named from the folder of `cwd`, for a chat that works in another one. */
-function withFullPath(attachment: UserComposerAttachment, cwd: string): UserComposerAttachment {
-  if (attachment.kind !== "workspace_file" || /^([/~]|[A-Za-z]:)/.test(attachment.path)) {
-    return attachment;
-  }
-  return { ...attachment, path: `${cwd.replace(/[\\/]+$/, "")}/${attachment.path}` };
+function fullPath(path: string, cwd: string): string {
+  if (/^([/\\~]|[A-Za-z]:)/.test(path)) return path;
+  return `${cwd.replace(/[\\/]+$/, "")}/${path}`;
+}
+
+/** Files named from the folder of `cwd`, for a chat that works in another one. */
+function withFullPaths(draft: DraftInput, cwd: string): DraftInput {
+  return {
+    ...draft,
+    text: mapFileMentions(draft.text, (path) => fullPath(path, cwd)),
+    attachments: draft.attachments.map((attachment) =>
+      attachment.kind === "workspace_file"
+        ? { ...attachment, path: fullPath(attachment.path, cwd) }
+        : attachment,
+    ),
+  };
+}
+
+/** The host's copy of a photo belongs to one chat's draft and goes with it, so another uploads its own. */
+function withoutUploads(draft: DraftInput): DraftInput {
+  return {
+    ...draft,
+    attachments: draft.attachments.map((attachment): UserComposerAttachment => {
+      if (attachment.kind !== "image" || attachment.metadata.uploadId === undefined) {
+        return attachment;
+      }
+      const { uploadId: _uploadId, ...metadata } = attachment.metadata;
+      return { kind: "image", metadata };
+    }),
+  };
+}
+
+/** Quotes of a pull request, a page or a chat: every message box of a workspace shows them. */
+export interface WorkspaceQuotes {
+  attachments: readonly WorkspaceComposerAttachment[];
+  fromScopeKey: string;
+  toScopeKey: string;
 }
 
 /**
@@ -54,25 +91,25 @@ export async function moveDraft(input: {
   to: AgentAddress;
   /** The folder of `from`, when `to` works in another one. */
   fromCwd: string | null;
+  /** What `from` shows of its workspace, when `to` belongs to another one. */
+  quotes: WorkspaceQuotes | null;
 }): Promise<(() => void) | null> {
-  const { from, to, fromCwd } = input;
+  const { from, to, fromCwd, quotes } = input;
   // A saved draft in an older format is read in first, so neither box loses what it had.
   for (const chat of [from, to]) {
     await useDraftStore.getState().hydrateDraftInput({ draftKey: buildDraftStoreKey(chat) });
   }
-  const moved = readDraft(from);
-  if (!hasDraftContent(moved)) return null;
+  const moved = withoutUploads(readDraft(from));
+  if (!hasDraftContent(moved) && !quotes) return null;
   const held = readDraft(to);
-  const attachments =
-    fromCwd === null
-      ? moved.attachments
-      : moved.attachments.map((attachment) => withFullPath(attachment, fromCwd));
-  const joined = joinDrafts(held, { text: moved.text, attachments });
+  const joined = joinDrafts(held, fromCwd === null ? moved : withFullPaths(moved, fromCwd));
+  const returnQuotes = quotes && moveWorkspaceAttachments(quotes);
   writeDraft(to, joined);
   writeDraft(from, EMPTY);
   return () => {
+    returnQuotes?.();
     // He may have edited or sent it there since. His newer words stay; this one gets a copy back.
-    if (equal(readDraft(to), joined)) writeDraft(to, held);
+    if (equal(withoutUploads(readDraft(to)), withoutUploads(joined))) writeDraft(to, held);
     writeDraft(from, joinDrafts(moved, readDraft(from)));
   };
 }

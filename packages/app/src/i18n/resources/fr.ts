@@ -3972,6 +3972,10 @@ export const fr: TranslationResources = {
       moved: "Déplacé vers {{name}}",
       filesStay:
         "Les fichiers de ce message sont sur un autre ordinateur que {{name}}. Rien n'a été déplacé.",
+      reviewStays:
+        "Les commentaires de revue de ce message appartiennent à un autre espace de travail que {{name}}. Rien n'a été déplacé.",
+      parentArchived: "{{name}} est archivé. Rien n'a été déplacé.",
+      undoArchived: "Le sous-agent est archivé. Le message reste chez {{name}}.",
     },
     title: "Sous-agents",
     pillLabelOne: "1 sous-agent",

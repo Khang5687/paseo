@@ -4,7 +4,12 @@ import { makeMutable } from "react-native-reanimated";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { createStore } from "zustand";
-import type { UserComposerAttachment } from "@/attachments/types";
+import type { UserComposerAttachment, WorkspaceComposerAttachment } from "@/attachments/types";
+import {
+  buildWorkspaceAttachmentScopeKey,
+  resetWorkspaceAttachmentsStore,
+  useWorkspaceAttachmentsStore,
+} from "@/attachments/workspace-attachments-store";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { Composer } from "@/composer";
 import { useAgentInputDraft } from "@/composer/draft/input-draft";
@@ -53,7 +58,10 @@ const NO_KEYBOARD = {
   bottomInset: makeMutable(0),
 };
 
-const connections = { [HOST]: createHostConnection(), [OTHER_HOST]: createHostConnection() };
+const connections: Record<string, ReturnType<typeof createHostConnection>> = {
+  [HOST]: createHostConnection(),
+  [OTHER_HOST]: createHostConnection(),
+};
 
 beforeAll(async () => {
   installComposerTextReader();
@@ -86,6 +94,7 @@ beforeEach(async () => {
   }
   useDraftStore.setState({ drafts: {}, textReplacementRequestByDraftKey: {} });
   useSessionStore.getState().setAgents(OTHER_HOST, () => new Map());
+  resetWorkspaceAttachmentsStore();
 });
 
 const CHILD = { serverId: HOST, agentId: "battery" };
@@ -93,14 +102,21 @@ const PARENT = { serverId: HOST, agentId: "manager" };
 const FAR_PARENT = { serverId: OTHER_HOST, agentId: "manager" };
 type Chat = typeof CHILD;
 
+const scopeOf = (workspaceId: string) =>
+  buildWorkspaceAttachmentScopeKey({ serverId: HOST, workspaceId, cwd: "/repo" });
+const SCOPES = { side: [scopeOf("side")], main: [scopeOf("main")] };
+
 function ChatBox({ agentId, isFocused }: { agentId: string; isFocused: boolean }) {
   const draftKey = buildDraftStoreKey({ serverId: HOST, agentId });
   const draft = useAgentInputDraft({ draftKey });
+  const workspaceId = agentId === CHILD.agentId ? "side" : "main";
   return (
     <div data-testid={`chat-${agentId}`}>
       <Composer
         agentId={agentId}
         serverId={HOST}
+        workspaceId={workspaceId}
+        attachmentScopeKeys={SCOPES[workspaceId]}
         dictationTarget={DICTATION_TARGETS[agentId]!}
         isPaneFocused={isFocused}
         textSource={draft.textSource}
@@ -137,7 +153,13 @@ const DICTATION_TARGETS = Object.fromEntries(
 );
 
 const manager = (overrides: Partial<Agent> = {}) =>
-  makeChat({ id: "manager", serverId: HOST, title: "Bible Instead: manager", ...overrides });
+  makeChat({
+    id: "manager",
+    serverId: HOST,
+    title: "Bible Instead: manager",
+    workspaceId: "main",
+    ...overrides,
+  });
 
 async function open(
   chats: string[],
@@ -148,6 +170,7 @@ async function open(
     serverId: HOST,
     title: NAME,
     cwd: "/repo/side",
+    workspaceId: "side",
     parentAgentId: "manager",
     ...child,
   });
@@ -170,6 +193,13 @@ const shown = (agentId: string) => window.__readComposerText?.(box(agentId)!) ??
 const line = () => find("subagent-recipient")?.textContent ?? null;
 const button = () => find("subagent-recipient-move");
 const undo = () => find("move-to-parent-undo");
+const message = () => find("app-toast-message")?.textContent;
+const archive = (agentId: string) =>
+  useSessionStore.getState().setAgents(HOST, (agents) => {
+    const next = new Map(agents);
+    next.set(agentId, { ...next.get(agentId)!, archivedAt: new Date() });
+    return next;
+  });
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
 
 const draftOf = (chat: Chat) => {
@@ -196,6 +226,11 @@ const picture = (id: string): UserComposerAttachment => ({
     byteSize: 3,
   },
 });
+const onHost = (id: string): UserComposerAttachment => {
+  const attachment = picture(id);
+  if (attachment.kind === "image") attachment.metadata.uploadId = `upload-${id}`;
+  return attachment;
+};
 const FILE: UserComposerAttachment = {
   kind: "workspace_file",
   path: "src/a.ts",
@@ -255,14 +290,15 @@ it("draws nothing of the line anew while he types", async () => {
 
 it("moves words, photo and file under what the other box held, with the cursor behind them", async () => {
   seed(PARENT, "ship it [Image #1]", [picture("cat")]);
-  seed(CHILD, "look [Image #1]", [picture("dog"), FILE]);
+  const looks = 'look [Image #1] at @"src/b.ts" ';
+  seed(CHILD, looks, [picture("dog"), FILE]);
   await open(["battery", "manager"]);
-  await expect.poll(() => shown("battery")).toBe("look [Image #1]");
+  await expect.poll(() => shown("battery")).toBe(looks);
   await pressMove();
 
-  const joined = "ship it [Image #1]\n\nlook [Image #2]";
+  const joined = 'ship it [Image #1]\n\nlook [Image #2] at @"/repo/side/src/b.ts" ';
   await expect.poll(() => shown("manager")).toBe(joined);
-  // The parent works in another folder, so the file keeps its place.
+  // The parent works in another folder, so the files keep their place.
   expect(draftOf(PARENT)).toEqual({ text: joined, holds: ["cat", "dog", "/repo/side/src/a.ts"] });
   expect(draftOf(CHILD)).toEqual(EMPTY);
   expect(shown("battery")).toBe("");
@@ -293,6 +329,89 @@ it("Undo puts both boxes back", async () => {
   await expect.poll(() => shown("manager")).toBe("ship it");
   expect(draftOf(CHILD)).toEqual({ text: "look [Image #1]", holds: ["dog"] });
   expect(draftOf(PARENT)).toEqual({ text: "ship it", holds: [] });
+});
+
+it("Undo leaves no second copy after the host took a copy of the photo", async () => {
+  seed(CHILD, "look [Image #1]", [onHost("dog")]);
+  await open(["battery"]);
+  await pressMove();
+  await expect.poll(undo).not.toBeNull();
+  const key = buildDraftStoreKey(PARENT);
+  const [moved] = useDraftStore.getState().getDraftInput(key)!.attachments;
+  // The subagent's copy on the host goes with the subagent's draft.
+  expect(moved).toEqual(picture("dog"));
+  seed(PARENT, "look [Image #1]", [onHost("dog")]);
+  await act(async () => undo()!.click());
+  await expect.poll(() => draftOf(PARENT)).toEqual(EMPTY);
+  expect(draftOf(CHILD)).toEqual({ text: "look [Image #1]", holds: ["dog"] });
+});
+
+const QUOTE: WorkspaceComposerAttachment = {
+  kind: "forge.change_request_comment",
+  id: "comment-1",
+  title: "A comment",
+  text: "Check the fan too",
+};
+const REVIEW: WorkspaceComposerAttachment = {
+  kind: "review",
+  reviewDraftKey: "side",
+  commentCount: 1,
+  attachment: {
+    type: "review",
+    mimeType: "application/paseo-review",
+    cwd: "/repo/side",
+    mode: "uncommitted",
+    comments: [],
+  },
+};
+const quotesIn = (workspaceId: string) =>
+  useWorkspaceAttachmentsStore.getState().attachmentsByScope[scopeOf(workspaceId)] ?? [];
+const quote = (attachment: WorkspaceComposerAttachment) =>
+  useWorkspaceAttachmentsStore
+    .getState()
+    .addWorkspaceAttachment({ scopeKey: scopeOf("side"), attachment });
+
+it("takes a quote to the other workspace, and back with Undo", async () => {
+  quote(QUOTE);
+  await open(["battery"]);
+  await pressMove();
+  await expect.poll(() => quotesIn("main")).toEqual([QUOTE]);
+  expect(quotesIn("side")).toEqual([]);
+  await expect.poll(undo).not.toBeNull();
+  await act(async () => undo()!.click());
+  expect(quotesIn("main")).toEqual([]);
+  expect(quotesIn("side")).toEqual([QUOTE]);
+});
+
+it("leaves a quote where both boxes show it", async () => {
+  quote(QUOTE);
+  seed(CHILD, "look");
+  await open(["battery"], { parent: manager({ workspaceId: "side" }) });
+  await pressMove();
+  await expect.poll(() => draftOf(PARENT).text).toBe("look");
+  expect(quotesIn("side")).toEqual([QUOTE]);
+});
+
+it("moves nothing when review comments would stay behind, and says so", async () => {
+  quote(REVIEW);
+  seed(CHILD, "look");
+  await open(["battery"]);
+  await pressMove();
+  await expect.poll(message).toContain("belong to another workspace than Bible Instead: manager");
+  expect(draftOf(CHILD).text).toBe("look");
+  expect(draftOf(PARENT)).toEqual(EMPTY);
+});
+
+it("Undo leaves the words with the main agent when the subagent is archived by then", async () => {
+  seed(CHILD, "look");
+  await open(["battery"]);
+  await pressMove();
+  await expect.poll(undo).not.toBeNull();
+  archive("battery");
+  await act(async () => undo()!.click());
+  await expect.poll(message).toContain("The subagent is archived");
+  expect(draftOf(PARENT).text).toBe("look");
+  expect(draftOf(CHILD)).toEqual(EMPTY);
 });
 
 it("Undo never takes away what he wrote in the other box since", async () => {
@@ -329,6 +448,7 @@ const say = (kind: DictationStatus["kind"]) =>
     voice.setState({
       sessionsByTargetKey: {
         [buildDraftStoreKey(CHILD)]: {
+          target: DICTATION_TARGETS[CHILD.agentId]!,
           status: { kind },
           failureReason: null,
           canSaveRecording: false,
@@ -340,18 +460,23 @@ const say = (kind: DictationStatus["kind"]) =>
   );
 const attachFailures = { current: 0 };
 const noWord = async () => {};
+const NOTHING_ATTACHED: UserComposerAttachment[] = [];
+const ignoreMoved = () => {};
 
 /** The line on its own, for a message that is not whole yet. */
 function Line({ isAttaching }: { isAttaching: boolean }) {
   const recipient = useSubagentRecipient(HOST, CHILD.agentId, true);
   const { move, isWaiting } = useMoveToParent({
     ...CHILD,
+    workspaceId: "side",
     cwd: "/repo/side",
     recipient,
+    attachments: NOTHING_ATTACHED,
     isAttaching,
     attachFailures,
     dictationKey: buildDraftStoreKey(CHILD),
     finishWord: noWord,
+    onMoved: ignoreMoved,
   });
   if (!recipient) return null;
   return <SubagentRecipientLine recipient={recipient} isMoving={isWaiting} onMove={move} />;
@@ -392,13 +517,42 @@ it("waits for a photo that still loads, and stays put when it fails", async () =
   expect(opened).toEqual([]);
 });
 
+it("says so when the main agent goes while the message still loads", async () => {
+  for (const leave of [() => archive("manager"), () => connections[HOST]!.disconnect()]) {
+    const attach = await openLine(true);
+    await pressMove();
+    await act(async () => leave());
+    await expect.poll(message).toMatch(/is archived\. Nothing moved|omen/);
+    await attach(false);
+    await settle();
+    expect(draftOf(PARENT)).toEqual(EMPTY);
+    expect(draftOf(CHILD).text).toBe("look");
+  }
+});
+
+it("takes back the send of a recording whose words are still being written", async () => {
+  vi.spyOn(dictationStore, "getState").mockImplementation(voice.getState);
+  vi.spyOn(dictationStore, "subscribe").mockImplementation(voice.subscribe);
+  const keepInBox = vi.spyOn(dictationStore, "keepInBox");
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  await say("uploading");
+  await openLine(false);
+  await pressMove();
+  expect(keepInBox).toHaveBeenCalledWith(buildDraftStoreKey(CHILD));
+  await say("idle");
+});
+
 it("ends a recording and takes its words along, and stays put when that fails", async () => {
   vi.spyOn(dictationStore, "getState").mockImplementation(voice.getState);
   vi.spyOn(dictationStore, "subscribe").mockImplementation(voice.subscribe);
   const confirm = vi.spyOn(dictationStore, "confirm").mockImplementation(async () => {
     await say("uploading");
   });
-  onTestFinished(() => vi.restoreAllMocks());
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
 
   await say("recording");
   await openLine(false);
@@ -442,14 +596,17 @@ it("takes words to a main agent on another computer, but not files only this one
   useSessionStore
     .getState()
     .setAgents(OTHER_HOST, () => new Map([["manager", manager({ serverId: OTHER_HOST })]]));
-  seed(CHILD, "look", [FILE]);
-  await open(["battery"], { parent: null, child });
-  await pressMove();
-  await expect
-    .poll(() => find("app-toast-message")?.textContent)
-    .toContain("on another computer than Bible Instead: manager");
-  expect(draftOf(CHILD)).toEqual({ text: "look", holds: ["src/a.ts"] });
-  expect(draftOf(FAR_PARENT)).toEqual(EMPTY);
+  for (const [text, files] of [
+    ["look", [FILE]],
+    ['look at @"src/a.ts" ', []],
+  ] as const) {
+    seed(CHILD, text, [...files]);
+    await open(["battery"], { parent: null, child });
+    await pressMove();
+    await expect.poll(message).toContain("on another computer than Bible Instead: manager");
+    expect(draftOf(CHILD).text).toBe(text);
+    expect(draftOf(FAR_PARENT)).toEqual(EMPTY);
+  }
 
   seed(CHILD, "look");
   await settle();

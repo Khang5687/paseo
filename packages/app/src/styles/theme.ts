@@ -290,7 +290,7 @@ const darkSubagentFrame = subagentFrameColors(DOT_COLOR_SWATCHES.pink.dark);
 function subagentFrameColors(pink: string) {
   return {
     subagentFrame: hexColorWithAlpha(pink, 0.4),
-    subagentFrameFocused: hexColorWithAlpha(pink, 0.7),
+    subagentFrameFocused: hexColorWithAlpha(pink, 0.55),
   };
 }
 

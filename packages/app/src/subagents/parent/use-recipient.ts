@@ -22,7 +22,7 @@ export interface SubagentRecipient {
   /** The subagent's title, or null while it has none. */
   name: string | null;
   /** The agent that started it, while a message can go there: not archived, its host connected. */
-  parent: (AgentAddress & { name: string | null; worksElsewhere: boolean }) | null;
+  parent: (AgentAddress & { name: string | null; workspaceId: string | null; cwd: string }) | null;
 }
 
 const NOT_A_SUBAGENT = {
@@ -32,7 +32,8 @@ const NOT_A_SUBAGENT = {
   parentAgentId: null,
   parentName: null,
   isParentLive: false,
-  worksElsewhere: false,
+  parentWorkspaceId: null,
+  parentCwd: "",
 };
 
 /** Who a subagent's message box writes to, or null for a chat nobody else started. */
@@ -54,7 +55,8 @@ export function useSubagentRecipient(
         parentAgentId: address.agentId,
         parentName: resolveAgentLabel(parent?.title),
         isParentLive: parent !== null && !parent.archivedAt,
-        worksElsewhere: parent !== null && parent.cwd !== agent.cwd,
+        parentWorkspaceId: parent?.workspaceId ?? null,
+        parentCwd: parent?.cwd ?? "",
       };
     }),
   );
@@ -70,7 +72,8 @@ export function useSubagentRecipient(
               serverId: read.parentServerId,
               agentId: read.parentAgentId,
               name: read.parentName,
-              worksElsewhere: read.worksElsewhere,
+              workspaceId: read.parentWorkspaceId,
+              cwd: read.parentCwd,
             }
           : null,
     };

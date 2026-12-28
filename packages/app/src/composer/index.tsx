@@ -1441,27 +1441,6 @@ function ComposerContentImpl({
     if (heard && Platform.OS === "ios") input?.blur();
     await heard;
   }, []);
-  const { move: moveToParent, isWaiting: isMovingToParent } = useMoveToParent({
-    serverId,
-    agentId,
-    cwd,
-    recipient,
-    isAttaching: isUploadingFile || isAttachingImages,
-    attachFailures,
-    dictationKey: dictationTarget.key,
-    finishWord,
-  });
-  const recipientLine = useMemo(
-    () =>
-      recipient ? (
-        <SubagentRecipientLine
-          recipient={recipient}
-          isMoving={isMovingToParent}
-          onMove={moveToParent}
-        />
-      ) : null,
-    [isMovingToParent, moveToParent, recipient],
-  );
   const editingSession = useComposerEditingSession(inputMode, providedEditingSession);
   const isFullscreen = useComposerFullscreen(editingSession);
   const trayOccupied = selectedAttachments.length > 0 || isUploadingFile || isAttachingImages;
@@ -1484,6 +1463,31 @@ function ComposerContentImpl({
     setEditedMessageAhead,
   } = useChatChoices(targetKey);
   const isEditingQueuedMessage = editedMessageAhead !== null;
+  const stopEditingQueued = useCallback(() => setEditedMessageAhead(null), [setEditedMessageAhead]);
+  const { move: moveToParent, isWaiting: isMovingToParent } = useMoveToParent({
+    serverId,
+    agentId,
+    workspaceId: workspaceId ?? null,
+    cwd,
+    recipient,
+    attachments: selectedAttachments,
+    isAttaching: isUploadingFile || isAttachingImages,
+    attachFailures,
+    dictationKey: dictationTarget.key,
+    finishWord,
+    onMoved: stopEditingQueued,
+  });
+  const recipientLine = useMemo(
+    () =>
+      recipient ? (
+        <SubagentRecipientLine
+          recipient={recipient}
+          isMoving={isMovingToParent}
+          onMove={moveToParent}
+        />
+      ) : null,
+    [isMovingToParent, moveToParent, recipient],
+  );
 
   const attachButtonRef = useRef<View | null>(null);
   const messageInputRef = useRef<MessageInputRef>(null);

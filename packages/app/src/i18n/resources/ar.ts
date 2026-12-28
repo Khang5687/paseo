@@ -4061,6 +4061,10 @@ export const ar: TranslationResources = {
       parent: "الوكيل الأصلي",
       moved: "نُقلت إلى {{name}}",
       filesStay: "الملفات في هذه الرسالة على جهاز آخر غير جهاز {{name}}. لم يُنقل شيء.",
+      reviewStays:
+        "تعليقات المراجعة في هذه الرسالة تخص مساحة عمل أخرى غير مساحة {{name}}. لم يُنقل شيء.",
+      parentArchived: "{{name}} مؤرشف. لم يُنقل شيء.",
+      undoArchived: "الوكيل الفرعي مؤرشف. تبقى الرسالة لدى {{name}}.",
     },
     title: "الوكلاء الفرعيون",
     pillLabelOne: "وكيل فرعي واحد",

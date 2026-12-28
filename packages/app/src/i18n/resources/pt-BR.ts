@@ -3907,6 +3907,10 @@ export const ptBR: TranslationResources = {
       moved: "Movido para {{name}}",
       filesStay:
         "Os arquivos desta mensagem estão em outro computador que não o de {{name}}. Nada foi movido.",
+      reviewStays:
+        "Os comentários de revisão desta mensagem são de outro espaço de trabalho que não o de {{name}}. Nada foi movido.",
+      parentArchived: "{{name}} está arquivado. Nada foi movido.",
+      undoArchived: "O subagente está arquivado. A mensagem fica com {{name}}.",
     },
     title: "Subagentes",
     pillLabelOne: "1 subagente",

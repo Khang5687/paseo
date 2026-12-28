@@ -3887,6 +3887,10 @@ export const en = {
       parent: "parent",
       moved: "Moved to {{name}}",
       filesStay: "The files in this message are on another computer than {{name}}. Nothing moved.",
+      reviewStays:
+        "The review comments in this message belong to another workspace than {{name}}. Nothing moved.",
+      parentArchived: "{{name}} is archived. Nothing moved.",
+      undoArchived: "The subagent is archived. The message stays with {{name}}.",
     },
     title: "Subagents",
     pillLabelOne: "1 subagent",

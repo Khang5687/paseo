@@ -472,6 +472,10 @@ waits there, and opens that chat. It sends nothing, and Undo puts both boxes bac
 - A photo still loading and a voice text still being written belong to the message, so the move
   waits for them. When one fails, nothing moves.
 - No button while the parent is archived or its host is away; the line stays.
+- The host's copy of a photo (`uploadId`) belongs to one chat's draft and is deleted with it, so it
+  never moves: the other box uploads its own.
+- Quotes belong to a workspace, not to a draft, so they move only when the parent is in another one.
+  Review comments cannot move, so a message with those stays.
 - A parent on another host cannot read files uploaded to this one, so such a message stays and the
   app says why.
 - After Undo, words written in the parent's box since the move stay there, and the subagent's box

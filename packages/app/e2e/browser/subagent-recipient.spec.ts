@@ -9,6 +9,7 @@ import {
 } from "../support/helpers/composer";
 import { openAgentChat } from "../support/helpers/mock-agent";
 import { seedWorkspace } from "../support/helpers/seed-client";
+import { openSheetAsTab } from "../support/helpers/sheet";
 import { seedParentWithSubagent } from "../support/helpers/subagents";
 
 const HELD = "Send me the list first.";
@@ -78,6 +79,8 @@ test("on a phone, a tap moves it with the cursor behind the last word", async ({
       childTitle: "battery on the Mac",
     });
     await openAgentChat(page, { workspaceId, agentId: child.id });
+    // A phone looks at a subagent in a sheet, which has no message box; its tab has one.
+    await openSheetAsTab(page, "battery on the Mac");
     await fillComposerDraft(page, MISPLACED);
     await page.getByTestId("subagent-recipient-move").click();
     await expect(page.getByTestId("subagent-recipient").filter({ visible: true })).toHaveCount(0);
