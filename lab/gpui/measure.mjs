@@ -714,7 +714,7 @@ async function profile() {
   const { agentId } = seed.chats.writerOpen;
   const other = [seed.chats.writerA.agentId, seed.chats.writerB.agentId];
   const rows = [];
-  for (const motion of ["full", "reduced"]) {
+  for (const motion of (process.env.MOTION ?? "full,reduced").split(",")) {
     execFileSync("sudo", [
       "defaults",
       "write",
@@ -730,7 +730,7 @@ async function profile() {
     ]);
     execFileSync("killall", ["cfprefsd"]);
     await sleep(2000);
-    for (const name of ["gpui", "electron"]) {
+    for (const name of (process.env.ONLY ?? "gpui,electron").split(",")) {
       const { app } = APPS[name];
       const row = { motion, app: name };
       rows.push(row);
