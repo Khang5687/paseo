@@ -1,4 +1,7 @@
-import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
+import {
+  connectWorkspaceGitToRuntimeStore,
+  createWorkspaceRuntimeStore,
+} from "./workspace-runtime-store/index.js";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { existsSync } from "node:fs";
 import { performance } from "node:perf_hooks";
@@ -374,6 +377,20 @@ function createService(options?: CreateServiceTestOptions) {
     workingTreeWatchIdleMs: 30 * 60_000,
     deps,
   });
+}
+
+function startSlowForgeRead(status?: () => Promise<CheckoutStatusGit>) {
+  const forge = createDeferred<PullRequestStatusResult>();
+  const getPullRequestStatus = vi.fn(async () => forge.promise);
+  const getCheckoutStatus = vi.fn(status ?? (async () => createCheckoutStatus(REPO_CWD)));
+  const service = createService({ getCheckoutStatus, getPullRequestStatus });
+  const full = service.getSnapshot(REPO_CWD, { includeForge: true });
+  const finish = async () => {
+    forge.resolve(createPullRequestStatusResult());
+    await full;
+    await service.dispose();
+  };
+  return { service, full, finish, getCheckoutStatus, getPullRequestStatus };
 }
 
 type WatchCallback = (error: Error | null, events: Array<{ path: string; type: "update" }>) => void;
@@ -1148,6 +1165,118 @@ describe("WorkspaceGitServiceImpl", () => {
     expect(getPullRequestStatus).toHaveBeenCalledTimes(1);
 
     service.dispose();
+  });
+
+  test("a caller that asks for Git alone shares the running read and does not wait for the forge", async () => {
+    const git = createDeferred<CheckoutStatusGit>();
+    const slow = startSlowForgeRead(() => git.promise);
+    const status = slow.service.getGitSnapshot(REPO_CWD, {
+      force: true,
+      joinRunning: true,
+      reason: "status",
+    });
+    git.resolve(createCheckoutStatus(REPO_CWD, { currentBranch: "feature" }));
+
+    await expect(status).resolves.toMatchObject({ git: { currentBranch: "feature" } });
+    // What is read next is not older than the answer.
+    await expect(slow.service.getGitSnapshot(REPO_CWD)).resolves.toMatchObject({
+      git: { currentBranch: "feature" },
+    });
+    await slow.finish();
+    await expect(slow.full).resolves.toMatchObject({ forge: { pullRequest: { state: "open" } } });
+    expect(slow.getCheckoutStatus).toHaveBeenCalledTimes(1);
+    expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test("a caller that asks for Git alone gets the read that just ended while the forge is still asked", async () => {
+    const slow = startSlowForgeRead();
+    await vi.waitFor(() => expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1));
+
+    await expect(
+      slow.service.getGitSnapshot(REPO_CWD, {
+        force: true,
+        joinRunning: true,
+        reason: "status",
+      }),
+    ).resolves.toMatchObject({ git: { currentBranch: "main" } });
+    expect(slow.getCheckoutStatus).toHaveBeenCalledTimes(1);
+    await slow.finish();
+  });
+
+  test("a caller that asks for Git alone shares a read that a full one waits behind", async () => {
+    const git = createDeferred<CheckoutStatusGit>();
+    const forge = createDeferred<PullRequestStatusResult>();
+    const service = createService({
+      getCheckoutStatus: vi.fn(async () => git.promise),
+      getPullRequestStatus: vi.fn(async () => forge.promise),
+    });
+    const first = service.getGitSnapshot(REPO_CWD);
+    const full = service.getSnapshot(REPO_CWD, { includeForge: true });
+    const status = service.getGitSnapshot(REPO_CWD, {
+      force: true,
+      joinRunning: true,
+      reason: "status",
+    });
+    git.resolve(createCheckoutStatus(REPO_CWD));
+
+    await expect(first).resolves.toMatchObject({ git: { currentBranch: "main" } });
+    await expect(status).resolves.toMatchObject({ git: { currentBranch: "main" } });
+    forge.resolve(createPullRequestStatusResult());
+    await expect(full).resolves.toMatchObject({ forge: { pullRequest: { state: "open" } } });
+    await service.dispose();
+  });
+
+  test("a caller that asks for Git after a change still gets a new read", async () => {
+    let branch = "before";
+    const slow = startSlowForgeRead(async () =>
+      createCheckoutStatus(REPO_CWD, { currentBranch: branch }),
+    );
+    await vi.waitFor(() => expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1));
+    branch = "after";
+    const mutated = slow.service.getGitSnapshot(REPO_CWD, { force: true, reason: "mutation" });
+    await slow.finish();
+
+    await expect(mutated).resolves.toMatchObject({ git: { currentBranch: "after" } });
+    expect(slow.getCheckoutStatus).toHaveBeenCalledTimes(2);
+  });
+
+  test("a caller that asks for Git alone after a change that waits does not get the older read", async () => {
+    let branch = "before";
+    const slow = startSlowForgeRead(async () =>
+      createCheckoutStatus(REPO_CWD, { currentBranch: branch }),
+    );
+    await vi.waitFor(() => expect(slow.getPullRequestStatus).toHaveBeenCalledTimes(1));
+    branch = "after";
+    const mutated = slow.service.getGitSnapshot(REPO_CWD, { force: true, reason: "mutation" });
+    const status = slow.service.getGitSnapshot(REPO_CWD, {
+      force: true,
+      joinRunning: true,
+      reason: "status",
+    });
+    await slow.finish();
+
+    await expect(status).resolves.toMatchObject({ git: { currentBranch: "after" } });
+    await expect(mutated).resolves.toMatchObject({ git: { currentBranch: "after" } });
+  });
+
+  test("a caller that asks for Git alone does not keep the folder marked as old", async () => {
+    let forge = Promise.resolve(createPullRequestStatusResult());
+    const service = createService({ getPullRequestStatus: vi.fn(async () => forge) });
+    const store = createWorkspaceRuntimeStore();
+    connectWorkspaceGitToRuntimeStore(service, store);
+    await service.getSnapshot(REPO_CWD, { includeForge: true });
+    service.markUnwatchedStateStale(REPO_CWD);
+    expect(store.isStale(REPO_CWD)).toBe(true);
+
+    const held = createDeferred<PullRequestStatusResult>();
+    forge = held.promise;
+    const full = service.getSnapshot(REPO_CWD, { includeForge: true });
+    await service.getGitSnapshot(REPO_CWD, { force: true, joinRunning: true, reason: "status" });
+    held.resolve(createPullRequestStatusResult());
+    await full;
+
+    expect(store.isStale(REPO_CWD)).toBe(false);
+    await service.dispose();
   });
 
   test("a refresh requested after a mutation waits for a new snapshot", async () => {

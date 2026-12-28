@@ -389,7 +389,10 @@ describe("CheckoutSession", () => {
       });
       expect(demandCalls).toEqual([{ cwd: "/repo", ensureObserved: true }]);
       expect(snapshotCalls).toEqual([
-        { cwd: "/repo", options: { force: true, reason: "checkout-status-catchup" } },
+        {
+          cwd: "/repo",
+          options: { force: true, joinRunning: true, reason: "checkout-status-catchup" },
+        },
       ]);
 
       await checkout.handleStatusRequest({
@@ -402,7 +405,10 @@ describe("CheckoutSession", () => {
         { cwd: "/repo", ensureObserved: false },
       ]);
       expect(snapshotCalls).toEqual([
-        { cwd: "/repo", options: { force: true, reason: "checkout-status-catchup" } },
+        {
+          cwd: "/repo",
+          options: { force: true, joinRunning: true, reason: "checkout-status-catchup" },
+        },
         { cwd: "/repo", options: undefined },
       ]);
     });

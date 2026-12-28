@@ -486,6 +486,8 @@ export type WorkspaceGitLocalSnapshotOptions =
   | {
       force: true;
       afterInFlight?: boolean;
+      /** A Git read that runs now, or ended less than two seconds ago, is fresh enough. */
+      joinRunning?: boolean;
       reason: string;
     };
 
@@ -639,6 +641,13 @@ function mergeRefreshOrigins(
   return refreshOriginPriority(pending) <= refreshOriginPriority(request) ? pending : request;
 }
 
+function joinGitCallers(
+  first: WorkspaceGitRefreshRequest,
+  second: WorkspaceGitRefreshRequest,
+): WorkspaceGitRefreshRequest["gitCallers"] {
+  return [...(first.gitCallers ?? []), ...(second.gitCallers ?? [])];
+}
+
 function refreshRequestAddsWork(
   active: WorkspaceGitRefreshRequest,
   request: WorkspaceGitRefreshRequest,
@@ -676,6 +685,9 @@ interface WorkspaceGitRefreshRequest {
   emitUnchanged?: boolean;
   reason: string;
   queueIfBusy: boolean;
+  joinRunning?: boolean;
+  /** Callers that asked for Git alone. They get their answer before the forge is asked. */
+  gitCallers?: Array<(snapshot: WorkspaceGitRuntimeSnapshot) => void>;
   movedRemoteRefs: Set<string>;
 }
 
@@ -700,6 +712,8 @@ type WorkspaceGitRefreshState =
       request: WorkspaceGitRefreshRequest;
       queued: WorkspaceGitRefreshRequest | null;
       invalidated?: boolean;
+      /** Set once the running request has read Git and only the forge is left. */
+      gitReadAtMs?: number;
     };
 
 /** Starts a watcher subscribe once it may run. */
@@ -1408,13 +1422,14 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     cwd: string,
     options?: WorkspaceGitLocalSnapshotOptions,
   ): Promise<WorkspaceGitLocalSnapshot> {
-    const snapshot = await this.readSnapshot(
-      cwd,
-      this.normalizeRefreshRequest(
+    const request = {
+      ...this.normalizeRefreshRequest(
         options ? { ...options, includeForge: false } : { includeForge: false },
         "getGitSnapshot",
       ),
-    );
+      joinRunning: options?.force === true && options.joinRunning === true,
+    };
+    const snapshot = await this.readSnapshot(cwd, request, { gitOnly: true });
     return toLocalWorkspaceGitSnapshot(snapshot);
   }
 
@@ -1425,9 +1440,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     return this.readSnapshot(cwd, this.normalizeRefreshRequest(options, "getSnapshot"));
   }
 
+  /** `gitOnly`: the caller uses nothing but Git, so it need not wait until the forge is asked. */
   private async readSnapshot(
     cwd: string,
     request: WorkspaceGitRefreshRequest,
+    options?: { gitOnly: boolean },
   ): Promise<WorkspaceGitRuntimeSnapshot> {
     this.assertNotDisposed();
     cwd = resolve(cwd);
@@ -1459,7 +1476,9 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         ? { ...request, refreshStructure: false, refreshWorktree: false }
         : request;
 
-      return await this.requestWorkspaceSnapshot(target, effectiveRequest);
+      return await (options?.gitOnly
+        ? this.requestGitRead(target, effectiveRequest)
+        : this.requestWorkspaceSnapshot(target, effectiveRequest));
     } finally {
       if (!this.hasAnyWorkspaceListeners(target) && !scheduledBackgroundRevalidation) {
         this.scheduleOrphanWorkspaceRelease(target);
@@ -4953,6 +4972,19 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     }
   }
 
+  /** The refresh that answers may also ask the forge, for someone else. That takes seconds. */
+  private requestGitRead(
+    target: WorkspaceGitTarget,
+    request: WorkspaceGitRefreshRequest,
+  ): Promise<WorkspaceGitRuntimeSnapshot> {
+    return new Promise((resolveRead, rejectRead) => {
+      this.requestWorkspaceSnapshot(target, { ...request, gitCallers: [resolveRead] }).then(
+        resolveRead,
+        rejectRead,
+      );
+    });
+  }
+
   private requestWorkspaceSnapshot(
     target: WorkspaceGitTarget,
     request: WorkspaceGitRefreshRequest,
@@ -4962,8 +4994,15 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     }
     if (target.refreshState.status === "in-flight") {
       this.workspaceRefreshLimit.promote(target.cwd, refreshOriginPriority(request.origin));
-      if (request.queueIfBusy || refreshRequestAddsWork(target.refreshState.request, request)) {
+      const { request: running, gitReadAtMs } = target.refreshState;
+      if (
+        (request.queueIfBusy || refreshRequestAddsWork(running, request)) &&
+        !this.canJoinRunningGitRead(target.refreshState, request)
+      ) {
         target.refreshState.queued = this.mergeRefreshRequests(target.refreshState.queued, request);
+      } else if (request.gitCallers) {
+        running.gitCallers = joinGitCallers(running, request);
+        if (gitReadAtMs !== undefined) this.answerGitCallersBeforeForge(target, running);
       }
       return target.refreshState.promise;
     }
@@ -4996,6 +5035,41 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     };
 
     return promise;
+  }
+
+  private canJoinRunningGitRead(
+    state: Extract<WorkspaceGitRefreshState, { status: "in-flight" }>,
+    request: WorkspaceGitRefreshRequest,
+  ): boolean {
+    // Work that waits may follow a change this read did not see.
+    const newerReadWaits = state.queued?.force || state.queued?.queueIfBusy;
+    if (!request.joinRunning || state.invalidated || newerReadWaits) return false;
+    if (!state.request.refreshStructure || !state.request.refreshWorktree) return false;
+    return (
+      state.gitReadAtMs === undefined ||
+      this.deps.now().getTime() - state.gitReadAtMs < WORKSPACE_GIT_INTERNAL_MIN_GAP_MS
+    );
+  }
+
+  private answerGitCallersBeforeForge(
+    target: WorkspaceGitTarget,
+    request: WorkspaceGitRefreshRequest,
+  ): void {
+    const state = target.refreshState;
+    const invalidated = state.status === "in-flight" && state.invalidated;
+    if (!request.gitCallers?.length || invalidated || target.folderMissing) return;
+    // What the caller reads next must not be older than its answer. Listeners hear once, at the end.
+    target.latestSnapshot = this.combineSnapshot(target);
+    this.answerGitCallers(request, target.latestSnapshot);
+  }
+
+  private answerGitCallers(
+    request: WorkspaceGitRefreshRequest,
+    snapshot: WorkspaceGitRuntimeSnapshot,
+  ): void {
+    const answers = request.gitCallers ?? [];
+    request.gitCallers = undefined;
+    for (const answer of answers) answer(snapshot);
   }
 
   private normalizeRefreshRequest(
@@ -5083,6 +5157,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
           ? request.reason
           : pending.reason,
       queueIfBusy: pending.queueIfBusy || request.queueIfBusy,
+      gitCallers: joinGitCallers(pending, request),
       movedRemoteRefs,
     };
   }
@@ -5142,6 +5217,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
             request.force || (request.emitUnchanged === true && request.movedRemoteRefs.size > 0),
         });
         this.queueForgeWebReferenceLookupIfDue(target, { includeForge: request.includeForge });
+        // Another request may wait behind this one and ask the forge.
+        this.answerGitCallers(request, snapshot);
         failure = null;
       } catch (error) {
         failure = { error };
@@ -5164,6 +5241,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       state.queued = null;
       state.request = request;
       state.invalidated = false;
+      state.gitReadAtMs = undefined;
     }
 
     if (failure) {
@@ -5215,6 +5293,10 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       facts = await this.refreshGitSnapshot(target, request, runRefreshGitCommand);
     }
     if (request.includeForge) {
+      if (target.refreshState.status === "in-flight") {
+        target.refreshState.gitReadAtMs = this.deps.now().getTime();
+        this.answerGitCallersBeforeForge(target, request);
+      }
       await this.refreshForgeSnapshot(target, request, facts, runRefreshGitCommand);
     } else if (this.hasRemoteChangedSinceForgeRefresh(target)) {
       // `git remote set-url` reaches here as a git-only refresh. The forge, its host and the
