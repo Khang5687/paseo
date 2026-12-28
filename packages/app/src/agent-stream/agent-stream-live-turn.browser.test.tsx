@@ -102,7 +102,12 @@ function userPrompt(id: string, text: string): UserMessageItem {
   };
 }
 
-function shellTool(id: string, command: string, output = "done"): ToolCallItem {
+function shellTool(
+  id: string,
+  command: string,
+  output = "done",
+  status: "completed" | "running" = "completed",
+): ToolCallItem {
   return {
     kind: "tool_call",
     id,
@@ -114,7 +119,7 @@ function shellTool(id: string, command: string, output = "done"): ToolCallItem {
         provider: "codex",
         callId: id,
         name: "Bash",
-        status: "completed",
+        status,
         error: null,
         detail: {
           type: "shell",
@@ -301,9 +306,7 @@ describe("AgentStreamView flat live turn", () => {
   it("stops the shimmer of a call that never reported its end once the chat stops working", async () => {
     const agentId = "agent-stopped-call";
     const prompt = userPrompt("u1", "Fix webhook timeout");
-    const finished = shellTool("c1", "npm test");
-    const data = { ...finished.payload.data, status: "running" as const };
-    const call: ToolCallItem = { ...finished, payload: { source: "agent", data } };
+    const call = shellTool("c1", "npm test", "", "running");
     const shimmer = () => container.querySelector('[data-testid="label-shimmer"]');
 
     mountStream(<AgentStreamView {...baseProps(agentId, [prompt, call], [], true)} />);
