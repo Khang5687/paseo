@@ -1381,13 +1381,14 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     cwd: string,
     options?: WorkspaceGitLocalSnapshotOptions,
   ): Promise<WorkspaceGitLocalSnapshot> {
-    const snapshot = await this.readSnapshot(cwd, {
+    const request = {
       ...this.normalizeRefreshRequest(
         options ? { ...options, includeForge: false } : { includeForge: false },
         "getGitSnapshot",
       ),
       joinRunning: options?.force === true && options.joinRunning === true,
-    });
+    };
+    const snapshot = await this.readSnapshot(cwd, request, { gitOnly: true });
     return toLocalWorkspaceGitSnapshot(snapshot);
   }
 
@@ -1398,9 +1399,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     return this.readSnapshot(cwd, this.normalizeRefreshRequest(options, "getSnapshot"));
   }
 
+  /** `gitOnly`: the caller uses nothing but Git, so it need not wait until the forge is asked. */
   private async readSnapshot(
     cwd: string,
     request: WorkspaceGitRefreshRequest,
+    options?: { gitOnly: boolean },
   ): Promise<WorkspaceGitRuntimeSnapshot> {
     this.assertNotDisposed();
     cwd = resolve(cwd);
@@ -1432,9 +1435,9 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         ? { ...request, refreshStructure: false, refreshWorktree: false }
         : request;
 
-      return await (request.includeForge
-        ? this.requestWorkspaceSnapshot(target, effectiveRequest)
-        : this.requestGitRead(target, effectiveRequest));
+      return await (options?.gitOnly
+        ? this.requestGitRead(target, effectiveRequest)
+        : this.requestWorkspaceSnapshot(target, effectiveRequest));
     } finally {
       if (!this.hasAnyWorkspaceListeners(target) && !scheduledBackgroundRevalidation) {
         this.scheduleOrphanWorkspaceRelease(target);
@@ -5189,14 +5192,13 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     if (!facts) {
       facts = await this.refreshGitSnapshot(target, request, runRefreshGitCommand);
     }
-    const remoteChanged = !request.includeForge && this.hasRemoteChangedSinceForgeRefresh(target);
-    if ((request.includeForge || remoteChanged) && target.refreshState.status === "in-flight") {
-      target.refreshState.gitReadAtMs = this.deps.now().getTime();
-      this.answerGitCallersBeforeForge(target, request);
-    }
     if (request.includeForge) {
+      if (target.refreshState.status === "in-flight") {
+        target.refreshState.gitReadAtMs = this.deps.now().getTime();
+        this.answerGitCallersBeforeForge(target, request);
+      }
       await this.refreshForgeSnapshot(target, request, facts, runRefreshGitCommand);
-    } else if (remoteChanged) {
+    } else if (this.hasRemoteChangedSinceForgeRefresh(target)) {
       // `git remote set-url` reaches here as a git-only refresh. The forge, its host and the
       // fork's parent all belong to the old remote, so resolve the new one now.
       await this.refreshForgeSnapshot(

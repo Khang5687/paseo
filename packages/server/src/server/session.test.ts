@@ -2918,11 +2918,13 @@ describe("session checkout merge handling", () => {
     );
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/base-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "merge-to-base",
     });
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       reason: "merge-to-base",
     });
     expect(github.invalidate).toHaveBeenCalledTimes(1);
@@ -3009,6 +3011,7 @@ describe("session checkout merge handling", () => {
     );
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "merge-from-base",
     });
@@ -3127,6 +3130,7 @@ diff --git a/file.txt b/file.txt
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledTimes(1);
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       reason: "commit-changes",
     });
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
@@ -3630,6 +3634,7 @@ diff --git a/file.txt b/file.txt
 
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "create-pr",
     });
@@ -3723,6 +3728,7 @@ describe("session checkout pull request merge", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenNthCalledWith(2, "/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "merge-pr",
     });
@@ -3860,6 +3866,7 @@ describe("session checkout pull request merge", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenNthCalledWith(2, "/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "merge-pr",
     });
@@ -4001,6 +4008,7 @@ describe("session checkout pull request auto-merge", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenNthCalledWith(2, "/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "enable-pr-auto-merge",
     });
@@ -4076,6 +4084,7 @@ describe("session checkout pull request auto-merge", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenNthCalledWith(2, "/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "disable-pr-auto-merge",
     });
@@ -4326,6 +4335,7 @@ describe("session checkout pull and push handling", () => {
     expect(checkoutGitMocks.pullCurrentBranch).toHaveBeenCalledWith("/tmp/request-worktree");
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "pull",
     });
@@ -4361,6 +4371,7 @@ describe("session checkout pull and push handling", () => {
     );
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "push",
     });
@@ -4467,6 +4478,7 @@ describe("session checkout status handling", () => {
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledTimes(1);
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/service-worktree", {
       force: true,
+      joinRunning: true,
       reason: "checkout-status-catchup",
     });
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
@@ -4881,6 +4893,7 @@ describe("session checkout switch branch handling", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "switch-branch",
     });
@@ -5015,6 +5028,7 @@ describe("session checkout rename branch handling", () => {
     );
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "rename-branch",
     });
@@ -5297,6 +5311,7 @@ describe("session stash mutation handling", () => {
     );
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       reason: "stash-push",
     });
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
@@ -5339,6 +5354,7 @@ describe("session stash mutation handling", () => {
     });
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       reason: "stash-pop",
     });
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
@@ -5384,12 +5400,14 @@ describe("session paseo worktree creation handling", () => {
 
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       reason: "create-worktree",
     });
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith(
       "/tmp/paseo/worktrees/new-worktree",
       {
         force: true,
+        afterInFlight: true,
         reason: "create-worktree",
       },
     );
