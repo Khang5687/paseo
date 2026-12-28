@@ -212,6 +212,24 @@ describe("the stop recorder", () => {
     expect(recorder.takeDelay()).not.toHaveProperty("maxUpTo");
   }, 15_000);
 
+  it("measures a stop that starts the moment it wakes", async () => {
+    const lines = record();
+    const recorder = recorders[0]!;
+    await becomeIdle(recorder);
+    lines.length = 0;
+    // The monitor has no sample yet when this stop begins, so it cannot measure it.
+    const plain = globalThis.setInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementationOnce((...args) => {
+      setImmediate(burnCpu, 300);
+      return plain(...args);
+    });
+    burnCpu(100);
+    const stop = await vi.waitFor(() => lines.at(0) ?? expect.fail("no stop was recorded"), 5_000);
+    expect(stop.upTo).toBeUndefined();
+    expect(recorder.takeDelay().maxMs).toBeGreaterThan(200);
+    vi.restoreAllMocks();
+  });
+
   it("measures the same longest delay as a monitor that never rests", async () => {
     const lines = record();
     const recorder = recorders[0]!;

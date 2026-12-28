@@ -129,6 +129,8 @@ export function startStopRecorder(
   let taken = { at: last.at, active: lastActive };
   /** The busy time of the idle beat that ended the idle spell; the monitor was off then. */
   let idleMaxMs = 0;
+  /** The longest stop the awake beats saw: the monitor misses one in its first 10 ms. */
+  let awakeMaxMs = 0;
   /** The beats before the stops whose report still waits for GC entries, oldest first. */
   const reporting: Usage[] = [];
   let gcs: { start: number; ms: number; major: boolean }[] = [];
@@ -181,6 +183,7 @@ export function startStopRecorder(
       setTimeout(report, GC_ENTRIES_WAIT_MS, before, last, ms, idle, describeTotals()).unref();
     }
     resetTotals();
+    if (!idle) awakeMaxMs = Math.max(awakeMaxMs, ms);
     if (idle && activeMs >= WAKE_MS) {
       idleMaxMs = activeMs;
       setIdle(false);
@@ -199,12 +202,12 @@ export function startStopRecorder(
 
   const takeDelay = (): LoopDelay => {
     const round = (ms: number) => Math.round(ms * 10) / 10;
-    const monitorMaxMs = monitor.max / 1e6;
+    const longestMs = Math.max(monitor.max / 1e6, awakeMaxMs);
     const delay: LoopDelay = {
       p50Ms: round(monitor.percentile(50) / 1e6),
       p99Ms: round(monitor.percentile(99) / 1e6),
-      maxMs: round(Math.max(monitorMaxMs, idleMaxMs)),
-      ...(idleMaxMs > monitorMaxMs ? { maxUpTo: true } : {}),
+      maxMs: round(Math.max(longestMs, idleMaxMs)),
+      ...(idleMaxMs > longestMs ? { maxUpTo: true } : {}),
     };
     const now = { at: performance.now(), active: loopActiveMs() };
     const busyShare = (now.active - taken.active) / (now.at - taken.at);
@@ -214,6 +217,7 @@ export function startStopRecorder(
     if (!idle && busyShare < IDLE_SHARE) setIdle(true);
     monitor.reset();
     idleMaxMs = 0;
+    awakeMaxMs = 0;
     return delay;
   };
 
