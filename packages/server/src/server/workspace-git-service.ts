@@ -5051,6 +5051,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     const priority = refreshOriginPriority(origin);
     this.workspaceRefreshLimit.promote(target.cwd, priority);
     this.workspaceForgeLimit.promote(target.cwd, priority);
+    // Still reading Git, it takes its place in the forge line later.
+    if (target.refreshState.status === "in-flight") {
+      const { request } = target.refreshState;
+      request.origin = mergeRefreshOrigins(request.origin, origin);
+    }
   }
 
   private canJoinRunningGitRead(
@@ -5277,8 +5282,13 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       forgeFacts: CheckoutSnapshotFacts,
     ) => {
       leaveRefreshLimit();
-      return this.workspaceForgeLimit.run(target.cwd, refreshOriginPriority(request.origin), () =>
-        this.refreshForgeSnapshot(target, forgeRequest, forgeFacts, runRefreshGitCommand),
+      return this.workspaceForgeLimit.run(
+        target.cwd,
+        refreshOriginPriority(request.origin),
+        async () => {
+          if (this.disposed || target.folderMissing) return;
+          await this.refreshForgeSnapshot(target, forgeRequest, forgeFacts, runRefreshGitCommand);
+        },
       );
     };
     let facts = target.latestFacts;

@@ -1260,6 +1260,22 @@ describe("WorkspaceGitServiceImpl", () => {
     await service.dispose();
   });
 
+  test("a refresh that still reads Git at dispose does not ask the forge", async () => {
+    const git = createDeferred<CheckoutStatusGit>();
+    const { service, full, getCheckoutStatus, getPullRequestStatus } = startSlowForgeRead(
+      () => git.promise,
+    );
+    const settled = Promise.allSettled([full]);
+    await vi.waitFor(() => expect(getCheckoutStatus).toHaveBeenCalled());
+
+    const disposed = service.dispose();
+    git.resolve(createCheckoutStatus(REPO_CWD));
+    await disposed;
+    await settled;
+
+    expect(getPullRequestStatus).not.toHaveBeenCalled();
+  });
+
   test("a caller that asks for Git after a change still gets a new read", async () => {
     let branch = "before";
     const slow = startSlowForgeRead(async () =>
