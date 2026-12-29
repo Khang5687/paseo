@@ -8243,11 +8243,30 @@ export class DaemonClientCore {
     );
   }
 
+  async getCheckoutCommitChanges(
+    cwd: string,
+  ): Promise<CorrelatedResponsePayload<"checkout.commit.get_changes.response">> {
+    return this.sendNamespacedCorrelatedSessionRequest<"checkout.commit.get_changes.response">({
+      message: { type: "checkout.commit.get_changes.request", cwd },
+    });
+  }
+
+  /**
+   * Without `newFiles` the commit takes every untracked file. Older daemons ignore the field and
+   * would do the same, so with it the daemon must have the `checkoutCommitNewFiles` feature.
+   */
   async checkoutCommit(
     cwd: string,
-    input: { message?: string; addAll?: boolean },
+    input: { message?: string; addAll?: boolean; newFiles?: string[] },
     requestId?: string,
   ): Promise<CheckoutCommitPayload> {
+    if (input.newFiles) {
+      // A request made while reconnecting is sent to the daemon that comes back, maybe an older one.
+      await this.whenConnected();
+      if (this.lastServerInfoMessage?.features?.checkoutCommitNewFiles !== true) {
+        throw new Error("Nothing was committed. Update the host to pick which new files go in.");
+      }
+    }
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
@@ -8255,6 +8274,7 @@ export class DaemonClientCore {
         cwd,
         message: input.message,
         addAll: input.addAll,
+        newFiles: input.newFiles,
       },
       responseType: "checkout_commit_response",
     });

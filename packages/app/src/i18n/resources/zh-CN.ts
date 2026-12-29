@@ -1374,6 +1374,24 @@ export const zhCN: TranslationResources = {
       hideFolderTree: "隐藏文件夹树",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "将提交 {{count}} 个已更改的文件",
+        changed_other: "将提交 {{count}} 个已更改的文件",
+        pick: "新文件在勾选之前不会提交",
+        tickAll: "全部勾选",
+        topFolder: "顶层文件夹",
+        tooMany: "文件太多，无法在此选择",
+        showMore: "再显示 {{more}} 个",
+        show: "显示 {{folder}} 中的文件",
+        hide: "隐藏 {{folder}} 中的文件",
+        updateHost:
+          "此主机会提交所有新文件，包括下方未列出的文件。更新主机后即可选择要提交的文件。",
+        hostChanged: "选择文件时主机发生了变化。未提交任何内容。请重试。",
+        notNamed: "更改太多，无法显示新文件的名称",
+        commit_one: "提交 {{count}} 个文件",
+        commit_other: "提交 {{count}} 个文件",
+        commitAll: "连同全部新文件提交",
+      },
       actions: {
         moreOptions: "更多选项",
         moreActions: "更多操作",

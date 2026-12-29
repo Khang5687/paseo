@@ -1378,6 +1378,24 @@ export const vi: TranslationResources = {
       hideFolderTree: "Ẩn cây thư mục",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "{{count}} tệp đã sửa sẽ vào commit",
+        changed_other: "{{count}} tệp đã sửa sẽ vào commit",
+        pick: "Tệp mới sẽ không vào cho đến khi bạn chọn",
+        tickAll: "Chọn tất cả",
+        topFolder: "Thư mục gốc",
+        tooMany: "Quá nhiều tệp để chọn ở đây",
+        showMore: "Hiện thêm {{more}}",
+        show: "Hiện các tệp trong {{folder}}",
+        hide: "Ẩn các tệp trong {{folder}}",
+        updateHost:
+          "Máy chủ này commit mọi tệp mới, kể cả tệp không hiện bên dưới. Hãy cập nhật máy chủ để chọn tệp nào sẽ vào.",
+        hostChanged: "Máy chủ đã thay đổi trong lúc bạn chọn tệp. Chưa commit gì cả. Hãy thử lại.",
+        notNamed: "Có quá nhiều thay đổi nên không hiện được tên các tệp mới",
+        commit_one: "Commit {{count}} tệp",
+        commit_other: "Commit {{count}} tệp",
+        commitAll: "Commit cùng tất cả",
+      },
       actions: {
         moreOptions: "Tùy chọn khác",
         moreActions: "Thao tác khác",

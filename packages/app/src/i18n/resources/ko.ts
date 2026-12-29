@@ -1384,6 +1384,25 @@ export const ko: TranslationResources = {
       hideFolderTree: "폴더 트리 숨기기",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "변경된 파일 {{count}}개가 포함됩니다",
+        changed_other: "변경된 파일 {{count}}개가 포함됩니다",
+        pick: "새 파일은 선택하기 전에는 포함되지 않습니다",
+        tickAll: "모두 선택",
+        topFolder: "최상위 폴더",
+        tooMany: "파일이 너무 많아 여기서 고를 수 없습니다",
+        showMore: "{{more}}개 더 보기",
+        show: "{{folder}}의 파일 보기",
+        hide: "{{folder}}의 파일 숨기기",
+        updateHost:
+          "이 호스트는 아래에 없는 파일까지 새 파일을 모두 커밋합니다. 포함할 파일을 고르려면 호스트를 업데이트하세요.",
+        hostChanged:
+          "파일을 고르는 동안 호스트가 바뀌었습니다. 커밋된 내용이 없습니다. 다시 시도하세요.",
+        notNamed: "변경 사항이 너무 많아 새 파일 이름을 표시할 수 없습니다",
+        commit_one: "파일 {{count}}개 커밋",
+        commit_other: "파일 {{count}}개 커밋",
+        commitAll: "모두 포함해 커밋",
+      },
       actions: {
         moreOptions: "옵션 더 보기",
         moreActions: "작업 더 보기",

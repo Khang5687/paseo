@@ -1396,6 +1396,24 @@ export const fr: TranslationResources = {
       hideFolderTree: "Masquer l’arborescence des dossiers",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "{{count}} fichier modifié est inclus",
+        changed_other: "{{count}} fichiers modifiés sont inclus",
+        pick: "Les nouveaux fichiers restent exclus tant que vous ne les cochez pas",
+        tickAll: "Tout cocher",
+        topFolder: "Dossier principal",
+        tooMany: "Trop de fichiers pour les choisir ici",
+        showMore: "Afficher {{more}} de plus",
+        show: "Afficher les fichiers de {{folder}}",
+        hide: "Masquer les fichiers de {{folder}}",
+        updateHost:
+          "Cet hôte inclut tous les nouveaux fichiers dans le commit, même ceux qui manquent ci-dessous. Mettez l’hôte à jour pour choisir lesquels inclure.",
+        hostChanged: "L’hôte a changé pendant votre choix. Aucun commit n’a été fait. Réessayez.",
+        notNamed: "Il y a trop de modifications pour afficher les noms des nouveaux fichiers",
+        commit_one: "Commiter {{count}} fichier",
+        commit_other: "Commiter {{count}} fichiers",
+        commitAll: "Commiter avec tous",
+      },
       actions: {
         moreOptions: "Plus d’options",
         moreActions: "Plus d’actions",

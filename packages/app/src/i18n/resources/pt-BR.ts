@@ -1387,6 +1387,25 @@ export const ptBR: TranslationResources = {
       hideFolderTree: "Ocultar árvore de pastas",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "{{count}} arquivo alterado entra",
+        changed_other: "{{count}} arquivos alterados entram",
+        pick: "Os arquivos novos ficam de fora até você marcá-los",
+        tickAll: "Marcar todos",
+        topFolder: "Pasta principal",
+        tooMany: "Arquivos demais para escolher aqui",
+        showMore: "Mostrar mais {{more}}",
+        show: "Mostrar os arquivos de {{folder}}",
+        hide: "Ocultar os arquivos de {{folder}}",
+        updateHost:
+          "Este host inclui todos os arquivos novos no commit, até os que faltarem abaixo. Atualize o host para escolher quais entram.",
+        hostChanged:
+          "O host mudou enquanto você escolhia os arquivos. Nenhum commit foi feito. Tente de novo.",
+        notNamed: "Há alterações demais para mostrar os nomes dos arquivos novos",
+        commit_one: "Fazer commit de {{count}} arquivo",
+        commit_other: "Fazer commit de {{count}} arquivos",
+        commitAll: "Fazer commit com todos",
+      },
       actions: {
         moreOptions: "Mais opções",
         moreActions: "Mais ações",
