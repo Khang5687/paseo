@@ -29,9 +29,10 @@ type ShowInTrack = (view: View) => () => void;
 const ShowInTrackContext = createContext<ShowInTrack>(() => () => {});
 
 /**
- * Brings a view of the panel into sight and keeps it there while it grows, as the panel does for
- * the field with the cursor. The panel forgets it when a field gets the cursor, or when the
- * returned function runs. Outside a panel it does nothing.
+ * Shows all of a view that is partly in sight, now and when it grows, as the panel does for the
+ * field with the cursor. Once he scrolled away from it, the list stays with him. The panel forgets
+ * it when a field gets the cursor, or when the returned function runs. Outside a panel it does
+ * nothing.
  */
 export function useShowInTrack(): ShowInTrack {
   return useContext(ShowInTrackContext);
@@ -89,6 +90,11 @@ export function ComposerTrackScroll({
       scrollRef.current?.scrollTo({ y: next, animated: false });
     });
   }, []);
+  const isInSight = useCallback(
+    (top: number, height: number) =>
+      top < offset.current + viewHeight.current && top + height > offset.current,
+    [],
+  );
   const handleFocus = useCallback(() => {
     fieldRef.current = focusedTextInput();
     if (!fieldRef.current) return;
@@ -101,12 +107,12 @@ export function ComposerTrackScroll({
   const showInTrack = useCallback<ShowInTrack>(
     (view) => {
       shownRef.current = view;
-      showField(() => true);
+      showField(isInSight);
       return () => {
         if (shownRef.current === view) shownRef.current = null;
       };
     },
-    [showField],
+    [isInSight, showField],
   );
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -121,9 +127,12 @@ export function ComposerTrackScroll({
   const handleContentLayout = useCallback(
     (event: LayoutChangeEvent) => {
       contentHeight.current = event.nativeEvent.layout.height;
-      showField((_top, height) => height !== fieldHeight.current);
+      showField(
+        (top, height) =>
+          height !== fieldHeight.current && (fieldRef.current !== null || isInSight(top, height)),
+      );
     },
-    [showField],
+    [isInSight, showField],
   );
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {

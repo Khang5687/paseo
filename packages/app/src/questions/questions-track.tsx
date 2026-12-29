@@ -31,7 +31,7 @@ import { focusFirstOpenAnswer } from "./move-on";
 import { QuestionCard, questionHeading, useOpenQuestionAnswers } from "./question-card";
 import { hostReadsGoWithPick } from "./host-reads-go-with-pick";
 import { sendQuestionAnswers } from "./send-answers";
-import { useQuestionsGoneWhileSpeaking } from "./spoken-answer";
+import { restoreSpokenAnswers, useQuestionsGoneWhileSpeaking } from "./spoken-answer";
 import { GoneQuestionCard } from "./spoken-answer-bar";
 import { listAgentPicks } from "./take-picks";
 
@@ -61,6 +61,8 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
   const { t } = useTranslation();
   const { questions, answers } = useOpenQuestionAnswers(serverId, agentId);
   const gone = useQuestionsGoneWhileSpeaking(serverId, agentId);
+  // Also in a chat with no open question: what he said may belong to one that closed meanwhile.
+  useEffect(() => void restoreSpokenAnswers(), []);
   const panel = usePanelForKeyboard({ serverId, agentId });
   const { open, held } = useMemo(
     () => ({

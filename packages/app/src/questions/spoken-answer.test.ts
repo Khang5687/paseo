@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
+import { questionVersion } from "@getpaseo/protocol/question-version";
+import { useOutboxStore } from "@/composer/outbox/store";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { spoken } from "@/test-utils/spoken-dictation";
@@ -57,7 +59,28 @@ async function finish(words: string | null, ends: "idle" | "failed" = "idle") {
   await spoken.whenStatus(target().key, ends);
 }
 
+/** A message with this question's answer is on its way to its connected host. */
+function sendAnswer() {
+  useOutboxStore.getState().put({
+    id: "message",
+    serverId,
+    agentId,
+    text: "Q5 (Strip icons) round",
+    spoken: false,
+    attachments: [],
+    attachmentSubmitFormat: "forge",
+    activeTurnBehavior: "steer",
+    uploads: [],
+    sendStarted: true,
+    since: null,
+    createdAt: 1,
+    failure: null,
+    questionIds: ["Q5"],
+  });
+}
+
 beforeEach(() => {
+  useOutboxStore.setState({ entries: {}, waiting: {} });
   useQuestionAnswerStore.setState({ answers: {}, typing: {}, focusedCard: null });
   useSessionStore.getState().initializeSession(serverId, null);
   ask(question());
@@ -99,6 +122,112 @@ describe("words spoken to a question whose card is not there", () => {
     await finish("round");
     expect(onCard(again)).toMatchObject({ text: "round", draft: true });
     expect(sent(again)).toBeNull();
+  });
+
+  it("show on the new wording also when the host already has an answer to it", async () => {
+    await talk();
+    const again = question({ body: "Round or square, and which size?" });
+    const answer = {
+      pick: true,
+      text: "",
+      questionVersion: questionVersion(again),
+      updatedAt: Date.now() - 1000,
+    };
+    ask({ ...again, answer });
+    await finish("round");
+    expect(onCard({ ...again, answer })).toMatchObject({ text: "round", draft: true });
+    expect(sent({ ...again, answer })).toBeNull();
+  });
+});
+
+describe("words nobody sent when their question closes", () => {
+  const IN_THE_BOX = "Q5 (Strip icons) round";
+
+  it("go to the message box when they land while his answer goes out", async () => {
+    saveQuestionAnswer({
+      serverId,
+      agentId,
+      questionId: "Q5",
+      answer: { pick: true, text: "" },
+    });
+    await talk();
+    sendAnswer();
+    await finish("round");
+    ask();
+    expect(spoken.drafts.get(messageBox)).toBe(IN_THE_BOX);
+    expect(spoken.notices).toEqual(["question_closed"]);
+  });
+
+  it("go to the message box from an answer the closed question would take along", async () => {
+    await talk();
+    await finish("round");
+    expect(spoken.drafts.size).toBe(0);
+    ask();
+    expect(spoken.drafts.get(messageBox)).toBe(IN_THE_BOX);
+    expect(spoken.notices).toEqual(["question_closed"]);
+    expect(onCard()).toBeUndefined();
+    ask(question());
+    ask();
+    expect(spoken.notices).toHaveLength(1);
+  });
+
+  it("go there too when he finished the answer and the host never had it", async () => {
+    await talk();
+    await finish("round");
+    saveQuestionAnswer({
+      serverId,
+      agentId,
+      questionId: "Q5",
+      answer: { pick: false, text: "round", spoken: true },
+    });
+    ask();
+    expect(spoken.drafts.get(messageBox)).toBe(IN_THE_BOX);
+  });
+
+  it.each([
+    ["this device sends them", () => sendAnswer()],
+    [
+      "another device finished the answer",
+      () => {
+        const updatedAt = (onCard()?.updatedAt ?? 0) + 1;
+        ask(question({ answer: { pick: false, text: "round", spoken: true, updatedAt } }));
+      },
+    ],
+  ])("do not come back when %s", async (_what, take) => {
+    await talk();
+    await finish("round");
+    take();
+    ask();
+    expect(spoken.drafts.size).toBe(0);
+    expect(onCard()).toBeUndefined();
+  });
+
+  it("do not come back when any device could send them: finished, and on the host", async () => {
+    await talk();
+    await finish("round");
+    saveQuestionAnswer({
+      serverId,
+      agentId,
+      questionId: "Q5",
+      answer: { pick: false, text: "round", spoken: true },
+    });
+    ask(question({ answer: onCard() }));
+    ask();
+    expect(spoken.drafts.size).toBe(0);
+  });
+
+  it("leave typed answers as they were: those go with their question", async () => {
+    await talk();
+    await spoken.store.cancel(target().key);
+    saveQuestionAnswer({
+      serverId,
+      agentId,
+      questionId: "Q5",
+      answer: { pick: false, text: "round", draft: true },
+    });
+    ask();
+    expect(spoken.drafts.size).toBe(0);
+    expect(onCard()).toBeUndefined();
   });
 });
 

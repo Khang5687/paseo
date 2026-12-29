@@ -10,6 +10,7 @@ import {
 } from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { answersThisWording, questionVersion } from "@getpaseo/protocol/question-version";
+import { isAnswerOnItsWay, useOutboxStore } from "@/composer/outbox/store";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { selectHostFeature } from "@/runtime/host-features";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
@@ -211,8 +212,8 @@ export function changeAnswerFiles(input: {
 
 /**
  * Puts words he spoke behind the ones the answer holds now, in place of a pick. On a card he is
- * looking at (`typing`) they count like words he types; anywhere else they are a draft, because
- * he has not read them.
+ * looking at (`typing`) they count like words he types; anywhere else, and on a question asked
+ * again with new words since, they are a draft, because he has not read them there.
  */
 export function addSpokenWords(input: {
   serverId: string;
@@ -223,23 +224,29 @@ export function addSpokenWords(input: {
   /** The question he heard himself answer; without it, the wording this device holds now. */
   question?: AgentOpenQuestion;
 }): void {
-  const { serverId, agentId, questionId, typing } = input;
+  const { serverId, agentId, questionId } = input;
   const current = findOpenQuestion(serverId, agentId, questionId);
+  const isAskedAgain =
+    current !== undefined &&
+    input.question !== undefined &&
+    questionVersion(current) !== questionVersion(input.question);
   const state = useQuestionAnswerStore.getState();
   const local = state.answers[questionAnswerScopeKey(serverId, agentId)]?.[questionId];
   const isTyping = answerKey(serverId, agentId, questionId) in state.typing;
   const answer = current ? answerOnCard(current, local, isTyping) : local;
   const text = appendTranscript(answer && !answer.pick ? answer.text : "", input.text);
+  const typing = !isAskedAgain && (input.typing || isTyping);
   saveQuestionAnswer({
     serverId,
     agentId,
     questionId,
-    question: input.question,
-    typing: typing || isTyping,
+    // Under the old wording, an answer the host has for the new one would hide these words.
+    question: isAskedAgain ? current : input.question,
+    typing,
     answer: {
       ...answerInWords(answer, text),
       spoken: true,
-      ...(typing || isTyping ? {} : { draft: true }),
+      ...(typing ? {} : { draft: true }),
     },
   });
 }
@@ -370,20 +377,69 @@ function syncAnswers(): void {
   for (const [serverId, epoch] of returned) syncedEpochs.set(serverId, epoch);
 }
 
+interface SpokenAnswerLeftOver {
+  serverId: string;
+  agentId: string;
+  questionId: string;
+  text: string;
+}
+
+let takeLeftOver: ((answer: SpokenAnswerLeftOver) => void) | null = null;
+
+/** Who gets the words of `isLeftOver` answers. Until there is one, the answers stay here. */
+export function takeSpokenAnswersLeftOver(take: (answer: SpokenAnswerLeftOver) => void): void {
+  takeLeftOver = take;
+  startAnswerSync();
+  pruneClosedAnswers();
+}
+
+/** By `answerKey`: when the newest copy of a spoken answer was made that its host showed. */
+const hostCopies = new Map<string, number>();
+
+/**
+ * Whether these are words he spoke that nobody sent, now that their question is closed. The answer
+ * is dropped like any other when it is on its way, when another device wrote a newer one, or when
+ * it was finished and the host had it, so any device could send it. In doubt it is left over.
+ */
+function isLeftOver(ref: Omit<SpokenAnswerLeftOver, "text">, answer: AgentQuestionAnswer): boolean {
+  if (!answer.spoken || !answer.text.trim()) return false;
+  if (isAnswerOnItsWay(useOutboxStore.getState(), ref)) return false;
+  const hostCopy = hostCopies.get(answerKey(ref.serverId, ref.agentId, ref.questionId)) ?? 0;
+  return answer.draft ? hostCopy <= answer.updatedAt : hostCopy < answer.updatedAt;
+}
+
 // A question that left the agent's open questions (a message answered it, or the agent withdrew it
 // with ✖️) takes this device's answer with it: the answer is never sent or pushed to the host, and
 // the same label asked again starts empty. An agent this device has not loaded keeps its answers,
 // and so does every agent of a host whose list came from this device's cache only.
 function pruneClosedAnswers(): void {
+  const leftOver: SpokenAnswerLeftOver[] = [];
   for (const [scope, byQuestion] of Object.entries(useQuestionAnswerStore.getState().answers)) {
     const [serverId, agentId] = scope.split("\u0000");
-    if (!hasLoadedAgents(serverId)) continue;
     const agent = findAgent(serverId, agentId);
     if (!agent) continue;
-    const open = new Set((agent.openQuestions ?? []).map((question) => question.id));
-    const closed = Object.keys(byQuestion).filter((questionId) => !open.has(questionId));
+    const open = new Map((agent.openQuestions ?? []).map((question) => [question.id, question]));
+    const canPrune = hasLoadedAgents(serverId);
+    const closed: string[] = [];
+    for (const [questionId, answer] of Object.entries(byQuestion)) {
+      const key = answerKey(serverId, agentId, questionId);
+      const question = open.get(questionId);
+      if (question) {
+        if (answer.spoken && question.answer) hostCopies.set(key, question.answer.updatedAt);
+        continue;
+      }
+      if (!canPrune) continue;
+      if (isLeftOver({ serverId, agentId, questionId }, answer)) {
+        if (!takeLeftOver) continue;
+        leftOver.push({ serverId, agentId, questionId, text: answer.text });
+      }
+      hostCopies.delete(key);
+      closed.push(questionId);
+    }
     if (closed.length > 0) clearQuestionAnswers({ serverId, agentId, questionIds: closed });
   }
+  // After the loop: what takes them may change these stores.
+  for (const answer of leftOver) takeLeftOver?.(answer);
 }
 
 let started = false;

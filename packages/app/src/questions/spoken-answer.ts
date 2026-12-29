@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { formatAnswerLine } from "@getpaseo/protocol/question-answer-line";
 import type { AudioCaptureStartFailure } from "@/audio";
-import { useOutboxStore } from "@/composer/outbox/store";
+import { isAnswerOnItsWay, useOutboxStore } from "@/composer/outbox/store";
 import {
   dictationStore,
   keptDictationKey,
@@ -18,6 +18,7 @@ import {
   findOpenQuestion,
   isQuestionAnswerable,
   questionAnswerScopeKey,
+  takeSpokenAnswersLeftOver,
 } from "./answer-store";
 import { getQuestionsOnTheWay } from "./on-the-way";
 
@@ -99,8 +100,16 @@ export async function startSpokenAnswer(input: {
 
 let restoring: Promise<void> | null = null;
 
-/** Once per run of the app: brings back the recordings that failed before it closed. */
+/**
+ * Once per run of the app: brings back the recordings that failed before it closed, and puts the
+ * words of a question that closed before he sent them in the message box, now and from now on.
+ */
 export function restoreSpokenAnswers(): Promise<void> {
+  if (!restoring) {
+    takeSpokenAnswersLeftOver(({ text, ...ref }) =>
+      insertInMessageBox(spokenAnswers.get(spokenAnswerKey(ref)) ?? ref, text),
+    );
+  }
   restoring ??= listKeptDictationKeys()
     .then((keys) => {
       for (const key of keys) {
@@ -129,11 +138,9 @@ export function landSpokenWords(
   const words = text.trim();
   if (!spoken || !words) return false;
   const { serverId, agentId, questionId, asked } = spoken;
-  if (isGone(spoken)) {
-    const line = formatAnswerLine(questionOf(spoken), { pick: false, text: words }, true);
-    dictationStore.insert(buildDraftStoreKey({ serverId, agentId }), line, {
-      kind: "question_closed",
-    });
+  // An answer that goes out right now closes its question without these words.
+  if (isGone(spoken) || isAnswerOnItsWay(useOutboxStore.getState(), spoken)) {
+    insertInMessageBox(spoken, words);
     return false;
   }
   addSpokenWords({
@@ -147,7 +154,12 @@ export function landSpokenWords(
   return true;
 }
 
-/** Answered, withdrawn or put on hold since, or its answer is on its way: no card takes words. */
+function insertInMessageBox(ref: QuestionRef & Pick<SpokenAnswer, "asked">, words: string): void {
+  const line = formatAnswerLine(questionOf(ref), { pick: false, text: words }, true);
+  dictationStore.insert(buildDraftStoreKey(ref), line, { kind: "question_closed" });
+}
+
+/** Answered, withdrawn or put on hold since, or its answer waits for its host: no card is there. */
 function isGone({ serverId, agentId, questionId }: SpokenAnswer): boolean {
   return (
     isQuestionAnswerable(serverId, agentId, questionId) === false ||
@@ -155,7 +167,12 @@ function isGone({ serverId, agentId, questionId }: SpokenAnswer): boolean {
   );
 }
 
-function questionOf({ serverId, agentId, questionId, asked }: SpokenAnswer): AgentOpenQuestion {
+function questionOf({
+  serverId,
+  agentId,
+  questionId,
+  asked,
+}: QuestionRef & Pick<SpokenAnswer, "asked">): AgentOpenQuestion {
   return (
     asked ??
     findOpenQuestion(serverId, agentId, questionId) ?? {

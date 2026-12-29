@@ -22,10 +22,12 @@ import { cdp, page, userEvent } from "vitest/browser";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
+import { keptDictationKey } from "@/dictation/kept/store";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { raiseSheetKeyboard } from "@/test/phone-sheet";
 import { middleOf, pressAt, setTouch } from "@/test/press";
+import { spoken } from "@/test-utils/spoken-dictation";
 import { useQuestionAnswerStore } from "./answer-store";
 import { sendQuestionAnswers } from "./send-answers";
 import { createPaneFocusContextValue, PaneFocusProvider } from "@/panels/pane-context";
@@ -82,6 +84,9 @@ vi.mock("@/questions/answer-files", () => ({
 
 vi.mock("@/components/markdown/renderer", () => ({
   MarkdownRenderer: ({ text }: { text: string }) => <div>{text}</div>,
+}));
+vi.mock("@/dictation/app-store", async () => ({
+  dictationStore: (await import("@/test-utils/spoken-dictation")).spoken.store,
 }));
 vi.mock("@/questions/send-answers", () => ({
   sendQuestionAnswers: vi.fn(() => Promise.resolve()),
@@ -310,9 +315,81 @@ beforeEach(() => {
   root = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
   container.remove();
+  await spoken.reset();
+});
+
+// First in this file: the app looks for kept recordings once per run.
+it("shows a recording kept from before for a question that closed since, in a chat with no other", async () => {
+  const key = keptDictationKey(serverId, `question:${agentId}:Q9`);
+  spoken.backend.records.set(key, {
+    key,
+    agentId,
+    format: "audio/pcm;rate=16000;bits=16",
+    error: "The host was not connected.",
+    savedAt: 1,
+    segments: [btoa("some sound")],
+  });
+  act(() => {
+    useSessionStore.getState().initializeSession(serverId, null);
+    const agent = { id: agentId, serverId, openQuestions: [] } as unknown as Agent;
+    useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]]));
+    root.render(
+      <App>
+        <PaneFocusProvider value={PANE_FOCUS}>
+          <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
+        </PaneFocusProvider>
+      </App>,
+    );
+  });
+  await expect.poll(() => find("open-questions-pill")).not.toBeNull();
+  act(() => element("open-questions-pill").click());
+  await expect.poll(() => find("open-question-Q9-gone")).not.toBeNull();
+  expect(find("dictation-bar")).not.toBeNull();
+});
+
+describe("a recording in the panel", () => {
+  const room = { width: 360, height: 792, keyboard: 0 };
+  const spokenKey = `question:${serverId}:${agentId}:Q0`;
+
+  async function talkToFirst() {
+    await openPanel(cards(5), room);
+    // The field stands right over the row with Send, where nothing taller fits.
+    const field = element("open-question-Q0-text-container").getBoundingClientRect();
+    scrollTo(field.bottom - scroller().getBoundingClientRect().bottom);
+    act(() => element("open-question-Q0-text-mic").click());
+    await act(() => spoken.whenStatus(spokenKey, "recording"));
+    act(() => spoken.talk());
+    await settle();
+  }
+
+  it("is whole over the row with Send, and so is a failed one, which is taller", async () => {
+    await talkToFirst();
+    expectWhole("dictation-bar", room);
+    const height = element("dictation-bar").offsetHeight;
+    spoken.hear(null);
+    await act(() => spoken.store.confirm(spokenKey, { autoSend: false }));
+    await act(() => spoken.whenStatus(spokenKey, "failed"));
+    await settle();
+    expect(element("dictation-bar").offsetHeight).toBeGreaterThan(height);
+    expectWhole("dictation-bar", room);
+  });
+
+  it("leaves the list where he scrolled it when the words land", async () => {
+    await talkToFirst();
+    scrollTo(scroller().scrollHeight);
+    await settle();
+    const place = scroller().scrollTop;
+    spoken.hear("round, ".repeat(30));
+    await act(() => spoken.store.confirm(spokenKey, { autoSend: false }));
+    await act(() => spoken.whenStatus(spokenKey, "idle"));
+    await settle();
+    const last = element("open-question-Q4-text").getBoundingClientRect().bottom;
+    expect(last).toBeLessThanOrEqual(scroller().getBoundingClientRect().bottom);
+    expect(scroller().scrollTop).toBeGreaterThanOrEqual(place - 1);
+  });
 });
 
 const keyboardHeight = (max: number) =>
