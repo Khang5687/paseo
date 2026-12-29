@@ -6,8 +6,8 @@ import type { AgentRow, AgentStorage, StoredAgentRecord } from "./agent-storage.
 
 /** Newest agents a search reads; older ones need a narrower filter. */
 export const AGENT_SEARCH_SCAN_LIMIT = 2000;
-/** Agents matched between two turns of the event loop. */
-const SCAN_BATCH_SIZE = 100;
+/** Agents matched between two turns of the event loop. A cold record can cost milliseconds of disk. */
+const SCAN_BATCH_SIZE = 20;
 
 export type AgentSearchField = "title" | "labels" | "firstUserMessage" | "lastAssistantMessage";
 
@@ -146,19 +146,30 @@ async function readTexts(
   source: AgentSearchSource,
   candidates: readonly Candidate[],
 ): Promise<AgentSearchText[]> {
-  const stored = await source.storage.readSearchableMessages(candidates.map(({ id }) => id));
-  return Promise.all(
-    candidates.map(async ({ id, live, row }) => {
-      const messages = await source.manager.getSearchableMessages(id);
-      return {
-        title: row?.title ?? live?.config.title ?? null,
-        labels: formatLabels(live?.labels ?? row?.labels),
-        firstUserMessage: messages?.firstUserMessage ?? stored.get(id)?.firstUserMessage ?? null,
-        lastAssistantMessage:
-          messages?.lastAssistantMessage ?? stored.get(id)?.lastAssistantMessage ?? null,
-      };
-    }),
+  const loaded = await Promise.all(
+    candidates.map(({ id }) => source.manager.getSearchableMessages(id)),
   );
+  // A record can be hundreds of kilobytes, so only what the timelines do not answer is read.
+  const unanswered = candidates.filter((_candidate, index) => {
+    const messages = loaded[index];
+    return (
+      !messages || messages.firstUserMessage === null || messages.lastAssistantMessage === null
+    );
+  });
+  const stored =
+    unanswered.length > 0
+      ? await source.storage.readSearchableMessages(unanswered.map(({ id }) => id))
+      : null;
+  return candidates.map(({ id, live, row }, index) => {
+    const messages = loaded[index];
+    return {
+      title: row?.title ?? live?.config.title ?? null,
+      labels: formatLabels(live?.labels ?? row?.labels),
+      firstUserMessage: messages?.firstUserMessage ?? stored?.get(id)?.firstUserMessage ?? null,
+      lastAssistantMessage:
+        messages?.lastAssistantMessage ?? stored?.get(id)?.lastAssistantMessage ?? null,
+    };
+  });
 }
 
 async function matchCandidates(

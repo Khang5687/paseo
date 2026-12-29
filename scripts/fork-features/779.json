@@ -1,0 +1,5 @@
+{
+  "pr": 779,
+  "title": "perf(server): the agent search reads stored records only when it needs them",
+  "tests": ["packages/server/src/server/agent/agent-search.test.ts"]
+}
