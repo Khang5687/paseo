@@ -14,6 +14,7 @@ import {
   parentPrefix,
   providerSubagentKey,
 } from "./provider-index";
+import { useSessionStore, type SessionStateWithoutStream } from "@/stores/session-store";
 import { applyStreamEvent } from "@/types/stream";
 import {
   processTimelineResponse,
@@ -33,6 +34,15 @@ export interface ProviderSubagentTimelineState {
   needsRefresh: boolean;
 }
 
+/** What shows a parent's list: its chat, which may load the parent for it, or only a row. */
+type ProviderSubagentAsker = "chat" | "row";
+
+interface TrackedParent {
+  askedBy: ProviderSubagentAsker;
+  /** Its host has answered at least once, so updates and the catch-up keep the list current. */
+  answered: boolean;
+}
+
 interface ProviderSubagentState {
   descriptors: ProviderDescriptors;
   timelines: Map<string, ProviderSubagentTimelineState>;
@@ -40,8 +50,8 @@ interface ProviderSubagentState {
   pendingArchivedIds: Set<string>;
   archiveFenceByParent: Map<string, number>;
   /** Parents whose list this client asked for, so a resubscribed update feed can catch them up. */
-  trackedParents: Set<string>;
-  trackParent(serverId: string, parentAgentId: string): void;
+  trackedParents: Map<string, TrackedParent>;
+  trackParent(serverId: string, parentAgentId: string, askedBy: ProviderSubagentAsker): void;
   hideFromTrack(serverId: string, parentAgentId: string, subagentIds: readonly string[]): void;
   markPendingArchive(serverId: string, parentAgentId: string, subagentIds: readonly string[]): void;
   confirmArchived(
@@ -90,27 +100,54 @@ type ProviderSubagentListClient = Pick<DaemonClient, "listProviderSubagents">;
 
 const pendingListRequests = new WeakMap<ProviderSubagentListClient, Map<string, Promise<void>>>();
 
+/**
+ * How a row may ask its host for a parent's list, or null when it may not. Looking at a row must
+ * not start the parent's program, which a plain request does for a parent whose history the host
+ * does not hold.
+ */
+export function rowListRequest(
+  session: SessionStateWithoutStream | undefined,
+  parentAgentId: string,
+): "storedOnly" | "plain" | null {
+  // COMPAT(providerSubagentsStoredOnly): added after v0.22.4, remove gate after 2027-06-29. An
+  // older host is asked only about a parent that is open already.
+  if (session?.serverInfo?.features?.providerSubagentsStoredOnly === true) return "storedOnly";
+  const status = session?.agents.get(parentAgentId)?.status;
+  return status === undefined || status === "closed" ? null : "plain";
+}
+
 export function refreshProviderSubagents(
   client: ProviderSubagentListClient,
   serverId: string,
   parentAgentId: string,
+  askedBy: ProviderSubagentAsker = "chat",
 ): Promise<void> {
-  const requestKey = `${serverId}\0${parentAgentId}`;
+  const how =
+    askedBy === "chat"
+      ? "plain"
+      : rowListRequest(useSessionStore.getState().sessions[serverId], parentAgentId);
+  if (!how) return Promise.resolve();
+  useProviderSubagentStore.getState().trackParent(serverId, parentAgentId, askedBy);
+  // A chat that opens while a row's request runs still sends its own: the row's may be refused.
+  const requestKey = `${serverId}\0${parentAgentId}\0${how}`;
   let clientRequests = pendingListRequests.get(client);
   if (!clientRequests) {
     clientRequests = new Map();
     pendingListRequests.set(client, clientRequests);
   }
-  const pending = clientRequests.get(requestKey);
+  const pending =
+    clientRequests.get(requestKey) ?? clientRequests.get(`${serverId}\0${parentAgentId}\0plain`);
   if (pending) return pending;
 
-  useProviderSubagentStore.getState().trackParent(serverId, parentAgentId);
   const expectedArchiveFence =
     useProviderSubagentStore
       .getState()
       .archiveFenceByParent.get(parentPrefix(serverId, parentAgentId)) ?? 0;
-  const request = client
-    .listProviderSubagents(parentAgentId)
+  const listed =
+    how === "storedOnly"
+      ? client.listProviderSubagents(parentAgentId, { storedOnly: true })
+      : client.listProviderSubagents(parentAgentId);
+  const request = listed
     .then((payload) => {
       useProviderSubagentStore
         .getState()
@@ -146,13 +183,15 @@ export async function resyncProviderSubagents(
   serverId: string,
 ): Promise<void> {
   const serverPrefix = `${serverId}\0`;
-  const parentAgentIds = [...useProviderSubagentStore.getState().trackedParents]
-    .filter((key) => key.startsWith(serverPrefix))
-    .map((key) => key.slice(serverPrefix.length, -1));
+  const parents = [...useProviderSubagentStore.getState().trackedParents].filter(([key]) =>
+    key.startsWith(serverPrefix),
+  );
   await Promise.all(
-    parentAgentIds.map((parentAgentId) =>
+    parents.map(([key, { askedBy }]) =>
       // A parent that was archived meanwhile has nothing left to catch up.
-      refreshProviderSubagents(client, serverId, parentAgentId).catch(() => undefined),
+      refreshProviderSubagents(client, serverId, key.slice(serverPrefix.length, -1), askedBy).catch(
+        () => undefined,
+      ),
     ),
   );
 }
@@ -286,12 +325,16 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
   hiddenFromTrack: new Set(),
   pendingArchivedIds: new Set(),
   archiveFenceByParent: new Map(),
-  trackedParents: new Set(),
-  trackParent(serverId, parentAgentId) {
+  trackedParents: new Map(),
+  trackParent(serverId, parentAgentId, askedBy) {
     set((state) => {
       const prefix = parentPrefix(serverId, parentAgentId);
-      if (state.trackedParents.has(prefix)) return state;
-      return { trackedParents: new Set(state.trackedParents).add(prefix) };
+      const tracked = state.trackedParents.get(prefix);
+      if (tracked && (tracked.askedBy === "chat" || askedBy === "row")) return state;
+      const answered = tracked?.answered ?? false;
+      return {
+        trackedParents: new Map(state.trackedParents).set(prefix, { askedBy, answered }),
+      };
     });
   },
   // COMPAT(providerSubagentArchive): added in v0.23.0, remove after 2027-06-16.
@@ -395,7 +438,13 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
       }
       const descriptors = replaceProviderDescriptorBucket(state.descriptors, prefix, bucket);
       const timelines = retainListedTimelines(state.timelines, prefix, bucket, previousBucket);
+      const tracked = state.trackedParents.get(prefix);
+      const trackedParents =
+        tracked && !tracked.answered
+          ? new Map(state.trackedParents).set(prefix, { ...tracked, answered: true })
+          : state.trackedParents;
       return {
+        trackedParents,
         descriptors,
         timelines,
         hiddenFromTrack,

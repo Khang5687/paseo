@@ -12151,15 +12151,25 @@ export class Session {
 
   /**
    * Provider children are part of their parent's history: a stored parent, archived or not, is
-   * read without resuming its provider.
+   * read without resuming its provider. `storedOnly` fails when that history is not held, where
+   * the default resumes the provider to import it.
    */
-  private async loadProviderSubagentParent(parentAgentId: string): Promise<void> {
-    const source = await loadAgentHistory(parentAgentId, {
-      agentManager: this.agentManager,
-      agentStorage: this.agentStorage,
-      logger: this.sessionLogger,
-      purpose: "history",
-    });
+  private async loadProviderSubagentParent(
+    parentAgentId: string,
+    options?: { storedOnly: boolean },
+  ): Promise<void> {
+    const source = options?.storedOnly
+      ? await findStoredAgentHistory(parentAgentId, {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+        })
+      : await loadAgentHistory(parentAgentId, {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+          logger: this.sessionLogger,
+          purpose: "history",
+        });
+    if (!source) throw new Error("No stored history");
     if (source.kind === "stored" && source.record.internal) {
       throw new Error(`Unknown agent '${parentAgentId}'`);
     }
@@ -12169,7 +12179,9 @@ export class Session {
     msg: Extract<SessionInboundMessage, { type: "agent.provider_subagents.list.request" }>,
   ): Promise<void> {
     try {
-      await this.loadProviderSubagentParent(msg.parentAgentId);
+      await this.loadProviderSubagentParent(msg.parentAgentId, {
+        storedOnly: msg.storedOnly === true,
+      });
       this.emit({
         type: "agent.provider_subagents.list.response",
         payload: {

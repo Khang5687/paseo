@@ -4477,6 +4477,8 @@ export class VoiceAssistantWebSocketServer {
         liveHeartbeats: true,
         // COMPAT(providerSubagentArchive): added in v0.23.0, remove gate after 2027-06-16.
         providerSubagentArchive: true,
+        // COMPAT(providerSubagentsStoredOnly): added after v0.22.4, remove gate after 2027-06-29.
+        providerSubagentsStoredOnly: true,
         daemonAccounts: true,
       },
     };

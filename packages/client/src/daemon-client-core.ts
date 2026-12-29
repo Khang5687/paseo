@@ -6501,7 +6501,13 @@ export class DaemonClientCore {
 
   async listProviderSubagents(
     parentAgentId: string,
-    options: { includeArchived?: boolean; requestId?: string; timeout?: number } = {},
+    options: {
+      includeArchived?: boolean;
+      /** Never starts the parent: fails when the host holds no history of it. */
+      storedOnly?: boolean;
+      requestId?: string;
+      timeout?: number;
+    } = {},
   ): Promise<ProviderSubagentListPayload> {
     // COMPAT(providerSubagents): added in v0.1.107, remove gate after 2027-01-12.
     if (this.hostFeatures()?.providerSubagents !== true) {
@@ -6517,6 +6523,13 @@ export class DaemonClientCore {
         "Update the host to list archived provider subagents.",
       );
     }
+    // COMPAT(providerSubagentsStoredOnly): added after v0.22.4, remove gate after 2027-06-29.
+    if (options.storedOnly && this.hostFeatures()?.providerSubagentsStoredOnly !== true) {
+      throw new HostFeatureUnsupportedError(
+        "providerSubagentsStoredOnly",
+        "Update the host to list provider subagents without starting their agent.",
+      );
+    }
     const requestId = this.createRequestId(options.requestId);
     const message = this.codec.parseInbound({
       type: "agent.provider_subagents.list.request",
@@ -6525,6 +6538,7 @@ export class DaemonClientCore {
       ...(options.includeArchived !== undefined
         ? { includeArchived: options.includeArchived }
         : {}),
+      ...(options.storedOnly === true ? { storedOnly: true } : {}),
     });
     const payload = await this.sendRequest({
       requestId,

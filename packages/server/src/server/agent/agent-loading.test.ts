@@ -762,6 +762,56 @@ test("a stored-only timeline read answers from what the host holds and starts no
   }
 }, 30000);
 
+test("a stored-only list of provider subagents starts nothing, held history or not", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "subagents-stored-only-"));
+  const beforeStoredHistory = "00000000-0000-4000-8000-000000000604";
+  const now = new Date().toISOString();
+  try {
+    await withHomeAgentStorage(path.join(root, ".paseo"), (storage) =>
+      storage.upsert({
+        id: beforeStoredHistory,
+        provider: "codex",
+        cwd: root,
+        createdAt: now,
+        updatedAt: now,
+        labels: {},
+        lastStatus: "closed",
+        archivedAt: null,
+        persistence: { provider: "codex", sessionId: "legacy-session" },
+      }),
+    );
+    const ctx = await createDaemonTestContext({
+      paseoHomeRoot: root,
+      messageSearchBackfill: false,
+    });
+    const { agentManager } = ctx.daemon.daemon;
+    try {
+      const agent = await ctx.client.createAgent({ provider: "codex", cwd: root });
+      await ctx.client.sendMessage(agent.id, "remember this conversation");
+      await ctx.client.waitForFinish(agent.id, 15000);
+      await agentManager.closeAgent(agent.id);
+      await agentManager.flush();
+
+      const held = await ctx.client.listProviderSubagents(agent.id, { storedOnly: true });
+      expect(held.subagents).toEqual([]);
+      expect(agentManager.getAgent(agent.id)).toBeNull();
+
+      await expect(
+        ctx.client.listProviderSubagents(beforeStoredHistory, { storedOnly: true }),
+      ).rejects.toThrow("No stored history");
+      expect(agentManager.getAgent(beforeStoredHistory)).toBeNull();
+
+      // What a row must not do: the plain request opens the chat to read it.
+      await ctx.client.listProviderSubagents(beforeStoredHistory);
+      expect(agentManager.getAgent(beforeStoredHistory)).not.toBeNull();
+    } finally {
+      await ctx.cleanup();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30000);
+
 test("timeline reads of stored history leave the provider closed until a prompt resumes it interactively", async () => {
   const clients = createTestAgentClients();
   const base = clients.codex!;
