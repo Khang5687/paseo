@@ -102,6 +102,8 @@ export interface DictationStore extends Pick<
   /** Resolves with why the microphone could not be opened, or null. */
   start(input: StartDictationInput): Promise<AudioCaptureStartFailure | null>;
   confirm(targetKey: string, options: { autoSend: boolean }): Promise<void>;
+  /** Takes back `autoSend` while the recording is transcribed: its words stay in the box. */
+  keepInBox(targetKey: string): void;
   /** Drops the target's recording, whatever state it is in. */
   cancel(targetKey: string): Promise<void>;
   retry(targetKey: string): void;
@@ -323,6 +325,10 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
       await sessions
         .get(targetKey)
         ?.confirm({ sendTo: autoSend && target ? target.sendsTo : null });
+    },
+
+    keepInBox(targetKey) {
+      sessions.get(targetKey)?.keepInBox();
     },
 
     async cancel(targetKey) {

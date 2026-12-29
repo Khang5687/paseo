@@ -3897,6 +3897,21 @@ export const ptBR: TranslationResources = {
       parentAgent: "Agente pai",
       openParent: "Abrir pai",
     },
+    recipient: {
+      hint: 'Mensagem ao subagente "{{name}}"',
+      hintUnnamed: "Mensagem ao subagente",
+      to: "Para o subagente: {{name}}",
+      toUnnamed: "Para este subagente",
+      moveTo: "Melhor para {{name}}",
+      parent: "o agente pai",
+      moved: "Movido para {{name}}",
+      filesStay:
+        "Os arquivos desta mensagem estão em outro computador que não o de {{name}}. Nada foi movido.",
+      reviewStays:
+        "Os comentários de revisão desta mensagem são de outro espaço de trabalho que não o de {{name}}. Nada foi movido.",
+      parentArchived: "{{name}} está arquivado. Nada foi movido.",
+      undoArchived: "O subagente está arquivado. A mensagem fica com {{name}}.",
+    },
     title: "Subagentes",
     pillLabelOne: "1 subagente",
     pillLabelMany: "{{count}} subagentes",

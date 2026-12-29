@@ -3900,6 +3900,21 @@ export const ja: TranslationResources = {
       parentAgent: "親エージェント",
       openParent: "親を開く",
     },
+    recipient: {
+      hint: "サブエージェント「{{name}}」にメッセージ",
+      hintUnnamed: "サブエージェントに送信",
+      to: "サブエージェント宛: {{name}}",
+      toUnnamed: "このサブエージェント宛",
+      moveTo: "{{name}} に変更",
+      parent: "親エージェント",
+      moved: "{{name}} に移動しました",
+      filesStay:
+        "このメッセージのファイルは {{name}} とは別のコンピューターにあります。何も移動していません。",
+      reviewStays:
+        "このメッセージのレビューコメントは {{name}} とは別のワークスペースのものです。何も移動していません。",
+      parentArchived: "{{name}} はアーカイブ済みです。何も移動していません。",
+      undoArchived: "サブエージェントはアーカイブ済みです。メッセージは {{name}} に残ります。",
+    },
     title: "サブエージェント",
     pillLabelOne: "サブエージェント 1 件",
     pillLabelMany: "サブエージェント {{count}} 件",

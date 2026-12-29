@@ -227,6 +227,11 @@ export class DictationSession {
     this.publish();
   }
 
+  /** Takes back the send `confirm` was given: the transcript is only inserted. */
+  keepInBox(): void {
+    this.sendTo = null;
+  }
+
   /**
    * Drops the recording and any transcription in flight. Cancelling a Retry only ends the Retry:
    * the failed recording waits on a decision again.

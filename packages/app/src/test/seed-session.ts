@@ -82,12 +82,19 @@ export function seedRuntimeWorkspaces(
   runtime.acceptWorkspaceSnapshots(serverId, [...workspaces.values()]);
 }
 
-/** Puts a host online with `client`, ready for a test to add its own chats. */
-export async function seedSessionHostClient(serverId: string, client: DaemonClient): Promise<void> {
+/**
+ * Puts a host online with `client`, ready for a test to add its own chats. Two hosts need two
+ * endpoints: the second at the same one takes the first one's place.
+ */
+export async function seedSessionHostClient(
+  serverId: string,
+  client: DaemonClient,
+  endpoint = "127.0.0.1:6767",
+): Promise<void> {
   const runtime = getHostRuntimeStore();
   await runtime.upsertDirectConnection({
     serverId,
-    endpoint: "127.0.0.1:6767",
+    endpoint,
     existingClient: client,
   });
   useSessionStore.getState().updateSessionClient(serverId, client);

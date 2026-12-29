@@ -267,6 +267,9 @@ export interface MessageInputProps {
   onHeightChange?: (height: number) => void;
   /** Extra styles merged onto the input wrapper (e.g. elevated background). */
   inputWrapperStyle?: import("react-native").ViewStyle;
+  /** Who gets the message, for a chat he can mistake for another. Stands first in the box, also
+   * while he speaks, and gives the box its own frame colour. */
+  recipientLine?: React.ReactNode;
   /** Content rendered inside the bordered input surface, above the text input (e.g. attachment pills). */
   attachmentSlot?: React.ReactNode;
   /** What this composer is for. See `@/composer/input-mode` for what each mode implies. */
@@ -291,6 +294,8 @@ export interface MessageInputRef {
   /** Clamped to the text the input holds. */
   setSelection: (selection: PromptSelection) => void;
   runKeyboardAction: (action: MessageInputKeyboardActionKind) => boolean;
+  /** For a button that takes the text: his finger can overtake the last letter of the keyboard. */
+  finishWord: (pressedAt: number) => Promise<string> | null;
   /** Does what the Send button does, when it could be pressed. */
   submit: () => void;
   /** Marks the draft as spoken, as if its text came from the message box mic. */
@@ -1295,6 +1300,7 @@ interface ResolvedMessageInputProps {
   onFocusChange: ((focused: boolean) => void) | undefined;
   onHeightChange: ((height: number) => void) | undefined;
   inputWrapperStyle: import("react-native").ViewStyle | undefined;
+  recipientLine: React.ReactNode;
   attachmentSlot: React.ReactNode;
   inputMode: ComposerInputMode;
   readOnly: boolean;
@@ -1351,6 +1357,7 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     onFocusChange: props.onFocusChange,
     onHeightChange: props.onHeightChange,
     inputWrapperStyle: props.inputWrapperStyle,
+    recipientLine: props.recipientLine,
     attachmentSlot: props.attachmentSlot,
     inputMode: props.inputMode ?? "chat",
     readOnly: props.readOnly ?? false,
@@ -1440,6 +1447,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       onFocusChange,
       onHeightChange,
       inputWrapperStyle,
+      recipientLine,
       attachmentSlot,
       inputMode,
       readOnly,
@@ -1644,6 +1652,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         selectionRef.current = clamped;
         textInputRef.current?.setSelection(clamped);
       },
+      finishWord: (pressedAt) => textInputRef.current?.finishWord?.(pressedAt) ?? null,
       submit: () => {
         if (!isSendButtonDisabled) handleDefaultSendAction();
       },
@@ -2238,16 +2247,20 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const showFocusBorder = shouldShowFocusBorder({ focused: isInputFocused, readOnly, disabled });
     const focusText = useCallback(() => textInputRef.current?.focus(), []);
+    const hasRecipientLine = recipientLine != null;
     const inputWrapperCombinedStyle = useMemo(
       () => [
         styles.inputWrapper,
         Platform.OS !== "ios" && isCompact && !isFullscreen && styles.inputWrapperCompact,
         readOnly && styles.inputWrapperReadOnly,
         showFocusBorder && styles.inputWrapperFocused,
+        hasRecipientLine && styles.inputWrapperSubagent,
+        hasRecipientLine && showFocusBorder && styles.inputWrapperSubagentFocused,
         inputWrapperStyle,
         { opacity: surfacePresentation.input.opacity },
       ],
       [
+        hasRecipientLine,
         inputWrapperStyle,
         isCompact,
         isFullscreen,
@@ -2560,6 +2573,12 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             style={overlayContainerStyle}
             pointerEvents={surfacePresentation.overlay.pointerEvents}
           >
+            {/* The box is faded out below, its line with it. Fullscreen keeps both in view. */}
+            {recipientLine && !isFullscreen ? (
+              <View style={styles.overlayRecipient} testID="voice-recipient">
+                {recipientLine}
+              </View>
+            ) : null}
             <MessageInputOverlay
               showDictationOverlay={showDictationOverlay}
               showRealtimeOverlay={showRealtimeOverlay}
@@ -2581,6 +2600,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         ) : null,
       [
         overlayContainerStyle,
+        recipientLine,
+        isFullscreen,
         surfacePresentation.overlay.pointerEvents,
         showDictationOverlay,
         showRealtimeOverlay,
@@ -2653,6 +2674,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           inputWrapperRef={inputWrapperRef}
           inputWrapperStyle={inputWrapperCombinedStyle}
           inputPointerEvents={surfacePresentation.input.pointerEvents}
+          recipientLine={recipientLine}
           attachmentSlot={attachmentSlot}
           showFullscreenButton={shouldShowFullscreenControl(
             isCompact,
@@ -2712,6 +2734,17 @@ const styles = StyleSheet.create((theme: Theme) => ({
   // step: `surface3` is fainter than the resting border in the pure black theme.
   inputWrapperFocused: {
     borderColor: theme.colors.borderFocus,
+  },
+  inputWrapperSubagent: {
+    borderColor: theme.colors.subagentFrame,
+  },
+  inputWrapperSubagentFocused: {
+    borderColor: theme.colors.subagentFrameFocused,
+  },
+  overlayRecipient: {
+    width: "100%",
+    paddingHorizontal: COMPOSER_PADDING_HORIZONTAL,
+    paddingBottom: theme.spacing[2],
   },
   fullscreenTextSurface: { flex: 1, minHeight: 0 },
   textInputScrollWrapper: {
