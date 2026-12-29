@@ -7,7 +7,6 @@ import {
   useState,
   useSyncExternalStore,
   type ReactElement,
-  type RefObject,
 } from "react";
 import {
   StyleSheet as NativeStyleSheet,
@@ -52,7 +51,6 @@ function Layer({ flights }: { flights: QueueFlights }): ReactElement {
     flights.getView,
     flights.getView,
   );
-  const originRef = useRef<View>(null);
   useEffect(() => {
     if (!hasLanded) return undefined;
     const timer = setTimeout(() => flights.clear(), LAND_FADE_MS);
@@ -64,15 +62,8 @@ function Layer({ flights }: { flights: QueueFlights }): ReactElement {
     return () => clearTimeout(timer);
   }, [flights, said]);
   return (
-    <View ref={originRef} style={styles.layer} collapsable={false}>
-      {flight ? (
-        <FlyingMessage
-          key={flight.id}
-          flight={flight}
-          hasLanded={hasLanded}
-          originRef={originRef}
-        />
-      ) : null}
+    <View style={styles.layer} collapsable={false}>
+      {flight ? <FlyingMessage key={flight.id} flight={flight} hasLanded={hasLanded} /> : null}
       {isNative ? null : (
         <Text aria-live="polite" style={styles.said} testID="composer-queue-said">
           {said}
@@ -89,12 +80,12 @@ interface FlightPlace {
   awayY: number;
 }
 
-function placeFlight({ from, to }: Flight, origin: Bounds, width: number): FlightPlace {
+function placeFlight({ from, to }: Flight, { x, y, width }: Bounds): FlightPlace {
   // Its end lies on Send, as if the button itself were let go.
   const startX = from.x + from.width - (width * START_SCALE) / 2;
   const startY = from.y + from.height / 2;
   return {
-    stand: { left: to.x - origin.x, top: to.y - origin.y, height: to.height },
+    stand: { left: to.x - x, top: to.y - y, height: to.height },
     awayX: startX - (to.x + width / 2),
     awayY: startY - (to.y + to.height / 2),
   };
@@ -103,20 +94,18 @@ function placeFlight({ from, to }: Flight, origin: Bounds, width: number): Fligh
 function FlyingMessage({
   flight,
   hasLanded,
-  originRef,
 }: {
   flight: Flight;
   hasLanded: boolean;
-  originRef: RefObject<View | null>;
 }): ReactElement {
   const copyRef = useRef<View>(null);
   const [place, setPlace] = useState<FlightPlace | null>(null);
-  // Its width is known once it is laid out, so it is drawn in the second commit of the same frame.
+  // Laid out in the layer's corner first, for its width and where the corner is, and drawn in the
+  // second commit of the same frame.
   useLayoutEffect(() => {
-    const origin = boundsOf(originRef.current);
-    const copy = boundsOf(copyRef.current);
-    if (origin && copy) setPlace(placeFlight(flight, origin, copy.width));
-  }, [flight, originRef]);
+    const corner = boundsOf(copyRef.current);
+    if (corner) setPlace(placeFlight(flight, corner));
+  }, [flight]);
   const flightStyle = useMemo(() => {
     if (!place) return motionStyles.unplaced;
     return {
@@ -182,7 +171,7 @@ const litQueuedIcon = <ThemedListEnd size={PILL_ICON_SIZE} uniProps={litIconColo
 const motionStyles = {
   ...NativeStyleSheet.create({
     flight: { position: "absolute", maxWidth: MAX_WIDTH },
-    unplaced: { opacity: 0 },
+    unplaced: { top: 0, left: 0, opacity: 0 },
     gone: { opacity: 0 },
   }),
   fade: {
