@@ -156,14 +156,21 @@ function intrude(moment) {
   const [x, y] = [(left + right) >> 1, (top + bottom) >> 1];
   touch(x, y, `input tap ${x} ${y}`);
 }
-/** The phone's screen goes dark after 30 s. This key keeps it lit, changes no setting, and never reaches the app. */
+/**
+ * The phone's screen goes dark after 30 s. A lone Shift, into our own app only, counts as use and does nothing there;
+ * WAKEUP does not count while the screen is lit (seen on the Note 8). Changes no setting.
+ */
 let staysLit = false;
 setInterval(() => {
   if (!staysLit) return;
-  execFile("adb", ["shell", `${OURS}; ours; input keyevent WAKEUP`], (_error, said) => {
-    if (staysLit && String(said).includes("NOT OURS")) stop("our app is not in front any more", String(said));
+  const used = "dumpsys power | grep mLastUserActivityTime | head -1";
+  execFile("adb", ["shell", `${OURS}; ours; ${used}; input keyevent SHIFT_LEFT; sleep 1; ${used}`], (_error, said) => {
+    if (!staysLit) return;
+    if (String(said).includes("NOT OURS")) stop("our app is not in front any more", String(said));
+    const [before, after] = [...String(said).matchAll(/=(\d+)/g)].map((match) => Number(match[1]));
+    if (!(after > before)) stop("cannot keep the screen lit", String(said));
   });
-}, 15_000).unref();
+}, 10_000).unref();
 /** Lights the screen and takes the lock screen away, when nobody uses the phone. */
 const wake = () => {
   mayEnter();
