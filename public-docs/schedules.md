@@ -101,6 +101,8 @@ Schedules default to UTC. Pass `--timezone <IANA>` (for example `America/New_Yor
 
 Schedules wait for the next matching cron tick by default. Pass `--run-now` on creation to start one immediate run.
 
+A heartbeat that comes due while its agent is working is not lost. Its last run (or its only one, with `maxRuns: 1`) goes into the running turn when the provider supports that, and otherwise arrives when the turn ends. Any other run waits for the turn to end, and ticks missed meanwhile arrive as one. Waiting uses up none of `maxRuns`.
+
 ## Keep run workspaces {#keep-run-workspaces}
 
 Each schedule run creates a workspace. **Archive on finish** is on by default: when the run ends, Paseo archives that workspace and its agent session, and removes a Paseo-managed worktree once its last active workspace is archived.

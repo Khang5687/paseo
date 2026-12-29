@@ -14,3 +14,7 @@ android {
   namespace "sh.paseo.apkdownload"
 }
 
+dependencies {
+  testImplementation "junit:junit:4.13.2"
+}
+

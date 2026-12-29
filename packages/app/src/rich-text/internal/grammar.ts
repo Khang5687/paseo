@@ -69,6 +69,18 @@ export function formatFileMention(relativePath: string): string {
   return `@"${relativePath.replace(CHARACTER_TO_ESCAPE, "\\$&")}"`;
 }
 
+/** Whether `source` mentions a file. */
+export function mentionsFile(source: string): boolean {
+  return source.search(FILE_MENTION) !== -1;
+}
+
+/** `source` with the path of every file mention changed. */
+export function mapFileMentions(source: string, change: (path: string) => string): string {
+  return source.replace(FILE_MENTION, (_mention, path: string) =>
+    formatFileMention(change(path.replace(ESCAPED_CHARACTER, "$1"))),
+  );
+}
+
 function basename(path: string): string {
   const segments = path.split(PATH_SEPARATOR).filter((segment) => segment.length > 0);
   return segments.at(-1) ?? path;

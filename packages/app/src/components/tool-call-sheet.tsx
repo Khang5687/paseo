@@ -14,6 +14,7 @@ import {
   SheetHeaderView,
   type SheetHeader,
 } from "@/components/adaptive-modal-sheet";
+import { commandEndLabel } from "@/code-run/command-end";
 import { ICON_SIZE } from "@/styles/theme";
 import { type CallDescription, type OpenCall, readOpenCall } from "@/tool-calls/open-call";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
@@ -183,7 +184,9 @@ function ToolCallSheetContent({ call, cwd, serverId, onClose }: ToolCallSheetCon
     targetAgentTitle,
     resolveIcon: resolveToolCallIcon,
   });
-  const state = t(STATE_LABEL_KEYS[status]);
+  const end = detail?.type === "plain_text" ? detail.commandEnd : undefined;
+  // The notice came through; the command it tells of may have failed.
+  const state = end ? commandEndLabel(end, t) : t(STATE_LABEL_KEYS[status]);
   const header = useMemo<SheetHeader>(
     () => ({
       title: displayName,

@@ -37,6 +37,8 @@ it.each([
   const session = createDaemonFileSession(client, {
     workspaceFileEditing: true,
     fileByteWrites: true,
+    fileRangeReads: true,
+    videoSmallCopies: true,
   });
 
   await session.create({ cwd: "/repo", path });
@@ -109,7 +111,12 @@ describe("createDaemonFileSession conditional file cache", () => {
       },
     } as unknown as DaemonClient;
 
-    const features = { workspaceFileEditing: true, fileByteWrites: true };
+    const features = {
+      workspaceFileEditing: true,
+      fileByteWrites: true,
+      fileRangeReads: true,
+      videoSmallCopies: true,
+    };
     const sessionOptions = {
       serverId: "srv-panel",
       fileCache,

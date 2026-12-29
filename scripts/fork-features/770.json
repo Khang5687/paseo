@@ -1,0 +1,13 @@
+{
+  "pr": 770,
+  "title": "feat(app): a subagent's row says how many subagents it has itself",
+  "tests": [
+    "packages/app/src/subagents/provider-store.test.ts",
+    "packages/app/src/subagents/select.test.ts",
+    "packages/app/src/subagents/track-presentation.test.ts",
+    "packages/app/src/subagents/track.browser.test.tsx",
+    "packages/client/src/daemon-client.test.ts",
+    "packages/server/src/server/agent/agent-loading.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/compact-workspace-sheet.spec.ts"]
+}

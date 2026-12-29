@@ -16,6 +16,7 @@ import {
   AgentTodoRunResultSchema,
   AgentStatusSchema,
 } from "../messages.js";
+import { AgentRunTellSchema } from "@getpaseo/protocol/run-tells/schemas";
 import { toStoredAgentRecord } from "./agent-projections.js";
 import { importLegacyAgentRecords } from "./agent-storage-legacy.js";
 import {
@@ -184,6 +185,8 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   ownerTodosDone: z.array(z.string()).optional(),
   // Fork (docs/owner-todos.md): finished to-do Runs waiting for the owner's next message.
   runResults: z.array(AgentTodoRunResultSchema).optional(),
+  // Fork (docs/run-tells.md): the Run boxes' "Tell the agent when it ends" switches.
+  runTells: z.array(AgentRunTellSchema).optional(),
   // Fork (docs/pause.md): when the owner paused the chat; nothing new starts until a message of
   // theirs or Resume. Absent = not paused. `pausedBy`: the main agent whose hold paused it, itself
   // or one above it; absent for a chat paused on its own.

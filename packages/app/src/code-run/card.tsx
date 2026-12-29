@@ -6,15 +6,12 @@ import {
   type NativeSyntheticEvent,
   type TextInputKeyPressEventData,
 } from "react-native";
-import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import Check from "lucide-react-native/icons/check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleDot from "lucide-react-native/icons/circle-dot";
 import CircleX from "lucide-react-native/icons/circle-x";
-import Copy from "lucide-react-native/icons/copy";
 import Eye from "lucide-react-native/icons/eye";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import Play from "lucide-react-native/icons/play";
@@ -51,12 +48,14 @@ import { supportsConfigurableComposerSendKeys } from "@/keyboard";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { normalizeWorkspaceDescriptor, useSessionStore } from "@/stores/session-store";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
+import { formatRunDuration } from "@getpaseo/protocol/command-run";
 import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { splitOutputLinks } from "./output-links";
 import { shortenPath } from "@/utils/shorten-path";
 import { recordTap } from "@/usage-store/taps";
-import { commandRisk, formatRunDuration, resolveRunPrompt, type RunPrompt } from "./command";
+import { commandRisk, resolveRunPrompt, type RunPrompt } from "./command";
+import { CopyOutputButton, outputLineHeight } from "./copy-output-button";
 import { fitField } from "./fit";
 import { revealField } from "./reveal";
 import {
@@ -73,6 +72,9 @@ import {
 import { useCodeRunComposer, type CodeRunScope } from "./scope";
 import { SendOutputButton } from "./send-output";
 import { reportTodoRun } from "@/needs-you/todo-runs";
+import { fenceHashOfKey } from "./run-key";
+import { RunTellSwitch } from "./run-tell-switch";
+import { useRunTell, useTellOnRun } from "./run-tells";
 import { targetServerId, type CodeRunTarget, type RunPlace } from "./target";
 import { adoptHostRun, type HostRun } from "./host-runs";
 import { findHostRun, useWantedRun } from "./use-host-run";
@@ -86,7 +88,6 @@ import {
 } from "./store";
 
 const EMPTY_LINES: readonly string[] = [];
-const COPIED_RESET_MS = 1500;
 /** A press on Run waits this long for the host to say whether the command already runs. */
 const LOOKUP_TIMEOUT_MS = 3000;
 /** The answer box grows to this many lines, then scrolls. */
@@ -97,8 +98,6 @@ const ONE_WEB_ROW = isWeb ? { rows: 1 } : {};
 
 const MutedX = withUnistyles(X, mutedIconColorMapping);
 const MutedTerminal = withUnistyles(SquareTerminal, mutedIconColorMapping);
-const MutedCopy = withUnistyles(Copy, mutedIconColorMapping);
-const MutedCheck = withUnistyles(Check, mutedIconColorMapping);
 const MutedEye = withUnistyles(Eye, mutedIconColorMapping);
 const MutedEyeOff = withUnistyles(EyeOff, mutedIconColorMapping);
 const MutedChevronDown = withUnistyles(ChevronDown, mutedIconColorMapping);
@@ -121,6 +120,8 @@ interface CodeRunCardProps {
   /** The chat the command came from: a finished run of one of its to-dos' commands reports there. */
   chat: Pick<CodeRunScope, "serverId" | "agentId">;
   command: string;
+  /** The block says `tell=agent`: "Tell the agent when it ends" starts on. */
+  tellMarked: boolean;
   /** Called after the card's run is forgotten, so the fence can fold the card away. */
   onClose: () => void;
 }
@@ -132,6 +133,7 @@ export function CodeRunCard({
   openTerminal,
   chat,
   command,
+  tellMarked,
   onClose,
 }: CodeRunCardProps) {
   const record = useCodeRunStore((state) => state.records[runKey]);
@@ -150,6 +152,7 @@ export function CodeRunCard({
         openTerminal={openTerminal}
         record={record}
         client={client}
+        tellMarked={tellMarked}
         onClose={onClose}
       />
     );
@@ -161,6 +164,7 @@ export function CodeRunCard({
         chat={chat}
         command={command}
         client={client}
+        tellMarked={tellMarked}
         onClose={onClose}
       />
     );
@@ -228,6 +232,7 @@ interface RunDraftProps {
   chat: Pick<CodeRunScope, "serverId" | "agentId">;
   command: string;
   client: CardClient | null;
+  tellMarked: boolean;
   onClose: () => void;
 }
 
@@ -240,9 +245,11 @@ interface OpenRunInput {
   place: RunPlace;
   key: string;
   command: string;
+  onOpened: ReturnType<typeof useTellOnRun>;
 }
 
-async function openRun({ client, place, key, command }: OpenRunInput): Promise<void> {
+async function openRun(input: OpenRunInput): Promise<void> {
+  const { client, place, key, command, onOpened } = input;
   const workspaceId = await resolveRunWorkspace({
     client,
     place,
@@ -259,6 +266,7 @@ async function openRun({ client, place, key, command }: OpenRunInput): Promise<v
     key,
     command,
     shownTerminalId: drawer?.open ? drawer.activeTerminalId : null,
+    onOpened: ({ terminalId, nonce }) => onOpened({ terminalId, nonce, command }),
   });
 }
 
@@ -300,7 +308,13 @@ async function startDraftRun({
  * Asks the host once, when the card opens, whether another device already started this command,
  * and shows that run instead of offering a second one.
  */
-function useEarlierRun({ runKey, place, chat, command, client }: Omit<RunDraftProps, "onClose">): {
+function useEarlierRun({
+  runKey,
+  place,
+  chat,
+  command,
+  client,
+}: Omit<RunDraftProps, "onClose" | "tellMarked">): {
   current: Promise<HostRun | null>;
 } {
   const wanted = useWantedRun(chat, runKey, command);
@@ -325,7 +339,7 @@ function useEarlierRun({ runKey, place, chat, command, client }: Omit<RunDraftPr
   return lookup;
 }
 
-function RunDraft({ runKey, place, chat, command, client, onClose }: RunDraftProps) {
+function RunDraft({ runKey, place, chat, command, client, tellMarked, onClose }: RunDraftProps) {
   const { t } = useTranslation();
   const input = useRef<EditingTextInputHandle>(null);
   const live = useCodeRunStore((state) => state.live[runKey]);
@@ -335,6 +349,12 @@ function RunDraft({ runKey, place, chat, command, client, onClose }: RunDraftPro
   const [draft, setDraft] = useState(command);
   const starting = live?.kind === "starting";
   const earlier = useEarlierRun({ runKey, place, chat, command, client });
+  const tellOnRun = useTellOnRun({
+    chat,
+    runKey,
+    runServerId: place.serverId,
+    marked: tellMarked,
+  });
   const run = useCallback(() => {
     const edited = draft.trim();
     if (!client || edited === "") return;
@@ -344,10 +364,11 @@ function RunDraft({ runKey, place, chat, command, client, onClose }: RunDraftPro
       place,
       key: runKey,
       command: edited,
+      onOpened: tellOnRun,
       lookup: earlier.current,
       blockCommand: command,
     });
-  }, [client, command, draft, earlier, runKey, place]);
+  }, [client, command, draft, earlier, place, runKey, tellOnRun]);
   const cancel = useCallback(() => {
     forgetCodeRun(runKey);
     onClose();
@@ -394,6 +415,13 @@ function RunDraft({ runKey, place, chat, command, client, onClose }: RunDraftPro
         </Text>
       )}
       {connected ? null : <Text style={styles.hint}>{t("codeRun.hostOffline")}</Text>}
+      <RunTellSwitch
+        chat={chat}
+        runKey={runKey}
+        runServerId={place.serverId}
+        record={null}
+        marked={tellMarked}
+      />
       <View style={styles.confirmRow}>
         <Button variant="ghost" size="md" onPress={cancel} testID="code-run-cancel">
           {t("codeRun.cancel")}
@@ -425,10 +453,123 @@ interface RunSessionProps {
   openTerminal: CodeRunScope["openTerminal"];
   record: CodeRunRecord;
   client: CardClient | null;
+  tellMarked: boolean;
   onClose: () => void;
 }
 
 type ActionState = "idle" | "busy" | "failed";
+
+function ActionErrors({ close, rerun }: { close: ActionState; rerun: ActionState }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {close === "failed" ? <Text style={styles.error}>{t("codeRun.closeFailed")}</Text> : null}
+      {rerun === "failed" ? <Text style={styles.error}>{t("codeRun.startFailed")}</Text> : null}
+    </>
+  );
+}
+
+/** Runs the same command again in a new terminal; the box then shows that run. */
+function useRerun(input: {
+  runKey: string;
+  place: RunPlace | null;
+  chat: RunSessionProps["chat"];
+  command: string;
+  client: CardClient | null;
+  runServerId: string;
+  tellMarked: boolean;
+  onStarted: () => void;
+}) {
+  const { runKey, place, chat, command, client, runServerId, tellMarked, onStarted } = input;
+  const [rerunState, setRerunState] = useState<ActionState>("idle");
+  const onOpened = useTellOnRun({ chat, runKey, runServerId, marked: tellMarked });
+  const rerun = useCallback(async () => {
+    if (!client || !place) return;
+    setRerunState("busy");
+    try {
+      await openRun({ client, place, key: runKey, command, onOpened });
+      onStarted();
+      setRerunState("idle");
+    } catch (error) {
+      console.error("Unable to re-run command", error);
+      setRerunState("failed");
+    }
+  }, [client, command, onOpened, onStarted, place, runKey]);
+  return { rerunState, rerun };
+}
+
+function RunHeader({
+  record,
+  status,
+  expanded,
+  running,
+  told,
+  terminalClosed,
+  closing,
+  onToggle,
+  onOpenTerminal,
+  onClose,
+}: {
+  record: CodeRunRecord;
+  status: RunStatus;
+  expanded: boolean;
+  running: boolean;
+  told: boolean;
+  terminalClosed: boolean;
+  closing: boolean;
+  onToggle: () => void;
+  onOpenTerminal: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const compact = useIsCompactFormFactor();
+  // A phone's row has no room for it beside the buttons, so there it gets the line below them.
+  const toldLine =
+    told && !running ? (
+      <Text style={compact ? styles.toldBelow : styles.told} testID="code-run-told">
+        {t("codeRun.tell.told")}
+      </Text>
+    ) : null;
+  const terminalLabel = record.inDrawer ? t("codeRun.showInDrawer") : t("codeRun.openTerminal");
+  return (
+    <View style={styles.header}>
+      <StatusLine status={status} expanded={expanded} collapsible={!running} onToggle={onToggle} />
+      {compact ? null : toldLine}
+      <View style={styles.headerActions}>
+        {compact ? (
+          <ToolbarButton
+            label={terminalLabel}
+            onPress={onOpenTerminal}
+            disabled={terminalClosed}
+            testID="code-run-open-terminal"
+          >
+            <MutedTerminal size={14} />
+          </ToolbarButton>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={SquareTerminal}
+            disabled={terminalClosed}
+            onPress={onOpenTerminal}
+            testID="code-run-open-terminal"
+          >
+            {terminalLabel}
+          </Button>
+        )}
+        <ToolbarButton
+          label={t("codeRun.close")}
+          onPress={onClose}
+          disabled={closing}
+          testID="code-run-close"
+        >
+          <MutedX size={14} />
+        </ToolbarButton>
+      </View>
+      {compact ? toldLine : null}
+    </View>
+  );
+}
 
 function RunSession({
   runKey,
@@ -438,14 +579,20 @@ function RunSession({
   openTerminal: openWorkspaceTerminal,
   record,
   client,
+  tellMarked,
   onClose,
 }: RunSessionProps) {
   const { t } = useTranslation();
-  const compact = useIsCompactFormFactor();
+  const { told } = useRunTell({
+    chat,
+    runKey,
+    block: fenceHashOfKey(runKey),
+    runId: record.nonce,
+    marked: tellMarked,
+  });
   const live = useCodeRunStore((state) => state.live[runKey]);
   const composer = useCodeRunComposer();
   const [closeState, setCloseState] = useState<ActionState>("idle");
-  const [rerunState, setRerunState] = useState<ActionState>("idle");
   const terminalClosed = live?.kind === "terminalClosed";
   const running = isCodeRunLive(record, live);
   const status = runStatus(record, live);
@@ -454,6 +601,17 @@ function RunSession({
   const lines = outputLines(live);
   const screen = live?.kind === "output" && live.screen === true;
   const secretInput = live?.kind === "output" ? live.secretInput : undefined;
+  const unfold = useCallback(() => setExpanded(true), []);
+  const { rerunState, rerun } = useRerun({
+    runKey,
+    place,
+    chat,
+    command: record.command,
+    client,
+    runServerId: serverId,
+    tellMarked,
+    onStarted: unfold,
+  });
   // One that ended well before this device looked folds too, as after a restart.
   const foldFoundRun = useCallback(() => setExpanded(false), []);
   useRunObservation({
@@ -497,65 +655,23 @@ function RunSession({
     }
   }, [client, onClose, runKey, t]);
 
-  const rerun = useCallback(async () => {
-    if (!client || !place) return;
-    setRerunState("busy");
-    try {
-      await openRun({ client, place, key: runKey, command: record.command });
-      setExpanded(true);
-      setRerunState("idle");
-    } catch (error) {
-      console.error("Unable to re-run command", error);
-      setRerunState("failed");
-    }
-  }, [client, place, record.command, runKey]);
-
   const finishedRun = useMemo(() => ({ serverId, record, lines }), [lines, record, serverId]);
 
   const toggleExpanded = useCallback(() => setExpanded((open) => !open), []);
-  const collapsible = !running;
-  const terminalLabel = record.inDrawer ? t("codeRun.showInDrawer") : t("codeRun.openTerminal");
   return (
     <>
-      <View style={styles.header}>
-        <StatusLine
-          status={status}
-          expanded={expanded}
-          collapsible={collapsible}
-          onToggle={toggleExpanded}
-        />
-        <View style={styles.headerActions}>
-          {compact ? (
-            <ToolbarButton
-              label={terminalLabel}
-              onPress={openTerminal}
-              disabled={terminalClosed}
-              testID="code-run-open-terminal"
-            >
-              <MutedTerminal size={14} />
-            </ToolbarButton>
-          ) : (
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={SquareTerminal}
-              disabled={terminalClosed}
-              onPress={openTerminal}
-              testID="code-run-open-terminal"
-            >
-              {terminalLabel}
-            </Button>
-          )}
-          <ToolbarButton
-            label={t("codeRun.close")}
-            onPress={close}
-            disabled={closeState === "busy"}
-            testID="code-run-close"
-          >
-            <MutedX size={14} />
-          </ToolbarButton>
-        </View>
-      </View>
+      <RunHeader
+        record={record}
+        status={status}
+        expanded={expanded}
+        running={running}
+        told={told}
+        terminalClosed={terminalClosed}
+        closing={closeState === "busy"}
+        onToggle={toggleExpanded}
+        onOpenTerminal={openTerminal}
+        onClose={close}
+      />
       {running && screen ? (
         <Text style={styles.hint} testID="code-run-full-screen">
           {t("codeRun.fullScreen")}
@@ -564,21 +680,25 @@ function RunSession({
       {expanded ? (
         <RunOutput lines={lines} running={running} terminalClosed={terminalClosed} />
       ) : null}
-      {closeState === "failed" ? (
-        <Text style={styles.error}>{t("codeRun.closeFailed")}</Text>
-      ) : null}
-      {rerunState === "failed" ? (
-        <Text style={styles.error}>{t("codeRun.startFailed")}</Text>
-      ) : null}
+      <ActionErrors close={closeState} rerun={rerunState} />
       {running ? (
-        <RunControls
-          runKey={runKey}
-          record={record}
-          client={client}
-          lines={lines}
-          screen={screen}
-          secretInput={secretInput}
-        />
+        <>
+          <RunTellSwitch
+            chat={chat}
+            runKey={runKey}
+            runServerId={serverId}
+            record={record}
+            marked={tellMarked}
+          />
+          <RunControls
+            runKey={runKey}
+            record={record}
+            client={client}
+            lines={lines}
+            screen={screen}
+            secretInput={secretInput}
+          />
+        </>
       ) : null}
       {!running && expanded ? (
         <View style={styles.finishRow}>
@@ -673,15 +793,6 @@ function RunOutput({
   const { t } = useTranslation();
   const segments = useMemo(() => splitOutputLinks(lines.join("\n")), [lines]);
   const followOutput = useFollowOutput();
-  const [copied, setCopied] = useState(false);
-  const resetCopied = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(resetCopied.current), []);
-  const copyOutput = useCallback(async () => {
-    await Clipboard.setStringAsync(lines.join("\n"));
-    setCopied(true);
-    clearTimeout(resetCopied.current);
-    resetCopied.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
-  }, [lines]);
   let empty = t("codeRun.noOutputFinished");
   if (running) empty = t("codeRun.noOutput");
   else if (terminalClosed) empty = t("codeRun.terminalClosed");
@@ -703,17 +814,7 @@ function RunOutput({
           </Text>
         </ScrollView>
       </IndependentScrollBoundary>
-      {lines.length > 0 ? (
-        <View style={styles.outputCopy}>
-          <ToolbarButton
-            label={copied ? t("codeRun.copied") : t("codeRun.copyOutput")}
-            onPress={copyOutput}
-            testID="code-run-copy-output"
-          >
-            {copied ? <MutedCheck size={14} /> : <MutedCopy size={14} />}
-          </ToolbarButton>
-        </View>
-      ) : null}
+      {lines.length > 0 ? <CopyOutputButton output={lines.join("\n")} /> : null}
     </View>
   );
 }
@@ -947,6 +1048,7 @@ function useRunObservation(input: {
           exitCode,
           runId: nonce,
           adoptedAt,
+          stopped: useCodeRunStore.getState().records[runKey]?.stopped === true,
           run: { serverId, terminalId, lines },
         });
       },
@@ -1033,7 +1135,6 @@ function statusLabel(status: RunStatus, t: TFunction): string {
 
 const styles = StyleSheet.create((theme) => {
   const geometry = createControlGeometry(theme);
-  const outputLineHeight = Math.round(theme.fontSize.code * 1.45);
   return {
     card: {
       marginTop: theme.spacing[2],
@@ -1066,6 +1167,15 @@ const styles = StyleSheet.create((theme) => {
       minHeight: 32,
       borderRadius: theme.borderRadius.md,
     },
+    told: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+    },
+    toldBelow: {
+      width: "100%",
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+    },
     headerActions: {
       flexShrink: 0,
       marginLeft: "auto",
@@ -1097,21 +1207,13 @@ const styles = StyleSheet.create((theme) => {
     output: {
       fontFamily: theme.fontFamily.mono,
       fontSize: theme.fontSize.code,
-      lineHeight: outputLineHeight,
+      lineHeight: outputLineHeight(theme),
       color: theme.colors.foreground,
       padding: theme.spacing[2],
       paddingRight: theme.spacing[8],
     },
     outputLink: {
       color: theme.colors.accentBright,
-    },
-    // As tall as a one-line box, so the icon stands level with the first line at any button size.
-    outputCopy: {
-      position: "absolute",
-      top: 0,
-      right: theme.spacing[1],
-      height: outputLineHeight + theme.spacing[2] * 2,
-      justifyContent: "center",
     },
     chips: {
       flexDirection: "row",

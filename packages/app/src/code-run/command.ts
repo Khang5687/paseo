@@ -19,6 +19,9 @@ const CONSOLE_PROMPT = /^\s*\$ ?(.*)$/;
 const CONSOLE_CONTINUATION_PREFIX = /^\s*> ?/;
 const COMMENT_LINE = /^\s*#/;
 const PASSWORD_PROMPT = /\[sudo\] password for|password:|passphrase/i;
+/** A line that ends by asking (`:`, `?` or `>`) and names a secret or says the answer stays hidden. */
+const SECRET_PROMPT =
+  /\b(?:password|passcode|secret|token|pin|(?:api|access|private|secret|2fa|recovery) (?:key|code)|hidden|(?:not|won't|will not) (?:be )?(?:shown|show|echoed|displayed)|no echo)\b.*[:?>]\s*$/i;
 
 /**
  * The command a fence runs, or null when the fence is not a runnable shell block. Untagged
@@ -76,6 +79,8 @@ function consoleCommandLines(lines: readonly string[]): string[] {
  *   prompt (bash and zsh). An INT trap cannot do it: with one set, the shell runs the lines after
  *   the command Ctrl-C killed. The function runs once. Its name starts with `_paseo_precmd`, which
  *   Paseo's bash integration takes for its own prompt hook and not for a command he typed.
+ * - With the status goes the shell integration's own "command finished" code (OSC 633;D), so the
+ *   host looks once for the end of a run it watches (docs/run-tells.md), in any shell.
  */
 export function buildRunInput(command: string, nonce: string, title: string): string {
   const shown = `'${title.replaceAll("'", "'\\''")}'`;
@@ -85,7 +90,7 @@ export function buildRunInput(command: string, nonce: string, title: string): st
       "{ _paseo_precmd_run() { set -- $?",
       "unset -f _paseo_precmd_run",
       "PROMPT_COMMAND=${PROMPT_COMMAND#_paseo_precmd_run; }",
-      `printf '\\n\\033[8m[exit %s %s] %s\\033[m\\n' "$1" "$(date +%s)" ${nonce}`,
+      `printf '\\n\\033[8m[exit %s %s] %s\\033[m\\n\\033]633;D;%s\\007' "$1" "$(date +%s)" ${nonce} "$1"`,
       'return "$1"; }',
       'PROMPT_COMMAND="_paseo_precmd_run; ${PROMPT_COMMAND-}"',
       `if [ -n "\${ZSH_VERSION-}" ]; then eval 'precmd_functions+=(_paseo_precmd_run)'; fi`,
@@ -97,9 +102,6 @@ export function buildRunInput(command: string, nonce: string, title: string): st
   ];
   return `${lines.join("\r")}\r`;
 }
-
-/** What a shell reports for a command Ctrl-C ended. */
-export const INTERRUPTED_EXIT_CODE = 130;
 
 export interface RunOutput {
   /** Lines the command printed, without the shell's echo of the wrapper. */
@@ -206,6 +208,7 @@ export function readRunPrompt(lines: readonly string[], screen = false): RunProm
     if (PASSWORD_PROMPT.test(line))
       return { kind: "password", sudo: /\[sudo\]/i.test(line), named: true };
     if (CONFIRM_PROMPT.test(line)) return { kind: "confirm" };
+    if (SECRET_PROMPT.test(line)) return { kind: "password", sudo: false, named: false };
   }
   return null;
 }
@@ -213,7 +216,8 @@ export function readRunPrompt(lines: readonly string[], screen = false): RunProm
 /**
  * The pty's echo flag beats the printed line when the host reads it (`secretInput` from a
  * capture). The text guess decides only when the pty cannot tell: raw mode (a password asked
- * inside ssh or tmux) or a host without the reading.
+ * inside ssh or tmux, or by a script under sudo, which runs it in a pty of its own) or a host
+ * without the reading.
  */
 export function resolveRunPrompt(input: {
   lines: readonly string[];
@@ -240,14 +244,6 @@ export function commandRisk(command: string): CommandRisk {
     return "admin";
   if (RECURSIVE_DELETE.test(command)) return "deletes";
   return null;
-}
-
-/** `3s`, `2m 05s`, `1h 02m`: compact enough for a status line on a phone. */
-export function formatRunDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
-  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
 const AGENT_OUTPUT_LIMIT = 8000;
@@ -284,21 +280,4 @@ function longestBacktickRun(text: string): number {
   let longest = 0;
   for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
   return longest;
-}
-
-export const RUN_NONCE_PREFIX = "paseo-run-";
-
-/** Short random token that marks one run's wrapper lines in the terminal. */
-export function createRunNonce(): string {
-  return `${RUN_NONCE_PREFIX}${Math.random().toString(36).slice(2, 10)}`;
-}
-
-/** Stable identity of a fence's text inside one message. */
-export function hashCode(code: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < code.length; index += 1) {
-    hash ^= code.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16);
 }

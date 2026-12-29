@@ -594,7 +594,8 @@ interface DispatchBoundary {
 function travelsAlone(entry: DispatchBoundary): boolean {
   // An owner relay beside the owner's own message would read as the owner's words too: agent-home
   // takes a whole prompt for the owner's unless its last marker says otherwise.
-  if (entry.source?.kind === "owner-relay") return true;
+  // A command's output beside his message would read as his words the same way.
+  if (entry.source?.kind === "owner-relay" || entry.source?.kind === "command-ended") return true;
   return Boolean(entry.providerSwitch) || (!entry.source && isCommand(entry.prompt));
 }
 
@@ -2051,7 +2052,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   }
 
   function isDaemonNotice(source: AgentPromptSource | null | undefined): boolean {
-    return source?.kind === "agent-notification" || source?.kind === "change-request-update";
+    return (
+      source?.kind === "agent-notification" ||
+      source?.kind === "change-request-update" ||
+      source?.kind === "command-ended"
+    );
   }
 
   /** The daemon's own notices do not take the recipient over. */

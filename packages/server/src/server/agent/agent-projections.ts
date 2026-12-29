@@ -175,6 +175,7 @@ export function toStoredAgentRecord(
     ...projectOwnerTodos(agent.ownerTodos),
     ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
     ...projectRunResults(agent.runResults),
+    ...projectRunTells(agent.runTells),
     ...projectChatPause(agent),
     ...(agent.compactTurn ? { compactTurn: true } : {}),
     ...projectHiddenChat(agent),
@@ -251,6 +252,7 @@ export function toAgentPayload(
     ...projectElsewhereQuestions(agent.elsewhereQuestions),
     ...projectOwnerTodos(agent.ownerTodos),
     ...projectRunResults(agent.runResults),
+    ...projectRunTells(agent.runTells),
     ...(agent.todoProgress ? { todoProgress: { ...agent.todoProgress } } : {}),
     ...visibilityFlags(agent),
     ...projectSessionMetrics(agent.sessionMetrics),
@@ -537,6 +539,7 @@ function buildStoredAgentPayload(
     ...projectElsewhereQuestions(record.elsewhereQuestions),
     ...projectOwnerTodos(record.ownerTodos),
     ...projectRunResults(record.runResults),
+    ...projectRunTells(record.runTells),
     metadata: record.metadata,
     ...(typeof record.lastError === "string" ? { lastError: record.lastError } : {}),
     ...projectSessionMetrics(record.sessionMetrics),
@@ -594,6 +597,12 @@ function projectOwnerTodos(
   todos: AgentSnapshotPayload["ownerTodos"],
 ): Pick<AgentSnapshotPayload, "ownerTodos"> {
   return todos?.length ? { ownerTodos: todos } : {};
+}
+
+function projectRunTells(
+  tells: AgentSnapshotPayload["runTells"],
+): Pick<AgentSnapshotPayload, "runTells"> {
+  return tells?.length ? { runTells: tells } : {};
 }
 
 function projectRunResults(

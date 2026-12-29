@@ -72,15 +72,20 @@ export interface ChatMessage {
 
 /**
  * The replies and user messages of rows given oldest first. A reply's chunks join by the rule
- * `readLastAssistantMessage` reads them with; any other row ends the reply.
+ * `readLastAssistantMessage` reads them with; any other row ends the reply. `null` stands for a
+ * row that is no message and no notice, so a store need not load it.
  */
 export function readChatMessages<Row extends MessageRow & { timestamp: string }>(
-  oldestFirst: Iterable<Row>,
+  oldestFirst: Iterable<Row | null>,
   readText: (row: Row, item: AssistantMessage) => string = (_row, item) => item.text,
 ): ChatMessage[] {
   const messages: ChatMessage[] = [];
   let reply: { message: ChatMessage; last: Row; afterNotice: boolean } | null = null;
   for (const row of oldestFirst) {
+    if (row === null) {
+      reply = null;
+      continue;
+    }
     const { item } = row;
     if (item.type === "assistant_message") {
       // A notice can interrupt a stream. Only a matching message ID can join chunks across it.

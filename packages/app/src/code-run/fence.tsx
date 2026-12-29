@@ -1,3 +1,4 @@
+import { hashCode } from "@getpaseo/protocol/command-run";
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { View } from "react-native";
 import Play from "lucide-react-native/icons/play";
@@ -14,7 +15,7 @@ import { isNative } from "@/constants/platform";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { CodeRunCard, CommandRiskLabel } from "./card";
-import { hashCode, shellFenceCommand } from "./command";
+import { shellFenceCommand } from "./command";
 import { codeRunKey } from "./run-key";
 import { useCodeRunScope, type CodeRunScope } from "./scope";
 import { useCodeRunStore } from "./store";
@@ -36,7 +37,7 @@ interface CodeFenceProps {
   code: string;
   language: string;
   phase: CodeFencePhase;
-  /** The info string after the language, where `host=` and `cwd=` live. */
+  /** The info string after the language, where `host=`, `cwd=` and `tell=` live. */
   meta?: string | null;
 }
 
@@ -55,6 +56,7 @@ export function CodeFence({ code, language, phase, meta }: CodeFenceProps) {
       code={code}
       language={info.language}
       request={info.request}
+      tellMarked={info.tell}
       command={command}
       phase={phase}
     />
@@ -66,14 +68,15 @@ export function isRunnableShellFence(language: string, code: string): boolean {
   return shellFenceCommand(parseFenceInfo(language, null).language, code) !== null;
 }
 
-/** A runnable fence that names its host or folder (`host=`, `cwd=`). */
+/** A runnable fence with options after its language (`host=`, `cwd=`, `tell=`). */
 export function isRunnableTaggedShellFence(
   language: string,
   code: string,
   meta: string | null,
 ): boolean {
   const info = parseFenceInfo(language, meta);
-  return hasRunRequest(info.request) && shellFenceCommand(info.language, code) !== null;
+  if (!hasRunRequest(info.request) && !info.tell) return false;
+  return shellFenceCommand(info.language, code) !== null;
 }
 
 /** Draws a native fence that gets a Run control, and leaves every other one in the text. */
@@ -87,7 +90,7 @@ export function drawRunnableFence({
   return <CodeFence code={code} language={language} meta={meta} phase={phase} />;
 }
 
-/** The web engine draws every other fence, but drops the info string these name their host in. */
+/** The web engine draws every other fence, but drops the info string these keep their options in. */
 export function drawRunnableTaggedFence({
   code,
   language,
@@ -138,6 +141,7 @@ function RunnableFence({
   code,
   language,
   request,
+  tellMarked,
   command,
   phase,
 }: {
@@ -145,6 +149,7 @@ function RunnableFence({
   code: string;
   language: string | null;
   request: FenceRunRequest;
+  tellMarked: boolean;
   command: string;
   phase: CodeFencePhase;
 }) {
@@ -187,6 +192,7 @@ function RunnableFence({
           openTerminal={scope.openTerminal}
           chat={scope}
           command={command}
+          tellMarked={tellMarked}
           onClose={closeDraft}
         />
       ) : null}

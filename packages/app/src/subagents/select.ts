@@ -6,8 +6,12 @@ import equal from "fast-deep-equal";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { selectSubagentBucket } from "@/stores/session-agent-index";
 import { useSessionStore, type Agent } from "@/stores/session-store";
-import { parentPrefix, type ProviderDescriptors } from "./provider-index";
-import { refreshProviderSubagents, useProviderSubagentStore } from "./provider-store";
+import { parentPrefix, type DescriptorBucket, type ProviderDescriptors } from "./provider-index";
+import {
+  refreshProviderSubagents,
+  rowListRequest,
+  useProviderSubagentStore,
+} from "./provider-store";
 import type { ProviderSubagentDescriptorPayload } from "@getpaseo/protocol/messages";
 
 export interface PaseoSubagentRow {
@@ -227,6 +231,39 @@ export function selectProviderSubagentsForParent(
 }
 
 /**
+ * The provider store changes on every subagent timeline item, and an open list has one of these
+ * per row, so rows are recomputed only when this parent's bucket or an archive set changes.
+ */
+export function createProviderSubagentsForParentSelector(
+  params: SelectSubagentsParams,
+  supported: boolean,
+  nestingSupported: boolean,
+): (state: ProviderSubagentStoreSnapshot) => ProviderSubagentRow[] {
+  const prefix = parentPrefix(params.serverId, params.parentAgentId);
+  let previous: {
+    bucket: DescriptorBucket | undefined;
+    pendingArchivedIds: ReadonlySet<string>;
+    hiddenFromTrack: ReadonlySet<string>;
+    rows: ProviderSubagentRow[];
+  } | null = null;
+  return (state) => {
+    const bucket = state.descriptors.get(prefix);
+    const { pendingArchivedIds, hiddenFromTrack } = state;
+    if (
+      previous &&
+      previous.bucket === bucket &&
+      previous.pendingArchivedIds === pendingArchivedIds &&
+      previous.hiddenFromTrack === hiddenFromTrack
+    ) {
+      return previous.rows;
+    }
+    const rows = selectProviderSubagentsForParent(state, params, supported, nestingSupported);
+    previous = { bucket, pendingArchivedIds, hiddenFromTrack, rows };
+    return rows;
+  };
+}
+
+/**
  * The provider subagents of every agent in one sidebar thread, read from descriptors the client
  * already holds. The provider store changes on every subagent timeline item, which leaves the
  * descriptors untouched, so rows are recomputed only when the descriptors or the hidden set change.
@@ -266,10 +303,12 @@ export function useRefreshProviderSubagents({
   serverId,
   parentAgentId,
   enabled = true,
+  askedBy = "chat",
 }: {
   serverId: string;
   parentAgentId: string;
   enabled?: boolean;
+  askedBy?: "chat" | "row";
 }): void {
   const client = useSessionStore((state) => {
     if (!enabled) return null;
@@ -283,11 +322,11 @@ export function useRefreshProviderSubagents({
   useEffect(() => {
     if (!enabled || !client) return;
     return runAfterSwitch(() => {
-      void refreshProviderSubagents(client, serverId, parentAgentId).catch(
+      void refreshProviderSubagents(client, serverId, parentAgentId, askedBy).catch(
         ignoreProviderSubagentRefreshError,
       );
     });
-  }, [client, enabled, parentAgentId, runAfterSwitch, serverId]);
+  }, [askedBy, client, enabled, parentAgentId, runAfterSwitch, serverId]);
 }
 
 /** Lightweight presence check sharing the exact visibility rules of `useSubagentsForParent`. */
@@ -332,7 +371,7 @@ export function useSubagentsForParent(
   params: SelectSubagentsParams,
   options: { refresh?: boolean } = {},
 ): SubagentRow[] {
-  const { serverId, parentAgentId } = params;
+  const { serverId, parentAgentId, providerParentSubagentId } = params;
   const pendingArchiveIds = usePendingArchiveAgentKeys();
   const selectPaseoRows = useMemo(
     () => createSubagentsForParentSelector({ serverId, parentAgentId }, pendingArchiveIds),
@@ -346,11 +385,16 @@ export function useSubagentsForParent(
     (state) =>
       state.sessions[params.serverId]?.serverInfo?.features?.providerSubagentNesting === true,
   );
-  const providerRows = useStoreWithEqualityFn(
-    useProviderSubagentStore,
-    (state) => selectProviderSubagentsForParent(state, params, supported, nestingSupported),
-    equal,
+  const selectProviderRows = useMemo(
+    () =>
+      createProviderSubagentsForParentSelector(
+        { serverId, parentAgentId, providerParentSubagentId },
+        supported,
+        nestingSupported,
+      ),
+    [serverId, parentAgentId, providerParentSubagentId, supported, nestingSupported],
   );
+  const providerRows = useStoreWithEqualityFn(useProviderSubagentStore, selectProviderRows, equal);
 
   useRefreshProviderSubagents({
     serverId: params.serverId,
@@ -359,10 +403,42 @@ export function useSubagentsForParent(
   });
 
   return useMemo(() => {
-    if (params.providerParentSubagentId) return providerRows;
+    if (providerParentSubagentId) return providerRows;
     if (providerRows.length === 0) return paseoRows;
     const rows = [...paseoRows, ...providerRows];
     rows.sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());
     return rows;
-  }, [params.providerParentSubagentId, paseoRows, providerRows]);
+  }, [providerParentSubagentId, paseoRows, providerRows]);
+}
+
+/**
+ * The direct subagents of the subagent a row stands for: what the pill in its own chat lists.
+ * `serverId` is the host the row's subagent runs on.
+ *
+ * The app does not know which subagents a program runs inside itself until it has asked its host
+ * once; from then on updates and the reconnect catch-up keep the list current. So a row asks only
+ * while its host has not answered. A provider subagent's children come with its owner's list.
+ */
+export function useSubagentsOfRow(serverId: string, row: SubagentRow): SubagentRow[] {
+  const parentAgentId = row.kind === "paseo" ? row.id : row.parentAgentId;
+  const answered = useProviderSubagentStore(
+    (state) => state.trackedParents.get(parentPrefix(serverId, parentAgentId))?.answered === true,
+  );
+  const mayAsk = useSessionStore(
+    (state) => rowListRequest(state.sessions[serverId], parentAgentId) !== null,
+  );
+  useRefreshProviderSubagents({
+    serverId,
+    parentAgentId,
+    enabled: row.kind === "paseo" && !answered && mayAsk,
+    askedBy: "row",
+  });
+  return useSubagentsForParent(
+    {
+      serverId,
+      parentAgentId,
+      providerParentSubagentId: row.kind === "provider" ? row.id : undefined,
+    },
+    { refresh: false },
+  );
 }

@@ -33,7 +33,7 @@ export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
 
 export interface DaemonBackgroundWorkKey {
   agentId: string;
-  namespace: "heartbeat" | "change-request-watch" | "script-job";
+  namespace: "heartbeat" | "change-request-watch" | "script-job" | "run-tell";
   id: string;
 }
 

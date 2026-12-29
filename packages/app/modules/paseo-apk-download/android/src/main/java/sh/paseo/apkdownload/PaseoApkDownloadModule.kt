@@ -23,6 +23,9 @@ class PaseoApkDownloadModule : Module() {
   private val manager: DownloadManager
     get() = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 
+  private val downloadDir: File?
+    get() = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+
   override fun definition() = ModuleDefinition {
     Name("PaseoApkDownload")
 
@@ -38,9 +41,7 @@ class PaseoApkDownloadModule : Module() {
           live.reason == DownloadManager.PAUSED_QUEUED_FOR_WIFI
       if (live != null && !(allowMetered && waitsForWifi)) return@AsyncFunction live.id.toDouble()
       for (row in existing) manager.remove(row.id)
-      val dir =
-        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-          ?: throw IllegalStateException("No app download folder")
+      val dir = downloadDir ?: throw IllegalStateException("No app download folder")
       // DownloadManager renames instead of overwriting; a leftover file would change the name.
       File(dir, fileName).delete()
       val request =
@@ -74,10 +75,16 @@ class PaseoApkDownloadModule : Module() {
     }
 
     // Removes (and deletes the files of) every download whose URL contains `urlPart`, except
-    // `keepUrl`'s: older builds' APKs, or every APK once the phone runs the newest build.
+    // `keepUrl`'s: older builds' APKs, or every APK once the phone runs the newest build. Update
+    // APKs no download names go too.
     AsyncFunction("removeExcept") { keepUrl: String?, urlPart: String ->
-      val stale = rows().filter { it.url.contains(urlPart) && it.url != keepUrl }
+      val (stale, kept) = rows().partition { it.url.contains(urlPart) && it.url != keepUrl }
       for (row in stale) manager.remove(row.id)
+      downloadDir?.let { dir ->
+        val claimed = listOfNotNull(keepUrl) + kept.flatMap { listOfNotNull(it.url, it.file?.name) }
+        val names = dir.list().orEmpty().asList()
+        for (name in LeftoverUpdates.pick(names, claimed)) File(dir, name).delete()
+      }
       stale.size
     }
   }
@@ -94,7 +101,9 @@ class PaseoApkDownloadModule : Module() {
 
   private fun rows(): List<Row> {
     val rows = mutableListOf<Row>()
-    manager.query(DownloadManager.Query())?.use { cursor ->
+    // No answer is not "no downloads": removeExcept would delete a running download's file.
+    val answer = checkNotNull(manager.query(DownloadManager.Query())) { "No download list" }
+    answer.use { cursor ->
       val id = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
       val url = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)
       val status = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)

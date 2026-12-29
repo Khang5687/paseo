@@ -40,13 +40,13 @@ let mounted: { root: Root; container: HTMLDivElement; queryClient: QueryClient }
 
 function ScreenProviders({ children }: { children: ReactNode }) {
   return (
-    <ToastProvider>
-      <SafeAreaInsetsContext.Provider value={ZERO_INSETS}>
-        <ViewportProvider>
-          <CoreRegistriesProvider>{children}</CoreRegistriesProvider>
-        </ViewportProvider>
-      </SafeAreaInsetsContext.Provider>
-    </ToastProvider>
+    <CoreRegistriesProvider>
+      <ToastProvider>
+        <SafeAreaInsetsContext.Provider value={ZERO_INSETS}>
+          <ViewportProvider>{children}</ViewportProvider>
+        </SafeAreaInsetsContext.Provider>
+      </ToastProvider>
+    </CoreRegistriesProvider>
   );
 }
 

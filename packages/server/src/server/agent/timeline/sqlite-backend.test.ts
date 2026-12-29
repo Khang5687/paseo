@@ -299,9 +299,15 @@ function expectSameHistory(
   expect(readAllBackendRows(sqlite, target)).toEqual(readAllBackendRows(memory, target));
   expect(sqlite.retiredRows(target)).toEqual(memory.retiredRows(target));
   expect(sqlite.promptRows(target)).toEqual(memory.promptRows(target));
+  const secondPage = { afterSeq: memory.promptRows(target)[0]?.seqStart ?? 0, limit: 2 };
+  expect(sqlite.promptRows(target, secondPage)).toEqual(memory.promptRows(target, secondPage));
   expect(sqlite.lastItem(target)).toEqual(memory.lastItem(target));
   expect(sqlite.lastAssistantMessage(target)).toEqual(memory.lastAssistantMessage(target));
   const maxSeq = memory.head(target)!.seq;
+  for (const afterSeq of [0, Math.floor(maxSeq / 2)]) {
+    const range = { afterSeq, throughSeq: maxSeq };
+    expect(sqlite.chatMessages(target, range)).toEqual(memory.chatMessages(target, range));
+  }
   for (const cursorSeq of [undefined, Math.floor(maxSeq / 2)]) {
     expect(sqlite.rowsBefore(target, { beforeSeq: cursorSeq, limit: 5 })).toEqual(
       memory.rowsBefore(target, { beforeSeq: cursorSeq, limit: 5 }),
@@ -699,6 +705,68 @@ describe("SQLite timeline reads", () => {
     database.close();
   });
 
+  it("lets other work run while it reads the prompts of a long chat", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+    let mostAtOnce = 0;
+    const countRows = () => {
+      mostAtOnce = Math.max(mostAtOnce, database.rowsRead);
+      database.rowsRead = 0;
+      otherWork = setImmediate(countRows);
+    };
+    database.rowsRead = 0;
+    let otherWork = setImmediate(countRows);
+
+    let settled = false;
+    const reads = timeline.readPromptsInBatches(scope).finally(() => (settled = true));
+    // A message sent meanwhile does not wait for the rest of the list.
+    await timeline.append(scope, [
+      entry({ type: "user_message", text: "late", messageId: "late" }),
+    ]);
+    expect(settled).toBe(false);
+    const outline = await reads;
+    clearImmediate(otherWork);
+
+    expect(outline).toEqual(await timeline.readPrompts(scope));
+    expect(outline.rows).toHaveLength(501);
+    expect(mostAtOnce).toBeLessThanOrEqual(110);
+    await timeline.close();
+    database.close();
+  });
+
+  it("lists only the prompts that are left when history is retired during the read", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+
+    const reads = timeline.readPromptsInBatches(scope);
+    await new Promise((resolve) => setImmediate(resolve));
+    backend.retire(scope, { retireFromSeq: 41, selectChildren: () => [] });
+    const outline = await reads;
+
+    expect(outline).toEqual(await timeline.readPrompts(scope));
+    expect(outline.rows).toHaveLength(10);
+    await timeline.close();
+    database.close();
+  });
+
+  it("finds an accepted prompt without reading the ones before or after it", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+    const { seq } = backend.head(scope)!;
+    const prompt = (messageId: string) =>
+      ({ type: "user_message", text: messageId, messageId }) as const;
+
+    await timeline.append(scope, [{ ...entry(prompt("refused")), rejected: true }]);
+    expect(await timeline.hasAcceptedPromptAfter(scope, seq)).toBe(false);
+    await timeline.append(scope, [entry(prompt("taken")), entry(prompt("next"))]);
+
+    database.rowsRead = 0;
+    expect(await timeline.hasAcceptedPromptAfter(scope, seq)).toBe(true);
+    expect(database.rowsRead).toBeLessThanOrEqual(4);
+    await timeline.close();
+    database.close();
+  });
+
   it("uses timeline_rows_client_message in EXPLAIN QUERY PLAN for FIND_SUBMITTED_PROMPT_RECORD_SQL", () => {
     const database = openTestTimelineDatabase();
     void new SqliteTimelineBackend(database);
@@ -776,6 +844,35 @@ describe("SQLite timeline reads", () => {
     database.write((sql) => sql.run("UPDATE timeline_rows SET retired_by = 1"));
     expect(backend.findSubmittedPrompt(scope, "c1")).toBeNull();
 
+    database.close();
+  });
+});
+
+describe("reading the messages of a turn", () => {
+  it("does not load the tool output between them", async () => {
+    const database = openTestTimelineDatabase();
+    const backend = new SqliteTimelineBackend(database);
+    const timeline = new AgentTimeline(backend);
+    await timeline.create(scope, { epoch: "e" });
+    await timeline.append(scope, [
+      entry({ type: "user_message", text: "go" }),
+      entry({ type: "assistant_message", text: "first" }),
+      entry(tool("call", "completed")),
+      entry({ type: "assistant_message", text: "last" }),
+    ]);
+    // Loading this row would throw.
+    database.write((sql) =>
+      sql.run("UPDATE timeline_rows SET row = 'not json' WHERE item_type = 'tool_call'"),
+    );
+
+    const messages = await timeline.chatMessages(scope, { afterSeq: 0, throughSeq: 4 });
+
+    expect(messages.map(({ role, text }) => [role, text])).toEqual([
+      ["user", "go"],
+      ["assistant", "first"],
+      ["assistant", "last"],
+    ]);
+    await timeline.close();
     database.close();
   });
 });

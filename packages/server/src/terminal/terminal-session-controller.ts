@@ -110,6 +110,10 @@ export interface TerminalSessionControllerOptions {
   // Bytes queued on the client transport but not yet sent, or null when the
   // transport exposes no backpressure signal (e.g. the multiplexed relay socket).
   getClientBufferedAmount?: (source: object) => number | null;
+  /** A client asked to close this terminal; called before it closes. */
+  onClosing?: (terminalId: string) => void;
+  /** A client typed into this terminal. */
+  onInput?: (terminalId: string, data: string) => void;
   /** Where Run logs go (`terminal.run_log.save`); null turns the request down. */
   runLogDir?: string | null;
 }
@@ -282,6 +286,7 @@ export class TerminalSessionController {
         if (!text) {
           return;
         }
+        this.options.onInput?.(activeStream.terminalId, text);
         terminal.send({ type: "input", data: text });
         return;
       }
@@ -911,11 +916,13 @@ export class TerminalSessionController {
       return;
     }
 
+    if (msg.message.type === "input") this.options.onInput?.(msg.terminalId, msg.message.data);
     session.send(msg.message);
   }
 
   private killTracked(terminalId: string, options?: { emitExit: boolean }): void {
     this.detachStream(terminalId, { emitExit: options?.emitExit ?? true });
+    this.options.onClosing?.(terminalId);
     this.terminalManager?.killTerminal(terminalId);
   }
 
@@ -924,6 +931,7 @@ export class TerminalSessionController {
     if (this.terminalManager) {
       try {
         this.detachStream(msg.terminalId, { emitExit: true });
+        this.options.onClosing?.(msg.terminalId);
         await this.terminalManager.killTerminalAndWait(msg.terminalId);
         success = true;
       } catch (error) {

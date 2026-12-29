@@ -1,6 +1,6 @@
 import type { ProviderSubagentDescriptorPayload } from "@getpaseo/protocol/messages";
 
-type DescriptorBucket = ReadonlyMap<string, ProviderSubagentDescriptorPayload>;
+export type DescriptorBucket = ReadonlyMap<string, ProviderSubagentDescriptorPayload>;
 export type ProviderDescriptors = ReadonlyMap<string, DescriptorBucket>;
 
 export function parentPrefix(serverId: string, parentAgentId: string): string {

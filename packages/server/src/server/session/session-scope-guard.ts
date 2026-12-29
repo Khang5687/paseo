@@ -810,6 +810,7 @@ export const INBOUND_SCOPE_CHECKERS: {
   "agent.todo.ran.request": loc,
   "agent.permission.draft.set.request": loc,
   "fs.directory.subscribe.request": fsSingle,
+  "fs.file.get_small_copy.request": fsSingle,
   "terminal.owner.set.request": (msg, ctx) =>
     loc({ terminalId: msg.terminalId, agentId: msg.ownerAgentId ?? undefined }, ctx),
   "terminal.run_log.save.request": loc,
@@ -836,6 +837,12 @@ export const INBOUND_SCOPE_CHECKERS: {
   "fork.updates.status.request": "unrestricted",
   "agent.script_job.start.request": loc,
   "agent.script_job.end.request": "deny_scoped",
+  // A terminal on another host is outside every scope of this one.
+  "agent.run_tell.set.request": (msg, ctx) =>
+    msg.run?.serverId === undefined
+      ? loc({ agentId: msg.agentId, terminalId: msg.run?.terminalId }, ctx)
+      : deny(`Host ${msg.run.serverId} is outside session scope`),
+  "terminal.run.wait_end.request": loc,
   "spend.get_report.request": "deny_scoped",
   "agent.pause.set.request": loc,
   "usage_store.get_report.request": "deny_scoped",
@@ -1428,6 +1435,7 @@ const OUTBOUND_FILTERS: {
   "workspace.archive.get_open_work.response": "unrestricted",
   "workspace.archive.save_and_archive.response": "unrestricted",
   "fs.directory.subscribe.response": "unrestricted",
+  "fs.file.get_small_copy.response": "unrestricted",
   "terminal.owner.set.response": "unrestricted",
   "terminal.run_log.save.response": "unrestricted",
   "notes.list.response": "unrestricted",
@@ -1453,6 +1461,8 @@ const OUTBOUND_FILTERS: {
   "fork.updates.status.response": "unrestricted",
   "agent.script_job.start.response": "unrestricted",
   "agent.script_job.end.response": "unrestricted",
+  "agent.run_tell.set.response": "unrestricted",
+  "terminal.run.wait_end.response": "unrestricted",
   "spend.get_report.response": "unrestricted",
   "agent.pause.set.response": "unrestricted",
   "usage_store.get_report.response": "unrestricted",

@@ -2,17 +2,28 @@ import { describe, expect, it } from "vitest";
 import type { CodeRunScope } from "./scope";
 import {
   matchCodeRunHost,
+  mayHaveFenceOption,
   parseFenceInfo,
   resolveCodeRunTarget,
   resolveRunFolder,
   type RunWorkspace,
 } from "./target";
 
+it.each(["host=mac", "cwd=~/src", "tell=agent", "Tell=agent"])(
+  "splits a web message whose fence says %s",
+  (option) => {
+    expect(parseFenceInfo("bash", option)).not.toEqual(parseFenceInfo("bash", null));
+    expect(mayHaveFenceOption(`Run:\n\`\`\`bash ${option}\nls\n\`\`\``)).toBe(true);
+    expect(mayHaveFenceOption("Run:\n```bash\nls\n```")).toBe(false);
+  },
+);
+
 describe("parseFenceInfo", () => {
   it("reads host and cwd after the language", () => {
     expect(parseFenceInfo("bash", "host=mac cwd=~/src")).toEqual({
       language: "bash",
       request: { host: "mac", cwd: "~/src" },
+      tell: false,
     });
   });
 
@@ -27,10 +38,12 @@ describe("parseFenceInfo", () => {
     expect(parseFenceInfo("bash", null)).toEqual({
       language: "bash",
       request: { host: null, cwd: null },
+      tell: false,
     });
     expect(parseFenceInfo("", undefined)).toEqual({
       language: null,
       request: { host: null, cwd: null },
+      tell: false,
     });
   });
 
@@ -38,6 +51,7 @@ describe("parseFenceInfo", () => {
     expect(parseFenceInfo("host=mac", null)).toEqual({
       language: null,
       request: { host: "mac", cwd: null },
+      tell: false,
     });
   });
 
@@ -45,7 +59,19 @@ describe("parseFenceInfo", () => {
     expect(parseFenceInfo("bash", "title=x host= {.lineNumbers} hostname cwd")).toEqual({
       language: "bash",
       request: { host: null, cwd: null },
+      tell: false,
     });
+  });
+
+  it("starts the switch on only for tell=agent, and leaves where the command runs alone", () => {
+    expect(parseFenceInfo("bash", "tell=agent")).toEqual({
+      language: "bash",
+      request: { host: null, cwd: null },
+      tell: true,
+    });
+    expect(parseFenceInfo("bash", "host=mac tell=Agent").tell).toBe(true);
+    expect(parseFenceInfo("bash", "tell=me").tell).toBe(false);
+    expect(parseFenceInfo("tell=agent", null)).toMatchObject({ language: null, tell: true });
   });
 });
 

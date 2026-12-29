@@ -1,0 +1,9 @@
+{
+  "pr": 786,
+  "title": "fix(server): keep a heartbeat that comes due while its agent works",
+  "tests": [
+    "packages/server/src/server/agent/mcp-parity.e2e.test.ts",
+    "packages/server/src/server/schedule/busy-agent.test.ts",
+    "packages/server/src/server/schedule/service.test.ts"
+  ]
+}

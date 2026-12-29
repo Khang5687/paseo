@@ -8,6 +8,7 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useFileHandle, useFileHandleSnapshot } from "@/file-panels/file";
 import { FilePanelLoading } from "@/file-panels/loading";
 import { FilePanelPicker, useFilePanelChoice } from "@/file-panels";
+import type { MediaMoment } from "@/file-panels/media-player/types";
 import { FilePanelView } from "@/file-panels/view";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import { FileCard } from "./file-card";
@@ -92,6 +93,7 @@ export function FilePane({
   );
   const handleSavedDownload = useDownloadSaved(offlineCopy);
   const targetKey = target ? `${target.cwd}:${target.path}` : null;
+  const mediaMoment = useMediaMoment(targetKey);
   const { panel, oversized, choice } = useFilePanelChoice({
     serverId,
     targetKey,
@@ -113,7 +115,8 @@ export function FilePane({
   const handsOff = canOpenWith && snapshot.status === "ready" && !panel;
   const offlineBar = <OfflineCopyBarFor entry={offlineCopy} actions={!handsOff} />;
   let body;
-  if (hostCopy === "tooLarge") {
+  // A file that is on the screen stays there while the host is away.
+  if (hostCopy === "tooLarge" && snapshot.status !== "ready") {
     body = (
       <Text style={styles.errorText}>
         {t("offlineFiles.tooLarge", { size: settings.offlineFilesMaxFileMb })}
@@ -127,7 +130,11 @@ export function FilePane({
     hostCopy !== "loading"
   ) {
     body = <Text style={styles.errorText}>{t("workspace.terminal.hostDisconnected")}</Text>;
-  } else if (!handle || snapshot.status === "loading" || hostCopy === "loading") {
+  } else if (
+    !handle ||
+    snapshot.status === "loading" ||
+    (hostCopy === "loading" && snapshot.status !== "ready")
+  ) {
     return (
       <View style={styles.container} testID="workspace-file-pane">
         <FilePanelLoading />
@@ -172,6 +179,8 @@ export function FilePane({
           file={handle.file}
           params={panelLocation}
           revision={navigationRevision}
+          media={handle.media}
+          mediaMoment={mediaMoment}
           suspendPendingSave={handle.holdWrites}
         />
       </View>
@@ -183,6 +192,11 @@ export function FilePane({
       <View style={styles.centerState}>{body}</View>
     </View>
   );
+}
+
+/** One per file and tab, so it outlives the panel, which goes when the file comes another way. */
+function useMediaMoment(file: string | null): MediaMoment {
+  return useMemo(() => ({ file, time: 0, playing: false }), [file]);
 }
 
 function fileNameOf(path: string): string {
@@ -248,6 +262,7 @@ export function SavedFilePane({
   });
   const snapshot = useFileHandleSnapshot(handle);
   const targetKey = target ? `${target.cwd}:${target.path}` : null;
+  const mediaMoment = useMediaMoment(targetKey);
   const { panel, choice } = useFilePanelChoice({
     serverId: entry.serverId,
     targetKey,
@@ -304,6 +319,8 @@ export function SavedFilePane({
           file={handle.file}
           params={params}
           revision={0}
+          media={handle.media}
+          mediaMoment={mediaMoment}
         />
       </>
     );

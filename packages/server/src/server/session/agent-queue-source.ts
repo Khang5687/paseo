@@ -38,6 +38,13 @@ function toQueuedMessageSender(source: PersistedQueuedMessage["source"]): Queued
         ...(source.title ? { title: source.title } : {}),
         event: source.event,
       };
+    case "command-ended":
+      return {
+        kind: "agent_message",
+        agentId: "command",
+        title: source.title,
+        commandEnded: {},
+      };
     case "change-request-update":
       return {
         kind: "change_request_update",

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { View } from "react-native";
 import { type IndicatorLoop, useIndicatorLoop } from "@/components/indicator-motion/loop.web";
+import { setAppBehind } from "@/desktop/app-behind/state";
 import { StreamedText } from "@/plugins/react-native/streamed-text";
 import { useRevealedText } from "./use-revealed-text";
 
@@ -30,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  setAppBehind(false);
 });
 
 function renderStreamedText(text: string, phase: "streaming" | "complete") {
@@ -188,6 +190,43 @@ describe("useRevealedText", () => {
       ),
     );
     await expect.poll(() => host.textContent).toBe(now);
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  });
+
+  it("behind another app shows all words five times a second, and the rest at once in front", async () => {
+    let text = "Hello ";
+    act(() => renderStreamedText(text, "streaming"));
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    setAppBehind(true);
+    const arrive = () => {
+      text += "again and again ";
+      flushSync(() => renderStreamedText(text, "streaming"));
+    };
+    let shownAt = performance.now();
+    let longestWait = 0;
+    const shown: boolean[] = [];
+    const changes = new MutationObserver(() => {
+      longestWait = Math.max(longestWait, performance.now() - shownAt);
+      shownAt = performance.now();
+      shown.push(host.textContent === text);
+    });
+    changes.observe(host, { childList: true, characterData: true, subtree: true });
+    const startedAt = performance.now();
+    while (performance.now() - startedAt < 1_100) {
+      arrive();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    changes.disconnect();
+    // Every step shows all there is, and no more than five or six steps fit.
+    expect(shown.length).toBeGreaterThanOrEqual(4);
+    expect(shown.length).toBeLessThanOrEqual(6);
+    expect(shown).not.toContain(false);
+    expect(longestWait).toBeLessThan(260);
+
+    arrive();
+    expect(host.textContent).not.toBe(text);
+    flushSync(() => setAppBehind(false));
+    expect(host.textContent).toBe(text);
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   });
 });

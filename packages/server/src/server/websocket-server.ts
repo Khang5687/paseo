@@ -74,10 +74,11 @@ import type {
   PluginAccessTransport,
 } from "@getpaseo/plugin/server";
 import type { FileObserver } from "./file-explorer/observer.js";
+import { SmallCopies } from "./small-copies/index.js";
 import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { CreationService } from "./creation/index.js";
 import type { DaemonDatabase } from "./database/index.js";
-import { MessageReceipts } from "./message-receipts/index.js";
+import { fingerprintRequest, MessageReceipts } from "./message-receipts/index.js";
 import { SidebarSyncStore } from "./sidebar-sync/index.js";
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
@@ -298,6 +299,8 @@ import {
   type ScriptJobEndedEvent,
   type ScriptJobs,
 } from "./agent/script-jobs/index.js";
+import { createRunTells, type RunTells } from "./agent/run-tells/index.js";
+import { createRunEnds, type RunEnds } from "../terminal/run-ends.js";
 import { SpendTracker, type SpendWarningEvent } from "./spend/tracker.js";
 import { resolveUsageStorePath, UsageStoreReader } from "./usage-store/reader.js";
 import { UsageTapWriter } from "./usage-store/tap-writer.js";
@@ -693,6 +696,7 @@ function createNoopWorkspaceRegistry(): WorkspaceRegistry {
     listActive: async () => [],
     countAll: async () => 0,
     listArchived: async () => [],
+    listProjectIds: async () => new Map(),
     listUntrusted: async () => [],
     listByDirectories: async () => [],
     listNearDirectories: async () => [],
@@ -1155,6 +1159,7 @@ export class VoiceAssistantWebSocketServer {
   readonly agentQueue: AgentQueueBackend;
   private readonly archiveHeads: ArchiveHeads;
   private readonly liveHeartbeats: LiveHeartbeatsBackend;
+  private readonly smallCopies: SmallCopies;
   private readonly workspaceFileObserver: FileObserver;
   private readonly projectConfigStore: ProjectConfigStore;
   private readonly creationService: CreationService;
@@ -1170,6 +1175,9 @@ export class VoiceAssistantWebSocketServer {
   readonly fileSend: FileSendService;
   private readonly forkUpdates: ForkUpdatesService;
   private readonly scriptJobs: ScriptJobs;
+  private readonly runEnds: RunEnds | null;
+  /** Started and closed by the daemon, around the agents' message queues. */
+  readonly runTells: RunTells;
   private readonly detachFileCopySender: () => void;
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
@@ -1186,6 +1194,53 @@ export class VoiceAssistantWebSocketServer {
 
   toolHosts(permissions: readonly DaemonPermission[]) {
     return createToolHosts(this.connectedHosts, permissions);
+  }
+  private createRunTells(): RunTells {
+    const { agentManager } = this;
+    return createRunTells({
+      paseoHome: this.paseoHome,
+      serverId: this.serverId,
+      logger: this.logger.child({ module: "run-tells" }),
+      runEnds: this.runEnds,
+      terminal: (terminalId) => this.terminalManager?.getTerminal(terminalId),
+      waitOnHost: ({ serverId, permissions, terminalId, runId, signal }) =>
+        this.toolHosts(permissions).use(
+          serverId,
+          (client) => client.waitForRunEnd({ terminalId, runId }, signal),
+          signal,
+        ),
+      agents: {
+        isActive: async (agentId) => {
+          const record = await this.agentStorage.get(agentId);
+          return record ? !record.archivedAt : Boolean(agentManager.getAgent(agentId));
+        },
+        changeRunTells: (agentId, change) => agentManager.changeRunTells(agentId, change),
+        findCommandLabel: (agentId, command) => agentManager.findCommandLabel(agentId, command),
+        settleRun: (agentId, run) => agentManager.settleToldRun(agentId, run),
+        setDaemonBackgroundWork: (input) => agentManager.setDaemonBackgroundWork(input),
+        removeDaemonBackgroundWork: (key) => agentManager.removeDaemonBackgroundWork(key),
+      },
+      send: async (agentId, runId, { source, text }) => {
+        const messageId = `run-ended:${runId}`;
+        // Only the run makes it the same message: read again, a clock or a screen may differ.
+        const request = { kind: "command-ended", runId };
+        await this.messageReceipts.accept({
+          agentId,
+          messageId,
+          request,
+          admit: async () => {
+            await this.agentMessages.enqueue({
+              recipientId: agentId,
+              messageId,
+              fingerprint: fingerprintRequest(request),
+              source,
+              text,
+              unarchive: false,
+            });
+          },
+        });
+      },
+    });
   }
   private attachFileCopySender(agentManager: AgentManager): () => void {
     if (!this.fileCopies) return () => undefined;
@@ -1557,6 +1612,7 @@ export class VoiceAssistantWebSocketServer {
       checkoutDiffManager,
     });
     this.scheduleService = requiredServices.scheduleService;
+    this.smallCopies = new SmallCopies({ paseoHome, logger: this.logger });
     this.liveHeartbeats = createLiveHeartbeatsBackend({
       scheduleService: this.scheduleService,
       onError: (err) => this.logger.error({ err }, "Failed to emit live heartbeats update"),
@@ -1677,6 +1733,13 @@ export class VoiceAssistantWebSocketServer {
     void this.scriptJobs.start().catch((err) => {
       this.logger.warn({ err }, "Failed to restore script jobs");
     });
+    this.runEnds = this.terminalManager
+      ? createRunEnds({
+          terminals: this.terminalManager,
+          logger: this.logger.child({ module: "run-ends" }),
+        })
+      : null;
+    this.runTells = this.createRunTells();
     const usageStorePath = resolveUsageStorePath(wsConfig.usageStorePath);
     this.usageStore = new UsageStoreReader(usageStorePath);
     this.usageTaps = new UsageTapWriter(usageStorePath);
@@ -2156,6 +2219,7 @@ export class VoiceAssistantWebSocketServer {
     this.archiveHeads.close();
     this.liveHeartbeats.close();
     this.connectedClientsNotifier.close();
+    await this.smallCopies.close();
     await this.agentMessages.close();
     this.detachFileCopySender();
     this.forkUpdates.stop();
@@ -2892,6 +2956,7 @@ export class VoiceAssistantWebSocketServer {
       agentQueue: this.agentQueue,
       archiveHeads: this.archiveHeads,
       liveHeartbeats: this.liveHeartbeats,
+      smallCopies: this.smallCopies,
       workspaceFileObserver: this.workspaceFileObserver,
       projectConfigStore: this.projectConfigStore,
       creationService: this.creationService,
@@ -2906,6 +2971,7 @@ export class VoiceAssistantWebSocketServer {
       fileSend: { service: this.fileSend, registry: this.fileDevices },
       forkUpdates: this.forkUpdates,
       scriptJobs: this.scriptJobs,
+      runTells: { service: this.runTells, runEnds: this.runEnds },
       spendTracker: this.spendTracker,
       isAgentFacing: options.isAgentFacing,
       usageStore: this.usageStore,
@@ -4111,6 +4177,8 @@ export class VoiceAssistantWebSocketServer {
         forkUpdates: true,
         // COMPAT(scriptJobs): fork-only, jobs scripts register on agents (docs/script-jobs.md).
         scriptJobs: true,
+        // COMPAT(runTells): fork-only, "Tell the agent when it ends" (docs/run-tells.md).
+        ...(this.runEnds ? { runTells: true } : {}),
         // COMPAT(spend): fork-only, spend page, spend warning and Pause (docs/spend.md).
         spend: true,
         // COMPAT(chatHold): fork-only, On hold for a main agent and its subagents (docs/pause.md).
@@ -4336,6 +4404,10 @@ export class VoiceAssistantWebSocketServer {
         directorySuggestionsIncludeIgnored: true,
         // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
         fileByteWrites: true,
+        // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29.
+        fileRangeReads: true,
+        // COMPAT(videoSmallCopies): added in v0.22.4, remove gate after 2027-06-29.
+        videoSmallCopies: true,
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
         providerUsageList: true,
         // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.
@@ -4477,6 +4549,8 @@ export class VoiceAssistantWebSocketServer {
         liveHeartbeats: true,
         // COMPAT(providerSubagentArchive): added in v0.23.0, remove gate after 2027-06-16.
         providerSubagentArchive: true,
+        // COMPAT(providerSubagentsStoredOnly): added after v0.22.4, remove gate after 2027-06-29.
+        providerSubagentsStoredOnly: true,
         daemonAccounts: true,
       },
     };
@@ -5908,7 +5982,9 @@ export class VoiceAssistantWebSocketServer {
     const durationMs = endMs - startMs;
     this.recordRequestLatency(message.message.type, durationMs);
 
-    if (durationMs >= SLOW_REQUEST_THRESHOLD_MS) {
+    // A part of a file takes as long as its link needs, and a playing video asks for hundreds.
+    const isFilePart = message.message.type === "file_explorer_request" && message.message.range;
+    if (durationMs >= SLOW_REQUEST_THRESHOLD_MS && !isFilePart) {
       const suspend = this.suspendGapDetector.measureOverlap(startMs, endMs);
       activeConnection.connectionLogger.warn(
         {

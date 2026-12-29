@@ -8,6 +8,7 @@ const BLINKING: IndicatorLoop = {
   keyframes: BLINK_OPACITIES.map((opacity) => ({ opacity, easing: "step-end" })),
   durationMs: BLINK_PERIOD_MS,
   phase: "shared",
+  standsAtMs: 0,
 };
 
 /** Web blink. The browser's compositor fades the dot; see `loop.web.ts`. */

@@ -1,3 +1,4 @@
+import { parseRunName } from "@getpaseo/protocol/command-run";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   array,
@@ -19,7 +20,6 @@ import {
   type CodeRunClient,
 } from "./runner";
 import { codeRunKey } from "./run-key";
-import { parseRunName } from "./run-name";
 import {
   forgetCodeRun,
   rememberCodeRun,
@@ -216,6 +216,19 @@ describe("a run's end", () => {
     expect(host.sent).toHaveLength(1);
     expect(host.sent[0]).toContain("\r(exit 130)\r");
     expect(host.sent[0]).not.toContain("\rnpm test\r");
+  });
+
+  it("does not type a command after the phone slept past its start", async () => {
+    const host = fakeHost([]);
+    const started = startCodeRun(startInput(host.client, "run-1"));
+    const outcome = expect(started).rejects.toThrow("not typed in time");
+    await vi.advanceTimersByTimeAsync(10);
+    vi.setSystemTime(Date.now() + 60_000);
+    host.print("PROMPT>");
+    await vi.advanceTimersByTimeAsync(10);
+    await outcome;
+    expect(host.sent).toEqual([]);
+    expect(useCodeRunStore.getState().records["run-1"]).toBeUndefined();
   });
 
   it("opens a new terminal for a re-run, under a name other devices can read", async () => {

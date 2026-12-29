@@ -44,6 +44,9 @@ export const workspaceReadsFromListAll = {
   async listArchived(this: ListingRegistry, query: ArchivedWorkspaceQuery) {
     return queryListed(this, (table) => table.readArchived(query));
   },
+  async listProjectIds(this: ListingRegistry, workspaceIds: readonly string[]) {
+    return queryListed(this, (table) => table.readProjectIds(workspaceIds));
+  },
   async listUntrusted(this: ListingRegistry) {
     return queryListed(this, (table) => table.readUntrusted());
   },
