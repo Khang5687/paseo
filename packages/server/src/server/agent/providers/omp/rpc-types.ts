@@ -19,7 +19,12 @@ export const OmpTextContentSchema = z
   .object({ type: z.literal("text"), text: z.string() })
   .passthrough();
 export const OmpThinkingContentSchema = z
-  .object({ type: z.literal("thinking"), thinking: z.string() })
+  .object({
+    type: z.literal("thinking"),
+    thinking: z.string(),
+    // Words for the user that the provider returned as a signed thinking block.
+    narration: z.boolean().optional().catch(undefined),
+  })
   .passthrough();
 export const OmpToolCallContentSchema = z
   .object({
@@ -60,6 +65,7 @@ const OmpAssistantMessageSchema = z
   .object({
     role: z.literal("assistant"),
     content: z.array(OmpAssistantContentSchema),
+    api: z.string().optional(),
     provider: z.string().optional(),
     model: z.string().optional(),
     responseId: z.string().optional(),
@@ -343,6 +349,7 @@ export const OmpSubagentProgressPayloadSchema = z
   .passthrough();
 
 const OmpContentIndexField = { contentIndex: z.number().optional() };
+const OmpNarrationMarkSchema = z.object({ narration: z.boolean().optional() }).passthrough();
 
 export const OmpAssistantMessageEventSchema = z.discriminatedUnion("type", [
   z
@@ -370,7 +377,19 @@ export const OmpAssistantMessageEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text_start"), ...OmpContentIndexField }).passthrough(),
   z.object({ type: z.literal("text_end"), ...OmpContentIndexField }).passthrough(),
   z.object({ type: z.literal("thinking_start"), ...OmpContentIndexField }).passthrough(),
-  z.object({ type: z.literal("thinking_end"), ...OmpContentIndexField }).passthrough(),
+  z
+    .object({
+      type: z.literal("thinking_end"),
+      ...OmpContentIndexField,
+      // Delta updates carry the ended block without its text, full updates the whole message.
+      block: OmpNarrationMarkSchema.optional().catch(undefined),
+      partial: z
+        .object({ content: z.array(OmpNarrationMarkSchema) })
+        .passthrough()
+        .optional()
+        .catch(undefined),
+    })
+    .passthrough(),
   z.object({ type: z.literal("toolcall_start"), ...OmpContentIndexField }).passthrough(),
   z.object({ type: z.literal("toolcall_end"), ...OmpContentIndexField }).passthrough(),
   z.object({ type: z.literal("done") }).passthrough(),
