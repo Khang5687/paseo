@@ -276,4 +276,29 @@ describe("markdown matcher patterns", () => {
     expect(check("https")("src/ENG-2.ts")).toBe(false);
     expect(check("https")("http://localhost/x")).toBe(false);
   });
+
+  it("compiles the pattern of Paseo's own links only when a link asks, and once", () => {
+    const { builtInLinkPattern } = prepareMarkdownSource("");
+    let compiled = 0;
+    vi.stubGlobal(
+      "RegExp",
+      new Proxy(RegExp, {
+        construct(target, args: ConstructorParameters<typeof RegExp>) {
+          if (args[0] === builtInLinkPattern) compiled += 1;
+          return new target(...args);
+        },
+      }),
+    );
+    try {
+      const { isBuiltInLink } = prepareMarkdownSource("A reply that grows", undefined, {
+        cache: false,
+      });
+      expect(compiled).toBe(0);
+      expect(isBuiltInLink("https://example.com")).toBe(true);
+      expect(isBuiltInLink("example")).toBe(false);
+      expect(compiled).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

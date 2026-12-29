@@ -159,8 +159,10 @@ function withMatcherPatterns(
  * keep the parsed tree alive.
  */
 function createBuiltInLinkCheck(builtInLinkPattern: string) {
-  const pattern = new RegExp(builtInLinkPattern);
-  return (text: string): boolean => pattern.test(text);
+  // Compiled on first use: the pattern is thousands of characters long, a reply that streams is
+  // adapted again for every arrival, and only text matchers ask.
+  let pattern: RegExp | undefined;
+  return (text: string): boolean => (pattern ??= new RegExp(builtInLinkPattern)).test(text);
 }
 
 function inlineCodePattern(inlineCodePaths: ReadonlySet<string>): RegExp {
