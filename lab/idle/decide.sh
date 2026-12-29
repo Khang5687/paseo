@@ -10,14 +10,14 @@ PIN=1234
 sleep 90 # Android's own first start still writes settings and shows things
 adb shell "wm size 1080x2376; wm density 480; input keyevent WAKEUP; wm dismiss-keyguard; input keyevent HOME"
 adb shell "settings put global stay_on_while_plugged_in 0; settings put system screen_off_timeout 30000; locksettings set-disabled false"
-is() { adb shell "dumpsys power | grep -m1 mWakefulness=" | tr -d '\r' | tr -d ' '; }
+is() { adb shell "dumpsys power 2> /dev/null | grep -m1 mWakefulness=" | tr -d '\r' | tr -d ' '; }
 
 # The owner's own Paseo, played by an earlier lab app under its name.
 adb install -g "$(find /tmp/theirs -name base.apk | head -1)" > /dev/null
 adb shell am start -W -n "$theirs/.MainActivity" > /dev/null
 sleep 25
 adb shell "input keyevent HOME; am force-stop $theirs"
-their_files() { adb shell "su 0 sh -c 'cd /data/data/$theirs && find . -type f | sort | xargs md5sum'" | md5sum; }
+their_files() { adb shell "su 0 sh -c 'cd /data/data/$theirs && find . -type f -print0 | sort -z | xargs -0 md5sum'" | md5sum; }
 before=$(their_files)
 echo "files of $theirs: $(adb shell "su 0 find /data/data/$theirs -type f" | wc -l)"
 
@@ -52,7 +52,7 @@ owner() {
 }
 judge() {
   log=$out/$1/control.log
-  if grep -qE "$2" "$log" && grep -q '^CLEAN' "$out/$1.log" && grep -q "$theirs as before" "$out/$1.log"; then said=PASS; else said=FAIL; fi
+  if grep -qE "$2" "$log" && grep -q '^CLEAN' "$out/$1.log" && grep -q "$theirs as before: .*lastUpdateTime" "$out/$1.log"; then said=PASS; else said=FAIL; fi
   echo "RUN $1: $said | $(grep -E '^(STOP|VERDICT|WAY BACK)' "$log" | cut -c1-260 | tr '\n' ';')"
   echo "   $(grep -E 'no key sent|asleep on Home|are back|as before|CLEAN' "$out/$1.log" | cut -c1-200 | tr '\n' ';')"
   echo "   at the end: $(is), brightness mode $(adb shell settings get system screen_brightness_mode | tr -d '\r'), app: $(adb shell pm list packages sh.paseo | tr -d '\r' | tr '\n' ' ')"
@@ -97,14 +97,15 @@ kill "$helper" "$other" 2> /dev/null
 adb disconnect 127.0.0.1:5555
 judge link '^STOP .*(gone, cable|no longer sees)'
 
-# 5. The order of the borrowed phone, a lock without a PIN: Shift keeps it lit, and the keyboard's window stays,
-# in turn for 5 s and for good (pretended).
+# 5. The order of the borrowed phone, a lock without a PIN: the app keeps the screen lit, nothing is skipped.
 adb shell locksettings clear --old "$PIN"
 adb shell locksettings set-disabled false
 touch /tmp/may-wake
 unset ORDER DIM
-GHOST=yes WAKE=/tmp/may-wake TO="now + 50 minutes" run borrowed
+WAKE=/tmp/may-wake TO="now + 50 minutes" run borrowed
 judge borrowed '^RETURN after screen off 600 s'
+# Seven ways back, each with a typed message and the sidebar opened and closed; no check failed.
+echo "borrowed: $(grep -c '^RETURN.*"arrived":true.*"sidebar":\[[1-9][0-9]*,0\]' "$out/borrowed/control.log") of 7 ways back whole, $(grep -cE '^(RETURN|CHECK).*(FAILED|"failed"|notTyped|notSwiped|"never")' "$out/borrowed/control.log") with a fault"
 grep -E '^(RETURN|CHECK|KEYBOARD)' "$out/borrowed/control.log" | cut -c1-330
 
 if [ "$(their_files)" = "$before" ]; then echo "every file of $theirs as before"; else echo "FAIL: files of $theirs changed"; fi

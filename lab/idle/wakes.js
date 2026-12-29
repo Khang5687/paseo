@@ -518,7 +518,11 @@ globalThis.__idle = commands;
 if (typeof document === "undefined") {
   const connect = () => {
     const socket = new PlainWebSocket("ws://localhost:6900");
-    socket.onopen = () => socket.send(JSON.stringify({ hello: true }));
+    socket.onopen = () => {
+      socket.send(JSON.stringify({ hello: true }));
+      // A borrowed phone goes dark after 30 s. This ends when the app is not to be seen, and changes no setting.
+      require("expo-keep-awake").activateKeepAwakeAsync("lab").catch((error) => console.warn("keep awake", error));
+    };
     socket.onclose = () => plainTimeout(connect, 1000);
     socket.onerror = () => {};
     socket.onmessage = async ({ data }) => {

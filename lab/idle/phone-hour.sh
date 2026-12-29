@@ -14,7 +14,7 @@
 set -uo pipefail
 export ANDROID_SERIAL=$1
 # What a rehearsal makes happen (a finger, another app, a stand-in for Google) never happens on a real phone.
-[[ $1 == emulator-* ]] || unset INTRUDER PLAY LEAST_MB GHOST
+[[ $1 == emulator-* ]] || unset INTRUDER PLAY LEAST_MB
 here=$(dirname "$(realpath "$0")")
 apks=$(realpath "$2")
 tree=$(realpath "$3")
@@ -22,7 +22,7 @@ mkdir -p "$4"
 out=$(realpath "$4")
 app=sh.paseo.lab
 # The Paseo its owner uses, never touched: what Android says about it is the same before and after.
-theirs=sh.paseo.debug
+his_app=sh.paseo.debug
 # The lab's own seed: fork main's has no streams in its list.
 seed=$here/../seed-app-speed.mjs
 [ -f "$seed" ] || seed=$here/../../packages/app/scripts/seed-app-speed.mjs
@@ -52,7 +52,7 @@ for build in ${BUILDS:-after before}; do
   [ -f "$apks/$build.apk" ] || { echo "missing: $apks/$build.apk"; exit 1; }
 done
 [ -f "$tree/packages/server/dist/scripts/supervisor-entrypoint.js" ] || { echo "$tree is not built"; exit 1; }
-their_app() { adb shell "dumpsys package $theirs 2> /dev/null | grep -E 'versionName=|lastUpdateTime='" | sort -u; }
+his_state() { adb shell "dumpsys package $his_app 2> /dev/null | grep -E 'versionName=|lastUpdateTime='" | sort -u; }
 volume() { adb shell cmd audio get-stream-volume 3 | sed -n 's/.*-> \([0-9]*\).*/\1/p'; }
 # Over Wi-Fi a lost link comes back only when asked for.
 reach() {
@@ -117,7 +117,7 @@ end() {
   # Names only: what stands in a setting is nobody's business here.
   settings | diff "$out/settings-before.txt" - | cut -d= -f1 | grep . || echo "settings as before"
   rm -f "$out/settings-before.txt"
-  if [ "$(their_app)" = "$their_before" ]; then echo "$theirs as before"; else echo "$theirs is NOT as before: $(their_app)"; fi
+  if [ "$(his_state)" = "$his_before" ]; then echo "$his_app as before: $(tr -s ' \r\n' ' ' <<< "${his_before:-not on this phone}")"; else echo "$his_app is NOT as before: $(his_state)"; fi
   adb shell "dumpsys battery | grep -E '^ *(level|temperature):'; grep MemAvailable /proc/meminfo; dumpsys power | grep mWakefulness=; ps -A | grep $app || echo 'the app does not run'"
   [ -z "$stays" ] || echo "still runs on the phone: $stays"
   date
@@ -152,7 +152,7 @@ if has_link; then
   exit 1
 fi
 if [ "$(adb shell "dumpsys media_session | grep -c 'state=PLAYING'" | tr -d '\r')" != 0 ]; then echo "something plays on this phone"; exit 1; fi
-their_before=$(their_app)
+his_before=$(his_state)
 settings > "$out/settings-before.txt"
 launcher=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
 launcher=${launcher%%/*}

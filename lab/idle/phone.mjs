@@ -31,13 +31,7 @@ const DENSITY = last(shell("wm density"), /(\d+)/g)[0] / 160;
 const swipe = (x1, y1, x2, y2, ms) => {
   const x = (value) => Math.round((value * WIDTH) / 540);
   const y = (value) => Math.round((value * HEIGHT) / 1200);
-  // The keyboard's window can stay a while after the keyboard is gone: a sideways swipe then goes above it.
-  let move = 0;
-  if (isPhone && y1 === y2 && isKeyboard(whoGetsLater(x(x1), y(y1)))) {
-    const above = [620, 500].find((height) => !isKeyboard(whoGets(x(x1), y(height))));
-    if (above) move = above - y1;
-  }
-  touch(x(x1), y(y1 + move), `input swipe ${x(x1)} ${y(y1 + move)} ${x(x2)} ${y(y2 + move)} ${ms}`);
+  touch(x(x1), y(y1), `input swipe ${x(x1)} ${y(y1)} ${x(x2)} ${y(y2)} ${ms}`);
 };
 const LAUNCHER = isPhone
   ? shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").trim().split("\n").at(-1).split("/")[0]
@@ -96,11 +90,7 @@ function press(...commands) {
 }
 /** The window that would get a finger here: something of another app can lie over ours without being in front. */
 const isKeyboard = (who) => /^\S+ InputMethod$/.test(who);
-/** Rehearsal only (GHOST): the keyboard's window stays, first for 5 s and then for good. */
-let ghosts = 0;
-let ghostUntil = 0;
 function whoGets(x, y) {
-  if (performance.now() < ghostUntil && y > HEIGHT * 0.6) return "pretended InputMethod";
   const dump = shell("dumpsys input");
   for (const [, name, config, region] of dump.matchAll(/^\s*\d+: name='?(.*?)'?, id=.*?inputConfig=(.*?), alpha=.*?touchableRegion=([^,]\S*)/gm)) {
     if (/NOT_VISIBLE|NOT_TOUCHABLE|\bSPY\b/.test(config)) continue;
@@ -179,7 +169,7 @@ const png = (width, height, kind, rows, level) => {
 const picture = (file) => {
   mustBeOurs();
   if (!isPhone) return writeFileSync(`${out}/${file}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
-  if (/mInputShown=true/.test(shell("dumpsys input_method"))) return;
+  if (isTyping()) return;
   const raw = gunzipSync(execFileSync("adb", ["exec-out", "screencap | gzip -1"], { maxBuffer: 1 << 27, timeout: 60_000 }));
   if (!screen().isOurs) return;
   const [width, height] = [raw.readUInt32LE(0), raw.readUInt32LE(4)];
@@ -225,20 +215,15 @@ function intrude(moment) {
   touch(x, y, `input tap ${x} ${y}`);
 }
 /**
- * The phone's screen goes dark after 30 s. A lone Shift, into our own app only, counts as use and does nothing there;
- * WAKEUP does not count while the screen is lit (seen on the Note 8). Changes no setting.
+ * The keyboard away before anything that needs it away. The screen stays lit because the test app asks Android for it
+ * (lab/idle/wakes.js), never by a key: a lone Shift brought the keyboard back.
  */
-let staysLit = false;
-const USED = "dumpsys power | grep mLastUserActivityTime | head -1";
-const KEEP_LIT = `${OURS}; ${USED}; ours; input keyevent SHIFT_LEFT; sleep 0.3; ${USED}`;
-function keepLit() {
-  // This process waits for it, so that no HOME of its own comes between the check and the Shift.
-  const said = shell(KEEP_LIT);
-  if (said.includes("NOT OURS")) stop("our app is not in front any more", said);
-  const [before, after] = [...said.matchAll(/=(\d+)/g)].map((match) => Number(match[1]));
-  if (!(after > before)) stop("cannot keep the screen lit", said);
+const isTyping = () => /mInputShown=true/.test(shell("dumpsys input_method"));
+async function hideKeyboard() {
+  if (!isTyping()) return;
+  press("input keyevent BACK");
+  await sleep(1500);
 }
-setInterval(() => staysLit && keepLit(), 10_000).unref();
 /** Lights the screen and takes the lock screen away, when nobody uses the phone. */
 let isStarting = true;
 /** Whether the steps that wake a dark screen in the middle of the run may be done: a file the parent's yes puts there. */
@@ -681,8 +666,11 @@ async function switches(variant) {
 }
 const place = async (start) => (await ask("where", { start }))[0] ?? null;
 /** On the borrowed phone by swipe: the button sits where messages of other apps drop down. */
-const openSidebar = async () =>
-  isPhone ? swipe(60, 900, 500, 900, 250) : tap((await ask("spot", { id: "menu-button" })) ?? (await place("menu-button")));
+const openSidebar = async () => {
+  if (!isPhone) return tap((await ask("spot", { id: "menu-button" })) ?? (await place("menu-button")));
+  await hideKeyboard();
+  swipe(60, 900, 500, 900, 250);
+};
 /** Whether the phone's order has typing in it (TYPES=no takes it out). */
 const TYPES = process.env.TYPES !== "no";
 /**
@@ -694,7 +682,8 @@ async function mayType(wasAt, file) {
   intrude("box");
   let who = "";
   let before = null;
-  const giveUp = Date.now() + 10_000;
+  // It took 9 to 10 s on GitHub's emulator, 6 on the Note 8.
+  const giveUp = Date.now() + 25_000;
   while (Date.now() < giveUp) {
     await sleep(700);
     const now = await askSoon("spot", { id: "message-input-root" });
@@ -720,7 +709,6 @@ async function checks(variant, client) {
     console.log("CHECK", variant, name, JSON.stringify(value));
     save();
   };
-  ghostUntil = 0;
   const shot = (name) => picture(`${variant}-${name}`);
   const drawn = async (run, wait = 1500) => {
     await sleep(4000);
@@ -812,7 +800,6 @@ async function checks(variant, client) {
     if (isPhone) wake();
     open();
     await sleep(3000);
-    staysLit = isPhone;
     return { clocks: await ask("clocks"), animations: await ask("animations") };
   });
   await step("sidebar after coming back", async () => {
@@ -907,7 +894,6 @@ async function returns(variant, client, onlyBuilt = false) {
   /** From the way back in: the chat with its news, words typed and sent, the sidebar, an animation. */
   const step = async (name, chat, words, enter, hasClocks = true) => {
     const row = { variant, part: `return: ${name}` };
-    ghostUntil = 0;
     // The first answer of a phone that slept for ten minutes may be slow: that is no fault.
     if (isPhone) shell("true");
     guard();
@@ -927,7 +913,6 @@ async function returns(variant, client, onlyBuilt = false) {
       };
       row.rightChat = await front();
       mustBeOurs();
-      staysLit = isPhone;
       const seen = await askSoon("shown", { words }, 40_000);
       row.newsMs = seen ? seen - at : "never";
       if (isHisTurn) await hisTurnOver();
@@ -944,6 +929,7 @@ async function returns(variant, client, onlyBuilt = false) {
       }
       shot(`${name.replace(/\W+/g, "-")}-back`);
       const write = async () => {
+        if (isPhone) await hideKeyboard();
         const box = await askSoon("spot", { id: "message-input-root" });
         tap({ x: box.x, y: box.y - 12 });
         await sleep(600);
@@ -981,7 +967,6 @@ async function returns(variant, client, onlyBuilt = false) {
         shot(`${name.replace(/\W+/g, "-")}-sent`);
         if (/mInputShown=true/.test(shell("dumpsys input_method"))) press("input keyevent BACK");
         await sleep(1500);
-        if (process.env.GHOST) ghostUntil = performance.now() + (ghosts++ % 2 === 0 ? 5000 : 1e9);
       };
       if (!isPhone) await write();
       else if (TYPES) await write().catch((error) => (row.notTyped = error.message.slice(0, 300)));
@@ -1039,7 +1024,6 @@ async function returns(variant, client, onlyBuilt = false) {
       const chat = chats[index % chats.length];
       await show(chat);
       ran = pid();
-      staysLit = false;
       press("input keyevent SLEEP");
       console.log("DARK for", seconds, "s", new Date().toISOString());
       const words = await news(chat, seconds * 1000);
@@ -1076,7 +1060,6 @@ async function returns(variant, client, onlyBuilt = false) {
   }
   for (const seconds of onlyBuilt || isPhone ? [] : [15, 120]) {
     await show(home);
-    staysLit = false;
     press("input keyevent SLEEP");
     const words = await news(home, seconds * 1000);
     await step(`screen off ${seconds} s`, home, words, wake);
@@ -1169,12 +1152,7 @@ const open = () => {
   mayEnter();
   shell(`am start -n ${APP}/.MainActivity > /dev/null`);
 };
-const away = () => {
-  // From here the screen stays lit for its own 30 s, counted from this Shift.
-  if (staysLit) keepLit();
-  staysLit = false;
-  press("input keyevent HOME");
-};
+const away = () => press("input keyevent HOME");
 const phoneClock = () => Number(shell("date +%s%3N"));
 
 function countFrames(variant) {
@@ -1193,7 +1171,6 @@ async function session(variant, client) {
   const stopChats = (chats) =>
     Promise.all(chats.map(({ agentId }) => client.cancelAgent(agentId).catch(() => {})));
 
-  staysLit = false;
   if (isSecure) await ready();
   mayEnter();
   shell(`pm uninstall ${APP} || true`);
@@ -1210,13 +1187,13 @@ async function session(variant, client) {
   const isThere = Promise.race([hello, sleep(90_000)]);
   if (!(await (isPhone ? mindPlay(isThere) : isThere))) throw new Error("the app never said hello");
   isStarting = false;
-  staysLit = isPhone;
   if (isPhone) {
     // Another Android may write its windows down differently: better known now than after ten minutes.
     mustBeOurs();
     const who = whoGets(WIDTH >> 1, HEIGHT >> 1);
     console.log("A finger would go to", who);
     if (who.startsWith("nobody")) stop("cannot read who gets a finger on this phone");
+    console.log("Keeps the screen lit:", /KEEP_SCREEN_ON/.test(shell(`dumpsys window ${APP}`)));
   }
   await sleep(4000);
   await ask("addHost", { serverId, endpoint: "localhost:6812" });
