@@ -212,7 +212,7 @@ export function changeAnswerFiles(input: {
 /**
  * Puts words he spoke behind the ones the answer holds now, in place of a pick. On a card he is
  * looking at (`typing`) they count like words he types; anywhere else they are a draft, because
- * he has not read them. Returns all the words the answer holds then.
+ * he has not read them.
  */
 export function addSpokenWords(input: {
   serverId: string;
@@ -222,7 +222,7 @@ export function addSpokenWords(input: {
   typing: boolean;
   /** The question he heard himself answer; without it, the wording this device holds now. */
   question?: AgentOpenQuestion;
-}): string {
+}): void {
   const { serverId, agentId, questionId, typing } = input;
   const current = findOpenQuestion(serverId, agentId, questionId);
   const state = useQuestionAnswerStore.getState();
@@ -242,7 +242,6 @@ export function addSpokenWords(input: {
       ...(typing || isTyping ? {} : { draft: true }),
     },
   });
-  return text;
 }
 
 /**

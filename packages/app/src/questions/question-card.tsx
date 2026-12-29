@@ -167,9 +167,9 @@ export function QuestionCard({
     },
     [answer, save],
   );
-  // The field comes back with these words in it. They count now, as words he types here do.
-  const handleSpoken = useCallback((text: string) => {
-    typedRef.current = text;
+  // They count now, as words he types here do. In a sheet the field can come back a render before
+  // `answer` has them, so `typedRef` keeps its value and the effect above fills the field in.
+  const handleSpoken = useCallback(() => {
     typedHereRef.current = true;
     setEditing(true);
   }, []);

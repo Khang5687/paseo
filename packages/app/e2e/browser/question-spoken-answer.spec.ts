@@ -47,7 +47,7 @@ async function openQuestions(page: Page, words: string) {
 }
 
 async function startTalking(page: Page) {
-  await page.getByTestId("open-question-Q104-text-mic").click();
+  await button(page, "Start dictation: Q104 · Sidebar order").click();
   // Two seconds of sound, so the readout has settled.
   await expect(page.getByTestId("dictation-bar").getByText("00:02")).toBeVisible();
 }
@@ -82,7 +82,7 @@ for (const { name, width, height, touch } of [
         await expect(mic).toBeInViewport({ ratio: 0.99 });
         // The mic makes the box no higher, and by touch the words do not raise the keyboard.
         expect((await field.boundingBox())?.height).toBe(before?.height);
-        await expect(field).toBeFocused({ focused: !touch });
+        await (touch ? expect(field).not.toBeFocused() : expect(field).toBeFocused());
         await page.screenshot({ path: info.outputPath("landed.png") });
 
         await page.getByTestId("open-questions-send").click();

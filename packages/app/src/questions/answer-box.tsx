@@ -43,8 +43,8 @@ export function AnswerBox({
   question: AgentOpenQuestion;
   /** A recording for this question runs, is being written out or waits on Retry. */
   isSpeaking: boolean;
-  /** Spoken words are in the answer; `text` is all it holds now. */
-  onSpoken: (text: string) => void;
+  /** Spoken words are in the answer. */
+  onSpoken: () => void;
 } & Omit<Parameters<typeof AnswerField>[0], "trailing" | "startsFocused">): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
@@ -78,7 +78,7 @@ export function AnswerBox({
   const mic = useMemo(
     () => (
       <AnswerMic
-        label={`${t("composer.input.startDictation")}: ${about}`}
+        label={`${t("composer.voice.startDictation")}: ${about}`}
         disabled={!isReady}
         onPress={handleSpeak}
         testID={`${testID}-mic`}

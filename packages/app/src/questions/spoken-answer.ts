@@ -117,26 +117,26 @@ export function restoreSpokenAnswers(): Promise<void> {
 }
 
 /**
- * Puts the words where he can use them: in the question's answer, and then returns all the words
- * that answer holds now; or in the chat's message box when the question is gone, and then null.
+ * Puts the words where he can use them: in the question's answer, and then returns true; or in the
+ * chat's message box when the question is gone.
  */
 export function landSpokenWords(
   target: DictationTarget,
   text: string,
   { isCardShown }: { isCardShown: boolean },
-): string | null {
+): boolean {
   const spoken = spokenAnswers.get(target.key);
   const words = text.trim();
-  if (!spoken || !words) return null;
+  if (!spoken || !words) return false;
   const { serverId, agentId, questionId, asked } = spoken;
   if (isGone(spoken)) {
     const line = formatAnswerLine(questionOf(spoken), { pick: false, text: words }, true);
     dictationStore.insert(buildDraftStoreKey({ serverId, agentId }), line, {
       kind: "question_closed",
     });
-    return null;
+    return false;
   }
-  return addSpokenWords({
+  addSpokenWords({
     serverId,
     agentId,
     questionId,
@@ -144,6 +144,7 @@ export function landSpokenWords(
     typing: isCardShown,
     question: asked,
   });
+  return true;
 }
 
 /** Answered, withdrawn or put on hold since, or its answer is on its way: no card takes words. */

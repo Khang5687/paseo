@@ -182,6 +182,6 @@ describe("a recording that failed", () => {
 });
 
 it("silence changes nothing", () => {
-  expect(landSpokenWords(target(), "  ", { isCardShown: true })).toBeNull();
+  expect(landSpokenWords(target(), "  ", { isCardShown: true })).toBe(false);
   expect(onCard()).toBeUndefined();
 });

@@ -20,16 +20,15 @@ export function SpokenAnswerBar({
   serverId: string;
   agentId: string;
   questionId: string;
-  /** The words are in the answer; `text` is all it holds now. */
-  onLanded?: (text: string) => void;
+  /** The words are in the answer. */
+  onLanded?: () => void;
 }): ReactElement {
   const target = spokenAnswerTarget({ serverId, agentId, questionId });
   // It starts nothing, so it mutes nothing.
   const dictation = useDictation({ target, serverId, muteAudioWhileDictating: false });
   const isOnScreen = useRetainedPanelActive();
   const receiveTranscript = useStableEvent((words: string) => {
-    const text = landSpokenWords(target, words, { isCardShown: true });
-    if (text !== null) onLanded?.(text);
+    if (landSpokenWords(target, words, { isCardShown: true })) onLanded?.();
   });
   useLayoutEffect(
     () => dictationStore.attachComposer(target, { isOnScreen, receiveTranscript }),

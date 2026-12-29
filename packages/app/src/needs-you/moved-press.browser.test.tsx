@@ -3,7 +3,7 @@ import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { Pressable, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -151,12 +151,14 @@ beforeEach(async () => {
   document.body.append(host);
   root = createRoot(host);
   root.render(
-    <SafeAreaProvider initialMetrics={METRICS}>
-      <ToastApiProvider api={toast}>
-        <PluginNeedsYouCounters />
-        <NeedsYouScreen />
-      </ToastApiProvider>
-    </SafeAreaProvider>,
+    <QueryClientProvider client={plugin.queryClient}>
+      <SafeAreaProvider initialMetrics={METRICS}>
+        <ToastApiProvider api={toast}>
+          <PluginNeedsYouCounters />
+          <NeedsYouScreen />
+        </ToastApiProvider>
+      </SafeAreaProvider>
+    </QueryClientProvider>,
   );
   await vi.waitFor(() => expect(host.querySelector('[data-testid="send-j"]')).not.toBeNull());
   await setTouch(true);
