@@ -56,6 +56,7 @@ import {
   useSharesPillRow,
   type ComposerPillRow,
 } from "./pill-styles";
+import { boundsOf } from "./bounds";
 import { usePillRowStart } from "./pill-row-start";
 import { PillRowTaps, usePillRowTap } from "./pill-row-taps";
 import { COMPOSER_STATUS_LINE_SLOP, useComposerStatusLine } from "./status-line";
@@ -120,9 +121,25 @@ export function ComposerTrackBar({
   const hasOnePill = pillCount === 1;
   const { showStart, scrollRef, touch } = usePillRowStart();
   const [taps] = useState(() => new PillRowTaps());
+  const roomRef = useRef<View>(null);
+  const pillsRef = useRef<View>(null);
+  const placeAtStart = useCallback((pill: View) => {
+    const room = boundsOf(roomRef.current);
+    const pills = boundsOf(pillsRef.current);
+    const place = boundsOf(pill);
+    return room && pills && place && { ...place, x: room.x + place.x - pills.x };
+  }, []);
   const pillRow = useMemo<ComposerPillRow>(
-    () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth, showStart, taps }),
-    [addPill, hasOnePill, pillsWidth, rowWidth, showStart, taps],
+    () => ({
+      addPill,
+      hasOnePill,
+      width: rowWidth,
+      pillsWidth,
+      showStart,
+      placeAtStart,
+      taps,
+    }),
+    [addPill, hasOnePill, pillsWidth, placeAtStart, rowWidth, showStart, taps],
   );
   const pills = <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>;
   return (
@@ -135,6 +152,7 @@ export function ComposerTrackBar({
     >
       <View ref={trackViewportRef} style={styles.trackViewport} pointerEvents="box-none">
         <View
+          ref={roomRef}
           style={[styles.trackRoom, statusLine && styles.trackRoomLine]}
           pointerEvents="box-none"
           onLayout={handleRowLayout}
@@ -157,6 +175,7 @@ export function ComposerTrackBar({
                   scrollEventThrottle={16}
                 >
                   <View
+                    ref={pillsRef}
                     style={[styles.track, statusLine && styles.trackLine]}
                     pointerEvents="box-none"
                     onLayout={isCompact ? handlePillsLayout : undefined}

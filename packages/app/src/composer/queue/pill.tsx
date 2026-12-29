@@ -1,18 +1,17 @@
 import {
   memo,
   useCallback,
-  useContext,
-  useEffect,
   useLayoutEffect,
   useMemo,
-  useRef,
   useState,
   type ReactElement,
   type RefObject,
 } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { withUnistyles } from "react-native-unistyles";
 import { useShallow } from "zustand/shallow";
+import Check from "lucide-react-native/icons/check";
 import Hourglass from "lucide-react-native/icons/hourglass";
 import ListEnd from "lucide-react-native/icons/list-end";
 import ListX from "lucide-react-native/icons/list-x";
@@ -20,13 +19,12 @@ import NotepadText from "lucide-react-native/icons/notepad-text";
 import Pause from "lucide-react-native/icons/pause";
 import Play from "lucide-react-native/icons/play";
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
-import { useAgentQueue, type AgentQueueModel } from "@/agent-queue";
+import { useAgentQueue, type AgentQueueModel, type AgentQueueSnapshot } from "@/agent-queue";
 import { selectQueueWaitsForCompaction } from "@/agent-stream/compaction/model";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
 import { paneContentToolbarIconSize, ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { PILL_ICON_SIZE } from "@/components/ui/pill";
 import type { SendBehavior } from "@/composer/input/state";
-import { ComposerPillRowContext } from "@/composer/pill-styles";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
@@ -35,22 +33,45 @@ import { useHostFeatureAvailability } from "@/runtime/host-features";
 import { useSessionStore, useSessionStreamStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
+import { litIconColorMapping } from "./flight-layer";
 import { useQueueMessageBox, type QueueMessageBox } from "./message-box";
+import { QueuePillFrame, useQueuePillMotion, type QueuePillMotion } from "./pill-motion";
 import { useSettledNotes } from "./settled-notes";
 import { useQueueTapGuard } from "./tap-guard";
 import { ComposerQueueTrack, useQueueRowPages } from "./track";
-import { presentQueue, queuePillText, type QueueRowView } from "./view";
+import { presentQueue, queuePillText, type QueuePillText, type QueueRowView } from "./view";
 
+const ThemedCheck = withUnistyles(Check);
 const ThemedHourglass = withUnistyles(Hourglass);
 const ThemedListEnd = withUnistyles(ListEnd);
 const ThemedListX = withUnistyles(ListX);
 const ThemedNotepadText = withUnistyles(NotepadText);
 const ThemedPause = withUnistyles(Pause);
 const ThemedPlay = withUnistyles(Play);
-const waitsIcon = <ThemedHourglass size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />;
-const queuedIcon = <ThemedListEnd size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />;
+
+/** The pill's icon in its own colour, and in the one that stands on the accent. */
+interface PillIcon {
+  resting: ReactElement;
+  lit: ReactElement;
+}
+const SENT_ICON: PillIcon = {
+  resting: <ThemedCheck size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />,
+  lit: <ThemedCheck size={PILL_ICON_SIZE} uniProps={litIconColorMapping} />,
+};
+const WAITS_ICON: PillIcon = {
+  resting: <ThemedHourglass size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />,
+  lit: <ThemedHourglass size={PILL_ICON_SIZE} uniProps={litIconColorMapping} />,
+};
+const QUEUED_ICON: PillIcon = {
+  resting: <ThemedListEnd size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />,
+  lit: <ThemedListEnd size={PILL_ICON_SIZE} uniProps={litIconColorMapping} />,
+};
+const PAUSED_ICON: PillIcon = {
+  resting: <ThemedPause size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />,
+  lit: <ThemedPause size={PILL_ICON_SIZE} uniProps={litIconColorMapping} />,
+};
 const notesIcon = <ThemedNotepadText size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />;
-const pausedIcon = <ThemedPause size={PILL_ICON_SIZE} uniProps={mutedIconColorMapping} />;
+const NO_ROWS: readonly QueueRowView[] = [];
 
 interface ComposerQueuePillProps {
   serverId: string;
@@ -88,7 +109,12 @@ function AvailableQueuePill({
   const settledNotes = useSettledNotes(notes, queue.status !== "loading");
   const everyRow = useMemo(() => [...rows, ...notes], [notes, rows]);
   const allowsPress = useQueueTapGuard(everyRow);
-  useShowOwnMessage(rows, queue.busy);
+  const motion = useQueuePillMotion({
+    serverId,
+    agentId,
+    queue,
+    rows: holds === "messages" ? rows : NO_ROWS,
+  });
   const pages = useQueueRowPages({
     box,
     serverId,
@@ -119,54 +145,36 @@ function AvailableQueuePill({
   );
   const hasFailed = queue.status === "error";
   const wasRefused = isPaused && queue.heldReason !== null;
-  const isShown =
+  const hasList =
     holds === "messages"
       ? rows.length > 0 || (hasFailed && notes.length === 0)
       : rows.length === 0 && settledNotes.length > 0;
   const [isOpen, setIsOpen] = useState(false);
-  const hasLeftOpen = isOpen && !isShown;
+  const hasLeftOpen = isOpen && !hasList;
   // A second tap on Send now would press what the sheet covered, such as Stop.
   useLayoutEffect(() => {
     if (!hasLeftOpen) return;
     box.current?.onListLeft();
     setIsOpen(false);
   }, [box, hasLeftOpen]);
-  if (!isShown) return null;
+  // Emptied, it says so for a moment more, and opens nothing.
+  const { isEmptied } = motion;
+  if (!hasList && !isEmptied) return null;
 
-  let icon = holds === "notes" ? notesIcon : queuedIcon;
-  if (isPaused) icon = pausedIcon;
-  else if (view.notice) icon = waitsIcon;
-  const mark = wasRefused ? ({ bucket: "failed" } as const) : { bucket: null, icon };
-  let segment: ComposerTrackPillSegment;
-  let title: string;
-  if (holds === "notes") {
-    title = t("composer.queue.notesHeader", { count: settledNotes.length });
-    segment = {
-      ...mark,
-      text: t("composer.queue.notesPill", { count: settledNotes.length }),
-    };
-  } else if (rows.length === 0) {
-    title = t("composer.queue.title");
-    segment = { bucket: "failed", text: t("composer.queue.loadFailed") };
-  } else {
-    title = t("composer.queue.header", { count: rows.length });
-    const { text, shared } = queuePillText(rows, queue, t);
-    segment = {
-      ...mark,
-      text,
-      shared: { text: shared },
-    };
-  }
-  return (
+  const { title, segment, testID, messages } =
+    holds === "notes"
+      ? describeNotes(settledNotes.length, queue, t)
+      : describeMessages({ rows, queue, notice: view.notice, motion, t });
+  const pill = (
     <ComposerTrackPill
       segments={[segment]}
       panelTitle={title}
       panelStatus={null}
       panelTrailing={controls}
-      testID={holds === "messages" ? "composer-queue-pill" : "composer-queue-notes-pill"}
+      testID={testID}
       pages={pages}
-      open={isOpen}
-      onOpenChange={setIsOpen}
+      open={isOpen && hasList}
+      onOpenChange={isEmptied ? undefined : setIsOpen}
       ownScroll
     >
       <ComposerQueueTrack
@@ -184,6 +192,104 @@ function AvailableQueuePill({
       />
     </ComposerTrackPill>
   );
+  if (!messages) return pill;
+  return (
+    <QueuePillFrame
+      motion={motion}
+      isHidden={messages.isHidden}
+      isLeaving={isEmptied && motion.isSent}
+      litIcon={messages.icon.lit}
+      text={messages.text}
+    >
+      {pill}
+    </QueuePillFrame>
+  );
+}
+
+interface PillLook {
+  title: string;
+  segment: ComposerTrackPillSegment;
+  testID: string;
+  /** What the frame of his messages' pill needs. */
+  messages: { icon: PillIcon; text: QueuePillText; isHidden: boolean } | null;
+}
+
+function describeNotes(count: number, queue: AgentQueueSnapshot, t: TFunction): PillLook {
+  const icon = queue.held ? PAUSED_ICON.resting : notesIcon;
+  const wasRefused = queue.held && queue.heldReason !== null;
+  return {
+    title: t("composer.queue.notesHeader", { count }),
+    segment: {
+      ...(wasRefused ? { bucket: "failed" } : { bucket: null, icon }),
+      text: t("composer.queue.notesPill", { count }),
+    },
+    testID: "composer-queue-notes-pill",
+    messages: null,
+  };
+}
+
+interface QueuedMessages {
+  rows: readonly QueueRowView[];
+  queue: AgentQueueSnapshot;
+  notice: string | null;
+  motion: QueuePillMotion;
+  t: TFunction;
+}
+
+function describeMessages(input: QueuedMessages): PillLook {
+  const { rows, queue, motion, t } = input;
+  const messages = presentMessages(input);
+  const { icon, text } = messages;
+  const segment = { text: text.text, shared: { text: text.shared } };
+  if (motion.isEmptied) {
+    return {
+      title: "",
+      segment: { ...segment, bucket: null, icon: icon.resting },
+      testID: "composer-queue-emptied",
+      messages,
+    };
+  }
+  const testID = "composer-queue-pill";
+  if (rows.length === 0) {
+    return {
+      title: t("composer.queue.title"),
+      segment: { bucket: "failed", text: t("composer.queue.loadFailed") },
+      testID,
+      messages,
+    };
+  }
+  const wasRefused = queue.held && queue.heldReason !== null;
+  return {
+    title: t("composer.queue.header", { count: rows.length }),
+    segment: {
+      ...segment,
+      ...(wasRefused ? { bucket: "failed" } : { bucket: null, icon: icon.resting }),
+    },
+    testID,
+    messages,
+  };
+}
+
+/** A message on its way to the pill counts when it lands. */
+function presentMessages({
+  rows,
+  queue,
+  notice,
+  motion: { flying, isSent, isEmptied, lastText },
+  t,
+}: QueuedMessages): { icon: PillIcon; text: QueuePillText; isHidden: boolean } {
+  const counted = flying === null ? rows : rows.filter(({ id }) => id !== flying);
+  if (counted.length === 0 && isSent) {
+    const text = t("composer.queue.sentPill");
+    return { icon: SENT_ICON, text: { text, shared: text }, isHidden: false };
+  }
+  let icon = QUEUED_ICON;
+  if (queue.held) icon = PAUSED_ICON;
+  else if (notice) icon = WAITS_ICON;
+  if (isEmptied && lastText) return { icon, text: lastText, isHidden: false };
+  // The first message has no pill to show yet, only the pill's place.
+  const isHidden = counted.length === 0 && rows.length > 0;
+  return { icon, text: queuePillText(isHidden ? rows : counted, queue, t), isHidden };
 }
 
 /** The queue in his words: whose message each row is, and what holds it. */
@@ -195,7 +301,7 @@ function useQueueView({
 }: {
   serverId: string;
   agentId: string;
-  queue: ReturnType<typeof useAgentQueue>["queue"];
+  queue: AgentQueueSnapshot;
   sendBehavior: SendBehavior;
 }) {
   const { t } = useTranslation();
@@ -240,18 +346,6 @@ function selectSenderTitles(items: readonly PaseoAgentQueueItem[], hostId: strin
     }
     return titles;
   };
-}
-
-/** What he queues here shows at once, however far he had swiped the row. */
-function useShowOwnMessage(rows: readonly QueueRowView[], busy: ReadonlySet<string>): void {
-  const showStart = useContext(ComposerPillRowContext)?.showStart;
-  const known = useRef<ReadonlySet<string>>(new Set(rows.map((row) => row.id)));
-  useEffect(() => {
-    // Only a message on its way from this device is new and busy at the same time.
-    const isQueuedHere = rows.some((row) => !known.current.has(row.id) && busy.has(row.id));
-    known.current = new Set(rows.map((row) => row.id));
-    if (isQueuedHere) showStart?.();
-  }, [busy, rows, showStart]);
 }
 
 function QueueControls({

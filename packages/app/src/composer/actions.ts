@@ -721,6 +721,8 @@ export async function enqueueComposerAgentMessage(
   > & {
     activeTurnBehavior?: DispatchComposerAgentMessageInput["activeTurnBehavior"];
     onProviderSwitchQueued?: () => void;
+    /** Told right before the queue shows the message. */
+    onShowInQueue?: (messageId: string) => void;
   },
 ): Promise<string | null> {
   const activeTurnBehavior: AgentActiveTurnBehavior = input.activeTurnBehavior ?? "queue";
@@ -731,6 +733,7 @@ export async function enqueueComposerAgentMessage(
     format: input.attachmentSubmitFormat,
   });
   const messageId = generateMessageId();
+  if (input.client?.sync) input.onShowInQueue?.(messageId);
   let optimistic = showInQueue(input, { messageId, text: shownText, wirePayload });
   const finalText = input.finalText?.then((words) => {
     if (words !== trimmed) {

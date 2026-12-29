@@ -246,6 +246,8 @@ import { useWaitingRunResults, waitingRunMessages } from "@/composer/run-results
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerPermissionNote } from "@/composer/permission-note";
 import { returnToPlaceInQueue } from "@/composer/queue/actions";
+import { QueueFlightLayer } from "@/composer/queue/flight-layer";
+import { QueueFlightsContext } from "@/composer/queue/flights";
 import { useOfferMessageBox } from "@/composer/queue/message-box";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
 import { withoutRequestDetails } from "@/utils/error-messages";
@@ -2103,6 +2105,7 @@ function ComposerContentImpl({
     supportsQueue,
   );
   const hasAgent = agentState.status !== null;
+  const queueFlights = useContext(QueueFlightsContext);
 
   const enqueueMessage = useCallback(
     async (
@@ -2134,6 +2137,7 @@ function ComposerContentImpl({
         outbox: createComposerOutbox(serverId, targetAgentId, createSendingBox(letGo)),
         waitForAgentArchiveSettled: () =>
           getHostRuntimeStore().whenAgentArchiveSettled(serverId, targetAgentId),
+        onShowInQueue: queueFlights?.queued,
         // The host owns the switch now. A choice made since then stays staged.
         onProviderSwitchQueued: () => {
           if (sent) settleStagedProviderSwitch(serverId, targetAgentId, sent);
@@ -2145,7 +2149,7 @@ function ComposerContentImpl({
         (error) => console.warn("[Composer] Failed to move the edited message back", error),
       );
     },
-    [canMoveQueued, client, createSendingBox, serverId, supportsForgeSearch],
+    [canMoveQueued, client, createSendingBox, queueFlights, serverId, supportsForgeSearch],
   );
 
   const sendMessageWithContent = useCallback(
@@ -2613,6 +2617,7 @@ function ComposerContentImpl({
         onAlreadySending: handleQueuedMessageAlreadySending,
         onError: handleQueueError,
         onListLeft: sendTapGuard.coverLeft,
+        readSendButton: () => messageInputRef.current?.getSendButton() ?? null,
       }),
       [
         handleQueueError,
@@ -3313,6 +3318,7 @@ function ComposerContentImpl({
         sendShortcut={appSettings.sendShortcut}
         muteAudioWhileDictating={appSettings.muteAudioWhileDictating}
         onQueue={supportsQueue ? stableHandleQueue : undefined}
+        isSendQueued={agentCompacts || (Boolean(stagedSwitch) && isAgentRunning)}
         onSubmitLoadingPress={submitLoadingPressHandler}
         sendTapGuard={sendTapGuard}
         onKeyPress={stableHandleCommandKeyPress}
@@ -3441,6 +3447,7 @@ function ComposerContentImpl({
                 {pluginAttachments.picker}
               </AutocompleteAnchor>
             </ComposerInputCap>
+            <QueueFlightLayer />
           </View>
         </View>
       </View>

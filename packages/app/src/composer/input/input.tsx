@@ -255,6 +255,8 @@ export interface MessageInputProps {
   muteAudioWhileDictating: boolean;
   /** Callback for queue button when agent is running */
   onQueue?: (payload: MessagePayload) => void;
+  /** The host queues what Send sends now, whatever the send behavior. */
+  isSendQueued?: boolean;
   /** Optional handler used when submit button is in loading state. */
   onSubmitLoadingPress?: () => void;
   /** Told when the Send button sends, so what takes its place can ignore the rest of that press. */
@@ -298,6 +300,8 @@ export interface MessageInputRef {
   finishWord: (pressedAt: number) => Promise<string> | null;
   /** Does what the Send button does, when it could be pressed. */
   submit: () => void;
+  /** The place of Send, which Stop and Voice mode take in turn. */
+  getSendButton: () => View | null;
   /** Marks the draft as spoken, as if its text came from the message box mic. */
   markSpoken: () => void;
 }
@@ -1293,6 +1297,7 @@ interface ResolvedMessageInputProps {
   sendShortcut: SendShortcut;
   muteAudioWhileDictating: boolean;
   onQueue: ((payload: MessagePayload) => void) | undefined;
+  isSendQueued: boolean;
   onSubmitLoadingPress: (() => void) | undefined;
   sendTapGuard: MessageInputProps["sendTapGuard"];
   onKeyPressCallback: ((event: ComposerKeyPressEvent) => boolean) | undefined;
@@ -1350,6 +1355,7 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     sendShortcut: props.sendShortcut,
     muteAudioWhileDictating: props.muteAudioWhileDictating,
     onQueue: props.onQueue,
+    isSendQueued: props.isSendQueued ?? false,
     onSubmitLoadingPress: props.onSubmitLoadingPress,
     sendTapGuard: props.sendTapGuard,
     onKeyPressCallback: props.onKeyPress,
@@ -1399,6 +1405,20 @@ function shouldShowFullscreenControl(
   return compact && !readOnly && !overlayVisible && renderedLines > 2;
 }
 
+/** A tap on Send puts the message in the queue. */
+function doesTapQueue({
+  onQueue,
+  isSendQueued,
+  isAgentRunning,
+  defaultSendBehavior,
+}: Pick<
+  ResolvedMessageInputProps,
+  "onQueue" | "isSendQueued" | "isAgentRunning" | "defaultSendBehavior"
+>): boolean {
+  if (!onQueue) return false;
+  return isSendQueued || (isAgentRunning && defaultSendBehavior === "queue");
+}
+
 export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
   function MessageInput(props, ref) {
     const {
@@ -1440,6 +1460,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       sendShortcut,
       muteAudioWhileDictating,
       onQueue,
+      isSendQueued,
       onSubmitLoadingPress,
       sendTapGuard,
       onKeyPressCallback,
@@ -1493,6 +1514,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     hasLiveTextRef.current = hasLiveText;
     const rootRef = useRef<View | null>(null);
     const inputWrapperRef = useRef<View | null>(null);
+    const sendButtonRef = useRef<View | null>(null);
     const textInputRef = useRef<PromptEditorHandle | null>(null);
     const isInputFocusedRef = useRef(false);
     const focusIntentRef = useRef(false);
@@ -1656,6 +1678,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       submit: () => {
         if (!isSendButtonDisabled) handleDefaultSendAction();
       },
+      getSendButton: () => sendButtonRef.current,
       markSpoken: () => {
         spokenDrafts.add(voiceTargetKey);
       },
@@ -2038,16 +2061,20 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       pressSend(handleAlternateSendAction, event);
     });
 
+    const tapQueues = doesTapQueue({ onQueue, isSendQueued, isAgentRunning, defaultSendBehavior });
     // The button only. Enter leaves no finger over the button that takes the place of Send.
     const handleSendPress = useMemo(() => {
       const press = (event: GestureResponderEvent) => {
         if (sendTapGuard?.allowsSend() === false) return;
         sendTapGuard?.sent();
+        if (tapQueues && supportsTouchHaptics) {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
         pressSend(handleDefaultSendAction, event);
       };
       // A phone's keyboard may put words back in the box between the two taps of a double tap.
       return isNative && sendTapGuard ? sendTapGuard.guardPress(press) : press;
-    }, [handleDefaultSendAction, pressSend, sendTapGuard]);
+    }, [handleDefaultSendAction, pressSend, sendTapGuard, tapQueues]);
 
     const handlePaste = useComposerPaste({
       documentKey: textReplacement.documentKey,
@@ -2533,7 +2560,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
               {/* Stop, or a Send that needs no words, takes the trailing disc; what it replaced
                   stays beside it. */}
               {besidePrimaryContent}
-              <View style={styles.trailingDisc}>{sendButton}</View>
+              <View ref={sendButtonRef} style={styles.trailingDisc}>
+                {sendButton}
+              </View>
             </View>
           </View>
         </>

@@ -9,18 +9,22 @@ import {
   integer,
   nat,
 } from "fast-check";
-import { act } from "react";
+import { act, useEffect } from "react";
 import { View } from "react-native";
 import type * as KeyboardControllerModule from "react-native-keyboard-controller";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { setComfortParts } from "@/appearance/comfort";
+import { NO_COMFORT_PARTS } from "@/appearance/comfort/settings";
 import type * as AgentQueueModule from "@/agent-queue";
 import type { AgentQueueModel, AgentQueueSnapshot } from "@/agent-queue";
 import { ComposerStatusLine } from "@/composer/status-line";
 import { ComposerTrackBar, ComposerTrackPill } from "@/composer/tracks";
 import { useSessionStore } from "@/stores/session-store";
 import { find, mountInApp, press, unmountFromApp } from "@/test/mount-in-app";
-import { QueueMessageBoxProvider, useOfferMessageBox } from "./message-box";
+import { QueueFlightLayer } from "./flight-layer";
+import type { QueueFlights } from "./flights";
+import { QueueMessageBoxProvider, useOfferMessageBox, useQueueFlights } from "./message-box";
 import { ComposerQueuePill } from "./pill";
 import { NOTE_SETTLE_MS } from "./settled-notes";
 
@@ -140,13 +144,24 @@ const MESSAGE_BOX = {
     throw error;
   },
   onListLeft: listLeft,
+  readSendButton: () => find<HTMLElement>("send-button") as unknown as View | null,
 };
 const OTHER_PILL = [{ bucket: "running" as const, text: "a pill that takes its room" }];
 const BOX_STYLE = { height: 120 };
+const SEND_STYLE = { position: "absolute", right: 8, bottom: 8, width: 32, height: 32 } as const;
+let flights: QueueFlights;
 
 function MessageBox() {
   useOfferMessageBox(MESSAGE_BOX);
-  return <View style={BOX_STYLE} />;
+  const ofThisChat = useQueueFlights();
+  useEffect(() => {
+    flights = ofThisChat;
+  }, [ofThisChat]);
+  return (
+    <View style={BOX_STYLE}>
+      <View style={SEND_STYLE} testID="send-button" />
+    </View>
+  );
 }
 
 function OtherPills({ count }: { count: number }) {
@@ -168,6 +183,7 @@ function Chat({ others }: { others: number }) {
         </ComposerTrackBar>
       </ComposerStatusLine>
       <MessageBox />
+      <QueueFlightLayer />
     </QueueMessageBoxProvider>
   );
 }
@@ -602,8 +618,11 @@ async function swipeRowAway(): Promise<HTMLElement> {
   expect(row.scrollLeft).toBeGreaterThan(100);
   return row;
 }
-const queueHere = (rest: PaseoAgentQueueItem[] = []) =>
-  hold([...rest, message(0)], { busy: new Set(["message-0"]) });
+/** What the message box does when he sends a message to the queue. */
+function queueHere(rest: PaseoAgentQueueItem[] = [], own = message(0)) {
+  flights.queued(own.id);
+  return hold([...rest, own], { busy: new Set([own.id]) });
+}
 
 test("the row goes back to its start when he queues, not for a note or another device", async () => {
   const row = await swipeRowAway();
@@ -611,8 +630,8 @@ test("the row goes back to its start when he queues, not for a note or another d
   await hold(others);
   expect(row.scrollLeft).toBeGreaterThan(100);
   await queueHere(others);
-  // Counted at his tap: the host has not answered yet.
-  expect(pillText()).toBe("2 queued");
+  // The host has not answered yet.
+  await expect.poll(pillText).toBe("2 queued");
   await expect.poll(() => row.scrollLeft).toBe(0);
 });
 
@@ -635,4 +654,166 @@ test("the row never moves under his finger", async () => {
   expect(row.scrollLeft).toBeGreaterThan(100);
   row.dispatchEvent(new TouchEvent("touchend", { bubbles: true, changedTouches: [touch] }));
   expect(row.scrollLeft).toBeGreaterThan(100);
+});
+
+const frame = () => find("composer-queue-pill-frame")!;
+const flying = () => document.querySelectorAll('[data-testid="composer-queue-flight"]');
+const isLit = () => find("composer-queue-pill-light") !== null;
+const emptiedText = () => find("composer-queue-emptied")?.textContent ?? null;
+const deliver = (...ids: string[]) =>
+  act(async () =>
+    useSessionStore
+      .getState()
+      .setAgentStreamState(SERVER_ID, "chat", { deliveredQueueMessageIds: ids }),
+  );
+const dispatching = (index: number) => message(index, { state: "dispatching" });
+
+test("his first message goes from Send to the pill's place, and the pill shows when it is there", async () => {
+  await screenOf(360, 792);
+  await showChat([], 1);
+  await queueHere();
+  expect(getComputedStyle(frame()).opacity).toBe("0");
+  await expect.poll(() => flying().length, { interval: 5 }).toBe(1);
+  const copy = flying()[0]!;
+  expect(copy.textContent).toBe("Message 0");
+  // It ends where the pill is: only the way there moves it.
+  const [flight] = copy.getAnimations();
+  const { duration } = flight!.effect!.getTiming();
+  flight!.pause();
+  flight!.currentTime = 0;
+  const send = find("send-button")!.getBoundingClientRect();
+  expect(copy.getBoundingClientRect().right).toBeCloseTo(send.right, 0);
+  flight!.currentTime = Number(duration) - 0.01;
+  const place = frame().getBoundingClientRect();
+  expect(copy.getBoundingClientRect().x).toBeCloseTo(place.x, 0);
+  expect(copy.getBoundingClientRect().y).toBeCloseTo(place.y, 0);
+
+  await expect.poll(() => getComputedStyle(frame()).opacity).toBe("1");
+  expect(isLit()).toBe(true);
+  await expect.poll(() => flying().length).toBe(0);
+  await expect.poll(isLit, { timeout: 4_000 }).toBe(false);
+});
+
+test("the pill counts a message when it lands, not when he taps", async () => {
+  await screenOf(360, 792);
+  await showChat([message(5)]);
+  await queueHere([message(5)]);
+  expect(pillText()).toBe("Next: Message 5");
+  await expect.poll(() => flying().length, { interval: 5 }).toBe(1);
+  expect(pillText()).toBe("Next: Message 5");
+  await expect.poll(pillText).toBe("2 queued");
+  expect(isLit()).toBe(true);
+});
+
+test("a second message in a hurry ends the first one's way, so two never fly", async () => {
+  await screenOf(360, 792);
+  await showChat([]);
+  let most = 0;
+  const watch = new MutationObserver(() => {
+    most = Math.max(most, flying().length);
+  });
+  watch.observe(document.body, { childList: true, subtree: true });
+  onTestFinished(() => watch.disconnect());
+  await queueHere();
+  await expect.poll(() => flying().length, { interval: 5 }).toBe(1);
+  await queueHere([message(0)], message(1));
+  // The first is there at once.
+  expect(getComputedStyle(frame()).opacity).toBe("1");
+  expect(pillText()).toBe("Next: Message 0");
+  await expect.poll(pillText).toBe("2 queued");
+  expect(most).toBe(1);
+});
+
+test("with less motion the message is in the pill at once, in colour", async () => {
+  setComfortParts({ ...NO_COMFORT_PARTS, lessMotion: true });
+  onTestFinished(() => act(() => setComfortParts(NO_COMFORT_PARTS)));
+  await screenOf(360, 792);
+  await showChat([]);
+  await queueHere();
+  expect(pillText()).toBe("Next: Message 0");
+  expect(getComputedStyle(frame()).opacity).toBe("1");
+  expect(isLit()).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(flying()).toHaveLength(0);
+  expect(getComputedStyle(frame().firstElementChild!).transform).toMatch(
+    /^(none|matrix\(1, 0, 0, 1, 0, 0\))$/,
+  );
+});
+
+test("only what he queues here stands out: not a queue that was there, another device, or a note", async () => {
+  await screenOf(360, 792);
+  await showChat([message(0)]);
+  expect(isLit()).toBe(false);
+  await hold([message(0), message(1)]);
+  await hold([message(0), message(1), finishNotice(2), scriptNote(3)]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(flying()).toHaveLength(0);
+  expect(isLit()).toBe(false);
+});
+
+test("the pill says Sent when the agent took the last message, and then goes", async () => {
+  await screenOf(360, 792);
+  await showChat([dispatching(0)]);
+  await deliver("message-0");
+  expect(emptiedText()).toBe("Sent");
+  expect(isLit()).toBe(true);
+  await hold([]);
+  expect(emptiedText()).toBe("Sent");
+  await press("composer-queue-emptied");
+  expect(find("composer-queue-panel")).toBeNull();
+  await expect.poll(emptiedText, { timeout: 4_000 }).toBeNull();
+});
+
+test("the queue may let go of a message a moment before the chat shows it", async () => {
+  await screenOf(360, 792);
+  await showChat([dispatching(0)]);
+  await hold([]);
+  // No gap, and no claim yet.
+  expect(emptiedText()).toBe("Next: Message 0");
+  expect(isLit()).toBe(false);
+  await deliver("message-0");
+  expect(emptiedText()).toBe("Sent");
+});
+
+test("a message that went anywhere but to the agent is never Sent", async () => {
+  await screenOf(360, 792);
+  // He took it back, or its send failed.
+  await showChat([message(0)]);
+  await hold([message(0)], { busy: new Set(["message-0"]) });
+  await hold([]);
+  expect(emptiedText()).toBeNull();
+  // His other device took it away, or the host gave up on it.
+  for (const item of [message(1), dispatching(2)]) {
+    await hold([item]);
+    await hold([]);
+    expect(emptiedText()).not.toBe("Sent");
+    await expect.poll(emptiedText).toBeNull();
+  }
+  // It went out while this chat was out of sight.
+  await hold([message(3)], { status: "stale" });
+  await deliver("message-3");
+  await hold([]);
+  expect(emptiedText()).toBeNull();
+});
+
+test("with more waiting the number goes down, in colour", async () => {
+  await screenOf(360, 792);
+  await showChat([dispatching(0), message(1), message(2)]);
+  expect(pillText()).toBe("3 queued");
+  await deliver("message-0");
+  expect(pillText()).toBe("2 queued");
+  expect(isLit()).toBe(true);
+  expect(emptiedText()).toBeNull();
+});
+
+test("a screen reader hears that the message is in the queue, and that it went", async () => {
+  await screenOf(360, 792);
+  await showChat([message(5)]);
+  const said = () => find("composer-queue-said")?.textContent;
+  await queueHere([message(5)]);
+  await expect.poll(said).toBe("Queued, 2 waiting");
+  expect(document.activeElement).toBe(document.body);
+  await hold([dispatching(0)]);
+  await deliver("message-0");
+  await expect.poll(said).toBe("Sent");
 });
