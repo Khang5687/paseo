@@ -101,7 +101,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
     borderRadius: theme.borderRadius.sm,
     borderWidth: 1,
-    borderColor: theme.colors.borderAccent,
+    borderColor: theme.colors.borderControl,
     alignItems: "center",
     justifyContent: "center",
   },
