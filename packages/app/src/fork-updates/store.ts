@@ -247,7 +247,12 @@ export async function cancelForkDownload(): Promise<void> {
   if (!target?.url || !apkDownloader) return;
   cancelledPath = target.apkPath;
   set({ download: { kind: "waitingTap" } });
-  await apkDownloader.removeExcept(null, target.url).catch(() => 0);
+  await apkDownloader.removeExcept(null, target.url).catch(warnApkRemovalFailed);
+}
+
+/** A failed removal leaves installers on the phone; the console is the only place that says why. */
+function warnApkRemovalFailed(error: unknown): void {
+  console.warn("[fork-updates] Removing old APK downloads failed", error);
 }
 
 async function choosePhoneStep(target: PhoneDownloadTarget, asked: boolean, systemFailed: boolean) {
@@ -449,7 +454,9 @@ async function readAutoDownload(): Promise<boolean> {
 /** Removes every update APK but `target`'s, in Saved and in Android's downloads. */
 async function keepOnlyApk(target: PhoneDownloadTarget | null): Promise<void> {
   await removeStaleApks(target?.apkPath ?? null);
-  await apkDownloader?.removeExcept(target?.url ?? null, GITHUB_APK_URL_PART).catch(() => 0);
+  await apkDownloader
+    ?.removeExcept(target?.url ?? null, GITHUB_APK_URL_PART)
+    .catch(warnApkRemovalFailed);
 }
 
 async function removeStaleApks(keepPath: string | null): Promise<void> {
