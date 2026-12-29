@@ -757,9 +757,7 @@ test("the pill says Sent when the agent took the last message, and then goes", a
   expect(isLit()).toBe(true);
   await hold([]);
   expect(emptiedText()).toBe("Sent");
-  expect(
-    find("composer-queue-emptied")!.closest("button, [role=button], [tabindex='0']"),
-  ).toBeNull();
+  expect(find("composer-queue-emptied")!.closest("button, [tabindex], [aria-expanded]")).toBeNull();
   await expect.poll(emptiedText, { timeout: 4_000 }).toBeNull();
 });
 

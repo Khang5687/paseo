@@ -396,8 +396,6 @@ export function ComposerTrackPill({
   );
 }
 
-const STILL_TRIGGER = { accessibilityRole: "text", disabled: true, focusable: false } as const;
-
 function ComposerTrackPillTrigger({
   segments,
   testID,
@@ -415,11 +413,7 @@ function ComposerTrackPillTrigger({
   const accessibilityState = useMemo(() => ({ expanded: open }), [open]);
   // React Native Web does not map `accessibilityState.expanded` to `aria-expanded`, so the web
   // attribute is set by hand — the same workaround header toggles use.
-  const buttonProps = {
-    accessibilityRole: "button",
-    accessibilityState,
-    ...(isWeb ? { "aria-expanded": open } : null),
-  } as const;
+  const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
   const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
   const allowsPress = usePillRowTap(testID);
   const isCompact = useIsCompactFormFactor();
@@ -464,42 +458,54 @@ function ComposerTrackPillTrigger({
     [open, pillLabel],
   );
 
+  const content = (
+    <View style={styles.segments}>
+      {segments.map((segment, index) => {
+        const { text, suffix } = (sharesRow && segment.shared) || segment;
+        return (
+          <View
+            key={segment.bucket ?? "plain"}
+            style={styles.segment}
+            testID={`${testID}-segment-${index}`}
+          >
+            {segment.icon ?? (
+              <ComposerTrackMark
+                bucket={segment.bucket}
+                scheduled={segment.scheduled}
+                waiting={segment.waiting}
+              />
+            )}
+            <Text style={labelStyle} numberOfLines={1}>
+              {text}
+            </Text>
+            {suffix ? <Text style={suffixStyle}>{suffix}</Text> : null}
+            {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+  if (isStill) {
+    return (
+      <View testID={testID} style={[pillBody, isCompact ? compactWidth : wideWidth]}>
+        {content}
+      </View>
+    );
+  }
   return (
     <MenuTrigger
       testID={testID}
+      accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      {...(isStill ? STILL_TRIGGER : buttonProps)}
+      accessibilityState={accessibilityState}
+      {...ariaExpandedProps}
       style={pillStyle}
       allowsPress={allowsPress}
       onLayout={isCompact && roomy ? handleLayout : undefined}
       hitSlop={touchSlop.hitSlop}
     >
       {touchSlop.area}
-      <View style={styles.segments}>
-        {segments.map((segment, index) => {
-          const { text, suffix } = (sharesRow && segment.shared) || segment;
-          return (
-            <View
-              key={segment.bucket ?? "plain"}
-              style={styles.segment}
-              testID={`${testID}-segment-${index}`}
-            >
-              {segment.icon ?? (
-                <ComposerTrackMark
-                  bucket={segment.bucket}
-                  scheduled={segment.scheduled}
-                  waiting={segment.waiting}
-                />
-              )}
-              <Text style={labelStyle} numberOfLines={1}>
-                {text}
-              </Text>
-              {suffix ? <Text style={suffixStyle}>{suffix}</Text> : null}
-              {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
-            </View>
-          );
-        })}
-      </View>
+      {content}
     </MenuTrigger>
   );
 }

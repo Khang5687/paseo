@@ -180,11 +180,13 @@ export function useQueuePillMotion({
 
   const saySent = useStableEvent(() => flights.say(t("composer.queue.sentPill")));
   useEffect(() => {
+    if (isSent) saySent();
+  }, [isSent, saySent]);
+  useEffect(() => {
     if (!isSent) return undefined;
-    saySent();
     const timer = setTimeout(() => dispatch({ type: "sent was read" }), LIT_MS + SENT_FADE_MS);
     return () => clearTimeout(timer);
-  }, [isSent, lit, saySent]);
+  }, [isSent, lit]);
 
   const isEmptied = isEmpty && (isSent || unsure.some(({ isTakenBack }) => !isTakenBack));
   return useMemo(
