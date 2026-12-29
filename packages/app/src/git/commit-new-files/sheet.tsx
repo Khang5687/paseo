@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { CheckboxRow } from "@/components/ui/checkbox";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import {
   readablePath,
   tickOf,
@@ -58,13 +59,14 @@ function CommitNewFilesForm({
   const cancel = useCallback(() => onAnswer(null), [onAnswer]);
   const commit = useCallback(() => onAnswer([...picked]), [onAnswer, picked]);
 
+  const actionStyle = useIsCompactFormFactor() ? styles.actionCompact : styles.action;
   const count = changedFileCount + picked.size;
   const footer = useMemo(
     () => (
       <View style={styles.actions}>
         <Button
           variant="secondary"
-          style={styles.action}
+          style={actionStyle}
           onPress={cancel}
           testID="commit-new-files-cancel"
         >
@@ -72,7 +74,7 @@ function CommitNewFilesForm({
         </Button>
         <Button
           variant="default"
-          style={styles.action}
+          style={actionStyle}
           disabled={hostPicksFiles && count === 0}
           onPress={commit}
           testID="commit-new-files-commit"
@@ -83,7 +85,7 @@ function CommitNewFilesForm({
         </Button>
       </View>
     ),
-    [cancel, commit, count, hostPicksFiles, t],
+    [actionStyle, cancel, commit, count, hostPicksFiles, t],
   );
 
   return (
@@ -349,6 +351,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   action: {
     minWidth: 112,
-    flexGrow: { xs: 1, md: 0 },
+  },
+  actionCompact: {
+    minWidth: 112,
+    flexGrow: 1,
   },
 }));
