@@ -4399,6 +4399,8 @@ export class VoiceAssistantWebSocketServer {
         directorySuggestionsIncludeIgnored: true,
         // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
         fileByteWrites: true,
+        // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29.
+        fileRangeReads: true,
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
         providerUsageList: true,
         // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.
@@ -5973,7 +5975,9 @@ export class VoiceAssistantWebSocketServer {
     const durationMs = endMs - startMs;
     this.recordRequestLatency(message.message.type, durationMs);
 
-    if (durationMs >= SLOW_REQUEST_THRESHOLD_MS) {
+    // A part of a file takes as long as its link needs, and a playing video asks for hundreds.
+    const isFilePart = message.message.type === "file_explorer_request" && message.message.range;
+    if (durationMs >= SLOW_REQUEST_THRESHOLD_MS && !isFilePart) {
       const suspend = this.suspendGapDetector.measureOverlap(startMs, endMs);
       activeConnection.connectionLogger.warn(
         {

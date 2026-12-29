@@ -12,6 +12,8 @@ import { usePluginHostNavigation } from "@/plugins/host-navigation";
 import { resolvePluginPlatform } from "@/plugins/platform";
 import { toPluginTheme } from "@/plugins/theme";
 import type { Theme } from "@/styles/theme";
+import type { OpenFileStream } from "./file/handle";
+import type { MediaMoment } from "./media-player/types";
 import type { BuiltinFilePanelProps, FilePanel } from "./panels";
 import type { RenderingFilePanel, SourceFilePanel } from "./catalog";
 import { BuiltinFilePanelView } from "./builtin";
@@ -19,6 +21,8 @@ import { PluginFilePanelHost } from "./plugin-host";
 
 type Props = Pick<PluginFilePanelProps, "file" | "params" | "revision"> & {
   panel: FilePanel;
+  openStream: OpenFileStream;
+  mediaMoment: MediaMoment;
   suspendPendingSave?: () => () => void;
 };
 
@@ -41,6 +45,8 @@ function BuiltinFilePanelHost({
 
 function FilePanelHost({
   panel,
+  openStream,
+  mediaMoment,
   suspendPendingSave,
   theme,
   ...input
@@ -54,7 +60,7 @@ function FilePanelHost({
   const layout = useMemo(() => ({ compact, platform: resolvePluginPlatform() }), [compact]);
   const stateSource = useMemo(() => createPluginClientStateSource(serverId), [serverId]);
   const navigation = usePluginHostNavigation(serverId);
-  const props: Omit<BuiltinFilePanelProps, "tab" | "onSaveReady"> = {
+  const props: Omit<BuiltinFilePanelProps, "tab" | "onSaveReady" | "openStream" | "mediaMoment"> = {
     ...input,
     workspaceId,
     theme,
@@ -65,7 +71,13 @@ function FilePanelHost({
   if (panel.builtin)
     return (
       <PluginClientStateProvider source={stateSource}>
-        <BuiltinFilePanelHost {...props} panel={panel} suspendPendingSave={suspendPendingSave} />
+        <BuiltinFilePanelHost
+          {...props}
+          panel={panel}
+          openStream={openStream}
+          mediaMoment={mediaMoment}
+          suspendPendingSave={suspendPendingSave}
+        />
       </PluginClientStateProvider>
     );
   return <PluginFilePanelHost {...props} panel={panel} suspendPendingSave={suspendPendingSave} />;

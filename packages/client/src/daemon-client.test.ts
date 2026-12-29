@@ -5243,6 +5243,47 @@ function sentRequestId(frame: unknown): string {
   throw new Error("The sent frame has no request id.");
 }
 
+test("readFileRange asks for one part and keeps the whole file's revision", async () => {
+  const { client, mock } = await connectedFileClient("clsk_file_range");
+  const reading = client.readFileRange("/tmp/project", "clip.mp4", { offset: 100, length: 5 });
+  const requestId = sentRequestId(mock.sent[0]);
+  expect(JSON.parse(assertStr(mock.sent[0])).message).toEqual({
+    type: "file_explorer_request",
+    cwd: "/tmp/project",
+    path: "clip.mp4",
+    mode: "file",
+    acceptBinary: true,
+    range: { offset: 100, length: 5 },
+    requestId,
+  });
+
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileBegin,
+      requestId,
+      metadata: {
+        mime: "video/mp4",
+        size: 5,
+        encoding: "binary",
+        modifiedAt: "2026-12-29T00:00:00.000Z",
+        revision: "rev-1",
+      },
+    }),
+  );
+  mock.triggerMessage(
+    encodeFileTransferFrame({
+      opcode: FileTransferOpcode.FileChunk,
+      requestId,
+      payload: new TextEncoder().encode("hello"),
+    }),
+  );
+  mock.triggerMessage(encodeFileTransferFrame({ opcode: FileTransferOpcode.FileEnd, requestId }));
+
+  const part = await reading;
+  expect(part).toMatchObject({ size: 5, revision: "rev-1" });
+  expect(new TextDecoder().decode(part.bytes)).toBe("hello");
+});
+
 test("readFileToSink streams a file past the old 64 MB cap without collecting it", async () => {
   const { client, mock } = await connectedFileClient("clsk_sink_big");
   const total = 100 * 1024 * 1024;

@@ -2,8 +2,8 @@ import type { PluginFilePanelContribution, InstalledPlugin } from "@/plugins/typ
 import type { FilePanelCandidate } from "./resolve";
 
 /**
- * Media panels read the whole file over the host connection before they play or show it, so a
- * bigger file opens with Download instead.
+ * The most a panel reads whole over the host connection before it plays or shows it. A bigger file
+ * opens with Download instead, unless the device plays it while it arrives.
  */
 export const MEDIA_PREVIEW_MAX_BYTES = 100 * 1024 * 1024;
 
@@ -60,7 +60,9 @@ export const sourceFilePanel = {
   fileKind: "text",
 } as const satisfies FilePanelCandidate;
 
-export type RenderingFilePanel = (typeof renderingPanels)[number];
+export type RenderingFilePanel = Omit<(typeof renderingPanels)[number], "maxBytes"> & {
+  readonly maxBytes?: number;
+};
 export type SourceFilePanel = typeof sourceFilePanel;
 
 /**
@@ -68,16 +70,25 @@ export type SourceFilePanel = typeof sourceFilePanel;
  * panels, then Source. Source is last so a plugin panel is the default over it.
  *
  * `inlinePdf` is false where the device has no PDF viewer to embed (an Android binary without the
- * app's own), so a PDF opens with Download there unless a plugin panel claims it.
+ * app's own), so a PDF opens with Download there unless a plugin panel claims it. `streamsMedia` is
+ * true where video and audio play while they arrive, so their size does not matter.
  */
 export function filePanelCatalog<Plugin extends FilePanelCandidate>(
   pluginPanels: readonly Plugin[],
-  device: { inlinePdf: boolean } = { inlinePdf: true },
+  device: FilePanelDevice = { inlinePdf: true },
 ): readonly (RenderingFilePanel | Plugin | SourceFilePanel)[] {
-  const builtins = device.inlinePdf
-    ? renderingPanels
-    : renderingPanels.filter((panel) => panel.id !== "builtin:pdf");
+  const builtins: RenderingFilePanel[] = [];
+  for (const panel of renderingPanels) {
+    if (panel.id === "builtin:pdf" && !device.inlinePdf) continue;
+    const streams = panel.id === "builtin:video" || panel.id === "builtin:audio";
+    builtins.push(streams && device.streamsMedia ? { ...panel, maxBytes: undefined } : panel);
+  }
   return [...builtins, ...pluginPanels, sourceFilePanel];
+}
+
+export interface FilePanelDevice {
+  inlinePdf: boolean;
+  streamsMedia?: boolean;
 }
 
 export interface PluginFilePanel {
@@ -91,7 +102,7 @@ export type FilePanel = RenderingFilePanel | PluginFilePanel | SourceFilePanel;
 
 export function hostFilePanels(
   plugins: readonly InstalledPlugin[],
-  device?: { inlinePdf: boolean },
+  device?: FilePanelDevice,
 ): readonly FilePanel[] {
   return filePanelCatalog<PluginFilePanel>(
     plugins.flatMap((plugin) =>

@@ -56,7 +56,30 @@ export interface FileSession {
     url: string;
     release(): void;
   }>;
+  /**
+   * A URL that plays while the file is still on its way, for video and audio. Null when this host
+   * or this device cannot; the caller then reads the whole file.
+   */
+  openStream?(
+    target: FileTarget,
+    stat: FileStat,
+    keepWhole?: KeepWholeFile,
+  ): Promise<FileStreamUrl | null>;
 }
+
+/** Gets a streamed file of at most `maxBytes` once all of it has arrived. */
+export interface KeepWholeFile {
+  maxBytes: number;
+  keep(bytes: Uint8Array): void;
+}
+
+export interface FileStreamUrl {
+  url: string;
+  release(): void;
+}
+
+/** Opens a stream of the file's current version. The caller releases it. */
+export type OpenFileStream = () => Promise<FileStreamUrl | null>;
 
 export type FileHandleSnapshot =
   | { status: "loading" }
@@ -205,6 +228,12 @@ export class FileHandle {
       this.releaseHold = null;
       this.held = null;
     };
+  };
+
+  openStream: OpenFileStream = async () => {
+    this.assertOpen();
+    if (!this.stat || !this.session.openStream) return null;
+    return this.session.openStream(this.target, this.stat);
   };
 
   dispose(): void {

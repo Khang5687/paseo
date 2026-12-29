@@ -8845,6 +8845,7 @@ export class DaemonClientCore {
     maxBytes?: number,
     timeout?: number,
     ifRevision?: string,
+    range?: { offset: number; length: number },
   ): Promise<FileExplorerPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
@@ -8856,6 +8857,7 @@ export class DaemonClientCore {
         ...(acceptBinary ? { acceptBinary: true } : {}),
         ...(maxBytes ? { maxBytes } : {}),
         ...(ifRevision ? { ifRevision } : {}),
+        ...(range ? { range } : {}),
       },
       responseType: "file_explorer_response",
       timeout,
@@ -8932,6 +8934,23 @@ export class DaemonClientCore {
     return meta;
   }
 
+  /**
+   * Reads one part of a file, cut at the end of the file. The result's `size` is the part's, its
+   * `revision` the whole file's. Requires `server_info.features.fileRangeReads`.
+   */
+  async readFileRange(
+    cwd: string,
+    path: string,
+    range: { offset: number; length: number },
+  ): Promise<FileReadResult> {
+    const result = await this.readFileInternal({ cwd, path, range });
+    if (result.status !== "modified") {
+      throw new Error("File unavailable.");
+    }
+    const { status: _status, ...part } = result;
+    return part;
+  }
+
   private async readFileInternal(input: {
     cwd: string;
     path: string;
@@ -8939,6 +8958,7 @@ export class DaemonClientCore {
     maxBytes?: number;
     timeout?: number;
     ifRevision?: string;
+    range?: { offset: number; length: number };
     sink?: FileReadSink;
     onProgress?: (received: number, total: number) => void;
   }): Promise<ConditionalFileReadResult> {
@@ -8956,6 +8976,7 @@ export class DaemonClientCore {
         maxBytes,
         input.timeout,
         input.ifRevision,
+        input.range,
       );
       if (payload.error) {
         throw new Error(payload.error);

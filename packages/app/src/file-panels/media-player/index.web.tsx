@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, type SyntheticEvent } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { MediaPlayerProps } from "./types";
@@ -7,8 +7,33 @@ const videoStyle = { width: "100%", height: "100%", objectFit: "contain" } as co
 const audioStyle = { width: "100%", maxWidth: 480 } as const;
 
 /** The browser's own player with its native controls. It never plays until the user asks. */
-export function MediaPlayer({ url, kind, testID, onError }: MediaPlayerProps) {
+export function MediaPlayer({ url, kind, moment, testID, onError }: MediaPlayerProps) {
   const handleError = useCallback(() => onError(url), [onError, url]);
+  const handleTimeUpdate = useCallback(
+    (event: SyntheticEvent<HTMLMediaElement>) => {
+      const { currentTime, readyState } = event.currentTarget;
+      // Taking a new URL sets the time to 0 and reports that before anything has loaded.
+      if (readyState !== HTMLMediaElement.HAVE_NOTHING) moment.time = currentTime;
+    },
+    [moment],
+  );
+  const handlePlay = useCallback(() => {
+    moment.playing = true;
+  }, [moment]);
+  const handlePause = useCallback(
+    (event: SyntheticEvent<HTMLMediaElement>) => {
+      // A player taken off the page pauses too. Only a pause the user sees counts.
+      if (event.currentTarget.isConnected) moment.playing = false;
+    },
+    [moment],
+  );
+  const handleLoadedMetadata = useCallback(
+    (event: SyntheticEvent<HTMLMediaElement>) => {
+      if (moment.time > 0) event.currentTarget.currentTime = moment.time;
+      if (moment.playing) event.currentTarget.play().catch(() => undefined);
+    },
+    [moment],
+  );
   if (kind === "audio") {
     return (
       <View style={styles.audioContainer}>
@@ -19,6 +44,10 @@ export function MediaPlayer({ url, kind, testID, onError }: MediaPlayerProps) {
           preload="metadata"
           style={audioStyle}
           onError={handleError}
+          onPlay={handlePlay}
+          onPause={handlePause}
+          onTimeUpdate={handleTimeUpdate}
+          onLoadedMetadata={handleLoadedMetadata}
         />
       </View>
     );
@@ -33,6 +62,10 @@ export function MediaPlayer({ url, kind, testID, onError }: MediaPlayerProps) {
         preload="metadata"
         style={videoStyle}
         onError={handleError}
+        onPlay={handlePlay}
+        onPause={handlePause}
+        onTimeUpdate={handleTimeUpdate}
+        onLoadedMetadata={handleLoadedMetadata}
       />
     </View>
   );

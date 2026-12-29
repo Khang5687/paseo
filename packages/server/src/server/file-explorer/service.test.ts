@@ -376,6 +376,57 @@ describe("file explorer service", () => {
     }
   });
 
+  it("streams one part of a file, cut at its end, under the whole file's revision", async () => {
+    const root = await createTestTempDir("paseo-file-stream-range-");
+    const bytes = Buffer.from(Array.from({ length: 700 * 1024 }, (_, index) => index % 251));
+    await writeFile(path.join(root, "clip.mp4"), bytes);
+    const target = { root, relativePath: "clip.mp4" };
+    const whole = await getExplorerFileVersion(target);
+    if (whole.status !== "ready") throw new Error("expected the file");
+
+    const readPart = async (offset: number, length: number) => {
+      const chunks: Uint8Array[] = [];
+      let meta: unknown;
+      await streamExplorerFile({ ...target, range: { offset, length } }, async (file) => {
+        const { size, mimeType, revision } = file;
+        meta = { size, mimeType, revision };
+        for await (const chunk of file.chunks) chunks.push(chunk);
+      });
+      return { meta, bytes: Buffer.concat(chunks) };
+    };
+    const { revision } = whole;
+
+    // Longer than one chunk, from the middle of the file.
+    const middle = await readPart(1000, 400 * 1024);
+    expect(middle.meta).toEqual({ size: 400 * 1024, mimeType: "video/mp4", revision });
+    expect(middle.bytes.equals(bytes.subarray(1000, 1000 + 400 * 1024))).toBe(true);
+
+    const last = await readPart(bytes.byteLength - 10, 4096);
+    expect(last.meta).toEqual({ size: 10, mimeType: "video/mp4", revision });
+    expect(last.bytes.equals(bytes.subarray(-10))).toBe(true);
+
+    await expect(readPart(bytes.byteLength, 1)).rejects.toThrow(
+      "Requested range is outside the file",
+    );
+  });
+
+  it("fails a part when the file changes while it is read", async () => {
+    const root = await createTestTempDir("paseo-file-stream-range-change-");
+    const filePath = path.join(root, "clip.mp4");
+    await writeFile(filePath, Buffer.alloc(300 * 1024, 1));
+    await expect(
+      streamExplorerFile(
+        { root, relativePath: "clip.mp4", range: { offset: 0, length: 1024 } },
+        async (file) => {
+          await appendFile(filePath, Buffer.alloc(1024, 2));
+          for await (const _chunk of file.chunks) {
+            // The revision is checked after the last byte of the part.
+          }
+        },
+      ),
+    ).rejects.toThrow("File changed during transfer");
+  });
+
   it("fails a stream when the file grows after its revision is advertised", async () => {
     const root = await createTempDir("paseo-file-stream-growth-");
 

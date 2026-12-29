@@ -1,4 +1,8 @@
-import type { DaemonClient, FileReadResult } from "@getpaseo/client/internal/daemon-client";
+import {
+  DaemonConnectionError,
+  type DaemonClient,
+  type FileReadResult,
+} from "@getpaseo/client/internal/daemon-client";
 import type { FileVersion } from "@getpaseo/protocol/messages";
 import { createAssistantImageFilePreviewAttachmentId } from "@/assistant-image/acquisition-cache";
 import {
@@ -19,6 +23,8 @@ import {
   defaultWorkspaceFileCache,
   type WorkspaceFileCache,
 } from "@/attachments/workspace-file-cache";
+import { canServeMedia, openMediaAddress } from "@/media-stream/address";
+import { HostFile, HostFileChangedError } from "@/media-stream/host-file";
 import type { FileKind, FileObservation, FileSession } from "./handle";
 
 export interface DaemonFileFeatures {
@@ -26,6 +32,8 @@ export interface DaemonFileFeatures {
   workspaceFileEditing: boolean;
   // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
   fileByteWrites: boolean;
+  // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29.
+  fileRangeReads: boolean;
 }
 
 export interface DaemonFileSessionOptions {
@@ -301,6 +309,35 @@ export function createDaemonFileSession(
         release() {
           releaseRetention();
           void releaseUrl({ attachment, url });
+        },
+      };
+    },
+    async openStream(target, stat, keepWhole) {
+      const { size, mimeType, revision } = stat;
+      if (!features.fileRangeReads || !canServeMedia || !revision) return null;
+      const file = new HostFile({
+        size,
+        async readPart(offset, length) {
+          const part = await client.readFileRange(target.cwd, target.path, { offset, length });
+          if (part.revision !== revision) throw new HostFileChangedError();
+          return part.bytes;
+        },
+        canRetry: (error) => error instanceof DaemonConnectionError || !client.isConnected,
+        ...(keepWhole ? { onWhole: keepWhole.keep, keepWholeBytes: keepWhole.maxBytes } : {}),
+      });
+      const name = `media.${/\.(\w+)$/.exec(target.path)?.[1] ?? "bin"}`;
+      const media = {
+        size,
+        mimeType,
+        version: revision,
+        stream: (start: number, end: number) => file.stream(start, end),
+      };
+      const address = await openMediaAddress((asked) => (asked === name ? media : null));
+      return {
+        url: `${address.base}${name}`,
+        release() {
+          address.close();
+          file.close();
         },
       };
     },

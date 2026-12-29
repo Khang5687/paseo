@@ -354,6 +354,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "features.messageSearch",
       "features.messageSearchCopies",
       "features.directorySuggestionsIncludeIgnored",
+      "features.fileRangeReads",
       "features.fsDirectorySubscriptions",
       "features.agentUnarchive",
       "features.agentCloseSearch",
@@ -590,6 +591,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
     paths: ["attachmentRefs", "hiddenFromAgents"],
   },
   { direction: "inbound", type: "directory_suggestions_request", paths: ["includeIgnored"] },
+  { direction: "inbound", type: "file_explorer_request", paths: ["range"] },
   { direction: "inbound", type: "create_terminal_request", paths: ["ownerAgentId"] },
 ];
 

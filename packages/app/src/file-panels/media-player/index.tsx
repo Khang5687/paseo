@@ -1,5 +1,6 @@
 import { useEventListener } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { useRef } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { MediaPlayerProps } from "./types";
@@ -8,10 +9,25 @@ import type { MediaPlayerProps } from "./types";
  * The platform player (AVPlayerViewController, Media3) with its native controls, for video and
  * audio alike. It never plays until the user asks.
  */
-export function MediaPlayer({ url, kind, testID, onError }: MediaPlayerProps) {
-  const player = useVideoPlayer(url);
+export function MediaPlayer({ url, kind, moment, testID, onError }: MediaPlayerProps) {
+  const resumed = useRef<string | null>(null);
+  // Every URL gets a player of its own.
+  const player = useVideoPlayer(url, (created) => {
+    created.timeUpdateEventInterval = 1;
+  });
   useEventListener(player, "statusChange", ({ status }) => {
     if (status === "error") onError(url);
+    if (status !== "readyToPlay" || resumed.current === url) return;
+    resumed.current = url;
+    if (moment.time > 0) player.currentTime = moment.time;
+    if (moment.playing) player.play();
+  });
+  useEventListener(player, "timeUpdate", ({ currentTime }) => {
+    if (resumed.current === url) moment.time = currentTime;
+  });
+  useEventListener(player, "playingChange", ({ isPlaying }) => {
+    // A player that waits for the host or broke off stops too. Only a pause by the user counts.
+    if (isPlaying || player.status === "readyToPlay") moment.playing = isPlaying;
   });
   return (
     <View style={kind === "audio" ? styles.audioContainer : styles.videoContainer}>
