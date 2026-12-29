@@ -58,6 +58,11 @@ jobs:
           path: /tmp
           run-id: ${{ env.NATIVE }}
           github-token: ${{ github.token }}
+      # That run had only the one app: then the file lies at the top.
+      - if: env.NATIVE != ''
+        run: |
+          if [ -f /tmp/after.apk ]; then mkdir -p /tmp/native && mv /tmp/after.apk /tmp/native/; fi
+          ls -la /tmp/native
       # An earlier lab app under the name sh.paseo.debug: it plays the owner's own Paseo.
       - if: env.THEIRS != ''
         uses: actions/download-artifact@v4
