@@ -672,18 +672,52 @@ describe("SQLite timeline reads", () => {
     database.rowsRead = 0;
     let otherWork = setImmediate(countRows);
 
-    const reads = timeline.readPrompts(scope);
-    const append = timeline.append(scope, [
+    let settled = false;
+    const reads = timeline.readPromptsInBatches(scope).finally(() => (settled = true));
+    // A message sent meanwhile does not wait for the rest of the list.
+    await timeline.append(scope, [
       entry({ type: "user_message", text: "late", messageId: "late" }),
     ]);
+    expect(settled).toBe(false);
     const outline = await reads;
     clearImmediate(otherWork);
-    await append;
 
-    expect(outline.rows).toEqual(backend.promptRows(scope).slice(0, -1));
-    expect(outline.rows).toHaveLength(500);
+    expect(outline).toEqual(await timeline.readPrompts(scope));
+    expect(outline.rows).toHaveLength(501);
     expect(mostAtOnce).toBeLessThanOrEqual(110);
-    expect((await timeline.readPrompts(scope)).rows.at(-1)?.item).toMatchObject({ text: "late" });
+    await timeline.close();
+    database.close();
+  });
+
+  it("lists only the prompts that are left when history is retired during the read", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+
+    const reads = timeline.readPromptsInBatches(scope);
+    await new Promise((resolve) => setImmediate(resolve));
+    backend.retire(scope, { retireFromSeq: 41, selectChildren: () => [] });
+    const outline = await reads;
+
+    expect(outline).toEqual(await timeline.readPrompts(scope));
+    expect(outline.rows).toHaveLength(10);
+    await timeline.close();
+    database.close();
+  });
+
+  it("finds an accepted prompt without reading the ones before or after it", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+    const { seq } = backend.head(scope)!;
+    const prompt = (messageId: string) =>
+      ({ type: "user_message", text: messageId, messageId }) as const;
+
+    await timeline.append(scope, [{ ...entry(prompt("refused")), rejected: true }]);
+    expect(await timeline.hasAcceptedPromptAfter(scope, seq)).toBe(false);
+    await timeline.append(scope, [entry(prompt("taken")), entry(prompt("next"))]);
+
+    database.rowsRead = 0;
+    expect(await timeline.hasAcceptedPromptAfter(scope, seq)).toBe(true);
+    expect(database.rowsRead).toBeLessThanOrEqual(4);
     await timeline.close();
     database.close();
   });

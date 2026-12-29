@@ -603,27 +603,54 @@ export class AgentTimeline {
     };
   }
 
-  /**
-   * The active user prompt rows and the head they belong to, without replies or tool output. A long
-   * chat has thousands of them, so they are read in batches that let other work run in between. The
-   * chat's own changes wait for the last batch.
-   */
+  /** The active user prompt rows and the head they belong to, without replies or tool output. */
   readPrompts(scope: TimelineScope): Promise<TimelinePrompts> {
+    return this.run(scope, async () => ({
+      head: await this.requireHead(scope),
+      rows: await this.backendFor(scope).promptRows(scope),
+    }));
+  }
+
+  /** Whether a provider took a prompt sent after `afterSeq`. Stops reading at the first one. */
+  hasAcceptedPromptAfter(scope: TimelineScope, afterSeq: number): Promise<boolean> {
     return this.run(scope, async () => {
-      const head = await this.requireHead(scope);
-      const backend = this.backendFor(scope);
-      const rows: PromptTimelineRow[] = [];
-      let batch: PromptTimelineRow[];
-      do {
-        if (rows.length > 0) await setImmediate();
-        batch = await backend.promptRows(scope, {
+      let lastSeq = afterSeq;
+      for (;;) {
+        const [prompt] = await this.backendFor(scope).promptRows(scope, {
+          afterSeq: lastSeq,
+          limit: 1,
+        });
+        if (!prompt) return false;
+        if (!prompt.rejected || prompt.providerMessageId !== undefined) return true;
+        lastSeq = prompt.seqStart;
+      }
+    });
+  }
+
+  /**
+   * `readPrompts` for showing them: a long chat has thousands, so they are read in batches, and
+   * other work, also on this chat, runs in between. Starts over in one read if the history changes
+   * under it.
+   */
+  async readPromptsInBatches(scope: TimelineScope): Promise<TimelinePrompts> {
+    const rows: PromptTimelineRow[] = [];
+    let first: TimelineHead | null = null;
+    for (;;) {
+      const { head, batch } = await this.run(scope, async () => ({
+        head: await this.requireHead(scope),
+        batch: await this.backendFor(scope).promptRows(scope, {
           afterSeq: rows.at(-1)?.seqStart ?? -1,
           limit: PROMPT_BATCH_SIZE,
-        });
-        rows.push(...batch);
-      } while (batch.length === PROMPT_BATCH_SIZE);
-      return { head, rows };
-    });
+        }),
+      }));
+      first ??= head;
+      if (head.epoch !== first.epoch || head.retirementCount !== first.retirementCount) {
+        return this.readPrompts(scope);
+      }
+      rows.push(...batch);
+      if (batch.length < PROMPT_BATCH_SIZE) return { head, rows };
+      await setImmediate();
+    }
   }
 
   /** What the history shows of messages sent to the agent, to tell which ones reached it. */

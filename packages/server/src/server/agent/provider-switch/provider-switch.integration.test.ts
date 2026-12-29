@@ -806,6 +806,47 @@ describe("AgentManager provider switching", () => {
     expect(done.status).toBe("idle");
   });
 
+  it.each(["during the read of the chat", "after the run was given up"])(
+    "starts no turn when Stop comes before it, %s",
+    async (moment) => {
+      const { cwd, manager, logger, timeline, claude } = createHarness();
+      const created = await manager.createAgent({ provider: "claude", cwd }, randomUUID(), {});
+      const session = claude.createdSessions[0]!;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let entered!: () => void;
+      const reading = new Promise<void>((resolve) => (entered = resolve));
+      const describeTimeline = timeline.describe.bind(timeline);
+      timeline.describe = (async (scope) => {
+        entered();
+        await held;
+        return await describeTimeline(scope);
+      }) as typeof timeline.describe;
+
+      const dispatch = await startAgentRun(manager, created.id, "Do it", logger, {
+        runOptions: { clientMessageId: "msg-stopped" },
+      });
+      const started =
+        dispatch.disposition === "turn_started"
+          ? dispatch.started.catch(() => undefined)
+          : Promise.resolve();
+      await reading;
+      const stop = manager.cancelAgentRun(created.id);
+      if (moment === "after the run was given up") await stop;
+      release();
+
+      await expect(stop).resolves.toEqual({ status: "settled" });
+      await started;
+      await manager.flush();
+      expect(session.receivedPrompts).toEqual([]);
+      expect(manager.hasInFlightRun(created.id)).toBe(false);
+      expect(manager.getAgent(created.id)?.lifecycle).toBe("idle");
+
+      await runAndWaitIdle(manager, created.id, "Go on", "msg-next");
+      expect(session.receivedPrompts).toHaveLength(1);
+    },
+  );
+
   it("preserves all 80 pre-switch rows without wholeTurns or full prompt scans", async () => {
     const { cwd, manager, timeline, codex } = createHarness();
     const created = await manager.createAgent({ provider: "claude", cwd }, randomUUID(), {});
@@ -860,7 +901,7 @@ describe("AgentManager provider switching", () => {
       codex.createdSessions[0]!.receivedPrompts[0]!.prompt,
     );
     expect(extractPreSwitchEntries(delivered)).toEqual(expectedEntries);
-    expect(readPromptsCalls).toBeLessThanOrEqual(1);
+    expect(readPromptsCalls).toBe(0);
     expect(fetchResults.reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(81);
     expect(fetchWholeTurns.every((flag) => flag === undefined)).toBe(true);
   });

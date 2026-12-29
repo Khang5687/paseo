@@ -1,5 +1,8 @@
 {
   "pr": 776,
   "title": "perf(server): read the prompts of a long chat in pieces",
-  "tests": ["packages/server/src/server/agent/timeline/sqlite-backend.test.ts"]
+  "tests": [
+    "packages/server/src/server/agent/provider-switch/provider-switch.integration.test.ts",
+    "packages/server/src/server/agent/timeline/sqlite-backend.test.ts"
+  ]
 }

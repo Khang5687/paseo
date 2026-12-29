@@ -36,6 +36,8 @@ export interface PendingForegroundRun {
   start: ForegroundRunStart;
   turnStartedPromise: Promise<void>;
   resolveTurnStarted: () => void;
+  /** Something asked to end this run. Before its turn starts, the provider has nothing to interrupt. */
+  cancelRequested: boolean;
   settled: boolean;
   settledPromise: Promise<void>;
   resolveSettled: () => void;
@@ -466,6 +468,7 @@ function createPendingForegroundRun({
     start: { status: "pending" },
     turnStartedPromise,
     resolveTurnStarted,
+    cancelRequested: false,
     stagedEvents: [],
   };
 }
