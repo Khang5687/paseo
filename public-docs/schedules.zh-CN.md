@@ -99,6 +99,8 @@ cron 是标准的周期格式（`--cron "<5-field expr>"`）。对于新建 Agen
 
 默认情况下，定时任务会等待下一次匹配的 cron 时刻。创建时传入 `--run-now` 可立即触发一次运行。
 
+heartbeat 到期时如果 Agent 正在工作，它不会丢失。最后一次运行（或设置 `maxRuns: 1` 时唯一的一次）会在 Provider 支持时进入正在运行的轮次，否则在该轮次结束后送达。其他运行会等到轮次结束，期间错过的多次触发只送达一次。等待不会占用 `maxRuns`。
+
 ## 保留运行工作区 {#keep-run-workspaces}
 
 定时任务每次运行都会创建一个工作区。**运行结束后归档**（Archive on finish）默认开启：运行结束时，Paseo 会归档该工作区及其 Agent 会话，并在最后一个活跃工作区归档后移除 Paseo 管理的 worktree。
