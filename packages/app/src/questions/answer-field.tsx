@@ -3,6 +3,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { createControlGeometry } from "@/components/ui/control-geometry";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
+import { focusedTextInput } from "@/components/ui/text-input/focused-input";
 import { setCardFocus } from "./answer-store";
 
 /** Lines the box shows before it scrolls. */
@@ -36,7 +37,7 @@ export function AnswerField({
   onSubmit: () => void;
   /** Stands at the end of the field, inside it. */
   trailing?: ReactNode;
-  /** The cursor stands behind the words as soon as the field is there. */
+  /** The cursor stands behind the words as soon as the field is there, unless he types elsewhere. */
   startsFocused?: boolean;
   testID: string;
 }): ReactElement {
@@ -48,7 +49,7 @@ export function AnswerField({
   const startsFocusedRef = useRef(startsFocused);
   useEffect(() => {
     const input = inputRef.current;
-    if (!startsFocusedRef.current || !input) return;
+    if (!startsFocusedRef.current || !input || focusedTextInput()) return;
     const end = input.getText().length;
     input.focus();
     input.setSelection({ start: end, end });

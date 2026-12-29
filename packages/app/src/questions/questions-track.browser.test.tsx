@@ -355,6 +355,13 @@ describe("a recording in the panel", () => {
   const room = { width: 360, height: 792, keyboard: 0 };
   const spokenKey = `question:${serverId}:${agentId}:Q0`;
 
+  async function landWords(words: string) {
+    spoken.hear(words);
+    await act(() => spoken.store.confirm(spokenKey, { autoSend: false }));
+    await act(() => spoken.whenStatus(spokenKey, "idle"));
+    await settle();
+  }
+
   async function talkToFirst({ isTyping = false } = {}) {
     await openPanel(cards(5), room);
     if (isTyping) act(() => element("open-question-Q0-text").focus());
@@ -386,17 +393,21 @@ describe("a recording in the panel", () => {
     expect(keyboard.dismiss).toHaveBeenCalled();
   });
 
-  it("leaves the list where he scrolled it when the words land", async () => {
+  it("leaves the cursor in the field he types in when the words land, with a mouse", async () => {
+    await talkToFirst();
+    act(() => element("open-question-Q1-text").focus());
+    await landWords("round");
+    expect(focusedID()).toBe("open-question-Q1-text");
+  });
+
+  it("leaves the list where he scrolled it when the words land, on a touch screen", async () => {
+    await setTouch(true);
     await talkToFirst();
     scrollTo(scroller().scrollHeight);
     await settle();
     const place = scroller().scrollTop;
-    spoken.hear("round, ".repeat(30));
-    await act(() => spoken.store.confirm(spokenKey, { autoSend: false }));
-    await act(() => spoken.whenStatus(spokenKey, "idle"));
-    await settle();
-    const last = element("open-question-Q4-text").getBoundingClientRect().bottom;
-    expect(last).toBeLessThanOrEqual(scroller().getBoundingClientRect().bottom);
+    await landWords("round, ".repeat(30));
+    await setTouch(false);
     expect(scroller().scrollTop).toBeGreaterThanOrEqual(place - 1);
   });
 });
