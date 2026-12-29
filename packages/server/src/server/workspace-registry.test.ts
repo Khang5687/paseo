@@ -1173,6 +1173,35 @@ describe("workspace registry in paseo.db", () => {
     expect(ids(await registry.listArchived({ workspaceId: "wks_active", limit: 10 }))).toEqual([]);
   });
 
+  test("names the projects of many workspaces in one query, without their records", async () => {
+    const queries: string[] = [];
+    const registry = open(
+      interceptDatabase(database, { onQuery: (query) => queries.push(query.sql) }),
+    );
+    await registry.upsert(workspace("wks_active", { projectId: "prj_a" }));
+    await registry.upsert(
+      workspace("wks_archived", { projectId: "prj_b", archivedAt: "2026-07-01T00:00:00.000Z" }),
+    );
+    await registry.upsert(workspace("wks_projectless", { projectId: null }));
+    await registry.upsert(workspace("wks_unasked"));
+    queries.length = 0;
+
+    const projects = await registry.listProjectIds([
+      "wks_active",
+      "wks_archived",
+      "wks_projectless",
+      "wks_unknown",
+    ]);
+
+    expect(Object.fromEntries(projects)).toEqual({
+      wks_active: "prj_a",
+      wks_archived: "prj_b",
+      wks_projectless: null,
+    });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).not.toContain("record_json");
+  });
+
   test("finds workspaces by the spelling of their directory or checkout root", async () => {
     const registry = open();
     await registry.upsert(workspace("wks_cwd", { cwd: "/Code/App" }));
