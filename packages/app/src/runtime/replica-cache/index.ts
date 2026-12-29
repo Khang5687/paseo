@@ -106,6 +106,9 @@ export interface CachedTimeline {
 }
 
 const PERSIST_DELAY_MS = 1_000;
+// A chat that is being written changes all the time, and every save serializes its last rows again.
+// Leaving the app saves at once, and a reopened chat catches up with its host anyway.
+const PERSIST_OPEN_TURN_DELAY_MS = 5_000;
 const MAX_TIMELINE_ITEMS = 200;
 // UTF-8 bytes of one chat's stored payload. A chat that outgrows the host budget would evict every
 // other row of its host.
@@ -1274,6 +1277,7 @@ export class ReplicaCache {
   private readonly syncResources: ReadonlyMap<string, SyncPersistenceResourceSpec>;
   private totalBytes = 0;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private persistTimerDelayMs = 0;
   private writeQueue: Promise<void> = Promise.resolve();
   private preparePromise: Promise<void> | null = null;
   private storePrepared = false;
@@ -1708,7 +1712,7 @@ export class ReplicaCache {
     if (!this.activeServerIds.has(serverId)) return;
     if (timeline.agentId !== agentId) throw new Error("Timeline cache key does not match payload");
     this.queueUpsert({ serverId, kind: "timeline", id: agentId, value: timeline });
-    this.schedulePersist();
+    this.schedulePersist(timeline.unsettledTurn ? PERSIST_OPEN_TURN_DELAY_MS : PERSIST_DELAY_MS);
   }
 
   commitAccounts(serverId: string, accounts: readonly AccessAccountSummary[]): void {
@@ -2397,11 +2401,16 @@ export class ReplicaCache {
     }).catch(() => undefined);
   }
 
-  private schedulePersist(): void {
-    if (this.persistTimer) return;
+  /** Everything pending is saved together, so the shortest delay asked for wins. */
+  private schedulePersist(delayMs = PERSIST_DELAY_MS): void {
+    if (this.persistTimer) {
+      if (this.persistTimerDelayMs <= delayMs) return;
+      clearTimeout(this.persistTimer);
+    }
+    this.persistTimerDelayMs = delayMs;
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null;
       void this.flushPending();
-    }, PERSIST_DELAY_MS);
+    }, delayMs);
   }
 }
