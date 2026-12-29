@@ -228,6 +228,29 @@ describe("OMP narration in thinking blocks", () => {
     expect(omp.timeline()).toEqual([{ type: "reasoning", text: "half a tho" }]);
   });
 
+  test("keeps a half thought when the session closes", async () => {
+    const { omp, reply } = await startReply();
+    reply.delta("thinking", 0, "half a tho");
+    await omp.close();
+    expect(omp.timeline()).toEqual([{ type: "reasoning", text: "half a tho" }]);
+  });
+
+  test("keeps a half thought of OMP's own run when the user sends a prompt", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    omp.runtime().beginTurn();
+    const reply = new StreamedReply(omp, {
+      api: "anthropic-messages",
+      updates: "delta",
+      id: "reply-1",
+    });
+    reply.delta("thinking", 0, "first half, ");
+    await omp.requireStartTurn("and now this");
+    reply.delta("thinking", 0, "second half");
+    reply.end([{ type: "thinking", thinking: "first half, second half" }]);
+    expect(rows(omp.timeline())).toEqual([{ type: "reasoning", text: "first half, second half" }]);
+  });
+
   test("shows a subagent's marked block as its message", async () => {
     const { reply } = await startReply();
     const message = reply.message([THOUGHT, UPDATE].map(toOmpBlock)) as unknown as OmpAgentMessage;

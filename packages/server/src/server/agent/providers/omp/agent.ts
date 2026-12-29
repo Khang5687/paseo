@@ -959,13 +959,14 @@ export class OmpAgentSession implements AgentSession {
       throw new Error("An OMP turn is already active");
     }
 
+    // Text of a run OMP started by itself may still wait for its block to end.
+    this.flushActiveAssistantContent(this.currentTurnIdForEvent());
     this.lastProviderActivityAt = Date.now();
     const turnId = randomUUID();
     this.live = true;
     this.activeTurnId = turnId;
     this.turnMeter.begin(Date.now());
     this.activeAssistantMessageId = null;
-    this.activeAssistantContent.reset();
     this.activeTurnTerminalAssistantMessage = null;
     this.messagesAwaitingAsyncWork = null;
     this.lastProviderActivityAt = Date.now();
@@ -1432,6 +1433,7 @@ export class OmpAgentSession implements AgentSession {
     if (this.closed) {
       return;
     }
+    this.flushActiveAssistantContent(this.currentTurnIdForEvent());
     this.closed = true;
     this.unsubscribeRuntime?.();
     this.usagePoller.close();
