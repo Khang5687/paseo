@@ -1966,6 +1966,14 @@ function assertRunNotCanceled(run: PendingForegroundRun): void {
   if (run.cancelRequested || run.settled) throw new AgentTurnStartCanceledError();
 }
 
+/** A stale session is retried with a new run, which a Stop of this one would not reach. */
+function isStoppedStart(run: PendingForegroundRun, error: unknown): boolean {
+  return (
+    error instanceof AgentTurnStartCanceledError ||
+    (run.cancelRequested && isStaleProviderSessionError(error))
+  );
+}
+
 export class AgentManager {
   private readonly pluginLifecycle: PluginLifecycle | undefined;
   private readonly retiredInternalAgents = new Map<
@@ -7107,7 +7115,7 @@ export class AgentManager {
       return { turnId: result.turnId, effectivePrompt };
     } catch (error) {
       this.clearPendingSubmittedPrompt(agentId, options);
-      if (error instanceof AgentTurnStartCanceledError) {
+      if (isStoppedStart(pendingRun, error)) {
         if (!pendingRun.settled) {
           await this.recordRefusedPrompt(agent, effectivePrompt, options);
           await this.handleStreamEvent(agent, {
