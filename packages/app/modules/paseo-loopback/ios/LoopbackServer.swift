@@ -114,6 +114,10 @@ final class LoopbackServer {
     }
     listener = nil
     old.newConnectionHandler = nil
+    if case .cancelled = old.state {
+      closed?()
+      return
+    }
     old.stateUpdateHandler = { state in
       if case .cancelled = state { closed?() }
     }
