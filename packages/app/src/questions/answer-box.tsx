@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Text, View, type GestureResponderEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Mic from "lucide-react-native/icons/mic";
@@ -12,6 +12,7 @@ import {
   toolbarGlyphTone,
 } from "@/components/ui/control-geometry";
 import { InlineActionButton } from "@/components/ui/form-field";
+import { useShowInTrack } from "@/composer/track-scroll";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useVoiceRuntimeOptional } from "@/contexts/voice-context";
@@ -55,6 +56,15 @@ export function AnswerBox({
   // With a mouse the cursor comes back for Enter; by touch it would raise the keyboard.
   const [returnsFocus, setReturnsFocus] = useState(false);
   useEffect(() => void restoreSpokenAnswers(), []);
+  // The recording is taller than the field, and so are the words that take its place.
+  const placeRef = useRef<View>(null);
+  const hasSpokenRef = useRef(false);
+  const showInTrack = useShowInTrack();
+  useEffect(() => {
+    hasSpokenRef.current ||= isSpeaking;
+    if (!hasSpokenRef.current || !placeRef.current) return;
+    return showInTrack(placeRef.current);
+  }, [isSpeaking, showInTrack]);
 
   const muteOutput = settings.muteAudioWhileDictating;
   const handleSpeak = useCallback(() => {
@@ -87,20 +97,21 @@ export function AnswerBox({
     [about, handleSpeak, isReady, t, testID],
   );
 
-  if (isSpeaking) {
-    return (
-      <SpokenAnswerBar
-        serverId={serverId}
-        agentId={agentId}
-        questionId={question.id}
-        onLanded={onSpoken}
-      />
-    );
-  }
   return (
     <>
-      <AnswerField {...field} trailing={mic} startsFocused={returnsFocus} />
-      {startError ? (
+      <View ref={placeRef} collapsable={false}>
+        {isSpeaking ? (
+          <SpokenAnswerBar
+            serverId={serverId}
+            agentId={agentId}
+            questionId={question.id}
+            onLanded={onSpoken}
+          />
+        ) : (
+          <AnswerField {...field} trailing={mic} startsFocused={returnsFocus} />
+        )}
+      </View>
+      {startError && !isSpeaking ? (
         <Text accessibilityRole="alert" style={styles.startError}>
           {t(`message.dictation.${startError}`)}
         </Text>

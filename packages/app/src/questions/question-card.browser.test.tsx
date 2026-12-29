@@ -70,8 +70,9 @@ vi.mock("@/questions/send-answers", () => ({ sendQuestionAnswers: vi.fn() }));
 vi.mock("@/composer/input/state", () => ({ resolveSendNowBehavior: vi.fn() }));
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@/contexts/toast-context", () => ({ useToast: () => toast }));
-vi.mock("@/hooks/use-settings", async (importActual) => ({
-  ...(await importActual<typeof import("@/hooks/use-settings")>()),
+// Opening a chat loads the whole workspace, and no test here does it.
+vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: vi.fn() }));
+vi.mock("@/hooks/use-settings", () => ({
   useAppSettings: () => ({ settings: { muteAudioWhileDictating: false } }),
 }));
 vi.mock("@/usage-store/taps", () => ({ recordTap: vi.fn() }));

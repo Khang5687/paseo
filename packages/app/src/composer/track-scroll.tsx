@@ -1,4 +1,11 @@
-import { useCallback, useRef, type ReactElement, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import {
   View,
   type LayoutChangeEvent,
@@ -16,6 +23,19 @@ import { SPACING } from "@/styles/theme";
 
 /** Shown over and under the text field: its frame and focus ring are drawn around the text. */
 const FIELD_ROOM = SPACING[3];
+
+type ShowInTrack = (view: View) => () => void;
+
+const ShowInTrackContext = createContext<ShowInTrack>(() => () => {});
+
+/**
+ * Brings a view of the panel into sight and keeps it there while it grows, as the panel does for
+ * the field with the cursor. The panel forgets it at the next focus, or when the returned function
+ * runs. Outside a panel it does nothing.
+ */
+export function useShowInTrack(): ShowInTrack {
+  return useContext(ShowInTrackContext);
+}
 
 /**
  * The part of a track panel that scrolls, for a `ComposerTrackPill` with `ownScroll`. What stands
@@ -58,7 +78,9 @@ export function ComposerTrackScroll({
         itemTop: top - FIELD_ROOM,
         itemHeight: height + 2 * FIELD_ROOM,
       });
-      const next = Math.min(wanted, Math.max(contentHeight.current - viewHeight.current, 0));
+      // A view that just grew is measured before the content's own layout event comes.
+      const contentEnd = Math.max(contentHeight.current, top + height);
+      const next = Math.min(wanted, Math.max(contentEnd - viewHeight.current, 0));
       if (next === offset.current) return;
       // The scroll event comes later than the next layout may.
       offset.current = next;
@@ -72,6 +94,16 @@ export function ComposerTrackScroll({
   const handleBlur = useCallback(() => {
     fieldRef.current = null;
   }, []);
+  const showInTrack = useCallback<ShowInTrack>(
+    (view) => {
+      fieldRef.current = view;
+      showField(() => true);
+      return () => {
+        if (fieldRef.current === view) fieldRef.current = null;
+      };
+    },
+    [showField],
+  );
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
       dragScrollProps.onLayout(event);
@@ -117,7 +149,9 @@ export function ComposerTrackScroll({
         style={contentStyle}
         testID={testID}
       >
-        <ScrollScope>{children}</ScrollScope>
+        <ShowInTrackContext.Provider value={showInTrack}>
+          <ScrollScope>{children}</ScrollScope>
+        </ShowInTrackContext.Provider>
       </View>
     </ScrollView>
   );
