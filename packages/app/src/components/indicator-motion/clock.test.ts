@@ -151,6 +151,35 @@ describe("indicator clock", () => {
     expect(shimmerTurns).toEqual(ringTurns);
   });
 
+  test.each([60, 90, 120])(
+    "a cycle with steps twice as long turns over with every second step at %i Hz",
+    (hz) => {
+      const slowSteps = 21;
+      let nowMs = 0;
+      const elapsedMs = new Animated.Value(0);
+      const clock = createIndicatorClock(elapsedMs, () => nowMs, heldDriver().drive);
+      const stop = clock.run();
+      nowMs = 1010;
+      const ring = clock.cycle(PERIOD_MS, { steps: STEPS });
+      const slow = clock.cycle(slowSteps * 2 * STEP_MS, { steps: slowSteps, phase: "own" });
+      const readings = frames(hz, 3 * hz).map((ms) => {
+        elapsedMs.setValue(1000 + ms);
+        return { ring: rounded(read(ring)), slow: rounded(read(slow)) };
+      });
+      stop();
+
+      const turnsOf = (key: "ring" | "slow") =>
+        readings.flatMap((reading, frame) =>
+          frame > 0 && reading[key] !== readings[frame - 1][key] ? [frame] : [],
+        );
+      const slowTurns = turnsOf("slow");
+      expect(slowTurns.length).toBeGreaterThan(40);
+      expect(slowTurns.filter((frame) => !turnsOf("ring").includes(frame))).toEqual([]);
+      const heldFor = slowTurns.slice(1).map((frame, index) => frame - slowTurns[index]);
+      expect(new Set(heldFor)).toEqual(new Set([hz / 15]));
+    },
+  );
+
   test("a cycle with its own phase on an idle clock starts with the clock", () => {
     const elapsedMs = new Animated.Value(0);
     const clock = createIndicatorClock(elapsedMs, () => 5000);
