@@ -77,6 +77,12 @@ vi.mock("@gorhom/bottom-sheet", async (importOriginal) => ({
   ...(await import("@/test/phone-sheet")),
 }));
 
+const mouse = vi.hoisted(() => ({ isThere: true }));
+vi.mock("@/hooks/pointer-capabilities", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  hasFinePointer: () => mouse.isThere,
+}));
+
 // What a card shows of files and Markdown loads the whole composer.
 vi.mock("@/questions/answer-files", () => ({
   AttachFilesButton: () => null,
@@ -320,6 +326,7 @@ afterEach(async () => {
   act(() => root.unmount());
   container.remove();
   await spoken.reset();
+  mouse.isThere = true;
 });
 
 // First in this file: the app looks for kept recordings once per run.
@@ -365,6 +372,8 @@ describe("a recording in the panel", () => {
   async function talkToFirst({ isTyping = false } = {}) {
     await openPanel(cards(5), room);
     if (isTyping) act(() => element("open-question-Q0-text").focus());
+    // The panel sends the keyboard away too when it opens.
+    keyboard.dismiss.mockClear();
     // The field stands right over the row with Send, where nothing taller fits.
     const field = element("open-question-Q0-text-container").getBoundingClientRect();
     scrollTo(field.bottom - scroller().getBoundingClientRect().bottom);
@@ -387,7 +396,6 @@ describe("a recording in the panel", () => {
   });
 
   it("is whole too when he was typing in that field, and the keyboard is sent away", async () => {
-    keyboard.dismiss.mockClear();
     await talkToFirst({ isTyping: true });
     expectWhole("dictation-bar", room);
     expect(keyboard.dismiss).toHaveBeenCalled();
@@ -401,13 +409,12 @@ describe("a recording in the panel", () => {
   });
 
   it("leaves the list where he scrolled it when the words land, on a touch screen", async () => {
-    await setTouch(true);
+    mouse.isThere = false;
     await talkToFirst();
     scrollTo(scroller().scrollHeight);
     await settle();
     const place = scroller().scrollTop;
     await landWords("round, ".repeat(30));
-    await setTouch(false);
     expect(scroller().scrollTop).toBeGreaterThanOrEqual(place - 1);
   });
 });

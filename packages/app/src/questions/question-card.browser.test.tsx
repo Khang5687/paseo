@@ -72,7 +72,8 @@ const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@/contexts/toast-context", () => ({ useToast: () => toast }));
 // Opening a chat loads the whole workspace, and no test here does it.
 vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: vi.fn() }));
-vi.mock("@/hooks/use-settings", () => ({
+vi.mock("@/hooks/use-settings", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   useAppSettings: () => ({ settings: { muteAudioWhileDictating: false } }),
 }));
 vi.mock("@/usage-store/taps", () => ({ recordTap: vi.fn() }));
