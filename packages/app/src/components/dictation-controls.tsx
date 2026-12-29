@@ -1,5 +1,6 @@
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import Check from "lucide-react-native/icons/check";
 import X from "lucide-react-native/icons/x";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import RefreshCcw from "lucide-react-native/icons/refresh-ccw";
@@ -24,10 +25,13 @@ interface DictationOverlayProps {
   failureReason?: string | null;
   onCancel: () => void;
   onAccept: () => void;
-  onAcceptAndSend: () => void;
+  /** Without it the words only go into the box, such as an answer that is sent with others. */
+  onAcceptAndSend?: () => void;
   onRetry: () => void;
   onSaveRecording?: () => void;
   onDiscard: () => void;
+  /** `field` stands in for one text field among others: no taller than its buttons need. */
+  place?: "composer" | "field";
 }
 
 /**
@@ -45,6 +49,7 @@ export function DictationOverlay({
   onRetry,
   onSaveRecording,
   onDiscard,
+  place = "composer",
 }: DictationOverlayProps) {
   const { t } = useTranslation();
   const awaitsDecision = awaitsDictationDecision(status);
@@ -54,7 +59,10 @@ export function DictationOverlay({
   }
 
   return (
-    <View testID="dictation-bar" style={styles.container}>
+    <View
+      testID="dictation-bar"
+      style={[styles.container, place === "field" && styles.containerInField]}
+    >
       <DictationButton
         tone="dim"
         size="regular"
@@ -77,7 +85,7 @@ export function DictationOverlay({
         ) : null}
       </View>
 
-      <View style={styles.actions}>
+      <View style={[styles.actions, !onAcceptAndSend && styles.actionsInsertOnly]}>
         <DictationActions
           status={status}
           onAccept={onAccept}
@@ -130,6 +138,18 @@ function DictationActions({
       </>
     );
   }
+  if (!onAcceptAndSend) {
+    return (
+      <DictationButton
+        tone="solid"
+        size="regular"
+        onPress={onAccept}
+        accessibilityLabel={t("message.dictation.insert")}
+      >
+        <ThemedCheck uniProps={accentIconMapping} strokeWidth={2.5} />
+      </DictationButton>
+    );
+  }
   return (
     <>
       <DictationButton
@@ -153,6 +173,7 @@ function DictationActions({
 }
 
 const ThemedX = withUnistyles(X);
+const ThemedCheck = withUnistyles(Check);
 const ThemedArrowUp = withUnistyles(ArrowUp);
 const ThemedDownload = withUnistyles(Download);
 const ThemedPencil = withUnistyles(Pencil);
@@ -177,6 +198,10 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[4],
     backgroundColor: theme.colors.accent,
   },
+  containerInField: {
+    minHeight: DICTATION_BUTTON_SIZE.regular + theme.spacing[1] * 2,
+    paddingHorizontal: theme.spacing[1],
+  },
   middle: {
     flex: 1,
     minWidth: 0,
@@ -199,5 +224,10 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "flex-end",
     gap: theme.spacing[2],
     width: DICTATION_BUTTON_SIZE.regular * 2 + theme.spacing[2],
+  },
+  // One button, and a second only for a recording that can be saved: the timer may step aside then.
+  actionsInsertOnly: {
+    width: "auto",
+    minWidth: DICTATION_BUTTON_SIZE.regular,
   },
 }));

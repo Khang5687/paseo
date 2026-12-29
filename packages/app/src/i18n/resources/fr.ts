@@ -814,6 +814,7 @@ export const fr: TranslationResources = {
       recordingPaused: "Enregistrement en pause",
       microphoneBusy: "Enregistrement déjà en cours dans un autre chat",
       savedToDraft: "Transcription enregistrée dans le brouillon",
+      questionClosed: "Cette question est close. Vos mots sont dans la zone de message du chat.",
       returnToChat: "Revenir au chat",
       empty: {
         noTranscript: "Aucune parole détectée",
@@ -3685,6 +3686,8 @@ export const fr: TranslationResources = {
     copiedAnswers: "Copié",
     draft: "Pas terminée, donc Envoyer l’ignore.",
     useDraft: "L’utiliser",
+    closedWhileSpeaking: "Cette question est close. Vos mots iront dans la zone de message.",
+    voiceModeOn: "Désactivez d’abord le Mode vocal, puis dites votre réponse.",
     sentWaiting: "Vous avez envoyé : « {{text}} ». En attente de l’agent.",
     pillNotSent_one: "{{count}} réponse non envoyée",
     pillNotSent_other: "{{count}} réponses non envoyées",

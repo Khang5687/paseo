@@ -811,6 +811,7 @@ export const ja: TranslationResources = {
       recordingPaused: "録音を一時停止中",
       microphoneBusy: "別のチャットで録音中です",
       savedToDraft: "文字起こしを下書きに保存しました",
+      questionClosed: "その質問は終了しました。話した内容はチャットの入力欄にあります。",
       returnToChat: "チャットに戻る",
       empty: {
         noTranscript: "音声が検出されませんでした",
@@ -3629,6 +3630,8 @@ export const ja: TranslationResources = {
     copiedAnswers: "コピーしました",
     draft: "書きかけのため、送信の対象外です。",
     useDraft: "これを使う",
+    closedWhileSpeaking: "この質問は終了しました。話した内容は入力欄に入ります。",
+    voiceModeOn: "先にボイスモードをオフにしてから、回答を話してください。",
     sentWaiting: "送信済み：「{{text}}」。エージェントを待っています。",
     pillNotSent_one: "未送信の回答 {{count}} 件",
     pillNotSent_other: "未送信の回答 {{count}} 件",

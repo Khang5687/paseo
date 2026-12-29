@@ -22,10 +22,12 @@ import { cdp, page, userEvent } from "vitest/browser";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
+import { keptDictationKey } from "@/dictation/kept/store";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { raiseSheetKeyboard } from "@/test/phone-sheet";
 import { middleOf, pressAt, setTouch } from "@/test/press";
+import { spoken } from "@/test-utils/spoken-dictation";
 import { useQuestionAnswerStore } from "./answer-store";
 import { sendQuestionAnswers } from "./send-answers";
 import { createPaneFocusContextValue, PaneFocusProvider } from "@/panels/pane-context";
@@ -46,6 +48,7 @@ const keyboard = vi.hoisted(() => {
   let height = 0;
   return {
     height: () => height,
+    dismiss: vi.fn(() => Promise.resolve()),
     listen(name: string, listener: (event: { height: number }) => void) {
       const heard = listeners.get(name) ?? new Set();
       listeners.set(name, heard.add(listener));
@@ -64,7 +67,7 @@ vi.mock("react-native-keyboard-controller", async (importOriginal) => ({
   KeyboardController: {
     isVisible: () => keyboard.height() > 0,
     state: () => ({ height: keyboard.height() }),
-    dismiss: () => Promise.resolve(),
+    dismiss: keyboard.dismiss,
   },
 }));
 
@@ -72,6 +75,12 @@ vi.mock("react-native-keyboard-controller", async (importOriginal) => ({
 vi.mock("@gorhom/bottom-sheet", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   ...(await import("@/test/phone-sheet")),
+}));
+
+const mouse = vi.hoisted(() => ({ isThere: true }));
+vi.mock("@/hooks/pointer-capabilities", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  hasFinePointer: () => mouse.isThere,
 }));
 
 // What a card shows of files and Markdown loads the whole composer.
@@ -82,6 +91,9 @@ vi.mock("@/questions/answer-files", () => ({
 
 vi.mock("@/components/markdown/renderer", () => ({
   MarkdownRenderer: ({ text }: { text: string }) => <div>{text}</div>,
+}));
+vi.mock("@/dictation/app-store", async () => ({
+  dictationStore: (await import("@/test-utils/spoken-dictation")).spoken.store,
 }));
 vi.mock("@/questions/send-answers", () => ({
   sendQuestionAnswers: vi.fn(() => Promise.resolve()),
@@ -310,9 +322,101 @@ beforeEach(() => {
   root = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
   container.remove();
+  await spoken.reset();
+  mouse.isThere = true;
+});
+
+// First in this file: the app looks for kept recordings once per run.
+it("shows a recording kept from before for a question that closed since, in a chat with no other", async () => {
+  const key = keptDictationKey(serverId, `question:${agentId}:Q9`);
+  spoken.backend.records.set(key, {
+    key,
+    agentId,
+    format: "audio/pcm;rate=16000;bits=16",
+    error: "The host was not connected.",
+    savedAt: 1,
+    segments: [btoa("some sound")],
+  });
+  act(() => {
+    useSessionStore.getState().initializeSession(serverId, null);
+    const agent = { id: agentId, serverId, openQuestions: [] } as unknown as Agent;
+    useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]]));
+    root.render(
+      <App>
+        <PaneFocusProvider value={PANE_FOCUS}>
+          <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
+        </PaneFocusProvider>
+      </App>,
+    );
+  });
+  await expect.poll(() => find("open-questions-pill")).not.toBeNull();
+  act(() => element("open-questions-pill").click());
+  await expect.poll(() => find("open-question-Q9-gone")).not.toBeNull();
+  expect(find("dictation-bar")).not.toBeNull();
+});
+
+describe("a recording in the panel", () => {
+  const room = { width: 360, height: 792, keyboard: 0 };
+  const spokenKey = `question:${serverId}:${agentId}:Q0`;
+
+  async function landWords(words: string) {
+    spoken.hear(words);
+    await act(() => spoken.store.confirm(spokenKey, { autoSend: false }));
+    await act(() => spoken.whenStatus(spokenKey, "idle"));
+    await settle();
+  }
+
+  async function talkToFirst({ isTyping = false } = {}) {
+    await openPanel(cards(5), room);
+    if (isTyping) act(() => element("open-question-Q0-text").focus());
+    // The panel sends the keyboard away too when it opens.
+    keyboard.dismiss.mockClear();
+    // The field stands right over the row with Send, where nothing taller fits.
+    const field = element("open-question-Q0-text-container").getBoundingClientRect();
+    scrollTo(field.bottom - scroller().getBoundingClientRect().bottom);
+    act(() => element("open-question-Q0-text-mic").click());
+    await act(() => spoken.whenStatus(spokenKey, "recording"));
+    act(() => spoken.talk());
+    await settle();
+  }
+
+  it("is whole over the row with Send, and so is a failed one, which is taller", async () => {
+    await talkToFirst();
+    expectWhole("dictation-bar", room);
+    const height = element("dictation-bar").offsetHeight;
+    spoken.hear(null);
+    await act(() => spoken.store.confirm(spokenKey, { autoSend: false }));
+    await act(() => spoken.whenStatus(spokenKey, "failed"));
+    await settle();
+    expect(element("dictation-bar").offsetHeight).toBeGreaterThan(height);
+    expectWhole("dictation-bar", room);
+  });
+
+  it("is whole too when he was typing in that field, and the keyboard is sent away", async () => {
+    await talkToFirst({ isTyping: true });
+    expectWhole("dictation-bar", room);
+    expect(keyboard.dismiss).toHaveBeenCalled();
+  });
+
+  it("leaves the cursor in the field he types in when the words land, with a mouse", async () => {
+    await talkToFirst();
+    act(() => element("open-question-Q1-text").focus());
+    await landWords("round");
+    expect(focusedID()).toBe("open-question-Q1-text");
+  });
+
+  it("leaves the list where he scrolled it when the words land, on a touch screen", async () => {
+    mouse.isThere = false;
+    await talkToFirst();
+    scrollTo(scroller().scrollHeight);
+    await settle();
+    const place = scroller().scrollTop;
+    await landWords("round, ".repeat(30));
+    expect(scroller().scrollTop).toBeGreaterThanOrEqual(place - 1);
+  });
 });
 
 const keyboardHeight = (max: number) =>

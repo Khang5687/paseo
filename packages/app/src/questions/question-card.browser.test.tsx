@@ -24,6 +24,7 @@ import type {
 import { i18n as testI18n, loadLocale } from "@/i18n/i18next";
 import { LANGUAGE_OPTIONS, type SupportedLocale } from "@/i18n/locales";
 import { useSessionStore, type Agent } from "@/stores/session-store";
+import { spoken } from "@/test-utils/spoken-dictation";
 import { buildAnswerMessage } from "./answer-message";
 import { useQuestionAnswerStore } from "./answer-store";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
@@ -67,9 +68,24 @@ vi.mock("@/runtime/host-runtime", () => ({
 // A card only shows and saves answers. What sends them loads the whole composer.
 vi.mock("@/questions/send-answers", () => ({ sendQuestionAnswers: vi.fn() }));
 vi.mock("@/composer/input/state", () => ({ resolveSendNowBehavior: vi.fn() }));
-vi.mock("@/contexts/toast-context", () => ({ useToast: vi.fn() }));
-vi.mock("@/hooks/use-settings", () => ({ useAppSettings: vi.fn() }));
+const toast = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock("@/contexts/toast-context", () => ({ useToast: () => toast }));
+// Opening a chat loads the whole workspace, and no test here does it.
+vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: vi.fn() }));
+vi.mock("@/hooks/use-settings", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useAppSettings: () => ({ settings: { muteAudioWhileDictating: false } }),
+}));
 vi.mock("@/usage-store/taps", () => ({ recordTap: vi.fn() }));
+
+// A mic and a speech engine the test drives, under the real dictation store.
+vi.mock("@/dictation/app-store", async () => ({
+  dictationStore: (await import("@/test-utils/spoken-dictation")).spoken.store,
+}));
+const voiceMode = vi.hoisted(() => ({ on: false }));
+vi.mock("@/contexts/voice-context", () => ({
+  useVoiceRuntimeOptional: () => ({ getSnapshot: () => ({ isVoiceMode: voiceMode.on }) }),
+}));
 
 const PHONE_WIDTH = { width: 340 };
 
@@ -234,6 +250,101 @@ describe("a question card that leaves the screen", () => {
     expect(field()).toBeNull();
     expect(find("send")?.textContent).toBe("");
     expect(saved()?.text).toBe("round, like the avatars");
+  });
+});
+
+describe("speaking an answer", () => {
+  const spokenKey = `question:${serverId}:${agentId}:Q1`;
+  const named = (name: string) => {
+    const button = container.querySelector<HTMLElement>(`[aria-label="${name}"]`);
+    if (!button) throw new Error(`${name} is not on the card`);
+    return button;
+  };
+
+  async function startTalking() {
+    tap("open-question-Q1-text-mic");
+    await act(() => spoken.whenStatus(spokenKey, "recording"));
+    act(() => spoken.talk());
+  }
+
+  async function stopTalking(heard: string | null) {
+    spoken.hear(heard);
+    act(() => named("Insert transcription").click());
+    await act(() => spoken.whenStatus(spokenKey, heard === null ? "failed" : "idle"));
+  }
+
+  afterEach(async () => {
+    voiceMode.on = false;
+    toast.error.mockClear();
+    await act(() => spoken.reset());
+  });
+
+  it("puts the words behind the typed ones, as words he can still change, and Send takes them", async () => {
+    open();
+    act(() =>
+      root.render(
+        <>
+          <SendLine />
+          <Cards />
+        </>,
+      ),
+    );
+    type("round,");
+    await startTalking();
+    // The recording stands in the field's place, and only puts words in: nothing here sends.
+    expect(field()).toBeNull();
+    expect(container.querySelector('[aria-label="Insert transcription and send"]')).toBeNull();
+    await stopTalking("like the avatars");
+    expect(field()?.value).toBe("round, like the avatars");
+    expect(find("open-question-Q1-answered")).toBeNull();
+    expect(find("send")?.textContent).toBe("Q1 (Theme) round, like the avatars");
+    expect(saved()?.spoken).toBe(true);
+    type("round");
+    expect(saved()).toMatchObject({ text: "round", spoken: true });
+    pressEnter();
+    expect(find("open-question-Q1-answered")).not.toBeNull();
+    expect(saved()?.spoken).toBe(true);
+  });
+
+  it("leaves the field as it was when he throws the recording away", async () => {
+    open();
+    type("round,");
+    await startTalking();
+    act(() => named("Cancel dictation").click());
+    await act(() => spoken.whenStatus(spokenKey, "idle"));
+    expect(field()?.value).toBe("round,");
+    expect(saved()?.spoken).toBeUndefined();
+  });
+
+  it("keeps the card open under a recording when the pick is taken, and the words win", async () => {
+    open();
+    await startTalking();
+    tap("open-question-Q1-pick");
+    expect(find("open-question-Q1-answered")).toBeNull();
+    await stopTalking("no, light");
+    expect(field()?.value).toBe("no, light");
+    expect(saved()?.pick).toBe(false);
+  });
+
+  it("still has a failed recording when the card comes back, and Retry gives the words", async () => {
+    open();
+    await startTalking();
+    await stopTalking(null);
+    act(() => root.render(null));
+    act(() => root.render(<Cards />));
+    expect(field()).toBeNull();
+    spoken.hear("light");
+    act(() => named("Retry dictation").click());
+    await act(() => spoken.whenStatus(spokenKey, "idle"));
+    expect(field()?.value).toBe("light");
+  });
+
+  it("starts nothing while Voice mode is on, and says why", () => {
+    voiceMode.on = true;
+    open();
+    tap("open-question-Q1-text-mic");
+    expect(toast.error).toHaveBeenCalledWith("Turn Voice mode off first, then speak your answer.");
+    expect(spoken.status(spokenKey)).toBe("idle");
   });
 });
 

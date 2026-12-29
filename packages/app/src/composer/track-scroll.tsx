@@ -1,4 +1,11 @@
-import { useCallback, useRef, type ReactElement, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import {
   View,
   type LayoutChangeEvent,
@@ -16,6 +23,20 @@ import { SPACING } from "@/styles/theme";
 
 /** Shown over and under the text field: its frame and focus ring are drawn around the text. */
 const FIELD_ROOM = SPACING[3];
+
+type ShowInTrack = (view: View) => () => void;
+
+const ShowInTrackContext = createContext<ShowInTrack>(() => () => {});
+
+/**
+ * Shows all of a view that is partly in sight, now and when it grows, as the panel does for the
+ * field with the cursor. Once he scrolled away from it, the list stays with him. The panel forgets
+ * it when a field gets the cursor, or when the returned function runs. Outside a panel it does
+ * nothing.
+ */
+export function useShowInTrack(): ShowInTrack {
+  return useContext(ShowInTrackContext);
+}
 
 /**
  * The part of a track panel that scrolls, for a `ComposerTrackPill` with `ownScroll`. What stands
@@ -41,6 +62,7 @@ export function ComposerTrackScroll({
   });
   const contentRef = useRef<View>(null);
   const fieldRef = useRef<View | null>(null);
+  const shownRef = useRef<View | null>(null);
   const fieldHeight = useRef(0);
   const contentHeight = useRef(0);
   const viewHeight = useRef(0);
@@ -48,8 +70,9 @@ export function ComposerTrackScroll({
 
   const showField = useCallback((isWanted: (top: number, height: number) => boolean) => {
     const content = contentRef.current;
-    if (!content || !fieldRef.current) return;
-    fieldRef.current.measureLayout(content, (_left, top, _width, height) => {
+    const field = fieldRef.current ?? shownRef.current;
+    if (!content || !field) return;
+    field.measureLayout(content, (_left, top, _width, height) => {
       if (!isWanted(top, height)) return;
       fieldHeight.current = height;
       const wanted = getScrollOffsetToRevealItem({
@@ -58,20 +81,41 @@ export function ComposerTrackScroll({
         itemTop: top - FIELD_ROOM,
         itemHeight: height + 2 * FIELD_ROOM,
       });
-      const next = Math.min(wanted, Math.max(contentHeight.current - viewHeight.current, 0));
+      // A view that just grew is measured before the content's own layout event comes.
+      const contentEnd = Math.max(contentHeight.current, top + height);
+      const next = Math.min(wanted, Math.max(contentEnd - viewHeight.current, 0));
       if (next === offset.current) return;
       // The scroll event comes later than the next layout may.
       offset.current = next;
       scrollRef.current?.scrollTo({ y: next, animated: false });
     });
   }, []);
+  const isInSight = useCallback(
+    (top: number, height: number) =>
+      top < offset.current + viewHeight.current && top + height > offset.current,
+    [],
+  );
   const handleFocus = useCallback(() => {
     fieldRef.current = focusedTextInput();
+    if (!fieldRef.current) return;
+    shownRef.current = null;
     showField(() => true);
   }, [showField]);
   const handleBlur = useCallback(() => {
     fieldRef.current = null;
   }, []);
+  const showInTrack = useCallback<ShowInTrack>(
+    (view) => {
+      // A field that left the screen with the cursor in it never told of its blur.
+      if (fieldRef.current !== focusedTextInput()) fieldRef.current = null;
+      shownRef.current = view;
+      showField(isInSight);
+      return () => {
+        if (shownRef.current === view) shownRef.current = null;
+      };
+    },
+    [isInSight, showField],
+  );
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
       dragScrollProps.onLayout(event);
@@ -85,9 +129,12 @@ export function ComposerTrackScroll({
   const handleContentLayout = useCallback(
     (event: LayoutChangeEvent) => {
       contentHeight.current = event.nativeEvent.layout.height;
-      showField((_top, height) => height !== fieldHeight.current);
+      showField(
+        (top, height) =>
+          height !== fieldHeight.current && (fieldRef.current !== null || isInSight(top, height)),
+      );
     },
-    [showField],
+    [isInSight, showField],
   );
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -117,7 +164,9 @@ export function ComposerTrackScroll({
         style={contentStyle}
         testID={testID}
       >
-        <ScrollScope>{children}</ScrollScope>
+        <ShowInTrackContext.Provider value={showInTrack}>
+          <ScrollScope>{children}</ScrollScope>
+        </ShowInTrackContext.Provider>
       </View>
     </ScrollView>
   );

@@ -1,6 +1,7 @@
 import {
   array,
   assert as assertProperty,
+  boolean,
   constant,
   constantFrom,
   integer,
@@ -17,6 +18,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { formatAnswerLine } from "@getpaseo/protocol/question-answer-line";
 import { questionVersion } from "@getpaseo/protocol/question-version";
+import { wrapPartlySpokenAnswers, wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
   answerTextQuestions,
   applyReplyQuestions,
@@ -444,6 +446,45 @@ describe("answers a card sends", () => {
     if (lines.length === 0) return { before: held, after: held };
     return { before: held, after: answerTextQuestions(held, lines.join("\n"), new Date(500)) };
   }
+  /** As the app tags a message in which some or all answers were spoken. */
+  function sendSpoken(entries: readonly CardValue[], spoken: readonly boolean[]) {
+    const asked = entries.map((entry) => ({
+      id: idOf(entry),
+      label: entry.label,
+      title: entry.title,
+      body: "",
+      pick: entry.pick,
+      askedAt: AT,
+    }));
+    const answered = entries.flatMap(({ action: did }, index) =>
+      did.kind === "skip"
+        ? []
+        : [
+            {
+              name: entries[index].label ?? `answer ${index + 1}`,
+              spoken: spoken[index % spoken.length],
+              line: formatAnswerLine(
+                asked[index],
+                {
+                  pick: did.kind === "pick",
+                  text: did.kind === "pick" ? "" : did.text,
+                  files: did.files,
+                },
+                true,
+              ),
+            },
+          ],
+    );
+    const text = answered.map(({ line }) => line).join("\n");
+    const names = answered.flatMap((answer) => (answer.spoken ? answer.name : []));
+    const tagged =
+      names.length === answered.length
+        ? wrapSpokenInput(text, "dictation")
+        : wrapPartlySpokenAnswers(text, names);
+    const read = (message: string) =>
+      answerTextQuestions(asked, message, new Date(500)).map(({ id, reply }) => ({ id, reply }));
+    return { plain: read(text), tagged: read(tagged), any: names.length > 0 };
+  }
   type CardValue = typeof card extends Arbitrary<infer Value> ? Value : never;
 
   it("rule: Send closes every question he answered, whatever the words, and no other one", () => {
@@ -457,6 +498,15 @@ describe("answers a card sends", () => {
       expect(send(entries, app).after.map((question) => question.id)).toEqual(stayOpen.map(idOf));
     };
     assertProperty(property(cards, appAge, closesWhatHeAnswered));
+  });
+
+  it("rule: the tag of spoken answers changes nothing about which questions they close", () => {
+    assertProperty(
+      property(cards, array(boolean(), { minLength: 1, maxLength: 4 }), (entries, spoken) => {
+        const { plain, tagged, any } = sendSpoken(entries, spoken);
+        if (any) expect(tagged).toEqual(plain);
+      }),
+    );
   });
 
   it("rule: words that leave a question open show as sent there, and are not ready to send again", () => {

@@ -113,6 +113,20 @@ export function selectMessageWait(
   return entry.sendStarted ? "may-have-arrived" : "cancellable";
 }
 
+/** Whether a message with this question's answer has not reached its host yet. */
+export function isAnswerOnItsWay(
+  state: Pick<OutboxState, "entries">,
+  { serverId, agentId, questionId }: { serverId: string; agentId: string; questionId: string },
+): boolean {
+  return Object.values(state.entries).some(
+    (entry) =>
+      entry.failure === null &&
+      entry.serverId === serverId &&
+      entry.agentId === agentId &&
+      entry.questionIds?.includes(questionId),
+  );
+}
+
 /** The ❓ questions whose answers go out by themselves, by chat: their cards are away until then. */
 export function listQuestionsOnTheWay(
   state: Pick<OutboxState, "entries" | "waiting">,

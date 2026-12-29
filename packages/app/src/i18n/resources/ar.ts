@@ -843,6 +843,7 @@ export const ar: TranslationResources = {
       recordingPaused: "توقف التسجيل مؤقتًا",
       microphoneBusy: "التسجيل جارٍ في دردشة أخرى",
       savedToDraft: "حُفظ النسخ في المسودة",
+      questionClosed: "أُغلق هذا السؤال. كلماتك في مربع رسائل الدردشة.",
       returnToChat: "العودة إلى الدردشة",
       empty: {
         noTranscript: "لم يُرصد أي كلام",
@@ -3727,6 +3728,8 @@ export const ar: TranslationResources = {
     copiedAnswers: "تم النسخ",
     draft: "غير مكتملة، لذلك يتخطاها الإرسال.",
     useDraft: "استخدمها",
+    closedWhileSpeaking: "أُغلق هذا السؤال. ستنتقل كلماتك إلى مربع الرسائل.",
+    voiceModeOn: "أوقف وضع الصوت أولاً، ثم انطق إجابتك.",
     sentWaiting: "أرسلت: «{{text}}». بانتظار الوكيل.",
     pillNotSent_one: "إجابة واحدة لم تُرسل ({{count}})",
     pillNotSent_other: "{{count}} إجابة لم تُرسل",

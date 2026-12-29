@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { unwrapSpokenInput, wrapSpokenInput, type SpokenInputSource } from "./spoken-input.js";
+import {
+  unwrapSpokenInput,
+  wrapPartlySpokenAnswers,
+  wrapSpokenInput,
+  type SpokenInputSource,
+} from "./spoken-input.js";
 
 const MISHEARD = "words, names and numbers may be misheard or missing";
 const ASK = "If something that matters is unclear, ask before acting.";
@@ -17,6 +22,25 @@ describe("wrapSpokenInput", () => {
     expect(wrapped).toContain(ASK);
     if (reply) expect(wrapped).toContain(reply);
     else expect(wrapped).not.toContain("speak tool");
+  });
+});
+
+describe("wrapPartlySpokenAnswers", () => {
+  const lines = "Q5 (Theme) dark\nQ6 (Font) mono";
+
+  it("names the spoken answers, so the agent trusts the others word for word", () => {
+    const wrapped = wrapPartlySpokenAnswers(lines, ["Q6", "answer 3"]);
+    expect(wrapped).toContain(MISHEARD);
+    expect(wrapped).toContain(ASK);
+    expect(wrapped).toContain(": Q6, answer 3.");
+    expect(wrapped).toContain("typed or tapped the other answers");
+  });
+
+  it("shows only the answers in the chat, also in apps from before it", () => {
+    const wrapped = wrapPartlySpokenAnswers(lines, ["Q6"]);
+    expect(unwrapSpokenInput(wrapped)).toBe(lines);
+    // What every app before it looks for.
+    expect(wrapped).toContain("<instruction>This message was spoken by the user");
   });
 });
 

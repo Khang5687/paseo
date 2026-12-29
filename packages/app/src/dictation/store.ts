@@ -114,6 +114,10 @@ export interface DictationStore extends Pick<
    * over the new `target`, whose `open` leads back to this composer.
    */
   attachComposer(target: DictationTarget, composer: DictationComposer): () => void;
+  /** Shows the recording kept for this target, if any, as attaching its first composer does. */
+  restore(target: DictationTarget): void;
+  /** Words spoken to a target that went away: this one's input takes them, and `notice` says so. */
+  insert(targetKey: string, text: string, notice: DictationNotice): void;
   subscribeNotices(listener: (notice: DictationNotice) => void): () => void;
 }
 
@@ -357,6 +361,13 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
           targetKey,
           (composers.get(targetKey) ?? []).filter((other) => other !== attached),
         );
+    },
+
+    restore: restoreOnce,
+
+    insert(targetKey, text, notice) {
+      deliverTranscript(targetKey, text, null);
+      notify(notice);
     },
 
     subscribeNotices(listener) {
