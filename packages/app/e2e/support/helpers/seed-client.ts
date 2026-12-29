@@ -248,6 +248,7 @@ export interface SeedDaemonClient {
       status: string;
       archivedAt?: string | null;
       pendingPermissions: Array<{ id: string }>;
+      runTells?: Array<{ block: string; tell: boolean }>;
     };
   } | null>;
   getLastServerInfoMessage(): {

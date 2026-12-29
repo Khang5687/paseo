@@ -2264,6 +2264,7 @@ function agentWithEveryField(): Required<Agent> {
       },
     ],
     runResults: [{ id: "run-1", label: "C1", exitCode: 0, lines: ["hello"], at: iso }],
+    runTells: [{ block: "b10cb10c", tell: true, runId: "paseo-run-1", told: true, at: iso }],
     todoProgress: { completed: 3, total: 7 },
     pausedAt: iso,
     pausedBy: "agent-main",

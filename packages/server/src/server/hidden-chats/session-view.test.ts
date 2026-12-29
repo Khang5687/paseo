@@ -35,6 +35,23 @@ test("rule: only the owner's app starts a hidden chat, or work in a hidden chat'
   assertProperty(run);
 });
 
+test("only the owner's app turns on 'Tell the agent when it ends'", () => {
+  const message: SessionInboundMessage = {
+    type: "agent.run_tell.set.request",
+    requestId: "r1",
+    agentId: "visible-chat",
+    block: "b10cb10c",
+    tell: true,
+  };
+  const refusalFor = (agentFacing: boolean) =>
+    agentSocketRefusal(
+      message,
+      createSocketAgentView(storage, () => agentFacing),
+    );
+  expect(refusalFor(true)).toMatchObject({ code: "access_denied" });
+  expect(refusalFor(false)).toBeNull();
+});
+
 test("an agent's client does not see a heartbeat that prompts a hidden chat", () => {
   const entry = (id: string, agentId: string): VersionedItem<ScheduleSummary> => ({
     seq: 1,

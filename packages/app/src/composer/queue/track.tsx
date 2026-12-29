@@ -24,6 +24,7 @@ import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Paperclip from "lucide-react-native/icons/paperclip";
 import Pause from "lucide-react-native/icons/pause";
 import Pencil from "lucide-react-native/icons/pencil";
+import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import X from "lucide-react-native/icons/x";
 import type { AgentQueueModel } from "@/agent-queue";
@@ -62,6 +63,7 @@ const ThemedHourglass = withUnistyles(Hourglass);
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedPause = withUnistyles(Pause);
+const ThemedSquareTerminal = withUnistyles(SquareTerminal);
 const ThemedTriangleAlert = withUnistyles(TriangleAlert);
 const dangerIconColorMapping = (theme: Theme) => ({ color: theme.colors.statusDanger });
 const ThemedPencil = withUnistyles(Pencil);
@@ -322,17 +324,20 @@ function LineIcon({ children }: { children: ReactNode }): ReactElement {
   return <View style={styles.lineIcon}>{children}</View>;
 }
 
+function SenderIcon({ icon }: { icon: QueueRowView["icon"] }): ReactElement {
+  let Icon = ThemedBot;
+  if (icon === "change_request") Icon = ThemedGitPullRequest;
+  else if (icon === "command") Icon = ThemedSquareTerminal;
+  return <Icon size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />;
+}
+
 function QueueRowContent({ row, lines }: { row: QueueRowView; lines: number }): ReactElement {
   return (
     <>
       {row.label ? (
         <View style={styles.meta}>
           <LineIcon>
-            {row.icon === "change_request" ? (
-              <ThemedGitPullRequest size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-            ) : (
-              <ThemedBot size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-            )}
+            <SenderIcon icon={row.icon} />
           </LineIcon>
           <Text style={styles.metaText} numberOfLines={1}>
             {row.label}

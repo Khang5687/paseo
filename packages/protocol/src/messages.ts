@@ -275,6 +275,14 @@ import {
   ScriptJobStartResponseSchema,
 } from "./script-jobs/schemas.js";
 import {
+  AgentRunTellSchema,
+  AgentRunTellSetRequestSchema,
+  AgentRunTellSetResponseSchema,
+  CommandEndSchema,
+  TerminalRunWaitEndRequestSchema,
+  TerminalRunWaitEndResponseSchema,
+} from "./run-tells/schemas.js";
+import {
   AgentPauseSetRequestSchema,
   AgentPauseSetResponseSchema,
   SpendGetReportRequestSchema,
@@ -994,6 +1002,8 @@ const ToolCallDetailPayloadSchema: z.ZodType<ToolCallDetail, unknown> = z.discri
       label: z.string().optional(),
       text: z.string().optional(),
       icon: z.enum(TOOL_CALL_ICON_NAMES).optional(),
+      /** Fork (docs/run-tells.md): the parts of a `command_ended` notice, which `text` holds whole. */
+      commandEnd: CommandEndSchema.optional(),
     }),
     z.object({
       type: z.literal("plan"),
@@ -1518,6 +1528,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(runResultChips): fork, gated on `features.runResultChips`. Finished to-do Runs that
   // wait for the owner's next message, oldest first. Absent when none.
   runResults: z.array(AgentTodoRunResultSchema).optional(),
+  // COMPAT(runTells): fork, gated on `features.runTells`. The owner's "Tell the agent when it ends"
+  // switches, newest block last. Absent when he never turned one.
+  runTells: z.array(AgentRunTellSchema).optional(),
   // COMPAT(todoProgress): fork. Completed and total items of the agent's newest to-do list
   // (its latest `todo` timeline item), for "3 of 7 steps". Absent when it has none.
   todoProgress: z
@@ -3238,6 +3251,9 @@ export const QueuedMessageSenderSchema = z.discriminatedUnion("kind", [
     title: z.string().optional(),
     // COMPAT(ownerRelay): fork. The owner's ask, passed on by a hidden chat.
     ownerRelay: OwnerRelaySchema.optional(),
+    // COMPAT(runTells): fork. News of a command that ended; `title` says which and how. An older
+    // app shows it as a message from an agent, never as the owner's.
+    commandEnded: z.object({}).optional(),
   }),
   z.object({
     kind: z.literal("agent_notification"),
@@ -5839,6 +5855,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ForkUpdatesStatusRequestSchema,
   ScriptJobStartRequestSchema,
   ScriptJobEndRequestSchema,
+  AgentRunTellSetRequestSchema,
+  TerminalRunWaitEndRequestSchema,
   SpendGetReportRequestSchema,
   AgentPauseSetRequestSchema,
   UsageStoreGetReportRequestSchema,
@@ -6588,6 +6606,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(scriptJobs): fork. Scripts register long jobs on an agent (agent.script_job.*,
         // `paseo job start|end`); they show as background work of kind "script-job".
         scriptJobs: z.boolean().optional(),
+        // COMPAT(runTells): fork. The host watches a Run and tells the chat's agent when it ends
+        // (agent.run_tell.set, terminal.run.wait_end). Without it the Run box has no switch.
+        runTells: z.boolean().optional(),
         // COMPAT(spend): fork. Daemon records each chat's spend (spend.get_report), warns once when
         // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
         spend: z.boolean().optional(),
@@ -11327,6 +11348,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ForkUpdatesStatusResponseSchema,
   ScriptJobStartResponseSchema,
   ScriptJobEndResponseSchema,
+  AgentRunTellSetResponseSchema,
+  TerminalRunWaitEndResponseSchema,
   SpendGetReportResponseSchema,
   AgentPauseSetResponseSchema,
   UsageStoreGetReportResponseSchema,

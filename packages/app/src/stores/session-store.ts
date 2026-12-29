@@ -54,6 +54,7 @@ import type {
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
 } from "@getpaseo/protocol/messages";
+import type { AgentRunTell } from "@getpaseo/protocol/run-tells/schemas";
 import {
   normalizeWorkspaceOpaqueId,
   normalizeWorkspacePath,
@@ -146,6 +147,8 @@ export interface Agent {
   ownerTodos?: AgentOwnerTodo[];
   /** Finished to-do Runs waiting in the composer for the owner's next message (docs/owner-todos.md). */
   runResults?: AgentTodoRunResult[];
+  /** The Run boxes' "Tell the agent when it ends" switches (docs/run-tells.md). */
+  runTells?: AgentRunTell[];
   /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
   todoProgress?: { completed: number; total: number };
   /** When the chat was paused after its turn (docs/pause.md); absent when it runs freely. */

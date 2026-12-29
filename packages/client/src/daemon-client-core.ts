@@ -278,6 +278,7 @@ import type {
   MutableDaemonConfig,
   MutableDaemonConfigPatch,
 } from "@getpaseo/protocol/messages";
+import type { AgentRunTellRun, TerminalRunEndPayload } from "@getpaseo/protocol/run-tells/schemas";
 import { isReservedRelayRouteId } from "@getpaseo/protocol/connection-offer-wire";
 import { isRelayClientWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
 import {
@@ -3941,6 +3942,45 @@ export class DaemonClientCore {
       throw new Error(response.error);
     }
     return response.accepted;
+  }
+
+  /**
+   * Turns the switch "Tell the agent when it ends" of one Run block, on the chat's host. `run` when
+   * its command is starting or running. Resolves to the state the host keeps: `told` when the run
+   * ended first and the agent already knows. Needs `features.runTells`.
+   */
+  async setAgentRunTell(input: {
+    agentId: string;
+    block: string;
+    tell: boolean;
+    run?: AgentRunTellRun;
+  }): Promise<{ tell: boolean; told: boolean }> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.run_tell.set.response">({
+        message: { type: "agent.run_tell.set.request", ...input },
+      });
+    if (response.error) throw new Error(response.error);
+    return { tell: response.tell, told: response.told };
+  }
+
+  /** Resolves when the run ends, however long it takes. Needs `features.runTells`. */
+  async waitForRunEnd(
+    input: { terminalId: string; runId: string },
+    signal?: AbortSignal,
+  ): Promise<TerminalRunEndPayload> {
+    if (this.hostFeatures()?.runTells !== true)
+      throw new HostFeatureUnsupportedError("runTells", "Update the host to wait for a command.");
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"terminal.run.wait_end.response">({
+        message: { type: "terminal.run.wait_end.request", ...input },
+        timeout: 0,
+        ...(signal ? { signal } : {}),
+      });
+    if (response.error || !response.end) {
+      const error = response.error ?? "No run end";
+      throw new DaemonRpcError({ requestId: response.requestId, error });
+    }
+    return response.end;
   }
 
   /** Each chat's spend today and this week (docs/spend.md). Needs `features.spend`. */

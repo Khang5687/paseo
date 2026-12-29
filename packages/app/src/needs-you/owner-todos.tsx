@@ -1,3 +1,4 @@
+import { hashCode } from "@getpaseo/protocol/command-run";
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -7,7 +8,6 @@ import ChevronRight from "lucide-react-native/icons/chevron-right";
 import Play from "lucide-react-native/icons/play";
 import SkipForward from "lucide-react-native/icons/skip-forward";
 import { CodeRunCard } from "@/code-run/card";
-import { hashCode } from "@/code-run/command";
 import { useCodeRunTarget } from "@/code-run/fence";
 import { codeRunKey } from "@/code-run/run-key";
 import type { CodeRunScope } from "@/code-run/scope";
@@ -402,6 +402,7 @@ export function TodoRunCard({
       openTerminal={scope.openTerminal}
       chat={scope}
       command={entry.shell}
+      tellMarked={entry.tell}
       onClose={onClose}
     />
   );

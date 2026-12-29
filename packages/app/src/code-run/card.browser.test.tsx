@@ -23,6 +23,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeIsConnected: () => false,
   useHosts: () => [],
 }));
+vi.mock("@/data/host-query", () => ({ useHostQuery: () => ({ isPending: false }) }));
 // Opening a link loads the navigation and plugin stacks, which this harness lacks.
 vi.mock("@/utils/open-external-url", () => ({ openExternalUrl: vi.fn() }));
 vi.mock("./send-output", () => ({ SendOutputButton: () => null }));
@@ -94,6 +95,7 @@ async function expectTidyCard(shown: ShownCard): Promise<void> {
   document.body.append(frame);
   const { getByTestId, queryByTestId, getByText } = render(
     <CodeRunCard
+      tellMarked={false}
       runKey={KEY}
       target={TARGET}
       openTerminal={noop}
@@ -186,6 +188,7 @@ it("opens at the newest line and follows it, until he scrolls up to read", async
   const early = vi.spyOn(Element.prototype, "scroll").mockImplementationOnce(goNowhere);
   const { getByTestId } = render(
     <CodeRunCard
+      tellMarked={false}
       runKey={KEY}
       target={TARGET}
       openTerminal={noop}

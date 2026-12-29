@@ -2135,6 +2135,9 @@ async function assemblePaseoDaemon({
     } catch (error) {
       logger.warn({ err: error, agentId }, "Failed to clear the archived agent's draft");
     }
+    await wsServer?.runTells
+      .dropAgent(agentId)
+      .catch((err) => logger.warn({ err, agentId }, "Could not drop archived agent's runs"));
     await killTerminalsForAgent({ terminalManager, sessionLogger: logger }, agentId);
   });
   logger.info({ elapsed: elapsed() }, "Schedule service recovered");
@@ -2801,9 +2804,14 @@ async function assemblePaseoDaemon({
             // Scheduled runs open agents, so dispatch waits until plugins have started.
             await scheduleService.start();
             providerSnapshotManager.settlePluginProviders();
-            connectAgentMessageLifecycle(wsServer.agentMessages, wsServer.agentQueue, (agentId) =>
-              wsServer?.evictAgentNotificationState(agentId),
-            );
+            connectAgentMessageLifecycle(wsServer.agentMessages, wsServer.agentQueue, (agentId) => {
+              wsServer?.evictAgentNotificationState(agentId);
+              void wsServer?.runTells
+                .dropAgent(agentId)
+                .catch((err) =>
+                  logger.warn({ err, agentId }, "Could not drop deleted agent's runs"),
+                );
+            });
             await restartRecovery.beginRun();
             // Queues are restored before anything can prompt an agent or observe it as finished.
             await wsServer.agentMessages.start({
@@ -2815,6 +2823,8 @@ async function assemblePaseoDaemon({
             await saveBeforeArchive?.resume();
             // Restore PR watches before subscriptions evaluate whether targets have settled.
             await changeRequestWatches.start();
+            // After the queues, which hold a run's message that a stop caught on its way.
+            await wsServer.runTells.start();
             await agentSubscriptions.start();
             await mcpServer.start().catch((error) => {
               logger.error({ err: error }, "MCP Server failed to start");
@@ -2920,6 +2930,8 @@ async function assemblePaseoDaemon({
       // Freeze both ingress and registration before taking the agent closure snapshot.
       wsServer?.prepareForShutdown();
       await changeRequestWatches.close();
+      // Before the terminals stop: a shutdown is no news about a command.
+      await wsServer?.runTells.close();
       await agentSubscriptions.close();
       await askThreads.closeAll();
       await sideTopics.stop();

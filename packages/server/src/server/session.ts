@@ -224,6 +224,9 @@ import type { ForkUpdatesService } from "./fork-updates/service.js";
 import { ForkUpdatesSession } from "./fork-updates/session.js";
 import type { ScriptJobs } from "./agent/script-jobs/index.js";
 import { ScriptJobsSession } from "./agent/script-jobs/session.js";
+import { RunTellsSession } from "./agent/run-tells/session.js";
+import type { RunTells } from "./agent/run-tells/index.js";
+import type { RunEnds } from "../terminal/run-ends.js";
 import { SpendSession } from "./spend/session.js";
 import { HiddenChatsSession } from "./hidden-chats/session.js";
 import {
@@ -819,6 +822,8 @@ export interface SessionOptions {
   forkUpdates?: ForkUpdatesService;
   /** Fork-only: jobs scripts register on agents (docs/script-jobs.md). */
   scriptJobs?: ScriptJobs;
+  /** Fork-only: "Tell the agent when it ends" on a Run box (docs/run-tells.md). */
+  runTells?: { service: RunTells; runEnds: RunEnds | null };
   /** Fork-only: each chat's spend, the spend warning, and Pause (docs/spend.md). */
   spendTracker?: SpendTracker;
   /**
@@ -1199,6 +1204,18 @@ export class Session {
     );
   }
 
+  private createRunTellsSession(runTells: SessionOptions["runTells"]): RunTellsSession | null {
+    if (!runTells) return null;
+    return new RunTellsSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      runTells: runTells.service,
+      runEnds: runTells.runEnds,
+      permissions: () => this.getPermissions(),
+      requestSignal: () => this.delivery.requestSignal,
+      resolveAgentId: (identifier) => this.resolveAgentIdentifier(identifier),
+    });
+  }
+
   private createScriptJobsSession(scriptJobs: ScriptJobs | undefined): ScriptJobsSession | null {
     if (!scriptJobs) return null;
     return new ScriptJobsSession(
@@ -1373,6 +1390,7 @@ export class Session {
   private readonly fileSendSession: FileSendSession | null;
   private readonly forkUpdatesSession: ForkUpdatesSession | null;
   private readonly scriptJobsSession: ScriptJobsSession | null;
+  private readonly runTellsSession: RunTellsSession | null;
   private readonly spendSession: SpendSession | null;
   private readonly hiddenChatsSession: HiddenChatsSession;
   /** Fork-only (docs/hidden-chats.md): what this socket may see. The owner's app sees all. */
@@ -1469,6 +1487,7 @@ export class Session {
       fileSend,
       forkUpdates,
       scriptJobs,
+      runTells,
       spendTracker,
       usageStore,
       usageTaps,
@@ -1603,6 +1622,7 @@ export class Session {
     this.fileSendSession = this.createFileSendSession(fileSend);
     this.forkUpdatesSession = this.createForkUpdatesSession(forkUpdates);
     this.scriptJobsSession = this.createScriptJobsSession(scriptJobs);
+    this.runTellsSession = this.createRunTellsSession(runTells);
     this.spendSession = this.createSpendSession(options, spendTracker);
     this.hiddenChatsSession = new HiddenChatsSession({
       emit: (msg, source) => this.emitForSource(msg, source),
@@ -2003,6 +2023,8 @@ export class Session {
         this.scriptRuntimeStore?.subscribe(listener) ?? (() => {}),
       getClientBufferedAmount: (source) => this.getTransportBufferedAmount(source),
       runLogDir: join(this.paseoHome, "command-runs"),
+      onClosing: (terminalId) => runTells?.runEnds?.noteClosing(terminalId),
+      onInput: (terminalId, data) => runTells?.runEnds?.noteInput(terminalId, data),
     });
     this.agentDirectory = new AgentDirectory({
       manager: this.agentManager,
@@ -5305,6 +5327,7 @@ export class Session {
       this.fileCopiesSession?.dispatch(msg, source) ??
       this.forkUpdatesSession?.dispatch(msg, source) ??
       this.scriptJobsSession?.dispatch(msg, source) ??
+      this.runTellsSession?.dispatch(msg, source) ??
       this.spendSession?.dispatch(msg, source) ??
       this.hiddenChatsSession.dispatch(msg, source) ??
       this.usageStoreSession?.dispatch(msg, source) ??
@@ -13220,6 +13243,11 @@ export class Session {
     }
     const agentId = resolved.agentId;
     try {
+      // The host tells the agent about this run itself, and knows better how it ended.
+      if (await this.agentManager.tellsAgentOfRun(agentId, msg.runId)) {
+        respond(agentId, true, false, null);
+        return;
+      }
       const result = await this.agentManager.recordOwnerTodoRun(agentId, {
         todoId: msg.todoId,
         label: msg.label,
