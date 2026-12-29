@@ -3992,6 +3992,7 @@ export class AgentManager {
         paseoToolsDelivery,
       );
       const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
+      this.launchSteps.enter(resolvedAgentId, "opening the provider session");
       const imported = await client.importSession(
         {
           providerHandleId: input.providerHandleId,
@@ -4439,6 +4440,7 @@ export class AgentManager {
         own: storedConfig.providerOptions,
       });
 
+      this.launchSteps.enter(agentId, "opening the provider session");
       targetSession = await targetClient.createSession(providerLaunchConfig, launchContext);
       await this.requireExternalMcpSupport(targetSession, providerLaunchConfig, launchContext);
       const targetRuntimeInfo = await targetSession.getRuntimeInfo().catch(() => undefined);
@@ -4447,6 +4449,7 @@ export class AgentManager {
         storedConfig,
       );
 
+      this.launchSteps.enter(agentId, "closing the session before it");
       // Re-verify idle right before committing/closing the source session, then immediately
       // reserve exclusive switch admission without yielding so no turn or rewind can sneak in.
       this.assertSourceAgentCanSwitch(agentId, existingLive);
