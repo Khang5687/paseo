@@ -302,6 +302,10 @@ function expectSameHistory(
   expect(sqlite.lastItem(target)).toEqual(memory.lastItem(target));
   expect(sqlite.lastAssistantMessage(target)).toEqual(memory.lastAssistantMessage(target));
   const maxSeq = memory.head(target)!.seq;
+  for (const afterSeq of [0, Math.floor(maxSeq / 2)]) {
+    const range = { afterSeq, throughSeq: maxSeq };
+    expect(sqlite.chatMessages(target, range)).toEqual(memory.chatMessages(target, range));
+  }
   for (const cursorSeq of [undefined, Math.floor(maxSeq / 2)]) {
     expect(sqlite.rowsBefore(target, { beforeSeq: cursorSeq, limit: 5 })).toEqual(
       memory.rowsBefore(target, { beforeSeq: cursorSeq, limit: 5 }),
@@ -776,6 +780,35 @@ describe("SQLite timeline reads", () => {
     database.write((sql) => sql.run("UPDATE timeline_rows SET retired_by = 1"));
     expect(backend.findSubmittedPrompt(scope, "c1")).toBeNull();
 
+    database.close();
+  });
+});
+
+describe("reading the messages of a turn", () => {
+  it("does not load the tool output between them", async () => {
+    const database = openTestTimelineDatabase();
+    const backend = new SqliteTimelineBackend(database);
+    const timeline = new AgentTimeline(backend);
+    await timeline.create(scope, { epoch: "e" });
+    await timeline.append(scope, [
+      entry({ type: "user_message", text: "go" }),
+      entry({ type: "assistant_message", text: "first" }),
+      entry(tool("call", "completed")),
+      entry({ type: "assistant_message", text: "last" }),
+    ]);
+    // Loading this row would throw.
+    database.write((sql) =>
+      sql.run("UPDATE timeline_rows SET row = 'not json' WHERE item_type = 'tool_call'"),
+    );
+
+    const messages = await timeline.chatMessages(scope, { afterSeq: 0, throughSeq: 4 });
+
+    expect(messages.map(({ role, text }) => [role, text])).toEqual([
+      ["user", "go"],
+      ["assistant", "first"],
+      ["assistant", "last"],
+    ]);
+    await timeline.close();
     database.close();
   });
 });
