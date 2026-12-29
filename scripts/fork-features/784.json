@@ -1,0 +1,5 @@
+{
+  "pr": 784,
+  "title": "perf(app): a reply that streams no longer compiles the link pattern for every arrival",
+  "tests": ["packages/app/src/components/markdown/source.test.ts"]
+}
