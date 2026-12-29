@@ -3,12 +3,39 @@ import type {
   DaemonClient,
 } from "@getpaseo/client/internal/daemon-client";
 import type { ServerInfoStatusPayload } from "@getpaseo/protocol/messages";
-import { describe, expect, it } from "vitest";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { __setAttachmentStoreForTests } from "@/attachments/store";
+import type { AttachmentMetadata, AttachmentStore } from "@/attachments/types";
 import type { HostProjectListItem } from "@/projects/host-projects";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
-import { createNewWorkspace, type NewWorkspacePlacement } from "./create-workspace";
+import {
+  createNewWorkspace,
+  prepareNewWorkspaceChat,
+  type CreationIdentity,
+  type NewWorkspacePlacement,
+} from "./create-workspace";
 
 const SERVER_ID = "host";
+
+/** What the device keeps; an app that is killed and opened again reads the same. */
+const device = vi.hoisted(() => new Map<string, string>());
+const storage = vi.hoisted(() => ({ isUnreadable: false }));
+
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: {
+    getItem: async (key: string) => {
+      if (storage.isUnreadable && key.includes("sent")) throw new Error("SQLITE_IOERR");
+      return device.get(key) ?? null;
+    },
+    setItem: async (key: string, value: string) => {
+      device.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      device.delete(key);
+    },
+  },
+}));
 
 type WorkspaceCreatePayload = Awaited<ReturnType<DaemonClient["createWorkspace"]>>;
 
@@ -210,5 +237,192 @@ describe("createNewWorkspace", () => {
       MESSAGES.chooseProject,
     );
     expect(recording.requests).toEqual([]);
+  });
+});
+
+const PHOTO: AttachmentMetadata = {
+  id: "img1",
+  mimeType: "image/jpeg",
+  storageType: "web-indexeddb",
+  storageKey: "img1",
+  fileName: "photo.jpg",
+  byteSize: 1,
+  createdAt: 1,
+};
+
+const PROJECT: HostProjectListItem = {
+  viewKey: "api",
+  projectKey: null,
+  projectName: "API",
+  projectKind: "git",
+  iconWorkingDir: "/work/api",
+  hosts: [
+    {
+      serverId: SERVER_ID,
+      projectId: "api",
+      iconWorkingDir: "/work/api",
+      worktreeSupport: "supported",
+    },
+  ],
+  workspaceKeys: [],
+};
+
+/** A host that answers one creation key with one workspace, and counts what it was sent. */
+function creatingHost() {
+  const workspaces = new Map<string, string>();
+  const uploads: string[] = [];
+  const link = { isLost: false, fails: false };
+  /** A host keeps a creation that failed, and answers its key with that error from then on. */
+  const failed = new Set<string>();
+  const client = {
+    getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
+    uploadFile: async ({ fileName, mimeType }: { fileName: string; mimeType: string }) => {
+      const id = `upload_${uploads.push(fileName)}`;
+      const path = `/uploads/${id}`;
+      const file = { type: "uploaded_file", id, fileName, mimeType, size: 1, path };
+      return { requestId: id, file, error: null };
+    },
+    createWorkspace: async (request: { idempotencyKey: string }) => {
+      if (link.fails) failed.add(request.idempotencyKey);
+      if (failed.has(request.idempotencyKey)) return { workspace: null, error: "fetch failed" };
+      const id = workspaces.get(request.idempotencyKey) ?? `ws-${workspaces.size + 1}`;
+      workspaces.set(request.idempotencyKey, id);
+      // The workspace is made, and the app is gone before it hears so.
+      if (link.isLost) throw new Error("closed");
+      const workspace = workspacePayload({ id, projectId: "api", workspaceDirectory: "/work/api" });
+      return { workspace, error: null, requestId: id, setupTerminalId: null };
+    },
+  } as unknown as DaemonClient;
+  return { client, workspaces, uploads, link };
+}
+
+/** One press of Send on a screen that opened with ids of its own. */
+async function sendChat(host: ReturnType<typeof creatingHost>, opening: number, prompt = "Fix it") {
+  const identity: CreationIdentity = {
+    draftId: `draft_${opening}`,
+    worktreeSlug: `slug-${opening}`,
+  };
+  const sent = await prepareNewWorkspaceChat({
+    draftKey: "new-workspace:api",
+    identity,
+    prompt,
+    images: [PHOTO],
+    resolveClient: () => host.client,
+  });
+  await createNewWorkspace({
+    placement: {
+      kind: "project",
+      project: PROJECT,
+      isolation: "worktree",
+      sourceDirectory: "/work/api",
+      worktreeSlug: sent.identity.worktreeSlug,
+      checkoutRequest: undefined,
+      branchName: null,
+    },
+    idempotencyKey: sent.identity.draftId,
+    launchTarget: { kind: "chat" },
+    resolveClient: () => host.client,
+    metadata: {},
+    withInitialAgent: true,
+    agent: {
+      config: { provider: "codex", cwd: "/work/api" },
+      initialPrompt: sent.prompt,
+      clientMessageId: `${sent.identity.draftId}:initial-message`,
+      attachments: sent.imagePayload.attachments,
+    },
+    prompt: "Fix it",
+    attachments: [],
+    mergeWorkspaces: () => {},
+    serverId: SERVER_ID,
+    messages: MESSAGES,
+    onRefused: sent.forget,
+  });
+  return sent;
+}
+
+describe("prepareNewWorkspaceChat", () => {
+  const photoStore = {
+    storageType: "web-indexeddb",
+    readBytes: async () => new Uint8Array([1]),
+    garbageCollect: async () => {},
+  } as unknown as AttachmentStore;
+
+  afterEach(() => {
+    __setAttachmentStoreForTests(null);
+    device.clear();
+    storage.isUnreadable = false;
+    vi.useRealTimers();
+  });
+
+  it("makes one workspace when an app killed mid-send is opened and sends again", async () => {
+    __setAttachmentStoreForTests(photoStore);
+    const host = creatingHost();
+    host.link.isLost = true;
+    const spoken = wrapSpokenInput("Fix it", "dictation");
+    await expect(sendChat(host, 1, spoken)).rejects.toThrow("closed");
+
+    // Opened again: new ids on the screen, and the box holds the words without the dictation tag.
+    host.link.isLost = false;
+    const sent = await sendChat(host, 2);
+
+    expect([...host.workspaces.values()]).toEqual(["ws-1"]);
+    expect(host.uploads).toEqual(["photo.jpg"]);
+    expect(sent.identity).toEqual({ draftId: "draft_1", worktreeSlug: "slug-1" });
+  });
+
+  it("makes a new workspace for the same words once the first one was handed over", async () => {
+    __setAttachmentStoreForTests(photoStore);
+    const host = creatingHost();
+    const first = await sendChat(host, 1);
+    await first.forget();
+
+    await sendChat(host, 2);
+
+    expect([...host.workspaces.values()]).toEqual(["ws-1", "ws-2"]);
+  });
+
+  it("treats the same words an hour after a lost send as a new chat", async () => {
+    __setAttachmentStoreForTests(photoStore);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const host = creatingHost();
+    host.link.isLost = true;
+    await expect(sendChat(host, 1)).rejects.toThrow("closed");
+
+    host.link.isLost = false;
+    vi.advanceTimersByTime(61 * 60 * 1000);
+    await sendChat(host, 2);
+
+    expect([...host.workspaces.values()]).toEqual(["ws-1", "ws-2"]);
+  });
+
+  it("tries afresh after the host answered that the creation failed", async () => {
+    __setAttachmentStoreForTests(photoStore);
+    const host = creatingHost();
+    host.link.fails = true;
+    await expect(sendChat(host, 1)).rejects.toThrow("fetch failed");
+
+    host.link.fails = false;
+    await sendChat(host, 2);
+
+    expect([...host.workspaces.values()]).toEqual(["ws-1"]);
+  });
+
+  it("makes the workspace on a device whose storage cannot be read", async () => {
+    __setAttachmentStoreForTests(photoStore);
+    const host = creatingHost();
+    storage.isUnreadable = true;
+
+    await sendChat(host, 1);
+
+    expect([...host.workspaces.values()]).toEqual(["ws-1"]);
+  });
+
+  it("keeps the words of a typed chat off the device", async () => {
+    __setAttachmentStoreForTests(photoStore);
+    const host = creatingHost();
+    host.link.isLost = true;
+    await expect(sendChat(host, 1, "my secret plan")).rejects.toThrow("closed");
+
+    expect([...device.values()].join()).not.toContain("secret");
   });
 });

@@ -51,6 +51,7 @@ export function useSidebarSurfaceBackdrops(): SidebarSurfaceBackdrops {
 }
 
 const BACKDROP_STYLE_KEYS = {
+  canvasSidebar: "sidebarCanvas",
   surfaceSidebar: "sidebarBase",
   surfaceSidebarHover: "sidebarHover",
   surfaceSidebarSelected: "sidebarSelected",
@@ -106,6 +107,7 @@ export function useSidebarSurfaceStyles() {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  sidebarCanvas: { backgroundColor: theme.colors.canvasSidebar },
   sidebarBase: { backgroundColor: theme.colors.surfaceSidebar },
   sidebarHover: { backgroundColor: theme.colors.surfaceSidebarHover },
   sidebarSelected: { backgroundColor: theme.colors.surfaceSidebarSelected },

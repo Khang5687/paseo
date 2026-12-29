@@ -1,5 +1,6 @@
 import { StyleSheet, View } from "react-native";
 import type { ViewStyle } from "react-native";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { DIALOG_FADE_MS } from "./presence";
 import type { DialogFadeOverlayProps } from "./types";
 
@@ -11,14 +12,14 @@ const ENTER_ANIMATION_NAME = "paseo-modal-enter";
 
 // A CSS animation runs from the first paint, so a dialog that opens on its own, like first-run
 // setup, never pops in. It has no `to`, so it ends on whatever opacity the element has: a layer
-// that is hidden stays hidden when the animation applies. With reduced motion the keyframes are
-// never defined, so the dialog appears at once.
+// that is hidden stays hidden when the animation applies. With reduced motion the dialog takes no
+// animation, so it appears at once.
 function ensureEnterKeyframes() {
   if (typeof document === "undefined") return;
   if (document.getElementById(ENTER_ANIMATION_NAME)) return;
   const style = document.createElement("style");
   style.id = ENTER_ANIMATION_NAME;
-  style.textContent = `@media (prefers-reduced-motion: no-preference) { @keyframes ${ENTER_ANIMATION_NAME} { from { opacity: 0; } } }`;
+  style.textContent = `@keyframes ${ENTER_ANIMATION_NAME} { from { opacity: 0; } }`;
   document.head.appendChild(style);
 }
 ensureEnterKeyframes();
@@ -55,6 +56,7 @@ export function DialogFadeOverlay({
   testID,
   children,
 }: DialogFadeOverlayProps) {
+  const enterStyle = useReducedMotion() ? null : ENTER_STYLE;
   return (
     <View style={[style, inert && NO_INPUT]} testID={testID}>
       <View
@@ -62,7 +64,7 @@ export function DialogFadeOverlay({
         style={[
           StyleSheet.absoluteFill,
           { backgroundColor: backdropColor, opacity: dim.shown ? 1 : 0 },
-          ENTER_STYLE,
+          enterStyle,
           dim.animated ? FADE_TRANSITION : NO_TRANSITION,
         ]}
         testID={testID ? `${testID}-backdrop` : undefined}
@@ -70,7 +72,7 @@ export function DialogFadeOverlay({
       <View
         style={[
           layerStyle,
-          ENTER_STYLE,
+          enterStyle,
           FADE_TRANSITION,
           { opacity: closing ? 0 : 1 },
           inert && NOT_RENDERED,

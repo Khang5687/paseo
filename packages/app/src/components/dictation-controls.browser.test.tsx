@@ -154,6 +154,26 @@ describe("DictationOverlay", () => {
     expect(view.queryByRole("progressbar") !== null).toBe(state.spinner);
   });
 
+  it("says why a kept dictation failed, and grows instead of cutting it off", () => {
+    const reason = "The mic sent only silence for 10 s. ".repeat(4).trim();
+    const view = render(
+      <I18nextProvider i18n={i18n}>
+        <div data-testid="frame" style={COMPACT_FRAME}>
+          <DictationOverlay
+            volume={0}
+            duration={65}
+            status={STATUSES.failed}
+            failureReason={reason}
+            {...HANDLERS}
+          />
+        </div>
+      </I18nextProvider>,
+    );
+
+    expect(view.getByText(`Transcription failed: ${reason}`)).toBeTruthy();
+    expect(rect(view.getByTestId("frame")).height).toBeGreaterThan(FOOTER_HEIGHT);
+  });
+
   it("routes Save recording independently without triggering Retry, Discard, or Cancel", () => {
     const view = renderOverlay("uploading", true);
     fireEvent.click(view.getByRole("button", { name: "Save recording" }));

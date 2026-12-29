@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { isWeb } from "@/constants/platform";
 import FolderTree from "lucide-react-native/icons/folder-tree";
 import { withUnistyles } from "react-native-unistyles";
 import { paneContentToolbarIconSize, ToolbarButton } from "@/components/ui/pane-content-toolbar";
@@ -21,11 +22,13 @@ export function TreeRailToggle({
 }) {
   const { t } = useTranslation();
   const label = t(visible ? "workspace.tree.hideFolderTree" : "workspace.tree.showFolderTree");
+  // The web reads an open rail as a pressed toggle button: `aria-selected` is not allowed on a
+  // button. Native keeps the selected state ToolbarButton sets, which screen readers announce.
   return (
     <ToolbarButton
       label={label}
       selected={visible}
-      aria-selected={visible}
+      aria-pressed={isWeb ? visible : undefined}
       testID={testID}
       onPress={onToggle}
     >

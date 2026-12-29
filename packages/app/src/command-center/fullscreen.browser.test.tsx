@@ -11,6 +11,7 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { ToastProvider } from "@/contexts/toast-context";
 import {
   PointerCapabilitiesProvider,
   type PointerCapabilitiesSource,
@@ -269,7 +270,9 @@ function FullscreenProviders({ children }: { children: React.ReactNode }) {
     <EnvironmentProviders>
       <KeyboardShiftProvider>
         <CoreRegistriesProvider>
-          <CommandCenterProvider>{children}</CommandCenterProvider>
+          <ToastProvider>
+            <CommandCenterProvider>{children}</CommandCenterProvider>
+          </ToastProvider>
         </CoreRegistriesProvider>
       </KeyboardShiftProvider>
     </EnvironmentProviders>
@@ -426,7 +429,9 @@ describe("CommandCenterFullscreen inverted search", () => {
     return (
       <KeyboardShiftProvider>
         <CoreRegistriesProvider>
-          <CommandCenterProvider>{children}</CommandCenterProvider>
+          <ToastProvider>
+            <CommandCenterProvider>{children}</CommandCenterProvider>
+          </ToastProvider>
         </CoreRegistriesProvider>
       </KeyboardShiftProvider>
     );

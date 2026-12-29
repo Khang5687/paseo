@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
+import { DaemonConnectionError, DaemonRpcError } from "@getpaseo/client/internal/daemon-client";
 import { resolveCallerAgentId as resolveRunCallerAgentId } from "../../utils/caller-agent.js";
 import {
   resolveExistingRunWorkspace,
@@ -62,6 +62,21 @@ describe("managed agent caller context", () => {
       ).rejects.toBeInstanceOf(DaemonConnectionError);
     },
   );
+
+  it("names a hidden caller, so the daemon refuses the run instead of starting it unlinked", async () => {
+    const daemon = {
+      async fetchAgent(): Promise<never> {
+        throw new DaemonRpcError({
+          requestId: "r",
+          error: "Agent not found: hidden-agent",
+          code: "agent_not_found",
+        });
+      },
+    };
+    await expect(resolveRunCallerAgentId(daemon, { PASEO_AGENT_ID: "hidden-agent" })).resolves.toBe(
+      "hidden-agent",
+    );
+  });
 
   it("omits blank caller ids", async () => {
     await expect(

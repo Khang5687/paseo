@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import React, { act, useCallback, useState } from "react";
+import { array, assert as assertProperty, constantFrom, property } from "fast-check";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { Text } from "react-native";
@@ -50,6 +51,29 @@ describe("AdaptiveModalSheet lazy mount lifecycle", () => {
     act(() => root.unmount());
     container.remove();
     vi.unstubAllGlobals();
+  });
+
+  it("does no work when the panel is hidden or shown while the sheet was never opened", () => {
+    const onRender = vi.fn();
+    const sheet = (
+      <React.Profiler id="sheet" onRender={onRender}>
+        <AdaptiveModalSheet visible={false} onClose={vi.fn()} contextBridge={null}>
+          <Text>Body</Text>
+        </AdaptiveModalSheet>
+      </React.Profiler>
+    );
+    const show = (active: boolean) =>
+      act(() =>
+        root.render(<RetainedPanelActivity active={active}>{sheet}</RetainedPanelActivity>),
+      );
+
+    show(true);
+    expect(onRender).toHaveBeenCalled();
+    onRender.mockClear();
+
+    show(false);
+    show(true);
+    expect(onRender).not.toHaveBeenCalled();
   });
 
   it("defers presentation mount until visible, unmounts on dismiss, and supports reopen", () => {
@@ -185,4 +209,113 @@ describe("AdaptiveModalSheet lazy mount lifecycle", () => {
       spy.mockRestore();
     }
   });
+
+  it("stays up while closing it has to be asked for first", () => {
+    const onClose = vi.fn();
+    const render = (preventAutoDismiss: boolean) =>
+      act(() =>
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SafeAreaProvider initialMetrics={SAFE_AREA}>
+              <CoreRegistriesProvider>
+                <AdaptiveModalSheet
+                  visible
+                  onClose={onClose}
+                  preventAutoDismiss={preventAutoDismiss}
+                  contextBridge={null}
+                >
+                  <Text>Body</Text>
+                </AdaptiveModalSheet>
+                <PortalProbe />
+              </CoreRegistriesProvider>
+            </SafeAreaProvider>
+          </I18nextProvider>,
+        ),
+      );
+    const pressBackdrop = () =>
+      act(() =>
+        container
+          .querySelector<HTMLElement>(`[aria-label="${i18n.t("common.bottomSheetBackdrop")}"]`)
+          ?.click(),
+      );
+
+    render(true);
+    act(() => sheetRecorder.emitChange(0));
+    pressBackdrop();
+    expect(sheetRecorder.canDragAway).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(sheetRecorder.stats.events).toEqual(["present"]);
+
+    render(false);
+    pressBackdrop();
+    expect(sheetRecorder.canDragAway).toBe(true);
+    expect(sheetRecorder.stats.events).toEqual(["present", "dismiss"]);
+  });
+});
+
+const SHEET_HEADER = { title: "System prompt" };
+
+it("rule: a phone sheet with unsaved words stays up and only asks, however often the page redraws under it", () => {
+  vi.stubGlobal("React", React);
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  assertProperty(
+    property(
+      array(constantFrom("taps beside it", "taps the X", "page redraws"), {
+        minLength: 1,
+        maxLength: 12,
+      }),
+      (steps) => {
+        sheetRecorder.reset();
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        let asked = 0;
+        // A new function each time, as an owner that does not keep its own hands it over.
+        const redraw = (onClose = () => (asked += 1)) =>
+          act(() =>
+            root.render(
+              <I18nextProvider i18n={i18n}>
+                <SafeAreaProvider initialMetrics={SAFE_AREA}>
+                  <CoreRegistriesProvider>
+                    <AdaptiveModalSheet
+                      visible
+                      onClose={onClose}
+                      preventAutoDismiss
+                      header={SHEET_HEADER}
+                      contextBridge={null}
+                    >
+                      <Text>Body</Text>
+                    </AdaptiveModalSheet>
+                    <PortalProbe />
+                  </CoreRegistriesProvider>
+                </SafeAreaProvider>
+              </I18nextProvider>,
+            ),
+          );
+        const labelled = (key: string) =>
+          container.querySelector<HTMLElement>(`[aria-label="${i18n.t(key)}"]`);
+        try {
+          redraw();
+          act(() => sheetRecorder.emitChange(0));
+          const backdrop = labelled("common.bottomSheetBackdrop");
+          expect(backdrop).not.toBeNull();
+          expect(labelled("common.actions.close")).not.toBeNull();
+
+          for (const step of steps) {
+            if (step === "taps beside it") act(() => backdrop?.click());
+            if (step === "taps the X") act(() => labelled("common.actions.close")?.click());
+            if (step === "page redraws") redraw();
+          }
+
+          expect(labelled("common.bottomSheetBackdrop") === backdrop).toBe(true);
+          expect(asked).toBe(steps.filter((step) => step !== "page redraws").length);
+          expect(sheetRecorder.stats.events).toEqual(["present"]);
+          expect(sheetRecorder.canDragAway).toBe(false);
+        } finally {
+          act(() => root.unmount());
+          container.remove();
+        }
+      },
+    ),
+  );
 });

@@ -1,5 +1,5 @@
 import equal from "fast-deep-equal";
-import { create } from "zustand";
+import { create, useStore, type Mutate, type StoreApi } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AccessAccountSummary } from "@getpaseo/protocol/access";
@@ -17,14 +17,19 @@ import {
 import {
   acceptMessageSubmission,
   beginMessageSubmission,
-  hasActiveMessageSubmission,
+  hasSubmissionOnItsWay,
+  hasSubmissionAwaitingHost,
   observeMessageSubmissionCanonical,
   rejectMessageSubmission,
+  setMessageSubmissionWaiting,
   type MessageSubmissionRecord,
   type MessageSubmissionRejectionOutcome,
 } from "@/composer/submission/model";
 import type { PendingPermission } from "@/types/shared";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import type {
   AgentPermissionRequest,
   AgentOptionControl,
@@ -41,6 +46,10 @@ import type {
   AgentBackgroundWorkSummary,
   ServerInfoStatusPayload,
   ProjectPlacementPayload,
+  AgentOpenQuestion,
+  AgentElsewhereQuestion,
+  AgentOwnerTodo,
+  AgentTodoRunResult,
   ServerCapabilities,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
@@ -61,8 +70,13 @@ import {
 } from "@/stores/session-agent-index";
 import {
   buildWorkspaceAgentActivityIndex,
+  keepAllAnsweredAsks,
+  keepAnsweredAsks,
+  markAnsweredAsks,
   type WorkspaceAgentActivity,
 } from "@/utils/workspace-agent-activity";
+import { buildThreadAgentIndex, buildWorkspaceParentIndex } from "@/subagents/policies";
+import type { ThreadAgents } from "@/subagents/thread-children";
 import {
   resolveTimelineTurnPresentation,
   resolveTurnPresentation,
@@ -115,6 +129,8 @@ export interface Agent {
   requiresAttention?: boolean;
   attentionReason?: "finished" | "error" | "permission" | null;
   attentionTimestamp?: Date | null;
+  /** The unread finished reply asks the user something. */
+  awaitingAnswer?: boolean;
   archivedAt?: Date | null;
   /** Background agents stay out of tabs, the subagent track and agent lists. Open them by id. */
   background?: boolean;
@@ -122,6 +138,26 @@ export interface Agent {
   labels: Record<string, string>;
   metadata?: Record<string, JsonValue>;
   projectPlacement?: ProjectPlacementPayload | null;
+  /** ❓ questions from the agent's replies that no user message has answered yet. */
+  openQuestions?: AgentOpenQuestion[];
+  /** ❓ questions this chat asked that another chat has open (docs/questions.md). */
+  elsewhereQuestions?: AgentElsewhereQuestion[];
+  /** The owner's own to-dos from the `Left to do` section of the agent's newest reply. */
+  ownerTodos?: AgentOwnerTodo[];
+  /** Finished to-do Runs waiting in the composer for the owner's next message (docs/owner-todos.md). */
+  runResults?: AgentTodoRunResult[];
+  /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
+  todoProgress?: { completed: number; total: number };
+  /** When the chat was paused after its turn (docs/pause.md); absent when it runs freely. */
+  pausedAt?: string;
+  /** When the running compaction started, null when none runs, absent on a host that never says. */
+  compactingSince?: string | null;
+  /** The main agent whose hold paused it, itself or one above it; absent when paused alone. */
+  pausedBy?: string;
+  /** The owner hid this chat from every agent (docs/hidden-chats.md); absent when visible. */
+  hiddenFromAgents?: boolean;
+  /** Messages hidden chats left for the owner to send here, oldest first; absent when none. */
+  ownerDrafts?: AgentOwnerDraft[];
 }
 
 export type AgentOverlay = (agent: Agent) => Agent;
@@ -136,6 +172,8 @@ export interface WorkspaceDescriptor {
   projectDisplayName: string | null;
   projectCustomName?: string | null;
   projectCustomIconRevision?: string | null;
+  // COMPAT(projectSnooze): ISO time a snoozed project comes back; absent or null when awake.
+  projectSnoozedUntil?: string | null;
   projectRootPath: string | null;
   workspaceDirectory: string;
   worktreeSlug?: WorkspaceDescriptorPayload["worktreeSlug"];
@@ -151,11 +189,24 @@ export interface WorkspaceDescriptor {
   metadata?: Record<string, JsonValue>;
   status: WorkspaceDescriptorPayload["status"];
   statusEnteredAt: Date | null;
+  // Absent when no subagent runs, or when the daemon predates the count.
+  runningSubagentCount?: number;
   /** What the workspace's agents wait on in total. Absent from older daemons. */
   waitingOn?: number;
   /** The active heartbeats on the workspace's agents. Absent from older daemons. */
   heartbeatCount?: number;
+  /** `status` is needs_input only because commands wait on the user. Absent from older daemons. */
+  commandsOnly?: boolean;
+  /** Set with needs_input: the chats that ask, and whether a terminal does. Absent from older daemons. */
+  askedBy?: WorkspaceDescriptorPayload["askedBy"];
+  /**
+   * This client's own note, never the host's: the chats of `askedBy` it has seen answered since.
+   * It lasts as long as the host's word about who asks (`keepAnsweredAsks`).
+   */
+  answeredAgentIds?: readonly string[];
   archivingAt: string | null;
+  /** Fork (docs/save-before-archive.md): the host saves its chats before archiving, or failed to. */
+  archiveSave?: WorkspaceDescriptorPayload["archiveSave"];
   diffStat: { additions: number; deletions: number } | null;
   scripts: WorkspaceDescriptorPayload["scripts"];
   gitRuntime?: WorkspaceDescriptorPayload["gitRuntime"];
@@ -163,6 +214,13 @@ export interface WorkspaceDescriptor {
   forge?: WorkspaceDescriptorPayload["forge"];
   forgeWeb?: WorkspaceDescriptorPayload["forgeWeb"];
   project?: ProjectPlacementPayload;
+}
+
+// Spread only when the host reports one, so descriptors without a save stay as they were.
+function archiveSaveField(
+  payload: WorkspaceDescriptorPayload,
+): Pick<WorkspaceDescriptor, "archiveSave"> {
+  return payload.archiveSave ? { archiveSave: payload.archiveSave } : {};
 }
 
 /**
@@ -201,6 +259,9 @@ export function normalizeWorkspaceDescriptor(
     projectDisplayName: payload.projectDisplayName,
     projectCustomName: payload.projectCustomName ?? null,
     projectCustomIconRevision: payload.projectCustomIconRevision ?? null,
+    ...(payload.projectSnoozedUntil !== undefined
+      ? { projectSnoozedUntil: payload.projectSnoozedUntil }
+      : {}),
     projectRootPath: payload.projectRootPath,
     // Canonicalize the workspace directory once, at the store boundary, so every
     // consumer can read workspace.workspaceDirectory directly. Empty means "no
@@ -222,9 +283,13 @@ export function normalizeWorkspaceDescriptor(
     metadata: payload.metadata ?? {},
     status: payload.status,
     statusEnteredAt: parseOptionalIsoDate(payload.statusEnteredAt),
+    runningSubagentCount: payload.runningSubagentCount,
     waitingOn: payload.waitingOn,
     heartbeatCount: payload.heartbeatCount,
+    commandsOnly: payload.commandsOnly,
+    askedBy: payload.askedBy,
     archivingAt: payload.archivingAt ?? null,
+    ...archiveSaveField(payload),
     diffStat: payload.diffStat ?? null,
     scripts: (payload.scripts ?? []).map((s) => Object.assign({}, s)),
     gitRuntime: payload.gitRuntime,
@@ -241,6 +306,8 @@ export interface ProjectDescriptor {
   projectDisplayName: string;
   projectCustomName: string | null;
   projectCustomIconRevision?: string | null;
+  // COMPAT(projectSnooze): ISO time a snoozed project comes back; absent or null when awake.
+  projectSnoozedUntil?: string | null;
   projectIconRevision?: string;
   projectRootPath: string;
   projectKind: WorkspaceProjectDescriptorPayload["projectKind"];
@@ -255,6 +322,9 @@ export function normalizeProjectDescriptor(
     projectDisplayName: payload.projectDisplayName,
     projectCustomName: payload.projectCustomName ?? null,
     projectCustomIconRevision: payload.projectCustomIconRevision ?? null,
+    ...(payload.projectSnoozedUntil !== undefined
+      ? { projectSnoozedUntil: payload.projectSnoozedUntil }
+      : {}),
     projectIconRevision: payload.projectIconRevision,
     projectRootPath: payload.projectRootPath,
     projectKind: payload.projectKind,
@@ -435,6 +505,7 @@ export interface DaemonServerInfo {
   serverId: string;
   hostname: string | null;
   version: string | null;
+  homeDirectory?: string;
   machineKind?: string | null;
   desktopManaged?: boolean;
   passwordConfigured?: boolean;
@@ -454,6 +525,7 @@ export function toDaemonServerInfo(serverInfo: ServerInfoStatusPayload): DaemonS
     serverId: serverInfo.serverId,
     hostname: serverInfo.hostname ?? null,
     version: serverInfo.version ?? null,
+    ...(serverInfo.homeDirectory ? { homeDirectory: serverInfo.homeDirectory } : {}),
     ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),
     ...(serverInfo.desktopManaged !== undefined
       ? { desktopManaged: serverInfo.desktopManaged }
@@ -510,7 +582,7 @@ export type AgentTimelineState = AgentTimelineCoverage &
 
 /** The agent's cached history has been read, so a cold timeline now waits on the host. */
 export function hasRestoredCachedTimeline(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): boolean {
   return session?.agentCachedTimelineRestored.get(agentId) === true;
@@ -523,7 +595,7 @@ export interface AgentLoadingWait {
 }
 
 export function selectAgentLoadingWait(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): AgentLoadingWait {
   const hasAgent = Boolean(session?.agents.has(agentId) || session?.agentDetails.has(agentId));
@@ -573,7 +645,10 @@ export function selectLoadedTimelineEnd(
   return range ? { epoch: range.epoch, endSeq: range.endSeq } : undefined;
 }
 
-/** Text of the loaded user messages, newest first, with back-to-back repeats collapsed. */
+/**
+ * Text of the loaded user messages, newest first, with back-to-back repeats collapsed. A spoken
+ * message gives its words, without the spoken-input tag. A script's message was not sent by the user.
+ */
 export function selectAgentSentMessages(
   session: SessionState | undefined,
   agentId: string,
@@ -586,39 +661,53 @@ export function selectAgentSentMessages(
   const messages: string[] = [];
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
-    if (item.kind !== "user_message" || item.text.trim().length === 0) continue;
-    if (messages[messages.length - 1] === item.text) continue;
-    messages.push(item.text);
+    if (item.kind !== "user_message" || unwrapScriptMessage(item.text) !== null) continue;
+    const text = unwrapSpokenInput(item.text) ?? item.text;
+    if (text.trim().length === 0) continue;
+    if (messages[messages.length - 1] === text) continue;
+    messages.push(text);
   }
   return messages;
 }
 
+function hostPromptedAt(
+  session: SessionStateWithoutStream | undefined,
+  agentId: string,
+): number | null {
+  const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+  return agent?.lastUserMessageAt?.getTime() ?? null;
+}
+
 export function selectAgentTurnPresentation(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): TurnPresentation {
   return resolveTurnPresentation(
     session?.agents.get(agentId)?.turn ??
       session?.agentDetails.get(agentId)?.turn ??
       TURN_LIVENESS_IDLE,
-    hasActiveMessageSubmission(session?.messageSubmissions.get(agentId)),
+    hasSubmissionAwaitingHost(
+      session?.messageSubmissions.get(agentId),
+      hostPromptedAt(session, agentId),
+    ),
   );
 }
 
 /** Turn state for the chat's own timeline. Every other surface reads the true status above. */
 export function selectAgentTimelineTurnPresentation(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): TurnPresentation {
   return resolveTimelineTurnPresentation(
     selectAgentTurnPresentation(session, agentId),
     session?.agentTimelineUnsettledTurn.get(agentId),
+    hasSubmissionOnItsWay(session?.messageSubmissions.get(agentId)),
   );
 }
 
 /** The unsettled turn a chat's messages carry: the one open right now, or the one it holds. */
 export function selectAgentUnsettledTurn(
-  session: SessionState | undefined,
+  session: SessionStateWithoutStream | undefined,
   agentId: string,
 ): UnsettledTurn | undefined {
   const turn = session?.agents.get(agentId)?.turn ?? session?.agentDetails.get(agentId)?.turn;
@@ -808,6 +897,10 @@ export interface SessionState {
   // Derived from `agents`; every write to `agents` updates both of these.
   agentIndex: SessionAgentIndex;
   workspaceAgentActivity: Map<string, WorkspaceAgentActivity>;
+  // Subagent workspace id -> the workspace id it nests under in the sidebar.
+  workspaceParents: Map<string, string>;
+  // Workspace id -> its agents, and the same-workspace subagents that show as its child rows.
+  threadAgents: Map<string, ThreadAgents>;
   agentDetails: Map<string, Agent>;
   // Pending optimistic projections layered onto `agents` / `agentDetails`.
   // `agentOverlayBases` keeps the un-overlaid remote snapshot only for overlaid ids.
@@ -827,9 +920,14 @@ export interface SessionState {
   fileExplorer: Map<string, AgentFileExplorerState>;
 }
 
+type StreamContentField = "agentStreamTail" | "agentStreamHead" | "agentTimelineCursor";
+
+/** What `useSessionStore` shows of a session: all but the fields whose writes it does not hear. */
+export type SessionStateWithoutStream = Omit<SessionState, StreamContentField>;
+
 // Global store state
-interface SessionStoreState {
-  sessions: Record<string, SessionState>;
+interface SessionStoreState<Session = SessionState> {
+  sessions: Record<string, Session>;
 
   // Agent activity timestamps (top-level, keyed by agentId to prevent cascade rerenders)
   agentLastActivity: Map<string, Date>;
@@ -879,13 +977,21 @@ interface SessionStoreActions {
       acknowledgedClientMessageIds?: readonly string[];
       deliveredQueueMessageIds?: readonly string[];
       taskSnapshot?: TodoEntry[];
+      cursor?: AgentTimelineCursorState;
     },
   ) => void;
   beginAgentMessageSubmission: (
     serverId: string,
     agentId: string,
     message: UserMessageItem,
-    options?: { providerSwitch?: ProviderSwitchItem },
+    options?: { providerSwitch?: ProviderSwitchItem; waitsForHost?: boolean },
+  ) => void;
+  /** Whether the message waits on this device for its host. */
+  setAgentMessageSubmissionWaiting: (
+    serverId: string,
+    agentId: string,
+    clientMessageId: string,
+    waitsForHost: boolean,
   ) => void;
   acceptAgentMessageSubmission: (
     serverId: string,
@@ -1031,6 +1137,7 @@ interface SessionStoreActions {
 }
 
 type SessionStore = SessionStoreState & SessionStoreActions;
+type SessionStoreWithoutStream = SessionStoreState<SessionStateWithoutStream> & SessionStoreActions;
 
 const agentLastActivityCoalescer = createAgentLastActivityCoalescer();
 
@@ -1075,6 +1182,8 @@ function createInitialSessionState(
     agents: new Map(),
     agentIndex: createSessionAgentIndex(),
     workspaceAgentActivity: new Map(),
+    workspaceParents: new Map(),
+    threadAgents: new Map(),
     agentDetails: new Map(),
     agentOverlays: new Map(),
     agentOverlayBases: new Map(),
@@ -1086,15 +1195,41 @@ function createInitialSessionState(
   };
 }
 
+function commandsWaitOnUser(serverInfo: DaemonServerInfo | null): boolean {
+  return serverInfo?.features?.ownerTodoCommands === true;
+}
+
 /** The only way to write `agents`, so what is derived from it cannot fall behind. */
 function replaceSessionAgents(
   session: SessionState,
   agents: Map<string, Agent>,
-): Pick<SessionState, "agents" | "agentIndex" | "workspaceAgentActivity"> {
+): Pick<
+  SessionState,
+  | "agents"
+  | "agentIndex"
+  | "workspaceAgentActivity"
+  | "workspaces"
+  | "workspaceParents"
+  | "threadAgents"
+> {
   if (agents === session.agents) {
-    const { agentIndex, workspaceAgentActivity } = session;
-    return { agents, agentIndex, workspaceAgentActivity };
+    const { agentIndex, workspaceAgentActivity, workspaces, workspaceParents, threadAgents } =
+      session;
+    return {
+      agents,
+      agentIndex,
+      workspaceAgentActivity,
+      workspaces,
+      workspaceParents,
+      threadAgents,
+    };
   }
+  const commandsWait = commandsWaitOnUser(session.serverInfo);
+  const workspaceAgentActivity = buildWorkspaceAgentActivityIndex(
+    agents,
+    session.workspaceAgentActivity,
+    { commandsWait },
+  );
   return {
     agents,
     agentIndex: updateSessionAgentIndex({
@@ -1103,10 +1238,13 @@ function replaceSessionAgents(
       previous: session.agents,
       next: agents,
     }),
-    workspaceAgentActivity: buildWorkspaceAgentActivityIndex(
-      agents,
-      session.workspaceAgentActivity,
-    ),
+    workspaceAgentActivity,
+    workspaces:
+      agents.size > 0
+        ? markAnsweredAsks(session.workspaces, session.agents, agents, commandsWait)
+        : session.workspaces,
+    workspaceParents: buildWorkspaceParentIndex(agents, session.workspaceParents),
+    threadAgents: buildThreadAgentIndex(agents, session.threadAgents),
   };
 }
 
@@ -1158,10 +1296,12 @@ function areServerInfoAuthFieldsEqual(
   );
 }
 
+// oxlint-disable-next-line complexity
 function isSessionServerInfoUnchanged(input: {
   currentServerInfo: SessionState["serverInfo"] | undefined;
   nextHostname: string | null;
   nextVersion: string | null;
+  nextHomeDirectory: string | undefined;
   nextMachineKind: string | null;
   nextDesktopManaged: boolean | undefined;
   nextPasswordConfigured: boolean | undefined;
@@ -1185,6 +1325,7 @@ function isSessionServerInfoUnchanged(input: {
     currentServerInfo.serverId === input.nextServerId &&
     prevHostname === input.nextHostname &&
     prevVersion === input.nextVersion &&
+    currentServerInfo.homeDirectory === input.nextHomeDirectory &&
     prevMachineKind === input.nextMachineKind &&
     currentServerInfo.desktopManaged === input.nextDesktopManaged &&
     areServerInfoAuthFieldsEqual(currentServerInfo, input) &&
@@ -1193,7 +1334,12 @@ function isSessionServerInfoUnchanged(input: {
   );
 }
 
-export const useSessionStore = create<SessionStore>()(
+/**
+ * The session store for readers of a chat's rows or timeline cursor (`agentStreamTail`,
+ * `agentStreamHead`, `agentTimelineCursor`). It hears every write, many a second while an agent
+ * answers. Everything else reads through `useSessionStore`.
+ */
+export const useSessionStreamStore = create<SessionStore>()(
   subscribeWithSelector((set, get) => {
     const commitActivityUpdates: AgentLastActivityCommitter = (updates) => {
       set((prev) => {
@@ -1337,6 +1483,7 @@ export const useSessionStore = create<SessionStore>()(
 
           const nextHostname = info.hostname?.trim() || null;
           const nextVersion = info.version?.trim() || null;
+          const nextHomeDirectory = info.homeDirectory?.trim() || undefined;
           const nextMachineKind = info.machineKind?.trim() || null;
           const nextDesktopManaged = info.desktopManaged;
           const nextPasswordConfigured = info.passwordConfigured;
@@ -1353,6 +1500,7 @@ export const useSessionStore = create<SessionStore>()(
               currentServerInfo: session.serverInfo,
               nextHostname,
               nextVersion,
+              nextHomeDirectory,
               nextMachineKind,
               nextDesktopManaged,
               nextPasswordConfigured,
@@ -1369,17 +1517,27 @@ export const useSessionStore = create<SessionStore>()(
             return prev;
           }
 
-          const { machineKind: _untrimmed, ...converted } = info;
+          const { machineKind: _untrimmedKind, homeDirectory: _untrimmedHome, ...converted } = info;
           return {
             ...prev,
             sessions: {
               ...prev.sessions,
               [serverId]: {
                 ...session,
+                // The chats may be here before the host said whether commands wait on the user.
+                workspaceAgentActivity:
+                  commandsWaitOnUser(session.serverInfo) === commandsWaitOnUser(info)
+                    ? session.workspaceAgentActivity
+                    : buildWorkspaceAgentActivityIndex(
+                        session.agents,
+                        session.workspaceAgentActivity,
+                        { commandsWait: commandsWaitOnUser(info) },
+                      ),
                 serverInfo: {
                   ...converted,
                   hostname: nextHostname,
                   version: nextVersion,
+                  ...(nextHomeDirectory ? { homeDirectory: nextHomeDirectory } : {}),
                   ...(nextMachineKind !== null ? { machineKind: nextMachineKind } : {}),
                 },
               },
@@ -1542,6 +1700,7 @@ export const useSessionStore = create<SessionStore>()(
           const changedDelivered = observedDeliveredQueueIds !== session.observedDeliveredQueueIds;
 
           if (
+            !state.cursor &&
             !changedTail &&
             !changedHead &&
             !changedSubmissions &&
@@ -1562,6 +1721,9 @@ export const useSessionStore = create<SessionStore>()(
                 agentTasks,
                 messageSubmissions,
                 observedDeliveredQueueIds,
+                agentTimelineCursor: state.cursor
+                  ? new Map(session.agentTimelineCursor).set(agentId, state.cursor)
+                  : session.agentTimelineCursor,
               },
             },
           };
@@ -1585,7 +1747,11 @@ export const useSessionStore = create<SessionStore>()(
           });
           const submissions = beginMessageSubmission(
             session.messageSubmissions.get(agentId) ?? [],
-            { clientMessageId: message.clientMessageId },
+            {
+              clientMessageId: message.clientMessageId,
+              ...(options?.waitsForHost ? { waitsForHost: true } : {}),
+            },
+            hostPromptedAt(session, agentId),
           );
           const messageSubmissions = new Map(session.messageSubmissions);
           messageSubmissions.set(agentId, submissions);
@@ -1606,6 +1772,21 @@ export const useSessionStore = create<SessionStore>()(
                 messageSubmissions,
               },
             },
+          };
+        });
+      },
+
+      setAgentMessageSubmissionWaiting: (serverId, agentId, clientMessageId, waitsForHost) => {
+        set((prev) => {
+          const session = prev.sessions[serverId];
+          const current = session?.messageSubmissions.get(agentId);
+          if (!session || !current) return prev;
+          const submissions = setMessageSubmissionWaiting(current, clientMessageId, waitsForHost);
+          if (submissions === current) return prev;
+          const messageSubmissions = new Map(session.messageSubmissions).set(agentId, submissions);
+          return {
+            ...prev,
+            sessions: { ...prev.sessions, [serverId]: { ...session, messageSubmissions } },
           };
         });
       },
@@ -2202,7 +2383,10 @@ export const useSessionStore = create<SessionStore>()(
           }
           const nextWorkspaces =
             typeof workspaces === "function" ? workspaces(session.workspaces) : workspaces;
-          const preservedWorkspaces = preserveMapIdentity(session.workspaces, nextWorkspaces);
+          const preservedWorkspaces = preserveMapIdentity(
+            session.workspaces,
+            keepAllAnsweredAsks(nextWorkspaces, session.workspaces),
+          );
           if (session.workspaces === preservedWorkspaces) {
             return prev;
           }
@@ -2325,7 +2509,10 @@ export const useSessionStore = create<SessionStore>()(
               nextRestoring.delete(workspace.id);
             }
             const existing = (next ?? session.workspaces).get(workspace.id);
-            const nextWorkspace = preserveWorkspaceDescriptorIdentity(workspace, existing);
+            const nextWorkspace = preserveWorkspaceDescriptorIdentity(
+              keepAnsweredAsks(workspace, existing),
+              existing,
+            );
             if (existing === nextWorkspace) {
               continue;
             }
@@ -2565,6 +2752,93 @@ export const useSessionStore = create<SessionStore>()(
       },
     };
   }),
+);
+
+const STREAM_CONTENT_FIELDS: Record<StreamContentField, true> = {
+  agentStreamTail: true,
+  agentStreamHead: true,
+  agentTimelineCursor: true,
+};
+
+function sameFields<T extends object>(
+  next: T,
+  previous: T,
+  except: Partial<Record<keyof T, true>>,
+): boolean {
+  const fields = Object.keys(next) as (keyof T)[];
+  return (
+    fields.length === Object.keys(previous).length &&
+    fields.every((field) => next[field] === previous[field] || except[field] === true)
+  );
+}
+
+function changesOnlyStreamContent(next: SessionStore, previous: SessionStore): boolean {
+  if (!sameFields(next, previous, { sessions: true })) return false;
+  const serverIds = Object.keys(next.sessions);
+  return (
+    serverIds.length === Object.keys(previous.sessions).length &&
+    serverIds.every((serverId) => {
+      const session = next.sessions[serverId];
+      const before = previous.sessions[serverId];
+      if (session === before) return true;
+      return Boolean(before) && sameFields(session, before, STREAM_CONTENT_FIELDS);
+    })
+  );
+}
+
+const listenersWithoutStream = new Set<Parameters<StoreApi<SessionStore>["subscribe"]>[0]>();
+
+// The one place that decides, once per write, who hears it.
+useSessionStreamStore.subscribe((state, previous) => {
+  if (changesOnlyStreamContent(state, previous)) return;
+  for (const listener of listenersWithoutStream) {
+    // An earlier listener may have written again; as in zustand, the next one gets the newest state.
+    listener(useSessionStreamStore.getState(), previous);
+  }
+});
+
+const storeWithoutStream: StoreApi<SessionStore> = {
+  setState: useSessionStreamStore.setState,
+  getState: useSessionStreamStore.getState,
+  getInitialState: useSessionStreamStore.getInitialState,
+  subscribe: (listener) => {
+    listenersWithoutStream.add(listener);
+    return () => listenersWithoutStream.delete(listener);
+  },
+};
+// Gives this `subscribe` the `(selector, listener)` form too.
+subscribeWithSelector(storeWithoutStream.getState)(
+  storeWithoutStream.setState,
+  storeWithoutStream.getState,
+  storeWithoutStream,
+);
+
+type SubscribeWithoutStream = Mutate<
+  StoreApi<SessionStoreWithoutStream>,
+  [["zustand/subscribeWithSelector", never]]
+>["subscribe"];
+
+interface SessionStoreHook {
+  <Selected>(selector: (state: SessionStoreWithoutStream) => Selected): Selected;
+  setState: StoreApi<SessionStore>["setState"];
+  getInitialState: StoreApi<SessionStore>["getInitialState"];
+  /**
+   * The whole state, always current. The second signature is for types derived from `getState`
+   * (`ReturnType`, `useStoreWithEqualityFn`), which take the last one: they get what a subscriber
+   * may read.
+   */
+  getState: { (): SessionStore; (): SessionStoreWithoutStream };
+  subscribe: SubscribeWithoutStream;
+}
+
+/**
+ * The session store for everything but a chat's rows and timeline cursor. It does not hear a write
+ * that changes only those, and its type leaves them out: read them through `useSessionStreamStore`.
+ */
+export const useSessionStore: SessionStoreHook = Object.assign(
+  <Selected>(selector: (state: SessionStoreWithoutStream) => Selected): Selected =>
+    useStore(storeWithoutStream, selector),
+  storeWithoutStream,
 );
 
 export function useWorkspaceRestoreStatus(

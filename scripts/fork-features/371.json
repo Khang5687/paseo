@@ -1,0 +1,13 @@
+{
+  "pr": 371,
+  "title": "feat(app): control board for answering every waiting chat",
+  "tests": [
+    "packages/app/src/control-board/model.test.ts",
+    "packages/app/src/navigation/host-runtime-bootstrap.test.ts",
+    "packages/app/src/needs-you/model.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/control-board.spec.ts",
+    "packages/app/e2e/browser/needs-you.spec.ts"
+  ]
+}

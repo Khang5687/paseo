@@ -19,11 +19,11 @@ import {
   TOOLBAR_CONTROL_HEIGHT,
   TOOLBAR_CONTROL_SIZES,
   TOOLBAR_DISC_GLYPH_SIZES,
-  TOOLBAR_DISC_SIZE,
-  TOOLBAR_DISC_SIZES,
   TOOLBAR_GLYPH_SIZES,
   TOOLBAR_RINGS,
   toolbarGlyphColor,
+  toolbarDiscSize,
+  toolbarDiscSizes,
   toolbarGlyphsFor,
   toolbarGlyphTone,
   toolbarSlot,
@@ -122,8 +122,10 @@ describe("control sizing gate", () => {
     expect(TOOLBAR_CONTROL_HEIGHT).toEqual({ xs: TOUCH_TARGET, md: 28 });
     // A filled toolbar control paints a 36pt disc inside its 44pt touch frame, and fills its
     // 28pt pointer frame exactly, so desktop is unchanged. Its glyph is the `md` glyph.
-    expect(TOOLBAR_DISC_SIZES).toEqual({ touch: 36, pointer: TOOLBAR_CONTROL_SIZES.pointer });
-    expect(TOOLBAR_DISC_SIZE).toEqual({ xs: 36, md: 28 });
+    expect(toolbarDiscSizes(false)).toEqual({ touch: 36, pointer: TOOLBAR_CONTROL_SIZES.pointer });
+    expect(toolbarDiscSize({ biggerButtons: false })).toEqual({ xs: 36, md: 28 });
+    // With bigger buttons it fills the touch row, and the pointer row stays as it is.
+    expect(toolbarDiscSizes(true)).toEqual(TOOLBAR_CONTROL_SIZES);
     expect(iconSizeFor("md")).toEqual({ touch: 20, pointer: 16 });
     for (const size of ["sm", "md"] as const) {
       expect(controlHeightForLayout(size, true)).toBeGreaterThan(
@@ -141,7 +143,14 @@ describe("toolbar glyphs and spacing", () => {
   it("lays touch toolbar controls out at their highlight with no gap and keeps the pointer's 4px gap", () => {
     expect(TOOLBAR_CONTROL_GAPS).toEqual({ touch: 0, pointer: 4 });
     expect(TOOLBAR_CONTROL_GAP).toEqual({ xs: 0, md: 4 });
-    expect(toolbarSlot()).toEqual({ width: TOOLBAR_DISC_SIZE, height: TOOLBAR_DISC_SIZE });
+    expect(toolbarSlot({ biggerButtons: false })).toEqual({
+      width: { xs: 36, md: 28 },
+      height: { xs: 36, md: 28 },
+    });
+    expect(toolbarSlot({ biggerButtons: true })).toEqual({
+      width: { xs: TOUCH_TARGET, md: 28 },
+      height: { xs: TOUCH_TARGET, md: 28 },
+    });
   });
 
   it("paints touch toolbar glyphs at the header icons' 20pt and touch stroke and leaves pointer unchanged", () => {

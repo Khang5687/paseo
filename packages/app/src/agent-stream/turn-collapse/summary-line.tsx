@@ -19,7 +19,19 @@ export const TurnSummaryLine = memo(function TurnSummaryLine({
   onExpandedChange: (hostId: string, expanded: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const label = useOverviewSummaryLabel(item.tools) || t("turnSummary.details");
+  const { messageCount } = item;
+  const messages = useMemo(
+    () =>
+      messageCount === 0
+        ? []
+        : [
+            t(messageCount === 1 ? "turnSummary.messages.one" : "turnSummary.messages.other", {
+              count: messageCount,
+            }),
+          ],
+    [messageCount, t],
+  );
+  const label = useOverviewSummaryLabel(item.tools, messages) || t("turnSummary.details");
   const partialLabel = item.isPartial ? t("turnSummary.partial") : undefined;
   const renderPartialBadge = useMemo(
     () =>

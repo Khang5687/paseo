@@ -5,6 +5,8 @@ import {
   FloatingPanelPortalHost,
   FloatingPanelPortalHostNameProvider,
 } from "@/components/ui/floating-panel-portal";
+import { useFoldedRailShown } from "@/changed-file-reader/shell";
+import { FoldedProjectRail } from "@/components/sidebar/project-strip";
 import { WorkspaceTabDragScope } from "@/components/workspace-tab-drag-scope";
 import type { InlinePathTarget } from "@/assistant-file-links";
 import {
@@ -50,6 +52,7 @@ export function WorkspaceShell({
   const { commands } = useWorkspaceScreenModel();
   const desktopFocusModeEnabled = useDesktopFocusMode();
   const explorerControls = useWorkspaceExplorerControls();
+  const foldedRailShown = useFoldedRailShown(workspace.key);
   const explorerSidebarPaneId = useWorkspaceLayoutStore((state) =>
     selectExplorerSidebarPaneId(state, workspace.key),
   );
@@ -86,6 +89,7 @@ export function WorkspaceShell({
                 onSplitPane={commands.panes.split}
               >
                 {explorerControls.titlebarAction}
+                {foldedRailShown ? <FoldedProjectRail /> : null}
                 <WorkspaceCenter
                   screen={screen}
                   isFocused={isFocused}
@@ -113,6 +117,6 @@ export function WorkspaceShell({
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
 }));

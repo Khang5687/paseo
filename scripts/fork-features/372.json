@@ -1,0 +1,12 @@
+{
+  "pr": 372,
+  "title": "feat(app): control board limits, to-dos, running script and new-ask alert",
+  "tests": [
+    "packages/app/src/control-board/alert.test.ts",
+    "packages/app/src/control-board/gauges.test.ts",
+    "packages/app/src/control-board/todos.test.ts",
+    "packages/app/src/control-board/model.test.ts",
+    "packages/app/src/needs-you/model.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}

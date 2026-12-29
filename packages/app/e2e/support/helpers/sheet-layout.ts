@@ -48,13 +48,20 @@ export async function waitForSettledPosition(locator: Locator): Promise<void> {
     .toBe(true);
 }
 
+/** A row at a fraction of a pixel can measure 0.9999996 of itself on screen with nothing cut off. */
+const WHOLE_ROW = 0.999;
+
 /**
- * Taps a sheet row once the sheet has brought all of it on screen and stopped moving, as a finger
- * would. Clicking while any edge is still below the fold or mid-animation makes Playwright scroll
- * the overflow-hidden sheet host, shifting every sheet off its snap point.
+ * Waits until the sheet has brought all of a row on screen and stopped moving, as a finger would.
+ * Clicking while any edge is still below the fold or mid-animation makes Playwright scroll the
+ * overflow-hidden sheet host, shifting every sheet off its snap point.
  */
-export async function tapSettledRow(row: Locator): Promise<void> {
-  await expect(row).toBeInViewport({ ratio: 1 });
+export async function waitForSettledRow(row: Locator): Promise<void> {
+  await expect(row).toBeInViewport({ ratio: WHOLE_ROW });
   await waitForSettledPosition(row);
+}
+
+export async function tapSettledRow(row: Locator): Promise<void> {
+  await waitForSettledRow(row);
   await row.click();
 }

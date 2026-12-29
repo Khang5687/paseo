@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { CenterVerticalBarSlot, CompactHeader } from "@/components/headers/compact-header";
+import type { TitleAction } from "@/components/headers/title-action";
 import {
   useVerticalBarUse,
   type VerticalBarGroupSpec,
@@ -21,10 +22,17 @@ interface CompactWorkspaceHeaderProps {
   title: string;
   /** A line under the title. */
   subtitle: ReactNode;
+  titleAction?: TitleAction | null;
+  /** Takes the menu button's place: the way back to the page that opened this chat. */
+  leading?: ReactNode;
+  /** The same way back where the menu button keeps its place. Leads the capsule. */
+  backBesideMenu?: ReactNode;
   inDesktopTitlebar: boolean;
   /** Leads the capsule when the host has an active refusal notice, or `null`. */
   hostNotice: ReactNode;
   tabSwitcher: OverflowableHeaderAction | null;
+  /** The focused chat's terminal drawer toggle, or `null`. The full header draws its own. */
+  chatTerminal?: ReactNode;
   /** Compact workspace overflow menu (`⋯`, always last in the phone capsule). */
   mobileMenu: ReactNode;
   /** Desktop workspace overflow menu (`⋯`, always last in the unfolded landscape capsule). */
@@ -36,7 +44,7 @@ interface CompactWorkspaceHeaderProps {
  * The compact workspace header and vertical-bar action groups.
  *
  * Capsule order is locked with `⋯` last:
- * - Phone (`compact`): `[hostNotice?, tabSwitcher, explorer, WorkspaceHeaderMenuMobile]`
+ * - Phone (`compact`): `[back?, hostNotice?, tabSwitcher?, chatTerminal?, explorer, WorkspaceHeaderMenuMobile]`
  * - Unfolded landscape (`full`, `barUse === "actions"`): `[hostNotice?, explorer, WorkspaceHeaderMenuDesktop]`
  */
 export function CompactWorkspaceHeader({
@@ -45,9 +53,13 @@ export function CompactWorkspaceHeader({
   isLoading,
   title,
   subtitle,
+  titleAction,
+  leading,
+  backBesideMenu,
   inDesktopTitlebar,
   hostNotice,
   tabSwitcher,
+  chatTerminal,
   mobileMenu,
   desktopMenu,
   explorerAction,
@@ -57,6 +69,9 @@ export function CompactWorkspaceHeader({
 
   const barGroups = useMemo<readonly VerticalBarGroupSpec<ReactNode>[]>(() => {
     const triggers: VerticalBarTriggerItem<ReactNode>[] = [];
+    if (isCompactHeader && backBesideMenu) {
+      triggers.push({ id: "back", overflow: "never", node: backBesideMenu });
+    }
     if (hostNotice) {
       triggers.push({ id: "host-notice", overflow: "never", node: hostNotice });
     }
@@ -67,6 +82,9 @@ export function CompactWorkspaceHeader({
         node: tabSwitcher.trigger,
         overflowMenuItem: tabSwitcher.overflowMenuItem,
       });
+    }
+    if (isCompactHeader && chatTerminal) {
+      triggers.push({ id: "chat-terminal", overflow: "never", node: chatTerminal });
     }
     if (explorerAction) {
       triggers.push({
@@ -82,16 +100,27 @@ export function CompactWorkspaceHeader({
       node: isCompactHeader ? mobileMenu : desktopMenu,
     });
     return [{ id: "workspace-actions", chrome: "capsule", triggers }];
-  }, [desktopMenu, explorerAction, hostNotice, isCompactHeader, mobileMenu, tabSwitcher]);
+  }, [
+    backBesideMenu,
+    chatTerminal,
+    desktopMenu,
+    explorerAction,
+    hostNotice,
+    isCompactHeader,
+    mobileMenu,
+    tabSwitcher,
+  ]);
 
   if (isCompactHeader) {
     return (
       <CompactHeader
         navigation="menu"
+        leading={leading}
         inDesktopTitlebar={inDesktopTitlebar}
         title={title}
         titleTestID="workspace-header-title"
         subtitle={subtitle}
+        titleAction={titleAction}
         loading={isLoading}
         barGroups={barGroups}
         verticalBarActive={isFocused}

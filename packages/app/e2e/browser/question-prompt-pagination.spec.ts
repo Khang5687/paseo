@@ -475,8 +475,12 @@ retryTest(
     await expect(card.getByRole("progressbar")).toBeVisible();
     await expectQuestionPrimaryActionDisabled(page, "Submit");
     await expect(card.getByRole("button", { name: "Dismiss" })).toBeDisabled();
-    await expect(card.getByRole("tab").first()).toBeDisabled();
     await expect(card.getByRole("textbox")).not.toBeEditable();
+    // The tabs stay open so the picks can be read while they wait. The picks stay locked.
+    await openQuestion(page, { index: 1, total: TOTAL_QUESTIONS });
+    await expectQuestionOptionSelected(page, "App");
+    await expect(card.getByRole("radio", { name: "Desktop" })).toBeDisabled();
+    await openQuestion(page, { index: 3, total: TOTAL_QUESTIONS });
     questionClient.releaseFirstResponse();
     await expectQuestionPrimaryActionEnabled(page, "Submit");
     await card.screenshot({ path: testInfo.outputPath("submission-failed.png") });

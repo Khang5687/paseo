@@ -14,3 +14,7 @@ Hub is opt-in. A user connects one daemon to one Hub with `paseo hub connect`. T
 ## Compatibility
 
 Paseo Cloud keeps its own copy of the Hub wire schemas and has no build dependency on Paseo. A wire change needs the cross-repository end-to-end run.
+
+## In the fork
+
+`hub.execute` also covers closing a session and searching agents.

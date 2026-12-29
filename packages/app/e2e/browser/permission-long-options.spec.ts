@@ -8,7 +8,7 @@ import {
 
 const LONG_OPTION = "Use built-in relative date (recommended)";
 
-/** Each action button's right edge and icon width, against the right edge of its card. */
+/** Each action button's right edge and the icon it has, against the right edge of its card. */
 async function actionEdges(page: Page) {
   const card = permissionCard(page);
   const cardBox = await card.boundingBox();
@@ -17,11 +17,14 @@ async function actionEdges(page: Page) {
   const edges = await Promise.all(
     buttons.map(async (button) => {
       const box = await button.boundingBox();
-      const svg = button.locator("svg").first();
-      const icon = await svg.boundingBox();
-      const declaredWidth = Number(await svg.getAttribute("width"));
-      if (!box || !icon) throw new Error("Permission action is not visible");
-      return { right: box.x + box.width, iconWidth: icon.width, declaredWidth };
+      if (!box) throw new Error("Permission action is not visible");
+      const icons = await button.locator("svg").evaluateAll((nodes) =>
+        nodes.map((node) => ({
+          width: node.getBoundingClientRect().width,
+          declaredWidth: Number(node.getAttribute("width")),
+        })),
+      );
+      return { right: box.x + box.width, icons };
     }),
   );
   return { cardRight: cardBox.x + cardBox.width, edges };
@@ -75,8 +78,10 @@ test("long permission options wrap inside the card on desktop", async ({ page })
     expect(edges).toHaveLength(4);
     for (const edge of edges) {
       expect(edge.right).toBeLessThanOrEqual(cardRight);
-      expect(edge.iconWidth).toBe(edge.declaredWidth);
+      for (const icon of edge.icons) expect(icon.width).toBe(icon.declaredWidth);
     }
+    // Three choices to pick from, none marked as picked, and Cancel with its X.
+    expect(edges.map((edge) => edge.icons.length)).toEqual([0, 0, 0, 1]);
     expect(await longOptionLayout(page)).toEqual({
       fitsButtonBounds: true,
       fitsLabelHeight: true,

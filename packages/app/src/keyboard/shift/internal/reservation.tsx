@@ -7,11 +7,19 @@ import { resolveKeyboardLift } from "./policy";
  * The space the keyboard covers, as a block sized by the keyboard's start and end events
  * (`layoutShift`), never per frame. It ends a stationary frame whose footer rides a
  * `KeyboardTranslateView`, so the frame's content shrinks above the keyboard (the fullscreen
- * composer).
+ * composer, the photo editor). `bottomClearance` is the `KeyboardTranslateView`'s own: the space
+ * under the frame that the keyboard fills first.
  */
-export function KeyboardReservation() {
+export function KeyboardReservation({ bottomClearance = 0 }: { bottomClearance?: number }) {
   const { layoutShift } = useKeyboardShift();
-  const reservation = useAnimatedStyle(() => ({ height: layoutShift.value }));
+  const reservation = useAnimatedStyle(() => ({
+    height: resolveKeyboardLift({
+      shift: layoutShift.value,
+      enabled: true,
+      bottomClearance,
+      keyboardGap: 0,
+    }),
+  }));
   return <Animated.View style={reservation} />;
 }
 

@@ -25,6 +25,10 @@ function observe<T>(subscriptionId: string, snapshot: T) {
 export function createHostConnection() {
   let state: ConnectionState = { status: "connected" };
   const listeners = new Set<(state: ConnectionState) => void>();
+  const change = (next: ConnectionState) => {
+    state = next;
+    for (const listener of listeners) listener(state);
+  };
   return {
     getState: () => state,
     subscribe(listener: (state: ConnectionState) => void) {
@@ -34,23 +38,14 @@ export function createHostConnection() {
         listeners.delete(listener);
       };
     },
-    disconnect() {
-      state = { status: "disconnected", reason: "offline" };
-      for (const listener of listeners) listener(state);
-    },
-    connecting(attempt = 1) {
-      state = { status: "connecting", attempt };
-      for (const listener of listeners) listener(state);
-    },
-    reconnect() {
-      state = { status: "connected" };
-      for (const listener of listeners) listener(state);
-    },
+    disconnect: () => change({ status: "disconnected", reason: "offline" }),
+    connecting: (attempt = 1) => change({ status: "connecting", attempt }),
+    reconnect: () => change({ status: "connected" }),
   };
 }
 
 /**
- * A client whose host has nothing and stays connected until `connection` is disconnected.
+ * A client whose host has nothing and is connected whenever `connection` is.
  * `answers` replaces any of its requests.
  */
 export function createConnectedHostClient(input: {

@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useHostQuery } from "@/data/host-query";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useShallow } from "zustand/shallow";
 import {
@@ -11,11 +12,29 @@ import {
   type AgentCommandsDraftConfig,
 } from "./cache";
 
+// Commands change on disk (new skills, edited prompt files) without any daemon event, so the
+// list revalidates each time the command menu opens after this long, for drafts and running
+// agents alike. Cached rows stay visible while the refetch runs.
+const COMMANDS_STALE_TIME = 10_000;
+// A query that matches nothing may be looking for a command that landed after the last fetch.
+// Refetch for it only when the cached list is older than this, so typing does not refetch per key.
+const MISS_REVALIDATE_MIN_AGE = 3_000;
+
+export interface AgentSlashCommandSubcommand {
+  name: string;
+  description?: string;
+  usage?: string;
+}
+
 export interface AgentSlashCommand {
   name: string;
   description: string;
   argumentHint: string;
   kind?: string;
+  aliases?: string[];
+  subcommands?: AgentSlashCommandSubcommand[];
+  /** Folder a skill loads from on the daemon host; absent on older daemons and for other providers. */
+  sourcePath?: string;
 }
 
 export type DraftCommandConfig = AgentCommandsDraftConfig;
@@ -77,7 +96,8 @@ export function useAgentCommandsQuery({
   draftConfig,
 }: UseAgentCommandsQueryOptions) {
   const retainedPanelActive = useRetainedPanelActive();
-  const queryEnabled = enabled && retainedPanelActive;
+  const panelActive = enabled && retainedPanelActive;
+  const queryEnabled = panelActive && (Boolean(agentId) || Boolean(draftConfig));
   const { provider, cwd } = useSessionStore(
     useShallow((state) => {
       const agent =
@@ -88,19 +108,20 @@ export function useAgentCommandsQuery({
   );
 
   const queryClient = useQueryClient();
+  const hostRuntime = useHostRuntimeStore();
   const query = useHostQuery({
     serverId,
     queryKey: agentCommandsQueryKey({ serverId, agentId, draftConfig }),
     read: async (hostClient) => fetchAgentCommands({ client: hostClient, agentId, draftConfig }),
-    enabled: queryEnabled && (Boolean(agentId) || Boolean(draftConfig)),
+    enabled: queryEnabled,
     dataShape: "value",
     meta: {
       agentCommandProvider: draftConfig?.provider ?? provider,
       agentCommandCwd: draftConfig?.cwd ?? cwd,
     },
     ...agentCommandQueryPolicy,
-    staleTimeMs: agentCommandQueryPolicy.staleTime,
-    subscribed: queryEnabled,
+    staleTimeMs: COMMANDS_STALE_TIME,
+    subscribed: panelActive,
     retry: 3,
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 5000),
   });
@@ -108,6 +129,18 @@ export function useAgentCommandsQuery({
   // isPending is true when the query has never run yet (no cached data and not fetching)
   // isLoading is true when fetching and no data yet
   const isLoading = query.isPending || query.isLoading;
+  const { refetch, isFetching, dataUpdatedAt } = query;
+
+  const revalidateForMiss = useCallback(() => {
+    if (!queryEnabled || isFetching || Date.now() - dataUpdatedAt < MISS_REVALIDATE_MIN_AGE) {
+      return;
+    }
+    // A refetch runs even while the query is off, and fails while the host is away.
+    if (hostRuntime.getSnapshot(serverId)?.connectionStatus !== "online") {
+      return;
+    }
+    void refetch();
+  }, [queryEnabled, isFetching, dataUpdatedAt, refetch, hostRuntime, serverId]);
 
   // Reset rather than refetch: a refetch keeps the error status while it runs, and the menu
   // shows loading for the retry.
@@ -121,8 +154,11 @@ export function useAgentCommandsQuery({
   return {
     commands: query.data ?? NO_SLASH_COMMANDS,
     isLoading,
+    isFetching,
+    // A failed background refetch keeps the cached list; only a failed first load is an error.
     isError: query.isError && query.data === undefined,
-    error: query.error,
+    error: query.data === undefined ? query.error : null,
+    revalidateForMiss,
     retry,
   };
 }

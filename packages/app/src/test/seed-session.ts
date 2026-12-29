@@ -1,4 +1,5 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { expect, vi } from "vitest";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import {
@@ -81,6 +82,7 @@ export function seedRuntimeWorkspaces(
   runtime.acceptWorkspaceSnapshots(serverId, [...workspaces.values()]);
 }
 
+/** Puts a host online with `client`, ready for a test to add its own chats. */
 export async function seedSessionHostClient(serverId: string, client: DaemonClient): Promise<void> {
   const runtime = getHostRuntimeStore();
   await runtime.upsertDirectConnection({
@@ -89,4 +91,10 @@ export async function seedSessionHostClient(serverId: string, client: DaemonClie
     existingClient: client,
   });
   useSessionStore.getState().updateSessionClient(serverId, client);
+  // A new host reads its cached chats, and that read replaces the chats a test put in the store.
+  await vi.waitFor(
+    () =>
+      expect(useSessionStore.getState().sessions[serverId]?.hasRestoredCachedDirectory).toBe(true),
+    { timeout: 10_000 },
+  );
 }

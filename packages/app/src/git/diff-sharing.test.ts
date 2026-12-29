@@ -1,6 +1,7 @@
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import { describe, expect, it } from "vitest";
 import { retainDiffFiles, shareCheckoutDiff, shareCommitFileDiff } from "./diff-sharing";
+import type { ChangedFile } from "./diff-snapshot";
 
 const file: ParsedDiffFile = {
   path: "a.ts",
@@ -56,7 +57,10 @@ const fileChanges = {
   hunks: (value) => {
     value.hunks = [];
   },
-} satisfies Record<keyof ParsedDiffFile, (value: ParsedDiffFile) => void>;
+  isArriving: (value) => {
+    value.isArriving = true;
+  },
+} satisfies Record<keyof ChangedFile, (value: ChangedFile) => void>;
 type Hunk = ParsedDiffFile["hunks"][number];
 const hunkChanges = {
   oldStart: (value) => {

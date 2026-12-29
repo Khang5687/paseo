@@ -6,6 +6,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/utils/error-messages";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { showAgentDetachedToast } from "./agent-detached-toast";
 import { requestDetachSubagent, type ResolveDetachSubagentDialogInput } from "./detach-subagent";
 
 export { resolveDetachSubagentDialog, requestDetachSubagent } from "./detach-subagent";
@@ -33,8 +34,11 @@ export function useDetachSubagent(): (address: AgentAddress) => void {
             }
             await client.detachAgent(agentId);
           },
-          openDetachedAgent: ({ serverId: targetServerId, agentId }) => {
-            navigateToAgent({ serverId: targetServerId, agentId });
+          offerDetachedAgent: (detached) => {
+            const dismiss = showAgentDetachedToast(toast, () => {
+              dismiss();
+              navigateToAgent(detached);
+            });
           },
           reportError: (error) => {
             toast.error(toErrorMessage(error));

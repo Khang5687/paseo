@@ -46,8 +46,8 @@ test("chat and file preview share the library renderer and resolve file links", 
     await expect(message.getByRole("cell").nth(2)).toHaveText("42");
     await expect(message.locator("p div")).toHaveCount(0);
     await openSharedMarkdownFile(page, "README.md");
-    const preview = page.getByTestId("markdown-preview-frame");
-    await expect(preview.locator(".enrm-text")).toContainText("Second paragraph.");
+    const preview = page.getByTestId("markdown-live-editor").filter({ visible: true });
+    await expect(preview).toContainText("Second paragraph.");
     await expect(preview.getByRole("table")).toContainText("42");
     await returnToSharedMarkdownChat(page);
     await expectFileLinkTooltip(
@@ -114,7 +114,7 @@ async function withSharedMarkdownFiles(page: Page, run: () => Promise<void>) {
 }
 
 async function returnToSharedMarkdownChat(page: Page) {
-  await page.getByRole("button", { name: "Shared Markdown", exact: true }).click();
+  await page.getByRole("tab", { name: "Shared Markdown", exact: true }).click();
 }
 
 async function openSharedMarkdownFile(page: Page, name: string) {
@@ -256,7 +256,7 @@ test("inline-code paths preserve stable recognition and file navigation", async 
 });
 
 async function openInlineRegressionFile(page: Page, path: string) {
-  await page.getByRole("button", { name: "Inline path regression", exact: true }).click();
+  await page.getByRole("tab", { name: "Inline path regression", exact: true }).click();
   await page
     .getByTestId("assistant-message")
     .getByRole("link", { name: path, exact: true })

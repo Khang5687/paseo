@@ -8,6 +8,7 @@ export type WorkspaceFileActionId =
   | "reveal-in-files"
   | "reveal-in-file-manager"
   | "open-in-default-app"
+  | "open-with"
   | "download"
   | "copy-path"
   | "copy-relative-path";
@@ -21,16 +22,21 @@ export type WorkspaceFileActionFailure =
   | "copy"
   | "revealInFileManager"
   | "openInDefaultApp"
+  | "openWith"
   | "outsideWorkspace"
   | "notFoundInFiles";
 
 /** Everything the actions need from the surrounding app. */
 export interface WorkspaceFileCommandsHost {
   workspaceRoot: string;
+  /** The host's home directory, when it reports one; expands `~/` paths. */
+  homeDirectory?: string | null;
   /** Null when this client cannot reach the host's file manager. */
   fileManager: { name: string; reveal: (absolutePath: string) => Promise<void> } | null;
   /** Null when this client cannot open files in the host's applications. */
   defaultApp: ((absolutePath: string) => Promise<void>) | null;
+  /** Null when this device has no list of apps to open a file with. */
+  openWith: ((absolutePath: string) => Promise<void>) | null;
   writeClipboard: (text: string) => Promise<void>;
   notifyCopied: (what: "path" | "relativePath") => void;
   notifyFailure: (failure: WorkspaceFileActionFailure, cause?: unknown) => void;
@@ -47,6 +53,8 @@ export interface WorkspaceFileCommands {
   copyRelativePath: (path: string) => Promise<void>;
   revealInFileManager: (path: string) => Promise<void>;
   openInDefaultApp: (path: string) => Promise<void>;
+  /** Copies the file to this device and hands it to an app the user picks. */
+  openWith: (path: string) => Promise<void>;
   download: (path: string) => void;
   revealInFiles: (path: string) => Promise<void>;
 }
@@ -56,11 +64,15 @@ export function createWorkspaceFileCommands(
 ): WorkspaceFileCommands {
   const { workspaceRoot } = host;
 
-  // The desktop expands `~` itself; the client does not know the host's home directory.
-  const absolutePathOf = (path: string) =>
-    path === "~" || path.startsWith("~/")
-      ? path
-      : buildAbsoluteExplorerPath({ workspaceRoot, entryPath: path });
+  // Without the host's home directory a `~` path stays as written; the desktop expands it itself.
+  const home = host.homeDirectory?.trim().replace(/[\\/]+$/, "") || null;
+  const absolutePathOf = (path: string) => {
+    if (path !== "~" && !path.startsWith("~/")) {
+      return buildAbsoluteExplorerPath({ workspaceRoot, entryPath: path });
+    }
+    if (!home) return path;
+    return path === "~" ? home : `${home}/${path.slice(2)}`;
+  };
 
   const relativePathOf = (path: string) =>
     resolveWorkspaceFilePaths({ path, workspaceRoot })?.relativePath ?? null;
@@ -101,6 +113,14 @@ export function createWorkspaceFileCommands(
       }
     },
 
+    async openWith(path) {
+      try {
+        await host.openWith?.(absolutePathOf(path));
+      } catch (cause) {
+        host.notifyFailure("openWith", cause);
+      }
+    },
+
     download(path) {
       const target = resolveFilePreviewReadTarget({ path, workspaceRoot });
       if (!target) return;
@@ -138,6 +158,7 @@ export function createWorkspaceFileCommands(
           isFile && host.defaultApp !== null,
           () => commands.openInDefaultApp(path),
         ],
+        ["open-with", isFile && host.openWith !== null, () => commands.openWith(path)],
         ["download", isFile, () => commands.download(path)],
         ["copy-path", true, () => commands.copyPath(path)],
         ["copy-relative-path", inWorkspace, () => commands.copyRelativePath(path)],

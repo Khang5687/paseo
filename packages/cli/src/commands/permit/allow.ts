@@ -50,6 +50,18 @@ export function toPermissionResponseItem(
   };
 }
 
+/** An agent's shell carries its id: it may not answer the request that agent waits on. */
+export async function refuseOwnRequest(client: PermitClient, agentId: string): Promise<void> {
+  if (process.env.PASEO_AGENT_ID?.trim() !== agentId) return;
+  await client.close();
+  const error: CommandError = {
+    code: "OWN_REQUEST",
+    message: "An agent cannot answer its own request",
+    details: "The user, or another agent, has to answer it",
+  };
+  throw error;
+}
+
 export type PermitAllowResult = ListResult<PermissionResponseItem>;
 
 export interface PermitAllowOptions extends CommandOptions {
@@ -113,6 +125,7 @@ export function createAllowCommand(connect: PermitClientConnector = connectToDae
       }
       const agent = fetchResult.agent;
       const resolvedAgentId = agent.id;
+      await refuseOwnRequest(client, resolvedAgentId);
 
       // Get pending permissions for this agent
       const pendingPermissions = agent.pendingPermissions || [];

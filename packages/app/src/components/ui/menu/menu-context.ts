@@ -39,6 +39,8 @@ export interface MenuContextValue {
   anchorRect: Rect | null;
   setAnchorRect: (rect: Rect | null) => void;
   presentation: MenuPresentation;
+  /** A phone is narrower than some rows' words, and the end can be what matters most. */
+  labelLines: 1 | 2;
   path: MenuPath;
   openSub: (sub: { id: string; depth: number }) => void;
   closeSub: (depth: number) => void;
@@ -104,6 +106,7 @@ export function useMenuState({
   defaultOpen,
   onOpenChange,
   compactMode = "popover",
+  startsInField = false,
   triggerRef: externalTriggerRef,
   anchorRect: controlledAnchorRect,
 }: {
@@ -111,6 +114,8 @@ export function useMenuState({
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   compactMode?: MenuCompactMode;
+  /** Opens with the cursor in one of its own fields, so the keyboard stays up. */
+  startsInField?: boolean;
   /** External trigger ref when the trigger stays mounted outside a lazy-mounted menu root. */
   triggerRef?: React.RefObject<View | null>;
   /** Point anchor supplied up front when a context menu mounts already open. */
@@ -123,6 +128,7 @@ export function useMenuState({
   const [path, setPath] = useState<MenuPath>(MENU_ROOT_PATH);
   const isCompact = useIsCompactFormFactor();
   const presentation: MenuPresentation = isCompact && compactMode === "sheet" ? "sheet" : "popover";
+  const labelLines = isCompact ? 2 : 1;
 
   const [isOpen, setOpen] = useControllableOpenState({ open, defaultOpen, onOpenChange });
   // A menu always reopens on its root page, against a freshly measured anchor. Clearing per-open
@@ -134,7 +140,7 @@ export function useMenuState({
       setInternalAnchorRect(null);
     }
   }
-  useDismissKeyboardOnOpen(isOpen);
+  useDismissKeyboardOnOpen(isOpen, !startsInField);
   useDismissibleOverlay(isOpen, () => setOpen(false));
 
   const selectItem = useCallback(
@@ -188,6 +194,7 @@ export function useMenuState({
       anchorRect,
       setAnchorRect: setInternalAnchorRect,
       presentation,
+      labelLines,
       path,
       openSub,
       closeSub,
@@ -201,6 +208,7 @@ export function useMenuState({
       triggerRef,
       anchorRect,
       presentation,
+      labelLines,
       path,
       openSub,
       closeSub,

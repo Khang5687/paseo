@@ -166,6 +166,7 @@ test("a constrained caller creates Antigravity agents in any mode the harness al
     const created = await callTool(mcp, "create_agent", {
       provider: "antigravity/gemini",
       title: "Auto child",
+      detail: "full",
       initialPrompt: "Reply with OK",
       settings: { modeId: "auto" },
       relationship: { kind: "subagent" },
@@ -282,14 +283,14 @@ test("a resumed Antigravity agent cannot raise its own mode after a daemon resta
     });
     expect(
       await callTool(childMcp, "set_agent_mode", { agentId: childId, modeId: "plan" }),
-    ).toEqual({ success: true, newMode: "plan" });
+    ).toMatchObject({ success: true, newMode: "plan" });
 
     // The parent's harness decides what it does to another agent's mode.
     const parentMcp = await connectAgentMcp(ctx2.daemon, caller.id);
     clients.push(parentMcp);
     expect(
       await callTool(parentMcp, "set_agent_mode", { agentId: childId, modeId: "auto" }),
-    ).toEqual({ success: true, newMode: "auto" });
+    ).toMatchObject({ success: true, newMode: "auto" });
     expect((await ctx2.client.fetchAgent(childId))?.agent.currentModeId).toBe("auto");
   } finally {
     await Promise.all(clients.map((client) => client.close()));

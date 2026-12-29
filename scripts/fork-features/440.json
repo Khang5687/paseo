@@ -1,0 +1,6 @@
+{
+  "pr": 440,
+  "title": "Keep words typed as another device's draft arrives",
+  "tests": ["packages/app/src/composer/draft/use-agent-draft-sync.test.ts"],
+  "e2e": ["packages/app/e2e/browser/composer-controls-and-diff.spec.ts"]
+}

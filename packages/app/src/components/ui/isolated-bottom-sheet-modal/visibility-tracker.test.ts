@@ -318,3 +318,11 @@ it("does not cancel the owner's editor when the compact sheet leaves the tree on
   expect(context.closeCount()).toBe(0);
   expect(context.backPress.press()).toBe(false);
 });
+
+it("shows the sheet again when the window is narrow a second time", () => {
+  const context = setup();
+  openSheet(context);
+  context.tracker.attachController(null);
+  context.tracker.attachController(context.sheet);
+  expect(context.sheet.events).toEqual([{ type: "present" }, { type: "present" }]);
+});

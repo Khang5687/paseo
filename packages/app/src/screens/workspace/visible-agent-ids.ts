@@ -1,10 +1,13 @@
 import { useRef } from "react";
 import {
   collectAllPanes,
+  collectAllTabs,
   findPaneById,
+  selectExplorerSidebarPaneId,
   type WorkspaceLayout,
+  type WorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
-import type { WorkspaceTab } from "@/workspace-tabs/model";
+import { buildWorkspaceTabPersistenceKey, type WorkspaceTab } from "@/workspace-tabs/model";
 import { deriveWorkspacePaneState } from "./workspace-pane-state";
 
 export function selectVisibleAgentIds(input: {
@@ -37,6 +40,25 @@ export function selectVisibleAgentIds(input: {
   return [
     ...new Set(targets.flatMap((target) => (target.kind === "agent" ? [target.agentId] : []))),
   ].sort();
+}
+
+/** The same for the workspace that is open, read from its layout. */
+export function selectOpenWorkspaceAgentIds(
+  state: WorkspaceLayoutStore,
+  workspace: { serverId: string; workspaceId: string },
+  { focusedPaneOnly }: { focusedPaneOnly: boolean },
+): string[] {
+  const key = buildWorkspaceTabPersistenceKey(workspace);
+  const layout = key ? state.layoutByWorkspace[key] : undefined;
+  if (!key || !layout) return [];
+  return selectVisibleAgentIds({
+    layout,
+    tabs: collectAllTabs(layout.root),
+    routeFocused: true,
+    focusedPaneOnly,
+    explorerPaneId: selectExplorerSidebarPaneId(state, key),
+    explorerVisible: focusedPaneOnly ? false : undefined,
+  });
 }
 
 export function useVisibleAgentIds(input: {

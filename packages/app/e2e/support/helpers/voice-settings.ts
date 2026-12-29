@@ -39,11 +39,19 @@ export async function openSpeechSite(page: Page, label: SpeechSiteLabel): Promis
   return sheet;
 }
 
-export function providerOption(
+/** The provider dropdown, named after the provider it shows. */
+export function providerDropdown(sheet: Locator, selected: string): Locator {
+  return sheet.getByRole("button", { name: `Provider: ${selected}`, exact: true });
+}
+
+export async function chooseProvider(
+  page: Page,
   sheet: Locator,
-  provider: "Local" | "OpenAI" | "OpenAI-compatible",
-): Locator {
-  return sheet.getByRole("button", { name: provider, exact: true });
+  { from, to }: { from: string; to: string },
+): Promise<void> {
+  await providerDropdown(sheet, from).click();
+  await page.getByRole("menuitem", { name: to, exact: true }).click();
+  await expect(providerDropdown(sheet, to)).toBeVisible();
 }
 
 export function apiKeyInput(sheet: Locator): Locator {
@@ -113,7 +121,9 @@ export async function routeUnknownDictationProvider(
     const config = (
       message.payload as {
         config?: {
-          features?: { dictation?: { stt?: Record<string, unknown> } };
+          features?: {
+            dictation?: { stt?: Record<string, unknown>; sttFollowsVoiceMode?: boolean };
+          };
           envOverrides?: Record<string, string>;
         };
       }
@@ -122,6 +132,7 @@ export async function routeUnknownDictationProvider(
       return false;
     }
     config.features.dictation.stt = { provider: providerId };
+    config.features.dictation.sttFollowsVoiceMode = false;
     if (config.envOverrides) {
       delete config.envOverrides["features.dictation.stt.provider"];
     }

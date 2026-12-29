@@ -4,6 +4,11 @@ import { hasRegisteredFocusedTextInput } from "./native-focused-input";
 
 export { registerFocusedTextInput } from "./native-focused-input";
 
+/** Takes the keyboard from the text the user types in, for a key that gives it to something else. */
+export function blurFocusedTextInput(): void {
+  TextInput.State?.currentlyFocusedInput?.()?.blur();
+}
+
 export interface MeasuredTextInput {
   measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void;
 }

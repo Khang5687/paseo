@@ -16,6 +16,7 @@ interface SendMessageInput {
   /**
    * Delivers the message. It awaits `beforeDispatch` immediately before the provider can receive
    * the message; a failure before that call proves nothing was submitted and leaves no receipt.
+   * After it, only a `MessageNotSubmittedError` proves that.
    * Returning `"queued"` hands delivery ownership to the queue, so no completed receipt is written
    * until `complete` is called on dispatch.
    */
@@ -29,6 +30,9 @@ interface AcceptMessageInput {
   /** Saves the message with its new owner. */
   admit: () => Promise<void>;
 }
+
+/** The provider provably never took the message, so a retry with the same id sends it. */
+export class MessageNotSubmittedError extends Error {}
 
 /** The identity `send` and `accept` compare a retried request against. */
 export function fingerprintRequest(request: unknown): string {
@@ -66,6 +70,7 @@ export class MessageReceipts {
       logger,
       pruneBatchSize: PRUNE_BATCH_SIZE,
       prune: (beforeMs, limit) => table.pruneCompleted(beforeMs, limit),
+      flush: () => database.flush(),
       importLegacy: (cutoffMs, signal) =>
         importLegacyReceipts({ directory: legacyDirectory, table, cutoffMs, signal, logger }),
     });
@@ -141,9 +146,15 @@ export class MessageReceipts {
     const fingerprint = digest(input.request);
     if (this.isDelivered(key, fingerprint)) return;
     const receipt = { fingerprint, agentId: input.agentId };
-    const outcome = await input.send(async () =>
-      this.table.save(key, { ...receipt, state: "pending" }),
-    );
+    let outcome: "queued" | void;
+    try {
+      outcome = await input.send(async () =>
+        this.table.save(key, { ...receipt, state: "pending" }),
+      );
+    } catch (error) {
+      if (error instanceof MessageNotSubmittedError) this.table.delete(key);
+      throw error;
+    }
     if (outcome !== "queued") this.table.save(key, { ...receipt, state: "completed" });
   }
 }

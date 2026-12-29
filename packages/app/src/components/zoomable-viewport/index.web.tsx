@@ -48,6 +48,7 @@ export function ZoomableViewport({
   style,
   testID,
   wheelActivation = "modifier",
+  canvasHeight,
 }: ZoomableViewportProps) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const pointersRef = useRef(new Map<number, ViewportPoint>());
@@ -209,8 +210,12 @@ export function ZoomableViewport({
   const renderedCanvasStyle = useMemo<React.CSSProperties>(() => {
     let cursor: React.CSSProperties["cursor"] = "default";
     if (canPan) cursor = isDragging ? "grabbing" : "grab";
-    return { ...canvasDomStyle, cursor };
-  }, [canPan, isDragging]);
+    const placement: React.CSSProperties =
+      canvasHeight === undefined
+        ? { position: "absolute", inset: 0 }
+        : { position: "relative", height: canvasHeight };
+    return { ...canvasDomStyle, ...placement, cursor };
+  }, [canPan, canvasHeight, isDragging]);
   const renderedContentStyle = useMemo<React.CSSProperties>(
     () => ({
       ...contentDomStyle,
@@ -220,7 +225,8 @@ export function ZoomableViewport({
     }),
     [fittedContent, transform],
   );
-  const controlsVisible = isHovered || isFocusWithin || hasTouchInput;
+  const toolbarRow = canvasHeight !== undefined;
+  const controlsVisible = toolbarRow || isHovered || isFocusWithin || hasTouchInput;
   const handleFocus = useCallback(() => setIsFocusWithin(true), []);
   const handleBlur = useCallback(() => setIsFocusWithin(false), []);
   const handleMouseEnter = useCallback(() => setIsHovered(true), []);
@@ -253,7 +259,7 @@ export function ZoomableViewport({
         onFocusCapture={handleFocus}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        style={toolbarDomStyle}
+        style={toolbarRow ? toolbarRowDomStyle : toolbarDomStyle}
       >
         <ViewportToolbar
           actions={actions}
@@ -264,6 +270,7 @@ export function ZoomableViewport({
           onZoomOut={zoomOut}
           scale={transform.scale}
           visible={controlsVisible}
+          row={toolbarRow}
         />
       </div>
     </View>
@@ -275,8 +282,6 @@ const styles = StyleSheet.create(() => ({
 }));
 
 const canvasDomStyle: React.CSSProperties = {
-  position: "absolute",
-  inset: 0,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -296,3 +301,4 @@ const toolbarDomStyle: React.CSSProperties = {
   height: 48,
   zIndex: 1,
 };
+const toolbarRowDomStyle: React.CSSProperties = { order: -1 };

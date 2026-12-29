@@ -1,0 +1,5 @@
+{
+  "pr": 761,
+  "title": "fix(app): the row that finds another chat follows the saved theme",
+  "tests": ["packages/app/src/styles/unistyles-module-scope.test.ts"]
+}

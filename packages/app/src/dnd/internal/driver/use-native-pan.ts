@@ -11,6 +11,7 @@ import * as Haptics from "expo-haptics";
 import { Gesture, type GestureType, type PanGesture } from "react-native-gesture-handler";
 import { useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { useYieldEdge } from "@/components/resize-handle/yield-edge";
 import { useContentDrag } from "@/components/ui/content-drag";
 import { supportsTouchHaptics } from "@/constants/touch-timing";
 import type { DragAxis } from "../../types";
@@ -52,10 +53,13 @@ export function useNativePan<T extends NativePanCallbacks>({
   createController,
 }: UseNativePanOptions<T>): { panGesture: PanGesture; controller: T } {
   const { attach, setActive } = useContentDrag();
+  const yieldEdge = useYieldEdge();
   const setActiveRef = useRef(setActive);
+  const yieldEdgeRef = useRef(yieldEdge);
   useLayoutEffect(() => {
     setActiveRef.current = setActive;
-  }, [setActive]);
+    yieldEdgeRef.current = yieldEdge;
+  }, [setActive, yieldEdge]);
 
   const overlayRef = useRef<OverlayPair | null>(overlay);
   useLayoutEffect(() => {
@@ -114,7 +118,10 @@ export function useNativePan<T extends NativePanCallbacks>({
         triggerHaptic: () => {
           if (supportsTouchHaptics) void Haptics.selectionAsync().catch(() => {});
         },
-        setContentDragActive: (active) => setActiveRef.current(active),
+        setContentDragActive: (active) => {
+          setActiveRef.current(active);
+          if (active) yieldEdgeRef.current();
+        },
       }),
     ),
   );

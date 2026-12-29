@@ -5,6 +5,7 @@ import { pluginExecutionApprovals } from "./plugins/execution-approval";
 import { invalidateHostPlugins } from "./plugins/plugin-list";
 import { pluginRegistry } from "./plugins/registry";
 import { getHostRuntimeStore } from "./runtime/host-runtime";
+import { startReopenPage } from "./navigation/reopen-page";
 import { hydrateLastWorkspaceSelection } from "./stores/navigation-active-workspace-store";
 import { useSessionStore } from "./stores/session-store";
 import { sweepOrphanedWorkspaceDrafts } from "./workspace-tabs/sweep-orphaned-drafts";
@@ -13,6 +14,7 @@ export interface AppRuntimeDeps {
   startPluginCatalogSync: () => () => void;
   sweepOrphanedWorkspaceDrafts: () => Promise<void>;
   hydrateLastWorkspaceSelection: () => Promise<void>;
+  startReopenPage: () => () => void;
 }
 
 /**
@@ -29,8 +31,10 @@ export function createAppRuntime(deps: AppRuntimeDeps): { start: () => () => voi
 
     const stopPluginCatalogSync = deps.startPluginCatalogSync();
     void deps.sweepOrphanedWorkspaceDrafts();
-    // Startup routing waits for the remembered workspace; start reading it before the first render.
+    // Startup routing waits for the remembered workspace and page; start reading them before the
+    // first render.
     void deps.hydrateLastWorkspaceSelection();
+    const stopReopenPage = deps.startReopenPage();
 
     const stop = () => {
       if (stopActiveRuntime !== stop) {
@@ -38,6 +42,7 @@ export function createAppRuntime(deps: AppRuntimeDeps): { start: () => () => voi
       }
       stopActiveRuntime = null;
       stopPluginCatalogSync();
+      stopReopenPage();
     };
     stopActiveRuntime = stop;
     return stop;
@@ -61,6 +66,7 @@ const defaultRuntime = createAppRuntime({
     }),
   sweepOrphanedWorkspaceDrafts,
   hydrateLastWorkspaceSelection,
+  startReopenPage,
 });
 
 export function startAppRuntime(): () => void {

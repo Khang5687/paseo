@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, type ReactNode } from "react";
+import { createContext, useContext, useId, useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Portal, PortalHost } from "@gorhom/portal";
@@ -6,6 +6,7 @@ import { WINDOW_OVERLAY_HOST_DATASET } from "@/components/desktop/titlebar-drag-
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { EdgeFade } from "@/components/ui/edge-fade";
 import { useCenterChromeLayout } from "@/shell-layout/provider";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 
 const OverlayClearanceContext = createContext(0);
 const OverlayHostContext = createContext<string | null>(null);
@@ -24,7 +25,7 @@ export function useFloatingHeaderOverlayClearance(): number {
 }
 
 /** How far the fade runs past the header's bottom edge, so content dissolves instead of clipping. */
-const FADE_OVERHANG = 48;
+export const FADE_OVERHANG = 48;
 
 interface FloatingHeaderLayoutProps {
   header: ReactNode;
@@ -38,6 +39,9 @@ interface FloatingHeaderLayoutProps {
 /**
  * Stacks a header above content, or floats it over the content behind a fade. Children keep the
  * same tree position in both modes, so toggling `floating` never remounts them.
+ * Over background art a painted band and fade are a patch on the picture. The content is cut off
+ * at the header's bottom edge instead, and keeps its size and place, so art that comes a moment
+ * after the first frame moves nothing.
  * Header height is owned authoritatively by `ShellLayout` so mount and rotation never bounce from 0.
  */
 export function FloatingHeaderLayout({
@@ -50,13 +54,25 @@ export function FloatingHeaderLayout({
   const centerChrome = useCenterChromeLayout();
   const resolvedHeaderHeight = headerHeightProp ?? centerChrome.headerHeight;
   const overlayClearance = floating ? resolvedHeaderHeight : 0;
+  const hasArtBehind = useArtBehindContent();
+  const clippedTop = floating && hasArtBehind ? resolvedHeaderHeight : 0;
+  const clip = useMemo(
+    () =>
+      clippedTop > 0
+        ? {
+            outer: [styles.content, { marginTop: clippedTop, overflow: "hidden" as const }],
+            inner: [styles.content, { marginTop: -clippedTop }],
+          }
+        : { outer: styles.content, inner: styles.content },
+    [clippedTop],
+  );
 
   return (
     <View style={styles.root}>
       {/* Keep `header` at one tree position across floating <-> in-flow transitions so crossing
           600pt never unmounts WorkspaceCenter's header host or tab-switcher state. */}
       <View style={floating ? styles.overlay : styles.inFlowHeader} pointerEvents="box-none">
-        {floating ? (
+        {floating && !hasArtBehind ? (
           <EdgeFade edge="top" solidFraction={0} backdrop="surface0" style={styles.fade} />
         ) : null}
         <View
@@ -68,12 +84,16 @@ export function FloatingHeaderLayout({
           {header}
         </View>
       </View>
-      <View style={styles.content}>
-        <OverlayClearanceContext.Provider value={overlayClearance}>
-          <OverlayHostContext.Provider value={floating ? overlayHostName : null}>
-            {children(overlayClearance)}
-          </OverlayHostContext.Provider>
-        </OverlayClearanceContext.Provider>
+      {/* A view that starts to clip becomes a native view, and its children move into it: the
+          composer would lose its focus. So it is one from the start. */}
+      <View style={clip.outer} collapsable={false}>
+        <View style={clip.inner}>
+          <OverlayClearanceContext.Provider value={overlayClearance}>
+            <OverlayHostContext.Provider value={floating ? overlayHostName : null}>
+              {children(overlayClearance)}
+            </OverlayHostContext.Provider>
+          </OverlayClearanceContext.Provider>
+        </View>
       </View>
       <View
         style={styles.statusOverlay}
@@ -125,6 +145,6 @@ const styles = StyleSheet.create((theme) => ({
     height: FADE_OVERHANG,
   },
   header: {
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
 }));

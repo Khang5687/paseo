@@ -231,7 +231,8 @@ export async function createHeadlessTerminalEmulator(
       captureTerminalLines(
         {
           totalRows: terminal.getTotalRows(),
-          readRows: (startRow, endRow) => terminal.formatPlainRange({ startRow, endRow }),
+          readRows: (startRow, endRow, joinWrapped) =>
+            terminal.formatPlainRange({ startRow, endRow, unwrap: joinWrapped }),
         },
         captureOptions,
       ),

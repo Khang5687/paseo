@@ -1,3 +1,10 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  record as recordOf,
+} from "fast-check";
 import { projectTestStoredAgent } from "./agent/test-utils/agent-projector.js";
 import type { ManagedAgent } from "./agent/agent-manager.js";
 import { Session as InspectorSession } from "node:inspector/promises";
@@ -236,6 +243,32 @@ class WorkspaceStatus {
     return Object.fromEntries(entries.entries.map((entry) => [entry.id, entry.status]));
   }
 
+  async askedBy(): Promise<WorkspaceDescriptorPayload["askedBy"]> {
+    const entries = await this.directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "workspace-asked-by",
+    });
+    return entries.entries[0]?.askedBy;
+  }
+
+  async commandsOnly(): Promise<boolean | undefined> {
+    const entries = await this.directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "workspace-commands-only",
+    });
+    return entries.entries[0]?.commandsOnly;
+  }
+
+  async runningSubagentCounts(): Promise<Record<string, number | undefined>> {
+    const entries = await this.directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "workspace-subagent-counts",
+    });
+    return Object.fromEntries(
+      entries.entries.map((entry) => [entry.id, entry.runningSubagentCount]),
+    );
+  }
+
   hasWorkingTerminal(changedAt: number): void {
     this.terminals.push({
       cwd: this.workspace.cwd,
@@ -270,6 +303,14 @@ class WorkspaceStatus {
       cwd: this.workspace.cwd,
       workspaceId: this.workspace.workspaceId,
       activity: { state: "idle", changedAt },
+    });
+  }
+
+  hasAskingTerminal(changedAt: number): void {
+    this.terminals.push({
+      cwd: this.workspace.cwd,
+      workspaceId: this.workspace.workspaceId,
+      activity: { state: "attention", attentionReason: "needs_input", changedAt },
     });
   }
 
@@ -318,6 +359,9 @@ interface AgentState {
   pendingPermissionCount?: number;
   requiresAttention?: boolean;
   attentionReason?: AgentSnapshotPayload["attentionReason"];
+  awaitingAnswer?: boolean;
+  openQuestions?: AgentSnapshotPayload["openQuestions"];
+  ownerTodos?: AgentSnapshotPayload["ownerTodos"];
   backgroundWork?: AgentSnapshotPayload["backgroundWork"];
   waitingOn?: number;
   background?: boolean;
@@ -368,9 +412,71 @@ function createAgent(
     requiresAttention: input.requiresAttention ?? false,
     attentionReason: input.attentionReason ?? null,
     attentionTimestamp: null,
+    ...(input.awaitingAnswer ? { awaitingAnswer: true } : {}),
+    ...(input.openQuestions ? { openQuestions: input.openQuestions } : {}),
+    ...(input.ownerTodos ? { ownerTodos: input.ownerTodos } : {}),
     archivedAt: input.archivedAt ?? null,
   } satisfies AgentSnapshotPayload;
 }
+
+test("rule: a sidebar row shows what its main chat does, and counts the helpers that still work", async () => {
+  const main = constantFrom(
+    { shows: "running", state: { status: "running" as const } },
+    { shows: "settled", state: { status: "idle" as const } },
+    {
+      shows: "settled",
+      state: {
+        status: "idle" as const,
+        requiresAttention: true,
+        attentionReason: "finished" as const,
+      },
+    },
+    {
+      shows: "needs_input",
+      state: {
+        status: "idle" as const,
+        requiresAttention: true,
+        attentionReason: "finished" as const,
+        awaitingAnswer: true,
+      },
+    },
+    { shows: "needs_input", state: { status: "running" as const, pendingPermissionCount: 1 } },
+  );
+  const helpers = array(
+    recordOf({
+      kind: constantFrom("agent", "provider"),
+      status: constantFrom("running" as const, "idle" as const),
+    }),
+    { maxLength: 4 },
+  );
+  await assertProperty(
+    asyncProperty(main, helpers, async (chat, team) => {
+      const workspace = new WorkspaceStatus();
+      workspace.hasRootAgent({ id: "parent-agent", ...chat.state });
+      team.forEach(({ kind, status }, index) => {
+        if (kind === "agent") {
+          workspace.hasDelegatedAgent({ id: `helper-${index}`, status });
+          return;
+        }
+        workspace.hasProviderSubagent({
+          parentAgentId: "parent-agent",
+          status: status === "running" ? "running" : "completed",
+          updatedAt: "2026-03-01T12:01:00.000Z",
+        });
+      });
+      const row = await workspace.workspaceDescriptor();
+      const working = team.filter(({ status }) => status === "running").length;
+      expect(row.runningSubagentCount ?? 0).toBe(working);
+      if (chat.shows !== "settled") {
+        expect(row.status).toBe(chat.shows);
+        return;
+      }
+      // A chat whose turn ended never looks like it still writes.
+      const quiet = chat.state.requiresAttention ? "attention" : "done";
+      expect(row.status).toBe(working > 0 ? "waiting" : quiet);
+    }),
+  );
+});
 
 describe("WorkspaceDirectory", () => {
   test("treats background work as waiting without changing foreground status", async () => {
@@ -615,22 +721,286 @@ describe("WorkspaceDirectory", () => {
     });
   });
 
-  test("running same-workspace subagent contributes running to its parent workspace", async () => {
+  test("running same-workspace subagent makes a finished root's workspace wait", async () => {
     const workspace = new WorkspaceStatus();
 
     workspace.hasRootAgent({ id: "parent-agent", status: "idle" });
     workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
 
+    await expect(workspace.workspaceDescriptor()).resolves.toMatchObject({
+      status: "waiting",
+      runningSubagentCount: 1,
+    });
+  });
+
+  test("finished root agent waits while subagents work, and counts them", async () => {
+    const workspace = new WorkspaceStatus();
+
+    workspace.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      requiresAttention: true,
+      attentionReason: "finished",
+    });
+    workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
+    workspace.hasDelegatedAgent({ id: "idle-child", status: "idle" });
+    workspace.hasProviderSubagent({
+      parentAgentId: "parent-agent",
+      status: "running",
+      updatedAt: "2026-03-01T12:01:00.000Z",
+    });
+
+    await expect(workspace.workspaceDescriptor()).resolves.toMatchObject({
+      status: "waiting",
+      runningSubagentCount: 2,
+    });
+  });
+
+  test("running root agent stays running while subagents work", async () => {
+    const workspace = new WorkspaceStatus();
+
+    workspace.hasRootAgent({ id: "parent-agent", status: "running" });
+    workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
+
+    await expect(workspace.workspaceDescriptor()).resolves.toMatchObject({
+      status: "running",
+      runningSubagentCount: 1,
+    });
+  });
+
+  describe("waiting", () => {
+    test("a settled root whose background job runs waits on it", async () => {
+      const workspace = new WorkspaceStatus();
+
+      workspace.hasRootAgent({
+        id: "parent-agent",
+        status: "idle",
+        requiresAttention: true,
+        attentionReason: "finished",
+        backgroundWork: { count: 2, runningCount: 1 },
+      });
+
+      const descriptor = await workspace.workspaceDescriptor();
+      expect(descriptor.status).toBe("waiting");
+      expect(descriptor.waitingOn).toBe(1);
+    });
+
+    test("a settled root waits on its running subagents instead of reading done", async () => {
+      const workspace = new WorkspaceStatus();
+
+      workspace.hasRootAgent({
+        id: "parent-agent",
+        status: "idle",
+        requiresAttention: true,
+        attentionReason: "finished",
+      });
+      workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
+      workspace.hasProviderSubagent({
+        parentAgentId: "parent-agent",
+        status: "running",
+        updatedAt: "2026-03-01T12:01:00.000Z",
+      });
+
+      await expect(workspace.workspaceStatus()).resolves.toBe("waiting");
+    });
+
+    test("a working root, a working terminal or an open question is not waiting", async () => {
+      const working = new WorkspaceStatus();
+      working.hasRootAgent({ id: "parent-agent", status: "running", backgroundWork: { count: 1 } });
+      working.hasDelegatedAgent({ id: "child-agent", status: "running" });
+      await expect(working.workspaceStatus()).resolves.toBe("running");
+
+      const terminal = new WorkspaceStatus();
+      terminal.hasRootAgent({ id: "parent-agent", status: "idle", backgroundWork: { count: 1 } });
+      terminal.hasWorkingTerminal(Date.parse(NOW));
+      await expect(terminal.workspaceStatus()).resolves.toBe("running");
+
+      const asking = new WorkspaceStatus();
+      asking.hasRootAgent({
+        id: "parent-agent",
+        status: "idle",
+        requiresAttention: true,
+        attentionReason: "finished",
+        awaitingAnswer: true,
+        backgroundWork: { count: 1 },
+      });
+      asking.hasDelegatedAgent({ id: "child-agent", status: "running" });
+      await expect(asking.workspaceStatus()).resolves.toBe("needs_input");
+    });
+
+    test("scheduled work alone is not waiting", async () => {
+      const workspace = new WorkspaceStatus();
+
+      workspace.hasRootAgent({
+        id: "parent-agent",
+        status: "idle",
+        backgroundWork: { count: 1, runningCount: 0, nextRunAt: NOW },
+      });
+
+      await expect(workspace.workspaceStatus()).resolves.toBe("done");
+    });
+  });
+
+  test("a root reply that asks the user a question needs input while subagents work", async () => {
+    const workspace = new WorkspaceStatus();
+
+    workspace.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      requiresAttention: true,
+      attentionReason: "finished",
+      awaitingAnswer: true,
+    });
+    workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
+
+    await expect(workspace.workspaceDescriptor()).resolves.toMatchObject({
+      status: "needs_input",
+      runningSubagentCount: 1,
+    });
+  });
+
+  test("a question in a read reply no longer needs input", async () => {
+    const workspace = new WorkspaceStatus();
+
+    workspace.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      requiresAttention: false,
+      awaitingAnswer: true,
+    });
+
+    await expect(workspace.workspaceStatus()).resolves.toBe("done");
+  });
+
+  test("held questions alone do not need input; one unheld question beside them does", async () => {
+    const hold = { reason: "after the demo page", heldAt: NOW };
+    const question = (id: string, held: boolean) => ({
+      id,
+      label: id,
+      title: id,
+      body: "",
+      pick: null,
+      askedAt: NOW,
+      ...(held ? { hold } : {}),
+    });
+
+    const allHeld = new WorkspaceStatus();
+    allHeld.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      openQuestions: [question("Q742", true), question("Q743", true)],
+    });
+    await expect(allHeld.workspaceStatus()).resolves.toBe("done");
+
+    const mixed = new WorkspaceStatus();
+    mixed.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      openQuestions: [question("Q742", true), question("Q800", false)],
+    });
+    await expect(mixed.workspaceStatus()).resolves.toBe("needs_input");
+  });
+
+  test("a to-do with a command to run needs input like a question; a plain to-do does not", async () => {
+    const plain = { id: "t1", text: "pay the invoice", listedAt: NOW };
+    const command = {
+      id: "t2",
+      text: "run C35",
+      commands: [{ label: "C35", code: "rm -rf ~/tmp/old", info: "bash" }],
+      listedAt: NOW,
+    };
+
+    const quiet = new WorkspaceStatus();
+    quiet.hasRootAgent({ id: "parent-agent", status: "idle", ownerTodos: [plain] });
+    await expect(quiet.workspaceStatus()).resolves.toBe("done");
+
+    const waiting = new WorkspaceStatus();
+    waiting.hasRootAgent({ id: "parent-agent", status: "idle", ownerTodos: [plain, command] });
+    await expect(waiting.workspaceStatus()).resolves.toBe("needs_input");
+
+    const old = new WorkspaceStatus();
+    old.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      ownerTodos: [{ ...command, old: true }],
+    });
+    await expect(old.workspaceStatus()).resolves.toBe("done");
+
+    const working = new WorkspaceStatus();
+    working.hasRootAgent({ id: "parent-agent", status: "running", ownerTodos: [command] });
+    await expect(working.workspaceStatus()).resolves.toBe("running");
+  });
+
+  test("marks a workspace that waits only on commands, so its dot takes the command colour", async () => {
+    const command = {
+      id: "t2",
+      text: "run C35",
+      commands: [{ label: "C35", code: "rm -rf ~/tmp/old", info: "bash" }],
+      listedAt: NOW,
+    };
+    const openQuestion = {
+      id: "Q800",
+      label: "Q800",
+      title: "Ship it?",
+      body: "",
+      pick: null,
+      askedAt: NOW,
+    };
+
+    const commands = new WorkspaceStatus();
+    commands.hasRootAgent({ id: "parent-agent", status: "idle", ownerTodos: [command] });
+    await expect(commands.workspaceStatus()).resolves.toBe("needs_input");
+    await expect(commands.commandsOnly()).resolves.toBe(true);
+
+    const asking = new WorkspaceStatus();
+    asking.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      ownerTodos: [command],
+      openQuestions: [openQuestion],
+    });
+    await expect(asking.workspaceStatus()).resolves.toBe("needs_input");
+    await expect(asking.commandsOnly()).resolves.toBeUndefined();
+
+    const permission = new WorkspaceStatus();
+    permission.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      ownerTodos: [command],
+      pendingPermissionCount: 1,
+    });
+    await expect(permission.commandsOnly()).resolves.toBeUndefined();
+
+    const working = new WorkspaceStatus();
+    working.hasRootAgent({ id: "parent-agent", status: "running", ownerTodos: [command] });
+    await expect(working.commandsOnly()).resolves.toBeUndefined();
+  });
+
+  test("a running root outranks the question its previous reply asked", async () => {
+    const workspace = new WorkspaceStatus();
+
+    workspace.hasRootAgent({
+      id: "parent-agent",
+      status: "running",
+      requiresAttention: true,
+      attentionReason: "finished",
+      awaitingAnswer: true,
+    });
+
     await expect(workspace.workspaceStatus()).resolves.toBe("running");
   });
 
-  test("running same-workspace subagent contributes running when the root's parent is unavailable", async () => {
+  // Status follows the main chat even when the root's parent is on another host.
+  test("running same-workspace subagent makes a finished root wait when the root's parent is unavailable", async () => {
     const workspace = new WorkspaceStatus();
 
     workspace.hasRootAgentWithUnavailableParent({ id: "parent-agent", status: "idle" });
     workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
 
-    await expect(workspace.workspaceStatus()).resolves.toBe("running");
+    await expect(workspace.workspaceDescriptor()).resolves.toMatchObject({
+      status: "waiting",
+      runningSubagentCount: 1,
+    });
   });
 
   test("root agent with an unavailable parent contributes its full status bucket", async () => {
@@ -659,11 +1029,15 @@ describe("WorkspaceDirectory", () => {
 
     await expect(workspace.workspaceStatuses()).resolves.toEqual({
       "workspace-1": "done",
-      "workspace-worktree": "running",
+      "workspace-worktree": "waiting",
+    });
+    await expect(workspace.runningSubagentCounts()).resolves.toEqual({
+      "workspace-1": undefined,
+      "workspace-worktree": 1,
     });
   });
 
-  test("running provider subagent contributes running to its parent workspace", async () => {
+  test("running provider subagent makes a finished root wait and counts toward it", async () => {
     const workspace = new WorkspaceStatus();
 
     workspace.hasRootAgent({ id: "parent-agent", status: "idle" });
@@ -674,8 +1048,8 @@ describe("WorkspaceDirectory", () => {
     });
 
     await expect(workspace.workspaceDescriptor()).resolves.toMatchObject({
-      status: "running",
-      statusEnteredAt: "2026-03-01T12:01:00.000Z",
+      status: "waiting",
+      runningSubagentCount: 1,
     });
   });
 
@@ -774,6 +1148,33 @@ describe("WorkspaceDirectory", () => {
     workspace.hasWorkingTerminal(changedAt);
 
     await expect(workspace.workspaceStatus()).resolves.toBe("needs_input");
+  });
+
+  test("names the chats that ask, and says whether a terminal does", async () => {
+    const chat = new WorkspaceStatus();
+    chat.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
+    chat.hasRootAgentWithUnavailableParent({
+      id: "agent-also",
+      status: "idle",
+      pendingPermissionCount: 1,
+    });
+    chat.hasRootAgent({ id: "agent-works", status: "running" });
+    await expect(chat.askedBy()).resolves.toEqual({
+      agentIds: ["agent-also", "agent-asks"],
+      terminal: false,
+    });
+
+    const both = new WorkspaceStatus();
+    both.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
+    both.hasAskingTerminal(new Date(NOW).getTime());
+    await expect(both.askedBy()).resolves.toEqual({
+      agentIds: ["agent-asks"],
+      terminal: true,
+    });
+
+    const quiet = new WorkspaceStatus();
+    quiet.hasRootAgent({ id: "agent-works", status: "running" });
+    await expect(quiet.askedBy()).resolves.toBeUndefined();
   });
 
   test("working terminal statusEnteredAt uses terminal changedAt", async () => {

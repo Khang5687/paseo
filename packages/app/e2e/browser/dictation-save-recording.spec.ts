@@ -70,7 +70,10 @@ test("saves a failed or offline dictation's recording as a WAV file and keeps Re
 
       await expectDictationToast(page, `Transcription failed: ${FAILURE}`);
       await expectDictationDecision(page);
-      await expect(page.getByTestId("dictation-bar")).toHaveText(/^\d{2}:\d{2}$/);
+      // The time and why it failed, no transcript: the toast is gone by the time one comes back.
+      await expect(page.getByTestId("dictation-bar")).toHaveText(
+        new RegExp(`^\\d{2}:\\d{2}Transcription failed: ${FAILURE}$`),
+      );
     });
 
     await test.step("Save recording downloads a valid 16 kHz mono PCM16 WAV without disturbing Retry", async () => {

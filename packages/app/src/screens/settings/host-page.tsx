@@ -20,9 +20,7 @@ import {
   DEFAULT_TERMINAL_PROFILES,
 } from "@getpaseo/protocol/terminal-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
-import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
-import { FormTextInput } from "@/components/ui/form-field";
 import { Alert as InlineAlert, type AlertSize } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
@@ -45,12 +43,12 @@ import {
   useHostRuntimeSnapshot,
   useHostRuntimeStore,
   useHosts,
-  type HostRuntimeSnapshot,
 } from "@/runtime/host-runtime";
 import { ProviderList, type AddProvider } from "@/provider-settings";
 import { HostUsageSection } from "@/usage";
 import { MetadataGenerationPage } from "@/screens/settings/metadata-generation-page";
 import { useSessionStore } from "@/stores/session-store";
+import { SettingsTextSheet, useSettingsTextSheet } from "@/settings-edits/text-sheet";
 import { settingsStyles } from "@/styles/settings";
 import type { HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -61,10 +59,24 @@ import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
 import { ICON_SIZE } from "@/styles/theme";
 import type { Theme } from "@/styles/theme";
 import { useProviderIcon } from "@/components/provider-icons";
+import { DefaultOutputStyleCard } from "./default-output-style-card";
 import { HostAgentToolsRow } from "./agent-tools-row";
 import { RestartRecoveryRow } from "./restart-recovery-card";
 import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
+import { MessageSearchBackfillRow } from "./message-search-backfill-card";
+import { DraftHistoryRetentionCard } from "./draft-history-retention-card";
 import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
+import {
+  buildRestartConfirmDialog,
+  buildUpdateConfirmDialog,
+  getHostRunningWork,
+} from "./daemon-restart-confirm";
+import {
+  describeHostConnection,
+  isHostRestarting,
+  useHostRestartStore,
+  whileHostRestarts,
+} from "./host-restarting";
 
 const ThemedRestart = withUnistyles(RotateCw);
 const ThemedUpdate = withUnistyles(ArrowUpToLine);
@@ -164,6 +176,18 @@ function HostNotFound() {
   );
 }
 
+function useHostConnection(serverId: string, hasFallback = false) {
+  const snapshot = useHostRuntimeSnapshot(serverId);
+  const isRestarting = useHostRestartStore((state) => isHostRestarting(state, serverId));
+  return describeHostConnection(snapshot, isRestarting, hasFallback);
+}
+
+/** Null until the host's settings are loaded. */
+function useHostResumesAgents(serverId: string): boolean | null {
+  const { config } = useDaemonConfig(serverId);
+  return config ? config.resumeOnStartup === true : null;
+}
+
 function HostStatusBadges({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const { theme } = useUnistyles();
@@ -174,7 +198,7 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
     (state) => state.sessions[serverId]?.serverInfo?.version ?? null,
   );
 
-  const connectionStatus = snapshot?.connectionStatus ?? "connecting";
+  const { status: connectionStatus } = useHostConnection(serverId);
   const activeConnection = snapshot?.activeConnection ?? null;
   const statusLabel = formatConnectionStatus(connectionStatus);
   const statusTone = getConnectionStatusTone(connectionStatus);
@@ -228,72 +252,58 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   );
 }
 
-export type HostConnectionAlertState =
-  | { kind: "refusal"; rejection: NonNullable<HostRuntimeSnapshot["helloRejection"]> }
-  | { kind: "error"; message: string }
-  | { kind: "fallback" }
-  | { kind: "none" };
-
-/** Single owner of the Settings connection-alert slot: refusal > connection error > page fallback. */
-export function resolveHostConnectionAlert(
-  snapshot: Pick<HostRuntimeSnapshot, "helloRejection" | "lastError"> | null | undefined,
-  hasFallback: boolean,
-): HostConnectionAlertState {
-  if (snapshot?.helloRejection) {
-    return { kind: "refusal", rejection: snapshot.helloRejection };
-  }
-  const message =
-    typeof snapshot?.lastError === "string" && snapshot.lastError.trim().length > 0
-      ? snapshot.lastError.trim()
-      : null;
-  if (message) {
-    return { kind: "error", message };
-  }
-  return hasFallback ? { kind: "fallback" } : { kind: "none" };
-}
-
 export function HostConnectionError({
   serverId,
   fallback,
 }: {
   serverId: string;
-  /** Shown in this same slot when the host has no refusal or error to report. */
+  /** Shown in this same slot when the host has nothing else to report. */
   fallback?: ReactNode;
 }) {
+  const { t } = useTranslation();
   const isFocused = useIsFocused();
   useActiveRefusalHost(serverId, isFocused);
-  const snapshot = useHostRuntimeSnapshot(serverId);
+  const { notice } = useHostConnection(serverId, Boolean(fallback));
   const host = useHostProfile(serverId);
   const hostName = host?.label?.trim() || serverId;
-  const alertState = resolveHostConnectionAlert(snapshot, Boolean(fallback));
-  if (alertState.kind === "refusal") {
-    return (
-      <View style={styles.connectionError}>
-        <HostRefusalAlert
-          serverId={serverId}
-          hostName={hostName}
-          rejection={alertState.rejection}
-          testID="host-connection-error"
-        />
-      </View>
-    );
+  switch (notice.kind) {
+    case "none":
+      return null;
+    case "fallback":
+      return <View style={styles.connectionError}>{fallback}</View>;
+    case "refused":
+      return (
+        <View style={styles.connectionError}>
+          <HostRefusalAlert
+            serverId={serverId}
+            hostName={hostName}
+            rejection={notice.rejection}
+            testID="host-connection-error"
+          />
+        </View>
+      );
+    case "restarting":
+      return (
+        <View style={styles.connectionError}>
+          <InlineAlert
+            size="sm"
+            title={t("consequences.restart.inProgress")}
+            testID="host-connection-restarting"
+          />
+        </View>
+      );
+    case "error":
+      return (
+        <View style={styles.connectionError}>
+          <InlineAlert
+            size="sm"
+            variant="error"
+            title={notice.message}
+            testID="host-connection-error"
+          />
+        </View>
+      );
   }
-  if (alertState.kind === "error") {
-    return (
-      <View style={styles.connectionError}>
-        <InlineAlert
-          size="sm"
-          variant="error"
-          title={alertState.message}
-          testID="host-connection-error"
-        />
-      </View>
-    );
-  }
-  if (alertState.kind === "fallback") {
-    return <View style={styles.connectionError}>{fallback}</View>;
-  }
-  return null;
 }
 
 export function HostOfflineFallback({
@@ -380,6 +390,10 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
             <SettingsCard testID="host-page-inject-mcp-card">
               <HostAgentToolsRow serverId={serverId} />
             </SettingsCard>
+          </SettingsSection>
+          <SettingsSection title={t("settings.hostSections.agents")}>
+            <DefaultOutputStyleCard serverId={serverId} />
+            <DraftHistoryRetentionCard serverId={serverId} />
           </SettingsSection>
         </>
       ) : (
@@ -472,9 +486,10 @@ function HostAgentRuntimeSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const supportsResume = useHostFeature(serverId, "resumeOnStartupSetting");
   const supportsIdleCleanup = useHostFeature(serverId, "idleRuntimeCleanupSetting");
+  const supportsMessageSearch = useHostFeature(serverId, "messageSearch");
   const { config } = useDaemonConfig(serverId);
 
-  if (!config || (!supportsResume && !supportsIdleCleanup)) {
+  if (!config || (!supportsResume && !supportsIdleCleanup && !supportsMessageSearch)) {
     return null;
   }
 
@@ -483,6 +498,7 @@ function HostAgentRuntimeSection({ serverId }: { serverId: string }) {
       <SettingsCard>
         {supportsResume ? <RestartRecoveryRow serverId={serverId} /> : null}
         {supportsIdleCleanup ? <IdleRuntimeCleanupRow serverId={serverId} /> : null}
+        {supportsMessageSearch ? <MessageSearchBackfillRow serverId={serverId} /> : null}
       </SettingsCard>
     </SettingsSection>
   );
@@ -521,7 +537,8 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
   const daemonClient = useHostRuntimeClient(host.serverId);
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const runtime = useHostRuntimeStore();
-  const [isRestarting, setIsRestarting] = useState(false);
+  const isRestarting = useHostRestartStore((state) => isHostRestarting(state, host.serverId));
+  const resumesAgents = useHostResumesAgents(host.serverId);
   // Rendered in the card, not an Alert.alert: react-native-web's Alert is a no-op, and a failed
   // close-terminals restart must name the processes left running until the user retries.
   const [restartError, setRestartError] = useState<string | null>(null);
@@ -551,8 +568,6 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
       if (isMountedRef.current) {
         setRestartError(error instanceof Error ? error.message : String(error));
       }
-    } finally {
-      if (isMountedRef.current) setIsRestarting(false);
     }
   }, []);
 
@@ -573,34 +588,32 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
         return;
       }
 
-      void confirmDialog({
-        title: t("settings.host.daemon.restart.confirmTitle", { name: host.label }),
-        message: killTerminals
-          ? t("settings.host.daemon.restart.closeTerminalsConfirmMessage")
-          : t("settings.host.daemon.restart.confirmMessage"),
-        confirmLabel: killTerminals
-          ? t("settings.host.daemon.restart.closeTerminals")
-          : t("settings.host.daemon.restart.confirm"),
-        cancelLabel: t("common.actions.cancel"),
-        destructive: true,
-      })
+      void confirmDialog(
+        buildRestartConfirmDialog({
+          hostName: host.label,
+          impact: { ...getHostRunningWork(host.serverId), resumesAgents },
+          killTerminals,
+          terminalsSurviveRestart,
+        }),
+      )
         .then((confirmed) => {
           if (!confirmed) return;
           setRestartError(null);
-          setIsRestarting(true);
-          const restartRequest = restartDaemonFromSettings(
-            host.serverId,
-            `settings_daemon_restart_${host.serverId}`,
-            {
-              restartServer: (reason, options) =>
-                daemonClient.restartServer(reason, undefined, options),
-              getStatus: async () => ({
-                ...(await daemonClient.getDaemonStatus()),
-                serverId: daemonClient.getLastServerInfoMessage()?.serverId ?? "",
-                version: daemonClient.getLastServerInfoMessage()?.version ?? null,
-              }),
-            },
-            { killTerminals },
+          const restartRequest = whileHostRestarts(host.serverId, () =>
+            restartDaemonFromSettings(
+              host.serverId,
+              `settings_daemon_restart_${host.serverId}`,
+              {
+                restartServer: (reason, options) =>
+                  daemonClient.restartServer(reason, undefined, options),
+                getStatus: async () => ({
+                  ...(await daemonClient.getDaemonStatus()),
+                  serverId: daemonClient.getLastServerInfoMessage()?.serverId ?? "",
+                  version: daemonClient.getLastServerInfoMessage()?.version ?? null,
+                }),
+              },
+              { killTerminals },
+            ),
           );
           void waitForDaemonRestart(restartRequest);
           return;
@@ -612,7 +625,16 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
           }
         });
     },
-    [daemonClient, host.label, host.serverId, isHostConnected, t, waitForDaemonRestart],
+    [
+      daemonClient,
+      host.label,
+      host.serverId,
+      isHostConnected,
+      resumesAgents,
+      t,
+      terminalsSurviveRestart,
+      waitForDaemonRestart,
+    ],
   );
 
   const handleRestart = useCallback(() => startRestart(false), [startRestart]);
@@ -674,6 +696,7 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
   const daemonClient = useHostRuntimeClient(host.serverId);
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const runtime = useHostRuntimeStore();
+  const resumesAgents = useHostResumesAgents(host.serverId);
   const [updateState, setUpdateState] = useState<DaemonUpdateState>({ status: "idle" });
   const isMountedRef = useRef(true);
   const unsubscribeRef = useRef<(() => void) | null>(null);
@@ -720,13 +743,12 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
       return;
     }
 
-    void confirmDialog({
-      title: t("settings.host.daemon.update.confirmTitle", { name: host.label }),
-      message: t("settings.host.daemon.update.confirmMessage"),
-      confirmLabel: t("settings.host.daemon.update.confirm"),
-      cancelLabel: t("common.actions.cancel"),
-      destructive: false,
-    })
+    void confirmDialog(
+      buildUpdateConfirmDialog({
+        hostName: host.label,
+        impact: { ...getHostRunningWork(host.serverId), resumesAgents },
+      }),
+    )
       .then((confirmed) => {
         if (!confirmed || !isMountedRef.current) return;
         setUpdateState({
@@ -762,14 +784,16 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
         });
         unsubscribeRef.current = unsubscribe;
 
-        void updateDaemonFromSettings(host.serverId, {
-          updateDaemon: () => daemonClient.updateDaemon(requestId),
-          getStatus: async () => ({
-            ...(await daemonClient.getDaemonStatus()),
-            serverId: daemonClient.getLastServerInfoMessage()?.serverId ?? "",
-            version: daemonClient.getLastServerInfoMessage()?.version ?? null,
+        void whileHostRestarts(host.serverId, () =>
+          updateDaemonFromSettings(host.serverId, {
+            updateDaemon: () => daemonClient.updateDaemon(requestId),
+            getStatus: async () => ({
+              ...(await daemonClient.getDaemonStatus()),
+              serverId: daemonClient.getLastServerInfoMessage()?.serverId ?? "",
+              version: daemonClient.getLastServerInfoMessage()?.version ?? null,
+            }),
           }),
-        })
+        )
           .then(({ workerVersion }) => {
             unsubscribeRef.current = null;
             unsubscribe();
@@ -800,7 +824,7 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
           message: t("settings.host.daemon.update.dialogFailedMessage"),
         });
       });
-  }, [daemonClient, host.label, host.serverId, isHostConnected, t]);
+  }, [daemonClient, host.label, host.serverId, isHostConnected, resumesAgents, t]);
 
   const shouldShowUpdate = hasVersionMismatch && (supportsSelfUpdate || desktopManaged);
   if (!shouldShowUpdate && updateState.status !== "complete") {
@@ -927,57 +951,20 @@ function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
   );
 }
 
-function AppendSystemPromptRow({ serverId }: { serverId: string }) {
+export function AppendSystemPromptRow({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
-  const persistedPrompt = config?.appendSystemPrompt ?? "";
-  const [draft, setDraft] = useState(persistedPrompt);
-  const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const header = useMemo<SheetHeader>(
-    () => ({ title: t("settings.host.orchestration.systemPrompt.sheetTitle") }),
-    [t],
+  const editKey = `system-prompt::${serverId}`;
+  const sheet = useSettingsTextSheet(editKey);
+
+  const handleSave = useCallback(
+    async (text: string) => {
+      const saved = await patchConfig({ appendSystemPrompt: text });
+      if (!saved) throw new Error(t("workspace.terminal.hostDisconnected"));
+    },
+    [patchConfig, t],
   );
-
-  useEffect(() => {
-    if (!isEditing) {
-      setDraft(persistedPrompt);
-    }
-  }, [isEditing, persistedPrompt]);
-
-  const hasChanges = draft !== persistedPrompt;
-
-  const handleOpen = useCallback(() => {
-    setDraft(persistedPrompt);
-    setIsEditing(true);
-  }, [persistedPrompt]);
-
-  const handleClose = useCallback(() => {
-    if (isSaving) return;
-    setDraft(persistedPrompt);
-    setIsEditing(false);
-  }, [isSaving, persistedPrompt]);
-
-  const handleSave = useCallback(() => {
-    if (!isConnected || isSaving) return;
-    setIsSaving(true);
-    void patchConfig({ appendSystemPrompt: draft })
-      .then((updated) => {
-        if (updated) {
-          setIsEditing(false);
-        }
-        return;
-      })
-      .catch((error) => {
-        console.error("[HostPage] Failed to save append system prompt", error);
-      })
-      .finally(() => setIsSaving(false));
-  }, [draft, isConnected, isSaving, patchConfig]);
-
-  const handleReset = useCallback(() => {
-    setDraft(persistedPrompt);
-  }, [persistedPrompt]);
 
   return (
     <>
@@ -988,7 +975,7 @@ function AppendSystemPromptRow({ serverId }: { serverId: string }) {
       >
         <Button
           variant="outline"
-          onPress={handleOpen}
+          onPress={sheet.open}
           disabled={!isConnected}
           testID="host-page-append-system-prompt-edit"
         >
@@ -996,52 +983,17 @@ function AppendSystemPromptRow({ serverId }: { serverId: string }) {
         </Button>
       </SettingsRow>
 
-      {isEditing ? (
-        <AdaptiveModalSheet
-          header={header}
-          visible
-          onClose={handleClose}
-          testID="host-page-append-system-prompt-sheet"
-          desktopMaxWidth={560}
-        >
-          <FormTextInput
-            multiline
-            numberOfLines={4}
-            testID="host-page-append-system-prompt-input"
-            accessibilityLabel={t("settings.host.orchestration.systemPrompt.accessibilityLabel")}
-            initialValue={draft}
-            onChangeText={setDraft}
-            placeholder={t("settings.host.orchestration.systemPrompt.placeholder")}
-          />
-          {!isConnected ? (
-            <InlineAlert
-              size="sm"
-              variant="warning"
-              title={t("workspace.terminal.hostDisconnected")}
-              testID="host-page-append-system-prompt-offline"
-            />
-          ) : null}
-          <View style={styles.appendPromptActions}>
-            <Button
-              variant="ghost"
-              onPress={handleReset}
-              disabled={!hasChanges || isSaving}
-              testID="host-page-append-system-prompt-reset"
-            >
-              {t("settings.host.orchestration.systemPrompt.reset")}
-            </Button>
-            <Button
-              variant="default"
-              onPress={handleSave}
-              disabled={!isConnected || !hasChanges || isSaving}
-              testID="host-page-append-system-prompt-save"
-            >
-              {isSaving
-                ? t("settings.host.orchestration.systemPrompt.saving")
-                : t("settings.host.orchestration.systemPrompt.save")}
-            </Button>
-          </View>
-        </AdaptiveModalSheet>
+      {sheet.isOpen ? (
+        <SettingsTextSheet
+          editKey={editKey}
+          title={t("settings.host.orchestration.systemPrompt.sheetTitle")}
+          placeholder={t("settings.host.orchestration.systemPrompt.placeholder")}
+          savedText={config?.appendSystemPrompt ?? ""}
+          isOffline={!isConnected}
+          onSave={handleSave}
+          onClose={sheet.close}
+          testID="host-page-append-system-prompt"
+        />
       ) : null}
     </>
   );
@@ -1480,11 +1432,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   connectionError: {
     marginBottom: theme.spacing[6],
-  },
-  appendPromptActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: theme.spacing[2],
   },
   emptyCard: {
     padding: theme.spacing[4],

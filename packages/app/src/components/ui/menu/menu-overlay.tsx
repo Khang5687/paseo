@@ -28,7 +28,13 @@ import { StyleSheet } from "react-native-unistyles";
 import { FloatingScrollView, FloatingSurface } from "@/components/ui/floating";
 import { isWeb } from "@/constants/platform";
 import type { KeyboardFocusScope } from "@/keyboard";
-import { getOverlayRoot, OverlayLayerProvider, useOverlayLayer } from "@/lib/overlay-root";
+import { useSettledKeyboardHeight } from "@/keyboard/shift";
+import {
+  getOverlayRoot,
+  OverlayLayerProvider,
+  useModalOverlayRoot,
+  useOverlayLayer,
+} from "@/lib/overlay-root";
 import { resolveContentArea, useViewportSnapshot } from "@/shell-layout";
 import {
   computePosition,
@@ -136,7 +142,9 @@ export function useAnchoredPosition({
   const [actualPlacement, setActualPlacement] = useState<Placement>(side);
   const heldSideRef = useRef<Placement | null>(null);
 
-  const viewportMaxHeight = Math.max(screenHeight - 16, 0);
+  // A field in the surface, or the composer under it, brings the keyboard up over the window.
+  const visibleHeight = screenHeight - useSettledKeyboardHeight();
+  const viewportMaxHeight = Math.max(visibleHeight - 16, 0);
   const resolvedMaxHeight =
     typeof maxHeight === "number" ? Math.min(maxHeight, viewportMaxHeight) : viewportMaxHeight;
 
@@ -182,8 +190,9 @@ export function useAnchoredPosition({
     return () => {
       cancelled = true;
     };
-    // A resize or pose change moves the anchor and changes the display area, so both repeat.
-  }, [anchorRect, anchorRef, open, screenWidth, screenHeight, contentAreaX, contentAreaWidth]);
+    // A resize, a pose change and the keyboard move the anchor and change the display area, so
+    // both measurements repeat.
+  }, [anchorRect, anchorRef, open, screenWidth, visibleHeight, contentAreaX, contentAreaWidth]);
 
   useEffect(() => {
     if (!triggerRect || !visibleContentSize) return;
@@ -194,7 +203,7 @@ export function useAnchoredPosition({
     const result = computePosition({
       triggerRect,
       contentSize: visibleContentSize,
-      displayArea: { x: contentAreaX, y: 0, width: contentAreaWidth, height: screenHeight },
+      displayArea: { x: contentAreaX, y: 0, width: contentAreaWidth, height: visibleHeight },
       placement: heldSide ?? side,
       alignment: align,
       offset,
@@ -209,7 +218,7 @@ export function useAnchoredPosition({
     visibleContentSize,
     contentAreaX,
     contentAreaWidth,
-    screenHeight,
+    visibleHeight,
     side,
     align,
     offset,
@@ -518,6 +527,7 @@ export function MenuOverlay({
   children: ReactElement | null;
 }): ReactElement | null {
   const floatingLayer = useOverlayLayer("floating");
+  const modalRoot = useModalOverlayRoot();
 
   const handleOverlayKeyDown = useCallback(
     (event: KeyboardInputEvent) => {
@@ -563,7 +573,7 @@ export function MenuOverlay({
   );
 
   if (isWeb && typeof document !== "undefined") {
-    return createPortal(overlay, getOverlayRoot());
+    return createPortal(overlay, modalRoot ?? getOverlayRoot());
   }
 
   return (

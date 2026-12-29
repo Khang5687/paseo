@@ -24,13 +24,13 @@ const SCHEDULE: ScheduleSummary = {
 
 function host(
   serverId: string,
-  connectionStatus: HostScheduleList["connectionStatus"],
+  reach: HostScheduleList["reach"],
   overrides: Partial<HostScheduleList> = {},
 ): HostScheduleList {
   return {
     serverId,
     serverName: serverId.toUpperCase(),
-    connectionStatus,
+    reach,
     schedules: undefined,
     failed: false,
     ...overrides,
@@ -46,21 +46,21 @@ const warning = (serverId: string, reason: "connecting" | "request-failed") => (
 
 describe("aggregateSchedules", () => {
   it("does not report loaded empty while known hosts are still connecting", () => {
-    const list = aggregateSchedules([host("a", "connecting"), host("b", "idle")]);
-
-    expect(list.loadState).toEqual({ status: "connecting" });
-  });
-
-  it("is loading while an online host has not answered and there is nothing to show", () => {
-    const list = aggregateSchedules([host("a", "online", { schedules: [] }), host("b", "online")]);
+    const list = aggregateSchedules([host("a", "opening"), host("b", "opening")]);
 
     expect(list.loadState).toEqual({ status: "loading" });
   });
 
-  it("is loaded empty once every online host answered with no schedules", () => {
+  it("is loading while a host that is here has not answered and there is nothing to show", () => {
+    const list = aggregateSchedules([host("a", "here", { schedules: [] }), host("b", "here")]);
+
+    expect(list.loadState).toEqual({ status: "loading" });
+  });
+
+  it("is loaded empty once every host that is here answered with no schedules", () => {
     const list = aggregateSchedules([
-      host("a", "online", { schedules: [] }),
-      host("b", "online", { schedules: [] }),
+      host("a", "here", { schedules: [] }),
+      host("b", "here", { schedules: [] }),
     ]);
 
     expect(list).toEqual({
@@ -72,39 +72,39 @@ describe("aggregateSchedules", () => {
 
   it("names a host that is connecting and has never answered", () => {
     const list = aggregateSchedules([
-      host("a", "online", { schedules: [SCHEDULE] }),
-      host("b", "connecting"),
+      host("a", "here", { schedules: [SCHEDULE] }),
+      host("b", "opening"),
     ]);
 
     expect(list.loadState).toEqual({ status: "loaded", data: [row("a")] });
     expect(list.hostWarnings).toEqual([warning("b", "connecting")]);
   });
 
-  it.each(["connecting", "idle", "offline", "error"] as const)(
-    "keeps the last answer of a host that is %s",
-    (status) => {
-      const list = aggregateSchedules([host("a", status, { schedules: [SCHEDULE] })]);
+  it.each(["opening", "away"] as const)("keeps the last answer of a host that is %s", (reach) => {
+    const list = aggregateSchedules([host("a", reach, { schedules: [SCHEDULE] })]);
 
-      expect(list).toEqual({
-        loadState: { status: "loaded", data: [row("a")] },
-        hostWarnings: [],
-        isError: false,
-      });
-    },
-  );
-
-  it("shows no list for a host that is away and never answered", () => {
-    expect(aggregateSchedules([host("a", "offline")]).loadState).toEqual({
-      status: "loaded",
-      data: [],
+    expect(list).toEqual({
+      loadState: { status: "loaded", data: [row("a")] },
+      hostWarnings: [],
+      isError: false,
     });
   });
 
-  it("is an error with nothing to show when the only online host fails", () => {
-    const list = aggregateSchedules([
-      host("a", "online", { failed: true }),
-      host("b", "connecting"),
-    ]);
+  it("says nothing about what hosts hold that are all away and never answered", () => {
+    expect(aggregateSchedules([host("a", "away")]).loadState).toEqual({
+      status: "away",
+    });
+    expect(aggregateSchedules([host("a", "away"), host("b", "opening")]).loadState).toEqual({
+      status: "loading",
+    });
+  });
+
+  it("is loaded empty when this device knows no host", () => {
+    expect(aggregateSchedules([]).loadState).toEqual({ status: "loaded", data: [] });
+  });
+
+  it("is an error with nothing to show when the only host that is here fails", () => {
+    const list = aggregateSchedules([host("a", "here", { failed: true }), host("b", "opening")]);
 
     expect(list.isError).toBe(true);
     expect(list.loadState.status).not.toBe("loaded");
@@ -112,8 +112,8 @@ describe("aggregateSchedules", () => {
 
   it("keeps a failed host's last answer and names the host", () => {
     const list = aggregateSchedules([
-      host("a", "online", { schedules: [SCHEDULE], failed: true }),
-      host("b", "online", { schedules: [] }),
+      host("a", "here", { schedules: [SCHEDULE], failed: true }),
+      host("b", "here", { schedules: [] }),
     ]);
 
     expect(list).toEqual({

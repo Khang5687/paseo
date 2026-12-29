@@ -10,6 +10,8 @@ import { createFindViewport } from "./viewport.web";
 import type { ChatFindProps } from "./types";
 import type { StreamViewportHandle } from "../strategy";
 
+const NEEDLE = { text: "needle", anyAccent: false };
+
 interface Capture {
   occurrence?: { signal: AbortSignal; targetTop(): number | null };
 }
@@ -63,11 +65,28 @@ it("counts occurrences across every block row of the message", async () => {
   const capture: Capture = {};
   const found = await viewport(root, capture).reveal(
     "message-1",
-    "needle",
+    NEEDLE,
     2,
     new AbortController().signal,
   );
   expect(found).toEqual({ occurrence: 2, count: 3 });
+});
+
+it("asks for a message that is not mounted before the next frame", () => {
+  const asked: string[] = [];
+  const search = new AbortController();
+  const reveal = createFindViewport({
+    getBindings: () => ({
+      viewportRef: { current: null },
+      revealLoadedMessage: (messageId) => asked.push(messageId) > 0,
+      visibleMessageIds: new Set<string>(),
+    }),
+    getRoot: () => null,
+    highlightName: "paseo-chat-find-test",
+  }).reveal("message-1", NEEDLE, 0, search.signal);
+  expect(asked).toEqual(["message-1"]);
+  search.abort();
+  return expect(reveal).rejects.toThrow("Search cancelled");
 });
 
 // The settle loop asks for the target position every frame while the viewport moves,
@@ -78,7 +97,7 @@ it("keeps the chosen occurrence when an earlier row unmounts mid-scroll", async 
   const capture: Capture = {};
   const found = await viewport(root, capture).reveal(
     "message-1",
-    "needle",
+    NEEDLE,
     2,
     new AbortController().signal,
   );
@@ -117,7 +136,7 @@ it("waits for an asynchronous renderer before counting its matches", async () =>
   content.setAttribute("aria-busy", "true");
   let settled = false;
   const reveal = viewport(root, {})
-    .reveal("message-1", "needle", 0, new AbortController().signal)
+    .reveal("message-1", NEEDLE, 0, new AbortController().signal)
     .then((result) => {
       settled = true;
       return result;
@@ -146,7 +165,7 @@ it("steps through the occurrences inside one pill and scrolls to it", async () =
 
   const found = await viewport(root, capture).reveal(
     "message-1",
-    "needle",
+    NEEDLE,
     1,
     new AbortController().signal,
   );
@@ -163,7 +182,7 @@ it("keeps a match that starts at a pill in its row when an earlier row unmounts"
   const root = promptTranscript('@"needle/a.ts"', '@"needle/b.ts" last');
   const capture: Capture = {};
 
-  await viewport(root, capture).reveal("message-1", "needle", 1, new AbortController().signal);
+  await viewport(root, capture).reveal("message-1", NEEDLE, 1, new AbortController().signal);
   root.firstElementChild?.remove();
 
   expect(capture.occurrence?.targetTop()).toBeTypeOf("number");
@@ -197,7 +216,8 @@ it("paints the highlight on a pill found by a directory its label leaves out", a
   const label = page.getByText("release notes.md", { exact: true }).element();
   expect(await magentaShare(label)).toBe(0);
 
-  await viewport(root, {}).reveal("message-1", "docs/release", 0, new AbortController().signal);
+  const directory = { ...NEEDLE, text: "docs/release" };
+  await viewport(root, {}).reveal("message-1", directory, 0, new AbortController().signal);
 
   // Most of the label, well beyond the antialiasing a stray glyph would leave.
   expect(await magentaShare(label)).toBeGreaterThan(0.5);

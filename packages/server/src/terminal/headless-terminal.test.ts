@@ -1,3 +1,12 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  oneof,
+  string,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createHeadlessTerminalEmulator } from "./headless-terminal.js";
 import { resolveTerminalPalette } from "./terminal-palette.js";
@@ -19,6 +28,36 @@ async function createEmulator(replies: string[] = []) {
     },
   });
 }
+
+// Vietnamese, emoji and Chinese take one or two columns, so a wide one can miss the last column.
+const word = oneof(
+  string({ unit: "grapheme-ascii", minLength: 1, maxLength: 60 }).map((text) =>
+    text.replaceAll(" ", "-"),
+  ),
+  constantFrom("https://a.b/c?d=1&e=%2F", "Đổi", "màu", "😀", "中文字", "--flag=1"),
+);
+const printedLine = array(word, { maxLength: 12 }).map((words) => words.join(" "));
+
+it("rule: every line a command printed comes back whole, however narrow the screen", async () => {
+  const size = integer({ min: 2, max: 90 });
+  await assertProperty(
+    asyncProperty(array(printedLine, { minLength: 1, maxLength: 5 }), size, async (lines, cols) => {
+      const terminal = await createHeadlessTerminalEmulator({
+        rows: 4,
+        cols,
+        palette: resolveTerminalPalette(undefined),
+        callbacks: { onWritePty: () => {}, onTitleChange: () => {}, onCommandFinished: () => {} },
+      });
+      try {
+        terminal.write([...lines, "end"].join("\r\n"));
+        const captured = terminal.captureLines({ joinWrapped: true, stripAnsi: true });
+        expect(captured.lines.slice(0, lines.length + 1)).toEqual([...lines, "end"]);
+      } finally {
+        terminal.dispose();
+      }
+    }),
+  );
+});
 
 describe("createHeadlessTerminalEmulator", () => {
   it("gives each emoji cluster one two-column cell", async () => {
@@ -109,6 +148,24 @@ describe("createHeadlessTerminalEmulator", () => {
       expect(terminal.captureLines()).toEqual({ lines: ["one", "two", "", ""], totalLines: 4 });
       expect(terminal.captureLines({ start: -3, end: 99 }).lines).toEqual(["two", "", ""]);
       expect(terminal.captureLines({ start: 2, end: 1 }).lines).toEqual([]);
+    } finally {
+      terminal.dispose();
+    }
+  });
+
+  it("joins the rows the screen wrapped when a capture asks for it", async () => {
+    const terminal = await createEmulator();
+    try {
+      // The emulator is 20 columns wide. The space at the wrap belongs to the text.
+      const url = `https://example.com/${"a".repeat(30)}?b=1`;
+      const sentence = "press the button now to go on";
+      terminal.write(`${url}\r\n${sentence}\r\n  end`);
+
+      const wrapped = terminal.captureLines();
+      expect(wrapped.lines).not.toContain(url);
+      const joined = terminal.captureLines({ joinWrapped: true });
+      expect(joined.lines.filter((line) => line !== "")).toEqual([url, sentence, "  end"]);
+      expect(joined.totalLines).toBe(wrapped.totalLines);
     } finally {
       terminal.dispose();
     }

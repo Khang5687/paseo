@@ -243,8 +243,8 @@ describe("buildBrowserKeyboardPolicy", () => {
     });
   });
 
-  it("publishes Cmd+J / Ctrl+J and both silent Backquote aliases, dropping the aliases when New terminal is overridden", () => {
-    const backquoteAliases = [
+  it("publishes Cmd+J / Ctrl+J and both terminal Backquote keys, dropping only New terminal's when it is overridden", () => {
+    const backquoteKeys = [
       {
         alt: false,
         code: "Backquote",
@@ -275,11 +275,12 @@ describe("buildBrowserKeyboardPolicy", () => {
       code: "KeyJ",
       control: false,
       key: "j",
+      repeat: false,
       meta: true,
       shift: false,
     });
-    for (const alias of backquoteAliases) {
-      expect(macPolicy.prefixes).toContainEqual(alias);
+    for (const key of backquoteKeys) {
+      expect(macPolicy.prefixes).toContainEqual(key);
     }
 
     const nonMacPolicy = buildBrowserKeyboardPolicy({
@@ -292,11 +293,12 @@ describe("buildBrowserKeyboardPolicy", () => {
       code: "KeyJ",
       control: true,
       key: "j",
+      repeat: false,
       meta: false,
       shift: false,
     });
-    for (const alias of backquoteAliases) {
-      expect(nonMacPolicy.prefixes).toContainEqual(alias);
+    for (const key of backquoteKeys) {
+      expect(nonMacPolicy.prefixes).toContainEqual(key);
     }
 
     const overriddenPolicy = buildBrowserKeyboardPolicy({
@@ -306,7 +308,7 @@ describe("buildBrowserKeyboardPolicy", () => {
     });
     expect(
       overriddenPolicy.prefixes.filter((prefix) => prefix.code === "Backquote" && prefix.control),
-    ).toEqual([]);
+    ).toEqual([backquoteKeys[0]]);
   });
 
   it("publishes the physical code needed for macOS Option shortcuts", () => {
@@ -408,7 +410,7 @@ describe("Electron guest source through shared resolution", () => {
   it("replays guest input through user rebinds and preserves focus restoration", async () => {
     const { createKeyboardPipeline } = await import("../pipeline");
     const { createOverlayRegistry } = await import("../overlays");
-    const core = createRecordingCoreRegistries({ "command-center-toggle-cmd-k-mac": "Cmd+J" });
+    const core = createRecordingCoreRegistries({ "command-center-toggle-cmd-k-mac": "Cmd+Y" });
     const restored: string[] = [];
     let receive: (payload: unknown) => void = () => {};
     const pipeline = createKeyboardPipeline({
@@ -440,8 +442,8 @@ describe("Electron guest source through shared resolution", () => {
     );
     receive({
       browserId: "tab-1",
-      key: "j",
-      code: "KeyJ",
+      key: "y",
+      code: "KeyY",
       alt: false,
       control: false,
       meta: true,

@@ -1,0 +1,5 @@
+{
+  "pr": 387,
+  "title": "Desktop sidebar: no dark band under the nav rows over a skin",
+  "tests": ["packages/app/src/components/sidebar/sidebar-list-scroll.browser.test.tsx"]
+}

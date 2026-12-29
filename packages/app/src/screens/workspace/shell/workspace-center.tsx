@@ -1,5 +1,6 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { supportsStreamTopOverlay } from "@/agent-stream/top-overlay";
+import { useChangedFileBeside } from "@/changed-file-reader/store";
 import { useComposerTabFullscreen } from "@/composer/editing-session";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import type { WorkspaceCompactHeaderTabs } from "@/screens/workspace/adaptive-workspace-chrome";
@@ -90,6 +91,7 @@ export function WorkspaceCenter({
   const descriptor = useWorkspace(serverId, workspaceId);
   const isMissingWorkspaceDirectory = isWorkspaceDirectoryMissing(descriptor);
   const isExplorerSidebarShowing = useIsExplorerSidebarOpen({ isCompact: isMobile, workspaceKey });
+  const isReadingChangedFile = useChangedFileBeside(workspaceKey) !== null;
   const handleReloadAgent = useReloadAgent(serverId);
 
   const shouldRenderDesktopPaneFallback = screen.layoutMode === "single-pane";
@@ -131,6 +133,7 @@ export function WorkspaceCenter({
         headerVariant={headerVariant}
         isFocused={gate.isPaneRouteFocused}
         fields={headerFields}
+        activeTab={activeTabDescriptor}
         paneTabs={paneTabs}
         liveTerminalIds={liveTerminalIds}
         explorerAction={explorerControls.compactAction}
@@ -143,6 +146,7 @@ export function WorkspaceCenter({
     [
       gate.isPaneRouteFocused,
       headerFields,
+      activeTabDescriptor,
       liveTerminalIds,
       explorerControls.compactAction,
       explorerControls.inDesktopTitlebar,
@@ -167,15 +171,12 @@ export function WorkspaceCenter({
     isMobile || centerChrome.headerVariant === "compact" ? "compact" : "full";
   const hideCompactHeader = isMobile && composerFullscreen;
   const compactHeaderFloating = !composerFullscreen && floatsHeaderOverContent(activeTabDescriptor);
-  const rendersDesktopSplitContent = rendersSplitPanes({
-    hasLayout: screen.layoutTabs.workspaceLayout !== null,
-    isMissingWorkspaceDirectory,
-  });
+  const rendersDesktopSplitContent = rendersSplitPanes({ isMissingWorkspaceDirectory });
 
   const chromeState = resolveCenterColumnChromeState({
     isMobile,
     rendersDesktopSplitContent,
-    isExplorerSidebarShowing,
+    isExplorerSidebarShowing: isExplorerSidebarShowing || isReadingChangedFile,
     desktopFocusModeEnabled,
     compactHeaderFloating,
   });

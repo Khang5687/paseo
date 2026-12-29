@@ -795,7 +795,8 @@ export async function answerDiscardQuestion(
   } finally {
     page.off("dialog", answer);
   }
-  expect(asked).toEqual([expect.stringMatching(/discard|unsaved/i)]);
+  // Profile pages ask to discard; project settings ask to throw the changes away.
+  expect(asked).toEqual([expect.stringMatching(/discard|unsaved|throw away your changes/i)]);
 }
 
 /** Opens a profile's page purely to read back what it stored. */

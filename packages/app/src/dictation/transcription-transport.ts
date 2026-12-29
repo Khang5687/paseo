@@ -63,6 +63,8 @@ export type TransportTimerScheduler = (callback: () => void, delayMs: number) =>
 
 export interface DictationTranscriptionTransportOptions {
   client: DictationTransportClient | null;
+  /** The chat dictated to, so the daemon files the dictation in that chat's voice trace. */
+  agentId?: string;
   startTimeoutMs?: number;
   createDictationId?: () => string;
   scheduleTimer?: TransportTimerScheduler;
@@ -122,6 +124,7 @@ function isSameTransportState(a: TransportState, b: TransportState): boolean {
 }
 
 export class DictationTranscriptionTransport {
+  private readonly agentId: string | undefined;
   private readonly startTimeoutMs: number;
   private readonly createDictationId: () => string;
   private readonly scheduleTimer: TransportTimerScheduler;
@@ -152,6 +155,7 @@ export class DictationTranscriptionTransport {
   private flushPromise: Promise<boolean> | null = null;
 
   constructor(options: DictationTranscriptionTransportOptions) {
+    this.agentId = options.agentId;
     this.startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
     this.createDictationId = options.createDictationId ?? defaultCreateDictationId;
     this.scheduleTimer = options.scheduleTimer ?? defaultScheduleTimer;
@@ -469,6 +473,7 @@ export class DictationTranscriptionTransport {
     try {
       await client.startDictationStream(dictationId, this.reader.format, {
         timeoutMs: this.startTimeoutMs,
+        ...(this.agentId ? { agentId: this.agentId } : {}),
       });
     } catch (error) {
       if (this.isCurrentStream(dictationId, epoch)) {

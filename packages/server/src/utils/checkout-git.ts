@@ -20,7 +20,6 @@ import {
   copyFile,
   utimes,
   realpath,
-  access,
   rm,
 } from "fs/promises";
 import { tmpdir } from "node:os";
@@ -66,6 +65,19 @@ import {
   type ValidatedGitDirs,
 } from "../git-metadata/index.js";
 import type { CheckoutReadSession } from "./checkout-read-session.js";
+import {
+  assertNoOpenGitOperation,
+  assertNothingStaged,
+  cancelConflictedSquash,
+  cancelOwnGitOperation,
+  readOpenMerge,
+  readFetchedCommits,
+} from "./git-open-operation.js";
+import {
+  assertMergeKeepsIgnoredFiles,
+  assertRebaseKeepsIgnoredFiles,
+  assertStashKeepsIgnoredFiles,
+} from "./git-ignored-files.js";
 import {
   areEquivalentPaths,
   getRealpathAwareRelativePathAsync,
@@ -196,14 +208,6 @@ interface PullRequestLookupTargetPushConfig {
   pushRemoteUrl: string | null;
   originRemoteUrl: string | null;
   resolvedBaseRef: string | null;
-}
-
-function getErrorStderr(error: Error): string {
-  return "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
-}
-
-function getErrorStdout(error: Error): string {
-  return "stdout" in error && typeof error.stdout === "string" ? error.stdout : "";
 }
 
 function throwBranchNotFound(branch: string | undefined): never {
@@ -632,13 +636,21 @@ export async function checkoutResolvedBranch(
         return { source: "local" };
       }
 
-      await runGit(["checkout", resolution.name], { cwd });
+      await runGit(["checkout", "--no-overwrite-ignore", resolution.name], { cwd });
       return { source: "local" };
     }
     case "remote-only":
-      await runGit(["checkout", "-b", resolution.name, "--track", resolution.remoteRef], {
-        cwd,
-      });
+      await runGit(
+        [
+          "checkout",
+          "--no-overwrite-ignore",
+          "-b",
+          resolution.name,
+          "--track",
+          resolution.remoteRef,
+        ],
+        { cwd },
+      );
       return { source: "remote" };
     default:
       return throwBranchNotFound(input.requestedBranch);
@@ -962,6 +974,46 @@ export class MergeFromBaseConflictError extends Error {
   }
 }
 
+/** The commit would hold conflict marks, because these files still have them. */
+export class UnresolvedConflictError extends Error {
+  readonly files: string[];
+
+  constructor(files: string[]) {
+    const names = listFiles(files);
+    super(
+      files.length === 1
+        ? `${names} still has a merge conflict. Fix it, then commit.`
+        : `${names} still have merge conflicts. Fix them, then commit.`,
+    );
+    this.name = "UnresolvedConflictError";
+    this.files = files;
+  }
+}
+
+/** The pull was undone, because both sides changed the same lines. */
+export class PullConflictError extends Error {
+  readonly files: string[];
+
+  constructor(files: string[]) {
+    super(
+      `Nothing was pulled. Your commits and the new ones change the same lines${
+        files.length > 0 ? ` in ${listFiles(files)}` : ""
+      }. Merge them in a terminal, or ask an agent to.`,
+    );
+    this.name = "PullConflictError";
+    this.files = files;
+  }
+}
+
+const NAMED_FILES_MAX = 3;
+
+function listFiles(files: string[]): string {
+  const named = files.slice(0, NAMED_FILES_MAX);
+  const rest = files.length - named.length;
+  if (rest > 0) return `${named.join(", ")} and ${rest} more`;
+  return new Intl.ListFormat("en").format(named);
+}
+
 export interface AheadBehind {
   ahead: number;
   behind: number;
@@ -1152,7 +1204,8 @@ async function requireGitWorktreeRoot(cwd: string, context?: CheckoutContext): P
       cwd,
       envOverlay: READ_ONLY_GIT_ENV,
     });
-    const worktreeRoot = parseGitRevParsePath(stdout);
+    // One question, so all of the answer is the path: a folder's name may hold a line break.
+    const worktreeRoot = stdout.replace(/\r?\n$/, "");
     if (!worktreeRoot) {
       throw new Error("Git returned no worktree root");
     }
@@ -1843,46 +1896,50 @@ export async function resolveAbsoluteGitDir(
   }
 }
 
+/** Every action that would cancel or drop an open merge or rebase asks this first. */
+export async function requireNoOpenGitOperation(
+  cwd: string,
+  context?: CheckoutContext,
+): Promise<void> {
+  const gitDir = await resolveAbsoluteGitDir(cwd, context);
+  if (!gitDir) return;
+  await assertNoOpenGitOperation({ cwd, gitDir, runGit: getRunGitCommand(context) });
+}
+
+export async function requireStashKeepsIgnoredFiles(
+  cwd: string,
+  stash: string,
+  context?: CheckoutContext,
+): Promise<void> {
+  const root = await requireGitWorktreeRoot(cwd, context);
+  await assertStashKeepsIgnoredFiles({ root, runGit: getRunGitCommand(context) }, stash);
+}
+
 async function abortGitPullConflictState(cwd: string, context?: CheckoutContext): Promise<void> {
   const gitDir = await resolveAbsoluteGitDir(cwd, context);
-  if (!gitDir) {
-    return;
-  }
-  const runGit = getRunGitCommand(context);
+  if (!gitDir) return;
+  // Another fetch in this checkout may have replaced what the pull fetched. A pull from something
+  // that is not the upstream is known only by what it fetched.
+  const branch = await getCurrentBranch(cwd, context);
+  await cancelOwnGitOperation({ cwd, gitDir, runGit: getRunGitCommand(context) }, [
+    ...(await readFetchedCommits(gitDir)),
+    ...(branch ? [`${branch}@{upstream}`] : []),
+  ]);
+}
 
-  const mergeHeadPath = resolve(gitDir, "MERGE_HEAD");
-  const rebaseMergePath = resolve(gitDir, "rebase-merge");
-  const rebaseApplyPath = resolve(gitDir, "rebase-apply");
+/** `merged` is what the merge was given, as it was before the merge and by name: it may have moved. */
+async function abortConflictedMerge(cwd: string, merged: readonly string[]): Promise<void> {
+  const gitDir = await resolveAbsoluteGitDir(cwd);
+  if (!gitDir) return;
+  await cancelOwnGitOperation({ cwd, gitDir, runGit: runGitCommand }, merged);
+}
 
-  if (
-    await access(mergeHeadPath).then(
-      () => true,
-      () => false,
-    )
-  ) {
-    try {
-      await runGit(["merge", "--abort"], { cwd, timeout: 120_000 });
-    } catch {
-      // ignore
-    }
-  }
-
-  if (
-    (await access(rebaseMergePath).then(
-      () => true,
-      () => false,
-    )) ||
-    (await access(rebaseApplyPath).then(
-      () => true,
-      () => false,
-    ))
-  ) {
-    try {
-      await runGit(["rebase", "--abort"], { cwd, timeout: 120_000 });
-    } catch {
-      // ignore
-    }
-  }
+async function resolveMergedCommit(cwd: string, ref: string): Promise<string> {
+  const { stdout } = await runGitCommand(["rev-parse", "--verify", `${ref}^{commit}`], {
+    cwd,
+    envOverlay: READ_ONLY_GIT_ENV,
+  });
+  return stdout.trim();
 }
 
 // Tags and commits stand for no branch. Legacy metadata and callers name a branch bare.
@@ -4998,6 +5055,8 @@ export async function commitChanges(
   const { newFiles } = options;
   if (newFiles) await requireNewFiles(runGit, worktreeRoot, newFiles);
   if (options.addAll ?? true) {
+    const conflicted = await listFilesWithConflictMarks(cwd, context);
+    if (conflicted.length > 0) throw new UnresolvedConflictError(conflicted);
     await runGit(["add", newFiles ? "-u" : "-A"], { cwd, timeout: 120_000 });
   }
   if (newFiles) await stageNewFiles(runGit, worktreeRoot, newFiles);
@@ -5005,6 +5064,47 @@ export async function commitChanges(
     cwd,
     timeout: 120_000,
   });
+}
+
+async function listUnmergedFiles(cwd: string, context?: CheckoutContext): Promise<string[]> {
+  const { stdout } = await getRunGitCommand(context)(
+    ["diff", "--name-only", "--diff-filter=U", "-z"],
+    { cwd, envOverlay: READ_ONLY_GIT_ENV },
+  );
+  return [...new Set(stdout.split("\0").filter(Boolean))];
+}
+
+/**
+ * Staging everything tells git that every conflict is solved. A file whose marks are gone may be:
+ * the app has no other way to say so. One that still has them is not.
+ */
+async function listFilesWithConflictMarks(
+  cwd: string,
+  context?: CheckoutContext,
+): Promise<string[]> {
+  const worktreeRoot = await requireGitWorktreeRoot(cwd, context);
+  const unmerged = await listUnmergedFiles(worktreeRoot, context);
+  if (unmerged.length === 0) return [];
+  const { stdout } = await getRunGitCommand(context)(
+    [
+      "--literal-pathspecs",
+      "grep",
+      "--no-color",
+      "--files-with-matches",
+      "-z",
+      "-I",
+      "--all-match",
+      "-e",
+      "^<<<<<<<",
+      "--or",
+      "-e",
+      "^>>>>>>>",
+      "--",
+      ...unmerged,
+    ],
+    { cwd: worktreeRoot, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] },
+  );
+  return [...new Set(stdout.split("\0").filter(Boolean))];
 }
 
 export async function commitAll(cwd: string, message: string): Promise<void> {
@@ -5068,6 +5168,20 @@ export async function discardChanges(
     return;
   }
   const runGit = getRunGitCommand(context);
+  const uncommitted = await runGit(
+    [
+      "--literal-pathspecs",
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=normal",
+      "--",
+      ...pathspecs,
+    ],
+    { cwd: worktreeRoot, timeout: DISCARD_CHANGES_TIMEOUT_MS },
+  );
+  if (!uncommitted.stdout.trim()) {
+    throw new Error("Nothing to discard. The changes in this file are already committed.");
+  }
   await checkDiscardDeletions(runGit, worktreeRoot, pathspecs);
   try {
     await runGit(["--literal-pathspecs", "reset", "-q", "HEAD", "--", ...pathspecs], {
@@ -5137,65 +5251,103 @@ export async function discardChanges(
   }
 }
 
-interface DetectMergeToBaseConflictInput {
-  operationCwd: string;
-  error: unknown;
-  baseRef: string;
-  currentBranch: string;
+/** Git stopped a merge, or its commit, before it was done. */
+class GitStoppedError extends Error {
+  readonly command: string;
+  readonly hasConflict: boolean;
+
+  /** Our time limit ended it, most likely in a hook. Git then had no time to write what is open. */
+  readonly isKilled: boolean;
+
+  constructor(
+    command: string,
+    { stdout, stderr }: { stdout: string; stderr: string },
+    { isKilled = false } = {},
+  ) {
+    const said = [stderr.trim(), stdout.trim()].filter(Boolean).join("\n");
+    super(said || `git ${command} gave no reason`);
+    this.name = "GitStoppedError";
+    this.command = command;
+    this.isKilled = isKilled;
+    // Git's own lines. The word can also be in a file name or in what a hook says.
+    this.hasConflict = /^(CONFLICT \(|Automatic merge failed)/m.test(stdout);
+  }
 }
 
-async function detectAndThrowMergeToBaseConflict(
-  input: DetectMergeToBaseConflictInput,
+async function runUntilStopped(
+  cwd: string,
+  args: string[],
+  envOverlay?: Record<string, string>,
 ): Promise<void> {
-  const { operationCwd, error, baseRef, currentBranch } = input;
-  const errorDetails =
-    error instanceof Error
-      ? `${error.message}\n${getErrorStderr(error)}\n${getErrorStdout(error)}`
-      : String(error);
-  try {
-    const [unmergedOutput, lsFilesOutput, statusOutput] = await Promise.all([
-      runGitCommand(["diff", "--name-only", "--diff-filter=U"], { cwd: operationCwd }),
-      runGitCommand(["ls-files", "-u"], { cwd: operationCwd }),
-      runGitCommand(["status", "--porcelain"], { cwd: operationCwd }),
-    ]);
-    const statusConflicts = statusOutput.stdout
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .filter((line) => /^(UU|AA|DD|AU|UA|UD|DU)\s/.test(line))
-      .map((line) => line.slice(3).trim());
-    const conflicts = [
-      ...unmergedOutput.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-      ...lsFilesOutput.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => line.split("\t").at(-1) ?? ""),
-      ...statusConflicts,
-    ].filter(Boolean);
-    const conflictDetected =
-      conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
-    if (conflictDetected) {
-      try {
-        await runGitCommand(["merge", "--abort"], { cwd: operationCwd, timeout: 120_000 });
-      } catch {
-        // ignore
-      }
-      throw new MergeConflictError({
-        baseRef,
-        currentBranch,
-        conflictFiles: conflicts.length > 0 ? conflicts : [],
-      });
-    }
-  } catch (innerError) {
-    if (innerError instanceof MergeConflictError) {
-      throw innerError;
-    }
-    // ignore detection failures
+  const result = await runGitCommand(args, {
+    cwd,
+    timeout: 120_000,
+    acceptExitCodes: [0, 1, 2, 128],
+    envOverlay,
+  }).catch((error: Error) => {
+    throw new GitStoppedError(args[0], { stdout: "", stderr: error.message }, { isKilled: true });
+  });
+  if (result.exitCode !== 0) throw new GitStoppedError(args[0], result);
+}
+
+function runMerge(cwd: string, args: readonly string[]): Promise<void> {
+  return runUntilStopped(cwd, ["merge", "--no-overwrite-ignore", ...args], { LC_ALL: "C" });
+}
+
+/** The files a merge stopped at, or null when something else stopped it. */
+async function readMergeConflict(cwd: string, error: unknown): Promise<string[] | null> {
+  if (!(error instanceof GitStoppedError && error.hasConflict)) return null;
+  return listUnmergedFiles(cwd).catch(() => []);
+}
+
+/**
+ * Says where the changes are when a hook or the signing refused their commit. They stay as git left
+ * them: the hook, or someone who worked meanwhile, may have staged or changed files too, and nothing
+ * tells those from the merge. Null when nothing is left there.
+ */
+async function explainRefusedCommit(cwd: string, error: unknown): Promise<Error | null> {
+  if (!(error instanceof GitStoppedError)) return null;
+  const gitDir = await resolveAbsoluteGitDir(cwd);
+  if (!gitDir) return null;
+  const { isOpen, hasAutostash } = await readOpenMerge(gitDir);
+  if (error.command === "merge" && !(isOpen || hasAutostash || error.isKilled)) return null;
+  const succeeds = async (...args: string[]) =>
+    (await runGitCommand(args, { cwd, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] }))
+      .exitCode === 0;
+  const nothingStaged = await succeeds("diff", "--cached", "--quiet");
+
+  // Killed in a hook after the commit, before git closed the merge.
+  if (
+    isOpen &&
+    nothingStaged &&
+    error.isKilled &&
+    (await succeeds("merge-base", "--is-ancestor", "MERGE_HEAD", "HEAD"))
+  ) {
+    const aside = hasAutostash ? " It puts your own changes in the stash list." : "";
+    return new Error(
+      `The merge is done, but a hook after it did not finish: ${error.message}\nGit still calls it open in ${cwd}. Run "git merge --quit" there.${aside}`,
+    );
   }
+
+  let state = `The changes are staged in ${cwd}`;
+  if (isOpen) state = `The merge is still open in ${cwd}`;
+  else if (nothingStaged) {
+    if (!hasAutostash) return null;
+    // Its commit can be made or not: a hook after a commit or a fast-forward also ends here.
+    if (error.isKilled) {
+      return new Error(
+        `A hook did not finish: ${error.message}\nYour own changes are put aside. Run "git merge --quit" in ${cwd}: it puts them in the stash list.`,
+      );
+    }
+    state = `The changes are in ${cwd}, not staged`;
+  }
+  const what = error.isKilled ? "Git did not finish the commit" : "Git refused the commit";
+  const aside = hasAutostash
+    ? " Your own changes are put aside and come back when you commit."
+    : "";
+  return new Error(
+    `${what}: ${error.message}\n${state}, on ${await getCurrentBranch(cwd)}. Commit there, or undo the merge.${aside}`,
+  );
 }
 
 export async function mergeToBase(
@@ -5229,37 +5381,45 @@ export async function mergeToBase(
   const originalBranch = await getCurrentBranch(operationCwd);
   const sourceRef = `refs/heads/${currentBranch}`;
   const mode = options.mode ?? "merge";
+  await requireNoOpenGitOperation(operationCwd, context);
+  const merged = [await resolveMergedCommit(operationCwd, sourceRef), sourceRef];
+  let refused: Error | null = null;
+  const target = { cwd: operationCwd, runGit: runGitCommand };
+  if (mode === "squash") await assertNothingStaged(target);
   try {
-    await runGitCommand(["checkout", normalizedBaseRef], {
+    await runGitCommand(["checkout", "--no-overwrite-ignore", normalizedBaseRef], {
       cwd: operationCwd,
       timeout: 120_000,
     });
+    await assertMergeKeepsIgnoredFiles(
+      { root: await requireGitWorktreeRoot(operationCwd), runGit: runGitCommand },
+      sourceRef,
+    );
     if (mode === "squash") {
-      await runGitCommand(["merge", "--squash", sourceRef], {
-        cwd: operationCwd,
-        timeout: 120_000,
-      });
+      // An agent may have staged something during the checkout.
+      await assertNothingStaged(target);
+      await runMerge(operationCwd, ["--squash", sourceRef]);
       const message =
         options.commitMessage ?? `Squash merge ${currentBranch} into ${normalizedBaseRef}`;
-      await runGitCommand(["commit", "-m", message], {
-        cwd: operationCwd,
-        timeout: 120_000,
-      });
+      await runUntilStopped(operationCwd, ["commit", "-m", message]);
     } else {
-      await runGitCommand(["merge", sourceRef], { cwd: operationCwd, timeout: 120_000 });
+      await runMerge(operationCwd, [sourceRef]);
     }
   } catch (error) {
-    await detectAndThrowMergeToBaseConflict({
-      operationCwd,
-      error,
-      baseRef: normalizedBaseRef,
-      currentBranch,
-    });
-    throw error;
+    const conflictFiles = await readMergeConflict(operationCwd, error);
+    if (conflictFiles) {
+      await (mode === "squash"
+        ? cancelConflictedSquash(target)
+        : abortConflictedMerge(operationCwd, merged));
+      throw new MergeConflictError({ baseRef: normalizedBaseRef, currentBranch, conflictFiles });
+    }
+    refused = await explainRefusedCommit(operationCwd, error);
+    throw refused ?? error;
   } finally {
-    if (isSameCheckout && originalBranch && originalBranch !== normalizedBaseRef) {
+    // A checkout would drop the open merge.
+    if (!refused && isSameCheckout && originalBranch && originalBranch !== normalizedBaseRef) {
       try {
-        await runGitCommand(["checkout", originalBranch], {
+        await runGitCommand(["checkout", "--no-overwrite-ignore", originalBranch], {
           cwd: operationCwd,
           timeout: 120_000,
         });
@@ -5277,6 +5437,7 @@ export async function mergeFromBase(
   context?: CheckoutContext,
 ): Promise<void> {
   await requireGitRepo(cwd);
+  await requireNoOpenGitOperation(cwd, context);
   const currentBranch = await getCurrentBranch(cwd);
   if (!currentBranch || currentBranch === "HEAD") {
     throw new Error("Unable to determine current branch for merge");
@@ -5308,77 +5469,22 @@ export async function mergeFromBase(
     return;
   }
 
+  const merged = [await resolveMergedCommit(cwd, bestBaseRef.ref), bestBaseRef.ref];
+  await assertMergeKeepsIgnoredFiles(
+    { root: await requireGitWorktreeRoot(cwd), runGit: runGitCommand },
+    bestBaseRef.ref,
+  );
   try {
-    await runGitCommand(["merge", bestBaseRef.ref], { cwd, timeout: 120_000 });
+    await runMerge(cwd, [bestBaseRef.ref]);
   } catch (error) {
-    await detectAndThrowMergeFromBaseConflict({
-      cwd,
-      error,
+    const conflictFiles = await readMergeConflict(cwd, error);
+    if (!conflictFiles) throw (await explainRefusedCommit(cwd, error)) ?? error;
+    await abortConflictedMerge(cwd, merged);
+    throw new MergeFromBaseConflictError({
       baseRef: bestBaseRef.name,
       currentBranch,
+      conflictFiles,
     });
-    throw error;
-  }
-}
-
-interface DetectMergeFromBaseConflictInput {
-  cwd: string;
-  error: unknown;
-  baseRef: string;
-  currentBranch: string;
-}
-
-async function detectAndThrowMergeFromBaseConflict(
-  input: DetectMergeFromBaseConflictInput,
-): Promise<void> {
-  const { cwd, error, baseRef, currentBranch } = input;
-  const errorDetails =
-    error instanceof Error
-      ? `${error.message}\n${getErrorStderr(error)}\n${getErrorStdout(error)}`
-      : String(error);
-  try {
-    const [unmergedOutput, lsFilesOutput, statusOutput] = await Promise.all([
-      runGitCommand(["diff", "--name-only", "--diff-filter=U"], { cwd }),
-      runGitCommand(["ls-files", "-u"], { cwd }),
-      runGitCommand(["status", "--porcelain"], { cwd }),
-    ]);
-    const statusConflicts = statusOutput.stdout
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .filter((line) => /^(UU|AA|DD|AU|UA|UD|DU)\s/.test(line))
-      .map((line) => line.slice(3).trim());
-    const conflicts = [
-      ...unmergedOutput.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-      ...lsFilesOutput.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => line.split("\t").at(-1) ?? ""),
-      ...statusConflicts,
-    ].filter(Boolean);
-    const conflictDetected =
-      conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
-    if (conflictDetected) {
-      try {
-        await runGitCommand(["merge", "--abort"], { cwd, timeout: 120_000 });
-      } catch {
-        // ignore
-      }
-      throw new MergeFromBaseConflictError({
-        baseRef,
-        currentBranch,
-        conflictFiles: conflicts.length > 0 ? conflicts : [],
-      });
-    }
-  } catch (innerError) {
-    if (innerError instanceof MergeFromBaseConflictError) {
-      throw innerError;
-    }
-    // ignore detection failures
   }
 }
 
@@ -5388,19 +5494,88 @@ export async function pullCurrentBranch(
   context?: CheckoutContext,
 ): Promise<void> {
   await requireGitRepo(cwd, context);
+  await requireNoOpenGitOperation(cwd, context);
   const currentBranch = await getCurrentBranch(cwd, context);
   if (!currentBranch || currentBranch === "HEAD") {
     throw new Error("Unable to determine current branch for pull");
   }
   // Git decides whether there is something to pull from. It does not need origin, and it can
-  // pull some branches that have no upstream, as in a single-branch clone.
+  // pull some branches that have no upstream, as in a single-branch clone. With commits on both
+  // sides it refuses to choose between merge and rebase, so a checkout that sets neither gets a
+  // merge.
+  const chosen = await readPullRebaseSetting(cwd, currentBranch, context);
   try {
-    await getRunGitCommand(context)(["pull"], { cwd, timeout: 120_000 });
+    await assertPullKeepsIgnoredFiles(cwd, chosen === null || isGitFalse(chosen), context);
+    await getRunGitCommand(context)(
+      [
+        ...(await readKeepIgnoredFilesConfig(cwd, currentBranch, context)),
+        "pull",
+        ...(chosen === null ? ["--no-rebase"] : []),
+      ],
+      { cwd, timeout: 120_000 },
+    );
     forgeService?.invalidate({ cwd });
   } catch (error) {
+    const conflicted = await listUnmergedFiles(cwd, context).catch(() => []);
     await abortGitPullConflictState(cwd, context);
-    throw error;
+    throw conflicted.length > 0 ? new PullConflictError(conflicted) : error;
   }
+}
+
+/** Fetches what the pull will bring, to compare it with what is on disk. */
+async function assertPullKeepsIgnoredFiles(
+  cwd: string,
+  isMerge: boolean,
+  context?: CheckoutContext,
+): Promise<void> {
+  const runGit = getRunGitCommand(context);
+  await runGit(["fetch"], { cwd, timeout: 120_000 });
+  const gitDir = await resolveAbsoluteGitDir(cwd, context);
+  const checkout = { root: await requireGitWorktreeRoot(cwd, context), runGit };
+  const check = isMerge ? assertMergeKeepsIgnoredFiles : assertRebaseKeepsIgnoredFiles;
+  for (const commit of gitDir ? await readFetchedCommits(gitDir) : []) {
+    await check(checkout, commit);
+  }
+}
+
+/** `git pull` does not take the flag, but the merge it starts reads it from here. */
+async function readKeepIgnoredFilesConfig(
+  cwd: string,
+  branch: string,
+  context?: CheckoutContext,
+): Promise<string[]> {
+  // `git -c` ends the name of the setting at the first "=".
+  if (branch.includes("=")) return [];
+  const key = `branch.${branch}.mergeOptions`;
+  const { stdout } = await getRunGitCommand(context)(["config", "--get", key], {
+    cwd,
+    envOverlay: READ_ONLY_GIT_ENV,
+    acceptExitCodes: [0, 1],
+  });
+  return ["-c", `${key}=${stdout.trim()} --no-overwrite-ignore`];
+}
+
+/** What the user chose for this branch, else for every pull. Null when he chose nothing. */
+async function readPullRebaseSetting(
+  cwd: string,
+  branch: string,
+  context?: CheckoutContext,
+): Promise<string | null> {
+  const { stdout } = await getRunGitCommand(context)(
+    ["config", "-z", "--get-regexp", "^(pull|branch\\..*)\\.rebase$"],
+    { cwd, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] },
+  );
+  // Each entry is `name`, a new line and the value. A name alone means true.
+  const values = new Map<string, string>();
+  for (const entry of stdout.split("\0")) {
+    const [name = "", value = "true"] = entry.split("\n", 2);
+    values.set(name, value);
+  }
+  return values.get(`branch.${branch}.rebase`) ?? values.get("pull.rebase") ?? null;
+}
+
+function isGitFalse(value: string): boolean {
+  return ["false", "no", "off", "0", ""].includes(value.toLowerCase());
 }
 
 // The remote `git pull` fetches a branch from when the branch has a configured upstream, which

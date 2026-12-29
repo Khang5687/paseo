@@ -16,10 +16,13 @@ import type {
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "../../agent-timeline-store-types.js";
+import { findPattern } from "@getpaseo/protocol/search/find-text";
 import type { ProjectedTimelineRow, TimelineRetirement } from "../../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
+import type { ChatMessage } from "../../assistant-message.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   ChildUpdatePlan,
   DeliveryEvidence,
   DeliveryKeys,
@@ -35,14 +38,9 @@ import type {
 import { toTimelinePrompt, UnknownTimelineError, type PromptTimelineRow } from "./backend.js";
 import { MemoryTimelineBackend } from "./memory-backend.js";
 import { planProviderHistory } from "./provider-history.js";
-import {
-  TIMELINE_SEARCH_PAGE_SIZE,
-  createTimelineSearchPattern,
-  matchTimelineSearchRow,
-  type TimelineSearchLocation,
-} from "./search.js";
+import { matchTimelineSearchRow, SearchPageBuilder, type SearchPage } from "./search.js";
 
-export type { TimelineSearchLocation } from "./search.js";
+export type { SearchPage, TimelineSearchLocation } from "./search.js";
 
 export type {
   DeliveryEvidence,
@@ -136,15 +134,15 @@ export interface TimelineWalkBackOptions {
 
 export interface TimelineSearchOptions {
   query: string;
+  /** Words typed without accents also match accented ones; see `findPattern`. */
+  anyAccent?: boolean;
   cursor?: number;
   batchSize?: number;
 }
 
-export interface TimelineSearchResult {
+export interface TimelineSearchResult extends SearchPage {
   epoch: string;
   retirementCount: number;
-  locations: TimelineSearchLocation[];
-  nextCursor: number | null;
 }
 
 const DEFAULT_WALK_BATCH_SIZE = 200;
@@ -554,17 +552,11 @@ export class AgentTimeline {
     options: TimelineSearchOptions,
   ): Promise<TimelineSearchResult> {
     const head = await this.run(scope, () => this.requireHead(scope));
-    const locations: TimelineSearchLocation[] = [];
-    if (!options.query.trim()) {
-      return {
-        epoch: head.epoch,
-        retirementCount: head.retirementCount,
-        locations,
-        nextCursor: null,
-      };
-    }
-    const pattern = createTimelineSearchPattern(options.query);
-    let nextCursor: number | null = null;
+    const { epoch, retirementCount } = head;
+    const page = new SearchPageBuilder(options.cursor ?? 0);
+    const pattern = findPattern(options.query, { anyAccent: options.anyAccent });
+    if (!pattern) return { epoch, retirementCount, ...page.page(false) };
+    let full = false;
     let lastYield = performance.now();
     try {
       for await (const entry of this.walkForward(scope, {
@@ -573,12 +565,9 @@ export class AgentTimeline {
         expected: head,
       })) {
         const match = matchTimelineSearchRow(entry, pattern);
-        if (match) {
-          if (locations.length === TIMELINE_SEARCH_PAGE_SIZE) {
-            nextCursor = locations[TIMELINE_SEARCH_PAGE_SIZE - 1]!.seq;
-            break;
-          }
-          locations.push(match);
+        if (match && !page.add(match.seq, match.role, match.count)) {
+          full = true;
+          break;
         }
         if (performance.now() - lastYield >= 8) {
           await setImmediate();
@@ -594,12 +583,7 @@ export class AgentTimeline {
       }
       throw error;
     }
-    return {
-      epoch: head.epoch,
-      retirementCount: head.retirementCount,
-      locations,
-      nextCursor,
-    };
+    return { epoch, retirementCount, ...page.page(full) };
   }
 
   /** The active user prompt rows and the head they belong to, without replies or tool output. */
@@ -625,6 +609,39 @@ export class AgentTimeline {
    */
   lastAssistantMessage(scope: TimelineScope, turnId?: string): Promise<string | null> {
     return this.run(scope, () => this.backendFor(scope).lastAssistantMessage(scope, turnId));
+  }
+
+  /** The latest assistant message, when no user message came after it. Null otherwise. */
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): Promise<string | null> {
+    return this.run(scope, () =>
+      this.backendFor(scope).lastAssistantMessageSinceUserMessage(scope),
+    );
+  }
+
+  /**
+   * The replies and user messages whose rows start in `(afterSeq, throughSeq]`, oldest first,
+   * each reply's chunks joined as `lastAssistantMessage` joins them.
+   */
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): Promise<ChatMessage[]> {
+    return this.run(scope, () => this.backendFor(scope).chatMessages(scope, range));
+  }
+
+  /** The text of the earliest active user message, or null when the history has none. */
+  firstUserMessage(scope: TimelineScope): Promise<string | null> {
+    return this.run(scope, () => this.backendFor(scope).firstUserMessage(scope));
+  }
+
+  /**
+   * Hands every active assistant message to `visit`, newest first, until it returns true. Queued
+   * like the other reads; `visit` must not await.
+   */
+  scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): Promise<void> {
+    return this.run(scope, () =>
+      this.backendFor(scope).scanAssistantMessagesNewestFirst(scope, visit),
+    );
   }
 
   /**

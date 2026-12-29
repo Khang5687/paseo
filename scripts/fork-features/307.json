@@ -1,0 +1,9 @@
+{
+  "pr": 307,
+  "title": "fix(app): ask the host before failing a send that lost its answer",
+  "tests": [
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/submission/delivery.test.ts",
+    "packages/client/src/daemon-client.test.ts"
+  ]
+}

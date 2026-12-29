@@ -1,3 +1,4 @@
+import { findInlineRefTokens } from "@/composer/attachments/inline-refs";
 import type { PromptSelection, PromptSnapshot } from "../prompt/types";
 import type { Atom } from "./presentation";
 
@@ -22,7 +23,7 @@ export type PromptCommands = Readonly<{
  */
 export type PromptPhase = "editing" | "sent";
 
-/** A file mention, command or skill found in a prompt. */
+/** A file mention, command, skill or attachment reference found in a prompt. */
 export type PromptToken = Atom &
   Readonly<{
     /** UTF-16 offsets. The token's source text is `text.slice(start, end)`. */
@@ -118,23 +119,38 @@ function slashTokens(source: string, commands: CommandsByName, phase: PromptPhas
 }
 
 /**
- * Both lists in one, in order. A file mention wins where the two overlap: a slash inside a quoted
- * path is part of the path. Each list is sorted and disjoint, so one pass over both is enough.
+ * The `[Image #N]` / `[File #N]` references to the draft's attachments, sorted and disjoint (fork).
+ * Only a prompt being typed has them as pills: in a sent message they open what they point at.
  */
-function mergeTokens(files: PromptToken[], slashes: PromptToken[]): PromptToken[] {
-  if (slashes.length === 0) return files;
-  if (files.length === 0) return slashes;
+function attachmentTokens(source: string, phase: PromptPhase): PromptToken[] {
+  if (phase === "sent") return [];
+  return findInlineRefTokens(source).map(({ label, start, end }) => ({
+    kind: "attachment",
+    start,
+    end,
+    label,
+    title: label,
+  }));
+}
+
+/**
+ * Both lists in one, in order. `first` wins where the two overlap: a slash inside a quoted path is
+ * part of the path. Each list is sorted and disjoint, so one pass over both is enough.
+ */
+function mergeTokens(first: PromptToken[], second: PromptToken[]): PromptToken[] {
+  if (second.length === 0) return first;
+  if (first.length === 0) return second;
   const tokens: PromptToken[] = [];
   let next = 0;
-  for (const slash of slashes) {
-    while (next < files.length && files[next].end <= slash.start) {
-      tokens.push(files[next]);
+  for (const token of second) {
+    while (next < first.length && first[next].end <= token.start) {
+      tokens.push(first[next]);
       next += 1;
     }
-    const overlapsFile = next < files.length && files[next].start < slash.end;
-    if (!overlapsFile) tokens.push(slash);
+    const overlaps = next < first.length && first[next].start < token.end;
+    if (!overlaps) tokens.push(token);
   }
-  for (; next < files.length; next += 1) tokens.push(files[next]);
+  for (; next < first.length; next += 1) tokens.push(first[next]);
   return tokens;
 }
 
@@ -142,14 +158,17 @@ function commandsByName(commands: readonly PromptCommand[]): ReadonlyMap<string,
   return new Map(commands.map((command) => [command.name, command]));
 }
 
-/** The language that knows `commands`. With no commands only file mentions are tokens. */
+/** The language that knows `commands`. With none, only files and attachments are tokens. */
 export function createPromptLanguage(commands: PromptCommands): PromptLanguage {
   const byName: CommandsByName = {
     atStart: commandsByName(commands.atStart),
     inline: commandsByName(commands.inline),
   };
   const read: CompiledGrammar["read"] = (source, phase) =>
-    mergeTokens(fileTokens(source), slashTokens(source, byName, phase));
+    mergeTokens(
+      mergeTokens(fileTokens(source), slashTokens(source, byName, phase)),
+      attachmentTokens(source, phase),
+    );
   return { [grammar]: { read } };
 }
 

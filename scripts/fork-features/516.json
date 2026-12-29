@@ -1,0 +1,15 @@
+{
+  "pr": 516,
+  "title": "feat: On hold for main agents and their subagents",
+  "tests": [
+    "packages/app/src/needs-you/model.test.ts",
+    "packages/app/src/runtime/replica-cache/index.test.ts",
+    "packages/app/src/utils/favicon-status.test.ts",
+    "packages/app/src/utils/workspace-agent-activity.test.ts",
+    "packages/protocol/src/agent-state-bucket.test.ts",
+    "packages/protocol/tests/validation/fork-fields.test.ts",
+    "packages/server/src/server/daemon-e2e/chat-hold.e2e.test.ts",
+    "packages/server/src/server/schedule/service.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/on-hold.spec.ts"]
+}

@@ -36,6 +36,10 @@ type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminal
 type CheckoutDiffCachePayload = CheckoutDiffSnapshot;
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 
+const FRAME_MS = 16;
+/** How long the list of changed files waits for the first file, to come on screen together. */
+const FIRST_FILE_MS = 500;
+
 interface CheckoutDiffCompare {
   mode: "uncommitted" | "base" | "all";
   baseRef?: string;
@@ -49,6 +53,8 @@ interface CheckoutDiffRoute {
   subscriptionId: string;
   cwd: string;
   compare: CheckoutDiffCompare;
+  /** Keep the list and the first screen of files current, for a panel that is about to open. */
+  firstScreenOnly: boolean;
 }
 
 interface CheckoutDiffRegistration extends CheckoutDiffRoute {
@@ -141,6 +147,7 @@ export function checkoutDiffPushRoute(input: {
   subscriptionId: string;
   cwd: string;
   compare: CheckoutDiffCompare;
+  firstScreenOnly?: boolean;
 }): ServerDataQueryMeta {
   return {
     serverData: {
@@ -150,6 +157,7 @@ export function checkoutDiffPushRoute(input: {
       subscriptionId: input.subscriptionId,
       cwd: input.cwd,
       compare: input.compare,
+      firstScreenOnly: input.firstScreenOnly === true,
     },
   };
 }
@@ -354,20 +362,48 @@ function reconcileCheckoutDiffSubscriptions(input: {
       head: mode === "base" ? { kind: "rev", rev: "HEAD" } : { kind: "worktree" },
       mergeBase: mode !== "uncommitted",
       ignoreWhitespace,
+      ...(desired.firstScreenOnly ? { firstScreenOnly: true } : {}),
     });
     const registration = { ...desired, subscription };
     input.active.set(key, registration);
+    const apply = (state: DiffState) => {
+      if (input.active.get(key) !== registration) return;
+      const snapshot = checkoutDiffSnapshot(desired.cwd, state);
+      setCheckoutDiffPayload({
+        activeCheckoutDiffSubscriptions: input.active,
+        queryClient: input.queryClient,
+        serverId: input.serverId,
+        subscriptionId: key,
+        payload: {
+          ...snapshot,
+          files: orderCheckoutDiffFiles(snapshot.files),
+          ...(desired.firstScreenOnly ? { isFirstScreenOnly: true } : {}),
+        },
+      });
+    };
+    let arrivals: DiffState | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let isListAlone = false;
+    const applyArrivals = () => {
+      timer = null;
+      if (arrivals) apply(arrivals);
+      arrivals = null;
+    };
     subscription.subscribe({
       snapshot: (state) => {
-        if (input.active.get(key) !== registration) return;
-        const snapshot = checkoutDiffSnapshot(desired.cwd, state);
-        setCheckoutDiffPayload({
-          activeCheckoutDiffSubscriptions: input.active,
-          queryClient: input.queryClient,
-          serverId: input.serverId,
-          subscriptionId: key,
-          payload: { ...snapshot, files: orderCheckoutDiffFiles(snapshot.files) },
-        });
+        if (state.phase !== "loading") {
+          arrivals = null;
+          apply(state);
+          return;
+        }
+        // One screen update takes every file that came in the same frame. A timer, not an animation
+        // frame: a hidden page gets no frames.
+        arrivals = state;
+        const hasFiles = state.files.length > 0;
+        if (timer !== null && !(isListAlone && hasFiles)) return;
+        if (timer !== null) clearTimeout(timer);
+        isListAlone = !hasFiles;
+        timer = setTimeout(applyArrivals, hasFiles ? FRAME_MS : FIRST_FILE_MS);
       },
       update: () => {},
       error: (error) => {
@@ -521,7 +557,8 @@ function getActiveServerDataRoute(
     .map((observer) => getServerDataRoute({ meta: observer.options.meta }))
     .filter((route): route is ServerDataRoute => route !== null);
   if (observerRoutes.length > 0) {
-    return observerRoutes.find((route) => route.enabled && route.serverId === serverId) ?? null;
+    const wanted = observerRoutes.filter((route) => route.enabled && route.serverId === serverId);
+    return wanted.find((route) => !isFirstFileRoute(route)) ?? wanted[0] ?? null;
   }
   const route = getServerDataRoute(query);
   if (route) {
@@ -532,6 +569,10 @@ function getActiveServerDataRoute(
     queryKey: query.queryKey,
     serverId,
   });
+}
+
+function isFirstFileRoute(route: ServerDataRoute): boolean {
+  return route.domain === "checkoutDiff" && route.firstScreenOnly;
 }
 
 function getActiveRouteForQueryKey(input: {
@@ -649,6 +690,7 @@ function readServerDataRoute(value: Record<string, unknown>): ServerDataRoute | 
       subscriptionId,
       cwd,
       compare,
+      firstScreenOnly: value.firstScreenOnly === true,
     };
   }
 
@@ -702,7 +744,8 @@ function areCheckoutDiffRoutesEqual(
     left.cwd === right.cwd &&
     left.compare.mode === right.compare.mode &&
     left.compare.baseRef === right.compare.baseRef &&
-    left.compare.ignoreWhitespace === right.compare.ignoreWhitespace
+    left.compare.ignoreWhitespace === right.compare.ignoreWhitespace &&
+    left.firstScreenOnly === right.firstScreenOnly
   );
 }
 

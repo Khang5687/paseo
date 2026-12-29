@@ -9,6 +9,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTriggerButton,
 } from "@/components/ui/dropdown-menu";
+import { MESSAGE_ACTION_SLOP, useTouchSlop } from "@/components/ui/touch-slop";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
@@ -92,6 +93,7 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
   const [isOpen, setIsOpen] = useState(false);
   const [pendingTarget, setPendingTarget] = useState<AssistantForkTarget | null>(null);
   const isLocked = pendingTarget !== null;
+  const touchSlop = useTouchSlop(MESSAGE_ACTION_SLOP);
 
   const handleOpenChange = useCallback(
     (next: boolean) => {
@@ -135,13 +137,17 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
         onPress={handleTriggerPress}
         open={isOpen}
         style={triggerStyle}
+        hitSlop={touchSlop.hitSlop}
         testID={`${testID}-trigger`}
       >
         {({ hovered, open }) => (
-          <ThemedSplit
-            size={ICON_SIZE.sm}
-            uniProps={hovered || open ? foregroundColorMapping : foregroundMutedColorMapping}
-          />
+          <>
+            <ThemedSplit
+              size={ICON_SIZE.sm}
+              uniProps={hovered || open ? foregroundColorMapping : foregroundMutedColorMapping}
+            />
+            {touchSlop.area}
+          </>
         )}
       </DropdownMenuTriggerButton>
     </View>

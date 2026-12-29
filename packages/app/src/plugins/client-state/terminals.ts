@@ -1,6 +1,7 @@
 import type { PluginTerminalSnapshot } from "@getpaseo/plugin";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { TerminalsChanged } from "@getpaseo/protocol/messages";
+import { terminalNameLabel } from "@/code-run/run-name";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { entityRefs } from "./refs";
 import type { PluginTerminalsSource } from "./source";
@@ -43,7 +44,7 @@ export function createPluginTerminalsSource(hosts: TerminalHostsSource): PluginT
         if (!terminal.workspaceId) return [];
         const ref = entityRefs.terminal(hostId, terminal.id);
         const workspace = entityRefs.workspace(hostId, terminal.workspaceId);
-        const title = terminal.title ?? terminal.name;
+        const title = terminal.title ?? terminalNameLabel(terminal.name);
         const createdAt = terminal.createdAt ?? null;
         const isScript = terminal.isScript === true;
         const cached = previous.get(terminal.id);

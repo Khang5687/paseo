@@ -13,6 +13,16 @@ export class AgentNotFoundError extends Error {
   }
 }
 
+/**
+ * Agents a background history read loaded and means to close again. `wanted` turns true when
+ * anything else asks for the agent before the read finishes, so the read leaves it open.
+ */
+const backgroundReads = new Map<string, { wanted: boolean }>();
+
+function markWanted(agentId: string): void {
+  const read = backgroundReads.get(agentId);
+  if (read) read.wanted = true;
+}
 export type AgentLoaderManager = Pick<
   AgentManager,
   "ensureAgentInitialized" | "getAgent" | "loadAgentFromRecord"
@@ -48,12 +58,35 @@ export interface LoadAgentHistoryDeps extends EnsureAgentLoadedDeps {
 }
 
 /**
+ * Resolves an agent for reading its history only when the host already holds that history. Nothing
+ * starts, and a background read of the chat still closes what it loaded.
+ */
+export async function findStoredAgentHistory(
+  agentId: string,
+  deps: Pick<LoadAgentHistoryDeps, "agentManager" | "agentStorage">,
+): Promise<AgentHistorySource | null> {
+  const live = deps.agentManager.getAgent(agentId);
+  if (live) return { kind: "live", agent: live };
+  const record = await deps.agentStorage.get(agentId);
+  if (!record || !(await deps.agentManager.hasStoredHistory(agentId))) return null;
+  return { kind: "stored", record };
+}
+
+/**
  * Resolves an agent for reading its history. A loaded agent is read live. A stored agent whose
  * history the timeline holds is read without resuming its provider, so it reads even when its
  * provider is no longer available. Otherwise the provider is resumed, which imports its history
  * and requires the provider.
  */
 export async function loadAgentHistory(
+  agentId: string,
+  deps: LoadAgentHistoryDeps,
+): Promise<AgentHistorySource> {
+  markWanted(agentId);
+  return await resolveAgentHistory(agentId, deps);
+}
+
+async function resolveAgentHistory(
   agentId: string,
   deps: LoadAgentHistoryDeps,
 ): Promise<AgentHistorySource> {
@@ -65,7 +98,37 @@ export async function loadAgentHistory(
   if (await deps.agentManager.hasStoredHistory(agentId)) {
     return { kind: "stored", record };
   }
-  return { kind: "live", agent: await ensureAgentLoaded(agentId, deps) };
+  return { kind: "live", agent: await loadAgent(agentId, deps) };
+}
+
+/**
+ * Reads an old chat's history into the timeline in the background, then closes the runtime the
+ * read loaded. A chat that was already loaded or loading, or that anything else asked for while
+ * the read held it (the owner opening it, say), stays open.
+ */
+export async function readHistoryInBackground(
+  agentId: string,
+  deps: LoadAgentHistoryDeps & {
+    agentManager: LoadAgentHistoryDeps["agentManager"] &
+      Pick<AgentManager, "closeAgent" | "isAgentInitializing">;
+  },
+): Promise<void> {
+  const owned =
+    deps.agentManager.getAgent(agentId) === null &&
+    !deps.agentManager.isAgentInitializing(agentId) &&
+    !backgroundReads.has(agentId);
+  const read = { wanted: false };
+  if (owned) backgroundReads.set(agentId, read);
+  try {
+    await resolveAgentHistory(agentId, deps);
+    if (!owned || read.wanted) return;
+    const agent = deps.agentManager.getAgent(agentId);
+    if (agent && agent.lifecycle !== "running") {
+      await deps.agentManager.closeAgent(agentId);
+    }
+  } finally {
+    if (owned) backgroundReads.delete(agentId);
+  }
 }
 
 export type AgentCommandsResult =
@@ -139,6 +202,14 @@ export async function loadAgentCommands(
 }
 
 export async function ensureAgentLoaded(
+  agentId: string,
+  deps: EnsureAgentLoadedDeps | EnsureInteractiveAgentLoadedDeps,
+): Promise<ManagedAgent> {
+  markWanted(agentId);
+  return await loadAgent(agentId, deps);
+}
+
+async function loadAgent(
   agentId: string,
   deps: EnsureAgentLoadedDeps | EnsureInteractiveAgentLoadedDeps,
 ): Promise<ManagedAgent> {

@@ -2,6 +2,8 @@ import { useRef } from "react";
 import { useRouter } from "expo-router";
 import { useActionHandler, useActionRegistry } from "@/actions";
 import { getDisplayPlatform, useKeybindings } from "@/keyboard";
+import { returnFocusToMessageBox } from "@/keyboard/focus-return";
+import { isWeb } from "@/constants/platform";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import {
   useGetCurrentRouteLocation,
@@ -13,8 +15,21 @@ import {
   navigateToLastWorkspace,
   navigateToWorkspace,
 } from "@/stores/navigation-active-workspace-store";
+import { useAgentListOverlays } from "@/shell-layout/provider";
+import { usePanelStore } from "@/stores/panel-store";
+import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { triggerWorkspaceSwitcherCycle } from "@/workspace-switcher";
+import { selectOpenWorkspaceAgentIds } from "@/screens/workspace/visible-agent-ids";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import {
+  focusWaitingBox,
+  forgetWaitingBox,
+  isInWaitingBox,
+  isWaitingBoxHere,
+} from "@/waiting-focus";
+import { findWaitingStops } from "@/waiting-focus/find";
 import { type AppShell, createAppShellRuns, returnFromSettings } from "./app-shell-runs";
+import { useGoToMessageBox } from "./message-box";
 import { useCoreActionRuns } from "./provider";
 import { getWorkspaceSwitcherReleaseModifier } from "./workspace-keys";
 
@@ -69,6 +84,7 @@ export function useAppShellActions({
   const getRouteLocation = useGetCurrentRouteLocation();
   const router = useRouter();
   const openProjectPicker = useOpenAddProject();
+  const listOverlays = useAgentListOverlays();
   const pendingJumpRef = useRef<PendingWorkspaceJump | null>(null);
 
   useSubscribeRouteLocation(() => {
@@ -113,6 +129,16 @@ export function useAppShellActions({
       }
       navigateToWorkspace(target);
     },
+    findWaitingStops,
+    agentIdsOnScreen: (workspace) =>
+      selectOpenWorkspaceAgentIds(useWorkspaceLayoutStore.getState(), workspace, {
+        focusedPaneOnly: true,
+      }),
+    boxesTakeKeyboard: isWeb,
+    isWaitingBoxHere,
+    isInWaitingBox,
+    focusWaitingBox: (box) => focusWaitingBox(box, returnFocusToMessageBox),
+    forgetWaitingBox,
     navigateToLastWorkspace,
     cycleWorkspaceSwitcher: (delta) => {
       const currentWorkspace = readSelectedWorkspace();
@@ -127,11 +153,16 @@ export function useAppShellActions({
       void openProjectPicker();
     },
     toggleAgentList,
+    showSidebarProject: (projectViewKey) => {
+      useSidebarViewStore.getState().showOnlyProject(projectViewKey);
+      usePanelStore.getState().openAgentListForLayout({ isCompact: listOverlays });
+    },
     cycleTheme,
     dispatch: (actionId) => actions.dispatch(actionId),
   };
 
   useCoreActionRuns(createAppShellRuns(shell));
+  useGoToMessageBox(shell);
 
   // Escape on desktop Settings goes back to the workspace. The composers that
   // stay mounted under it take no keys, so this is the only handler left.

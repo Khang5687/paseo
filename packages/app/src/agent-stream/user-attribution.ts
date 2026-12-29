@@ -1,4 +1,4 @@
-import type { AccessAccountSummary } from "@getpaseo/protocol/access";
+import { isServiceAccount, type AccessAccountSummary } from "@getpaseo/protocol/access";
 import {
   isUnreconciledLocalUserMessage,
   type ResolvedAuthor,
@@ -90,7 +90,7 @@ function indexAccounts(accounts: UserAttributionInput["accounts"]): ListedAccoun
   return {
     accounts,
     byId: new Map(accounts?.map((account) => [account.id, account])),
-    people: accounts?.filter((account) => !account.service).length ?? 0,
+    people: accounts?.filter((account) => !isServiceAccount(account)).length ?? 0,
   };
 }
 

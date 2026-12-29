@@ -33,7 +33,9 @@ import { RenderProfile } from "@/utils/render-profiler";
 import { useWorkspaceRef, useWorkspaceScreenModel } from "@/workspace/context";
 
 export interface SplitPanesProps {
-  layout: WorkspaceLayout;
+  /** `null` until the workspace's tabs are known. One pane then shows `placeholder`. */
+  layout: WorkspaceLayout | null;
+  placeholder: ReactNode;
   isWorkspaceFocused: boolean;
   focusModeEnabled: boolean;
   compact: boolean;
@@ -47,7 +49,8 @@ export interface SplitPanesProps {
  * and whether one pane or the column above them carries the workspace header.
  */
 export function SplitPanes({
-  layout,
+  layout: knownLayout,
+  placeholder,
   isWorkspaceFocused,
   focusModeEnabled,
   compact,
@@ -58,6 +61,7 @@ export function SplitPanes({
   const { key: workspaceKey } = useWorkspaceRef();
   const { commands } = useWorkspaceScreenModel();
   const windowChromeCorners = useWindowChromeCorners();
+  const layout = useMemo(() => knownLayout ?? createDefaultLayout(), [knownLayout]);
   const [maximizedPane, setMaximizedPane] = useState<{
     workspaceKey: string;
     paneId: string;
@@ -148,6 +152,7 @@ export function SplitPanes({
         renderMainHeader={renderMainHeader}
         renderCompactHeader={renderCompactHeader}
         availableWidth={availableWidth}
+        placeholder={placeholder}
         maximized={paneId === effectiveMaximizedPaneId}
         canMaximize={canMaximize}
         onToggleMaximized={handleTogglePaneMaximized}
@@ -161,6 +166,7 @@ export function SplitPanes({
       panesShareWorkspaceHeader,
       renderMainHeader,
       renderCompactHeader,
+      placeholder,
       effectiveMaximizedPaneId,
       canMaximize,
       handleTogglePaneMaximized,

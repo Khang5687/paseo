@@ -1,0 +1,9 @@
+{
+  "pr": 328,
+  "title": "fix(app): keep quiet speech in Android voice capture and trace what it used",
+  "tests": [
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/app/src/voice/voice-runtime.test.ts",
+    "packages/app/src/screens/settings/voice/phone-capture-section.browser.test.tsx"
+  ]
+}

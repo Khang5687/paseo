@@ -1,0 +1,5 @@
+{
+  "pr": 510,
+  "title": "fix(scripts): the quick type check fails no package for another one's code",
+  "tests": ["scripts/fork-typecheck.test.mjs"]
+}

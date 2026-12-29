@@ -16,7 +16,7 @@ import {
 } from "./derive-route-location";
 import {
   findFocusedHostWorkspaceRoute,
-  findStackKeyWithRoute,
+  findStackWithRoute,
   hostWorkspaceRouteParams,
   type HostWorkspaceRouteParams,
 } from "./host-stack";
@@ -127,11 +127,11 @@ function createSameHostNavigation(container: NavigationContainer): SameHostNavig
     if (!recording) return;
     // Cleared first, so the dispatch below passes the guards.
     pending = null;
-    const mountedStackKey = findStackKeyWithRoute(
+    const mountedStack = findStackWithRoute(
       readRootState(),
       (route) => route.key === recording.routeKey,
     );
-    if (mountedStackKey !== recording.hostStackKey) return;
+    if (mountedStack?.key !== recording.hostStackKey) return;
     container.dispatch(replaceParams(recording));
     for (const listener of Array.from(listeners)) listener.onRecorded(recording.workspace);
   }

@@ -18,6 +18,12 @@ export interface EditingTextInputHandle {
     options?: ReplaceTextOptions,
   ): void;
   setSelection(selection: { start: number; end: number }): void;
+  /**
+   * A soft keyboard can still hold the last letter of what he sends. Call this first, then
+   * `blur()` or `reset()` as usual: the promise gives the text with that letter in it. Null when
+   * nothing can be late. Only the native input has it.
+   */
+  finishWord?(pressedAt: number): Promise<string> | null;
   /** Clear the editor and reset its intrinsic layout, preserving focus intent. */
   reset(): void;
   getNativeRef(): unknown;

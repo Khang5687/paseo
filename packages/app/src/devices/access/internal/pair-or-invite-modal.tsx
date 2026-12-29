@@ -13,6 +13,7 @@ import {
   type SheetHeader,
 } from "@/components/adaptive-modal-sheet";
 import { SettingsCard, SettingsChoiceRow } from "@/components/settings";
+import { SheetActions } from "@/components/sheet-actions";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ALERT_ICON_SIZE, CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
@@ -46,6 +47,8 @@ const EXPIRY_KEYS: Record<InviteExpiry["unit"], string> = {
 const CONNECT_SNAP_POINTS: string[] = ["72%", "92%"];
 // A product name, the same in every language.
 const TAILSCALE_LABEL = "Tailscale";
+// A command, the same in every language. `owner` is the owner account's id on every host.
+const PAIR_COMMAND = "paseo access invite --add-device owner";
 const ROLES: readonly InviteRole[] = ["collaborator", "owner"];
 const ROLE_LABEL_KEYS: Record<InviteRole, string> = {
   collaborator: "devices.access.roleCollaborator",
@@ -127,7 +130,7 @@ function PairOrInviteSheet({
             testID="pair-or-invite-error"
           />
         ) : null}
-        <View style={styles.footerActions}>
+        <SheetActions>
           <Button
             variant="secondary"
             onPress={onClose}
@@ -145,7 +148,7 @@ function PairOrInviteSheet({
           >
             {busy ? t("devices.invite.creating") : t("devices.invite.create")}
           </Button>
-        </View>
+        </SheetActions>
       </View>
     );
   } else {
@@ -159,7 +162,7 @@ function PairOrInviteSheet({
             testID="pair-or-invite-error"
           />
         ) : null}
-        <View style={styles.footerActions}>
+        <SheetActions>
           <Button variant="secondary" onPress={onClose} testID="pair-or-invite-done">
             {t("devices.invite.done")}
           </Button>
@@ -173,7 +176,7 @@ function PairOrInviteSheet({
               {t("devices.invite.createNew")}
             </Button>
           ) : null}
-        </View>
+        </SheetActions>
       </View>
     );
   }
@@ -454,6 +457,7 @@ function shareHintText(linkKind: InviteLinkKind, recipient: string | null, t: TF
 }
 
 function submitErrorMessage(error: InviteSubmitError, t: TFunction): string {
+  if (error.kind === "noAccount") return t("devices.invite.noAccount", { command: PAIR_COMMAND });
   if (error.kind === "noLink") return t("devices.invite.noLink");
   if (error.kind === "connectionLost") return t("devices.invite.createConnectionLost");
   return error.message || t("devices.invite.createFailed");
@@ -544,12 +548,6 @@ const styles = StyleSheet.create((theme) => ({
   footer: {
     flex: 1,
     gap: theme.spacing[3],
-  },
-  footerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    gap: theme.spacing[2],
   },
   form: {
     gap: theme.spacing[4],

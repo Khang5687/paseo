@@ -30,11 +30,22 @@ export function claudeProjectDirSync(cwd: string, options?: ClaudeProjectDirOpti
   return join(projectsRoot, encode(canonical));
 }
 
+// Where Claude Code writes the transcript of a session it started in `cwd`.
+export async function claudeExpectedTranscriptPath(input: {
+  cwd: string;
+  sessionId: string;
+  configDir?: string;
+}): Promise<string> {
+  const projectDir = await claudeProjectDir(input.cwd, { configDir: input.configDir });
+  return join(projectDir, `${input.sessionId}.jsonl`);
+}
+
 // Claude Code resumes a session by id from any working directory and keeps appending to the
 // transcript in the project folder where the session started. That folder differs from the
 // one `cwd` encodes to when the project moved, the daemon migrated, or Claude Code sees the
 // cwd under another name (a Windows binary under WSL). Returns the expected path when no
-// transcript exists anywhere.
+// transcript exists anywhere. A miss reads every folder under `projects`, which takes seconds
+// on a large config dir.
 export async function claudeTranscriptPath(input: {
   cwd: string;
   sessionId: string;
@@ -42,7 +53,7 @@ export async function claudeTranscriptPath(input: {
 }): Promise<string> {
   const options = { configDir: input.configDir };
   const fileName = `${input.sessionId}.jsonl`;
-  const expected = join(await claudeProjectDir(input.cwd, options), fileName);
+  const expected = await claudeExpectedTranscriptPath(input);
   if (await exists(expected)) {
     return expected;
   }

@@ -1,6 +1,7 @@
 import { Image } from "react-native";
 import { isWeb } from "@/constants/platform";
 import { useMemo, useEffect, useId, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocalQueries } from "@/data/query";
 import { createAssistantImageFileAcquisition } from "@/assistant-image/file-acquisition";
 import {
@@ -22,17 +23,21 @@ import {
 } from "./source";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
 import { useMarkdownOccurrenceContext } from "./occurrence-context";
+import type { MarkdownImageSizes } from "./image-sizes";
+import type { RasterImageDimensions } from "@/assistant-image/raster-dimensions";
 
 interface AcquiredMarkdownImage {
   uri: string;
   attachment: AttachmentMetadata;
   preDecoded: boolean;
+  size?: RasterImageDimensions;
 }
 
 const MAX_DECODED_IMAGE_URLS = 256;
 const MAX_DECODED_CACHE_KEY_LENGTH = 4096;
 const decodedImageUrls = new Set<string>();
 const EMPTY_IMAGE_SOURCES: Record<string, string> = Object.freeze({});
+const EMPTY_IMAGE_SIZES: MarkdownImageSizes = new Map();
 
 function rememberDecodedImageUrl(uri: string): void {
   if (uri.length > MAX_DECODED_CACHE_KEY_LENGTH) return;
@@ -84,6 +89,13 @@ export interface MarkdownImageContext {
   itemTimestampMs?: number;
 }
 
+const MAX_READ_RETRIES = 3;
+
+/** The host answers a read of a missing file with Node's own error text. Asking again is no use. */
+function shouldRetryRead(failures: number, error: Error): boolean {
+  return failures < MAX_READ_RETRIES && !error.message.startsWith("ENOENT");
+}
+
 export interface MarkdownSourceLinks {
   commandNames?: ReadonlySet<string>;
   forgeReferencePattern?: string;
@@ -99,6 +111,10 @@ export interface ResolvedMarkdownSource {
   isBuiltInLink: PreparedMarkdownSource["isBuiltInLink"];
   builtInLinkPattern: PreparedMarkdownSource["builtInLinkPattern"];
   imageSources: Record<string, string>;
+  /** The size in the file of each picture on show, by its URL. */
+  imageSizes: MarkdownImageSizes;
+  /** Native: every picture on show has a size in its file, so the library can fit each box. */
+  measuredPictures: boolean;
 }
 
 export function usePreparedMarkdownSource(
@@ -144,6 +160,8 @@ export function finalizeImageFreeMarkdownSource(
     isBuiltInLink: prepared.isBuiltInLink,
     builtInLinkPattern: prepared.builtInLinkPattern,
     imageSources: EMPTY_IMAGE_SOURCES,
+    imageSizes: EMPTY_IMAGE_SIZES,
+    measuredPictures: false,
   };
 }
 
@@ -155,6 +173,7 @@ export function useResolvedMarkdownImages(
   occurrence?: string,
   options?: { ephemeral?: boolean },
 ): ResolvedMarkdownSource {
+  const { t } = useTranslation();
   const ownOccurrence = useId();
   const occurrenceContext = useMarkdownOccurrenceContext();
   const explicitOccurrence = occurrence ?? occurrenceContext.occurrenceKey;
@@ -210,15 +229,16 @@ export function useResolvedMarkdownImages(
         immutableWhen: () => true,
         dataShape: "value" as const,
         gcTime: 0,
+        retry: context.client ? shouldRetryRead : false,
         ...(cached !== undefined ? { initialData: cached } : {}),
         queryFn: async () => {
           if (!acquisition) throw new Error("No image acquisition");
           return targetCache.acquire(
             acquisition.key,
             async () => {
-              const { attachment, preDecoded } = await acquisition.locate();
+              const { attachment, preDecoded, size } = await acquisition.locate();
               const uri = await resolveAttachmentPreviewUrl(attachment);
-              return { attachment, uri, preDecoded };
+              return { attachment, uri, preDecoded, size };
             },
             isEphemeral ? occurrenceKey : undefined,
           );
@@ -226,10 +246,9 @@ export function useResolvedMarkdownImages(
       };
     }),
   );
-  const retainedEntries = results.flatMap((result, index) => {
+  const retainedEntries = results.flatMap(({ data: value }, index) => {
     const acquisition = acquisitions[index];
-    if (!result.data || !acquisition) return [];
-    return [{ key: acquisition.key, value: result.data, acquisition }];
+    return value && acquisition ? [{ key: acquisition.key, value, acquisition }] : [];
   });
   const retainedSignature = retainedEntries
     .map((entry) => `${entry.key}\0${entry.value.uri}`)
@@ -250,18 +269,27 @@ export function useResolvedMarkdownImages(
     }
     for (const { acquisition, value } of retainedEntriesRef.current) {
       acquisition.seedSnapshot?.(
-        { attachment: value.attachment, preDecoded: value.preDecoded },
+        { attachment: value.attachment, preDecoded: value.preDecoded, size: value.size },
         itemTimestampMs,
       );
     }
   }, [itemTimestampMs, retainedSignature]);
   const resolved = new Map<string, string>();
-  const preDecodedFlags = sources.map(
-    (_source, index) => results[index]?.data?.preDecoded === true,
-  );
+  const preDecodedFlags = results.map((result) => result.data?.preDecoded === true);
   results.forEach((result, index) => {
     if (result.data) resolved.set(sources[index]!, result.data.uri);
   });
+  const imageSizes: MarkdownImageSizes = useMemo(
+    () =>
+      new Map(
+        retainedEntriesRef.current.flatMap(({ value }) =>
+          value.size ? [[value.uri, value.size] as const] : [],
+        ),
+      ),
+    // The signature names every entry by its URL, and a URL's file never changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [retainedSignature],
+  );
   const displayUrls = sources.map(
     (source) =>
       resolved.get(source) ?? (/^(https?:|data:|blob:)/i.test(source) ? source : undefined),
@@ -311,8 +339,31 @@ export function useResolvedMarkdownImages(
     sources.filter((_source, index) => statuses[index] === "unavailable"),
   );
   const pendingImages = new Set(sources.filter((_source, index) => statuses[index] === "pending"));
+  // An image Paseo tried to show and could not. One it never asks for, such as a path in Markdown
+  // that belongs to no host, stays its alt text.
+  const failedImages = new Set(
+    sources.filter(
+      (_source, index) =>
+        (context.client != null && results[index].isError) ||
+        (!preDecodedFlags[index] && decoded[index].isError),
+    ),
+  );
+  const describeMissing = ({ source, alt }: { source: string; alt: string }) => {
+    if (!failedImages.has(source)) return alt;
+    const label = alt.trim();
+    return label
+      ? t("agentStream.pictureNotFound.named", { label })
+      : t("agentStream.pictureNotFound.unnamed");
+  };
   return {
-    markdown: prepared.render(resolved, unavailableImages, pendingImages),
+    imageSizes,
+    measuredPictures:
+      !isWeb &&
+      imageSizes.size > 0 &&
+      statuses.every(
+        (status, index) => status === "unavailable" || results[index].data?.size !== undefined,
+      ),
+    markdown: prepared.render(resolved, unavailableImages, pendingImages, describeMissing),
     linkRecognition: prepared.linkRecognition,
     linkSource: prepared.linkSource,
     isBuiltInLink: prepared.isBuiltInLink,

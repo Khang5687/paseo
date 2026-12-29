@@ -162,6 +162,22 @@ describe("notification-preferences", () => {
     );
   });
 
+  it("lets a finished reply that asks something follow the needs-input switch", () => {
+    const only = (events: Partial<NotificationPreferences["events"]>): NotificationPreferences => ({
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      events: {
+        ...DEFAULT_NOTIFICATION_PREFERENCES.events,
+        agentPermission: false,
+        agentFinished: false,
+        ...events,
+      },
+    });
+    const question = { kind: "agent", reason: "finished", question: true } as const;
+
+    expect(shouldDeliverNotification(only({ agentPermission: true }), question)).toBe(true);
+    expect(shouldDeliverNotification(only({ agentFinished: true }), question)).toBe(false);
+  });
+
   it("blocks all plugins when plugins.enabled is false while still respecting built-in event toggles", () => {
     const prefs: NotificationPreferences = {
       enabled: true,

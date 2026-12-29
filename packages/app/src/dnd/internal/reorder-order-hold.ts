@@ -280,6 +280,31 @@ export function expireReorderHold(
   };
 }
 
+interface HeldMove<T> {
+  key: string;
+  rows: readonly T[];
+}
+
+/** The rows of the pick-up while a row is moved, for `SortableListProps.keepsMoveOnDataChange`. */
+export function useRowsDuringMove<T>(
+  data: readonly T[],
+  keyExtractor: (item: T, index: number) => string,
+) {
+  const [move, setMove] = useState<HeldMove<T> | null>(null);
+  const holdRows = useCallback((key: string | null, rows: readonly T[]) => {
+    setMove((prev) => {
+      if (key === null) return null;
+      return prev?.key === key ? prev : { key, rows };
+    });
+  }, []);
+  const rows = useMemo(
+    () =>
+      move && data.some((item, index) => keyExtractor(item, index) === move.key) ? move.rows : data,
+    [data, keyExtractor, move],
+  );
+  return { rows, holdRows };
+}
+
 export function useReorderOrderHold<T>({
   data,
   keyExtractor,

@@ -34,10 +34,12 @@ import {
 } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { createWorkspaceAgentVisibilitySelector } from "@/workspace-tabs/agent-visibility";
+import { isWorkspaceBuilt } from "@/screens/workspace/built-workspaces";
 import { selectVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import type { WorkspaceRef } from "@/workspace/ref";
 import { SettledPanelContext } from "./settled-panel";
+import { publishSwitchActivity, runAfterActiveSwitch } from "./switch-activity";
 import { subscribeMobilePanelSelection } from "./selection";
 import {
   SWITCH_SPINNER_DELAY_MS,
@@ -145,6 +147,8 @@ export function WorkspaceSwitchProvider({
   const { controller } = runtime;
   const settled = useContext(SettledPanelContext);
 
+  useLayoutEffect(() => publishSwitchActivity(controller), [controller]);
+
   useLayoutEffect(() => {
     const stopSelection = subscribeMobilePanelSelection(controller.select);
     const stopSettlement = settled.subscribe(controller.select);
@@ -222,6 +226,7 @@ export function useWorkspaceSwitchCommand(): WorkspaceSwitchCommand {
       },
       workspaceExists: ({ serverId, workspaceId }) =>
         selectWorkspaceExists(useSessionStore.getState(), serverId, workspaceId),
+      isWorkspaceBuilt: ({ serverId, workspaceId }) => isWorkspaceBuilt(serverId, workspaceId),
       navigateToWorkspace: ({ serverId, workspaceId }) => {
         navigateToWorkspace({ serverId, workspaceId });
       },
@@ -257,7 +262,7 @@ export function useRelinquishWorkspaceSwitch(): (workspace: WorkspaceRef) => voi
  * Returns a stable reader for whether any compact native workspace switch is active.
  * Never subscribes the caller to switch state.
  */
-function useGetIsWorkspaceSwitchActive(): () => boolean {
+export function useGetIsWorkspaceSwitchActive(): () => boolean {
   const controller = useContext(SwitchContext)?.controller ?? null;
   return useCallback(() => controller?.isActive() ?? false, [controller]);
 }
@@ -266,7 +271,7 @@ function useGetIsWorkspaceSwitchActive(): () => boolean {
  * Returns a stable subscriber notified whenever compact native workspace switch activity flips
  * between idle and active.
  */
-function useSubscribeToWorkspaceSwitchActivity(): (listener: () => void) => () => void {
+export function useSubscribeToWorkspaceSwitchActivity(): (listener: () => void) => () => void {
   const controller = useContext(SwitchContext)?.controller ?? null;
   return useCallback(
     (listener: () => void) =>
@@ -304,23 +309,8 @@ export function AfterWorkspaceSwitch({
  * runner returns drops work that has not run. Never subscribes the caller to switch state.
  */
 export function useRunAfterWorkspaceSwitch(): (work: () => void) => () => void {
-  const subscribe = useSubscribeToWorkspaceSwitchActivity();
-  const getIsActive = useGetIsWorkspaceSwitchActive();
-  return useCallback(
-    (work: () => void) => {
-      if (!getIsActive()) {
-        work();
-        return noopUnsubscribe;
-      }
-      const stop = subscribe(() => {
-        if (getIsActive()) return;
-        stop();
-        work();
-      });
-      return stop;
-    },
-    [subscribe, getIsActive],
-  );
+  const controller = useContext(SwitchContext)?.controller ?? null;
+  return useCallback((work: () => void) => runAfterActiveSwitch(work, controller), [controller]);
 }
 
 /** The same wait as a promise, for a read that is already asynchronous. */

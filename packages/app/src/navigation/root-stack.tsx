@@ -31,9 +31,17 @@ export const PROTECTED_ROOT_SCREENS = [
   "sessions",
   "schedules",
   "plugins/index",
+  "notes",
+  "needs-you",
+  "board",
+  "project",
+  "spend",
+  "saved/index",
+  "saved/file",
 ] as const;
 
 export const UNPROTECTED_ROOT_SCREENS = [
+  "+not-found",
   "h/[serverId]",
   "plugins/hosts/[serverId]/[pluginId]/index",
   "plugins/hosts/[serverId]/[pluginId]/[screenId]",

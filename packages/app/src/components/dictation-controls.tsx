@@ -1,4 +1,4 @@
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import X from "lucide-react-native/icons/x";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
@@ -20,6 +20,8 @@ interface DictationOverlayProps {
   volume: number;
   duration: number;
   status: DictationStatus;
+  /** Why it failed. A toast is gone by the time the user returns to the chat, or reopens the app. */
+  failureReason?: string | null;
   onCancel: () => void;
   onAccept: () => void;
   onAcceptAndSend: () => void;
@@ -30,12 +32,13 @@ interface DictationOverlayProps {
 
 /**
  * Fills the composer while a recording is captured, transcribed or waiting on a decision. It holds
- * controls only, at one size. `DictationToasts` says what went wrong.
+ * controls only, at one size, and grows only for the reason of a failure.
  */
 export function DictationOverlay({
   volume,
   duration,
   status,
+  failureReason,
   onCancel,
   onAccept,
   onAcceptAndSend,
@@ -63,8 +66,15 @@ export function DictationOverlay({
         <ThemedX uniProps={onAccentIconMapping} strokeWidth={2.5} />
       </DictationButton>
 
-      <View style={styles.center}>
-        <DictationReadout status={status} volume={volume} duration={duration} size="regular" />
+      <View style={styles.middle}>
+        <View style={styles.center}>
+          <DictationReadout status={status} volume={volume} duration={duration} size="regular" />
+        </View>
+        {status.kind === "failed" && failureReason ? (
+          <Text style={styles.failureReason} numberOfLines={3}>
+            {t("message.dictation.transcriptionFailedReason", { reason: failureReason })}
+          </Text>
+        ) : null}
       </View>
 
       <View style={styles.actions}>
@@ -162,13 +172,22 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     width: "100%",
-    height: FOOTER_HEIGHT,
+    minHeight: FOOTER_HEIGHT,
     borderRadius: theme.borderRadius["2xl"],
     paddingHorizontal: theme.spacing[4],
     backgroundColor: theme.colors.accent,
   },
-  center: {
+  middle: {
     flex: 1,
+    minWidth: 0,
+  },
+  failureReason: {
+    paddingVertical: theme.spacing[1],
+    fontSize: theme.fontSize.sm,
+    textAlign: "center",
+    color: theme.colors.accentForeground,
+  },
+  center: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",

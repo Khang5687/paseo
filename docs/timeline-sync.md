@@ -45,7 +45,7 @@ Restored workspace layout is a **release** signal, never a subscription source. 
 
 - **Active-list race:** Active-list reconciliation must never release transcripts; a fresh History fetch can arrive before the active list omits the archived agent.
 - **Retention hooks:** `useAgentStreamTail` only reads. Surfaces rendering transcripts outside the chat panel must call `useMountedAgentTimeline`, or the hidden retention limit will evict them.
-- **Persistence bounds:** Stored chats cap at 200 items and 2 MiB UTF-8 inside the 32 MiB whole-host LRU cache ([data-model.md](data-model.md#replica-row-store)). Drop the range and store a display-only tail instead of slicing items with a stale range. Unreconciled local submissions are never persisted.
+- **Persistence bounds:** Stored chats cap at 200 items and 2 MiB UTF-8 inside the 64 MiB replica cache ([data-model.md](data-model.md#replica-row-store)). Drop the range and store a display-only tail instead of slicing items with a stale range. Unreconciled local submissions are never persisted.
 - **Sync ownership:** Only the viewed-timeline owner releases draft-create handoff (when catch-up completes, not on the first page).
 
 ## Projected row upserts
@@ -55,3 +55,80 @@ Restored workspace layout is a **release** signal, never a subscription source. 
 - A same-epoch `tail` page with `window.maxSeq <= endCursor` is a display no-op (advances bookkeeping only), except on Reload agent, which replaces the loaded history.
 - A newer `tail` page merges only if it reaches back to the first loaded row. Otherwise, or on an epoch change, it replaces the loaded history atomically: an earlier row may have changed, and no later `after` read would bring the change.
 - Provider child transcripts require `features.projectedSubagentTimeline` and use the same row upsert rules.
+
+## In the fork
+
+### When a heartbeat goes out
+
+The host compares the last activity time with its own clock, so a heartbeat goes out when what it reports changes and not on a timer: an app nobody touches sends one every 6 hours, which keeps its push token from lapsing on the host. Only a terminal on screen repeats it, because the host clears a terminal's attention mark when it hears of a viewer.
+
+### One history request per direction
+
+A chat has one history request on the wire per direction. `fetchAgentTimelineOnce` is the only way
+the app asks: the same question joins the open request, and a different one waits for it. When the
+connection drops, the waiting ones fail with the open one, so a reconnect asks once instead of
+adding to a pile. The request may take `TIMELINE_FETCH_TIMEOUT_MS`. A shorter limit asked again for
+a page that was still on its way down a slow link, and the link then carried that page twice.
+
+A fresh read (Reload agent) never joins an open request, but it still waits its turn behind it.
+
+### Opening a chat
+
+An answer of only `current` to a subscribe request waits until a phone's switch to the chat has ended (`whenRevealed`): storing it draws nothing new and would hold the JS thread before the chat is on screen. Only its use waits: the subscription it replaced ends at once, or two would deliver each row twice. A row or page of a chat takes the waiting answer in first, so the row extends a cursor that is already current.
+
+A chat opened from its notification skips that question: it surely has news, so it sends its
+`after` fetch beside the subscribe request and no cursor, which saves a trip to the host. A tap in
+the list keeps the question, also for a chat whose row says it has news: there the page arrived
+while the chat was being built, and the first words came later for it.
+
+That early `after` can read history before the subscription is attached, and a row appended in between reaches neither. After the response, the chat therefore reads once more, after the page it applied. This read waits until the chat is on screen and painted.
+
+After a sign-in the chat on screen hears about the link from the client, not from the next render, and
+asks in the same turn: the app draws itself again there, and that would come first. Its fetch then
+goes out before the subscribe request, because the client first restores the subscriptions it had.
+
+### Footer and send state on a slow link
+
+While the turn footer is held, working dots under an idle agent would claim work that is over, so after `SLOW_MESSAGES_DELAY_MS` a quiet "Loading the reply. Slow connection." line takes their place, and the Updating messages toast steps aside for it.
+
+A message the app sent keeps its turn open until the host has it. Its canonical row is one proof.
+The agent row is the other, and arrives first on a slow link: a `lastUserMessageAt` newer than the
+one the row held at the send means the host took the prompt, so the row's own status counts from
+there on. Without it, a finished agent kept its working dots and Stop button until the history came.
+
+A send can lose its answer after the request left the app: the socket drops, or no reply comes
+before the deadline. The client marks that failure `outcome: "unknown"`, because the host may have
+run the prompt. Handing the text back to the composer then gets it sent twice, so the composer
+keeps the submitted row and, once the host is connected again, asks it: the agent's queue first,
+then the history after the cursor the app had when it sent. Only a message found in neither fails
+the send and goes back to the composer (`packages/app/src/composer/submission/delivery.ts`).
+
+When a tail page replaces the history, a local copy of a send the host already accepted has its host row in older history, so the replacement drops the copy instead of carrying it under later turns. A page with nothing new past the cursor is otherwise discarded, but it still settles a local copy whose host row it holds, because no later page will bring that row again.
+
+### Which chats stay live
+
+- Selective daemons receive the chats the platform's live scope keeps (`TimelineLiveScope` in
+  `viewed-timeline-sync.ts`):
+  - Desktop and browser keep the chats this session has opened, plus any visible agent pane. A chat
+    enters that set the first time the user opens it and leaves when its tab closes, when its
+    transcript is [released](#client-replica-lifetime), or when the session ends. Switching
+    workspaces, evicting a retained view, app backgrounding, and reconnect do not by themselves
+    remove it. Hidden chats update the replica while their retained presentation stays suspended
+    until revealed.
+  - iOS and Android keep only the chats on screen, and none while the app is not active. Each live
+    update is decrypted, parsed and committed, which a phone pays for in battery for chats nobody
+    sees. Showing a chat again catches up from its cached cursor like any reopen. Navigating away
+    ends the catch-up obligation; backgrounding keeps it.
+
+iOS and Android do not try to keep a socket alive in the background: ten seconds after the app leaves the foreground they close host sockets and stop probing, and foregrounding reconnects at once. Push notifications cover attention while the app is away. The policy is `NATIVE_BACKGROUND_POLICY` in `packages/app/src/runtime/host-runtime.ts`.
+
+### Reading ahead
+
+A tap waits for the host when the device lacks the chat's last messages: the chat is new here, or got
+news since it was last shown. `packages/app/src/timeline/read-ahead.ts` fetches those beforehand: one
+chat at a time over all hosts, only while the app is in front and no chat loads, with a share of reads
+and data per hour. A chat that works is read when it settles or asks, because half an answer looks
+finished. A chat that is not in memory gets its page in the replica only; the session store stays as
+it is. It asks with `storedOnly`, so
+the host answers from stored history and never starts the agent. A host without
+`server_info.features.timelineStoredOnly` would start it, so nothing is read ahead there.

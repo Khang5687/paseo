@@ -7,10 +7,12 @@ import type {
   DictationAudioSourceController,
 } from "./audio-source.types";
 import type { DaemonDictationClientSource } from "./daemon-transport-client";
+import type { KeptDictation } from "./kept/store";
 import { createDictationMicrophone } from "./microphone";
 import {
   DictationSession,
   IDLE_DICTATION,
+  type DictationKeeper,
   type DictationNotice,
   type DictationSnapshot,
 } from "./session";
@@ -38,6 +40,19 @@ export interface DictationStoreDeps {
   ) => () => void;
   /** Drafts share their input's key; see `DictationTarget.key`. */
   appendToDraft: (input: { draftKey: string; text: string }) => void;
+  /** Recordings without a transcript, on the device, so closing the app does not lose them. */
+  keptDictations?: {
+    load: (key: string) => Promise<KeptDictation | null>;
+    save: (dictation: Omit<KeptDictation, "savedAt">) => Promise<void>;
+    remove: (key: string) => Promise<void>;
+  };
+}
+
+/** Where a target's recording is kept until it is transcribed or discarded. */
+export interface DictationKeepPlace {
+  /** One per composer, see `keptDictationKey`. */
+  readonly key: string;
+  readonly serverId: string;
 }
 
 /** What is being dictated to. It outlives the composer that shows it. */
@@ -54,6 +69,10 @@ export interface DictationTarget {
   readonly sendsTo: string;
   /** Brings the composer back on screen, or null when nothing leads back to it. */
   readonly open: (() => void) | null;
+  /** The chat dictated to, for the daemon's voice trace. None in a draft, which has no agent yet. */
+  readonly agentId?: string;
+  /** Without it a failed recording lives in memory only. */
+  readonly keep?: DictationKeepPlace;
 }
 
 export interface StartDictationInput {
@@ -138,6 +157,9 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
   }));
   const sessions = new Map<string, DictationSession>();
   const composers = new Map<string, AttachedComposer[]>();
+  /** Every place looked at since the app opened; later recordings there are in `sessions`. */
+  const restoredPlaces = new Set<string>();
+  const restoring = new Map<string, Promise<void>>();
   const noticeListeners = new Set<(notice: DictationNotice) => void>();
   const microphone = createDictationMicrophone({
     createAudioSource: deps.createAudioSource,
@@ -163,6 +185,74 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
       const { [targetKey]: _ended, ...remaining } = sessionsByTargetKey;
       return { sessionsByTargetKey: remaining };
     });
+  }
+
+  function createKeeper({ keep, agentId }: DictationTarget): DictationKeeper | undefined {
+    const { keptDictations } = deps;
+    if (!keep || !keptDictations) {
+      return undefined;
+    }
+    const { key } = keep;
+    return {
+      save: (take) =>
+        void keptDictations.save({ ...take, key, agentId: agentId ?? null }).catch((error) => {
+          console.error("[dictation] Failed to keep the recording on the device", error);
+        }),
+      remove: () =>
+        void keptDictations.remove(key).catch((error) => {
+          console.error("[dictation] Failed to delete the kept recording", error);
+        }),
+    };
+  }
+
+  function createSession({ target, serverId, muteOutput }: StartDictationInput): DictationSession {
+    const targetKey = target.key;
+    const session = new DictationSession({
+      targetKey,
+      agentId: target.agentId,
+      keeper: createKeeper(target),
+      muteOutput,
+      microphone,
+      subscribeClient: (listener) => deps.subscribeHostClient(serverId, listener),
+      saveLocalFile: deps.saveLocalFile,
+      onChange: (next) => {
+        const known = state.getState().sessionsByTargetKey[targetKey];
+        publishSession({ ...next, target: known?.target ?? target });
+      },
+      onNotice: notify,
+      onTranscript: (text, { sendTo }) => deliverTranscript(targetKey, text, sendTo),
+      onEnded: () => removeSession(targetKey),
+    });
+    sessions.set(targetKey, session);
+    return session;
+  }
+
+  async function restoreKept(target: DictationTarget, keep: DictationKeepPlace): Promise<void> {
+    try {
+      const kept = (await deps.keptDictations?.load(keep.key)) ?? null;
+      if (!kept) {
+        return;
+      }
+      if (sessions.has(target.key)) {
+        // Another recording holds the target. The kept one shows the next time a composer attaches.
+        restoredPlaces.delete(keep.key);
+        return;
+      }
+      createSession({ target, serverId: keep.serverId, muteOutput: false }).restore(kept);
+    } catch (error) {
+      console.error("[dictation] Failed to load the kept recording", error);
+    } finally {
+      restoring.delete(keep.key);
+    }
+  }
+
+  function restoreOnce(target: DictationTarget): void {
+    const { keep } = target;
+    if (!keep || !deps.keptDictations || restoredPlaces.has(keep.key)) {
+      return;
+    }
+    restoredPlaces.add(keep.key);
+    restoring.set(keep.key, restoreKept(target, keep));
   }
 
   function findRecipient(targetKey: string): AttachedComposer | undefined {
@@ -210,8 +300,13 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
     getInitialState: state.getInitialState,
     subscribe: state.subscribe,
 
-    async start({ target, serverId, muteOutput }) {
-      const targetKey = target.key;
+    async start(input) {
+      const targetKey = input.target.key;
+      // A kept recording waits on Retry or discard first: a new one would take its place.
+      const kept = input.target.keep && restoring.get(input.target.keep.key);
+      if (kept) {
+        await kept;
+      }
       if (sessions.has(targetKey)) {
         return null;
       }
@@ -219,22 +314,7 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
         notify({ kind: "microphone_busy" });
         return null;
       }
-      const session = new DictationSession({
-        targetKey,
-        muteOutput,
-        microphone,
-        subscribeClient: (listener) => deps.subscribeHostClient(serverId, listener),
-        saveLocalFile: deps.saveLocalFile,
-        onChange: (next) => {
-          const known = state.getState().sessionsByTargetKey[targetKey];
-          publishSession({ ...next, target: known?.target ?? target });
-        },
-        onNotice: notify,
-        onTranscript: (text, { sendTo }) => deliverTranscript(targetKey, text, sendTo),
-        onEnded: () => removeSession(targetKey),
-      });
-      sessions.set(targetKey, session);
-      return session.start();
+      return createSession(input).start();
     },
 
     async confirm(targetKey, { autoSend }) {
@@ -265,6 +345,7 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
       }
       const attached = { ...composer, target };
       setComposers(targetKey, [...(composers.get(targetKey) ?? []), attached]);
+      restoreOnce(target);
       return () =>
         setComposers(
           targetKey,

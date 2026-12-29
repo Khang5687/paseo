@@ -122,7 +122,7 @@ export async function pressBeforeSwitchLands(
         const frameWindow = window as unknown as FrameWindow;
         const shownAtPress = frameWindow.readWorkspaceFrame().workspace;
         const observer = new MutationObserver(() => {
-          if (firstRow.getAttribute("aria-selected") !== "true") return;
+          if (firstRow.getAttribute("aria-current") !== "page") return;
           observer.disconnect();
           if (frameWindow.readWorkspaceFrame().workspace !== shownAtPress) {
             reject(new Error("The first switch landed before the second press"));

@@ -8,6 +8,15 @@
  */
 export const INDICATOR_STEP_MS = 1000 / 30;
 
+// Where the step grid starts on the document timeline. Browsers stamp a frame at a whole number of
+// microseconds, often coarsened to 5 or 100. Each loop works out a step boundary from its own
+// duration, so floating-point rounding can put a boundary that falls exactly on a frame's stamp
+// before that frame for one loop and after it for another: the two then turn over on consecutive
+// frames, and the window draws one more. Every third boundary of a grid from 0 is a whole number of
+// milliseconds and so falls on a stamp. Starting the grid 2.5 µs in keeps every boundary at least
+// a sixth of a microsecond from any stamp, far beyond the rounding.
+export const STEP_GRID_ORIGIN_MS = 0.0025;
+
 /** The whole number of indicator steps closest to `periodMs`, and never fewer than one. */
 export function getIndicatorSteps(periodMs: number): number {
   return Math.max(1, Math.round(periodMs / INDICATOR_STEP_MS));

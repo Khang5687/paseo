@@ -67,8 +67,11 @@ export function useCommandCenterActions(input: {
 export interface CommandCenterActionRunner {
   /** Whether the open Command Center lists `actionId`: the screen beneath it can run it. */
   canDispatch(actionId: string): boolean;
-  /** Runs `actionId` for the screen beneath the Command Center, as its keys would there. */
-  dispatch(actionId: string): void;
+  /**
+   * Runs `actionId` for the screen beneath the Command Center, as its keys would there. Returns
+   * whether something ran.
+   */
+  dispatch(actionId: string): boolean;
 }
 
 /**
@@ -84,9 +87,7 @@ export function useCommandCenterActionRunner(): CommandCenterActionRunner {
     const beneath = { beneath: COMMAND_CENTER_SCOPE };
     return {
       canDispatch: (actionId) => open && actions.canDispatch(actionId, beneath),
-      dispatch: (actionId) => {
-        actions.dispatch(actionId, beneath);
-      },
+      dispatch: (actionId) => actions.dispatch(actionId, beneath),
     };
   }, [actions, open]);
 }

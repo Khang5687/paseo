@@ -6,6 +6,7 @@ import {
   type PluginClientSlashCommand,
 } from "@/plugins/client-slash-commands";
 import type { PromptLanguage } from "@/rich-text";
+import { useHostFeature } from "@/runtime/host-features";
 import { agentCommandsQueryKey } from "./cache";
 import {
   ChatPromptLanguageProvider,
@@ -152,9 +153,13 @@ export function AgentCommandsProvider({
     workspaceId: enabled ? workspaceId : null,
     agentId,
   });
+  const supportsAgentFork = useHostFeature(serverId, "agentFork");
   const liveCatalog = useMemo<PromptCatalog | null>(
-    () => (enabled ? { commands: query.commands, pluginCommands, isDraftContext: false } : null),
-    [enabled, pluginCommands, query.commands],
+    () =>
+      enabled
+        ? { commands: query.commands, pluginCommands, isDraftContext: false, supportsAgentFork }
+        : null,
+    [enabled, pluginCommands, query.commands, supportsAgentFork],
   );
   return (
     <QueryContext.Provider value={enabled ? query : null}>

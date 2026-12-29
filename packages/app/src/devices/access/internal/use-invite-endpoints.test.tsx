@@ -71,7 +71,8 @@ describe("useInviteEndpoints", () => {
       },
     });
     const { result } = connection.render(() => useInviteEndpoints("invite-endpoints-error"));
-    await waitFor(() => expect(result.current.accountError).toBe("Access status unavailable"), {
+    const accountError = { kind: "failed", message: "Access status unavailable" };
+    await waitFor(() => expect(result.current.accountError).toEqual(accountError), {
       timeout: 3_000,
     });
     expect(result.current.currentAccountId).toBeNull();

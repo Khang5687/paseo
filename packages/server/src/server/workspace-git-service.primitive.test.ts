@@ -446,6 +446,8 @@ function createService(options?: CreateServiceOptions) {
   return new WorkspaceGitServiceImpl({
     logger: createLogger() as never,
     paseoHome: "/tmp/paseo-test",
+    // The default is 0 on Windows.
+    workingTreeWatchIdleMs: 30 * 60_000,
     deps: buildServiceDeps(options),
   });
 }
@@ -511,6 +513,30 @@ describe("WorkspaceGitServiceImpl primitive refresh entrypoint", () => {
 
     expect(getCheckoutSnapshotFacts).toHaveBeenCalledTimes(readsBefore);
 
+    service.dispose();
+  });
+
+  test("getCheckout sees that a repository is gone while an older read of it fails", async () => {
+    const olderRead = createDeferred<CheckoutSnapshotFacts>();
+    const getCheckoutSnapshotFacts = vi
+      .fn<(cwd: string) => Promise<CheckoutSnapshotFacts>>()
+      .mockImplementationOnce(async (cwd) => createCheckoutFacts(cwd))
+      .mockImplementationOnce(() => olderRead.promise)
+      .mockImplementation(async () => ({ isGit: false }));
+    const service = createService({
+      getCheckoutSnapshotFacts,
+      getCheckoutIdentity: async (): Promise<CheckoutIdentity> => ({ isGit: false }),
+    });
+    await service.getSnapshot(REPO_CWD, { includeForge: false });
+    const older = service.getGitSnapshot(REPO_CWD, { force: true, reason: "older" });
+    await vi.waitFor(() => expect(getCheckoutSnapshotFacts).toHaveBeenCalledTimes(2));
+
+    const checkout = service.getCheckout(REPO_CWD);
+    await flushPromises();
+    olderRead.reject(new Error("fatal: not a git repository"));
+
+    await expect(checkout).resolves.toMatchObject({ isGit: false });
+    await older;
     service.dispose();
   });
 
@@ -2202,6 +2228,17 @@ describe("WorkspaceGitServiceImpl D2 read methods", () => {
     expect(reads.map(canonical)).toEqual([a, b, a].map(canonical));
   });
 
+  test("a directory that becomes a repository is no longer refused", async () => {
+    const { root, service } = worktreeFixture();
+    const directory = join(root, "becomes-git");
+    mkdirSync(directory);
+    await expect(service.resolveRepoRoot(directory)).rejects.toThrow(
+      "Create worktree requires a git repository",
+    );
+    execFileSync("git", ["init", "-b", "main"], { cwd: directory, stdio: "pipe" });
+    await expect(service.resolveRepoRoot(directory)).resolves.toBe(realpathSync.native(directory));
+  });
+
   test("listWorktrees rejects a non-git directory instead of degrading", async () => {
     const { root, service } = worktreeFixture();
     writeFileSync(join(root, ".git"), "gitdir: missing\n");
@@ -2984,14 +3021,15 @@ describe("WorkspaceGitServiceImpl D2 read methods", () => {
       const forgeSub = service.observeForge({ cwd: tempDir }, () => {});
       fullSub.unsubscribe();
 
-      // Filesystem watchers drop immediately to 0, while the existing PR poll stays uninterrupted!
+      // The repository watch drops immediately and the working-tree watch only waits for its next
+      // user, while the existing PR poll stays uninterrupted!
       expect(retainCurrentPullRequestStatusPoll).toHaveBeenCalledTimes(1);
       expect(pollUnsubscribe).toHaveBeenCalledTimes(0);
       expect(service.getMetrics()).toMatchObject({
         workspaceTargetCount: 1,
         workspaceListenerCount: 0,
         forgeListenerCount: 1,
-        workingTreeWatchTargetCount: 0,
+        workingTreeWatchTargetCount: 1,
         repositoryTargetCount: 0,
       });
 

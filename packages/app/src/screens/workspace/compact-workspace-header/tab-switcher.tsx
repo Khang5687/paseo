@@ -28,6 +28,8 @@ import {
   type WorkspaceTabMenuLabels,
 } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+import { useMoveIntoChat } from "@/terminal-drawer/move-into-chat";
+import { useTabCloseArchivesChat } from "@/workspace-tabs/close";
 
 // The trigger draws at 32pt beside its island neighbours, so only vertical slop is free.
 const TAB_SWITCHER_TRIGGER_HIT_SLOP = { top: 8, bottom: 8 } as const;
@@ -91,6 +93,7 @@ function getFallbackTabOptionDescription(
     changes: string;
     files: string;
     pullRequest: string;
+    btw: string;
   },
 ): string {
   if (tab.target.kind === "new_tab") {
@@ -128,6 +131,9 @@ function getFallbackTabOptionDescription(
   }
   if (tab.target.kind === "plugin") {
     return tab.target.panelId;
+  }
+  if (tab.target.kind === "btw") {
+    return labels.btw;
   }
   return tab.target.path;
 }
@@ -293,10 +299,13 @@ function MobileWorkspaceTabOption({
       reloadAgent: t("workspace.tabs.menu.reloadAgent"),
       reloadAgentTooltip: t("workspace.tabs.menu.reloadAgentTooltip"),
       close: t("workspace.tabs.menu.close"),
+      archiveChat: t("consequences.archiveChat"),
     }),
     [t],
   );
+  const closeArchivesChat = useTabCloseArchivesChat(workspace.serverId, tab.target);
   const menuTestIDBase = `workspace-tab-menu-${tab.tabId}`;
+  const moveIntoChat = useMoveIntoChat(workspace, tab);
   const menuEntries = buildWorkspaceTabMenuEntries({
     surface: "mobile",
     tab,
@@ -306,12 +315,22 @@ function MobileWorkspaceTabOption({
     onCopyResumeCommand,
     onCopyAgentId,
     onCopyTerminalId,
+    moveIntoChat: moveIntoChat
+      ? {
+          ...moveIntoChat,
+          onSelect: () => {
+            onDismissSwitcher();
+            moveIntoChat.onSelect();
+          },
+        }
+      : null,
     onReloadAgent,
     onRenameTab,
     onCloseTab,
     onCloseTabsBefore: onCloseTabsAbove,
     onCloseTabsAfter: onCloseTabsBelow,
     onCloseOtherTabs,
+    closeArchivesChat,
     labels: tabMenuLabels,
   });
 
@@ -396,6 +415,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       changes: t("panels.diff.changesLabel"),
       files: t("panels.files.label"),
       pullRequest: t("panels.pullRequest.label"),
+      btw: t("btw.tabTitle"),
     }),
     [t],
   );
@@ -437,6 +457,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
           style={styles.tabSwitcherFooterButton}
           variant="secondary"
           leftIcon={SquarePen}
+          numberOfLines={1}
           onPress={handleNewAgent}
         >
           {t("workspace.header.actions.newAgent")}
@@ -446,6 +467,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
           style={styles.tabSwitcherFooterButton}
           variant="secondary"
           leftIcon={SquareTerminal}
+          numberOfLines={1}
           onPress={handleNewTerminal}
         >
           {t("workspace.header.actions.newTerminal")}
@@ -539,11 +561,13 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
 const styles = StyleSheet.create((theme) => ({
   tabSwitcherFooter: {
     flexDirection: "row",
-    gap: theme.spacing[3],
-    paddingHorizontal: theme.spacing[6],
+    gap: theme.spacing[2],
+    paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[3],
   },
+  // Both labels stay on one line on a narrow phone, also with bigger text.
   tabSwitcherFooterButton: {
     flex: 1,
+    paddingHorizontal: theme.spacing[3],
   },
 }));

@@ -103,6 +103,29 @@ describe.each(
     expect(published).toEqual([1, 2, 3]);
   });
 
+  it("hands assistant messages to a scan newest first and stops when told", async () => {
+    const timeline = createTimeline();
+    await timeline.create(root("a"), { epoch: "e" });
+    await timeline.append(root("a"), [
+      { item: { type: "assistant_message", text: "first" }, turnId: "t1" },
+      { item: { type: "user_message", text: "prompt" } },
+      { item: { type: "assistant_message", text: "second" }, turnId: "t2" },
+      { item: { type: "assistant_message", text: "third" }, turnId: "t3" },
+    ]);
+    const seen: string[] = [];
+    await timeline.scanAssistantMessagesNewestFirst(root("a"), (text) => {
+      seen.push(text);
+      return text === "second";
+    });
+    expect(seen).toEqual(["third", "second"]);
+    const all: string[] = [];
+    await timeline.scanAssistantMessagesNewestFirst(root("a"), (text) => {
+      all.push(text);
+      return false;
+    });
+    expect(all).toEqual(["third", "second", "first"]);
+  });
+
   it("keeps the provider that wrote each row, and a merged row the one it started with", async () => {
     const timeline = createTimeline();
     await timeline.create(root("a"), { epoch: "e" });
@@ -251,6 +274,42 @@ describe.each(
       { item: { type: "assistant_message", text: "Bye" } },
     ]);
     expect(await timeline.lastAssistantMessage(root("a"))).toBe("Bye");
+  });
+
+  it("reads the chat in a range oldest first, one message per reply", async () => {
+    const timeline = createTimeline();
+    const scope = root("a");
+    await timeline.create(scope);
+    await timeline.append(scope, [{ item: { type: "assistant_message", text: "Before" } }]);
+    const start = (await timeline.describe(scope))!.seq;
+    await timeline.append(scope, [
+      { item: { type: "assistant_message", text: "Hello", messageId: "m1" } },
+      { item: { type: "assistant_message", text: " world", messageId: "m1" } },
+      { item: { type: "user_message", text: "Q1 yes" } },
+      {
+        item: {
+          type: "tool_call",
+          callId: "call-1",
+          name: "shell",
+          status: "completed",
+          error: null,
+          detail: { type: "unknown", input: null, output: null },
+        },
+      },
+      { item: { type: "assistant_message", text: "After the tool" } },
+    ]);
+    const end = (await timeline.describe(scope))!.seq;
+    await timeline.append(scope, [
+      { item: { type: "assistant_message", text: "Next turn" }, turnId: "t2" },
+    ]);
+
+    const messages = await timeline.chatMessages(scope, { afterSeq: start, throughSeq: end });
+    expect(messages.map(({ role, text }) => ({ role, text }))).toEqual([
+      { role: "assistant", text: "Hello world" },
+      { role: "user", text: "Q1 yes" },
+      { role: "assistant", text: "After the tool" },
+    ]);
+    expect(messages.every((message) => message.timestamp.length > 0)).toBe(true);
   });
 
   it("reads assistant text only from the requested turn", async () => {
@@ -2402,6 +2461,8 @@ describe.each(
       { seq: 10, role: "assistant", count: 1 },
     ]);
     expect((await timeline.search(scope, { query: "two target" })).locations).toEqual([]);
+    // Rendered text never runs from the end of one block into the start of the next, so neither
+    // does a match, however contiguous the Markdown source looks.
     expect((await timeline.search(scope, { query: "one target" })).locations).toEqual([]);
     expect(await timeline.search(scope, { query: "   " })).toEqual({
       epoch: "e-search",
@@ -2417,7 +2478,7 @@ describe.each(
     await timeline.create(scope, { epoch: "e-page" });
     await timeline.append(
       scope,
-      Array.from({ length: 202 }, (_, index) => ({
+      Array.from({ length: 5002 }, (_, index) => ({
         item: {
           type: "user_message" as const,
           text: "target",
@@ -2429,8 +2490,8 @@ describe.each(
     const first = await timeline.search(scope, { query: "target", batchSize: 50 });
     expect(first.epoch).toBe("e-page");
     expect(first.retirementCount).toBe(0);
-    expect(first.locations).toHaveLength(200);
-    expect(first.nextCursor).toBe(200);
+    expect(first.locations).toHaveLength(5000);
+    expect(first.nextCursor).toBe(5000);
 
     const second = await timeline.search(scope, {
       query: "target",
@@ -2441,8 +2502,8 @@ describe.each(
       epoch: "e-page",
       retirementCount: 0,
       locations: [
-        { seq: 201, role: "user", count: 1 },
-        { seq: 202, role: "user", count: 1 },
+        { seq: 5001, role: "user", count: 1 },
+        { seq: 5002, role: "user", count: 1 },
       ],
       nextCursor: null,
     });

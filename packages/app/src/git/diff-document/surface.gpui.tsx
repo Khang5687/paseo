@@ -21,12 +21,14 @@ import {
   type ViewStyle,
 } from "react-native";
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import type { ChangedFile } from "@/git/diff-snapshot";
 import { lineNumberGutterWidth } from "@/components/code-insets";
 import { buildUnifiedDiffLines, type UnifiedDiffDisplayLine } from "@/utils/diff-layout";
 import { compactHighlightTokens, formatDiffContentText } from "@/utils/diff-rendering";
 import { DocumentFileHeader } from "./document-file-header";
+import { diffStatusLabels } from "./status-labels";
 import { retainHorizontalOffsetsForPaths, horizontalOffsetForPath } from "./horizontal-offsets";
-import { FILE_HEADER_HEIGHT } from "./model";
+import { FILE_HEADER_HEIGHT, fileStatusLabel } from "./model";
 import type { FileRowWindow } from "./row-window";
 import { DiffSourceContextMenu, useCopySourceText } from "./source-context-menu";
 import type { DiffPalette, DiffSurfaceProps } from "./types";
@@ -53,10 +55,10 @@ interface CodeStyle {
 
 /** What one file's body shows. A collapsed file has neither a notice nor lines. */
 interface FileBodySource {
-  file: ParsedDiffFile;
+  file: ChangedFile;
   isCollapsed: boolean;
   /** Set when a message stands in for the source, which then has no lines. */
-  notice: "binary" | "too_large" | null;
+  notice: "arriving" | "binary" | "too_large" | "no_lines" | null;
   lines: UnifiedDiffDisplayLine[];
   maxLineNumber: number;
   /** The longest code line and hunk header, which set the width of an unwrapped file. */
@@ -116,6 +118,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     headerHeight: FILE_HEADER_HEIGHT,
     bodyBorderHeight: StyleSheet.hairlineWidth,
     typography: code,
+    isArriving: files.some((file) => file.isArriving),
     scrollStateRef,
   });
   const sourceMenu = useSourceMenu(bodies);
@@ -303,8 +306,14 @@ function useSourceMenu(bodies: FileBodySource[]) {
   };
 }
 
-function fileBodySource(file: ParsedDiffFile): FileBodySource {
-  const notice = file.status === "binary" || file.status === "too_large" ? file.status : null;
+function fileNotice(file: ChangedFile): FileBodySource["notice"] {
+  if (file.isArriving) return "arriving";
+  if (file.status === "binary" || file.status === "too_large") return file.status;
+  return file.hunks.length === 0 ? "no_lines" : null;
+}
+
+function fileBodySource(file: ChangedFile): FileBodySource {
+  const notice = fileNotice(file);
   const lines = notice ? [] : buildUnifiedDiffLines(file);
   return {
     file,
@@ -326,7 +335,7 @@ function measurableRows(
   viewportWidth: number,
 ): MeasurableRow[] {
   if (body.notice) {
-    return [{ key: body.file, estimatedHeight: statusHeight(code) }];
+    return [{ key: body.file, estimatedHeight: noticeHeight(body, code) }];
   }
   const columnWidth = code.fontSize * COLUMN_ASPECT;
   const wrapColumns =
@@ -350,8 +359,10 @@ function measurableRows(
   }));
 }
 
-function statusHeight(code: CodeStyle): number {
-  return code.lineHeight + STATUS_PADDING * 2;
+/** A file still arriving is about as high as its lines will be, so those below it barely move. */
+function noticeHeight({ file, notice }: FileBodySource, code: CodeStyle): number {
+  const lines = notice === "arriving" ? file.additions + file.deletions : 0;
+  return Math.max(code.lineHeight + STATUS_PADDING * 2, lines * code.lineHeight);
 }
 
 function columns(content: string): number {
@@ -453,19 +464,16 @@ const FileBody = memo(function FileBody({
     [palette.border],
   );
   const statusStyle = useMemo<ViewStyle>(
-    () => ({ ...bodyStyle, height: statusHeight(code) + StyleSheet.hairlineWidth }),
-    [bodyStyle, code],
+    () => ({ ...bodyStyle, height: noticeHeight(body, code) + StyleSheet.hairlineWidth }),
+    [body, bodyStyle, code],
   );
 
   if (body.notice) {
-    const label =
-      body.notice === "binary"
-        ? t("workspace.git.diff.binaryFile")
-        : t("workspace.git.diff.tooLarge");
+    const label = fileStatusLabel(file, diffStatusLabels(t));
     return (
       <View style={[statusStyle, styles.status]} testID="diff-status">
         <ColoredText color={palette.foregroundMuted} fontFamily={code.fontFamily}>
-          {label}
+          {label ?? ""}
         </ColoredText>
       </View>
     );

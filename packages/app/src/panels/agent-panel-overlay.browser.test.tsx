@@ -5,7 +5,7 @@ import React, { act } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { MessageInput } from "@/composer/input/input";
@@ -21,6 +21,7 @@ import { PaneFocusProvider, PaneProvider } from "@/panels/pane-context";
 import { HostRuntimeStoreProvider, type HostRuntimeStore } from "@/runtime/host-runtime";
 import { SheetPaneHostProvider } from "@/screens/workspace/sheet-pane/host";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
+import { applySkinSurfaces } from "@/skins/apply-surfaces";
 import { useSessionStore } from "@/stores/session-store";
 import { createTestIdleAgent } from "@/test/agent";
 import {
@@ -217,6 +218,8 @@ function findChatList(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-testid="agent-chat-scroll"]');
 }
 
+const hideArt = () => act(() => applySkinSurfaces(null));
+
 describe("AgentPanel first visit to a chat with no local history", () => {
   // The list places itself at the newest message once, when it mounts. Mounted before its messages,
   // it has nothing to place and is out of position when they arrive.
@@ -229,6 +232,19 @@ describe("AgentPanel first visit to a chat with no local history", () => {
     await deliverEmptyHistory();
 
     await expect.poll(findChatList).not.toBeNull();
+  });
+
+  it("hides the chat itself under a cover that a background picture shows through", async () => {
+    act(() => applySkinSurfaces({ showBehindSidebar: true, showBehindContent: true }));
+    onTestFinished(hideArt);
+    await renderAgentPanel();
+    await expect.element(page.getByTestId("agent-history-overlay")).toBeVisible();
+    const chat = page.getByTestId(`agent-chat-${AGENT_ID}`);
+    expect(getComputedStyle(chat.element()).opacity).toBe("0");
+
+    await deliverEmptyHistory();
+
+    await expect.poll(() => getComputedStyle(chat.element()).opacity).toBe("1");
   });
 });
 
@@ -320,6 +336,7 @@ function openOfflineTimelines() {
     replaceDemandedAgentIds: (agentIds) => {
       demanded = agentIds;
     },
+    liveScope: "opened",
     applyTurnLiveness: NOOP,
     ports: {
       afterPaint: createManualAfterPaintScheduler(),

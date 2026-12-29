@@ -4,11 +4,16 @@ export interface CaptureTerminalLinesOptions {
   start?: number;
   end?: number;
   stripAnsi?: boolean;
+  /** Return the lines the program printed: rows the screen wrapped are joined again. */
+  joinWrapped?: boolean;
 }
 
 export interface CaptureTerminalLinesResult {
   lines: string[];
+  /** Rows of the terminal, also when `joinWrapped` makes `lines` shorter. */
   totalLines: number;
+  /** The program reads a hidden line now (see `SecretInput`); absent when the pty cannot tell. */
+  secretInput?: boolean;
 }
 
 function resolveCaptureLineIndex(
@@ -43,9 +48,10 @@ export interface TerminalRowSource {
   readonly totalRows: number;
   /**
    * Plain text of rows `startRow` to `endRow` (0-based, inclusive) with trailing spaces trimmed.
-   * May leave out trailing blank rows.
+   * May leave out trailing blank rows. `joinWrapped` appends each soft-wrapped row to the row it
+   * continues, with the spaces between them kept.
    */
-  readRows(startRow: number, endRow: number): string[];
+  readRows(startRow: number, endRow: number, joinWrapped: boolean): string[];
 }
 
 export function captureTerminalLines(
@@ -63,8 +69,10 @@ export function captureTerminalLines(
     };
   }
 
-  const lines = source.readRows(startIndex, endIndex);
-  while (lines.length < endIndex - startIndex + 1) {
+  const joinWrapped = options.joinWrapped ?? false;
+  const lines = source.readRows(startIndex, endIndex, joinWrapped);
+  const expectedRows = joinWrapped ? 0 : endIndex - startIndex + 1;
+  while (lines.length < expectedRows) {
     lines.push("");
   }
   return {

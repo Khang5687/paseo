@@ -235,8 +235,18 @@ internal class SwitchCoverOverlayViews(context: Context) {
     )
   }
 
+  /** Set over a background picture, where the cover color is see-through. */
+  private var hidesDeckUnderCover = false
+
   fun setCoverColor(argb: Int) {
     maskOverlay.setBackgroundColor(argb)
+    hidesDeckUnderCover = Color.alpha(argb) < 255
+    syncDeckAlpha()
+  }
+
+  /** A solid cover keeps the deck drawn under it, ready in the frame the cover lifts. */
+  private fun syncDeckAlpha() {
+    deckContainer.alpha = if (maskOverlay.blockingTouches && hidesDeckUnderCover) 0f else 1f
   }
 
   fun setSpinnerColor(argb: Int) {
@@ -249,6 +259,7 @@ internal class SwitchCoverOverlayViews(context: Context) {
     maskOverlay.isFocusable = true
     maskOverlay.alpha = 1f
     maskOverlay.visibility = View.VISIBLE
+    syncDeckAlpha()
     spinner.visibility = View.GONE
     deckContainer.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     maskOverlay.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -263,6 +274,7 @@ internal class SwitchCoverOverlayViews(context: Context) {
     maskOverlay.isFocusable = false
     maskOverlay.alpha = 0f
     maskOverlay.visibility = View.GONE
+    syncDeckAlpha()
     spinner.visibility = View.GONE
     deckContainer.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     maskOverlay.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

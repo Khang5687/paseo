@@ -43,6 +43,8 @@ import {
   iconButtonChromeStyle,
   type IconButtonChromeState,
 } from "@/components/ui/icon-button-chrome";
+import { usePillRowPress, usePillRowTap } from "@/composer/pill-row-taps";
+import { useComposerPillLook } from "@/composer/pill-styles";
 import { Pill, PILL_ICON_SIZE, type PillProps } from "@/components/ui/pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
@@ -123,8 +125,16 @@ function ButtonIcon({ view, icon }: { view: ButtonView; icon: PluginButtonIcon }
 }
 
 /** A composer pill that opens its button's menu or popover above it. */
-function ComposerMenuPill({ ref, onPress, disabled, accessibilityState, ...props }: PillProps) {
-  const trigger = useMenuTrigger({ ref, disabled: Boolean(disabled), onPress });
+function ComposerMenuPill({
+  name,
+  ref,
+  onPress,
+  disabled,
+  accessibilityState,
+  ...props
+}: PillProps & { name: string }) {
+  const allowsPress = usePillRowTap(name);
+  const trigger = useMenuTrigger({ ref, disabled: Boolean(disabled), onPress, allowsPress });
   const state = useMemo(
     () => ({ ...accessibilityState, expanded: trigger.open }),
     [accessibilityState, trigger.open],
@@ -309,12 +319,16 @@ function ButtonControl({ view }: { view: ButtonView }) {
   if (composer) label = button.label ?? button.title;
   else if (props.layout.compact) label = undefined;
   const press = useCallback(() => pressButton(view, []), [view]);
+  const pressPill = usePillRowPress(`button-${entry.key}`, press);
   const control = useId();
   const open = entry.openIn === control;
   const setOpen = useCallback(
     (next: boolean) => pluginButtonStore.setOpen(entry.key, control, next),
     [entry.key, control],
   );
+  // Fork: inside the phone's status line a composer pill takes the line's form.
+  const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
+  const composerPillStyle = useMemo(() => [pillBody, styles.composerPill], [pillBody]);
   const headerStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) =>
       headerButtonStyle(props.layout.compact, { hovered, pressed, open }, disabled),
@@ -360,12 +374,14 @@ function ButtonControl({ view }: { view: ButtonView }) {
       icon: pillIcon,
       label,
       trailing: pillChevron,
-      style: styles.composerPill,
+      style: composerPillStyle,
+      labelStyle: pillLabel,
+      touchSlop,
     };
     trigger = expanded ? (
-      <ComposerMenuPill {...pillProps} />
+      <ComposerMenuPill name={`button-${entry.key}`} {...pillProps} />
     ) : (
-      <Pill {...pillProps} onPress={press} />
+      <Pill {...pillProps} onPress={pressPill} />
     );
   } else {
     const contents = (

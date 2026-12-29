@@ -654,7 +654,8 @@ test("copying an assistant selection preserves Markdown structure and links", as
     // so stripping only the terminal one still hands the terminal an executable line.
     const bashFence = assistantMessage.locator('[data-paseo-markdown-language="bash"]');
     await bashFence.hover();
-    await bashFence.locator("[data-paseo-markdown-ignore]").click();
+    // A shell fence also has a Run button.
+    await bashFence.getByRole("button", { name: "Copy code", exact: true }).click();
 
     await expect.poll(() => readPlainClipboard(page)).toBe("echo trailing");
   } finally {

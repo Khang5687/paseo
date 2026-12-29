@@ -35,3 +35,13 @@ A hidden retained panel uses `display: none`, so it measures zero. That is never
 
 - A comment says why. Delete one that only says what.
 - Bash scripts use `#!/usr/bin/env bash`, because NixOS has no `/bin/bash`.
+
+## In the fork
+
+### Array methods on the phone
+
+iOS and Android run Hermes, which has no `Array.prototype.toSorted`. Types and web tests pass and the app throws on the phone, so `npm run lint` rejects it in the app and the packages it imports. Write `items.slice().sort(compare)`. `toReversed`, `toSpliced`, `with`, `findLast` and `findLastIndex` exist there.
+
+### Covering a parent on the phone
+
+Write `...StyleSheet.absoluteFill`. React Native 0.86 has no `StyleSheet.absoluteFillObject`; react-native-web and the Unistyles types still do. Spreading it passes types and web tests, and on iOS and Android the view gets no position or size, so `npm run lint` rejects it.

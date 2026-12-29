@@ -52,6 +52,8 @@ import {
   mergeFromBase,
   mergeToBase,
   pullCurrentBranch,
+  requireNoOpenGitOperation,
+  requireStashKeepsIgnoredFiles,
   pushCurrentBranch,
   listCheckoutCommits,
 } from "../../../utils/checkout-git.js";
@@ -274,6 +276,8 @@ export class CheckoutSession {
         ? await this.workspaceGitService.getGitSnapshot(resolvedCwd)
         : await this.workspaceGitService.getGitSnapshot(resolvedCwd, {
             force: true,
+            // The watch that starts with this request reads again when something changed since.
+            joinRunning: true,
             reason: "checkout-status-catchup",
           });
       this.host.emit({
@@ -771,6 +775,8 @@ export class CheckoutSession {
       const message = branchLabel
         ? `${CheckoutSession.PASEO_STASH_PREFIX} ${branchLabel}`
         : `${CheckoutSession.PASEO_STASH_PREFIX} unnamed`;
+      // A stash keeps the files of an open merge, not the merge.
+      await requireNoOpenGitOperation(cwd, { runGitCommand: this.runGitWithCeiling });
       await this.runGitWithCeiling(["stash", "push", "--include-untracked", "-m", message], {
         cwd,
         timeout: 120_000,
@@ -795,6 +801,9 @@ export class CheckoutSession {
     const { cwd, stashIndex, requestId } = msg;
     try {
       await this.ensureCheckoutGitRepository(cwd);
+      await requireStashKeepsIgnoredFiles(cwd, `stash@{${stashIndex}}`, {
+        runGitCommand: this.runGitWithCeiling,
+      });
       await this.runGitWithCeiling(["stash", "pop", `stash@{${stashIndex}}`], {
         cwd,
         timeout: 120_000,
@@ -819,7 +828,12 @@ export class CheckoutSession {
     const { cwd, requestId } = msg;
     const paseoOnly = msg.paseoOnly !== false;
     try {
-      const entries = await this.workspaceGitService.listStashes(cwd, { paseoOnly });
+      // The client pops by index, and every stash made or restored since moves the indexes.
+      const entries = await this.workspaceGitService.listStashes(
+        cwd,
+        { paseoOnly },
+        { force: true, reason: "stash-list-request" },
+      );
 
       this.host.emit({
         type: "stash_list_response",

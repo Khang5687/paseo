@@ -48,6 +48,7 @@ function gateState(routeState: WorkspaceRouteState, isHoldingHandoff = false): W
     isPaneRouteFocused: !isHoldingHandoff,
     paneFocusSuspended: isHoldingHandoff,
     visibleAgentIds: [],
+    archivedChat: { kind: "none" },
     actions: {
       onRetryHost: noop,
       onManageHost: noop,

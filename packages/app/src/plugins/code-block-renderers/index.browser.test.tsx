@@ -516,7 +516,13 @@ const PLAN_PERMISSIONS = new Map<string, PendingPermission>([
     },
   ],
 ]);
-const IDLE_TURN = { isActive: false, isCancelling: false, startedAt: null, turnId: null };
+const IDLE_TURN = {
+  isActive: false,
+  isCancelling: false,
+  startedAt: null,
+  turnId: null,
+  isAwaitingMessages: false,
+};
 
 describe("plugin code block surfaces", () => {
   function installRecorder(inputs: PluginCodeBlockRenderInput[]) {

@@ -1,0 +1,11 @@
+{
+  "pr": 521,
+  "title": "fix: keep a queued message's edit across window sizes, and picture numbers across a provider switch",
+  "tests": [
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/chat-choices.test.ts",
+    "packages/app/src/composer/provider-switch/provider-switch.test.ts",
+    "packages/server/src/server/provider-switching.e2e.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/code-run.spec.ts"]
+}

@@ -286,9 +286,6 @@ describe("OpenCodeBridge", () => {
       ).toMatchObject({
         properties: { subscribe: { default: false } },
       });
-      expect(
-        serializePaseoToolInputParameters(topLevelCatalog.getTool("send_agent_prompt")!).properties,
-      ).not.toHaveProperty("notifyOnFinish");
       const ajv = new Ajv2020({ useDefaults: true, strict: false });
       const createInput = {
         title: "Bridge child",
@@ -343,7 +340,6 @@ describe("OpenCodeBridge", () => {
         });
         expect(createDefinition.inputSchema.properties).toHaveProperty("subscribe");
         expect(createDefinition.inputSchema.properties).toHaveProperty("background");
-        expect(sendDefinition.inputSchema.properties).not.toHaveProperty("notifyOnFinish");
         await catalog.executeTool("create_agent", {
           ...createInput,
           title: "Background child",

@@ -97,7 +97,7 @@ describe("agent message queue protocol", () => {
               { seq: 1, value: USER_ITEM },
               { seq: 3, value: AGENT_ITEM },
             ],
-            meta: { held: false },
+            meta: { held: true, heldReason: "usage limit reached" },
           },
           error: null,
         },
@@ -105,7 +105,10 @@ describe("agent message queue protocol", () => {
     ).toMatchObject({
       payload: {
         sync: { mode: "snapshot", epoch: "epoch-1", headSeq: 3 },
-        snapshot: { items: [{ value: USER_ITEM }, { value: AGENT_ITEM }], meta: { held: false } },
+        snapshot: {
+          items: [{ value: USER_ITEM }, { value: AGENT_ITEM }],
+          meta: { held: true, heldReason: "usage limit reached" },
+        },
       },
     });
 

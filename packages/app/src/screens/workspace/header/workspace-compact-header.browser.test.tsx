@@ -5,8 +5,10 @@ import { Dimensions, Text } from "react-native";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { takeChatFindRequest } from "@/agent-stream/chat-find/request";
 import { FloatingHeaderLayout } from "@/components/floating-header";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { FLOATING_CAPSULE_PITCH } from "@/components/ui/floating-control";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { ToastProvider } from "@/contexts/toast-context";
 import { createCoreRegistries } from "@/core-actions";
@@ -29,10 +31,12 @@ import { WindowLayoutContext } from "@/window-layout/context";
 import { WorkspaceProvider, WorkspaceScreenModelProvider } from "@/workspace/context";
 import { workspaceRef, type WorkspaceRef } from "@/workspace/ref";
 import { createTestWorkspaceScreenModel } from "@/workspace/screen-model/testing";
+import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import type { WorkspaceHeaderFields } from "./header-fields";
 import { WorkspaceCompactHeader } from ".";
 
 void i18n;
+vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: () => "" }));
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
 const WORKSPACE = workspaceRef("srv-header", "ws-header");
@@ -55,6 +59,12 @@ const PANE_TABS: WorkspaceCompactHeaderTabs = {
   activeTabKey: "draft-1",
   actions: { closeAbove: noop, closeBelow: noop, closeOthers: noop },
 };
+const CHAT_TAB: WorkspaceTabDescriptor = {
+  key: "agent-1",
+  tabId: "agent-1",
+  kind: "agent",
+  target: { kind: "agent", agentId: "agent-1" },
+};
 const NO_TERMINAL_IDS: string[] = [];
 const PHONE = { width: 390, height: 844 };
 const WIDE = { width: 1280, height: 800 };
@@ -70,6 +80,13 @@ function windowWithBar(size: typeof PHONE): WindowLayout {
 }
 const PHONE_WINDOW = windowWithBar(PHONE);
 const WIDE_WINDOW = windowWithBar(WIDE);
+/** A phone: its actions stand in the header. */
+const PHONE_WITHOUT_BAR: WindowLayout = {
+  bounds: { x: 0, y: 0, ...PHONE },
+  verticalBarEdge: "none",
+  verticalBar: null,
+  divisions: [],
+};
 
 function draftTarget() {
   return { kind: "draft" as const, draftId: "draft-1" };
@@ -167,6 +184,7 @@ function Workspace({ workspace, children }: { workspace: WorkspaceRef; children:
 async function renderHeader({
   isFocused = true,
   headerVariant = "compact" as "compact" | "full",
+  activeTab = null as WorkspaceTabDescriptor | null,
   paneTabs = null as WorkspaceCompactHeaderTabs | null,
   explorerAction = null as OverflowableHeaderAction | null,
   layout = PHONE_WINDOW,
@@ -181,6 +199,7 @@ async function renderHeader({
           headerVariant={headerVariant}
           isFocused={isFocused}
           fields={FIELDS}
+          activeTab={activeTab}
           paneTabs={paneTabs}
           liveTerminalIds={NO_TERMINAL_IDS}
           explorerAction={explorerAction}
@@ -289,6 +308,7 @@ function StableHeaderHarness({
         headerVariant={headerVariant}
         isFocused
         fields={FIELDS}
+        activeTab={null}
         paneTabs={PANE_TABS}
         liveTerminalIds={NO_TERMINAL_IDS}
         explorerAction={null}
@@ -421,6 +441,46 @@ it("keeps its menu button mounted and closed when rebound to another workspace",
   expect(menu.element()).toBe(mounted);
 });
 
+it("finds in the open chat from its title on touch layouts, and only there", async () => {
+  await showPanel("showMobileAgent");
+  const find = page.getByRole("button", { name: "Find in this chat" });
+
+  await renderHeader({ activeTab: PANE_TABS.tabs[0] });
+  await expect.element(find).not.toBeInTheDocument();
+
+  await renderHeader({ activeTab: CHAT_TAB });
+  const target = find.element().getBoundingClientRect();
+  expect(target.height).toBeGreaterThanOrEqual(44);
+  expect(target.width).toBeGreaterThanOrEqual(44);
+  const title = page.getByTestId("workspace-header-title").element().getBoundingClientRect();
+  expect(target.left).toBeLessThanOrEqual(title.left);
+  expect(target.right).toBeGreaterThan(title.right);
+  await act(async () => find.click());
+  expect(takeChatFindRequest({ serverId: WORKSPACE.serverId, agentId: "agent-1" })).toBe(true);
+
+  // This test runs with a mouse, so a wide window is a desktop.
+  await page.viewport(WIDE.width, WIDE.height);
+  await renderHeader({ activeTab: CHAT_TAB, layout: WIDE_WINDOW });
+  await expect.element(find).not.toBeInTheDocument();
+});
+
+it("gives the tab switcher's place to the title while one chat is open on a phone", async () => {
+  await page.viewport(360, 792);
+  await showPanel("showMobileAgent");
+  const trigger = page.getByTestId("workspace-tab-switcher-trigger");
+  const twoTabs = { ...PANE_TABS, tabs: [CHAT_TAB, PANE_TABS.tabs[0]] };
+  await renderHeader({ paneTabs: twoTabs, activeTab: CHAT_TAB, layout: PHONE_WITHOUT_BAR });
+  await expect.element(trigger).toBeVisible();
+  const find = page.getByRole("button", { name: "Find in this chat" });
+  const widthOf = (locator: typeof find) => locator.element().getBoundingClientRect().width;
+  const titleWidth = widthOf(find);
+
+  const onlyChat = { ...PANE_TABS, tabs: [CHAT_TAB], activeTabKey: "agent-1" };
+  await renderHeader({ paneTabs: onlyChat, activeTab: CHAT_TAB, layout: PHONE_WITHOUT_BAR });
+  await expect.element(trigger).not.toBeInTheDocument();
+  expect(widthOf(find)).toBe(titleWidth + FLOATING_CAPSULE_PITCH);
+});
+
 it("keeps tab switcher and mobile menu content unmounted while closed across workspace switches, preserving the closed scripts attention dot and single-pass switch renders", async () => {
   await showPanel("showMobileAgent");
 
@@ -473,6 +533,9 @@ it("keeps tab switcher and mobile menu content unmounted while closed across wor
           ...state.sessions,
           [WORKSPACE.serverId]: {
             ...state.sessions[WORKSPACE.serverId],
+            agents: new Map(),
+            threadAgents: new Map(),
+            workspaceAgentActivity: new Map(),
             workspaces: new Map([
               [
                 WORKSPACE.workspaceId,
@@ -538,7 +601,7 @@ it("keeps tab switcher and mobile menu content unmounted while closed across wor
       queryClient.getQueryCache().findAll({ queryKey: ["daemon-config", WORKSPACE.serverId] }),
     ).toHaveLength(0);
 
-    // Opening the menu on WORKSPACE mounts its full content (including scripts row & workspace actions).
+    // Opening the menu on WORKSPACE mounts its full content (including the tools row & workspace actions).
     await setViewport(WIDE);
     await renderHeader({ paneTabs: tabsA, workspace: WORKSPACE, layout: WIDE_WINDOW });
     expect(switcherOptionMapCalls).toBe(0);
@@ -547,7 +610,7 @@ it("keeps tab switcher and mobile menu content unmounted while closed across wor
     const menuTrigger = page.getByTestId("workspace-header-menu-trigger");
     await act(async () => (menuTrigger.element() as HTMLElement).click());
     await expect.element(page.getByTestId("workspace-header-menu")).toBeVisible();
-    await expect.element(page.getByTestId("workspace-header-scripts")).toBeVisible();
+    await expect.element(page.getByTestId("workspace-header-tabs-and-tools")).toBeVisible();
     await expect.element(page.getByTestId("workspace-header-copy-path")).toBeVisible();
     expect(subscribeSpyA).toHaveBeenCalled();
     expect(activeScriptSubscriptionsA).toBeGreaterThan(0);

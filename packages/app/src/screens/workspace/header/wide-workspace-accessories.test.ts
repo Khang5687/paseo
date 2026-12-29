@@ -100,6 +100,16 @@ describe("shouldCollapseWideWorkspaceAccessories", () => {
       { centerWidth: 650, pluginButtonsMaxWidth: 200, hasOpenInEditor: true },
       true,
     ],
+    [
+      "590pt with Back and Forward beside the title collapses (<140pt)",
+      { centerWidth: 590, leadingCapsuleIcons: 2 },
+      true,
+    ],
+    [
+      "590pt with a chat's terminal toggle in the capsule collapses (<140pt)",
+      { centerWidth: 590, extraTrailingIcons: 1 },
+      true,
+    ],
   ])("%s", (_label, overrides, expected) => {
     expect(MIN_WIDE_TOUCH_TITLE_WIDTH).toBe(140);
     expect(shouldCollapseWideWorkspaceAccessories({ ...PILL_BASE, ...overrides })).toBe(expected);

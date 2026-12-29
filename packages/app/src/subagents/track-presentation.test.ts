@@ -6,6 +6,7 @@ import {
   buildSubagentRowPresentationData,
   countFinishedSubagents,
   resolveRowLabel,
+  withoutParentName,
 } from "./track-presentation";
 
 function row(
@@ -353,4 +354,11 @@ describe("provider-owned row subtitles", () => {
       ).subtitle,
     ).toBe("");
   });
+});
+
+it("drops the parent's name from a subagent's, and nothing else", () => {
+  expect(withoutParentName("↳ Release: bug tests: find the leak")).toBe("bug tests: find the leak");
+  expect(withoutParentName("↳ find the leak")).toBe("find the leak");
+  expect(withoutParentName("fix: find the leak")).toBe("fix: find the leak");
+  expect(withoutParentName("↳ Release:")).toBe("Release:");
 });

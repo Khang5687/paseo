@@ -123,6 +123,7 @@ function DocumentEditor(props: PromptEditorProps & { onDirty: () => void }): Rea
     autoFocus,
     minHeight,
     maxHeight,
+    height,
     fullscreen,
     appearance,
     trailingInset,
@@ -200,6 +201,7 @@ function DocumentEditor(props: PromptEditorProps & { onDirty: () => void }): Rea
       getText: () => inputRef.current?.getText() ?? "",
       getSnapshot,
       replaceText,
+      finishWord: (pressedAt) => inputRef.current?.finishWord?.(pressedAt) ?? null,
       setSelection: (selection) => {
         selectionRef.current = selection;
         inputRef.current?.setSelection(selection);
@@ -279,12 +281,14 @@ function DocumentEditor(props: PromptEditorProps & { onDirty: () => void }): Rea
       },
       fullscreen
         ? { flex: 1, height: "100%" as const, textAlignVertical: "top" as const }
-        : { minHeight, maxHeight },
+        : { minHeight, maxHeight, height },
       trailingInset > 0 ? { paddingRight: trailingInset } : null,
     ],
-    [appearance, fullscreen, maxHeight, minHeight, trailingInset],
+    [appearance, fullscreen, height, maxHeight, minHeight, trailingInset],
   );
-  const usesIntrinsicHeight = Platform.OS === "android" && !fullscreen;
+  // These bounds anchor short text at the bottom of an input that grows upwards. One with a height
+  // of its own keeps its text at the top.
+  const usesIntrinsicHeight = Platform.OS === "android" && !fullscreen && height === undefined;
   const intrinsicHeight = useMemo(() => ({ minHeight, maxHeight }), [maxHeight, minHeight]);
 
   return (
@@ -309,10 +313,8 @@ function DocumentEditor(props: PromptEditorProps & { onDirty: () => void }): Rea
         accessibilityLabel={accessibilityLabel}
         testID={testID}
         style={textStyle}
-        {...(usesIntrinsicHeight && {
-          androidIntrinsicHeight: intrinsicHeight,
-          textAlignVertical: "top" as const,
-        })}
+        {...(usesIntrinsicHeight && { androidIntrinsicHeight: intrinsicHeight })}
+        {...(Platform.OS === "android" && !fullscreen && { textAlignVertical: "top" as const })}
         multiline
         submitBehavior={reserveEnter ? "submit" : undefined}
         scrollEnabled

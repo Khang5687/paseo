@@ -54,6 +54,8 @@ const SavedSchema = HostSummarySchema.extend({ connection: z.string() });
 type Saved = z.infer<typeof SavedSchema>;
 export interface HostActor {
   sourceId: string;
+  /** Who opens this session's routes, when that is not `sourceId`: a plugin that acts for it. */
+  openedBy?: string;
   manageSources: boolean;
 }
 interface Live {
@@ -445,6 +447,7 @@ export class ConnectedHosts {
     serverId: string;
     scopeId: string;
     sourceId: string;
+    openedBy?: string;
     originSessionId: string;
     permissions: readonly DaemonPermission[];
     signal: AbortSignal;
@@ -602,7 +605,11 @@ export class ConnectedHosts {
               ...hello,
               clientId,
               routed: true,
-              producer: { serverId: this.self.serverId, sourceId: input.sourceId },
+              producer: {
+                serverId: this.self.serverId,
+                sourceId: input.sourceId,
+                ...(input.openedBy ? { openedBy: input.openedBy } : {}),
+              },
               sessionPermissions: input.permissions,
               auth: undefined,
             }),

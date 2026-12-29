@@ -1,0 +1,8 @@
+{
+  "pr": 500,
+  "title": "fix(server): stop resuming agents after two quick daemon crashes",
+  "tests": [
+    "packages/server/src/server/agent/restart-recovery/index.test.ts",
+    "packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts"
+  ]
+}

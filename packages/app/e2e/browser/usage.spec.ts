@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type { Page } from "@playwright/test";
 import type { UsageReport, UsageReportEntry } from "@getpaseo/protocol/messages";
-import { expect, test } from "../support/fixtures";
+import { testWithDaemonUserHome } from "../support/daemon-user-home";
+import { expect } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { gate } from "../support/helpers/context-window";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
@@ -93,6 +96,41 @@ import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 const WIDE = { width: 1440, height: 900 };
 const COMPACT = { width: 390, height: 844 };
 const ICON = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>';
+
+// The daemon sees no logins: every harness home is one empty folder.
+// A Codex login is shown by default only while the Codex CLI is installed. CI installs it; a host
+// without it would start the Codex windows hidden, so the daemon gets a stand-in `codex`.
+const test = testWithDaemonUserHome(async (emptyHome) => {
+  const fakeCodexBin = path.join(emptyHome, "fake-codex-bin");
+  await mkdir(fakeCodexBin, { recursive: true });
+  await writeFile(path.join(fakeCodexBin, "codex"), "#!/bin/sh\necho 'codex-cli 0.105.0'\n", {
+    mode: 0o755,
+  });
+  return {
+    PATH: `${fakeCodexBin}${path.delimiter}${process.env.PATH ?? ""}`,
+    HOME: emptyHome,
+    USERPROFILE: emptyHome,
+    CODEX_HOME: emptyHome,
+    CLAUDE_CONFIG_DIR: emptyHome,
+    XDG_DATA_HOME: emptyHome,
+    PI_CODING_AGENT_DIR: emptyHome,
+    COPILOT_TOKEN: "",
+    GITHUB_TOKEN: "",
+    GITHUB_PAT: "",
+    CURSOR_ACCESS_TOKEN: "",
+    CURSOR_TOKEN: "",
+    GROK_API_KEY: "",
+    GROK_TOKEN: "",
+    KIMI_TOKEN: "",
+    KIMI_API_KEY: "",
+    KIMI_CODE_HOME: emptyHome,
+    MINIMAX_API_KEY: "",
+    ZAI_API_KEY: "",
+    GLM_API_KEY: "",
+    OPENROUTER_API_KEY: "",
+    OPENROUTER_MANAGEMENT_KEY: "",
+  };
+});
 
 function forcedRefreshes(usage: UsageReportsFixture): UsageListRequest[] {
   return usage.listRequests().filter((request) => request.forceRefresh);
@@ -339,8 +377,9 @@ test.describe("usage modal and settings", () => {
       const compact = width === COMPACT.width;
       await page.setViewportSize({ width, height: 900 });
       await gotoAppShell(page);
+      // A phone's Usage item is an icon with no pinned numbers.
       if (compact) await openCompactSidebar(page);
-      await expectPinnedUsage(page, ["12% Weekly", "31% Weekly"]);
+      else await expectPinnedUsage(page, ["12% Weekly", "31% Weekly"]);
       await openUsageFromItem(page);
 
       await expect(group.getByText(/^(opencode|openai) plan$/)).toHaveText([
@@ -358,10 +397,7 @@ test.describe("usage modal and settings", () => {
         "openai plan",
         "opencode plan",
       ]);
-      if (compact) {
-        await closeUsage(page);
-      }
-      await expectPinnedUsage(page, ["22% Weekly", "41% Weekly"]);
+      if (!compact) await expectPinnedUsage(page, ["22% Weekly", "41% Weekly"]);
     };
 
     await test.step("desktop preserves alphabetical order", () => verifyAtWidth(WIDE.width));
@@ -424,7 +460,9 @@ test.describe("usage modal and settings", () => {
       ],
     });
     await gotoAppShell(page);
-    // Three labels beside the two marks on beta's accounts overflow the summary: values alone.
+    // Three labels beside the two marks on beta's accounts overflow the summary: values alone. A
+    // narrower sidebar makes them overflow whatever sans-serif font the host has.
+    await resizeSidebarTo(page, 280);
     await expectPinnedSources(page, { count: 3, tags: ["home", "work"] });
     await expectPinnedUsage(page, ["31%", "20%", "12%"]);
     await openUsageFromItem(page);
@@ -506,10 +544,12 @@ test.describe("usage modal and settings", () => {
       });
       await page.setViewportSize(viewport);
       await gotoAppShell(page);
+      // A phone's Usage item is an icon with no summary.
       if (size === "compact") {
         await openCompactSidebar(page);
+      } else {
+        await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
       }
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
       await openUsageFromItem(page);
       await expectUsageCardOrder(page, ["claude:default", "codex:default"]);
       await expect(page.getByTestId("usage-report-copilot:default")).toHaveCount(0);
@@ -582,7 +622,7 @@ test.describe("usage modal and settings", () => {
 
       await openUsageOptions(page);
       await expect(page.getByText("Pinned windows show in the sidebar footer")).toBeVisible();
-      await expect(page.getByTestId("usage-display-used")).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("usage-display-used")).toHaveAttribute("aria-pressed", "true");
       await closeUsageOptions(page);
 
       await showUsageAs(page, "remaining");
@@ -659,6 +699,7 @@ test.describe("usage modal and settings", () => {
     });
     await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
 
+    await page.emulateMedia({ colorScheme: "light" });
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHostSection(page, serverId, "usage");
@@ -674,7 +715,10 @@ test.describe("usage modal and settings", () => {
       await expect(card.getByText("1,234 left", { exact: true })).toBeVisible();
       await expect(card.getByText("$5.00 / $20.00", { exact: true })).toBeVisible();
       await expect(card.getByText("2026-12-31", { exact: true })).toBeVisible();
-      await expect(card.getByText("Gamma auth expired", { exact: true })).toBeVisible();
+      const loginError = card.getByText("Gamma auth expired", { exact: true });
+      await expect(loginError).toBeVisible();
+      // The light theme's statusDanger: readable on the light card (WCAG AA), not pale pink.
+      await expect(loginError).toHaveCSS("color", "rgb(157, 67, 59)");
 
       const quotaCard = page.getByTestId("usage-report-quota:account");
       await expect(
@@ -1060,9 +1104,9 @@ test.describe("login usage, clocks, and backoff", () => {
       await openUsageFromItem(page);
       await expectLoginErrors(page, [
         "Codex: Usage API returned 500. Try again.",
-        "OpenCode: Sign-in rejected (HTTP 401). Run opencode to refresh it.",
+        "OpenCode: Your sign-in no longer works. Run opencode to refresh it.",
         "Pi: No active plan",
-        "OMP: Sign-in rejected (HTTP 403). Run omp to refresh it.",
+        "OMP: Your sign-in no longer works. Run omp to refresh it.",
       ]);
       await fixture.setReport([
         {
@@ -1506,12 +1550,12 @@ test.describe("sidebar usage item and polling", () => {
     await fastForwardUsageClock(page, usage, 5 * 60_000);
     expect(usage.listRequests()).toEqual(requestsBeforeHiding);
 
+    // A phone's Usage item is an icon with no numbers, so the open phone sidebar polls nothing.
     await openCompactSidebar(page);
     await expect(page.getByTestId("agent-list-backdrop")).toBeVisible();
-    await expectPinnedUsage(page, ["47% 5h"]);
-    usedPct = 53;
+    await expect(usageItem(page)).toHaveAccessibleName("Usage");
     await fastForwardUsageClock(page, usage, 5 * 60_000);
-    await expectPinnedUsage(page, ["53% 5h"]);
+    expect(usage.listRequests()).toEqual(requestsBeforeHiding);
     await expect(usageModal(page)).toHaveCount(0);
 
     await page.setViewportSize(WIDE);
@@ -1561,8 +1605,8 @@ test.describe("sidebar usage item and polling", () => {
       await closeUsageFromBackdrop(page);
     });
 
-    await test.step("with summary enabled, the sidebar strip shows live numbers and More omits Usage", async () => {
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+    await test.step("with the Usage item on, the icon row shows Usage and More omits it", async () => {
+      await expect(usageItem(page)).toHaveAccessibleName("Usage");
       await openPhoneMoreSheet(page);
       await expect(
         page.getByTestId("sidebar-more-sheet-content").getByTestId("sidebar-usage"),
@@ -1580,10 +1624,9 @@ test.describe("sidebar usage item and polling", () => {
       await closeUsageFromBackdrop(page);
     });
 
-    await test.step("reopening the sidebar after closing Usage keeps the live summary", async () => {
+    await test.step("reopening the sidebar after closing Usage keeps the Usage icon", async () => {
       await closeCompactSidebar(page);
       await openCompactSidebar(page);
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
       await openUsageFromItem(page);
       await expect(usageModal(page)).toBeVisible();
     });
@@ -1675,7 +1718,8 @@ test.describe("sidebar usage item and polling", () => {
       await expect(page.getByTestId("sidebar-nav-section-listTop")).toHaveCount(0);
       await gotoAppShell(page);
       await openCompactSidebar(page);
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+      // A phone shows the Usage item as an icon, without the pinned numbers.
+      await expect(usageItem(page)).toHaveAccessibleName("Usage");
       await page.setViewportSize(WIDE);
       await gotoAppShell(page);
       await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
@@ -1743,7 +1787,6 @@ test.describe("sidebar usage item and polling", () => {
       await page.setViewportSize(COMPACT);
       await openCompactSidebar(page);
       await expect(usageItem(page)).toBeInViewport();
-      await expectPinnedUsage(page, ["69% 5h", "88% wk"]);
       await openUsageFromItem(page);
       const sheet = usageModal(page);
       await expect(sheet.getByText("Codex", { exact: true })).toBeInViewport();
@@ -1757,7 +1800,7 @@ test.describe("sidebar usage item and polling", () => {
       await expect(page.locator('[data-testid="usage-refresh-all"]:visible')).toBeVisible();
       await openUsageOptions(page);
       await expect(page.getByTestId("usage-display-remaining")).toHaveAttribute(
-        "aria-selected",
+        "aria-pressed",
         "true",
       );
       await closeUsageOptions(page);
@@ -1773,7 +1816,7 @@ test.describe("sidebar usage item and polling", () => {
       await openUsageFromItem(page);
       await openUsageOptions(page);
       await expect(page.getByTestId("usage-display-remaining")).toHaveAttribute(
-        "aria-selected",
+        "aria-pressed",
         "true",
       );
       await closeUsageOptions(page);
@@ -1852,20 +1895,20 @@ test.describe("sidebar usage item and polling", () => {
       await closeUsage(page);
     });
 
-    await test.step("on a phone, loading strip transitions to summary and opens Usage sheet", async () => {
+    await test.step("on a phone the item is a plain icon in the icon row, before and after reports load", async () => {
       currentResponse = phoneReports.response;
       await page.setViewportSize(COMPACT);
       await gotoAppShell(page);
       await openCompactSidebar(page);
-      await expectUsageItemLoading(page);
+      const item = page.getByTestId("sidebar-phone-icon-row").getByTestId("sidebar-usage");
+      await expect(item).toHaveAccessibleName("Usage");
+      await expect(item).not.toHaveAttribute("aria-busy", "true");
 
       phoneReports.release();
-      await expectPinnedUsage(page, [/^31%/, /^54%/, /^7%/, /^12%/]);
-      await expect(usageItem(page)).not.toHaveAttribute("aria-busy", "true");
-      await expect(usageItem(page).getByTestId("sidebar-usage-skeleton")).toHaveCount(0);
-
-      await usageItem(page).click();
-      await expect(usageModal(page)).toBeVisible();
+      await item.click();
+      await expect(usageModal(page).getByText("Claude", { exact: true })).toBeVisible();
+      // The reports are in, and the icon still shows no numbers.
+      await expect(item.getByTestId("sidebar-usage-pinned-value")).toHaveCount(0);
     });
 
     await test.step("without summary data the Usage item becomes a plain Usage row that opens Usage", async () => {
@@ -2248,8 +2291,7 @@ test.describe("sidebar usage item and polling", () => {
     await page.setViewportSize(COMPACT);
     await expect(usageItem(page)).toHaveCount(0);
     await fastForwardUsageClock(page, usage, 15_000);
-    await openCompactSidebar(page);
-    await openPhoneMoreSheet(page);
+    await page.setViewportSize(WIDE);
     await expectPinnedUsage(page, ["31% 5h"]);
     expect(usage.listRequests()).toEqual(initialRequests);
 

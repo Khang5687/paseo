@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import type { TextProps } from "react-native";
 import type { PromptLanguage } from "../internal/grammar";
 
@@ -79,6 +79,8 @@ export interface PromptEditorHandle {
    */
   replaceText(text: string, selection?: PromptSelection, options?: PromptReplaceOptions): void;
   setSelection(selection: PromptSelection): void;
+  /** See `EditingTextInputHandle`. */
+  finishWord?(pressedAt: number): Promise<string> | null;
   /** Clears text and undo history. Keeps focus intent. */
   reset(): void;
 }
@@ -100,6 +102,8 @@ export interface PromptEditorProps {
   autoFocus: boolean;
   minHeight: number;
   maxHeight: number;
+  /** Exactly this tall, whatever the text. It still shrinks, to `minHeight`, in a smaller space. */
+  height?: number;
   /** Fills its container and ignores the height bounds. */
   fullscreen: boolean;
   appearance: PromptEditorAppearance;
@@ -150,4 +154,10 @@ export type PromptTextProps = Pick<TextProps, "style" | "testID"> & {
    * completes a command name. Native platforms show `source` as written.
    */
   prompt: PromptLanguage;
+  /**
+   * Draws a run of plain text, given its UTF-16 offset in `source` (fork). Every element it returns
+   * must hold the exact text it stands for and name it in `dataSet.tokenSource`, so that finding in
+   * the message still reads the source back. Keep it stable.
+   */
+  paintText?: (text: string, start: number) => ReactNode;
 };

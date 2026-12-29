@@ -1,0 +1,5 @@
+{
+  "pr": 280,
+  "title": "fix(omp): hide the silent /reload-plugins output on OMP 19.x",
+  "tests": ["packages/server/src/server/agent/providers/omp/cli-runtime.test.ts"]
+}

@@ -19,7 +19,7 @@ import {
   useHostRuntimeIsConnected,
   useHosts,
 } from "@/runtime/host-runtime";
-import { useSessionStore, type SessionState } from "@/stores/session-store";
+import { useSessionStore, type SessionStateWithoutStream } from "@/stores/session-store";
 import { useUsageSetting } from "./setting";
 import { usageCopy } from "./copy";
 import {
@@ -208,7 +208,7 @@ function pollDelay(query: {
   });
 }
 
-function supportsUsage(session: SessionState | undefined): boolean {
+function supportsUsage(session: SessionStateWithoutStream | undefined): boolean {
   return supportsUsageReports(session?.serverInfo?.features);
 }
 

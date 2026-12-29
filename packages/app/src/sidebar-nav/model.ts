@@ -9,8 +9,8 @@ export type SidebarSection = PluginSidebarSection;
  * (Add project and the Hosts, Help and support, Settings icons) is fixed.
  */
 export const BUILTIN_SIDEBAR_ITEM_IDS = {
-  header: ["new-workspace", "search", "schedules"],
-  footer: ["usage"],
+  header: ["new-workspace", "search", "schedules", "notes", "spend", "agent-usage"],
+  footer: ["saved", "usage"],
 } as const satisfies Record<SidebarSection, readonly string[]>;
 
 export type BuiltinSidebarItemId<Section extends SidebarSection = SidebarSection> =
@@ -52,7 +52,11 @@ const BUILTIN_LABEL_KEYS: Record<BuiltinSidebarItemId, string> = {
   "new-workspace": "sidebar.actions.newWorkspace",
   search: "sidebar.sections.search",
   schedules: "sidebar.sections.schedules",
+  notes: "sidebar.sections.notes",
+  spend: "sidebar.sections.spend",
+  "agent-usage": "sidebar.sections.agentUsage",
   usage: "sidebar.footer.usage",
+  saved: "sidebar.footer.saved",
 };
 
 export function builtinSidebarNavLabelKey(id: BuiltinSidebarItemId): string {
@@ -64,7 +68,11 @@ const BUILTIN_ICONS = {
   "new-workspace": "plus",
   search: "search",
   schedules: "schedules",
+  notes: "notes",
+  spend: "spend",
+  "agent-usage": "agent-usage",
   usage: "usage",
+  saved: "saved",
 } as const satisfies Record<BuiltinSidebarItemId, IconName>;
 
 export function builtinSidebarNavIcon(id: BuiltinSidebarItemId): IconName {
@@ -80,15 +88,25 @@ const BUILTIN_SHORTCUT_ACTIONS: Record<BuiltinSidebarItemId, string | null> = {
   "new-workspace": "paseo/workspace.new",
   search: "paseo/command-center.toggle",
   schedules: null,
+  notes: null,
+  spend: null,
+  "agent-usage": null,
   usage: null,
+  saved: null,
 };
 
 export function builtinSidebarNavShortcutAction(id: BuiltinSidebarItemId): string | null {
   return BUILTIN_SHORTCUT_ACTIONS[id];
 }
 
-function builtinVisibleByDefault(_id: BuiltinSidebarItemId): boolean {
-  return true;
+/**
+ * Keys the compact layout hides until the user ticks them, so the phone starts with the items
+ * people use. Only the default changes: a stored preference always wins.
+ */
+const COMPACT_HIDDEN_BY_DEFAULT: ReadonlySet<string> = new Set(["notes"]);
+
+function visibleByDefault(key: string, compact: boolean): boolean {
+  return !(compact && COMPACT_HIDDEN_BY_DEFAULT.has(key));
 }
 
 export function pluginSidebarNavKey(
@@ -109,7 +127,10 @@ export function resolveSidebarNavItems<Section extends SidebarSection>(input: {
   section: Section;
   pluginGroups: readonly SectionPluginGroup<Section>[];
   preferences: readonly SidebarNavPreference[];
+  /** The compact (phone) layout, whose defaults hide `COMPACT_HIDDEN_BY_DEFAULT`. */
+  compact?: boolean;
 }): SidebarNavItem<Section>[] {
+  const compact = input.compact ?? false;
   const builtinIds: readonly BuiltinSidebarItemId<Section>[] =
     BUILTIN_SIDEBAR_ITEM_IDS[input.section];
   const groupsByKey = new Map<string, SectionPluginGroup<Section>>(
@@ -141,12 +162,12 @@ export function resolveSidebarNavItems<Section extends SidebarSection>(input: {
       kind: "builtin",
       key: id,
       id,
-      visible: builtinVisibleByDefault(id),
+      visible: visibleByDefault(id, compact),
     });
   }
   for (const [key, group] of groupsByKey) {
     if (placed.has(key)) continue;
-    items.push({ kind: "plugin", key, group, visible: true });
+    items.push({ kind: "plugin", key, group, visible: visibleByDefault(key, compact) });
   }
   return items;
 }

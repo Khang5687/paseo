@@ -1,3 +1,4 @@
+import { Buffer } from "buffer";
 import { AudioCaptureStartError, type AudioCaptureStartFailure } from "@/audio";
 import { generateMessageId } from "@/types/stream";
 import { AttemptCancelledError } from "@/utils/attempt-guard";
@@ -7,6 +8,7 @@ import {
   createDaemonDictationTransportClient,
   type DaemonDictationClientSource,
 } from "./daemon-transport-client";
+import type { KeptDictation } from "./kept/store";
 import { LocalAudioRecording } from "./local-audio-recording";
 import type { DictationMicrophone, MicrophoneHolder } from "./microphone";
 import { buildDictationRecordingWavParts, dictationRecordingFileName } from "./recording-wav";
@@ -18,6 +20,10 @@ import {
 
 const DURATION_TICK_MS = 1000;
 const INTERRUPTION_REASON = "Dictation was interrupted by another audio source.";
+/** Shown when the app closed while finished audio still waited for its host. */
+const HOST_AWAY_REASON = "The host was not connected.";
+// 16 kHz, 16-bit mono, as in DEFAULT_PCM_DICTATION_FORMAT.
+const PCM_BYTES_PER_SECOND = 16_000 * 2;
 
 export type DictationStatus =
   | { kind: "idle" }
@@ -45,6 +51,8 @@ export type DictationNotice =
 /** What the UI shows of a dictation. */
 export interface DictationSnapshot {
   readonly status: DictationStatus;
+  /** Why the recording that waits on a decision failed. Null in every other status. */
+  readonly failureReason: string | null;
   readonly canSaveRecording: boolean;
   readonly duration: number;
   readonly volume: number;
@@ -52,6 +60,7 @@ export interface DictationSnapshot {
 
 export const IDLE_DICTATION: DictationSnapshot = {
   status: { kind: "idle" },
+  failureReason: null,
   canSaveRecording: false,
   duration: 0,
   volume: 0,
@@ -67,8 +76,18 @@ export function awaitsDictationDecision(status: DictationStatus): boolean {
   return status.kind === "failed" || status.kind === "empty";
 }
 
+/** The copy on the device of a recording that has no transcript yet. */
+export interface DictationKeeper {
+  save(take: Pick<KeptDictation, "format" | "error" | "segments">): void;
+  remove(): void;
+}
+
 export interface DictationSessionDeps {
   targetKey: string;
+  /** The chat dictated to. None in a draft, which has no agent yet. */
+  agentId?: string;
+  /** Without it a failed recording lives in memory only. */
+  keeper?: DictationKeeper;
   muteOutput: boolean;
   microphone: DictationMicrophone;
   /** Calls `listener` with the host's current client right away, then on every change. */
@@ -91,10 +110,7 @@ type Phase = "starting" | "recording" | "stopping" | "cancelling" | "stopped" | 
 /** One recording for one target, from opening the microphone to its transcript. */
 export class DictationSession {
   private readonly recording = new LocalAudioRecording();
-  private readonly transport = new DictationTranscriptionTransport({
-    client: null,
-    createDictationId: generateMessageId,
-  });
+  private readonly transport: DictationTranscriptionTransport;
   private readonly holder: MicrophoneHolder;
   private readonly unsubscribeClient: () => void;
   private phase: Phase = "starting";
@@ -103,8 +119,16 @@ export class DictationSession {
   private duration = 0;
   private durationTimer: ReturnType<typeof setInterval> | null = null;
   private sendTo: string | null = null;
+  /** The last failure. It stays through a Retry, whose cancel goes back to it. */
+  private failure: { reason: string | null } | null = null;
+  private hasKeptCopy = false;
 
   constructor(private readonly deps: DictationSessionDeps) {
+    this.transport = new DictationTranscriptionTransport({
+      client: null,
+      agentId: deps.agentId,
+      createDictationId: generateMessageId,
+    });
     this.holder = {
       targetKey: deps.targetKey,
       muteOutput: deps.muteOutput,
@@ -130,6 +154,21 @@ export class DictationSession {
     this.unsubscribeClient = deps.subscribeClient((client) =>
       this.transport.setClient(client && createDaemonDictationTransportClient(client)),
     );
+  }
+
+  /** Shows a recording an earlier run of the app kept as failed, waiting on Retry or discard. */
+  restore(kept: KeptDictation): void {
+    this.recording.start();
+    for (const segment of kept.segments) {
+      this.recording.append(Buffer.from(segment, "base64"));
+    }
+    this.hasKeptCopy = true;
+    this.phase = "stopped";
+    this.duration = Math.round(this.recording.getTotalByteLength() / PCM_BYTES_PER_SECOND);
+    failDictationCapture(this.recording, this.transport, kept.error);
+    if (!this.recording.hasBufferedAudio()) {
+      this.end();
+    }
   }
 
   /** Resolves with why the microphone could not be opened, or null. */
@@ -184,15 +223,23 @@ export class DictationSession {
     this.phase = "stopped";
     this.recording.stopAndSeal();
     this.transport.requestFinalizeWithFreshRetryBudget();
+    this.keepWhileHostIsAway();
     this.publish();
   }
 
-  /** Drops the recording and any transcription in flight. */
+  /**
+   * Drops the recording and any transcription in flight. Cancelling a Retry only ends the Retry:
+   * the failed recording waits on a decision again.
+   */
   async cancel(): Promise<void> {
     if (this.phase === "cancelling" || this.phase === "ended") {
       return;
     }
     if (this.phase === "stopped") {
+      if (this.failure && this.readStatus().kind === "uploading") {
+        this.transport.failCapture(this.failure.reason ?? "");
+        return;
+      }
       this.end();
       return;
     }
@@ -243,6 +290,7 @@ export class DictationSession {
     }
     if (next.kind === "empty") {
       this.sendTo = null;
+      this.failure = null;
       // Without audio there is nothing to retry.
       if (next.reason === "no-audio") {
         this.end();
@@ -251,12 +299,15 @@ export class DictationSession {
     }
     if (next.kind === "failed") {
       this.sendTo = null;
+      this.failure = { reason: next.reason };
       // `failCapture` reports the microphone's own failures.
       if (next.cause === "transcription") {
         console.error("[dictation] Failed to transcribe", next.reason);
+        this.keep(next.reason ?? "");
         this.deps.onNotice({ kind: "failed", reason: next.reason });
       }
     }
+    this.keepWhileHostIsAway();
     this.publish();
   }
 
@@ -267,12 +318,10 @@ export class DictationSession {
     console.error("[dictation] Capture failed", failure);
     this.phase = "stopped";
     this.stopTimer();
-    failDictationCapture(
-      this.recording,
-      this.transport,
-      failure instanceof Error ? failure.message : String(failure),
-    );
+    const reason = failure instanceof Error ? failure.message : String(failure);
+    failDictationCapture(this.recording, this.transport, reason);
     if (this.recording.hasBufferedAudio()) {
+      this.keep(reason);
       this.publish();
     } else {
       this.end();
@@ -280,11 +329,38 @@ export class DictationSession {
     this.deps.onNotice({ kind: "interrupted" });
   }
 
+  /** Rewrites the copy on every failure, so a Retry that fails again stores its own reason. */
+  private keep(reason: string): void {
+    if (!this.deps.keeper) {
+      return;
+    }
+    this.hasKeptCopy = true;
+    const segments: string[] = [];
+    for (let seq = 0; seq < this.recording.getChunkCount(); seq += 1) {
+      segments.push(this.recording.getChunkBase64(seq)!);
+    }
+    this.deps.keeper.save({ format: this.recording.format, error: reason, segments });
+  }
+
+  /** The app can close long before the host is back, and this audio exists nowhere else. */
+  private keepWhileHostIsAway(): void {
+    if (
+      this.phase === "stopped" &&
+      !this.hasKeptCopy &&
+      this.transport.getState().kind === "waiting_for_connection"
+    ) {
+      this.keep(HOST_AWAY_REASON);
+    }
+  }
+
   private end(): void {
     if (this.phase === "ended") {
       return;
     }
     this.phase = "ended";
+    if (this.hasKeptCopy) {
+      this.deps.keeper?.remove();
+    }
     this.stopTimer();
     this.unsubscribeClient();
     this.transport.dispose();
@@ -303,8 +379,10 @@ export class DictationSession {
     if (this.isIn("cancelling", "ended")) {
       return;
     }
+    const status = this.readStatus();
     this.deps.onChange({
-      status: this.readStatus(),
+      status,
+      failureReason: status.kind === "failed" ? (this.failure?.reason ?? null) : null,
       canSaveRecording: this.canSaveRecording(),
       duration: this.duration,
       volume: this.volume,

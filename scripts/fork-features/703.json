@@ -1,0 +1,8 @@
+{
+  "pr": 703,
+  "title": "fix(app): keep a picked save folder that does not answer",
+  "tests": [
+    "packages/app/src/components/download-bar.browser.test.tsx",
+    "packages/app/src/downloads/chosen-folder.test.ts"
+  ]
+}

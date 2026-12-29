@@ -22,8 +22,8 @@ import {
   type HostRuntimeController,
   type HostRuntimeSnapshot,
 } from "@/runtime/host-runtime";
-import { DEFAULT_CONTENT_MAX_WIDTH, PLUGIN_THEME_NAMES } from "@/styles/theme";
-import { useSessionStore } from "@/stores/session-store";
+import { DEFAULT_CONTENT_MAX_WIDTH, DEFAULT_DOT_COLORS, PLUGIN_THEME_NAMES } from "@/styles/theme";
+import { useSessionStore, useSessionStreamStore } from "@/stores/session-store";
 import { seedSessionHosts } from "@/test/seed-session";
 import { pluginExecutionApprovals } from "./execution-approval";
 import { pluginRegistry } from "./registry";
@@ -92,6 +92,9 @@ afterEach(async () => {
     codeFontSize: DEFAULT_CODE_FONT_SIZE,
     contentMaxWidth: DEFAULT_CONTENT_MAX_WIDTH,
     syntaxTheme: "github",
+    dotColors: DEFAULT_DOT_COLORS,
+    moreLineSpace: false,
+    biggerButtons: false,
   });
 });
 
@@ -215,6 +218,9 @@ describe("plugin theme.fontSize", () => {
         codeFontSize: 16,
         contentMaxWidth: DEFAULT_CONTENT_MAX_WIDTH,
         syntaxTheme: "github",
+        dotColors: DEFAULT_DOT_COLORS,
+        moreLineSpace: false,
+        biggerButtons: false,
       });
     });
 
@@ -251,7 +257,7 @@ describe("plugin theme.appearance", () => {
         [SERVER_ID]: {
           serverInfo: { serverId: SERVER_ID, features: { plugins: true, pluginThemes: true } },
         },
-      } as unknown as ReturnType<typeof useSessionStore.getState>["sessions"],
+      } as unknown as ReturnType<typeof useSessionStreamStore.getState>["sessions"],
     });
   });
 

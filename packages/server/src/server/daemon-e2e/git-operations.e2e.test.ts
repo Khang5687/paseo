@@ -504,7 +504,8 @@ test("archiving a worktree shuts down terminals and removes its final workspace 
         terminals: [
           {
             name: "Dev Server",
-            command: 'echo "dev-server" > dev-terminal.txt; tail -f /dev/null',
+            // It writes no file: archive keeps a worktree with uncommitted work.
+            command: "tail -f /dev/null",
           },
         ],
         teardown: [`echo "$PASEO_WORKTREE_PATH" > "${teardownMarkerPath}"`],

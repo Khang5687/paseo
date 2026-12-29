@@ -1,0 +1,10 @@
+{
+  "pr": 254,
+  "title": "fix(app): stop a hidden code run leaking a project into later e2e specs",
+  "tests": [],
+  "e2e": [
+    "packages/app/e2e/browser/code-run.spec.ts",
+    "packages/app/e2e/browser/plugin-workspace-surfaces.spec.ts",
+    "packages/app/e2e/browser/sidebar-chrome-navigation.spec.ts"
+  ]
+}

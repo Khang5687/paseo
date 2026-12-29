@@ -5,7 +5,7 @@ async function switchToWorkspace(page, serverId, workspaceId) {
   await expect(row).toBeVisible({ timeout: 30_000 });
   await row.click();
   await expect(page).toHaveURL(new RegExp(`/workspace/${workspaceId}$`), { timeout: 30_000 });
-  await expect(row).toHaveAttribute("aria-selected", "true");
+  await expect(row).toHaveAttribute("aria-current", "page");
 }
 
 async function sendNativeElectronKey(evaluateMain, input) {
