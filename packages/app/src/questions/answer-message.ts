@@ -5,6 +5,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { formatAnswerLine } from "@getpaseo/protocol/question-answer-line";
 import { answersThisWording } from "@getpaseo/protocol/question-version";
+import { wrapPartlySpokenAnswers, wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 
 /** Files one answer may carry (owner decision Q105). */
 export const MAX_ANSWER_FILES = 100;
@@ -29,6 +30,16 @@ export function togglePick(answer: AgentQuestionAnswer | undefined): AnswerDraft
   return { pick: !answer?.pick, text: "", files: answer?.files ?? [] };
 }
 
+/** His own words as the answer. Words he spoke stay marked as such until he deletes them all. */
+export function answerInWords(answer: AgentQuestionAnswer | undefined, text: string): AnswerDraft {
+  return {
+    pick: false,
+    text,
+    files: answer?.files ?? [],
+    ...(answer?.spoken && text !== "" ? { spoken: true } : {}),
+  };
+}
+
 /**
  * What "Change" on a folded card saves. A pick is taken back, so the card opens with nothing
  * lit and nothing is sent for it; typed words stay, to be edited. Null: nothing to save.
@@ -39,7 +50,10 @@ export function answerAfterChange(answer: AgentQuestionAnswer | undefined): Answ
 }
 
 export interface AnswerMessage {
+  /** The answers as he reads and copies them. */
   text: string;
+  /** What the agent gets: `text`, and which of the answers were spoken, so may be misheard. */
+  agentText: string;
   files: AgentQuestionAnswerFile[];
   /** Questions this message answers; the rest stay open. */
   questionIds: string[];
@@ -55,15 +69,26 @@ export function buildAnswerMessage(
   const lines: string[] = [];
   const files: AgentQuestionAnswerFile[] = [];
   const questionIds: string[] = [];
+  const spoken: string[] = [];
   for (const question of questions) {
     const answer = answerFor(question);
     if (!answer || !isQuestionAnswered(answer)) continue;
     lines.push(formatAnswerLine(question, answer, goWithPick));
     files.push(...(answer.files ?? []));
     questionIds.push(question.id);
+    // By place without a label: a title can name another question.
+    if (answer.spoken) spoken.push(question.label ?? `answer ${lines.length}`);
   }
   if (lines.length === 0) return null;
-  return { text: lines.join("\n"), files, questionIds };
+  const text = lines.join("\n");
+  return { text, agentText: taggedAsSpoken(text, spoken, lines.length), files, questionIds };
+}
+
+function taggedAsSpoken(text: string, spoken: readonly string[], answers: number): string {
+  if (spoken.length === 0) return text;
+  return spoken.length === answers
+    ? wrapSpokenInput(text, "dictation")
+    : wrapPartlySpokenAnswers(text, spoken);
 }
 
 /**

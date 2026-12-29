@@ -812,6 +812,7 @@ export const ru: TranslationResources = {
       recordingPaused: "Запись приостановлена",
       microphoneBusy: "Запись уже идёт в другом чате",
       savedToDraft: "Транскрипция сохранена в черновике",
+      questionClosed: "Этот вопрос закрыт. Ваши слова в поле сообщения чата.",
       returnToChat: "Вернуться в чат",
       empty: {
         noTranscript: "Речь не распознана",
@@ -3666,6 +3667,8 @@ export const ru: TranslationResources = {
     copiedAnswers: "Скопировано",
     draft: "Не закончено, поэтому не будет отправлено.",
     useDraft: "Использовать",
+    closedWhileSpeaking: "Этот вопрос закрыт. Ваши слова попадут в поле сообщения.",
+    voiceModeOn: "Сначала выключите Голосовой режим, затем произнесите ответ.",
     sentWaiting: "Вы отправили: «{{text}}». Ждём агента.",
     pillNotSent_one: "{{count}} ответ не отправлен",
     pillNotSent_other: "Не отправлено ответов: {{count}}",

@@ -789,6 +789,7 @@ export const vi: TranslationResources = {
       recordingPaused: "Đã tạm dừng ghi âm",
       microphoneBusy: "Đang ghi âm ở một chat khác",
       savedToDraft: "Đã lưu lời nói vào bản nháp",
+      questionClosed: "Câu hỏi đó đã đóng. Lời bạn nói đang ở ô tin nhắn của chat.",
       returnToChat: "Quay lại chat",
     },
     question: {
@@ -3588,6 +3589,8 @@ export const vi: TranslationResources = {
     copiedAnswers: "Đã sao chép",
     draft: "Chưa viết xong, nên nút Gửi bỏ qua.",
     useDraft: "Dùng",
+    closedWhileSpeaking: "Câu hỏi này đã đóng. Lời bạn nói sẽ vào ô tin nhắn.",
+    voiceModeOn: "Hãy tắt Chế độ giọng nói trước, rồi nói câu trả lời.",
     sentWaiting: 'Bạn đã gửi: "{{text}}". Đang chờ agent.',
     pillNotSent_one: "{{count}} câu trả lời chưa gửi",
     pillNotSent_other: "{{count}} câu trả lời chưa gửi",

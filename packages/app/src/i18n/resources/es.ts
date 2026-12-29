@@ -796,6 +796,8 @@ export const es: TranslationResources = {
       recordingPaused: "Grabación en pausa",
       microphoneBusy: "Ya hay una grabación en otro chat",
       savedToDraft: "Transcripción guardada en el borrador",
+      questionClosed:
+        "Esa pregunta está cerrada. Tus palabras están en el cuadro de mensaje del chat.",
       returnToChat: "Volver al chat",
       empty: {
         noTranscript: "No se detectó voz",
@@ -3612,6 +3614,8 @@ export const es: TranslationResources = {
     copiedAnswers: "Copiado",
     draft: "Sin terminar, así que Enviar la omite.",
     useDraft: "Usarlo",
+    closedWhileSpeaking: "Esta pregunta está cerrada. Tus palabras irán al cuadro de mensaje.",
+    voiceModeOn: "Desactiva primero el Modo de voz y luego di tu respuesta.",
     sentWaiting: "Enviaste: «{{text}}». Esperando al agente.",
     pillNotSent_one: "{{count}} respuesta sin enviar",
     pillNotSent_other: "{{count}} respuestas sin enviar",

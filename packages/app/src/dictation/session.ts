@@ -46,7 +46,9 @@ export type DictationNotice =
   // Another target is recording, so this one could not start.
   | { kind: "microphone_busy" }
   // Meant to be sent, but its composer left the screen before the transcript arrived.
-  | { kind: "saved_to_draft" };
+  | { kind: "saved_to_draft" }
+  // Spoken as the answer to a question that closed meanwhile: the words are in its chat's box.
+  | { kind: "question_closed" };
 
 /** What the UI shows of a dictation. */
 export interface DictationSnapshot {

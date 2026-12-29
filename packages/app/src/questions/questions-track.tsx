@@ -28,9 +28,11 @@ import { buildAnswerMessage, isQuestionAnswered, openQuestionsPillText } from ".
 import { AllPicksButton } from "./all-picks-button";
 import { AnswersFooter } from "./answers-footer";
 import { focusFirstOpenAnswer } from "./move-on";
-import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
+import { QuestionCard, questionHeading, useOpenQuestionAnswers } from "./question-card";
 import { hostReadsGoWithPick } from "./host-reads-go-with-pick";
 import { sendQuestionAnswers } from "./send-answers";
+import { useQuestionsGoneWhileSpeaking } from "./spoken-answer";
+import { GoneQuestionCard } from "./spoken-answer-bar";
 import { listAgentPicks } from "./take-picks";
 
 /** The newest hold's reason: what the held questions wait on now. */
@@ -58,6 +60,7 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
 }): ReactElement | null {
   const { t } = useTranslation();
   const { questions, answers } = useOpenQuestionAnswers(serverId, agentId);
+  const gone = useQuestionsGoneWhileSpeaking(serverId, agentId);
   const panel = usePanelForKeyboard({ serverId, agentId });
   const { open, held } = useMemo(
     () => ({
@@ -67,26 +70,41 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
     [questions],
   );
   const answerFor = (question: AgentOpenQuestion) => answers.get(question.id);
-  const openText = openQuestionsPillText(open, answerFor, t);
-  const sharedText = openQuestionsPillText(open, answerFor, t, { isShort: true });
+  // One he still speaks to waits for him like an open one.
+  const waiting = gone.length > 0 ? [...open, ...gone] : open;
+  const hasWaiting = waiting.length > 0;
+  const openText = openQuestionsPillText(waiting, answerFor, t);
+  const sharedText = openQuestionsPillText(waiting, answerFor, t, { isShort: true });
   const segments = useMemo((): ComposerTrackPillSegment[] => {
-    if (open.length === 0) {
+    if (!hasWaiting) {
       const reason = latestHoldReason(held);
       const count = t("questions.heldPill", { count: held.length });
       return [{ bucket: "done", text: reason ? `${count} · ${reason}` : count }];
     }
     return [{ bucket: "needs_input", text: openText, shared: { text: sharedText } }];
-  }, [held, open.length, openText, sharedText, t]);
+  }, [hasWaiting, held, openText, sharedText, t]);
 
-  if (questions.length === 0) return null;
+  if (questions.length === 0 && gone.length === 0) return null;
+  const notAnswerable = (
+    <>
+      {gone.map((question) => (
+        <GoneQuestionCard
+          key={question.id}
+          serverId={serverId}
+          agentId={agentId}
+          question={question}
+          heading={questionHeading(question)}
+        />
+      ))}
+      <HeldQuestionsList questions={held} />
+    </>
+  );
   return (
     <ComposerTrackPill
       segments={segments}
-      panelTitle={open.length > 0 ? t("questions.panelTitle") : t("questions.heldPanelTitle")}
+      panelTitle={hasWaiting ? t("questions.panelTitle") : t("questions.heldPanelTitle")}
       testID="open-questions-pill"
-      accessibilityLabel={
-        open.length > 0 ? openText : t("questions.heldPill", { count: held.length })
-      }
+      accessibilityLabel={hasWaiting ? openText : t("questions.heldPill", { count: held.length })}
       ownScroll
       open={panel.open}
       onOpenChange={panel.setOpen}
@@ -100,11 +118,11 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
           answers={answers}
           startsInAnswer={panel.startsInAnswer}
         >
-          <HeldQuestionsList questions={held} />
+          {notAnswerable}
         </OpenQuestionsPanel>
       ) : (
         <ComposerTrackScroll contentStyle={styles.panel} testID="open-questions-panel">
-          <HeldQuestionsList questions={held} />
+          {notAnswerable}
         </ComposerTrackScroll>
       )}
     </ComposerTrackPill>
@@ -190,7 +208,7 @@ function OpenQuestionsPanel({
   answers: ReadonlyMap<string, AgentQuestionAnswer>;
   /** Opened by the keyboard: the cursor goes to the first question he has not answered. */
   startsInAnswer: boolean;
-  /** Shown under the cards, and scrolls with them: the held questions. */
+  /** Shown under the cards, and scrolls with them: questions no card answers. */
   children?: ReactNode;
 }): ReactElement {
   const { t } = useTranslation();

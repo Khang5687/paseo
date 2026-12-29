@@ -42,7 +42,7 @@ export async function sendQuestionAnswers(input: {
   const outcome = await dispatchComposerAgentMessage({
     client: getHostRuntimeStore().getClient(serverId),
     agentId,
-    text: message.text,
+    text: message.agentText,
     attachments: message.files.map((file) => ({
       kind: "file" as const,
       attachment: { type: "uploaded_file" as const, ...file },

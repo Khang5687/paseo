@@ -784,6 +784,7 @@ export const zhCN: TranslationResources = {
       recordingPaused: "录音已暂停",
       microphoneBusy: "正在另一个聊天中录音",
       savedToDraft: "转写已保存到草稿",
+      questionClosed: "该问题已关闭。你说的话在聊天的消息框中。",
       returnToChat: "返回聊天",
       empty: {
         noTranscript: "未检测到语音",
@@ -3527,6 +3528,8 @@ export const zhCN: TranslationResources = {
     copiedAnswers: "已复制",
     draft: "尚未写完，发送时会跳过。",
     useDraft: "使用",
+    closedWhileSpeaking: "此问题已关闭。你说的话会放入消息框。",
+    voiceModeOn: "请先关闭语音模式，再说出你的回答。",
     sentWaiting: "你已发送：“{{text}}”。正在等待智能体。",
     pillNotSent_one: "{{count}} 个回答未发送",
     pillNotSent_other: "{{count}} 个回答未发送",

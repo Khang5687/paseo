@@ -1304,6 +1304,9 @@ export const AgentQuestionAnswerSchema = z.object({
   // COMPAT(questionAnswerDraft): fork; absent from older apps, whose typed words always count.
   // Words the user has not finished: shown on the card, never counted or sent.
   draft: z.boolean().optional(),
+  // COMPAT(questionAnswerSpoken): fork; absent from older apps, and older hosts drop it. Some of
+  // the words came from the microphone, so the message that carries them says so.
+  spoken: z.boolean().optional(),
 });
 
 export type AgentQuestionAnswer = z.infer<typeof AgentQuestionAnswerSchema>;

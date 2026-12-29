@@ -58,6 +58,11 @@ export function loadKeptDictation(key: string): Promise<KeptDictation | null> {
   });
 }
 
+/** The keys of every dictation on the device. */
+export function listKeptDictationKeys(): Promise<string[]> {
+  return runInOrder((store) => store.listKeysOldestFirst());
+}
+
 export function deleteKeptDictation(key: string): Promise<void> {
   return runInOrder((store) => store.remove(key));
 }

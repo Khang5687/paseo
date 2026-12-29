@@ -787,6 +787,7 @@ export const en = {
       recordingPaused: "Recording paused",
       microphoneBusy: "Already recording in another chat",
       savedToDraft: "Transcription saved to draft",
+      questionClosed: "That question is closed. Your words are in the chat's message box.",
       returnToChat: "Return to chat",
       empty: {
         noTranscript: "No speech detected",
@@ -3571,6 +3572,8 @@ export const en = {
     copiedAnswers: "Copied",
     draft: "Not finished, so Send skips it.",
     useDraft: "Use it",
+    closedWhileSpeaking: "This question is closed. Your words will go to the message box.",
+    voiceModeOn: "Turn Voice mode off first, then speak your answer.",
     sentWaiting: 'You sent: "{{text}}". Waiting for the agent.',
     pillNotSent_one: "{{count}} answer not sent",
     pillNotSent_other: "{{count}} answers not sent",

@@ -158,6 +158,7 @@ export interface FormTextInputProps extends Omit<EditingTextInputProps, "style">
 
 interface InlineActionButtonProps {
   size: ControlSize;
+  hitSlop?: number;
   onPress: (event: GestureResponderEvent) => void;
   disabled: boolean;
   accessibilityLabel: string;
@@ -165,8 +166,10 @@ interface InlineActionButtonProps {
   children: ReactNode;
 }
 
-function InlineActionButton({
+/** An icon to tap inside a field, for its `trailing`. It makes the field no higher. */
+export function InlineActionButton({
   size,
+  hitSlop,
   onPress,
   disabled,
   accessibilityLabel,
@@ -185,6 +188,7 @@ function InlineActionButton({
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      hitSlop={hitSlop}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       style={buttonStyle}

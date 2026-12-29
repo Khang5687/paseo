@@ -791,6 +791,7 @@ export const ko: TranslationResources = {
       recordingPaused: "녹음 일시 중지됨",
       microphoneBusy: "다른 채팅에서 녹음 중입니다",
       savedToDraft: "전사를 초안에 저장했습니다",
+      questionClosed: "그 질문은 닫혔습니다. 말한 내용은 채팅 입력창에 있습니다.",
       returnToChat: "채팅으로 돌아가기",
       empty: {
         noTranscript: "감지된 음성 없음",
@@ -3578,6 +3579,8 @@ export const ko: TranslationResources = {
     copiedAnswers: "복사됨",
     draft: "아직 끝나지 않아 보내기에서 제외됩니다.",
     useDraft: "사용",
+    closedWhileSpeaking: "이 질문은 닫혔습니다. 말한 내용은 입력창에 들어갑니다.",
+    voiceModeOn: "먼저 음성 모드를 끈 다음 답변을 말하세요.",
     sentWaiting: '보냄: "{{text}}". 에이전트를 기다리는 중입니다.',
     pillNotSent_one: "보내지 않은 답변 {{count}}개",
     pillNotSent_other: "보내지 않은 답변 {{count}}개",

@@ -4,6 +4,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type {
   AgentOpenQuestion,
@@ -12,15 +13,17 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { Button } from "@/components/ui/button";
+import { dictationStore, selectDictation } from "@/dictation";
 import { useQuestionsOnTheWay } from "./on-the-way";
 import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
-import { AnswerField } from "./answer-field";
+import { AnswerBox } from "./answer-box";
 import { AnswerFileList, AttachFilesButton } from "./answer-files";
 import {
   answerAfterChange,
+  answerInWords,
   isQuestionAnswered,
   togglePick,
   type AnswerDraft,
@@ -34,6 +37,7 @@ import {
   stopTypingAnswer,
   useQuestionAnswerStore,
 } from "./answer-store";
+import { spokenAnswerKey } from "./spoken-answer";
 
 const ThemedCheck = withUnistyles(Check);
 const successIconMapping = (theme: Theme) => ({ color: theme.colors.statusSuccess });
@@ -103,6 +107,12 @@ export function QuestionCard({
   // A card opens folded when it is answered. One that is open stays open when the answer comes
   // from another device (its pick lights up); Enter, "Go with pick" or All picks here folds it.
   const [editing, setEditing] = useState(!answered);
+  // He sees his recording on the card, whatever the answer became meanwhile.
+  const spokenKey = spokenAnswerKey({ serverId, agentId, questionId: question.id });
+  const isSpeaking = useStore(
+    dictationStore,
+    (state) => selectDictation(state, spokenKey).status.kind !== "idle",
+  );
   const files = answer?.files ?? EMPTY_FILES;
   const cardKey = answerKey(serverId, agentId, question.id);
   const fold = useQuestionAnswerStore((state) => state.folds[cardKey]);
@@ -153,18 +163,24 @@ export function QuestionCard({
       typedRef.current = text;
       typedHereRef.current = true;
       setEditing(true);
-      save({ pick: false, text, files }, true);
+      save(answerInWords(answer, text), true);
     },
-    [files, save],
+    [answer, save],
   );
+  // The field comes back with these words in it. They count now, as words he types here do.
+  const handleSpoken = useCallback((text: string) => {
+    typedRef.current = text;
+    typedHereRef.current = true;
+    setEditing(true);
+  }, []);
   // Enter, or "Use it" on a draft: the words are the answer now, on every device.
   const handleFinishText = useCallback(() => {
     const text = answer?.pick ? "" : (answer?.text ?? "");
     if (!text.trim()) return;
-    save({ pick: false, text, files });
+    save(answerInWords(answer, text));
     moveOnFromAnswer(cardRef.current);
     setEditing(false);
-  }, [answer?.pick, answer?.text, files, save]);
+  }, [answer, save]);
   // Change takes a pick back (the card opens fresh); typed words stay to be edited.
   const handleChange = useCallback(() => {
     const next = answerAfterChange(answer);
@@ -186,7 +202,7 @@ export function QuestionCard({
   );
   const heading = questionHeading(question);
 
-  if (answered && !editing) {
+  if (answered && !editing && !isSpeaking) {
     return (
       <View style={styles.folded} testID={`open-question-${question.id}-answered`}>
         <ThemedCheck size={14} uniProps={successIconMapping} />
@@ -243,7 +259,12 @@ export function QuestionCard({
           testID={`open-question-${question.id}-attach`}
         />
       </View>
-      <AnswerField
+      <AnswerBox
+        serverId={serverId}
+        agentId={agentId}
+        question={question}
+        isSpeaking={isSpeaking}
+        onSpoken={handleSpoken}
         cardKey={cardKey}
         text={fieldText}
         resetKey={String(fieldKey)}

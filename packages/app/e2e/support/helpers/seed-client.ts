@@ -31,6 +31,7 @@ interface SeedProjectDescriptor {
  * prefer those wrappers over reaching for this client directly.
  */
 export interface SeedDaemonClient {
+  closeAgentQuestions: import("@getpaseo/client/internal/daemon-client").DaemonClient["closeAgentQuestions"];
   fetchAgentTimeline: import("@getpaseo/client/internal/daemon-client").DaemonClient["fetchAgentTimeline"];
   addAgentRunResult: import("@getpaseo/client/internal/daemon-client").DaemonClient["addAgentRunResult"];
   listAgentQueue: import("@getpaseo/client/internal/daemon-client").DaemonClient["listAgentQueue"];
