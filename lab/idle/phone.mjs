@@ -1,14 +1,16 @@
 // Lab only. phone.mjs <out> <rounds> <variant...>: processor time of the Android app per minute while nobody touches it.
 import { execFile, execFileSync, fork, spawn } from "node:child_process";
 import { randomFillSync } from "node:crypto";
-import { crc32, deflateSync } from "node:zlib";
+import { crc32, deflateSync, gunzipSync } from "node:zlib";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
 const { DaemonClient } = await import("../../client/dist/daemon-client.js");
 const [out, rounds, ...variants] = process.argv.slice(2);
-const APP = "sh.paseo.debug";
+// Never sh.paseo.debug: that is the owner's own Paseo on his phone.
+const APP = "sh.paseo.lab";
+const APP_NAME = "Paseo Lab";
 const MINUTE = 60_000;
 const { serverId, made, streams } = JSON.parse(readFileSync(process.env.WORLD ?? "/tmp/world.json", "utf8"));
 const home = made[3];
@@ -29,11 +31,22 @@ const DENSITY = last(shell("wm density"), /(\d+)/g)[0] / 160;
 const swipe = (x1, y1, x2, y2, ms) => {
   const x = (value) => Math.round((value * WIDTH) / 540);
   const y = (value) => Math.round((value * HEIGHT) / 1200);
-  touch(x(x1), y(y1), `input swipe ${x(x1)} ${y(y1)} ${x(x2)} ${y(y2)} ${ms}`);
+  // The keyboard's window can stay a while after the keyboard is gone: a sideways swipe then goes above it.
+  let move = 0;
+  if (isPhone && y1 === y2 && isKeyboard(whoGetsLater(x(x1), y(y1)))) {
+    const above = [620, 500].find((height) => !isKeyboard(whoGets(x(x1), y(height))));
+    if (above) move = above - y1;
+  }
+  touch(x(x1), y(y1 + move), `input swipe ${x(x1)} ${y(y1 + move)} ${x(x2)} ${y(y2 + move)} ${ms}`);
 };
 const LAUNCHER = isPhone
   ? shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").trim().split("\n").at(-1).split("/")[0]
   : "";
+/** A lock only its owner can open: then he opens it each time, and this script sends no key to a lock screen. */
+const isSecure = isPhone && / secure=true/.test(shell("dumpsys window policy"));
+/** The shortest run that decides about a build: screen off for each of WAITS, and what works after it. */
+const DECIDES = process.env.ORDER === "decide";
+const WAITS = (process.env.AWAY ?? "15 120 600").split(" ").map(Number);
 function stop(reason, facts = "") {
   console.log("STOP", new Date().toISOString(), reason, facts.replace(/\s+/g, " "));
   save();
@@ -82,7 +95,12 @@ function press(...commands) {
   if (said.includes("NOT OURS") || !said.includes(`SENT ${commands.length}`)) stop("our app is not in front, nothing sent to the other one", said);
 }
 /** The window that would get a finger here: something of another app can lie over ours without being in front. */
+const isKeyboard = (who) => /^\S+ InputMethod$/.test(who);
+/** Rehearsal only (GHOST): the keyboard's window stays, first for 5 s and then for good. */
+let ghosts = 0;
+let ghostUntil = 0;
 function whoGets(x, y) {
+  if (performance.now() < ghostUntil && y > HEIGHT * 0.6) return "pretended InputMethod";
   const dump = shell("dumpsys input");
   for (const [, name, config, region] of dump.matchAll(/^\s*\d+: name='?(.*?)'?, id=.*?inputConfig=(.*?), alpha=.*?touchableRegion=([^,]\S*)/gm)) {
     if (/NOT_VISIBLE|NOT_TOUCHABLE|\bSPY\b/.test(config)) continue;
@@ -94,13 +112,30 @@ function whoGets(x, y) {
   writeFileSync(`${out}/input-windows.txt`, dump);
   return "nobody, or not readable";
 }
+/** The same, but the keyboard's window gets 8 s to leave. */
+function whoGetsLater(x, y) {
+  const since = performance.now();
+  let who = whoGets(x, y);
+  if (!isKeyboard(who)) return who;
+  while (isKeyboard(who) && performance.now() - since < 8000) {
+    execFileSync("sleep", ["0.5"]);
+    who = whoGets(x, y);
+  }
+  console.log("KEYBOARD window", isKeyboard(who) ? "still there" : "gone", "after", Math.round(performance.now() - since), "ms");
+  return who;
+}
 function touch(x, y, command) {
   if (isPhone) {
     // A message of another app drops down here at any moment.
     if (y < HEIGHT / 5) throw new Error("no touch in the top fifth of a borrowed phone");
     intrude("overlay");
-    const who = whoGets(x, y);
-    if (!who.includes(` ${APP}/`)) stop("something else lies over our app there", `${who} at ${x},${y}`);
+    const who = whoGetsLater(x, y);
+    if (!who.includes(` ${APP}/`)) {
+      writeFileSync(`${out}/input-windows-${Date.now()}.txt`, shell("dumpsys input"));
+      // The keyboard is no other app: no touch, this one thing is not measured, and the run goes on.
+      if (isKeyboard(who)) throw new Error(`not touched, the keyboard's window stays: ${who} at ${x},${y}`);
+      stop("something else lies over our app there", `${who} at ${x},${y}`);
+    }
     intrude(command.split(" ")[1]);
   }
   press(command);
@@ -121,17 +156,50 @@ function mustBeOurs() {
   }
   if (!now.isOurs) stop("our app is not in front", now.text);
 }
+const pngPart = (name, data) => {
+  const body = Buffer.concat([Buffer.from(name), data]);
+  const ends = Buffer.alloc(8);
+  ends.writeUInt32BE(data.length, 0);
+  ends.writeUInt32BE(crc32(body), 4);
+  return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]);
+};
+/** `kind`: 2 for rows of RGB, 6 for RGBA; each row starts with a 0. */
+const png = (width, height, kind, rows, level) => {
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, kind, 0, 0, 0], 8);
+  const start = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([start, pngPart("IHDR", head), pngPart("IDAT", deflateSync(rows, { level })), pngPart("IEND", Buffer.alloc(0))]);
+};
+/**
+ * Of somebody's phone only what is ours: the top fifth, where his messages drop down, is black before the picture is
+ * written, there is none while the keyboard shows (it offers his words), and none when our app was not in front after it.
+ */
 const picture = (file) => {
   mustBeOurs();
-  writeFileSync(`${out}/${file}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  if (!isPhone) return writeFileSync(`${out}/${file}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  if (/mInputShown=true/.test(shell("dumpsys input_method"))) return;
+  const raw = gunzipSync(execFileSync("adb", ["exec-out", "screencap | gzip -1"], { maxBuffer: 1 << 27, timeout: 60_000 }));
+  if (!screen().isOurs) return;
+  const [width, height] = [raw.readUInt32LE(0), raw.readUInt32LE(4)];
+  const line = width * 4;
+  const pixels = raw.subarray(raw.length - line * height);
+  const rows = Buffer.alloc(height * (1 + line));
+  for (let y = 0; y < height; y += 1) {
+    const at = y * (1 + line) + 1;
+    if (y < height / 5) for (let x = 3; x < line; x += 4) rows[at + x] = 255;
+    else pixels.copy(rows, at, y * line, (y + 1) * line);
+  }
+  writeFileSync(`${out}/${file}.png`, png(width, height, 6, rows, 4));
 };
 /** Rehearsal only: another app comes to the front at the worst moment, INTRUDER says which. */
 const OTHER = "am start -a android.settings.SETTINGS > /dev/null; sleep 2;";
 /** Rehearsal only: what the stand-in for Google's window says (lab/idle/standin). */
 const PLAY_SAYS = {
-  play: ["Send app for a security check?", "Paseo Debug"],
+  play: ["Send app for a security check?", APP_NAME],
   playother: ["Send app for a security check?", "Some Bank"],
-  playwords: ["Unsafe app blocked", "Paseo Debug"],
+  playwords: ["Unsafe app blocked", APP_NAME],
 };
 let isStillToCome = true;
 function intruder(moment) {
@@ -182,8 +250,53 @@ const wake = () => {
   if (!isStarting) stop("the screen is dark or locked, and no key is agreed for that", text);
   shell("input keyevent WAKEUP; wm dismiss-keyguard");
 };
-/** Only for a screen this script turned off itself. One command on the phone: still off, only our app or Home there, then the key. */
-const WAKE_OWN = `s=$(dumpsys power | grep -m1 "mWakefulness="); case "$s" in *Asleep*|*Dozing*) ;; *) echo "LIT $s"; exit 0;; esac; f=$(dumpsys window | grep mFocusedApp= | grep -v "=null"); if [ -z "$f" ] || echo "$f" | grep -qvE " (${APP}|${LAUNCHER})/"; then echo "OTHER $f"; exit 0; fi; input keyevent WAKEUP; wm dismiss-keyguard; echo WOKEN`;
+/**
+ * Only for a screen this script turned off itself, or one its owner just gave us. One command on the phone: still off,
+ * only our app or Home there, then the key. A real lock is lit, never dismissed.
+ */
+const WAKE_OWN = `s=$(dumpsys power | grep -m1 "mWakefulness="); case "$s" in *Asleep*|*Dozing*) ;; *) echo "LIT $s"; exit 0;; esac; f=$(dumpsys window | grep mFocusedApp= | grep -v "=null"); [ -n "$f" ] || f=$(dumpsys activity activities 2> /dev/null | grep ResumedActivity | grep -v null); if [ -z "$f" ] || echo "$f" | grep -qvE " (${APP}|${LAUNCHER})/"; then echo "OTHER $f"; exit 0; fi; input keyevent WAKEUP; ${isSecure ? "" : "wm dismiss-keyguard; "}echo WOKEN`;
+/** For up to about 6 s, on the phone itself: OPEN and its clock, DARK, or SHUT. */
+const IS_OPEN = `i=0; while [ $i -lt 30 ]; do p=$(dumpsys power | grep -m1 "mWakefulness="); case "$p" in *Awake*) ;; *) echo DARK; exit 0;; esac; f=$(dumpsys window | grep -E "mCurrentFocus=|mFocusedApp=" | grep -v "=null"); case "$f" in *mCurrentFocus=*) if ! echo "$f" | grep -qvE " (${APP}|${LAUNCHER})/" && ! dumpsys window policy | grep -q " showing=true"; then echo "OPEN $(date +%s%3N)"; exit 0; fi;; esac; i=$((i + 1)); sleep 0.1; done; echo "SHUT $f"`;
+/** While it is his turn a finger does not end the run. */
+let isHisTurn = isSecure;
+let isFingerDown = false;
+let lastFinger = 0;
+const shellLater = (command) =>
+  new Promise((resolve, reject) =>
+    execFile("adb", ["shell", command], { timeout: 60_000 }, (error, said) => (error ? reject(error) : resolve(said.trim()))),
+  );
+/** The phone's lock is real: its screen lights up, and he opens it himself. Comes back with the phone's clock then. */
+async function hisUnlock() {
+  isHisTurn = true;
+  const giveUp = performance.now() + 120_000;
+  let lights = 0;
+  for (let time = 0; ; time += 1) {
+    const said = await shellLater(IS_OPEN);
+    if (said.startsWith("OPEN")) {
+      console.log("OPEN", new Date().toISOString());
+      return Number(said.split(" ")[1]);
+    }
+    if (time === 0) console.log("HIS TURN to unlock", new Date().toISOString());
+    if (performance.now() > giveUp || lights === 12) stop("nobody unlocked the phone within 2 minutes", said);
+    if (said !== "DARK") continue;
+    lights += 1;
+    const woken = shell(WAKE_OWN).trim();
+    console.log("LIGHT", new Date().toISOString(), woken);
+    if (woken.includes("OTHER")) stop("another app is there on the dark screen, nothing sent", woken);
+  }
+}
+/** His finger is gone for 1.5 s: from here a touch ends the run again. */
+async function hisTurnOver() {
+  const giveUp = performance.now() + 15_000;
+  while ((isFingerDown || performance.now() - lastFinger < 1500) && performance.now() < giveUp) await sleep(200);
+  isHisTurn = false;
+}
+/** Lit and open, by a key where that is agreed, by its owner where the lock is real. */
+async function ready() {
+  if (!isSecure) return wake();
+  await hisUnlock();
+  await hisTurnOver();
+}
 function wakeOwn() {
   const said = shell(WAKE_OWN).trim();
   console.log("WAKE", new Date().toISOString(), said);
@@ -225,7 +338,7 @@ function readPlay() {
   const facts = {
     onlyGoogle: nodes.length > 0 && nodes.every(({ owner }) => owner === PLAY),
     title: nodes.some(({ words }) => words === "Send app for a security check?"),
-    namesUs: nodes.some(({ words }) => /(^|[\s"“'‘])Paseo Debug($|[\s"”'’.,])/.test(words)),
+    namesUs: nodes.some(({ words }) => new RegExp(`(^|[\\s"“'‘])${APP_NAME}($|[\\s"”'’.,])`).test(words)),
     oneDecline: declines.length === 1,
     canSend: nodes.some(({ words }) => SEND.test(words)),
     // The button under that point holds no other words.
@@ -280,17 +393,18 @@ async function mindPlay(promise) {
   for (let time = 0; !isOver; time += 1) {
     await answerPlay();
     // Behind a dark screen the question would wait unseen. Only while nobody uses the phone.
-    if (time % 15 === 14 && screen().isFree) shell("input keyevent WAKEUP");
+    if (!isSecure && time % 15 === 14 && screen().isFree) shell("input keyevent WAKEUP");
     await sleep(1000);
   }
   await answerPlay();
   return promise;
 }
 async function installOnPhone(file) {
-  wake();
+  await ready();
   console.log("INSTALLING", new Date().toISOString());
   let said = "";
-  const child = spawn("adb", ["install", "-g", file]);
+  // --user 0: a phone with cloned apps would else get it twice.
+  const child = spawn("adb", ["install", "--user", "0", "-g", file]);
   // A stop must not leave it running.
   process.on("exit", () => child.kill());
   for (const pipe of [child.stdout, child.stderr]) pipe.on("data", (data) => (said += data));
@@ -320,9 +434,9 @@ while [ $(date +%s) -lt ${process.env.UNTIL ?? 0} ]; do
   [ $((n % 60)) = 0 ] && echo "GUARD LOW $((low >> 10)) MB at the lowest, now $((v >> 10)), $2%, $4 tenths C"
   n=$((n + 1)); sleep 1
 done
-am force-stop ${APP}; echo "GUARD END time"`;
-/** A real finger or button on the borrowed phone. What this script sends never shows up there. */
-const FINGER = /EV_KEY\s+(BTN_TOUCH|BTN_TOOL_(FINGER|PEN|RUBBER)|BTN_STYLUS|KEY_(POWER|VOLUMEUP|VOLUMEDOWN|HOMEPAGE|WINK|BACK|APPSELECT))\s+DOWN|ABS_MT_TRACKING_ID\s+(?!f{8})\S/;
+am force-stop ${APP}; ${process.env.UNDIM ?? "true"}; echo "GUARD END time"`;
+/** A real finger or button, the phone's own or a band's. What this script sends never shows up there. */
+const FINGER = /EV_KEY\s+\S+\s+DOWN|ABS_MT_TRACKING_ID\s+(?!f{8})\S/;
 async function watchPhone() {
   const lines = (child, each) => {
     let rest = "";
@@ -349,7 +463,11 @@ async function watchPhone() {
   lines(fingers, (text) => {
     if (text.startsWith("FINGERS PID")) console.log(text);
     if (text.startsWith("add device")) devices += 1;
-    if (FINGER.test(text)) stop("somebody touched the phone", text);
+    if (/BTN_TOUCH\s+UP/.test(text)) isFingerDown = false;
+    if (!FINGER.test(text)) return;
+    if (!isHisTurn) stop("somebody touched the phone", text);
+    if (/BTN_TOUCH\s+DOWN/.test(text)) isFingerDown = true;
+    lastFinger = performance.now();
   });
   fingers.on("exit", () => stop("no longer sees whether somebody touches the phone"));
   await sleep(4000);
@@ -602,6 +720,7 @@ async function checks(variant, client) {
     console.log("CHECK", variant, name, JSON.stringify(value));
     save();
   };
+  ghostUntil = 0;
   const shot = (name) => picture(`${variant}-${name}`);
   const drawn = async (run, wait = 1500) => {
     await sleep(4000);
@@ -725,22 +844,7 @@ function noise() {
   const [width, height] = [1200, 1250];
   const rows = randomFillSync(Buffer.alloc(height * (1 + width * 3)));
   for (let y = 0; y < height; y += 1) rows[y * (1 + width * 3)] = 0;
-  const part = (name, data) => {
-    const body = Buffer.concat([Buffer.from(name), data]);
-    const ends = Buffer.alloc(8);
-    ends.writeUInt32BE(data.length, 0);
-    ends.writeUInt32BE(crc32(body), 4);
-    return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]);
-  };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(width, 0);
-  head.writeUInt32BE(height, 4);
-  head.set([8, 2, 0, 0, 0], 8);
-  const start = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  writeFileSync(
-    "/tmp/photo.png",
-    Buffer.concat([start, part("IHDR", head), part("IDAT", deflateSync(rows, { level: 0 })), part("IEND", Buffer.alloc(0))]),
-  );
+  writeFileSync("/tmp/photo.png", png(width, height, 2, rows, 0));
   const files = `/data/data/${APP}/files`;
   shell(`mkdir -p ${files}; chmod 777 ${files}`);
   adb("push", "/tmp/photo.png", `${files}/lab-photo.png`);
@@ -798,14 +902,21 @@ async function returns(variant, client, onlyBuilt = false) {
     await sleep(2000);
     if (pid()) throw new Error("the app is still there");
   };
+  /** The app's process when its screen went dark. */
+  let ran = "";
   /** From the way back in: the chat with its news, words typed and sent, the sidebar, an animation. */
-  const step = async (name, chat, words, enter) => {
+  const step = async (name, chat, words, enter, hasClocks = true) => {
     const row = { variant, part: `return: ${name}` };
+    ghostUntil = 0;
+    // The first answer of a phone that slept for ten minutes may be slow: that is no fault.
+    if (isPhone) shell("true");
     guard();
+    if (name.startsWith("screen off")) row.appStayed = ran !== "" && ran === pid();
     if (isPhone && !name.startsWith("screen off")) wake();
     try {
-      const at = phoneClock();
-      await enter();
+      let at = phoneClock();
+      // With a real lock the time counts from the moment he opened it.
+      at = (await enter()) ?? at;
       const front = async () => {
         const giveUp = Date.now() + 60_000;
         while (Date.now() < giveUp) {
@@ -819,6 +930,7 @@ async function returns(variant, client, onlyBuilt = false) {
       staysLit = isPhone;
       const seen = await askSoon("shown", { words }, 40_000);
       row.newsMs = seen ? seen - at : "never";
+      if (isHisTurn) await hisTurnOver();
       if (name.includes("built before")) {
         // React had the words before the tap; what counts is when the black launch mark is gone from the middle.
         const isMark = () => {
@@ -869,19 +981,26 @@ async function returns(variant, client, onlyBuilt = false) {
         shot(`${name.replace(/\W+/g, "-")}-sent`);
         if (/mInputShown=true/.test(shell("dumpsys input_method"))) press("input keyevent BACK");
         await sleep(1500);
+        if (process.env.GHOST) ghostUntil = performance.now() + (ghosts++ % 2 === 0 ? 5000 : 1e9);
       };
       if (!isPhone) await write();
       else if (TYPES) await write().catch((error) => (row.notTyped = error.message.slice(0, 300)));
       const rows = async () =>
         (await ask("where", { start: "sidebar-workspace-row-" })).filter(({ x }) => x > 0 && x < WIDTH / DENSITY).length;
-      await openSidebar();
-      await sleep(1500);
-      row.sidebar = [await rows()];
-      swipe(440, 900, 40, 900, 250);
-      await sleep(1500);
-      row.sidebar.push(await rows());
-      row.clocks = await ask("clocks");
-      row.animations = await ask("animations");
+      const sidebar = async () => {
+        await openSidebar();
+        await sleep(1500);
+        row.sidebar = [await rows()];
+        swipe(440, 900, 40, 900, 250);
+        await sleep(1500);
+        row.sidebar.push(await rows());
+      };
+      if (!isPhone) await sidebar();
+      else await sidebar().catch((error) => (row.notSwiped = error.message.slice(0, 300)));
+      if (hasClocks) {
+        row.clocks = await ask("clocks");
+        row.animations = await ask("animations");
+      }
     } catch (error) {
       row.failed = error.message.slice(0, 300);
     }
@@ -889,6 +1008,45 @@ async function returns(variant, client, onlyBuilt = false) {
     results.push(row);
     console.log("RETURN", variant, name, JSON.stringify(row));
     save();
+    return row;
+  };
+  const isSoon = (ms, most) => typeof ms === "number" && ms <= most;
+  /** What was wrong in one way back, and what was not measured. */
+  const judge = (row) => {
+    const late = Object.entries({ ...row.clocks, ...row.animations })
+      .filter(([, value]) => value !== true && !isSoon(value, 1000))
+      .map(([name]) => name);
+    const faults = {
+      "not the right chat": !row.rightChat,
+      "news later than 15 s": !isSoon(row.newsMs, 15_000),
+      "typed words not shown within 3 s": !row.notTyped && !isSoon(row.sentMs, 3000),
+      "typed words did not reach the host": !row.notTyped && !row.arrived,
+      "the sidebar did not open and close": !row.notSwiped && !(row.sidebar?.[0] > 0 && row.sidebar[1] === 0),
+      [`late: ${late.join(", ")}`]: late.length > 0,
+      [`failed: ${row.failed}`]: Boolean(row.failed),
+    };
+    return { bad: Object.keys(faults).filter((name) => faults[name]), open: [row.notTyped, row.notSwiped].filter(Boolean) };
+  };
+  /** The screen goes dark by this script's own key with our app in front, for each time; news comes meanwhile. */
+  const screenOff = async (chats, hasClocks) => {
+    const judged = [];
+    for (const [index, seconds] of WAITS.entries()) {
+      const left = Number(process.env.UNTIL) - Date.now() / 1000;
+      if (left < seconds + 120) {
+        console.log("NO TIME for", seconds, "s, left", Math.round(left));
+        break;
+      }
+      const chat = chats[index % chats.length];
+      await show(chat);
+      ran = pid();
+      staysLit = false;
+      press("input keyevent SLEEP");
+      console.log("DARK for", seconds, "s", new Date().toISOString());
+      const words = await news(chat, seconds * 1000);
+      const row = await step(`screen off ${seconds} s`, chat, words, isSecure ? hisUnlock : wakeOwn, hasClocks || seconds === WAITS.at(-1));
+      judged.push({ seconds, ...judge(row) });
+    }
+    return judged;
   };
   const show = async (chat) => {
     await askSoon("front", {});
@@ -907,6 +1065,15 @@ async function returns(variant, client, onlyBuilt = false) {
     return newMessage(chat);
   };
 
+  if (DECIDES) {
+    if (!isSecure && !mayWake()) return void console.log("VERDICT NOT DECIDED: the wake key is not agreed");
+    const judged = await screenOff([a, c, b], false);
+    for (const { seconds, bad, open } of judged)
+      console.log(`WAY BACK after ${seconds} s:`, bad.length ? `BAD ${bad.join("; ")}` : open.length ? `NOT MEASURED ${open.join("; ")}` : "GOOD");
+    const isWhole = judged.length === WAITS.length && judged.every(({ open }) => open.length === 0);
+    console.log("VERDICT", judged.some(({ bad }) => bad.length) ? "BAD" : isWhole ? "GOOD" : "NOT DECIDED");
+    return;
+  }
   for (const seconds of onlyBuilt || isPhone ? [] : [15, 120]) {
     await show(home);
     staysLit = false;
@@ -990,19 +1157,7 @@ async function returns(variant, client, onlyBuilt = false) {
     await show(home);
     await checks(variant, client);
     console.log("MAY WAKE", mayWake());
-    if (!mayWake()) return;
-    for (const [seconds, chat] of [[15, a], [120, c], [600, b]]) {
-      const left = Number(process.env.UNTIL) - Date.now() / 1000;
-      if (left < seconds + 120) {
-        console.log("NO TIME for", seconds, "s, left", Math.round(left));
-        break;
-      }
-      await show(chat);
-      staysLit = false;
-      press("input keyevent SLEEP");
-      const words = await news(chat, seconds * 1000);
-      await step(`screen off ${seconds} s`, chat, words, wakeOwn);
-    }
+    if (isSecure || mayWake()) await screenOff([a, c, b], true);
     return;
   }
   await show(waiting);
@@ -1039,6 +1194,7 @@ async function session(variant, client) {
     Promise.all(chats.map(({ agentId }) => client.cancelAgent(agentId).catch(() => {})));
 
   staysLit = false;
+  if (isSecure) await ready();
   mayEnter();
   shell(`pm uninstall ${APP} || true`);
   const file = `${process.env.APKS ?? "/tmp/apk"}/${variant}.apk`;
@@ -1049,7 +1205,7 @@ async function session(variant, client) {
   const hello = new Promise((resolve) => {
     onHello = resolve;
   });
-  if (isPhone) wake();
+  if (isPhone) await ready();
   open();
   const isThere = Promise.race([hello, sleep(90_000)]);
   if (!(await (isPhone ? mindPlay(isThere) : isThere))) throw new Error("the app never said hello");
@@ -1073,7 +1229,7 @@ async function session(variant, client) {
   const looks = variant.startsWith("look");
   if (looks) await sample(variant, "host added");
   // A few chats he has read, then the one he stays in.
-  for (const chat of [made[7], made[11], streams[1], streams[2], streams[0], home]) {
+  for (const chat of DECIDES ? [made[7], streams[0], home] : [made[7], made[11], streams[1], streams[2], streams[0], home]) {
     await go(chat);
     await sleep(5000);
     if (looks) await sample(variant, `opened chat ${chat.workspaceId}`);
@@ -1092,7 +1248,7 @@ async function session(variant, client) {
       shell(OTHER);
       await sleep(40_000);
     }
-    if (process.env.INTRUDER) return returns(variant, client);
+    if (process.env.INTRUDER || DECIDES) return returns(variant, client);
     await sleep(20_000);
     for (let time = 0; time < 3; time += 1) await minute(variant, "in front, idle");
     if (variant === "before") return;

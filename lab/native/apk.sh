@@ -20,6 +20,8 @@ NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.
 
 export APP_VARIANT=development NODE_ENV=production JAVA_HOME=$JAVA_HOME_21_X64
 cd packages/app
+# A name of its own: sh.paseo.debug is the app on the owner's phone.
+[[ $LABEL != idle ]] || { sed -i 's/"sh\.paseo\.debug"/"sh.paseo.lab"/; s/"Paseo Debug"/"Paseo Lab"/' app.config.js; grep -c 'sh\.paseo\.lab' app.config.js; }
 # "push": the fork's own Google and Expo project, as in its real app, so that a real push arrives.
 if [[ -n ${FORK_GOOGLE_SERVICES:-} ]]; then
   mkdir -p .secrets

@@ -12,6 +12,7 @@ for pair in $VARIANTS; do
   [[ $name != rec* ]] || sed -i 's/const RECORD = false/const RECORD = true/' packages/app/src/lab-wakes.js
   sed -i '0,/install-early";/s//install-early";\nimport ".\/src\/lab-wakes";/' packages/app/index.ts
   grep -n 'lab-wakes' packages/app/index.ts
+  sed -i 's/"sh\.paseo\.debug"/"sh.paseo.lab"/; s/"Paseo Debug"/"Paseo Lab"/' packages/app/app.config.js
   rm -rf "/tmp/bundle/$name"
   mkdir -p "/tmp/bundle/$name/assets" "/tmp/bundle/$name/res"
   (cd packages/app && APP_VARIANT=development PASEO_WATCHDOG_BUILD=0 NODE_ENV=production npx expo export:embed --platform android \
@@ -24,7 +25,7 @@ for pair in $VARIANTS; do
   (cd "/tmp/bundle/$name" && zip -q -0 raw.apk assets/index.android.bundle)
   "$tools/zipalign" -f -p 4 "/tmp/bundle/$name/raw.apk" "/tmp/apk/$name.apk"
   "$tools/apksigner" sign --ks /tmp/lab.keystore --ks-pass pass:android "/tmp/apk/$name.apk"
-  git checkout --quiet -- packages/app/index.ts
+  git checkout --quiet -- packages/app/index.ts packages/app/app.config.js
   rm packages/app/src/lab-wakes.js
 done
 ls -la /tmp/apk

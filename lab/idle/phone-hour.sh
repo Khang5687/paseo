@@ -6,16 +6,23 @@
 # setting changed. It stops by itself (guard in phone.mjs), always removes the app, and leaves the phone asleep on Home.
 # Each key, touch and word is sent only while our app is in front, checked on the phone in the same command (press in
 # phone.mjs); another app there ends the run, and then no key is sent at all, not even HOME.
+#
+# The owner's OnePlus 12, about 16 minutes, only after he said that phone is free (how: battery-background.md):
+#   ORDER=decide BUILDS=after DIM=yes TO="now + 26 minutes" phone-hour.sh 100.70.63.86:5555 <apks> <checkout> <out>
+# Its lock is real: he unlocks it at the start and when the screen lights up, after 15 s, 2 min and 10 min. DIM: media
+# volume 0 and brightness 10 from the first second (his rule), both put back at the end.
 set -uo pipefail
 export ANDROID_SERIAL=$1
 # What a rehearsal makes happen (a finger, another app, a stand-in for Google) never happens on a real phone.
-[[ $1 == emulator-* ]] || unset INTRUDER PLAY LEAST_MB
+[[ $1 == emulator-* ]] || unset INTRUDER PLAY LEAST_MB GHOST
 here=$(dirname "$(realpath "$0")")
 apks=$(realpath "$2")
 tree=$(realpath "$3")
 mkdir -p "$4"
 out=$(realpath "$4")
-app=sh.paseo.debug
+app=sh.paseo.lab
+# The Paseo its owner uses, never touched: what Android says about it is the same before and after.
+theirs=sh.paseo.debug
 # The lab's own seed: fork main's has no streams in its list.
 seed=$here/../seed-app-speed.mjs
 [ -f "$seed" ] || seed=$here/../../packages/app/scripts/seed-app-speed.mjs
@@ -41,9 +48,20 @@ for taken in 6812 6813 6900; do
 done
 has_app() { adb shell pm list packages "$app" | tr -d '\r' | grep -qx "package:$app"; }
 has_link() { adb reverse --list | grep -qE 'tcp:(6900|6812) '; }
-for file in "$apks/before.apk" "$apks/after.apk" "$tree/packages/server/dist/scripts/supervisor-entrypoint.js"; do
-  [ -f "$file" ] || { echo "missing: $file"; exit 1; }
+for build in ${BUILDS:-after before}; do
+  [ -f "$apks/$build.apk" ] || { echo "missing: $apks/$build.apk"; exit 1; }
 done
+[ -f "$tree/packages/server/dist/scripts/supervisor-entrypoint.js" ] || { echo "$tree is not built"; exit 1; }
+their_app() { adb shell "dumpsys package $theirs 2> /dev/null | grep -E 'versionName=|lastUpdateTime='" | sort -u; }
+volume() { adb shell cmd audio get-stream-volume 3 | sed -n 's/.*-> \([0-9]*\).*/\1/p'; }
+# Over Wi-Fi a lost link comes back only when asked for.
+reach() {
+  while [ "$(adb get-state 2> /dev/null)" != device ]; do
+    [ "$(date +%s)" -lt "$1" ] || return 1
+    if [[ $ANDROID_SERIAL == *:* ]]; then adb disconnect "$ANDROID_SERIAL"; adb connect "$ANDROID_SERIAL"; fi > /dev/null 2>&1
+    sleep 2
+  done
+}
 settings() { for kind in system secure global; do adb shell settings list "$kind"; done | sort; }
 host=
 run=
@@ -63,8 +81,7 @@ end() {
   [ "${INTRUDER:-}" != end ] || { echo "INTRUDER end"; adb shell "am start -a android.settings.SETTINGS; sleep 2"; }
   [ -z "$host" ] || kill "$host"
   [ -n "$phone" ] || exit 1
-  left=$((to - $(date +%s) - 60))
-  timeout "$((left > 5 ? left : 5))" adb wait-for-device || echo "THE PHONE IS NOT THERE: the app may still be on it"
+  reach "$((to - 60))" || echo "THE PHONE IS NOT THERE: the app may still be on it"
   # Home and asleep, but only out of our own app or from Home: another app in front means somebody uses the phone.
   front="f=\$(dumpsys window | grep -E 'mFocusedApp=|mCurrentFocus=' | grep -v =null); if echo \"\$f\" | grep -qvE ' ($app|$launcher)/'; then echo \"another app or the lock screen is in front, no key sent: \$f\"; else input keyevent HOME; input keyevent SLEEP; echo 'asleep on Home'; fi"
   # Somebody holds the phone: no key, the app just goes, and the screen goes dark by itself.
@@ -75,6 +92,10 @@ end() {
   [ -z "$reader" ] || adb shell "grep -q getevent /proc/$reader/cmdline 2> /dev/null && kill $reader"
   sleep 1
   stays=$(adb shell "for p in $keeper $reader; do grep -qE 'getevent|$app' /proc/\$p/cmdline 2> /dev/null && echo \$p; done")
+  if [ -n "${UNDIM:-}" ]; then
+    adb shell "$UNDIM" > /dev/null
+    echo "brightness and volume are back: mode $(adb shell settings get system screen_brightness_mode), volume $(volume) of before $loud"
+  fi
   # Somebody has the phone: the app goes once the screen is dark again, or when the time is over.
   if grep -q '^STOP.*somebody' "$out/control.log"; then
     while [ "$(date +%s)" -lt "$((to - 120))" ] && ! adb shell "dumpsys power | grep -m1 mWakefulness=" | grep -qE 'Asleep|Dozing'; do sleep 5; done
@@ -96,6 +117,7 @@ end() {
   # Names only: what stands in a setting is nobody's business here.
   settings | diff "$out/settings-before.txt" - | cut -d= -f1 | grep . || echo "settings as before"
   rm -f "$out/settings-before.txt"
+  if [ "$(their_app)" = "$their_before" ]; then echo "$theirs as before"; else echo "$theirs is NOT as before: $(their_app)"; fi
   adb shell "dumpsys battery | grep -E '^ *(level|temperature):'; grep MemAvailable /proc/meminfo; dumpsys power | grep mWakefulness=; ps -A | grep $app || echo 'the app does not run'"
   [ -z "$stays" ] || echo "still runs on the phone: $stays"
   date
@@ -129,13 +151,28 @@ if has_link; then
   echo "somebody links port 6900 or 6812 already"
   exit 1
 fi
+if [ "$(adb shell "dumpsys media_session | grep -c 'state=PLAYING'" | tr -d '\r')" != 0 ]; then echo "something plays on this phone"; exit 1; fi
+their_before=$(their_app)
 settings > "$out/settings-before.txt"
 launcher=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)
 launcher=${launcher%%/*}
 [ -n "$launcher" ] || exit 1
+loud=
+if [ "${DIM:-}" = yes ]; then
+  loud=$(volume)
+  bright=$(adb shell settings get system screen_brightness | tr -d '\r')
+  auto=$(adb shell settings get system screen_brightness_mode | tr -d '\r')
+  [[ "$loud $bright $auto" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || { echo "cannot read brightness and volume: $loud $bright $auto"; exit 1; }
+  # Also in the guard on the phone, which puts them back when this computer cannot.
+  export UNDIM="settings put system screen_brightness $bright; settings put system screen_brightness_mode $auto; cmd audio set-volume 3 $loud"
+fi
 phone=yes
-# The owner's yes for "Don't send" in Google Play's question about our app (Q698). Anything but yes: no tap there.
-export PLAY_TAP=${PLAY_TAP:-yes}
+if [ -n "$loud" ]; then
+  adb shell "cmd audio set-volume 3 0; settings put system screen_brightness_mode 0; settings put system screen_brightness 10" > /dev/null
+  [ "$(volume)" = 0 ] || { echo "the sound is not off"; : > "$out/control.log"; exit 1; }
+fi
+# "Don't send" in Google Play's question about our app: only with that phone's owner's yes (Q698 was for the Note 8).
+export PLAY_TAP=${PLAY_TAP:-no}
 : > "$out/control.log"
 # In the background, so that a stop from outside reaches it at once.
 # shellcheck disable=SC2086

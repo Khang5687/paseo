@@ -5,16 +5,21 @@ out=/tmp/out
 mkdir -p "$out"
 export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
 # The borrowed phone runs Android 16.
-[ "${PART:-}" = hour ] && level=36 || level=35
+[[ ${PART:-} == hour || ${PART:-} == decide ]] && level=36 || level=35
 image="system-images;android-$level;google_apis;x86_64"
 yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$image" > /dev/null
 export ANDROID_AVD_HOME=/tmp/avd
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n lab -k "$image" -d pixel_7 > /dev/null
-emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 3 \
+# The owner's phone: 1440x3168, shown as 1080x2376.
+[ "${PART:-}" = decide ] && screen="-skin 1440x3168 -dpi-device 640" || screen=
+# shellcheck disable=SC2086
+emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 3 $screen \
   > "$out/emulator.log" 2>&1 &
 timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || exit 1
+if [ "${PART:-}" = decide ]; then bash /tmp/lab/idle/decide.sh /tmp/apk "$PWD" "$out" 2>&1 | tee "$out/decide.log"; exit 0; fi
 if [ "${PART:-}" = hour ]; then
+  export PLAY_TAP=yes
   # The rehearsal of the hour on a real phone: the same script, without root.
   export ANDROID_SERIAL=emulator-5554
   sleep 90 # Android's own first start still writes settings and shows things

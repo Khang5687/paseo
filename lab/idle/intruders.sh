@@ -39,7 +39,7 @@ for moment in tap swipe text key idle enter overlay box memory finger; do
   rm -rf "$3/$moment/home" "$3/$moment/projects"
 done
 # Google Play's question, played by an app of ours (standin). Only "Don't send", only about our app.
-export PLAY=sh.paseo.standin
+export PLAY=sh.paseo.standin PLAY_TAP=yes
 over="STOP (the time is over|.*GUARD END time)"
 for moment in play playother playwords end; do
   wanted "$moment" || continue
