@@ -69,10 +69,13 @@ export ORDER=decide DIM=yes
 
 # 1. The run for the owner's phone, whole. It starts on a locked, dark phone.
 adb shell input keyevent SLEEP
-owner "$out/whole" 4 & helper=$!
-TO="now + 26 minutes" run whole
-kill "$helper" 2> /dev/null
-judge whole '^VERDICT GOOD'
+# "Moments: windows" in the commit: only the three windows of 1b.
+if [ "${MOMENTS:-}" != windows ]; then
+  owner "$out/whole" 4 & helper=$!
+  TO="now + 26 minutes" run whole
+  kill "$helper" 2> /dev/null
+  judge whole '^VERDICT GOOD'
+fi
 
 # 1b. The same with Google Play's question during the install, played by an app of ours (standin). About our app: one
 # "Don't send", and the run goes on to its verdict. About another app, or another question: no tap, the app goes.
@@ -90,6 +93,8 @@ asks() {
   [ "$pressed" = "$4" ] && said=PASS || said=FAIL
   echo "BUTTONS $1: $said, a finger on: ${pressed:-none}, wanted: ${4:-none}"
 }
+# His phone's own time until dark: with 30 s the screen went dark while the script still looked at the window.
+adb shell settings put system screen_off_timeout 120000
 if bash "$here/standin/build.sh"; then
   asks play 2 '^VERDICT GOOD' "Don't send;"
   asks playother 1 '^STOP .*not that question about our app, no tap' ""
@@ -97,6 +102,11 @@ if bash "$here/standin/build.sh"; then
   adb uninstall sh.paseo.standin
 else
   echo "RUN play: FAIL | the stand-in was not built"
+fi
+adb shell settings put system screen_off_timeout 30000
+if [ "${MOMENTS:-}" = windows ]; then
+  if [ "$(their_files)" = "$before" ]; then echo "every file of $theirs as before"; else echo "FAIL: files of $theirs changed"; fi
+  exit 0
 fi
 
 # 2. He opens it at the start only: no key into the lock screen, the app goes.
