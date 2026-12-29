@@ -88,6 +88,8 @@ for (const { name, width, height, touch } of [
         await expect(page.getByTestId("dictation-bar")).toBeInViewport({ ratio: 0.99 });
         await page.screenshot({ path: info.outputPath("failed.png") });
 
+        // Retry stands where the last tap was; a double tap there is not for it (MovedPressGuard).
+        await page.waitForTimeout(500);
         await button(page, "Retry dictation").click();
         await expect(field).toHaveValue("round chips first");
         await expect(field).toBeInViewport({ ratio: 0.99 });
