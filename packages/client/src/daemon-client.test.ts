@@ -5284,6 +5284,41 @@ test("readFileRange asks for one part and keeps the whole file's revision", asyn
   expect(new TextDecoder().decode(part.bytes)).toBe("hello");
 });
 
+test("getSmallCopy tells an offer from none, and readFileRange names the piece it reads", async () => {
+  const { client, mock } = await connectedFileClient("clsk_small_copy");
+  const answer = (index: number, copy: { durationSeconds: number } | null, error: string | null) =>
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "fs.file.get_small_copy.response",
+        payload: { copy, error, requestId: sentRequestId(mock.sent[index]) },
+      }),
+    );
+  const offered = client.getSmallCopy("/tmp/project", "clip.mp4");
+  answer(0, { durationSeconds: 12.5 }, null);
+  expect(await offered).toEqual({ durationSeconds: 12.5 });
+  const none = client.getSmallCopy("/tmp/project", "clip.mp4");
+  answer(1, null, null);
+  expect(await none).toBeNull();
+  const failed = client.getSmallCopy("/tmp/project", "gone.mp4");
+  answer(2, null, "File unavailable.");
+  await expect(failed).rejects.toThrow("File unavailable.");
+
+  const smallCopy = { piece: 3, viewing: "phone" };
+  const reading = client.readFileRange(
+    "/tmp/project",
+    "clip.mp4",
+    { offset: 0, length: 5 },
+    smallCopy,
+  );
+  expect(JSON.parse(assertStr(mock.sent[3])).message).toMatchObject({
+    type: "file_explorer_request",
+    range: { offset: 0, length: 5 },
+    smallCopy,
+  });
+  await client.close();
+  await expect(reading).rejects.toThrow();
+});
+
 test("readFileToSink streams a file past the old 64 MB cap without collecting it", async () => {
   const { client, mock } = await connectedFileClient("clsk_sink_big");
   const total = 100 * 1024 * 1024;

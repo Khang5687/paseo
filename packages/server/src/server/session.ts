@@ -354,6 +354,7 @@ import {
   type SpeechModelsSessionOptions,
 } from "./session/speech/speech-models-session.js";
 import type { FileObserver } from "./file-explorer/observer.js";
+import type { SmallCopies } from "./small-copies/index.js";
 import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { WorkspaceFilesSession } from "./session/files/workspace-files-session.js";
 import { AgentConfigSession } from "./session/agent-config/agent-config-session.js";
@@ -797,6 +798,8 @@ export interface SessionOptions {
   archiveHeads?: ArchiveHeads;
   /** The daemon's live heartbeats collection, owned by the WebSocket server and shared by every session. */
   liveHeartbeats: LiveHeartbeatsBackend;
+  /** The daemon's small video copies, owned by the WebSocket server. A session without them offers none. */
+  smallCopies?: SmallCopies;
   /** The daemon's file observer, owned by bootstrap and shared by every session. */
   workspaceFileObserver: FileObserver;
   /** The daemon's project config store, owned by bootstrap and shared by every session. */
@@ -1596,6 +1599,7 @@ export class Session {
       paseoHome,
       daemonState: this.daemonState,
       fileObserver: this.workspaceFileObserver,
+      smallCopies: options.smallCopies,
       logger: this.sessionLogger,
     });
     this.fileCopiesSession = this.createFileCopiesSession(fileCopies, paseoHome);
@@ -5265,6 +5269,8 @@ export class Session {
     switch (msg.type) {
       case "file_explorer_request":
         return this.workspaceFilesSession.handleFileExplorerRequest(msg, source);
+      case "fs.file.get_small_copy.request":
+        return this.workspaceFilesSession.handleFileGetSmallCopyRequest(msg);
       case "fs.file.subscribe.request":
         return this.workspaceFilesSession.handleFileSubscribeRequest(msg, this.delivery);
       case "fs.file.unsubscribe.request":
