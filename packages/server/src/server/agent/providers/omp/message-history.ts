@@ -187,7 +187,9 @@ export class OmpHistoryMapper {
         events.push({
           type: "timeline",
           provider: this.provider,
-          item: { type: "reasoning", text: content.thinking },
+          item: content.narration
+            ? { type: "assistant_message", text: content.thinking, messageId }
+            : { type: "reasoning", text: content.thinking },
         });
         continue;
       }

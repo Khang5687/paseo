@@ -140,6 +140,7 @@ import { mapOmpAdvisorMessageToToolCall } from "./advisor-message.js";
 import { renderOmpToolResultImages, splitOmpToolResultImages } from "./tool-result-images.js";
 import { handleOmpHostToolRuntimeEvent, OmpHostToolRouter } from "./host-tools.js";
 import { OmpSubagentIndex } from "./subagent-index.js";
+import { canNarrateInThinking, isNarrationEnd } from "./thinking-narration.js";
 import { OmpQuestionUi } from "./question-ui.js";
 import { mapOmpToolDetail } from "./tool-call-mapper.js";
 import { OmpUsagePoller, type OmpUsagePollScheduler } from "./usage-poller.js";
@@ -2417,8 +2418,11 @@ export class OmpAgentSession implements AgentSession {
       return;
     }
     const message = event.message?.role === "assistant" ? event.message : undefined;
+    const update = event.assistantMessageEvent;
     this.emitMessageContentChunks(
-      this.activeAssistantContent.update(event.assistantMessageEvent),
+      this.activeAssistantContent.update(
+        isNarrationEnd(update) ? { ...update, narration: true } : update,
+      ),
       turnId,
       event.messageId ?? message?.responseId,
     );
@@ -2468,7 +2472,7 @@ export class OmpAgentSession implements AgentSession {
     if (event.message.role === "assistant") {
       this.flushActiveAssistantContent(turnId);
       this.activeAssistantMessageId = event.message.responseId || null;
-      this.activeAssistantContent.reset();
+      this.activeAssistantContent.begin({ holdsThinking: canNarrateInThinking(event.message.api) });
     }
   }
 
