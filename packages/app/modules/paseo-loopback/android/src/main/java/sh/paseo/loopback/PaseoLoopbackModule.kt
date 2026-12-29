@@ -16,6 +16,7 @@ class PaseoLoopbackModule : Module() {
 
     // Android keeps the socket of an app in the background, so there is nothing to check.
     AsyncFunction("start") { _: Boolean ->
+      DirectLoopback.install()
       val running = server ?: LoopbackServer(connectionIds) { id, head ->
         sendEvent("onRequest", mapOf("id" to id, "head" to head))
       }.also { server = it }

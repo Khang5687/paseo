@@ -23,7 +23,8 @@ player ──http──▶ address on this device ──▶ HostFile (parts, cac
   playlist. An address holds a folder (`<key>/<name>`), so a playlist and its pieces fit on one.
 - **The key is the only lock on a phone.** Every app on the phone can connect to `127.0.0.1`. The
   key is 128 random bits and dies with the player: keep it out of logs, error text and analytics.
-  In a browser the worker also asks only the page the player is in.
+  In a browser the worker also asks only the page the player is in. Android would send the address
+  to a Wi-Fi proxy; `DirectLoopback.kt` keeps it on the phone.
 
 ## Traps
 
@@ -33,8 +34,10 @@ player ──http──▶ address on this device ──▶ HostFile (parts, cac
 - Players cancel a request and ask again from another place, also when they are only paused.
   Chrome does after about 20 MB. Blocks stay in memory so that costs the link nothing.
 - More than three parts at once gains nothing: they share one link, and a jump then waits behind them.
-- Three things need the player to go on from the same moment on a new address: the file changed, the
-  connection was replaced, and iOS dropped the listener in the background.
+- The panel is built anew when the connection is replaced or the saved copy steps in, and the address
+  changes when the file does. The file pane therefore holds the moment (`MediaMoment`), not the player.
+- iOS takes the listener away in the background and says nothing. On return the app connects to its
+  own port, and listens there anew only when nobody answers: a plain restart cuts off what plays.
 
 ## Check route
 
