@@ -338,6 +338,8 @@ describe("projection", () => {
       kind: "command-ended",
       runId: "paseo-run-abc",
       title: 'C6 ended, "41m"',
+      outcome: "ended",
+      exitCode: 0,
     };
     const text = formatAgentMessage({ id: "run-ended:paseo-run-abc", source, text: "yes, do it" });
     expect(text).toContain('<paseo-message kind="command-ended" ');

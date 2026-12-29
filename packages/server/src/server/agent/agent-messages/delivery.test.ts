@@ -2544,7 +2544,7 @@ test("rule: nothing starts a recipient the start left stopped until someone asks
 
 const notices: AgentPromptSource[] = [
   { kind: "agent-notification", agentId: "child", event: "finished" },
-  { kind: "command-ended", runId: "paseo-run-1", title: "C6 ended" },
+  { kind: "command-ended", runId: "paseo-run-1", title: "C6 ended", outcome: "ended" },
 ];
 test.each(notices)(
   "a stopped recipient with an empty queue is not woken by $kind",

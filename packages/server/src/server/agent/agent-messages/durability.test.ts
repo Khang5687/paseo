@@ -445,7 +445,7 @@ test("the end of a command never shares a prompt with the owner's words", async 
   const daemon = openDaemon(home, { running: true });
   await daemon.delivery.enqueue({ ...typed, messageId: "before", text: "a" });
   await queue(daemon.delivery, "ended", {
-    source: { kind: "command-ended", runId: "paseo-run-1", title: "C6 ended" },
+    source: { kind: "command-ended", runId: "paseo-run-1", title: "C6 ended", outcome: "ended" },
   });
   await daemon.delivery.enqueue({ ...typed, messageId: "after", text: "b" });
   for (let turn = 0; turn < 3; turn++) {

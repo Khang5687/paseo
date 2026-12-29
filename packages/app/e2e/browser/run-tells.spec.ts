@@ -134,9 +134,14 @@ for (const look of LOOKS) {
         await shot("3b-told");
 
         await notice[press]();
-        const text = page.getByText("Command output, sent by Paseo").first();
-        await expect(text).toBeVisible();
-        await expect(text).toContainText("Last 40 lines of the output:");
+        const text = page.getByTestId("command-end");
+        await expect(text).toContainText("C6 failed with exit code 3 after");
+        await expect(text).toContainText("Last 40 lines");
+        await expect(text).not.toContainText("```");
+        if (look.phone)
+          await expect(page.getByTestId("tool-call-sheet-state")).toHaveText(
+            /^Failed, exit 3, \d+s$/,
+          );
         // A phone opens it in a sheet that slides up.
         let top = -1;
         await expect
@@ -147,6 +152,7 @@ for (const look of LOOKS) {
           })
           .toBe(true);
         await shot("4-notice-open");
+        await expect(text.getByTestId("code-run-copy-output")).toBeVisible();
         await expect(notice).toHaveCount(1);
       } finally {
         await agent.cleanup();

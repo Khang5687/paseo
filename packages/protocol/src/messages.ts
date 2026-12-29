@@ -278,6 +278,7 @@ import {
   AgentRunTellSchema,
   AgentRunTellSetRequestSchema,
   AgentRunTellSetResponseSchema,
+  CommandEndSchema,
   TerminalRunWaitEndRequestSchema,
   TerminalRunWaitEndResponseSchema,
 } from "./run-tells/schemas.js";
@@ -1001,6 +1002,8 @@ const ToolCallDetailPayloadSchema: z.ZodType<ToolCallDetail, unknown> = z.discri
       label: z.string().optional(),
       text: z.string().optional(),
       icon: z.enum(TOOL_CALL_ICON_NAMES).optional(),
+      /** Fork (docs/run-tells.md): the parts of a `command_ended` notice, which `text` holds whole. */
+      commandEnd: CommandEndSchema.optional(),
     }),
     z.object({
       type: z.literal("plan"),

@@ -52,6 +52,21 @@ export const AgentRunTellSetResponseSchema = z.object({
 
 export type AgentRunTellRun = NonNullable<z.infer<typeof AgentRunTellSetRequestSchema>["run"]>;
 
+/** How a command ended, for the notice in the chat. Rides on its `plain_text` detail. */
+export const CommandEndSchema = z.object({
+  /** "ended", "failed", "stopped", "lost" or "unstarted". Open, so a later one breaks no older app. */
+  outcome: z.string(),
+  exitCode: z.number().optional(),
+  durationSeconds: z.number().optional(),
+  /** `C6 failed with exit code 3 after 6s.` */
+  summary: z.string(),
+  command: z.string().optional(),
+  /** The last lines it printed. */
+  output: z.string().optional(),
+});
+
+export type CommandEnd = z.infer<typeof CommandEndSchema>;
+
 /** Answers when the run ends, however long that takes. Stops with the connection. */
 export const TerminalRunWaitEndRequestSchema = z.object({
   type: z.literal("terminal.run.wait_end.request"),

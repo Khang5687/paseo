@@ -47,10 +47,13 @@ app may flip it: an agent's client is refused, because the message says the owne
 ## Marker
 
 ```
-<paseo-message kind="command-ended" message-id="run-ended:paseo-run-…" run-id="paseo-run-…" title="C6 ended, 41m 03s" note="…" length="…"/>
+<paseo-message kind="command-ended" message-id="run-ended:paseo-run-…" run-id="paseo-run-…" title="C6 ended, 41m 03s" outcome="ended" exit-code="0" seconds="2463" note="…" length="…"/>
 ```
 
-The chat shows it as the tool call `command_ended`, closed to its title. A tap opens the text.
+The chat shows it as the tool call `command_ended`, closed to its title. A tap
+opens its parts (`commandEnd` on the detail, `code-run/command-end.tsx`): how it ended, the command and
+the last lines. The daemon reads them back from the text with `readRunEndedText`, which sits beside
+the code that writes it and leaves out the paragraph for the agent. Text it cannot read shows whole.
 
 ## Check it again
 

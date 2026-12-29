@@ -6,15 +6,12 @@ import {
   type NativeSyntheticEvent,
   type TextInputKeyPressEventData,
 } from "react-native";
-import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import Check from "lucide-react-native/icons/check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleDot from "lucide-react-native/icons/circle-dot";
 import CircleX from "lucide-react-native/icons/circle-x";
-import Copy from "lucide-react-native/icons/copy";
 import Eye from "lucide-react-native/icons/eye";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import Play from "lucide-react-native/icons/play";
@@ -58,6 +55,7 @@ import { splitOutputLinks } from "./output-links";
 import { shortenPath } from "@/utils/shorten-path";
 import { recordTap } from "@/usage-store/taps";
 import { commandRisk, resolveRunPrompt, type RunPrompt } from "./command";
+import { CopyOutputButton, outputLineHeight } from "./copy-output-button";
 import { fitField } from "./fit";
 import { revealField } from "./reveal";
 import {
@@ -90,7 +88,6 @@ import {
 } from "./store";
 
 const EMPTY_LINES: readonly string[] = [];
-const COPIED_RESET_MS = 1500;
 /** A press on Run waits this long for the host to say whether the command already runs. */
 const LOOKUP_TIMEOUT_MS = 3000;
 /** The answer box grows to this many lines, then scrolls. */
@@ -101,8 +98,6 @@ const ONE_WEB_ROW = isWeb ? { rows: 1 } : {};
 
 const MutedX = withUnistyles(X, mutedIconColorMapping);
 const MutedTerminal = withUnistyles(SquareTerminal, mutedIconColorMapping);
-const MutedCopy = withUnistyles(Copy, mutedIconColorMapping);
-const MutedCheck = withUnistyles(Check, mutedIconColorMapping);
 const MutedEye = withUnistyles(Eye, mutedIconColorMapping);
 const MutedEyeOff = withUnistyles(EyeOff, mutedIconColorMapping);
 const MutedChevronDown = withUnistyles(ChevronDown, mutedIconColorMapping);
@@ -798,15 +793,6 @@ function RunOutput({
   const { t } = useTranslation();
   const segments = useMemo(() => splitOutputLinks(lines.join("\n")), [lines]);
   const followOutput = useFollowOutput();
-  const [copied, setCopied] = useState(false);
-  const resetCopied = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(resetCopied.current), []);
-  const copyOutput = useCallback(async () => {
-    await Clipboard.setStringAsync(lines.join("\n"));
-    setCopied(true);
-    clearTimeout(resetCopied.current);
-    resetCopied.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
-  }, [lines]);
   let empty = t("codeRun.noOutputFinished");
   if (running) empty = t("codeRun.noOutput");
   else if (terminalClosed) empty = t("codeRun.terminalClosed");
@@ -828,17 +814,7 @@ function RunOutput({
           </Text>
         </ScrollView>
       </IndependentScrollBoundary>
-      {lines.length > 0 ? (
-        <View style={styles.outputCopy}>
-          <ToolbarButton
-            label={copied ? t("codeRun.copied") : t("codeRun.copyOutput")}
-            onPress={copyOutput}
-            testID="code-run-copy-output"
-          >
-            {copied ? <MutedCheck size={14} /> : <MutedCopy size={14} />}
-          </ToolbarButton>
-        </View>
-      ) : null}
+      {lines.length > 0 ? <CopyOutputButton output={lines.join("\n")} /> : null}
     </View>
   );
 }
@@ -1159,7 +1135,6 @@ function statusLabel(status: RunStatus, t: TFunction): string {
 
 const styles = StyleSheet.create((theme) => {
   const geometry = createControlGeometry(theme);
-  const outputLineHeight = Math.round(theme.fontSize.code * 1.45);
   return {
     card: {
       marginTop: theme.spacing[2],
@@ -1232,21 +1207,13 @@ const styles = StyleSheet.create((theme) => {
     output: {
       fontFamily: theme.fontFamily.mono,
       fontSize: theme.fontSize.code,
-      lineHeight: outputLineHeight,
+      lineHeight: outputLineHeight(theme),
       color: theme.colors.foreground,
       padding: theme.spacing[2],
       paddingRight: theme.spacing[8],
     },
     outputLink: {
       color: theme.colors.accentBright,
-    },
-    // As tall as a one-line box, so the icon stands level with the first line at any button size.
-    outputCopy: {
-      position: "absolute",
-      top: 0,
-      right: theme.spacing[1],
-      height: outputLineHeight + theme.spacing[2] * 2,
-      justifyContent: "center",
     },
     chips: {
       flexDirection: "row",
