@@ -1226,6 +1226,56 @@ describe("WorkspaceGitServiceImpl", () => {
     await service.dispose();
   });
 
+  test("folders that wait for the forge do not hold up Git reads of other folders", async () => {
+    const forge = createDeferred<PullRequestStatusResult>();
+    let asking = 0;
+    let mostAsking = 0;
+    const getPullRequestStatus = vi.fn(async () => {
+      mostAsking = Math.max(mostAsking, ++asking);
+      const status = await forge.promise;
+      asking -= 1;
+      return status;
+    });
+    const service = createService({
+      getCheckoutStatus: vi.fn(async (cwd: string) => createCheckoutStatus(cwd)),
+      getPullRequestStatus,
+    });
+    const folders = Array.from({ length: WORKSPACE_GIT_REFRESH_CONCURRENCY + 2 }, (_, index) =>
+      path.resolve(`/tmp/forge-wait-${index}`),
+    );
+    const full = folders.map((cwd) => service.getSnapshot(cwd, { includeForge: true }));
+    await vi.waitFor(() =>
+      expect(getPullRequestStatus).toHaveBeenCalledTimes(WORKSPACE_GIT_REFRESH_CONCURRENCY),
+    );
+
+    await expect(service.getGitSnapshot(REPO_CWD)).resolves.toMatchObject({
+      git: { currentBranch: "main" },
+    });
+    forge.resolve(createPullRequestStatusResult());
+
+    for (const snapshot of await Promise.all(full)) {
+      expect(snapshot).toMatchObject({ forge: { pullRequest: { state: "open" } } });
+    }
+    expect(mostAsking).toBe(WORKSPACE_GIT_REFRESH_CONCURRENCY);
+    await service.dispose();
+  });
+
+  test("a refresh that still reads Git at dispose does not ask the forge", async () => {
+    const git = createDeferred<CheckoutStatusGit>();
+    const { service, full, getCheckoutStatus, getPullRequestStatus } = startSlowForgeRead(
+      () => git.promise,
+    );
+    const settled = Promise.allSettled([full]);
+    await vi.waitFor(() => expect(getCheckoutStatus).toHaveBeenCalled());
+
+    const disposed = service.dispose();
+    git.resolve(createCheckoutStatus(REPO_CWD));
+    await disposed;
+    await settled;
+
+    expect(getPullRequestStatus).not.toHaveBeenCalled();
+  });
+
   test("a caller that asks for Git after a change still gets a new read", async () => {
     let branch = "before";
     const slow = startSlowForgeRead(async () =>
