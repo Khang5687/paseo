@@ -1958,6 +1958,14 @@ function extractSwitchSourceFromStored(storedRecord: StoredAgentRecord) {
 const PROVIDER_AVAILABILITY_TTL_MS = 60_000;
 const PROVIDER_AVAILABILITY_ERROR_TTL_MS = 10_000;
 
+/**
+ * Call right before a turn starts. A Stop that came earlier interrupted a session without a turn,
+ * so nothing would end the turn started after it.
+ */
+function assertRunNotCanceled(run: PendingForegroundRun): void {
+  if (run.cancelRequested || run.settled) throw new AgentTurnStartCanceledError();
+}
+
 export class AgentManager {
   private readonly pluginLifecycle: PluginLifecycle | undefined;
   private readonly retiredInternalAgents = new Map<
@@ -3279,7 +3287,7 @@ export class AgentManager {
   /** The agent's active prompt rows and timeline head, without its replies or tool output. */
   async getTimelinePrompts(id: string): Promise<TimelinePrompts> {
     await this.requireHistory(id);
-    return await this.timeline.readPrompts({ agentId: id });
+    return await this.timeline.readPromptsInBatches({ agentId: id });
   }
 
   /** The timeline head of a loaded agent, or null when this agent is not loaded. Never loads. */
@@ -7009,13 +7017,9 @@ export class AgentManager {
     const scope: TimelineScope = { agentId: agent.id };
     const head = await this.timeline.describe(scope);
     if (!head || head.activeSegmentStartSeq <= 0) return prompt;
-    const { rows: promptRows } = await this.timeline.readPrompts(scope);
-    const hasAcceptedSegmentPrompt = promptRows.some(
-      (row) =>
-        row.seqStart > head.activeSegmentStartSeq &&
-        (!row.rejected || row.providerMessageId !== undefined),
-    );
-    if (hasAcceptedSegmentPrompt) return prompt;
+    if (await this.timeline.hasAcceptedPromptAfter(scope, head.activeSegmentStartSeq)) {
+      return prompt;
+    }
 
     const stored = this.registry ? await this.registry.get(agent.id) : null;
     const handoff = await this.buildPreSwitchHandoff(
@@ -7094,6 +7098,7 @@ export class AgentManager {
       await this.settleOpenRewind(agent, { judge: false });
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
       this.trackPendingSubmittedPrompt(agentId, options, effectivePrompt);
+      assertRunNotCanceled(pendingRun);
       const result = await agent.session.startTurn(effectivePrompt, toProviderRunOptions(options));
       if (pendingRun.settled) {
         this.clearPendingSubmittedPrompt(agentId, options);
@@ -8217,6 +8222,7 @@ export class AgentManager {
         ? { status: "refused" }
         : { status: "not_running" };
     }
+    if (run.kind === "foreground") run.cancelRequested = true;
     if (cause === "stop") {
       for (const listener of this.stopListeners) listener(agentId);
       if (stopEntry && typeof agent.session.forceInterrupt === "function") {

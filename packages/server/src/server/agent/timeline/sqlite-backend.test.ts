@@ -299,6 +299,8 @@ function expectSameHistory(
   expect(readAllBackendRows(sqlite, target)).toEqual(readAllBackendRows(memory, target));
   expect(sqlite.retiredRows(target)).toEqual(memory.retiredRows(target));
   expect(sqlite.promptRows(target)).toEqual(memory.promptRows(target));
+  const secondPage = { afterSeq: memory.promptRows(target)[0]?.seqStart ?? 0, limit: 2 };
+  expect(sqlite.promptRows(target, secondPage)).toEqual(memory.promptRows(target, secondPage));
   expect(sqlite.lastItem(target)).toEqual(memory.lastItem(target));
   expect(sqlite.lastAssistantMessage(target)).toEqual(memory.lastAssistantMessage(target));
   const maxSeq = memory.head(target)!.seq;
@@ -695,6 +697,68 @@ describe("SQLite timeline reads", () => {
     expect(outline.head).toMatchObject({ epoch: "e", retirementCount: 0 });
     expect(outline.rows.map((row) => row.item)).toEqual([entries[0]!.item]);
     expect(database.rowsRead).toBeLessThan(5);
+    await timeline.close();
+    database.close();
+  });
+
+  it("lets other work run while it reads the prompts of a long chat", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+    let mostAtOnce = 0;
+    const countRows = () => {
+      mostAtOnce = Math.max(mostAtOnce, database.rowsRead);
+      database.rowsRead = 0;
+      otherWork = setImmediate(countRows);
+    };
+    database.rowsRead = 0;
+    let otherWork = setImmediate(countRows);
+
+    let settled = false;
+    const reads = timeline.readPromptsInBatches(scope).finally(() => (settled = true));
+    // A message sent meanwhile does not wait for the rest of the list.
+    await timeline.append(scope, [
+      entry({ type: "user_message", text: "late", messageId: "late" }),
+    ]);
+    expect(settled).toBe(false);
+    const outline = await reads;
+    clearImmediate(otherWork);
+
+    expect(outline).toEqual(await timeline.readPrompts(scope));
+    expect(outline.rows).toHaveLength(501);
+    expect(mostAtOnce).toBeLessThanOrEqual(110);
+    await timeline.close();
+    database.close();
+  });
+
+  it("lists only the prompts that are left when history is retired during the read", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+
+    const reads = timeline.readPromptsInBatches(scope);
+    await new Promise((resolve) => setImmediate(resolve));
+    backend.retire(scope, { retireFromSeq: 41, selectChildren: () => [] });
+    const outline = await reads;
+
+    expect(outline).toEqual(await timeline.readPrompts(scope));
+    expect(outline.rows).toHaveLength(10);
+    await timeline.close();
+    database.close();
+  });
+
+  it("finds an accepted prompt without reading the ones before or after it", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+    const { seq } = backend.head(scope)!;
+    const prompt = (messageId: string) =>
+      ({ type: "user_message", text: messageId, messageId }) as const;
+
+    await timeline.append(scope, [{ ...entry(prompt("refused")), rejected: true }]);
+    expect(await timeline.hasAcceptedPromptAfter(scope, seq)).toBe(false);
+    await timeline.append(scope, [entry(prompt("taken")), entry(prompt("next"))]);
+
+    database.rowsRead = 0;
+    expect(await timeline.hasAcceptedPromptAfter(scope, seq)).toBe(true);
+    expect(database.rowsRead).toBeLessThanOrEqual(4);
     await timeline.close();
     database.close();
   });

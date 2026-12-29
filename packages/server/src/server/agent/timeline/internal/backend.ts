@@ -119,6 +119,11 @@ export type PromptTimelineRow = ProjectedTimelineRow & {
   item: Extract<AgentTimelineItem, { type: "user_message" }>;
 };
 
+export interface PromptPage {
+  afterSeq: number;
+  limit: number;
+}
+
 export function isPromptRow(row: ProjectedTimelineRow): row is PromptTimelineRow {
   return row.item.type === "user_message";
 }
@@ -208,8 +213,11 @@ export interface AgentTimelineBackend {
   ): MaybePromise<TimelineBackendAppendResult>;
   /** Whether a new entry would land on retired history (see `TimelineProjection.isRetired`). */
   isRetired(scope: TimelineScope, entry: TimelineEntry): MaybePromise<boolean>;
-  /** Active user prompt rows in display order, read without the rest of the history. */
-  promptRows(scope: TimelineScope): MaybePromise<PromptTimelineRow[]>;
+  /**
+   * Active user prompt rows in display order, read without the rest of the history. `page` asks for
+   * at most `limit` of them after `afterSeq`.
+   */
+  promptRows(scope: TimelineScope, page?: PromptPage): MaybePromise<PromptTimelineRow[]>;
   setRewind(scope: TimelineScope, rewind: TimelineRewindIntent | null): MaybePromise<TimelineHead>;
   setProviderSwitch(
     scope: TimelineScope,
