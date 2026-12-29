@@ -46,6 +46,7 @@ final class PaseoScrollView extends ReactScrollView {
   private boolean isClampPending = false;
   private boolean isUserDragging = false;
   private boolean isFocusRevealSkipped = false;
+  private boolean isFollowingEnd = false;
 
   PaseoScrollView(Context context) {
     super(context);
@@ -66,8 +67,24 @@ final class PaseoScrollView extends ReactScrollView {
   // MaintainVisibleScrollPositionHelper is the only caller: it moves the offset by its anchor's move.
   @Override
   public void scrollToPreservingMomentum(int x, int y) {
-    if (isUserDragging && isEndPinTheAnchor()) return;
-    super.scrollToPreservingMomentum(x, y);
+    boolean followsEnd = isEndPinTheAnchor();
+    if (isUserDragging && followsEnd) return;
+    isFollowingEnd = followsEnd;
+    try {
+      super.scrollToPreservingMomentum(x, y);
+    } finally {
+      isFollowingEnd = false;
+    }
+  }
+
+  // The scroll bar stays away while the timeline follows its end by itself. Android wakes it on
+  // every scroll and fades it out over a quarter of a second, and a reply being written scrolls at
+  // each new line, so the fade alone was a third of all frames drawn. Every other scroll, by the
+  // user or from JS, still shows it. Remove this override to have it back.
+  @Override
+  protected boolean awakenScrollBars(int startDelay, boolean invalidate) {
+    if (isFollowingEnd) return false;
+    return super.awakenScrollBars(startDelay, invalidate);
   }
 
   // Chat text is selectable (enriched-markdown's text views and <Text selectable>), and selectable
