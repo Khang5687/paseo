@@ -11,7 +11,12 @@ export const canServeMedia: boolean =
   typeof window !== "undefined" && window.isSecureContext && "serviceWorker" in navigator;
 
 const book = new MediaAddressBook();
-let listening = false;
+
+// Every tab answers from the start, so an address from another tab is refused instead of waiting.
+if (canServeMedia) {
+  navigator.serviceWorker.addEventListener("message", handleMessage);
+  navigator.serviceWorker.startMessages();
+}
 
 export async function openMediaAddress(find: FindMediaFile): Promise<MediaAddress> {
   await startWorker();
@@ -21,11 +26,6 @@ export async function openMediaAddress(find: FindMediaFile): Promise<MediaAddres
 
 async function startWorker(): Promise<void> {
   const { serviceWorker } = navigator;
-  if (!listening) {
-    listening = true;
-    serviceWorker.addEventListener("message", handleMessage);
-    serviceWorker.startMessages();
-  }
   if (serviceWorker.controller) return;
   await serviceWorker.register(WORKER_URL);
   const { active } = await serviceWorker.ready;

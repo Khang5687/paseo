@@ -3,9 +3,9 @@ export const BLOCK_BYTES = 64 * 1024;
 const MAX_PIECE_BLOCKS = 8;
 /** Pieces asked for beyond the one the player waits for. The rest of the file waits for the player. */
 const PIECES_AHEAD = 2;
-/** A piece should take about a quarter second, so a jump never waits long behind old pieces. */
-const FAST_PIECE_MS = 200;
-const SLOW_PIECE_MS = 600;
+/** Chat messages and a jump wait behind the pieces on their way, so each piece stays short. */
+const FAST_PIECE_MS = 100;
+const SLOW_PIECE_MS = 300;
 const CACHE_BLOCKS = (32 * 1024 * 1024) / BLOCK_BYTES;
 /** About half a minute in all: long enough for a phone to change networks. */
 const RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 15000];

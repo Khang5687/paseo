@@ -9,9 +9,8 @@ import type { MediaPlayerProps } from "./types";
  * The platform player (AVPlayerViewController, Media3) with its native controls, for video and
  * audio alike. It never plays until the user asks.
  */
-export function MediaPlayer({ url, kind, testID, onError }: MediaPlayerProps) {
-  const moment = useRef({ time: 0, playing: false });
-  const resumed = useRef(url);
+export function MediaPlayer({ url, kind, moment, testID, onError }: MediaPlayerProps) {
+  const resumed = useRef<string | null>(null);
   // Every URL gets a player of its own.
   const player = useVideoPlayer(url, (created) => {
     created.timeUpdateEventInterval = 1;
@@ -20,11 +19,15 @@ export function MediaPlayer({ url, kind, testID, onError }: MediaPlayerProps) {
     if (status === "error") onError(url);
     if (status !== "readyToPlay" || resumed.current === url) return;
     resumed.current = url;
-    player.currentTime = moment.current.time;
-    if (moment.current.playing) player.play();
+    if (moment.time > 0) player.currentTime = moment.time;
+    if (moment.playing) player.play();
   });
   useEventListener(player, "timeUpdate", ({ currentTime }) => {
-    if (resumed.current === url) moment.current = { time: currentTime, playing: player.playing };
+    if (resumed.current === url) moment.time = currentTime;
+  });
+  useEventListener(player, "playingChange", ({ isPlaying }) => {
+    // A player that waits for the host or broke off stops too. Only a pause by the user counts.
+    if (isPlaying || player.status === "readyToPlay") moment.playing = isPlaying;
   });
   return (
     <View style={kind === "audio" ? styles.audioContainer : styles.videoContainer}>

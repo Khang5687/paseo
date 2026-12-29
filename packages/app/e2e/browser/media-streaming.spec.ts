@@ -146,7 +146,7 @@ test.describe("Media from another host", () => {
       expect((await ask(otherTab)).status).toBe(404);
       await otherTab.close();
 
-      await page.goBack();
+      await page.getByTestId("sheet-header-close-pill").getByRole("button").click();
       await expect(player).toBeHidden();
       expect((await ask(page)).status).toBe(404);
     } finally {
@@ -186,7 +186,7 @@ test.describe("Media from another host", () => {
     const workspace = await openFileFromChat(page, host, BIG);
     try {
       await expect(page.getByTestId("file-card")).toBeVisible({ timeout: 30_000 });
-      await page.goBack();
+      await page.getByTestId("sheet-header-close-pill").getByRole("button").click();
       await page.getByText(SMALL, { exact: true }).click();
       const player = page.getByTestId("audio-file-preview");
       await expect(player).toHaveAttribute("src", /^blob:/, { timeout: 30_000 });

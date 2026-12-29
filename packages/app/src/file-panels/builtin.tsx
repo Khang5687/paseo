@@ -80,20 +80,21 @@ function ImagePanel({ file }: BuiltinFilePanelProps) {
   return <ZoomableImage uri={url.url} testID="image-file-preview" />;
 }
 
-function VideoPanel({ file, openStream }: BuiltinFilePanelProps) {
-  return <MediaPanel file={file} openStream={openStream} kind="video" />;
+function VideoPanel(props: BuiltinFilePanelProps) {
+  return <MediaPanel {...props} kind="video" />;
 }
 
-function AudioPanel({ file, openStream }: BuiltinFilePanelProps) {
-  return <MediaPanel file={file} openStream={openStream} kind="audio" />;
+function AudioPanel(props: BuiltinFilePanelProps) {
+  return <MediaPanel {...props} kind="audio" />;
 }
 
 /** Plays the file with the device's player, while it is still on its way where that works. */
 function MediaPanel({
   file,
   openStream,
+  mediaMoment,
   kind,
-}: Pick<BuiltinFilePanelProps, "file" | "openStream"> & { kind: "video" | "audio" }) {
+}: BuiltinFilePanelProps & { kind: "video" | "audio" }) {
   const { t } = useTranslation();
   const { media, reportUnplayable } = useMediaUrl(file, openStream);
   if (media.status === "loading") return <FilePanelLoading />;
@@ -105,6 +106,7 @@ function MediaPanel({
     <MediaPlayer
       url={media.url}
       kind={kind}
+      moment={mediaMoment}
       testID={`${kind}-file-preview`}
       onError={reportUnplayable}
     />
