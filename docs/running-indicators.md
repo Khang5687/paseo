@@ -5,7 +5,7 @@ Perpetual animations (loader, status ring, tool-call shimmer) run for entire age
 ## Motion Policy
 
 - Hand animations to the platform engine once, animating `transform` and `opacity` only (`useIndicatorMotion()` returns `moving`, `held`, or `resting`).
-- Every moving element forces the platform to recompose the whole window. Step animations on one shared 30 fps grid (`INDICATOR_STEP_MS` in `indicator-motion/steps.ts`): ring (27/900 ms, 30 fps) and shimmer (30 fps) turn over on the same frames; loader steps at 6 fps (`step-ticker.ts`).
+- Every moving element forces the platform to recompose the whole window. Step animations on one shared 30 fps grid (`INDICATOR_STEP_MS` in `indicator-motion/steps.ts`): the ring (27/900 ms) turns over on every step and the shimmer on every second one (15 fps); loader steps at 6 fps (`step-ticker.ts`).
 - **Held-indicator asymmetry:** on native, a held indicator stays bound to its stopped clock so a ring does not jump when a phone drawer settles. On web, a held indicator cancels its loop and draws its resting frame.
 
 ## Engine Constraints
