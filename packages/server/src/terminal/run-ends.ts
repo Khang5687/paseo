@@ -19,6 +19,8 @@ const LOOK_ROWS = 400;
 const RETRY_LOOK_MS = 2_000;
 /** A command that ends this soon after a Ctrl-C ended because of it, whatever code it gives. */
 const STOPS_WITHIN_SECONDS = 10;
+/** Enough to still know the press that stopped a run after many more at the empty prompt. */
+const KEPT_INTERRUPTS = 50;
 
 export interface RunEnd {
   /**
@@ -67,7 +69,8 @@ type Terminals = Pick<
 /** What people did to a terminal, which its own text may not show. */
 interface TerminalNotes {
   typedRun: string | null;
-  interruptedAt: number | null;
+  /** The seconds someone pressed Ctrl-C in since the run was typed, the newest last. */
+  interruptedAt: readonly number[];
   closing: boolean;
 }
 
@@ -89,18 +92,24 @@ export function createRunEnds(deps: {
     if (!known) for (const id of notes.keys()) if (!terminals.getTerminal(id)) notes.delete(id);
     notes.set(terminalId, {
       typedRun: null,
-      interruptedAt: null,
+      interruptedAt: [],
       closing: false,
       ...known,
       ...change,
     });
   }
 
+  function noteInterrupt(terminalId: string): void {
+    const now = Math.floor(Date.now() / 1000);
+    const known = notes.get(terminalId)?.interruptedAt ?? [];
+    if (known.at(-1) === now) return;
+    note(terminalId, { interruptedAt: [...known, now].slice(-KEPT_INTERRUPTS) });
+  }
+
+  /** Any press counts: a second one often lands at the prompt, after the first ended the run. */
   function wasInterrupted(terminalId: string, endedAt: number): boolean {
-    const at = notes.get(terminalId)?.interruptedAt;
-    if (at === null || at === undefined) return false;
-    const seconds = endedAt - Math.floor(at / 1000);
-    return seconds >= 0 && seconds <= STOPS_WITHIN_SECONDS;
+    const pressed = notes.get(terminalId)?.interruptedAt ?? [];
+    return pressed.some((at) => at <= endedAt && endedAt - at <= STOPS_WITHIN_SECONDS);
   }
 
   const readTerminal = async (terminalId: string, start?: number): Promise<string[]> => {
@@ -184,9 +193,8 @@ export function createRunEnds(deps: {
 
     noteInput(terminalId, data) {
       const typedRun = TYPED_RUN.exec(data)?.[0];
-      if (typedRun) note(terminalId, { typedRun, interruptedAt: null });
-      else if (CTRL_C.some((key) => data.includes(key)))
-        note(terminalId, { interruptedAt: Date.now() });
+      if (typedRun) note(terminalId, { typedRun, interruptedAt: [] });
+      else if (CTRL_C.some((key) => data.includes(key))) noteInterrupt(terminalId);
     },
 
     wait(run, signal) {

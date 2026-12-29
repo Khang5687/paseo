@@ -1,6 +1,6 @@
 import { commandHash, formatRunName } from "@getpaseo/protocol/command-run";
 import pino from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRunEnds, RUN_END_TAIL, type RunEnd } from "./run-ends.js";
 import type { TerminalExitInfo, TerminalSession } from "./terminal.js";
 
@@ -224,6 +224,28 @@ describe("run ends", () => {
     };
     expect(await endedAfter(1)).toBe(true);
     expect(await endedAfter(300)).toBe(false);
+  });
+
+  it("still knows the Ctrl-C that ended a run after more of them at the empty prompt", async () => {
+    const { terminals, ends, wait } = setUp();
+    const now = vi.spyOn(Date, "now");
+    try {
+      const pressAt = (second: number) => {
+        now.mockReturnValue(second * 1000);
+        ends.noteInput(RUN.terminalId, "\u0003");
+      };
+      pressAt(1065);
+      pressAt(1067);
+      pressAt(1300);
+    } finally {
+      now.mockRestore();
+    }
+    terminals.state.lines = [START, "64 bytes", exitLine(0, 1066), "$ ^C", "$ ^C"];
+    expect(await wait()).toMatchObject({ exitCode: 0, interrupted: true });
+
+    // Typed again, the next run starts with none of them.
+    ends.noteInput(RUN.terminalId, `: ${RUN.runId}; ping host\r`);
+    expect(await wait()).toMatchObject({ exitCode: 0, interrupted: false });
   });
 
   it("turns down a terminal that was started for something else", async () => {

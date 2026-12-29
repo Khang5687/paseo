@@ -475,10 +475,6 @@ export function withRelaySender(
   };
 }
 
-/**
- * The daemon decides how each delivered message reads: a person's text and peer messages are
- * messages, and everything the daemon reports is a completed plain-text tool call.
- */
 function commandEndOf(
   source: z.infer<typeof commandEndedSourceSchema>,
   text: string,
@@ -489,6 +485,10 @@ function commandEndOf(
   return { commandEnd: { outcome, exitCode, durationSeconds, ...parts } };
 }
 
+/**
+ * The daemon decides how each delivered message reads: a person's text and peer messages are
+ * messages, and everything the daemon reports is a completed plain-text tool call.
+ */
 function projectAgentMessage(
   item: Extract<AgentTimelineItem, { type: "user_message" }>,
   message: AgentMessage,
