@@ -74,6 +74,31 @@ TO="now + 26 minutes" run whole
 kill "$helper" 2> /dev/null
 judge whole '^VERDICT GOOD'
 
+# 1b. The same with Google Play's question during the install, played by an app of ours (standin). About our app: one
+# "Don't send", and the run goes on to its verdict. About another app, or another question: no tap, the app goes.
+# asks <moment> <his unlocks> <what the log must say> <buttons that may get a finger>
+asks() {
+  adb shell am force-stop sh.paseo.standin
+  adb logcat -c
+  owner "$out/$1" "$2" & helper=$!
+  PLAY=sh.paseo.standin INTRUDER=$1 AWAY=15 TO="now + 14 minutes" run "$1"
+  kill "$helper" 2> /dev/null
+  pressed=$(adb logcat -d -s STANDIN:I | grep -oP 'BUTTON \K.*' | tr -d '\r' | tr '\n' ';')
+  adb shell am force-stop sh.paseo.standin
+  grep '^PLAY ' "$out/$1/control.log"
+  judge "$1" "$3"
+  [ "$pressed" = "$4" ] && said=PASS || said=FAIL
+  echo "BUTTONS $1: $said, a finger on: ${pressed:-none}, wanted: ${4:-none}"
+}
+if bash "$here/standin/build.sh"; then
+  asks play 2 '^VERDICT GOOD' "Don't send;"
+  asks playother 1 '^STOP .*not that question about our app, no tap' ""
+  asks playwords 1 '^STOP .*not that question about our app, no tap' ""
+  adb uninstall sh.paseo.standin
+else
+  echo "RUN play: FAIL | the stand-in was not built"
+fi
+
 # 2. He opens it at the start only: no key into the lock screen, the app goes.
 owner "$out/nobody" 1 & helper=$!
 AWAY=15 TO="now + 16 minutes" run nobody

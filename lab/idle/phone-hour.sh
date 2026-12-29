@@ -8,7 +8,8 @@
 # phone.mjs); another app there ends the run, and then no key is sent at all, not even HOME.
 #
 # The owner's OnePlus 12, about 16 minutes, only after he said that phone is free (how: battery-background.md):
-#   ORDER=decide BUILDS=after DIM=yes TO="now + 26 minutes" phone-hour.sh 100.70.63.86:5555 <apks> <checkout> <out>
+#   ORDER=decide BUILDS=after DIM=yes PLAY_TAP=yes TO="now + 26 minutes" phone-hour.sh 100.70.63.86:5555 <apks> <checkout> <out>
+# PLAY_TAP is his yes of 29 Dec (Q700): one run, "Don't send" about our own app, nothing else in Google Play.
 # Its lock is real: he unlocks it at the start and when the screen lights up, after 15 s, 2 min and 10 min. DIM: media
 # volume 0 and brightness 10 from the first second (his rule), both put back at the end.
 set -uo pipefail
