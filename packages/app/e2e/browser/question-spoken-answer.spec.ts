@@ -2,7 +2,10 @@ import { expect, test, type Page } from "../support/fixtures";
 import { expectComposerText } from "../support/helpers/composer";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { expectDictationToast, installSyntheticMicrophone } from "../support/helpers/dictation";
-import { createDictationStreamController } from "../support/helpers/dictation-stream-gate";
+import {
+  createDictationStreamController,
+  type DictationGateBehavior,
+} from "../support/helpers/dictation-stream-gate";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { waitForSettledRow } from "../support/helpers/sheet-layout";
 
@@ -27,7 +30,7 @@ const QUESTIONS_REPLY = [
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
-async function openQuestions(page: Page, words: string) {
+async function openQuestions(page: Page, speech: DictationGateBehavior) {
   const workspace = await seedMockAgentWorkspace({
     repoPrefix: "spoken-answer-",
     title: "Spoken answer",
@@ -37,7 +40,7 @@ async function openQuestions(page: Page, words: string) {
   await workspace.client.waitForFinish(workspace.agentId, 30_000);
   await installSyntheticMicrophone(page);
   const dictation = createDictationStreamController(await installDaemonWebSocketGate(page));
-  dictation.configure({ transcriptText: words });
+  dictation.configure(speech);
   await openAgentRoute(page, workspace);
   const pill = page.getByTestId("open-questions-pill");
   await expect(pill).toContainText("2 open questions", { timeout: 30_000 });
@@ -64,7 +67,11 @@ for (const { name, width, height, touch } of [
     test("spoken words land in the box he spoke to and are sent with the rest", async ({
       page,
     }, info) => {
-      const workspace = await openQuestions(page, "round chips first");
+      const workspace = await openQuestions(page, {
+        transcriptText: "round chips first",
+        failFinish: (attempt) =>
+          attempt === 0 ? { error: "The speech engine is not running", retryable: false } : null,
+      });
       try {
         const field = page.getByTestId("open-question-Q104-text");
         const mic = page.getByTestId("open-question-Q104-text-mic");
@@ -77,6 +84,11 @@ for (const { name, width, height, touch } of [
         await page.screenshot({ path: info.outputPath("recording.png") });
 
         await button(page, "Insert transcription").click();
+        await expect(button(page, "Retry dictation")).toBeVisible();
+        await expect(page.getByTestId("dictation-bar")).toBeInViewport({ ratio: 0.99 });
+        await page.screenshot({ path: info.outputPath("failed.png") });
+
+        await button(page, "Retry dictation").click();
         await expect(field).toHaveValue("round chips first");
         await expect(field).toBeInViewport({ ratio: 0.99 });
         await expect(mic).toBeInViewport({ ratio: 0.99 });
@@ -104,7 +116,7 @@ test.describe("a question that closes while he speaks", () => {
   test("keeps his recording in the sheet and puts the words in the message box", async ({
     page,
   }, info) => {
-    const workspace = await openQuestions(page, "round chips first");
+    const workspace = await openQuestions(page, { transcriptText: "round chips first" });
     try {
       await startTalking(page);
       await workspace.client.closeAgentQuestions({

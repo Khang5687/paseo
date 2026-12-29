@@ -19,7 +19,7 @@ export interface DictationStreamFailure {
   retryable: boolean;
 }
 
-interface DictationGateBehavior {
+export interface DictationGateBehavior {
   holdStart?: (attemptIndex: number) => boolean;
   failChunk?: (attemptIndex: number, seq: number) => DictationStreamFailure | null;
   failFinish?: (attemptIndex: number) => DictationStreamFailure | null;

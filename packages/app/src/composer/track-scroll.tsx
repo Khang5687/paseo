@@ -30,8 +30,8 @@ const ShowInTrackContext = createContext<ShowInTrack>(() => () => {});
 
 /**
  * Brings a view of the panel into sight and keeps it there while it grows, as the panel does for
- * the field with the cursor. The panel forgets it at the next focus, or when the returned function
- * runs. Outside a panel it does nothing.
+ * the field with the cursor. The panel forgets it when a field gets the cursor, or when the
+ * returned function runs. Outside a panel it does nothing.
  */
 export function useShowInTrack(): ShowInTrack {
   return useContext(ShowInTrackContext);
@@ -61,6 +61,7 @@ export function ComposerTrackScroll({
   });
   const contentRef = useRef<View>(null);
   const fieldRef = useRef<View | null>(null);
+  const shownRef = useRef<View | null>(null);
   const fieldHeight = useRef(0);
   const contentHeight = useRef(0);
   const viewHeight = useRef(0);
@@ -68,8 +69,9 @@ export function ComposerTrackScroll({
 
   const showField = useCallback((isWanted: (top: number, height: number) => boolean) => {
     const content = contentRef.current;
-    if (!content || !fieldRef.current) return;
-    fieldRef.current.measureLayout(content, (_left, top, _width, height) => {
+    const field = fieldRef.current ?? shownRef.current;
+    if (!content || !field) return;
+    field.measureLayout(content, (_left, top, _width, height) => {
       if (!isWanted(top, height)) return;
       fieldHeight.current = height;
       const wanted = getScrollOffsetToRevealItem({
@@ -89,6 +91,8 @@ export function ComposerTrackScroll({
   }, []);
   const handleFocus = useCallback(() => {
     fieldRef.current = focusedTextInput();
+    if (!fieldRef.current) return;
+    shownRef.current = null;
     showField(() => true);
   }, [showField]);
   const handleBlur = useCallback(() => {
@@ -96,10 +100,10 @@ export function ComposerTrackScroll({
   }, []);
   const showInTrack = useCallback<ShowInTrack>(
     (view) => {
-      fieldRef.current = view;
+      shownRef.current = view;
       showField(() => true);
       return () => {
-        if (fieldRef.current === view) fieldRef.current = null;
+        if (shownRef.current === view) shownRef.current = null;
       };
     },
     [showField],
