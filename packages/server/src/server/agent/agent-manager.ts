@@ -240,6 +240,7 @@ import { splitInlineRefNotes } from "./prompt-attachments.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
 import { DefaultProviderExecutableNotFoundError } from "./provider-launch-config.js";
 import { raceProviderRefreshAbort } from "./provider-refresh-deadline.js";
+import { LaunchSteps } from "./launch-steps.js";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
 import {
   hasInternalPaseoMcpServer,
@@ -2042,7 +2043,7 @@ export class AgentManager {
   private readonly draftCommandListings = new Map<string, Promise<AgentSlashCommand[]>>();
   private readonly pendingAgentInitializations = new Map<string, Promise<ManagedAgent>>();
   /** What each launch in progress is doing now, for the log. */
-  private readonly launchSteps = new Map<string, string>();
+  private readonly launchSteps = new LaunchSteps();
   private readonly slowLaunchWatches = new Set<string>();
   private readonly pendingCancellations = new Map<string, Promise<unknown>>();
   private readonly activeStopCancellations = new Map<string, ActiveStopCancellation>();
@@ -2267,7 +2268,7 @@ export class AgentManager {
 
   /** What an agent that is starting or waking up is waiting for, in words for a log line. */
   describeLaunchStep(agentId: string): string {
-    return this.launchSteps.get(agentId) ?? "waiting for an earlier operation on this agent";
+    return this.launchSteps.current(agentId) ?? "waiting for an earlier operation on this agent";
   }
 
   /** One warning per launch, however many callers wait on it. A slow launch is never cut off. */
@@ -3572,7 +3573,7 @@ export class AgentManager {
       };
       options = { ...options, env: request.env, metadata: request.metadata ?? options.metadata };
     }
-    this.launchSteps.set(resolvedAgentId, "preparing the settings");
+    this.launchSteps.enter(resolvedAgentId, "preparing the settings");
     config = await this.withInheritedToolPolicy(config, options.labels);
     if (origin.kind === "reopened") this.discardRuntimeState(resolvedAgentId);
     else await this.deleteAgentState(resolvedAgentId);
@@ -3581,18 +3582,18 @@ export class AgentManager {
       { env: options?.env },
     );
     this.requireEnabledProvider(storedConfig.provider);
-    this.launchSteps.set(resolvedAgentId, "checking that the provider is available");
+    this.launchSteps.enter(resolvedAgentId, "checking that the provider is available");
     const client = await this.requireAvailableClient({
       provider: storedConfig.provider,
     });
-    this.launchSteps.set(resolvedAgentId, "checking the model");
+    this.launchSteps.enter(resolvedAgentId, "checking the model");
     await this.requireEnabledModel({
       provider: storedConfig.provider,
       cwd: storedConfig.cwd,
       model: storedConfig.model,
       client,
     });
-    this.launchSteps.set(resolvedAgentId, "preparing the tools");
+    this.launchSteps.enter(resolvedAgentId, "preparing the tools");
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
     const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
       resolvedAgentId,
@@ -3620,10 +3621,10 @@ export class AgentManager {
     );
     const createOptions = this.buildCreateSessionOptions(options);
     const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
-    this.launchSteps.set(resolvedAgentId, "opening the provider session");
+    this.launchSteps.enter(resolvedAgentId, "opening the provider session");
     const session = await client.createSession(providerLaunchConfig, launchContext, createOptions);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
-    this.launchSteps.set(resolvedAgentId, "registering the session");
+    this.launchSteps.enter(resolvedAgentId, "registering the session");
     const agent = await this.registerSession(session, storedConfig, resolvedAgentId, {
       ...toCreatedChatState({ labels: options.labels, internal: config.internal }, origin),
       launchedOptions,
@@ -3803,7 +3804,7 @@ export class AgentManager {
       ...(authoritativeConfig ? { authoritativeConfig: true } : {}),
     };
 
-    this.launchSteps.set(resolvedAgentId, "preparing the settings");
+    this.launchSteps.enter(resolvedAgentId, "preparing the settings");
     const launchEnv = record?.launchEnv;
     const workspaceId = resolveResumeWorkspaceId({ options, record });
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
@@ -3811,11 +3812,11 @@ export class AgentManager {
       { purpose, env: launchEnv, resolveDefaultModel: !authoritativeConfig },
     );
     const client = this.requireClient(handle.provider);
-    this.launchSteps.set(resolvedAgentId, "checking that the provider is available");
+    this.launchSteps.enter(resolvedAgentId, "checking that the provider is available");
     await this.requireProviderAvailableForSession(handle.provider, {
       recheckIfUnavailable: true,
     });
-    this.launchSteps.set(resolvedAgentId, "preparing the tools");
+    this.launchSteps.enter(resolvedAgentId, "preparing the tools");
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
     const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
       resolvedAgentId,
@@ -3841,7 +3842,7 @@ export class AgentManager {
       paseoToolsDelivery,
     );
     const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
-    this.launchSteps.set(resolvedAgentId, "opening the provider session");
+    this.launchSteps.enter(resolvedAgentId, "opening the provider session");
     const session = await client.resumeSession(
       resumeHandle,
       providerLaunchConfig,
@@ -3850,7 +3851,7 @@ export class AgentManager {
     );
     if (purpose === "history") this.historySessions.add(session);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
-    this.launchSteps.set(resolvedAgentId, "registering the session");
+    this.launchSteps.enter(resolvedAgentId, "registering the session");
     const registered = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
       ...options,
@@ -4603,7 +4604,14 @@ export class AgentManager {
       throw error;
     } finally {
       this.launchingAgents.delete(agentId);
-      this.launchSteps.delete(agentId);
+      this.logger.info(
+        {
+          agentId,
+          provider: this.agents.get(agentId)?.provider,
+          steps: this.launchSteps.finish(agentId),
+        },
+        "agent.launch.ended",
+      );
     }
   }
 
@@ -4617,6 +4625,7 @@ export class AgentManager {
     },
   ): Promise<{ agent: ManagedAgent; rewind: RewindSettlement }> {
     this.assertAcceptingAgentRegistrations();
+    this.launchSteps.enter(agentId, "preparing the settings");
     let existing = this.requireSessionAgent(agentId);
     if (this.hasInFlightRun(agentId)) {
       await this.cancelAgentRunBefore(agentId, "reload");
@@ -4673,6 +4682,7 @@ export class AgentManager {
     let closedExisting: ManagedAgentClosed | undefined;
     let handedToRegistration = false;
     try {
+      this.launchSteps.enter(agentId, "closing the session before it");
       // A persisted thread can have only one writer, even when its turn is idle.
       await this.closeReloadedSession(existing.session, agentId);
       await this.drainSessionEvents(agentId);
@@ -4686,6 +4696,7 @@ export class AgentManager {
 
       this.paseoToolPolicies.set(agentId, paseoToolPolicy);
       const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
+      this.launchSteps.enter(agentId, "opening the provider session");
       session = handle
         ? await client.resumeSession(handle, providerLaunchConfig, launchContext)
         : await client.createSession(providerLaunchConfig, launchContext);
@@ -9027,6 +9038,7 @@ export class AgentManager {
       );
 
       const now = new Date();
+      this.launchSteps.enter(resolvedAgentId, "reading the history");
       // Read history before publishing the agent: a provider failure must leave the
       // session unregistered so the registration catch closes it.
       const timelineInit = await this.initializeAgentTimelineForRegister({
@@ -9039,6 +9051,7 @@ export class AgentManager {
       });
 
       importedHistory = timelineInit.kind === "imported";
+      this.launchSteps.enter(resolvedAgentId, "saving the agent");
 
       const managed = this.buildManagedAgentForRegister({
         resolvedAgentId,
@@ -9083,6 +9096,7 @@ export class AgentManager {
         this.emitState(managed, { persist: "changes" });
       }
 
+      this.launchSteps.enter(resolvedAgentId, "reading the session's state");
       await this.refreshSessionState(managed, { emit: false });
       const heldRequests = this.holdToolPolicyRequests(managed);
       this.assertAgentRegistrationActive(managed);
