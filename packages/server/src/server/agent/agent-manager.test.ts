@@ -12350,6 +12350,61 @@ test.each(["reload", "retry", "stale retry"])(
   },
 );
 
+test("a Stop while a start fails as stale does not retry the prompt", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-stale-start-stop-"));
+  const startEntered = deferred<void>();
+  const interrupted = deferred<void>();
+  const resumed: string[] = [];
+  class StaleStartSession extends TestAgentSession {
+    override async startTurn(): Promise<{ turnId: string }> {
+      startEntered.resolve();
+      await interrupted.promise;
+      throw new StaleProviderSessionError("stale-bridge");
+    }
+    override async interrupt(): Promise<void> {
+      interrupted.resolve();
+    }
+  }
+  class StaleClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new StaleStartSession(config);
+    }
+    override async resumeSession(handle: AgentPersistenceHandle): Promise<AgentSession> {
+      resumed.push(handle.sessionId);
+      return new TestAgentSession({ provider: "codex", cwd: workdir });
+    }
+  }
+  const manager = new AgentManager({ clients: { codex: new StaleClient() }, logger });
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    const senderWait = dispatchStarted(
+      await startAgentRun(manager, agent.id, "Stop this prompt", logger, {
+        runOptions: { clientMessageId: "stopped" },
+      }),
+    );
+    const rejection = expect(senderWait).rejects.toThrow("its prompt was not delivered");
+    await startEntered.promise;
+
+    await expect(manager.cancelAgentRun(agent.id)).resolves.toEqual({ status: "settled" });
+
+    await rejection;
+    expect(resumed).toEqual([]);
+    expect(manager.hasInFlightRun(agent.id)).toBe(false);
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+    expect(await readAllAgentTimelineItems(manager, agent.id)).toEqual([
+      expect.objectContaining({ type: "user_message", text: "Stop this prompt" }),
+    ]);
+  } finally {
+    interrupted.resolve();
+    manager.prepareForShutdown();
+    await Promise.all(manager.listAgents().map((agent) => manager.closeAgent(agent.id)));
+    await manager.flushForShutdown();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("a sender's start wait rejects when Stop cancels its pending stale-session retry", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-stale-retry-stop-"));
   const releaseStart = deferred<void>();
