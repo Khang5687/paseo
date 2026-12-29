@@ -111,7 +111,7 @@ Settings › About › "Download updates automatically" decides whether the phon
 - A failed download stays failed ("Update did not download", with Try again) until the owner taps Try again, Download now or Install, in both modes; before this rule every 10-minute refresh and every app resume started it again from 0%. The failure is remembered per build while the app runs; a new build, or an app that was closed, starts fresh.
 - The card and the Update row say only "Download failed" and which button to tap, "Not enough space on this phone" when storage ran out, or "Larger than N MB" for an APK over the Saved cap (daemon path only). The raw error goes to the console (`[fork-updates] APK download failed`, with the DownloadManager reason code): on a phone it was a long `ENOENT … /path` line the owner could not act on.
 - A finished download counts only when its size matches the feed's. The phone does not check the sha256: TLS covers the transfer, and Android installs an update only when it carries the same signing key as the installed app.
-- The phone keeps one APK: downloads of older builds, and every APK once it runs the newest build, are removed with their files.
+- The phone keeps one APK: downloads of older builds, and every APK once it runs the newest build, are removed with their files. Update APKs in the app's Download folder that Android lists no download for are deleted too (`LeftoverUpdates.kt`, tested by `:paseo-apk-download:testReleaseUnitTest`).
 - After the install, the first launch shows "Updated to build <date>" once.
 
 ## iPhone and iPad
