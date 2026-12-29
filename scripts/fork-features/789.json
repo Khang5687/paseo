@@ -1,0 +1,6 @@
+{
+  "pr": 789,
+  "title": "perf(app): on Android the scroll bar stays away while a chat follows its end by itself",
+  "untested": "Android native scroll view; covered by the paseo-scroll instrumentation test VisibleContentPositionClampTest (growthAtTheEndLeavesTheScrollBarAway, anyOtherScrollStillShowsTheScrollBar, aDragStillShowsTheScrollBar; connectedDebugAndroidTest on an emulator), which fork-check does not run",
+  "tests": []
+}
