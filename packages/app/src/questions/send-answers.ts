@@ -7,7 +7,7 @@ import { dispatchComposerAgentMessage, type ComposerSendOutcome } from "@/compos
 import { createComposerOutbox } from "@/composer/outbox";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { buildAnswerMessage } from "./answer-message";
+import { answerFilesAsAttachments, buildAnswerMessage } from "./answer-message";
 import {
   clearQuestionAnswers,
   questionAnswerScopeKey,
@@ -43,10 +43,7 @@ export async function sendQuestionAnswers(input: {
     client: getHostRuntimeStore().getClient(serverId),
     agentId,
     text: message.agentText,
-    attachments: message.files.map((file) => ({
-      kind: "file" as const,
-      attachment: { type: "uploaded_file" as const, ...file },
-    })),
+    attachments: answerFilesAsAttachments(message.files),
     submission: createMessageSubmissionWriter(serverId),
     outbox: createComposerOutbox(serverId, agentId),
     questionIds: message.questionIds,

@@ -49,6 +49,14 @@ export function answerAfterChange(answer: AgentQuestionAnswer | undefined): Answ
   return togglePick(answer);
 }
 
+/** An answer's files as attachments of a message; they are on the host already. */
+export function answerFilesAsAttachments(files: readonly AgentQuestionAnswerFile[]) {
+  return files.map((file) => ({
+    kind: "file" as const,
+    attachment: { type: "uploaded_file" as const, ...file },
+  }));
+}
+
 export interface AnswerMessage {
   /** The answers as he reads and copies them. */
   text: string;

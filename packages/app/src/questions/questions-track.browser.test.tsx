@@ -48,6 +48,7 @@ const keyboard = vi.hoisted(() => {
   let height = 0;
   return {
     height: () => height,
+    dismiss: vi.fn(() => Promise.resolve()),
     listen(name: string, listener: (event: { height: number }) => void) {
       const heard = listeners.get(name) ?? new Set();
       listeners.set(name, heard.add(listener));
@@ -66,7 +67,7 @@ vi.mock("react-native-keyboard-controller", async (importOriginal) => ({
   KeyboardController: {
     isVisible: () => keyboard.height() > 0,
     state: () => ({ height: keyboard.height() }),
-    dismiss: () => Promise.resolve(),
+    dismiss: keyboard.dismiss,
   },
 }));
 
@@ -354,8 +355,9 @@ describe("a recording in the panel", () => {
   const room = { width: 360, height: 792, keyboard: 0 };
   const spokenKey = `question:${serverId}:${agentId}:Q0`;
 
-  async function talkToFirst() {
+  async function talkToFirst({ isTyping = false } = {}) {
     await openPanel(cards(5), room);
+    if (isTyping) act(() => element("open-question-Q0-text").focus());
     // The field stands right over the row with Send, where nothing taller fits.
     const field = element("open-question-Q0-text-container").getBoundingClientRect();
     scrollTo(field.bottom - scroller().getBoundingClientRect().bottom);
@@ -375,6 +377,13 @@ describe("a recording in the panel", () => {
     await settle();
     expect(element("dictation-bar").offsetHeight).toBeGreaterThan(height);
     expectWhole("dictation-bar", room);
+  });
+
+  it("is whole too when he was typing in that field, and the keyboard is sent away", async () => {
+    keyboard.dismiss.mockClear();
+    await talkToFirst({ isTyping: true });
+    expectWhole("dictation-bar", room);
+    expect(keyboard.dismiss).toHaveBeenCalled();
   });
 
   it("leaves the list where he scrolled it when the words land", async () => {

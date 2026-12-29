@@ -106,6 +106,8 @@ export function ComposerTrackScroll({
   }, []);
   const showInTrack = useCallback<ShowInTrack>(
     (view) => {
+      // A field that left the screen with the cursor in it never told of its blur.
+      if (fieldRef.current !== focusedTextInput()) fieldRef.current = null;
       shownRef.current = view;
       showField(isInSight);
       return () => {

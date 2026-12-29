@@ -10,8 +10,10 @@ import {
   type DictationTarget,
 } from "@/dictation";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
 import { useSessionStore } from "@/stores/session-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { answerFilesAsAttachments } from "./answer-message";
 import {
   addSpokenWords,
   answerKey,
@@ -106,9 +108,18 @@ let restoring: Promise<void> | null = null;
  */
 export function restoreSpokenAnswers(): Promise<void> {
   if (!restoring) {
-    takeSpokenAnswersLeftOver(({ text, ...ref }) =>
-      insertInMessageBox(spokenAnswers.get(spokenAnswerKey(ref)) ?? ref, text),
-    );
+    takeSpokenAnswersLeftOver(({ text, files, ...ref }) => {
+      if (files.length > 0) {
+        useDraftStore.getState().updateDraftInput({
+          draftKey: buildDraftStoreKey(ref),
+          update: (draft) => ({
+            ...draft,
+            attachments: [...draft.attachments, ...answerFilesAsAttachments(files)],
+          }),
+        });
+      }
+      insertInMessageBox(spokenAnswers.get(spokenAnswerKey(ref)) ?? ref, text);
+    });
   }
   restoring ??= listKeptDictationKeys()
     .then((keys) => {

@@ -12,6 +12,7 @@ import {
   toolbarGlyphTone,
 } from "@/components/ui/control-geometry";
 import { InlineActionButton } from "@/components/ui/form-field";
+import { closeKeyboard } from "@/components/ui/keyboard-dismiss";
 import { useShowInTrack } from "@/composer/track-scroll";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
@@ -81,6 +82,8 @@ export function AnswerBox({
     recordTap("voice_dictation_start");
     setStartError(null);
     setReturnsFocus(hasFinePointer());
+    // Android leaves it up, with nothing to type in, when the field with the cursor goes away.
+    closeKeyboard();
     void startSpokenAnswer({ serverId, agentId, question, muteOutput }).then(setStartError);
   }, [agentId, muteOutput, question, serverId, t, toast, voiceRuntime]);
 

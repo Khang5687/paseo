@@ -382,6 +382,7 @@ interface SpokenAnswerLeftOver {
   agentId: string;
   questionId: string;
   text: string;
+  files: readonly AgentQuestionAnswerFile[];
 }
 
 let takeLeftOver: ((answer: SpokenAnswerLeftOver) => void) | null = null;
@@ -393,19 +394,32 @@ export function takeSpokenAnswersLeftOver(take: (answer: SpokenAnswerLeftOver) =
   pruneClosedAnswers();
 }
 
-/** By `answerKey`: when the newest copy of a spoken answer was made that its host showed. */
-const hostCopies = new Map<string, number>();
+interface HostCopy {
+  updatedAt: number;
+  /** The chat's newest message from him while the question was open. */
+  lastMessageAt: number | undefined;
+}
+
+/** By `answerKey`: the copy of a spoken answer its host showed last. */
+const hostCopies = new Map<string, HostCopy>();
 
 /**
  * Whether these are words he spoke that nobody sent, now that their question is closed. The answer
  * is dropped like any other when it is on its way, when another device wrote a newer one, or when
- * it was finished and the host had it, so any device could send it. In doubt it is left over.
+ * it was finished, the host had it and a message closed the question: any device could send it. In
+ * doubt it is left over.
  */
-function isLeftOver(ref: Omit<SpokenAnswerLeftOver, "text">, answer: AgentQuestionAnswer): boolean {
+function isLeftOver(
+  ref: Pick<SpokenAnswerLeftOver, "serverId" | "agentId" | "questionId">,
+  answer: AgentQuestionAnswer,
+  lastMessageAt: number | undefined,
+): boolean {
   if (!answer.spoken || !answer.text.trim()) return false;
   if (isAnswerOnItsWay(useOutboxStore.getState(), ref)) return false;
-  const hostCopy = hostCopies.get(answerKey(ref.serverId, ref.agentId, ref.questionId)) ?? 0;
-  return answer.draft ? hostCopy <= answer.updatedAt : hostCopy < answer.updatedAt;
+  const copy = hostCopies.get(answerKey(ref.serverId, ref.agentId, ref.questionId));
+  if (!copy || copy.updatedAt < answer.updatedAt) return true;
+  if (copy.updatedAt > answer.updatedAt) return false;
+  return answer.draft === true || copy.lastMessageAt === lastMessageAt;
 }
 
 // A question that left the agent's open questions (a message answered it, or the agent withdrew it
@@ -419,19 +433,26 @@ function pruneClosedAnswers(): void {
     const agent = findAgent(serverId, agentId);
     if (!agent) continue;
     const open = new Map((agent.openQuestions ?? []).map((question) => [question.id, question]));
+    const lastMessageAt = agent.lastUserMessageAt?.getTime();
     const canPrune = hasLoadedAgents(serverId);
     const closed: string[] = [];
     for (const [questionId, answer] of Object.entries(byQuestion)) {
       const key = answerKey(serverId, agentId, questionId);
       const question = open.get(questionId);
       if (question) {
-        if (answer.spoken && question.answer) hostCopies.set(key, question.answer.updatedAt);
+        // A copy for other words than these were given for says nothing about these.
+        if (answer.spoken && question.answer && answersThisWording(question, answer)) {
+          hostCopies.set(key, { updatedAt: question.answer.updatedAt, lastMessageAt });
+        } else {
+          hostCopies.delete(key);
+        }
         continue;
       }
       if (!canPrune) continue;
-      if (isLeftOver({ serverId, agentId, questionId }, answer)) {
+      if (isLeftOver({ serverId, agentId, questionId }, answer, lastMessageAt)) {
         if (!takeLeftOver) continue;
-        leftOver.push({ serverId, agentId, questionId, text: answer.text });
+        const { text, files = [] } = answer;
+        leftOver.push({ serverId, agentId, questionId, text, files });
       }
       hostCopies.delete(key);
       closed.push(questionId);

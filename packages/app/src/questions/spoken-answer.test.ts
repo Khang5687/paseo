@@ -3,6 +3,7 @@ import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { questionVersion } from "@getpaseo/protocol/question-version";
 import { useOutboxStore } from "@/composer/outbox/store";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { spoken } from "@/test-utils/spoken-dictation";
 import { answerOnCard, buildAnswerMessage } from "./answer-message";
@@ -35,6 +36,12 @@ const question = (over: Partial<AgentOpenQuestion> = {}): AgentOpenQuestion => (
 
 function ask(...openQuestions: AgentOpenQuestion[]) {
   const agent = { id: agentId, serverId, openQuestions } as unknown as Agent;
+  useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]]));
+}
+
+/** The chat's list, when his newest message in it went out at `lastUserMessageAt`. */
+function askAfterMessage(lastUserMessageAt: Date, ...openQuestions: AgentOpenQuestion[]) {
+  const agent = { id: agentId, serverId, openQuestions, lastUserMessageAt } as unknown as Agent;
   useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]]));
 }
 
@@ -202,18 +209,72 @@ describe("words nobody sent when their question closes", () => {
     expect(onCard()).toBeUndefined();
   });
 
-  it("do not come back when any device could send them: finished, and on the host", async () => {
+  describe("when he finished the answer and the host has it", () => {
+    const BEFORE = new Date("2026-12-29T10:00:00Z");
+    const LATER = new Date("2026-12-29T10:05:00Z");
+
+    beforeEach(async () => {
+      await talk();
+      await finish("round");
+      saveQuestionAnswer({
+        serverId,
+        agentId,
+        questionId: "Q5",
+        answer: { pick: false, text: "round", spoken: true },
+      });
+      askAfterMessage(BEFORE, question({ answer: onCard() }));
+    });
+
+    it("do not come back when a message closed the question: any device could send them", () => {
+      askAfterMessage(LATER);
+      expect(spoken.drafts.size).toBe(0);
+      expect(onCard()).toBeUndefined();
+    });
+
+    it("go to the message box when the agent withdrew the question", () => {
+      askAfterMessage(BEFORE);
+      expect(spoken.drafts.get(messageBox)).toBe(IN_THE_BOX);
+    });
+
+    it("go there also when he wrote about something else before that", () => {
+      askAfterMessage(LATER, question({ answer: onCard() }));
+      askAfterMessage(LATER);
+      expect(spoken.drafts.get(messageBox)).toBe(IN_THE_BOX);
+    });
+  });
+
+  it("go to the message box when another device answered only the question's new words", async () => {
     await talk();
     await finish("round");
+    const again = question({ body: "Round or square, and which size?" });
+    const updatedAt = (onCard()?.updatedAt ?? 0) + 1;
+    const answer = { pick: true, text: "", questionVersion: questionVersion(again), updatedAt };
+    ask({ ...again, answer });
+    ask();
+    expect(spoken.drafts.get(messageBox)).toBe(IN_THE_BOX);
+  });
+
+  it("take the files of their answer along", async () => {
+    await talk();
+    await finish("round");
+    const file = {
+      id: "f1",
+      fileName: "icons.png",
+      mimeType: "image/png",
+      size: 3,
+      path: "/tmp/icons.png",
+    };
     saveQuestionAnswer({
       serverId,
       agentId,
       questionId: "Q5",
-      answer: { pick: false, text: "round", spoken: true },
+      answer: { pick: false, text: "round", spoken: true, files: [file] },
     });
-    ask(question({ answer: onCard() }));
     ask();
-    expect(spoken.drafts.size).toBe(0);
+    expect(spoken.drafts.get(messageBox)).toBe(IN_THE_BOX);
+    expect(useDraftStore.getState().getDraftInput(messageBox)?.attachments).toEqual([
+      { kind: "file", attachment: { type: "uploaded_file", ...file } },
+    ]);
   });
 
   it("leave typed answers as they were: those go with their question", async () => {
