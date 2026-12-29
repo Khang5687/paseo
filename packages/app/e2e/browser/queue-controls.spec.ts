@@ -158,21 +158,28 @@ test.describe("The last message in the queue, on a phone", () => {
   test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
 
   test("is said to be sent when the agent takes it", async ({ page }) => {
-    const agent = await seedAgentWithOpenTurn({ repoPrefix: "queue-sent-", title: "Queue sent" });
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "queue-sent-",
+      title: "Queue sent",
+      initialPrompt: "Post the change.",
+    });
     try {
+      await agent.client.waitForFinish(agent.agentId, 30_000);
       await configureComposerQueueSend(page);
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
       const messages = page.getByTestId("user-message");
       // Only a chat that is there sees the agent take a message.
       await expect(messages).toHaveCount(1);
+      await agent.client.sendAgentMessage(
+        agent.agentId,
+        "Hold a running shell tool call for 8000ms",
+      );
       await fillComposerDraft(page, "Taken");
       await queueComposerWithButton(page);
       await expect(queuePill(page)).toHaveText("Next: Taken");
       const emptied = page.getByTestId("composer-queue-emptied");
-      const isSent = expect(emptied).toHaveText("Sent", { timeout: 30_000 });
-      await agent.finishTurn();
-      await isSent;
+      await expect(emptied).toHaveText("Sent", { timeout: 30_000 });
       await expect(messages.filter({ hasText: "Taken" })).toHaveCount(1);
       await expect(emptied).toHaveCount(0);
     } finally {

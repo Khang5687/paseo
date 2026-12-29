@@ -45,6 +45,7 @@ function present(
       heldReason: options.heldReason ?? null,
       items,
       busy: new Set(options.busy),
+      takingBack: new Set(),
     },
     {
       t: i18n.t,
