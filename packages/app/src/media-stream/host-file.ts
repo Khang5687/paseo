@@ -1,17 +1,9 @@
-/** Everything is cached and counted in blocks; one request to the host asks for a run of them. */
-export const BLOCK_BYTES = 64 * 1024;
-const MAX_PIECE_BLOCKS = 8;
+import { BLOCK_BYTES, LinkPace } from "./link-pace";
+import { readFromHost, type HostReadOptions } from "./retry";
+
 /** Pieces asked for beyond the one the player waits for. The rest of the file waits for the player. */
 const PIECES_AHEAD = 2;
-/**
- * Chat messages and a jump wait behind the pieces on their way, so little may queue on the link.
- * A host far away needs more on its way to fill the link, so there the queue may be longer.
- */
-const SHORT_QUEUE = { ms: 50, ofDistance: 1 / 3 };
-const LONG_QUEUE = { ms: 200, ofDistance: 1.5 };
 const CACHE_BLOCKS = (32 * 1024 * 1024) / BLOCK_BYTES;
-/** About half a minute in all: long enough for a phone to change networks. */
-const RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 15000];
 
 /** The file is not the one the player started with. Reading on would mix two versions. */
 export class HostFileChangedError extends Error {
@@ -21,17 +13,16 @@ export class HostFileChangedError extends Error {
   }
 }
 
-export interface HostFileOptions {
+export interface HostFileOptions extends HostReadOptions {
   size: number;
   /** Reads one part from the host. Rejects with `HostFileChangedError` for another version. */
   readPart(offset: number, length: number): Promise<Uint8Array>;
-  /** Whether asking again can help: true for a lost connection, false when the host said no. */
-  canRetry(error: unknown): boolean;
   /** Called once when every byte has arrived, for files of at most `keepWholeBytes`. */
   onWhole?: (bytes: Uint8Array) => void;
   keepWholeBytes?: number;
+  /** Shared by all that comes over the same link, so the next file starts with what is known. */
+  pace?: LinkPace;
   now?: () => number;
-  wait?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -45,14 +36,13 @@ export class HostFile {
   private readonly pending = new Map<number, Promise<Uint8Array>>();
   private readonly blockCount: number;
   private readonly cacheBlocks: number;
-  private pieceBlocks = 1;
-  /** The quickest answer so far: how far away the host is. What a piece takes beyond it is queue. */
-  private distanceMs = Infinity;
+  private readonly pace: LinkPace;
   private wholeReported = false;
   private closed = false;
 
   constructor(private readonly options: HostFileOptions) {
     this.size = options.size;
+    this.pace = options.pace ?? new LinkPace(options.now);
     this.blockCount = Math.ceil(options.size / BLOCK_BYTES);
     const keepsWhole = options.onWhole && options.size <= (options.keepWholeBytes ?? 0);
     this.cacheBlocks = keepsWhole ? Math.max(CACHE_BLOCKS, this.blockCount) : CACHE_BLOCKS;
@@ -93,7 +83,8 @@ export class HostFile {
   /** Asks for `first` and for whole pieces after it, skipping blocks that are here or on the way. */
   private request(first: number, lastBlock: number): void {
     if (this.closed) return;
-    const windowEnd = Math.min(lastBlock, first + 1 + this.pieceBlocks * PIECES_AHEAD);
+    const { pieceBlocks } = this.pace;
+    const windowEnd = Math.min(lastBlock, first + 1 + pieceBlocks * PIECES_AHEAD);
     let index = first;
     while (index < windowEnd) {
       if (!this.isMissing(index)) {
@@ -101,15 +92,11 @@ export class HostFile {
         continue;
       }
       let count = 1;
-      while (
-        count < this.pieceBlocks &&
-        index + count < windowEnd &&
-        this.isMissing(index + count)
-      ) {
+      while (count < pieceBlocks && index + count < windowEnd && this.isMissing(index + count)) {
         count += 1;
       }
       // A short run at the edge of the window waits until it is a whole piece.
-      const cutShort = count < this.pieceBlocks && index + count === windowEnd;
+      const cutShort = count < pieceBlocks && index + count === windowEnd;
       if (index > first && cutShort && windowEnd < lastBlock) return;
       this.requestPiece(index, count);
       index += count;
@@ -146,40 +133,22 @@ export class HostFile {
     piece.then(settle, () => settle(null));
   }
 
-  private async readPiece(first: number, count: number): Promise<Uint8Array> {
+  private readPiece(first: number, count: number): Promise<Uint8Array> {
     const offset = first * BLOCK_BYTES;
     const length = Math.min(count * BLOCK_BYTES, this.size - offset);
     const now = this.options.now ?? Date.now;
-    const wait = this.options.wait ?? sleep;
-    for (let attempt = 0; ; attempt += 1) {
+    const read = async () => {
       const askedAt = now();
-      try {
-        const bytes = await this.options.readPart(offset, length);
-        if (bytes.byteLength !== length) throw new HostFileChangedError();
-        this.adaptPiece(now() - askedAt, count);
-        return bytes;
-      } catch (error) {
-        // The next connection may take another way, and a slower one.
-        this.distanceMs = Infinity;
-        this.pieceBlocks = 1;
-        const delay = RETRY_DELAYS_MS[attempt];
-        if (delay === undefined || this.closed || !this.options.canRetry(error)) throw error;
-        await wait(delay);
-        if (this.closed) throw error;
-      }
-    }
-  }
-
-  private adaptPiece(tookMs: number, count: number): void {
-    const isFirst = this.distanceMs === Infinity;
-    this.distanceMs = Math.min(this.distanceMs, tookMs);
-    if (isFirst || count !== this.pieceBlocks) return;
-    const queuedMs = tookMs - this.distanceMs;
-    if (queuedMs < Math.max(SHORT_QUEUE.ms, this.distanceMs * SHORT_QUEUE.ofDistance)) {
-      this.pieceBlocks = Math.min(MAX_PIECE_BLOCKS, this.pieceBlocks * 2);
-    } else if (queuedMs > Math.max(LONG_QUEUE.ms, this.distanceMs * LONG_QUEUE.ofDistance)) {
-      this.pieceBlocks = Math.max(1, this.pieceBlocks / 2);
-    }
+      const bytes = await this.options.readPart(offset, length);
+      if (bytes.byteLength !== length) throw new HostFileChangedError();
+      this.pace.arrived({ askedAt, arrivedAt: now(), bytes: length });
+      return bytes;
+    };
+    return readFromHost(read, {
+      ...this.options,
+      isClosed: () => this.closed,
+      onFailed: () => this.pace.lost(),
+    });
   }
 
   private trimCache(): void {
@@ -198,8 +167,4 @@ export class HostFile {
     for (const [index, block] of this.cache) whole.set(block, index * BLOCK_BYTES);
     onWhole(whole);
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

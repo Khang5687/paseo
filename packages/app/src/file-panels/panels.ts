@@ -5,7 +5,7 @@ import type { SavePendingChanges } from "@/panels/panel-instance-attributes";
 import { canServeMedia } from "@/media-stream/address";
 import { useSessionStore } from "@/stores/session-store";
 import { hostFilePanels, type FilePanel } from "./catalog";
-import type { OpenFileStream } from "./file/handle";
+import type { FileMedia } from "./file/handle";
 import type { MediaMoment } from "./media-player/types";
 import { canShowPdf } from "./pdf/support";
 import { resolveFilePanel, type FilePanelFile } from "./resolve";
@@ -13,7 +13,7 @@ export type { FilePanel, PluginFilePanel } from "./catalog";
 
 /** Props shared by built-in file panels; excludes plugin-owned capabilities such as `openScreen`. */
 export type BuiltinFilePanelProps = Omit<PluginFilePanelProps, "openScreen"> & {
-  openStream: OpenFileStream;
+  media: FileMedia;
   mediaMoment: MediaMoment;
   /** Gives the tab a way to write the panel's unsaved work before it closes. */
   onSaveReady(save: SavePendingChanges | undefined): void;

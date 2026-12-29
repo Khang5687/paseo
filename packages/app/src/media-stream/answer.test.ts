@@ -87,18 +87,18 @@ describe("answerMediaRequest", () => {
 });
 
 describe("MediaAddressBook", () => {
-  it("opens a file only under its own key, only by its name, and only until it is closed", () => {
+  it("opens a file only under its own key, only by its name, and only until it is closed", async () => {
     const book = new MediaAddressBook();
     const key = book.add((name) => (name === "media.mp4" ? file : null));
     const other = book.add(() => null);
     expect(key).toMatch(/^[0-9a-f]{32}$/);
     expect(key).not.toBe(other);
-    expect(book.find(`${key}/media.mp4`)).toBe(file);
+    expect(await book.find(`${key}/media.mp4`)).toBe(file);
     for (const path of ["", "/", "media.mp4", key, `${key}/`, `${key}/x`, `${other}/media.mp4`]) {
-      expect(book.find(path)).toBeNull();
+      expect(await book.find(path)).toBeNull();
     }
     book.remove(key);
-    expect(book.find(`${key}/media.mp4`)).toBeNull();
+    expect(await book.find(`${key}/media.mp4`)).toBeNull();
     expect(answerMediaRequest(null, { method: "GET", range: null, ifRange: null }).status).toBe(
       404,
     );

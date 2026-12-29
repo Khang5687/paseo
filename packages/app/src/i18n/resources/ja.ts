@@ -3957,6 +3957,16 @@ export const ja: TranslationResources = {
       openFrom: "開く場所",
       chooseFile: "どのファイルですか？",
       failedToLoadPreview: "ファイルプレビューの読み込みに失敗しました",
+      quality: {
+        label: "画質",
+        auto: "自動",
+        full: "オリジナル",
+        small: "軽量",
+        autoPlaying: "自動 · {{playing}}",
+        autoDescription: "回線が遅いときは軽量",
+        fullDescription: "元のファイル",
+        smallDescription: "720p、データ量を節約",
+      },
       pdfLocked: "この PDF にはパスワードがかかっています。別のアプリで開いてください。",
       pdfBroken: "この PDF を表示できません。別のアプリで開いてください。",
       editor: {

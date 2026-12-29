@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_BYTES, HostFile, HostFileChangedError, type HostFileOptions } from "./host-file";
+import { HostFile, HostFileChangedError, type HostFileOptions } from "./host-file";
+import { BLOCK_BYTES } from "./link-pace";
 
 const MB = 1024 * 1024;
 

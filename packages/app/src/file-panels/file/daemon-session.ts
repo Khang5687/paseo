@@ -24,7 +24,10 @@ import {
   type WorkspaceFileCache,
 } from "@/attachments/workspace-file-cache";
 import { canServeMedia, openMediaAddress } from "@/media-stream/address";
+import { readHostPieces } from "@/media-stream/copy-pieces";
 import { HostFile, HostFileChangedError } from "@/media-stream/host-file";
+import { LinkPace } from "@/media-stream/link-pace";
+import { openPiecesSource } from "@/media-stream/pieces-source";
 import type { FileKind, FileObservation, FileSession } from "./handle";
 
 export interface DaemonFileFeatures {
@@ -34,6 +37,20 @@ export interface DaemonFileFeatures {
   fileByteWrites: boolean;
   // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29.
   fileRangeReads: boolean;
+  // COMPAT(videoSmallCopies): added in v0.22.4, remove gate after 2027-06-29.
+  videoSmallCopies: boolean;
+}
+
+/** Everything a client reads comes over one link, so the next file starts with what is known of it. */
+const paces = new WeakMap<DaemonClient, LinkPace>();
+
+function linkPaceOf(client: DaemonClient): LinkPace {
+  let pace = paces.get(client);
+  if (!pace) {
+    pace = new LinkPace();
+    paces.set(client, pace);
+  }
+  return pace;
 }
 
 export interface DaemonFileSessionOptions {
@@ -197,6 +214,8 @@ export function createDaemonFileSession(
   const resolveUrl = options?.resolvePreviewUrl ?? resolveAttachmentPreviewUrl;
   const releaseUrl = options?.releasePreviewUrl ?? releaseAttachmentPreviewUrl;
   const retainAttachment = options?.retainAttachment ?? retainAttachmentForGarbageCollection;
+  const canRetry = (error: unknown) =>
+    error instanceof DaemonConnectionError || !client.isConnected;
   const persistedByBytes = new WeakMap<Uint8Array, AttachmentMetadata>();
 
   return {
@@ -322,7 +341,8 @@ export function createDaemonFileSession(
           if (part.revision !== revision) throw new HostFileChangedError();
           return part.bytes;
         },
-        canRetry: (error) => error instanceof DaemonConnectionError || !client.isConnected,
+        canRetry,
+        pace: linkPaceOf(client),
         ...(keepWhole ? { onWhole: keepWhole.keep, keepWholeBytes: keepWhole.maxBytes } : {}),
       });
       const name = `media.${/\.(\w+)$/.exec(target.path)?.[1] ?? "bin"}`;
@@ -341,7 +361,52 @@ export function createDaemonFileSession(
         },
       };
     },
+    linkSpeed: () => linkPaceOf(client).speed(),
+    async findSmallCopy(target, { size, mimeType, revision }) {
+      if (!features.videoSmallCopies || !revision || !mimeType.startsWith("video/")) return null;
+      const copy = await client.getSmallCopy(target.cwd, target.path);
+      if (!copy) return null;
+      const { durationSeconds } = copy;
+      const pace = linkPaceOf(client);
+      return {
+        originalSpeed: (size * 8) / durationSeconds,
+        pace,
+        async open(onRefused) {
+          const viewing = createViewingId();
+          const pieces = readHostPieces({
+            durationSeconds,
+            pace,
+            canRetry,
+            onRefused,
+            async readPart(piece, offset, length) {
+              const range = { offset, length };
+              const wanted = { piece, viewing };
+              const part = await client.readFileRange(target.cwd, target.path, range, wanted);
+              if (part.revision !== revision) throw new HostFileChangedError();
+              return part.bytes;
+            },
+          });
+          const source = await openPiecesSource(pieces);
+          return {
+            url: source.url,
+            pieces: source.pieces,
+            release() {
+              source.close();
+              pieces.close();
+            },
+          };
+        },
+      };
+    },
   };
+}
+
+let viewings = 0;
+
+/** Tells the host one opened player from another, also from those of other devices. */
+function createViewingId(): string {
+  viewings += 1;
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${viewings}`;
 }
 
 function statFromRead(file: FileReadResult): Extract<FileObservation, { status: "ready" }> {

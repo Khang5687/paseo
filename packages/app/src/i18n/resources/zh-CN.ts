@@ -3889,6 +3889,16 @@ export const zhCN: TranslationResources = {
       openFrom: "打开位置",
       chooseFile: "你指的是哪个文件？",
       failedToLoadPreview: "加载文件预览失败",
+      quality: {
+        label: "画质",
+        auto: "自动",
+        full: "原画",
+        small: "流畅",
+        autoPlaying: "自动 · {{playing}}",
+        autoDescription: "网络较慢时用流畅画质",
+        fullDescription: "原始文件",
+        smallDescription: "720p，更省流量",
+      },
       pdfLocked: "此 PDF 有密码。请用其他应用打开。",
       pdfBroken: "无法显示此 PDF。请用其他应用打开。",
       editor: {

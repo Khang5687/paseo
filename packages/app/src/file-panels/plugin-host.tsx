@@ -13,7 +13,7 @@ import type { BuiltinFilePanelProps, PluginFilePanel } from "./panels";
 
 type PluginFilePanelHostProps = Omit<
   BuiltinFilePanelProps,
-  "tab" | "onSaveReady" | "openStream" | "mediaMoment"
+  "tab" | "onSaveReady" | "media" | "mediaMoment"
 > & {
   panel: PluginFilePanel;
   suspendPendingSave?: () => () => void;

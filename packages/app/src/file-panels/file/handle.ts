@@ -6,6 +6,8 @@ import {
   type PluginFileWriteOptions,
 } from "@getpaseo/plugin/client";
 import type { FileVersion, FileWriteResult } from "@getpaseo/protocol/messages";
+import type { CopyPieces } from "@/media-stream/copy-pieces";
+import type { LinkPace } from "@/media-stream/link-pace";
 import { decodeUtf8 } from "@/utils/decode-utf8";
 
 export interface FileTarget {
@@ -65,6 +67,10 @@ export interface FileSession {
     stat: FileStat,
     keepWhole?: KeepWholeFile,
   ): Promise<FileStreamUrl | null>;
+  /** Bits per second the link to the host carries, null while unknown. */
+  linkSpeed?(): number | null;
+  /** Null when the host has no small copy of this file to offer. */
+  findSmallCopy?(target: FileTarget, stat: FileStat): Promise<SmallCopy | null>;
 }
 
 /** Gets a streamed file of at most `maxBytes` once all of it has arrived. */
@@ -75,11 +81,28 @@ export interface KeepWholeFile {
 
 export interface FileStreamUrl {
   url: string;
+  /** In browsers a small copy has these instead of an address that the player can read. */
+  pieces?: CopyPieces;
   release(): void;
 }
 
-/** Opens a stream of the file's current version. The caller releases it. */
-export type OpenFileStream = () => Promise<FileStreamUrl | null>;
+/** A video the host makes smaller while it plays, for a link too slow for the original. */
+export interface SmallCopy {
+  /** Bits per second the original needs. */
+  originalSpeed: number;
+  /** What the link to this host carries. */
+  pace: Pick<LinkPace, "speed" | "subscribe">;
+  /** `onRefused` runs when the host stops making pieces, so the original has to do. */
+  open(onRefused: () => void): Promise<FileStreamUrl>;
+}
+
+/** Ways to play the file's current version while it is still on its way. */
+export interface FileMedia {
+  linkSpeed(): number | null;
+  /** The caller releases the stream. */
+  openStream(): Promise<FileStreamUrl | null>;
+  findSmallCopy(): Promise<SmallCopy | null>;
+}
 
 export type FileHandleSnapshot =
   | { status: "loading" }
@@ -230,10 +253,17 @@ export class FileHandle {
     };
   };
 
-  openStream: OpenFileStream = async () => {
-    this.assertOpen();
-    if (!this.stat || !this.session.openStream) return null;
-    return this.session.openStream(this.target, this.stat);
+  readonly media: FileMedia = {
+    linkSpeed: () => this.session.linkSpeed?.() ?? null,
+    openStream: async () => {
+      this.assertOpen();
+      if (!this.stat) return null;
+      return (await this.session.openStream?.(this.target, this.stat)) ?? null;
+    },
+    findSmallCopy: async () => {
+      if (this.disposed || !this.stat) return null;
+      return (await this.session.findSmallCopy?.(this.target, this.stat)) ?? null;
+    },
   };
 
   dispose(): void {

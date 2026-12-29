@@ -4109,6 +4109,16 @@ export const ar: TranslationResources = {
       openFrom: "فتح من",
       chooseFile: "أي ملف تقصد؟",
       failedToLoadPreview: "فشل تحميل معاينة الملف",
+      quality: {
+        label: "الجودة",
+        auto: "تلقائي",
+        full: "كاملة",
+        small: "صغيرة",
+        autoPlaying: "تلقائي · {{playing}}",
+        autoDescription: "صغيرة عندما يكون الاتصال بطيئًا",
+        fullDescription: "الملف الأصلي",
+        smallDescription: "720p، بيانات أقل",
+      },
       pdfLocked: "ملف PDF هذا محمي بكلمة مرور. افتحه بتطبيق آخر.",
       pdfBroken: "تعذر عرض ملف PDF هذا. افتحه بتطبيق آخر.",
       editor: {

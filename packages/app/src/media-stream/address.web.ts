@@ -55,7 +55,12 @@ function handleMessage(event: MessageEvent): void {
   const port = event.ports[0];
   if (event.data?.type !== "paseo-media" || !port) return;
   const { path, request } = event.data as { path: string; request: MediaRequest };
-  const { status, headers, body } = answerMediaRequest(book.find(path), request);
+  void answer(port, path, request);
+}
+
+async function answer(port: MessagePort, path: string, request: MediaRequest): Promise<void> {
+  const file = await book.find(path).catch(() => null);
+  const { status, headers, body } = answerMediaRequest(file, request);
   port.postMessage({ type: "head", status, headers, hasBody: body !== null });
   if (!body) return;
   const chunks = body[Symbol.asyncIterator]();

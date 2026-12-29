@@ -1,13 +1,23 @@
-import { useCallback, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useRef, type SyntheticEvent } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { attachPieces } from "./attach-pieces.web";
 import type { MediaPlayerProps } from "./types";
 
 const videoStyle = { width: "100%", height: "100%", objectFit: "contain" } as const;
 const audioStyle = { width: "100%", maxWidth: 480 } as const;
 
 /** The browser's own player with its native controls. It never plays until the user asks. */
-export function MediaPlayer({ url, kind, moment, testID, onError }: MediaPlayerProps) {
+export function MediaPlayer({ url, pieces, kind, moment, testID, onError }: MediaPlayerProps) {
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (!video.current || !pieces) return;
+    return attachPieces(video.current, {
+      pieces,
+      startAt: moment.time,
+      onError: () => onError(url),
+    });
+  }, [moment, onError, pieces, url]);
   const handleError = useCallback(() => onError(url), [onError, url]);
   const handleTimeUpdate = useCallback(
     (event: SyntheticEvent<HTMLMediaElement>) => {
@@ -55,8 +65,10 @@ export function MediaPlayer({ url, kind, moment, testID, onError }: MediaPlayerP
   return (
     <View style={styles.videoContainer}>
       <video
+        ref={video}
         data-testid={testID}
-        src={url}
+        data-quality={pieces ? "small" : "full"}
+        src={pieces ? undefined : url}
         controls
         playsInline
         preload="metadata"
@@ -65,6 +77,8 @@ export function MediaPlayer({ url, kind, moment, testID, onError }: MediaPlayerP
         onPlay={handlePlay}
         onPause={handlePause}
         onTimeUpdate={handleTimeUpdate}
+        // A jump that still waits for the host counts when another quality takes over.
+        onSeeking={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
       />
     </View>

@@ -51,7 +51,7 @@ async function reviveListener(loopback: Loopback): Promise<void> {
 async function serve(loopback: Loopback, { id, head }: LoopbackRequest): Promise<void> {
   try {
     const { path, ...request } = parseRequestHead(head);
-    const { status, headers, body } = answerMediaRequest(book.find(path), request);
+    const { status, headers, body } = answerMediaRequest(await book.find(path), request);
     if (!(await loopback.send(id, formatAnswerHead(status, headers))) || !body) return;
     for await (const chunk of body) {
       // False once the player has gone, which is how it jumps: it opens another connection.

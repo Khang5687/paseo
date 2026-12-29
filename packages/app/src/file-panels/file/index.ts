@@ -4,6 +4,6 @@ export {
   type FileStat,
   type FileStreamUrl,
   type FileTarget,
-  type OpenFileStream,
+  type FileMedia,
 } from "./handle";
 export { useFileHandle, useFileHandleSnapshot } from "./hook";
