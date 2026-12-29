@@ -8198,14 +8198,21 @@ export class DaemonClientCore {
   }
 
   /**
-   * Without `newFiles` the commit takes every untracked file. Older daemons ignore the field, so
-   * send it only with the `checkoutCommitNewFiles` feature.
+   * Without `newFiles` the commit takes every untracked file. Older daemons ignore the field and
+   * would do the same, so with it the daemon must have the `checkoutCommitNewFiles` feature.
    */
   async checkoutCommit(
     cwd: string,
     input: { message?: string; addAll?: boolean; newFiles?: string[] },
     requestId?: string,
   ): Promise<CheckoutCommitPayload> {
+    if (input.newFiles) {
+      // A request made while reconnecting is sent to the daemon that comes back, maybe an older one.
+      await this.whenConnected();
+      if (this.lastServerInfoMessage?.features?.checkoutCommitNewFiles !== true) {
+        throw new Error("Nothing was committed. Update the host to pick which new files go in.");
+      }
+    }
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {

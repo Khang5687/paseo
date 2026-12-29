@@ -30,7 +30,8 @@ export async function listIntentToAddFiles(
   worktreeRoot: string,
 ): Promise<string[]> {
   const { stdout } = await runGit(
-    ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z"],
+    // The flag overrides a `diff.ignoreSubmodules` that would hide a nested repository.
+    ["diff", "--name-only", "--no-renames", "--diff-filter=A", "--ignore-submodules=dirty", "-z"],
     {
       cwd: worktreeRoot,
       envOverlay: READ_ONLY_GIT_ENV,
@@ -157,18 +158,21 @@ export async function requireNewFiles(
   paths: readonly string[],
 ): Promise<void> {
   if (paths.length === 0) return;
-  // Git's bytes did not decode to this name, so sending it back would name another file.
-  const unreadable = paths.find((path) => path.includes("\uFFFD"));
-  if (unreadable !== undefined) {
-    throw new Error(
-      `Nothing was committed: the name ${JSON.stringify(unreadable)} is not valid UTF-8. Leave it out, or add it with Git.`,
-    );
-  }
+  requireReadableNames(paths, "Leave it out, or add it with Git.");
   const newFiles = new Set(await listNewFiles(runGit, worktreeRoot));
   const unknown = paths.find((path) => !newFiles.has(path));
   if (unknown !== undefined) {
     throw new Error(`Nothing was committed: ${JSON.stringify(unknown)} is no longer a new file.`);
   }
+}
+
+/** Git's bytes did not decode to such a name, so sending it back would name another file. */
+function requireReadableNames(paths: readonly string[], whatToDo: string): void {
+  const unreadable = paths.find((path) => path.includes("\uFFFD"));
+  if (unreadable === undefined) return;
+  throw new Error(
+    `Nothing was committed: the name ${JSON.stringify(unreadable)} is not valid UTF-8. ${whatToDo}`,
+  );
 }
 
 /** Stages every changed and deleted file, and no new file outside `newFiles`. */
@@ -185,6 +189,7 @@ export async function stageKnownChanges(
     await runGit(["add", "-u"], { cwd: worktreeRoot, timeout: STAGE_TIMEOUT_MS });
     return;
   }
+  requireReadableNames(leftOut, "Take it out of the index with Git, or commit with Git.");
   const pathspecs = [":/", ...leftOut.map((path) => `:(top,exclude,literal)${path}`)];
   await runGit(["add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul"], {
     cwd: worktreeRoot,

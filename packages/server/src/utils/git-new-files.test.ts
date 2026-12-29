@@ -153,6 +153,43 @@ describe("commitChanges with newFiles", () => {
     expect(git("status", "--porcelain")).toBe(' A "n [x].txt"\n');
   });
 
+  it("lists a nested repository marked with intent-to-add when the config hides submodules", async () => {
+    write("src/known.txt", "changed\n");
+    write("nested/file.txt");
+    const nested = join(repo, "nested");
+    git("init", "-q", nested);
+    git("-C", nested, "add", ".");
+    git("-C", nested, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "nested");
+    git("add", "--intent-to-add", "nested");
+    git("config", "diff.ignoreSubmodules", "all");
+
+    expect((await getCommitChanges(repo)).newFolders).toEqual([
+      { path: "", fileCount: 1, files: ["nested"] },
+    ]);
+
+    await commitChanges(repo, { message: "without nested", newFiles: [] });
+
+    expect(lastCommit()).toEqual(["M src/known.txt"]);
+  });
+
+  // Only Linux file systems take a name that is not UTF-8.
+  it.runIf(process.platform === "linux")(
+    "commits nothing when it cannot leave out a file whose name is not UTF-8",
+    async () => {
+      write("src/known.txt", "changed\n");
+      writeFileSync(Buffer.concat([Buffer.from(`${repo}/bad`), Buffer.from([0xff])]), "x");
+      git("add", "--intent-to-add", ".");
+      const before = git("rev-parse", "HEAD");
+
+      await expect(commitChanges(repo, { message: "bad name", newFiles: [] })).rejects.toThrow(
+        /Nothing was committed.*not valid UTF-8/,
+      );
+
+      expect(git("rev-parse", "HEAD")).toBe(before);
+      expect(git("diff", "--cached", "--name-only")).toBe("");
+    },
+  );
+
   it("says why it cannot take a nested repository without a commit", async () => {
     const nested = join(repo, "nested");
     mkdirSync(nested);

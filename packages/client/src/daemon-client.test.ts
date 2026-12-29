@@ -4987,6 +4987,7 @@ test("reads what a commit takes and names the picked new files", async () => {
 
   const sentCommit = async (input: { newFiles?: string[] }) => {
     const commitPromise = client.checkoutCommit("/tmp/project", { addAll: true, ...input });
+    await Promise.resolve();
     const request = parseSentFrame(mock.sent.at(-1));
     mock.triggerMessage(
       wrapSessionMessage({
@@ -5003,6 +5004,26 @@ test("reads what a commit takes and names the picked new files", async () => {
     newFiles: ["with\nbreak.txt"],
   });
   expect(await sentCommit({})).not.toHaveProperty("newFiles");
+});
+
+test("sends no commit with picked files when an older daemon comes back", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_commit_older_host",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  const commitPromise = client.checkoutCommit("/tmp/project", { addAll: true, newFiles: [] });
+  mock.triggerOpen({ features: {} });
+  await connectPromise;
+
+  await expect(commitPromise).rejects.toThrow("Nothing was committed");
+  expect(mock.sent.join("\n")).not.toContain("checkout_commit_request");
 });
 
 test("sends plugin source identifiers unchanged for daemon-host resolution", async () => {
