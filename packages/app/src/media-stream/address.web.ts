@@ -12,7 +12,6 @@ export const canServeMedia: boolean =
 
 const book = new MediaAddressBook();
 
-// Every tab answers from the start, so an address from another tab is refused instead of waiting.
 if (canServeMedia) {
   navigator.serviceWorker.addEventListener("message", handleMessage);
   navigator.serviceWorker.startMessages();

@@ -2,6 +2,8 @@
 // that opened the file answers each request; this worker only carries it. The app's side is
 // src/media-stream/address.web.ts.
 const PREFIX = "/__paseo_media__/";
+// A page of the app that has opened no file yet does not listen, and would leave the asker waiting.
+const PAGE_TIMEOUT_MS = 10_000;
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -22,9 +24,15 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const { pathname } = new URL(event.request.url);
   if (pathname.startsWith(PREFIX)) {
-    event.respondWith(answer(event, pathname.slice(PREFIX.length)));
+    event.respondWith(Promise.race([answer(event, pathname.slice(PREFIX.length)), refuseLate()]));
   }
 });
+
+function refuseLate() {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(new Response(null, { status: 404 })), PAGE_TIMEOUT_MS);
+  });
+}
 
 /** Asks only the page the player is in, so an address opens nothing in another tab or as a page. */
 async function answer(event, path) {
