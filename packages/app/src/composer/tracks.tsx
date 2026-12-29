@@ -264,6 +264,8 @@ export interface ComposerTrackPillProps {
   onOpenChange?: (open: boolean) => void;
   /** It opens with the cursor in a field of the panel. */
   startsInField?: boolean;
+  /** It only says something: no button, and nothing opens. */
+  isStill?: boolean;
 }
 
 /**
@@ -343,6 +345,7 @@ export function ComposerTrackPill({
   open: controlledOpen,
   onOpenChange,
   startsInField,
+  isStill = false,
 }: ComposerTrackPillProps): ReactElement {
   const [targetOpen, setTargetOpen] = useKeyedState(targetKey ?? "", false);
   const followsTarget = targetKey !== undefined && controlledOpen === undefined;
@@ -365,6 +368,7 @@ export function ComposerTrackPill({
         testID={testID}
         accessibilityLabel={accessibilityLabel ?? segments.map((segment) => segment.text).join(" ")}
         roomy={roomy}
+        isStill={isStill}
       />
       <MenuSurface
         side="top"
@@ -392,22 +396,30 @@ export function ComposerTrackPill({
   );
 }
 
+const STILL_TRIGGER = { accessibilityRole: "text", disabled: true, focusable: false } as const;
+
 function ComposerTrackPillTrigger({
   segments,
   testID,
   accessibilityLabel,
   roomy,
+  isStill,
 }: {
   segments: readonly ComposerTrackPillSegment[];
   testID: string;
   accessibilityLabel: string;
   roomy: boolean;
+  isStill: boolean;
 }): ReactElement {
   const { open } = useMenuContext("ComposerTrackPill");
   const accessibilityState = useMemo(() => ({ expanded: open }), [open]);
   // React Native Web does not map `accessibilityState.expanded` to `aria-expanded`, so the web
   // attribute is set by hand — the same workaround header toggles use.
-  const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
+  const buttonProps = {
+    accessibilityRole: "button",
+    accessibilityState,
+    ...(isWeb ? { "aria-expanded": open } : null),
+  } as const;
   const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
   const allowsPress = usePillRowTap(testID);
   const isCompact = useIsCompactFormFactor();
@@ -455,10 +467,8 @@ function ComposerTrackPillTrigger({
   return (
     <MenuTrigger
       testID={testID}
-      accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={accessibilityState}
-      {...ariaExpandedProps}
+      {...(isStill ? STILL_TRIGGER : buttonProps)}
       style={pillStyle}
       allowsPress={allowsPress}
       onLayout={isCompact && roomy ? handleLayout : undefined}

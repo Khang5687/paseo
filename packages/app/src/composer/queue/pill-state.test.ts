@@ -3,8 +3,11 @@ import {
   nextPillState,
   readQueueChange,
   RESTING_PILL,
+  UNSURE_MS,
+  type GoneMessage,
   type PillEvent,
   type PillState,
+  type QueueChange,
   type SeenMessage,
   type SeenQueue,
 } from "./pill-state";
@@ -12,26 +15,33 @@ import {
 const seen = (id: string, patch: Partial<SeenMessage> = {}): SeenMessage => ({
   id,
   isDispatching: false,
-  isBusy: false,
+  isTakenBack: false,
   ...patch,
 });
 const queue = (messages: SeenMessage[], isLive = true): SeenQueue => ({ messages, isLive });
-const NOTHING = { isTaken: false, unsure: [] };
+const NOTHING: QueueChange = { isTaken: false, unsure: [] };
+const unsure = (...ids: string[]): QueueChange => ({
+  isTaken: false,
+  unsure: ids.map((id): GoneMessage => ({ id, isTakenBack: false })),
+});
 const queuedHere = (id: string, waiting: string[], flies = true): PillEvent => ({
   type: "changed",
   waiting,
   queuedHere: id,
   flies,
+  at: 0,
   change: NOTHING,
 });
 const left = (
   waiting: string[],
-  change = { isTaken: true, unsure: [] as string[] },
+  change: QueueChange = { isTaken: true, unsure: [] },
+  at = 0,
 ): PillEvent => ({
   type: "changed",
   waiting,
   queuedHere: null,
   flies: true,
+  at,
   change,
 });
 const after = (...events: PillEvent[]): PillState => events.reduce(nextPillState, RESTING_PILL);
@@ -40,24 +50,22 @@ describe("why a message left the queue", () => {
   const read = (
     before: SeenQueue,
     now: SeenQueue,
-    { busy = [], delivered = [] }: { busy?: string[]; delivered?: string[] } = {},
-  ) => readQueueChange(before, now, new Set(busy), new Set(delivered));
+    { takenBack = [], delivered = [] }: { takenBack?: string[]; delivered?: string[] } = {},
+  ) => readQueueChange(before, now, (id) => takenBack.includes(id), new Set(delivered));
 
   it("counts as taken only when the chat shows it", () => {
     const gone = queue([]);
     expect(read(queue([seen("a")]), gone, { delivered: ["a"] }).isTaken).toBe(true);
-    expect(read(queue([seen("a", { isDispatching: true })]), gone)).toEqual({
-      isTaken: false,
-      unsure: ["a"],
-    });
+    expect(read(queue([seen("a", { isDispatching: true })]), gone)).toEqual(unsure("a"));
   });
 
   it("knows what he took back himself, before and in the same update", () => {
-    expect(read(queue([seen("a", { isBusy: true })]), queue([]))).toEqual(NOTHING);
-    expect(read(queue([seen("a")]), queue([]), { busy: ["a"] })).toEqual(NOTHING);
-    // Send now is a command too, and it does hand the message over.
-    const sentNow = queue([seen("a", { isBusy: true, isDispatching: true })]);
-    expect(read(sentNow, queue([])).unsure).toEqual(["a"]);
+    const takenBack = { isTaken: false, unsure: [{ id: "a", isTakenBack: true }] };
+    expect(read(queue([seen("a", { isTakenBack: true })]), queue([]))).toEqual(takenBack);
+    expect(read(queue([seen("a")]), queue([]), { takenBack: ["a"] })).toEqual(takenBack);
+    // The host had begun to send it, so it was too late for that.
+    const late = queue([seen("a", { isTakenBack: true, isDispatching: true })]);
+    expect(read(late, queue([]))).toEqual(unsure("a"));
   });
 
   it("says nothing of rows from the last visit", () => {
@@ -104,11 +112,24 @@ describe("the pill", () => {
   it("says Sent only when nothing is left", () => {
     expect(after(left([]))).toMatchObject({ isSent: true, lit: 1 });
     expect(after(left(["b"]))).toMatchObject({ isSent: false, lit: 1 });
-    const unsure = left([], { isTaken: false, unsure: ["a"] });
-    expect(after(unsure, { type: "found taken", isLast: true })).toMatchObject({
+    const gone = left([], unsure("a"));
+    expect(after(gone, { type: "found taken", ids: ["a"], isLast: true })).toMatchObject({
       isSent: true,
       unsure: [],
     });
-    expect(after(unsure, { type: "gave up" })).toEqual(RESTING_PILL);
+    expect(after(gone, { type: "gave up", at: UNSURE_MS })).toEqual(RESTING_PILL);
+  });
+
+  it("looks for each message that left, and for each as long", () => {
+    const both = after(
+      left(["b"], unsure("a")),
+      left([], unsure("b"), 100),
+      queuedHere("c", ["c"]),
+    );
+    expect(both.unsure.map(({ id }) => id)).toEqual(["a", "b"]);
+    const later = nextPillState(both, { type: "gave up", at: UNSURE_MS });
+    expect(later.unsure.map(({ id }) => id)).toEqual(["b"]);
+    const found = nextPillState(both, { type: "found taken", ids: ["a"], isLast: false });
+    expect(found.unsure.map(({ id }) => id)).toEqual(["b"]);
   });
 });

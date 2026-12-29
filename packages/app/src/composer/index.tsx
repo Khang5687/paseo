@@ -2139,6 +2139,7 @@ function ComposerContentImpl({
         waitForAgentArchiveSettled: () =>
           getHostRuntimeStore().whenAgentArchiveSettled(serverId, targetAgentId),
         onShowInQueue: queueFlights?.queued,
+        onSendFailed: queueFlights?.failed,
         // The host owns the switch now. A choice made since then stays staged.
         onProviderSwitchQueued: () => {
           if (sent) settleStagedProviderSwitch(serverId, targetAgentId, sent);
@@ -3319,7 +3320,6 @@ function ComposerContentImpl({
         sendShortcut={appSettings.sendShortcut}
         muteAudioWhileDictating={appSettings.muteAudioWhileDictating}
         onQueue={supportsQueue ? stableHandleQueue : undefined}
-        isSendQueued={agentCompacts || (Boolean(stagedSwitch) && isAgentRunning)}
         onSubmitLoadingPress={submitLoadingPressHandler}
         sendTapGuard={sendTapGuard}
         onKeyPress={stableHandleCommandKeyPress}

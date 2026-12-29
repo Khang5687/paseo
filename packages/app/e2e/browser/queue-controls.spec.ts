@@ -1,6 +1,11 @@
 import type { Dialog, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
-import { expectComposerVisible } from "../support/helpers/composer";
+import {
+  configureComposerQueueSend,
+  expectComposerVisible,
+  fillComposerDraft,
+  queueComposerWithButton,
+} from "../support/helpers/composer";
 import {
   closeQueue,
   expectQueueEmpty,
@@ -155,13 +160,15 @@ test.describe("The last message in the queue, on a phone", () => {
   test("is said to be sent when the agent takes it", async ({ page }) => {
     const agent = await seedAgentWithOpenTurn({ repoPrefix: "queue-sent-", title: "Queue sent" });
     try {
+      await configureComposerQueueSend(page);
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
-      await queueThroughHost(agent, ["Taken"]);
-      await expect(queuePill(page)).toHaveText("Next: Taken");
       const messages = page.getByTestId("user-message");
       // Only a chat that is there sees the agent take a message.
       await expect(messages).toHaveCount(1);
+      await fillComposerDraft(page, "Taken");
+      await queueComposerWithButton(page);
+      await expect(queuePill(page)).toHaveText("Next: Taken");
       const emptied = page.getByTestId("composer-queue-emptied");
       const isSent = expect(emptied).toHaveText("Sent", { timeout: 30_000 });
       await agent.finishTurn();

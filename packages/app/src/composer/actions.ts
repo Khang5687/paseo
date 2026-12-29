@@ -723,6 +723,8 @@ export async function enqueueComposerAgentMessage(
     onProviderSwitchQueued?: () => void;
     /** Told right before the queue shows the message. */
     onShowInQueue?: (messageId: string) => void;
+    /** Told right before the queue lets go of a message that was not sent. */
+    onSendFailed?: (messageId: string) => void;
   },
 ): Promise<string | null> {
   const activeTurnBehavior: AgentActiveTurnBehavior = input.activeTurnBehavior ?? "queue";
@@ -758,6 +760,7 @@ export async function enqueueComposerAgentMessage(
         return messageId;
       }
       // No queue on this device can hold it: the list shows it in the chat, or hands it back.
+      input.onSendFailed?.(messageId);
       optimistic.rollback();
       return null;
     }
@@ -789,6 +792,7 @@ export async function enqueueComposerAgentMessage(
     if (stagedProviderSwitch) input.onProviderSwitchQueued?.();
     return messageId;
   } catch (error) {
+    input.onSendFailed?.(messageId);
     optimistic.rollback();
     throw error;
   }

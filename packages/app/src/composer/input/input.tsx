@@ -28,6 +28,7 @@ import {
   useState,
   useRef,
   useCallback,
+  useContext,
   useEffect,
   useInsertionEffect,
   useLayoutEffect,
@@ -116,6 +117,7 @@ import {
   showsVoiceModeBesidePrimary,
 } from "@/composer/voice-mode-offer";
 import type { NativePastedFile } from "@/composer/native-pasted-image";
+import { QueueFlightsContext } from "@/composer/queue/flights";
 import {
   PromptEditor,
   type PromptEditorAppearance,
@@ -255,8 +257,6 @@ export interface MessageInputProps {
   muteAudioWhileDictating: boolean;
   /** Callback for queue button when agent is running */
   onQueue?: (payload: MessagePayload) => void;
-  /** The host queues what Send sends now, whatever the send behavior. */
-  isSendQueued?: boolean;
   /** Optional handler used when submit button is in loading state. */
   onSubmitLoadingPress?: () => void;
   /** Told when the Send button sends, so what takes its place can ignore the rest of that press. */
@@ -1297,7 +1297,6 @@ interface ResolvedMessageInputProps {
   sendShortcut: SendShortcut;
   muteAudioWhileDictating: boolean;
   onQueue: ((payload: MessagePayload) => void) | undefined;
-  isSendQueued: boolean;
   onSubmitLoadingPress: (() => void) | undefined;
   sendTapGuard: MessageInputProps["sendTapGuard"];
   onKeyPressCallback: ((event: ComposerKeyPressEvent) => boolean) | undefined;
@@ -1355,7 +1354,6 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     sendShortcut: props.sendShortcut,
     muteAudioWhileDictating: props.muteAudioWhileDictating,
     onQueue: props.onQueue,
-    isSendQueued: props.isSendQueued ?? false,
     onSubmitLoadingPress: props.onSubmitLoadingPress,
     sendTapGuard: props.sendTapGuard,
     onKeyPressCallback: props.onKeyPress,
@@ -1405,20 +1403,6 @@ function shouldShowFullscreenControl(
   return compact && !readOnly && !overlayVisible && renderedLines > 2;
 }
 
-/** A tap on Send puts the message in the queue. */
-function doesTapQueue({
-  onQueue,
-  isSendQueued,
-  isAgentRunning,
-  defaultSendBehavior,
-}: Pick<
-  ResolvedMessageInputProps,
-  "onQueue" | "isSendQueued" | "isAgentRunning" | "defaultSendBehavior"
->): boolean {
-  if (!onQueue) return false;
-  return isSendQueued || (isAgentRunning && defaultSendBehavior === "queue");
-}
-
 export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
   function MessageInput(props, ref) {
     const {
@@ -1460,7 +1444,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       sendShortcut,
       muteAudioWhileDictating,
       onQueue,
-      isSendQueued,
       onSubmitLoadingPress,
       sendTapGuard,
       onKeyPressCallback,
@@ -2061,20 +2044,21 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       pressSend(handleAlternateSendAction, event);
     });
 
-    const tapQueues = doesTapQueue({ onQueue, isSendQueued, isAgentRunning, defaultSendBehavior });
+    const queueFlights = useContext(QueueFlightsContext);
     // The button only. Enter leaves no finger over the button that takes the place of Send.
     const handleSendPress = useMemo(() => {
       const press = (event: GestureResponderEvent) => {
         if (sendTapGuard?.allowsSend() === false) return;
         sendTapGuard?.sent();
-        if (tapQueues && supportsTouchHaptics) {
+        const queuedBefore = queueFlights?.queuedCount;
+        pressSend(handleDefaultSendAction, event);
+        if (queueFlights?.queuedCount !== queuedBefore && supportsTouchHaptics) {
           void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         }
-        pressSend(handleDefaultSendAction, event);
       };
       // A phone's keyboard may put words back in the box between the two taps of a double tap.
       return isNative && sendTapGuard ? sendTapGuard.guardPress(press) : press;
-    }, [handleDefaultSendAction, pressSend, sendTapGuard, tapQueues]);
+    }, [handleDefaultSendAction, pressSend, queueFlights, sendTapGuard]);
 
     const handlePaste = useComposerPaste({
       documentKey: textReplacement.documentKey,

@@ -1,16 +1,7 @@
 import { createContext } from "react";
 import { AccessibilityInfo } from "react-native";
-import type { Bounds } from "@/composer/bounds";
 import { isNative } from "@/constants/platform";
-
-export interface Flight {
-  id: string;
-  /** The message's first words. */
-  words: string;
-  /** The Send button, and the pill's place, in the window. */
-  from: Bounds;
-  to: Bounds;
-}
+import type { Flight } from "./flight-place";
 
 export interface FlightsView {
   flight: Flight | null;
@@ -26,14 +17,27 @@ const AT_REST: FlightsView = { flight: null, hasLanded: false, said: "" };
  * queued, the pill says when to start and when it is there, and `QueueFlightLayer` draws it.
  */
 export class QueueFlights {
+  /** How many the box has put in the queue. */
+  queuedCount = 0;
   private queuedId: string | null = null;
+  private readonly failedIds = new Set<string>();
   private view = AT_REST;
   private readonly listeners = new Set<() => void>();
 
   /** The box has just put this message in the queue. */
   readonly queued = (messageId: string): void => {
     this.queuedId = messageId;
+    this.queuedCount += 1;
+    this.failedIds.delete(messageId);
   };
+
+  /** Its send failed, and the queue lets go of it. */
+  readonly failed = (messageId: string): void => {
+    this.failedIds.add(messageId);
+  };
+
+  /** Whether that is why this message left, once. */
+  readonly takeFailed = (messageId: string): boolean => this.failedIds.delete(messageId);
 
   /** The message he has just queued, once, when the queue has it. */
   takeQueued(waiting: readonly string[]): string | null {

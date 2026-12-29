@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { View } from "react-native";
+import { I18nManager, type View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -22,6 +22,7 @@ import type { AgentQueueSnapshot } from "@/agent-queue";
 import { boundsOf } from "@/composer/bounds";
 import { ComposerPillRowContext, useSharesPillRow } from "@/composer/pill-styles";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useSessionStore } from "@/stores/session-store";
 import { FLIGHT_MS, LitPillBody } from "./flight-layer";
 import { useQueueFlights, useQueueMessageBox } from "./message-box";
@@ -32,8 +33,6 @@ import { queuePillText, type QueuePillText, type QueueRowView } from "./view";
 const LIT_MS = 1_500;
 const LIT_FADE_MS = 300;
 const SENT_FADE_MS = 150;
-/** The chat shows a message the agent took within this time of its leaving the queue. */
-const UNSURE_MS = 400;
 const SWELL_SCALE = 1.05;
 const HALF_SWELL = { duration: 100 };
 
@@ -86,6 +85,7 @@ export function useQueuePillMotion({
     rows: readonly QueueRowView[];
     text: QueuePillText;
   } | null>(null);
+  const unsaid = useRef<string | null>(null);
   // Before the paint: the pill never shows a count that has yet to land.
   useLayoutEffect(() => {
     const waiting = rows.map(({ id }) => id);
@@ -95,30 +95,44 @@ export function useQueuePillMotion({
       messages: waiting.map((id) => ({
         id,
         isDispatching: steps.get(id) === "dispatching",
-        isBusy: queue.busy.has(id),
+        isTakenBack: queue.takingBack.has(id),
       })),
     };
     const before = seen.current;
     seen.current = { queue: now, rows, text: queuePillText(rows, queue, t) };
     const own = flights.takeQueued(waiting);
+    if (own !== null) unsaid.current = own;
+    // Only once the host has it: until then its send may still fail.
+    if (unsaid.current !== null && !queue.busy.has(unsaid.current)) {
+      if (waiting.includes(unsaid.current)) {
+        flights.say(t("composer.queue.saysQueued", { count: waiting.length }));
+      }
+      unsaid.current = null;
+    }
     const hasLost = before?.queue.messages.some(({ id }) => !waiting.includes(id)) ?? false;
     if (own === null && !hasLost) return;
     const change = readQueueChange(
       before?.queue ?? now,
       now,
-      queue.busy,
+      (id) => queue.takingBack.has(id) || flights.takeFailed(id),
       readDelivered(serverId, agentId),
     );
     if (before && change.unsure.length > 0) setLastText(before.text);
-    dispatch({ type: "changed", waiting, queuedHere: own, flies: !reducedMotion, change });
+    dispatch({
+      type: "changed",
+      waiting,
+      queuedHere: own,
+      flies: !reducedMotion,
+      at: Date.now(),
+      change,
+    });
   }, [agentId, flights, queue, reducedMotion, rows, serverId, t]);
 
   // However far he had swiped the row, what he queues here shows.
+  const showOwn = useStableEvent(() => showStart?.());
   useEffect(() => {
-    if (queuedHere === 0) return;
-    showStart?.();
-    flights.say(t("composer.queue.saysQueued", { count: seen.current?.rows.length ?? 1 }));
-  }, [flights, queuedHere, showStart, t]);
+    if (queuedHere > 0) showOwn();
+  }, [queuedHere, showOwn]);
 
   useEffect(() => {
     if (flying === null) return undefined;
@@ -128,7 +142,7 @@ export function useQueuePillMotion({
       const from = boundsOf(box.current?.readSendButton());
       const to = frameRef.current && placeAtStart?.(frameRef.current);
       const message = seen.current?.rows.find(({ id }) => id === flying);
-      if (!from?.width || !to || !message) {
+      if (!from?.width || !to?.width || !message) {
         dispatch({ type: "landed" });
         return;
       }
@@ -151,27 +165,28 @@ export function useQueuePillMotion({
     if (unsure.length === 0) return undefined;
     const look = () => {
       const delivered = readDelivered(serverId, agentId);
-      if (unsure.some((id) => delivered?.has(id))) {
-        dispatch({ type: "found taken", isLast: isEmpty });
-      }
+      const ids = unsure.map(({ id }) => id).filter((id) => delivered?.has(id));
+      if (ids.length > 0) dispatch({ type: "found taken", ids, isLast: isEmpty });
     };
     const stop = useSessionStore.subscribe(look);
     look();
-    const timer = setTimeout(() => dispatch({ type: "gave up" }), UNSURE_MS);
+    const at = Math.min(...unsure.map(({ until }) => until));
+    const timer = setTimeout(() => dispatch({ type: "gave up", at }), at - Date.now());
     return () => {
       stop();
       clearTimeout(timer);
     };
   }, [agentId, isEmpty, serverId, unsure]);
 
+  const saySent = useStableEvent(() => flights.say(t("composer.queue.sentPill")));
   useEffect(() => {
     if (!isSent) return undefined;
-    flights.say(t("composer.queue.sentPill"));
+    saySent();
     const timer = setTimeout(() => dispatch({ type: "sent was read" }), LIT_MS + SENT_FADE_MS);
     return () => clearTimeout(timer);
-  }, [flights, isSent, lit, t]);
+  }, [isSent, lit, saySent]);
 
-  const isEmptied = isEmpty && (isSent || unsure.length > 0);
+  const isEmptied = isEmpty && (isSent || unsure.some(({ isTakenBack }) => !isTakenBack));
   return useMemo(
     () => ({ frameRef, flying, lit, landed, isSent, isEmptied, lastText }),
     [flying, isEmptied, isSent, landed, lastText, lit],
@@ -270,7 +285,7 @@ function PillLight({
 const motionStyles = {
   hidden: { opacity: 0 },
   // The row begins where the pill does.
-  swell: { transformOrigin: "left center" },
+  swell: { transformOrigin: I18nManager.getConstants().isRTL ? "right center" : "left center" },
   light: {
     position: "absolute",
     top: 0,

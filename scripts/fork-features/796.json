@@ -2,6 +2,7 @@
   "pr": 796,
   "title": "feat(app): a queued message travels into the queue's pill, which says when it is sent",
   "tests": [
+    "packages/app/src/composer/queue/flight-place.test.ts",
     "packages/app/src/composer/queue/pill-state.test.ts",
     "packages/app/src/composer/queue/pill.browser.test.tsx"
   ],

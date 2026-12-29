@@ -31,7 +31,12 @@ import { NOTE_SETTLE_MS } from "./settled-notes";
 /** The queue as the host holds it: a message he takes back is gone at once. */
 const host = vi.hoisted(() => {
   const NOTHING_HELD = { status: "ready", held: false, heldReason: null } as const;
-  let queue: AgentQueueSnapshot = { ...NOTHING_HELD, items: [], busy: new Set() };
+  let queue: AgentQueueSnapshot = {
+    ...NOTHING_HELD,
+    items: [],
+    busy: new Set(),
+    takingBack: new Set(),
+  };
   const listeners = new Set<() => void>();
   return {
     taken: [] as string[],
@@ -41,7 +46,7 @@ const host = vi.hoisted(() => {
       return () => void listeners.delete(listener);
     },
     hold(items: readonly PaseoAgentQueueItem[], rest: Partial<AgentQueueSnapshot> = {}) {
-      queue = { ...NOTHING_HELD, busy: new Set(), ...rest, items };
+      queue = { ...NOTHING_HELD, busy: new Set(), takingBack: new Set(), ...rest, items };
       for (const listener of listeners) listener();
     },
   };
@@ -752,8 +757,9 @@ test("the pill says Sent when the agent took the last message, and then goes", a
   expect(isLit()).toBe(true);
   await hold([]);
   expect(emptiedText()).toBe("Sent");
-  await press("composer-queue-emptied");
-  expect(find("composer-queue-panel")).toBeNull();
+  expect(
+    find("composer-queue-emptied")!.closest("button, [role=button], [tabindex='0']"),
+  ).toBeNull();
   await expect.poll(emptiedText, { timeout: 4_000 }).toBeNull();
 });
 
@@ -768,11 +774,49 @@ test("the queue may let go of a message a moment before the chat shows it", asyn
   expect(emptiedText()).toBe("Sent");
 });
 
+test("a message the agent takes while it is still on its way in the box is Sent too", async () => {
+  await screenOf(360, 792);
+  await showChat([]);
+  await queueHere();
+  await expect.poll(() => flying().length, { interval: 5 }).toBe(1);
+  // The host has not said yet that the queue has it, and it is already gone.
+  await hold([]);
+  expect(emptiedText()).toBe("Next: Message 0");
+  await deliver("message-0");
+  expect(emptiedText()).toBe("Sent");
+  await expect.poll(() => flying().length).toBe(0);
+});
+
+test("the last message is Sent, also when another left right after it", async () => {
+  await screenOf(360, 792);
+  await showChat([dispatching(0), message(1)]);
+  await hold([message(1)]);
+  await hold([message(1)], { takingBack: new Set(["message-1"]) });
+  await hold([]);
+  await deliver("message-0");
+  expect(emptiedText()).toBe("Sent");
+});
+
+test("a message he took back too late is Sent", async () => {
+  await screenOf(360, 792);
+  await showChat([message(0)]);
+  await hold([message(0)], { takingBack: new Set(["message-0"]) });
+  await hold([]);
+  expect(emptiedText()).toBeNull();
+  await deliver("message-0");
+  expect(emptiedText()).toBe("Sent");
+});
+
 test("a message that went anywhere but to the agent is never Sent", async () => {
   await screenOf(360, 792);
-  // He took it back, or its send failed.
+  // He took it back.
   await showChat([message(0)]);
-  await hold([message(0)], { busy: new Set(["message-0"]) });
+  await hold([message(0)], { takingBack: new Set(["message-0"]) });
+  await hold([]);
+  expect(emptiedText()).toBeNull();
+  // Its send failed.
+  await queueHere();
+  flights!.failed("message-0");
   await hold([]);
   expect(emptiedText()).toBeNull();
   // His other device took it away, or the host gave up on it.
@@ -804,7 +848,11 @@ test("a screen reader hears that the message is in the queue, and that it went",
   await showChat([message(5)]);
   const said = () => find("composer-queue-said")?.textContent;
   await queueHere([message(5)]);
-  await expect.poll(said).toBe("Queued, 2 waiting");
+  await expect.poll(isLit).toBe(true);
+  // Its send may still fail.
+  expect(said()).toBe("");
+  await hold([message(5), message(0)]);
+  expect(said()).toBe("Queued, 2 waiting");
   expect(document.activeElement).toBe(document.body);
   await hold([dispatching(0)]);
   await deliver("message-0");

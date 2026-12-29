@@ -174,7 +174,8 @@ function AvailableQueuePill({
       testID={testID}
       pages={pages}
       open={isOpen && hasList}
-      onOpenChange={isEmptied ? undefined : setIsOpen}
+      onOpenChange={setIsOpen}
+      isStill={isEmptied}
       ownScroll
     >
       <ComposerQueueTrack

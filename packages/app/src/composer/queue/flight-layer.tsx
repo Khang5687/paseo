@@ -1,4 +1,5 @@
 import {
+  memo,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -19,16 +20,15 @@ import Animated, { cubicBezier } from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import ListEnd from "lucide-react-native/icons/list-end";
 import { PILL_ICON_SIZE } from "@/components/ui/pill";
-import { boundsOf, type Bounds } from "@/composer/bounds";
+import { boundsOf } from "@/composer/bounds";
 import { isNative } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
-import { QueueFlightsContext, type Flight, type QueueFlights } from "./flights";
+import { placeFlight, START_SCALE, type Flight, type FlightPlace } from "./flight-place";
+import { QueueFlightsContext, type QueueFlights } from "./flights";
 
 export const FLIGHT_MS = 280;
 /** The copy goes while the pill under it swells. */
 const LAND_FADE_MS = 100;
-/** The copy starts a little smaller, as something let go of, and never from nothing. */
-const START_SCALE = 0.9;
 const MAX_WIDTH = 200;
 /** Long enough for a screen reader to take the words up. */
 const SAID_MS = 2_000;
@@ -40,10 +40,10 @@ const FLIGHT_CURVE = cubicBezier(0.32, 0.72, 0, 1);
  * moving part and over all of it: Send closes the keyboard on a phone, and what flies goes down
  * with Send and the pill instead of missing both.
  */
-export function QueueFlightLayer(): ReactElement | null {
+export const QueueFlightLayer = memo(function QueueFlightLayer(): ReactElement | null {
   const flights = useContext(QueueFlightsContext);
   return flights ? <Layer flights={flights} /> : null;
-}
+});
 
 function Layer({ flights }: { flights: QueueFlights }): ReactElement {
   const { flight, hasLanded, said } = useSyncExternalStore(
@@ -71,24 +71,6 @@ function Layer({ flights }: { flights: QueueFlights }): ReactElement {
       )}
     </View>
   );
-}
-
-/** Where the copy ends, and how far from there it starts. */
-interface FlightPlace {
-  stand: { left: number; top: number; height: number };
-  awayX: number;
-  awayY: number;
-}
-
-function placeFlight({ from, to }: Flight, { x, y, width }: Bounds): FlightPlace {
-  // Its end lies on Send, as if the button itself were let go.
-  const startX = from.x + from.width - (width * START_SCALE) / 2;
-  const startY = from.y + from.height / 2;
-  return {
-    stand: { left: to.x - x, top: to.y - y, height: to.height },
-    awayX: startX - (to.x + width / 2),
-    awayY: startY - (to.y + to.height / 2),
-  };
 }
 
 function FlyingMessage({
@@ -190,6 +172,8 @@ const styles = StyleSheet.create((theme) => ({
     left: 0,
     right: 0,
     height: 0,
+    // Places in the window count from its left, also where the app is mirrored.
+    direction: "ltr",
     pointerEvents: "none",
   },
   body: {
