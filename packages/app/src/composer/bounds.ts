@@ -12,7 +12,10 @@ export interface Bounds {
  * in one moving box are only as far apart as they are laid out, also while a keyboard moves both.
  */
 export function boundsOf(view: View | null | undefined): Bounds | null {
+  if (!view) return null;
   // React Native's views have the method too; its types do not say so.
-  const measured = view as unknown as { getBoundingClientRect(): Bounds } | null | undefined;
-  return measured ? measured.getBoundingClientRect() : null;
+  const measured = view as unknown as { getBoundingClientRect(): Bounds };
+  // A plain object: a DOMRect has nothing of its own to copy.
+  const { x, y, width, height } = measured.getBoundingClientRect();
+  return { x, y, width, height };
 }
