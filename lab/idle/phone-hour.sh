@@ -66,7 +66,7 @@ end() {
   left=$((to - $(date +%s) - 60))
   timeout "$((left > 5 ? left : 5))" adb wait-for-device || echo "THE PHONE IS NOT THERE: the app may still be on it"
   # Home and asleep, but only out of our own app or from Home: another app in front means somebody uses the phone.
-  front="f=\$(dumpsys window | grep mFocusedApp= | grep -v =null); if echo \"\$f\" | grep -qvE ' ($app|$launcher)/'; then echo \"another app is in front, no key sent: \$f\"; else input keyevent HOME; input keyevent SLEEP; echo 'asleep on Home'; fi"
+  front="f=\$(dumpsys window | grep -E 'mFocusedApp=|mCurrentFocus=' | grep -v =null); if echo \"\$f\" | grep -qvE ' ($app|$launcher)/'; then echo \"another app or the lock screen is in front, no key sent: \$f\"; else input keyevent HOME; input keyevent SLEEP; echo 'asleep on Home'; fi"
   # Somebody holds the phone: no key, the app just goes, and the screen goes dark by itself.
   if grep -q '^STOP.*somebody' "$out/control.log"; then echo "somebody uses the phone, no key sent"; else adb shell "$front"; fi
   keeper=$(grep -oP '^GUARD PID \K\d+' "$out/control.log" | tail -1)
@@ -75,6 +75,10 @@ end() {
   [ -z "$reader" ] || adb shell "grep -q getevent /proc/$reader/cmdline 2> /dev/null && kill $reader"
   sleep 1
   stays=$(adb shell "for p in $keeper $reader; do grep -qE 'getevent|$app' /proc/\$p/cmdline 2> /dev/null && echo \$p; done")
+  # Somebody has the phone: the app goes once the screen is dark again, or when the time is over.
+  if grep -q '^STOP.*somebody' "$out/control.log"; then
+    while [ "$(date +%s)" -lt "$((to - 120))" ] && ! adb shell "dumpsys power | grep -m1 mWakefulness=" | grep -qE 'Asleep|Dozing'; do sleep 5; done
+  fi
   was=$(has_app && echo there)
   adb shell pm uninstall "$app"
   # An install that a question of Google Play still holds back would put the app there after us.
@@ -111,7 +115,11 @@ node "$seed" --url http://127.0.0.1:6812 --projects "$out/projects" --world "$WO
   --client "$tree/packages/client/dist/daemon-client.js" || exit 1
 cp "$here/phone.mjs" packages/app/scripts/lab-idle-phone.mjs
 echo "host ready $(date +%T)"
-while [ "$(date +%s)" -lt "$from" ]; do sleep 1; done
+# GO: a file that must be there as well before the phone is asked anything.
+while [ "$(date +%s)" -lt "$from" ] || { [ -n "${GO:-}" ] && [ ! -e "$GO" ]; }; do
+  [ "$(date +%s)" -lt "$UNTIL" ] || exit 1
+  sleep 1
+done
 [ "$(adb get-state)" = device ] || exit 1
 if has_app; then
   echo "$app is on this phone already, not ours to remove"

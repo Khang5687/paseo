@@ -2,7 +2,7 @@
 import { execFile, execFileSync, fork, spawn } from "node:child_process";
 import { randomFillSync } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -161,21 +161,37 @@ function intrude(moment) {
  * WAKEUP does not count while the screen is lit (seen on the Note 8). Changes no setting.
  */
 let staysLit = false;
-setInterval(() => {
-  if (!staysLit) return;
-  const used = "dumpsys power | grep mLastUserActivityTime | head -1";
-  execFile("adb", ["shell", `${OURS}; ours; ${used}; input keyevent SHIFT_LEFT; sleep 1; ${used}`], (_error, said) => {
-    if (!staysLit) return;
-    if (String(said).includes("NOT OURS")) stop("our app is not in front any more", String(said));
-    const [before, after] = [...String(said).matchAll(/=(\d+)/g)].map((match) => Number(match[1]));
-    if (!(after > before)) stop("cannot keep the screen lit", String(said));
-  });
-}, 10_000).unref();
+const USED = "dumpsys power | grep mLastUserActivityTime | head -1";
+const KEEP_LIT = `${OURS}; ${USED}; ours; input keyevent SHIFT_LEFT; sleep 0.3; ${USED}`;
+function keepLit() {
+  // This process waits for it, so that no HOME of its own comes between the check and the Shift.
+  const said = shell(KEEP_LIT);
+  if (said.includes("NOT OURS")) stop("our app is not in front any more", said);
+  const [before, after] = [...said.matchAll(/=(\d+)/g)].map((match) => Number(match[1]));
+  if (!(after > before)) stop("cannot keep the screen lit", said);
+}
+setInterval(() => staysLit && keepLit(), 10_000).unref();
 /** Lights the screen and takes the lock screen away, when nobody uses the phone. */
+let isStarting = true;
+/** Whether the steps that wake a dark screen in the middle of the run may be done: a file the parent's yes puts there. */
+const mayWake = () => existsSync(process.env.WAKE ?? "/nowhere");
 const wake = () => {
   mayEnter();
+  const text = shell("dumpsys power | grep mWakefulness=; dumpsys window | grep mCurrentFocus=");
+  if (text.includes("mWakefulness=Awake") && !text.includes("NotificationShade")) return;
+  if (!isStarting) stop("the screen is dark or locked, and no key is agreed for that", text);
   shell("input keyevent WAKEUP; wm dismiss-keyguard");
 };
+/** Only for a screen this script turned off itself. One command on the phone: still off, only our app or Home there, then the key. */
+const WAKE_OWN = `s=$(dumpsys power | grep -m1 "mWakefulness="); case "$s" in *Asleep*|*Dozing*) ;; *) echo "LIT $s"; exit 0;; esac; f=$(dumpsys window | grep mFocusedApp= | grep -v "=null"); if [ -z "$f" ] || echo "$f" | grep -qvE " (${APP}|${LAUNCHER})/"; then echo "OTHER $f"; exit 0; fi; input keyevent WAKEUP; wm dismiss-keyguard; echo WOKEN`;
+function wakeOwn() {
+  const said = shell(WAKE_OWN).trim();
+  console.log("WAKE", new Date().toISOString(), said);
+  if (said.includes("LIT")) stop("somebody lit the screen, nothing sent", said);
+  if (said.includes("OTHER") || !said.includes("WOKEN")) stop("another app is there on the dark screen, nothing sent", said);
+  // The swipe lock leaves within 5 s. A PIN, a call or anything else stays: the run ends.
+  mustBeOurs();
+}
 /**
  * After an install Google Play can ask "Send app for a security check?". The owner's yes (Q698) is for one button,
  * "Don't send", in that one window, and only when it names our app. Anything else there ends the run without a tap.
@@ -673,7 +689,7 @@ async function checks(variant, client) {
   });
   await step("back after 40 s away", async () => {
     away();
-    await sleep(40_000);
+    await sleep(isPhone ? 10_000 : 40_000);
     if (isPhone) wake();
     open();
     await sleep(3000);
@@ -891,7 +907,7 @@ async function returns(variant, client, onlyBuilt = false) {
     return newMessage(chat);
   };
 
-  for (const seconds of onlyBuilt ? [] : [15, 120]) {
+  for (const seconds of onlyBuilt || isPhone ? [] : [15, 120]) {
     await show(home);
     staysLit = false;
     press("input keyevent SLEEP");
@@ -901,7 +917,7 @@ async function returns(variant, client, onlyBuilt = false) {
   for (const chat of onlyBuilt ? [] : [a, b]) {
     await show(home);
     away();
-    const words = await news(chat, 20_000);
+    const words = await news(chat, isPhone ? 8_000 : 20_000);
     await step(`push tap warm ${chat === a ? 1 : 2}`, chat, words, () => tapPush(chat, "finished"));
   }
   for (const chat of onlyBuilt ? [] : [c, a]) {
@@ -969,10 +985,25 @@ async function returns(variant, client, onlyBuilt = false) {
   }
   }
   // On the borrowed phone the long wait comes last, in another chat: the checks leave this one scrolled up.
-  const waiting = isPhone ? b : home;
+  const waiting = home;
   if (isPhone) {
     await show(home);
     await checks(variant, client);
+    console.log("MAY WAKE", mayWake());
+    if (!mayWake()) return;
+    for (const [seconds, chat] of [[15, a], [120, c], [600, b]]) {
+      const left = Number(process.env.UNTIL) - Date.now() / 1000;
+      if (left < seconds + 120) {
+        console.log("NO TIME for", seconds, "s, left", Math.round(left));
+        break;
+      }
+      await show(chat);
+      staysLit = false;
+      press("input keyevent SLEEP");
+      const words = await news(chat, seconds * 1000);
+      await step(`screen off ${seconds} s`, chat, words, wakeOwn);
+    }
+    return;
   }
   await show(waiting);
   away();
@@ -984,6 +1015,8 @@ const open = () => {
   shell(`am start -n ${APP}/.MainActivity > /dev/null`);
 };
 const away = () => {
+  // From here the screen stays lit for its own 30 s, counted from this Shift.
+  if (staysLit) keepLit();
   staysLit = false;
   press("input keyevent HOME");
 };
@@ -1020,6 +1053,7 @@ async function session(variant, client) {
   open();
   const isThere = Promise.race([hello, sleep(90_000)]);
   if (!(await (isPhone ? mindPlay(isThere) : isThere))) throw new Error("the app never said hello");
+  isStarting = false;
   staysLit = isPhone;
   if (isPhone) {
     // Another Android may write its windows down differently: better known now than after ten minutes.
