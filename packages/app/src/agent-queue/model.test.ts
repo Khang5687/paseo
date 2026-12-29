@@ -36,6 +36,7 @@ test("shows the queue the host holds and follows its changes", async () => {
     ...held,
     heldReason: null,
     busy: new Set(),
+    takingBack: new Set(),
   });
   expect(model.getSnapshot()).toBe(model.getSnapshot());
 

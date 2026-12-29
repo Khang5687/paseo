@@ -454,10 +454,24 @@ Queue a message while the row is swiped to its end and the row goes back to its 
 is. It does not move under a finger, and while the keyboard moves it waits until that is done
 (`pill-row-start.ts`): Send closes the keyboard on a phone, so both start from one tap.
 
+**The motion** is an answer to one tap: "did it go in?" A copy of the message goes from Send to the
+pill (`flight-layer.tsx`), the pill swells and wears the accent color for a moment, and counts the
+message only then (`pill-motion.tsx`). It plays for what this message box has just queued, never for
+a queue that was there, another device or a note, and nothing waits for it. A second message ends
+the first one's way, so two never fly. Less motion leaves the color and the words.
+
+"Sent" is a claim, so it needs proof: the message has left the queue _and_ the chat shows it
+(`observedDeliveredQueueIds`). The queue often lets go a frame earlier; the pill keeps its last
+words for that long. A message he took back, one another device removed and one the host gave up on
+just go. On a phone the pill's line closes when "Sent" is read, so the box moves then, not at the
+moment the agent takes the message.
+
 To check it again: `packages/app/src/composer/queue/pill.browser.test.tsx` opens the list at a
 phone's and a computer's size, and `packages/app/e2e/browser/queue-controls.spec.ts` drives it on a
 real host. By hand, start a long turn, queue two messages and send a finish notice from another
-agent: you see one pill with "2 queued", and the notice under your messages in its list.
+agent: you see one pill with "2 queued", and the notice under your messages in its list. For the
+motion, queue one message, then two in a hurry, with the keyboard open on a phone: each lands on the
+pill, the number goes up as it does, and when the turn ends the pill counts down and says "Sent".
 
 ### A subagent's message box
 

@@ -28,6 +28,7 @@ import {
   useState,
   useRef,
   useCallback,
+  useContext,
   useEffect,
   useInsertionEffect,
   useLayoutEffect,
@@ -116,6 +117,7 @@ import {
   showsVoiceModeBesidePrimary,
 } from "@/composer/voice-mode-offer";
 import type { NativePastedFile } from "@/composer/native-pasted-image";
+import { QueueFlightsContext } from "@/composer/queue/flights";
 import {
   PromptEditor,
   type PromptEditorAppearance,
@@ -298,6 +300,8 @@ export interface MessageInputRef {
   finishWord: (pressedAt: number) => Promise<string> | null;
   /** Does what the Send button does, when it could be pressed. */
   submit: () => void;
+  /** The place of Send, which Stop and Voice mode take in turn. */
+  getSendButton: () => View | null;
   /** Marks the draft as spoken, as if its text came from the message box mic. */
   markSpoken: () => void;
 }
@@ -1493,6 +1497,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     hasLiveTextRef.current = hasLiveText;
     const rootRef = useRef<View | null>(null);
     const inputWrapperRef = useRef<View | null>(null);
+    const sendButtonRef = useRef<View | null>(null);
     const textInputRef = useRef<PromptEditorHandle | null>(null);
     const isInputFocusedRef = useRef(false);
     const focusIntentRef = useRef(false);
@@ -1656,6 +1661,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       submit: () => {
         if (!isSendButtonDisabled) handleDefaultSendAction();
       },
+      getSendButton: () => sendButtonRef.current,
       markSpoken: () => {
         spokenDrafts.add(voiceTargetKey);
       },
@@ -2038,16 +2044,21 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       pressSend(handleAlternateSendAction, event);
     });
 
+    const queueFlights = useContext(QueueFlightsContext);
     // The button only. Enter leaves no finger over the button that takes the place of Send.
     const handleSendPress = useMemo(() => {
       const press = (event: GestureResponderEvent) => {
         if (sendTapGuard?.allowsSend() === false) return;
         sendTapGuard?.sent();
+        const queuedBefore = queueFlights?.queuedCount;
         pressSend(handleDefaultSendAction, event);
+        if (queueFlights?.queuedCount !== queuedBefore && supportsTouchHaptics) {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
       };
       // A phone's keyboard may put words back in the box between the two taps of a double tap.
       return isNative && sendTapGuard ? sendTapGuard.guardPress(press) : press;
-    }, [handleDefaultSendAction, pressSend, sendTapGuard]);
+    }, [handleDefaultSendAction, pressSend, queueFlights, sendTapGuard]);
 
     const handlePaste = useComposerPaste({
       documentKey: textReplacement.documentKey,
@@ -2533,7 +2544,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
               {/* Stop, or a Send that needs no words, takes the trailing disc; what it replaced
                   stays beside it. */}
               {besidePrimaryContent}
-              <View style={styles.trailingDisc}>{sendButton}</View>
+              <View ref={sendButtonRef} style={styles.trailingDisc}>
+                {sendButton}
+              </View>
             </View>
           </View>
         </>

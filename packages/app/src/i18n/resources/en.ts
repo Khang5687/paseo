@@ -330,6 +330,9 @@ export const en = {
       notSent: "Could not send: {{reason}}",
       waitingPill_one: "{{count}} queued",
       waitingPill_other: "{{count}} queued",
+      sentPill: "Sent",
+      saysQueued_one: "Queued, {{count}} waiting",
+      saysQueued_other: "Queued, {{count}} waiting",
       notes: "Notes for the agent",
       notesHeader: "Notes for the agent · {{count}}",
       clearNotes: "Clear notes",
@@ -6492,7 +6495,7 @@ type AgoPluralKey = `${"daysAgo" | "hoursAgo" | "minutesAgo"}_${PluralCategory}`
 type NoteMarkerPluralKey = `${"open" | "waiting" | "fired" | "resolved"}_${PluralCategory}`;
 type HeartbeatCountPluralKey = `heartbeatCount_${PluralCategory}`;
 type ComposerQueuePluralKey =
-  `${"attachmentCount" | "waitingPill" | "notesPill"}_${PluralCategory}`;
+  `${"attachmentCount" | "waitingPill" | "saysQueued" | "notesPill"}_${PluralCategory}`;
 type ComposerAttachmentsPluralKey = `kindImage_${PluralCategory}`;
 type ProjectConfirmationPluralKey =
   `${"workspaceCount" | "agentCount" | "runningAgentCount"}_${PluralCategory}`;
