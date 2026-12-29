@@ -159,8 +159,9 @@ export class HostFile {
         this.adaptPiece(now() - askedAt, count);
         return bytes;
       } catch (error) {
-        // The next connection may take another way.
+        // The next connection may take another way, and a slower one.
         this.distanceMs = Infinity;
+        this.pieceBlocks = 1;
         const delay = RETRY_DELAYS_MS[attempt];
         if (delay === undefined || this.closed || !this.options.canRetry(error)) throw error;
         await wait(delay);

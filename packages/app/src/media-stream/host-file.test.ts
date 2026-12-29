@@ -34,32 +34,53 @@ function createHost(size: number, overrides: Partial<HostFileOptions> = {}) {
   return { file, reads, waits, requested: () => reads.reduce((sum, read) => sum + read.length, 0) };
 }
 
-/** Reads for ten seconds over a link with a speed and a distance, on a clock of its own. */
-async function playOver({ mbit, roundTripMs }: { mbit: number; roundTripMs: number }) {
+/**
+ * Reads for ten seconds over a link with a speed and a distance, on a clock of its own. With
+ * `thenMbit` the connection is lost at that moment and the next one, with that speed, gets twenty.
+ * `biggestPiece` is of the last five seconds.
+ */
+async function playOver(link: { mbit: number; roundTripMs: number; thenMbit?: number }) {
+  const { roundTripMs, thenMbit } = link;
+  let { mbit } = link;
   let clock = 0;
   let linkFreeAt = 0;
-  let biggestPiece = 0;
   let bytes = 0;
-  const arrivals: { at: number; run: () => void }[] = [];
+  const pieces: { askedAt: number; length: number }[] = [];
+  const arrivals: { at: number; run: () => void; fail: (error: Error) => void }[] = [];
   const { file } = createHost(200 * MB, {
     now: () => clock,
     async readPart(_offset, length) {
-      biggestPiece = Math.max(biggestPiece, length);
+      pieces.push({ askedAt: clock, length });
       linkFreeAt = Math.max(linkFreeAt, clock + roundTripMs / 2) + (length * 8) / (mbit * 1000);
-      await new Promise<void>((run) => arrivals.push({ at: linkFreeAt + roundTripMs / 2, run }));
+      await new Promise<void>((run, fail) =>
+        arrivals.push({ at: linkFreeAt + roundTripMs / 2, run, fail }),
+      );
       return new Uint8Array(length);
     },
   });
   void (async () => {
     for await (const chunk of file.stream(0, 200 * MB)) bytes += chunk.byteLength;
   })();
-  while (clock < 10_000) {
-    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
-    const next = arrivals.shift()!;
-    clock = next.at;
-    next.run();
+  const playUntil = async (end: number) => {
+    while (clock < end) {
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      const next = arrivals.shift()!;
+      clock = next.at;
+      next.run();
+    }
+  };
+  await playUntil(10_000);
+  if (thenMbit) {
+    for (const { fail } of arrivals.splice(0)) fail(new Error("connection lost"));
+    mbit = thenMbit;
+    linkFreeAt = clock;
+    await playUntil(30_000);
   }
-  return { biggestPiece, mbit: (bytes * 8) / clock / 1000 };
+  const last = pieces.filter(({ askedAt }) => askedAt > clock - 5_000);
+  return {
+    biggestPiece: Math.max(...last.map(({ length }) => length)),
+    mbit: (bytes * 8) / clock / 1000,
+  };
 }
 
 async function readAll(file: HostFile, start: number, end: number): Promise<Uint8Array> {
@@ -115,6 +136,12 @@ describe("HostFile", () => {
 
   it("asks for small pieces on a slow link, so chat does not wait long behind them", async () => {
     expect((await playOver({ mbit: 2, roundTripMs: 100 })).biggestPiece).toBe(BLOCK_BYTES);
+  });
+
+  it("goes back to small pieces when the connection comes back slower", async () => {
+    const link = { mbit: 50, roundTripMs: 20 };
+    expect((await playOver(link)).biggestPiece).toBeGreaterThan(BLOCK_BYTES);
+    expect((await playOver({ ...link, thenMbit: 2 })).biggestPiece).toBe(BLOCK_BYTES);
   });
 
   it.each([
