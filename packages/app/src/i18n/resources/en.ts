@@ -1035,6 +1035,22 @@ export const en = {
       hideFolderTree: "Hide folder tree",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "{{count}} changed file goes in",
+        changed_other: "{{count}} changed files go in",
+        pick: "New files stay out until you tick them",
+        tickAll: "Tick all",
+        topFolder: "Top folder",
+        tooMany: "Too many files to pick here",
+        showMore: "Show {{more}} more",
+        show: "Show the files in {{folder}}",
+        hide: "Hide the files in {{folder}}",
+        updateHost: "This host commits every new file. Update the host to pick which ones go in.",
+        notNamed: "There are too many changes to show the names of the new files",
+        commit_one: "Commit {{count}} file",
+        commit_other: "Commit {{count}} files",
+        commitAll: "Commit with all of them",
+      },
       actions: {
         moreOptions: "More options",
         moreActions: "More actions",
@@ -4578,6 +4594,7 @@ type ProjectConfirmationPluralKey =
 type DeviceCountPluralKey = `deviceCount_${PluralCategory}`;
 type LabelDeletePluralKey = `deleteMessage_${PluralCategory}`;
 type ProjectSuggestionsPluralKey = `addSelected_${PluralCategory}`;
+type CommitNewFilesPluralKey = `${"changed" | "commit"}_${PluralCategory}`;
 type WorkspaceTabsBulkUnsavedPluralKey = `bulkUnsaved_${PluralCategory}`;
 type WorkspaceTabsBulkPluralKey =
   `${"archiveAgents" | "closeTerminals" | "closeTabs"}_${PluralCategory}`;
@@ -4586,6 +4603,9 @@ type WorkspaceTabsBulkPluralKey =
 // explicit v4 suffixes they need while retaining the canonical fallback keys.
 export type TranslationResources = TranslationResourcesBase & {
   workspace: TranslationResourcesBase["workspace"] & {
+    git: {
+      commitNewFiles: Partial<Record<CommitNewFilesPluralKey, string>>;
+    };
     tabs: TranslationResourcesBase["workspace"]["tabs"] & {
       confirmations: TranslationResourcesBase["workspace"]["tabs"]["confirmations"] &
         Partial<Record<WorkspaceTabsBulkUnsavedPluralKey, string>> & {

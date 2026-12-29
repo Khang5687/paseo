@@ -76,6 +76,12 @@ import {
   withManagedGitDiscoveryCeiling,
   resolveManagedWorkspaceScopeAsync,
 } from "./managed-workspace.js";
+import {
+  type CommitChanges,
+  readCommitChanges,
+  requireNewFiles,
+  stageNewFiles,
+} from "./git-new-files.js";
 import { parseGitRevParsePath, resolveGitRevParsePath } from "./git-rev-parse-path.js";
 import {
   type GitStatusPorcelainV2,
@@ -296,6 +302,8 @@ interface CheckoutDiffRefs {
   baseRef: string;
   targetRef?: string;
   includeUntracked: boolean;
+  /** When set, the only untracked files to include. */
+  untrackedPaths?: ReadonlySet<string>;
 }
 
 function getCheckoutDiffRefArgs(refs: CheckoutDiffRefs): string[] {
@@ -691,6 +699,7 @@ async function listCheckoutFileChanges(
       },
     );
     for (const file of untrackedOut.split("\0").filter(Boolean)) {
+      if (refs.untrackedPaths && !refs.untrackedPaths.has(file)) continue;
       changes.push({
         path: file,
         status: "U",
@@ -1034,6 +1043,8 @@ export interface CheckoutDiffCompare {
   baseRef?: string;
   ignoreWhitespace?: boolean;
   includeStructured?: boolean;
+  /** For `uncommitted`: the only untracked files to include. Omit it for all of them. */
+  newFiles?: readonly string[];
 }
 
 export interface MergeToBaseOptions {
@@ -4722,7 +4733,11 @@ async function resolveCheckoutDiffRefs(
   context: CheckoutContext | undefined,
 ): Promise<CheckoutDiffRefs | null> {
   if (compare.mode === "uncommitted") {
-    return { baseRef: "HEAD", includeUntracked: true };
+    return {
+      baseRef: "HEAD",
+      includeUntracked: compare.newFiles?.length !== 0,
+      ...(compare.newFiles ? { untrackedPaths: new Set(compare.newFiles) } : {}),
+    };
   }
   const bestBaseRef = await resolveCheckoutDiffBase(cwd, compare, context);
   if (!bestBaseRef) return null;
@@ -4962,16 +4977,30 @@ async function readCheckoutDiff(
   return { diff: diffText };
 }
 
+export async function getCommitChanges(
+  cwd: string,
+  context?: CheckoutContext,
+): Promise<CommitChanges> {
+  return readCommitChanges(getRunGitCommand(context), await requireGitWorktreeRoot(cwd, context));
+}
+
+/**
+ * `newFiles` names the only untracked files the commit takes. Without it, `addAll` takes them all.
+ * A new file that is already staged always goes in.
+ */
 export async function commitChanges(
   cwd: string,
-  options: { message: string; addAll?: boolean },
+  options: { message: string; addAll?: boolean; newFiles?: readonly string[] },
   context?: CheckoutContext,
 ): Promise<void> {
-  await requireGitRepo(cwd, context);
+  const worktreeRoot = await requireGitWorktreeRoot(cwd, context);
   const runGit = getRunGitCommand(context);
+  const { newFiles } = options;
+  if (newFiles) await requireNewFiles(runGit, worktreeRoot, newFiles);
   if (options.addAll ?? true) {
-    await runGit(["add", "-A"], { cwd, timeout: 120_000 });
+    await runGit(["add", newFiles ? "-u" : "-A"], { cwd, timeout: 120_000 });
   }
+  if (newFiles) await stageNewFiles(runGit, worktreeRoot, newFiles);
   await runGit(["commit", "-m", options.message], {
     cwd,
     timeout: 120_000,

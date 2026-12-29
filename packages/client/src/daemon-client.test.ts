@@ -4452,6 +4452,62 @@ test("file context action RPCs correlate success and error responses", async () 
   });
 });
 
+test("reads what a commit takes and names the picked new files", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_commit_new_files",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen({ features: { checkoutCommitNewFiles: true } });
+  await connectPromise;
+
+  const newFolders = [{ path: "", fileCount: 1, files: ["with\nbreak.txt"] }];
+  const changesPromise = client.getCheckoutCommitChanges("/tmp/project");
+  const changesRequest = parseSentFrame(mock.sent.at(-1));
+  expect(changesRequest).toMatchObject({
+    type: "checkout.commit.get_changes.request",
+    cwd: "/tmp/project",
+  });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "checkout.commit.get_changes.response",
+      payload: {
+        cwd: "/tmp/project",
+        changedFileCount: 2,
+        newFolders,
+        error: null,
+        requestId: changesRequest.requestId,
+      },
+    }),
+  );
+  await expect(changesPromise).resolves.toMatchObject({ changedFileCount: 2, newFolders });
+
+  const sentCommit = async (input: { newFiles?: string[] }) => {
+    const commitPromise = client.checkoutCommit("/tmp/project", { addAll: true, ...input });
+    const request = parseSentFrame(mock.sent.at(-1));
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "checkout_commit_response",
+        payload: { cwd: "/tmp/project", success: true, error: null, requestId: request.requestId },
+      }),
+    );
+    await commitPromise;
+    return request;
+  };
+  expect(await sentCommit({ newFiles: ["with\nbreak.txt"] })).toMatchObject({
+    type: "checkout_commit_request",
+    addAll: true,
+    newFiles: ["with\nbreak.txt"],
+  });
+  expect(await sentCommit({})).not.toHaveProperty("newFiles");
+});
+
 test("sends plugin source identifiers unchanged for daemon-host resolution", async () => {
   const mock = createMockTransport();
   const client = new DaemonClient({

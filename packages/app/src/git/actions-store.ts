@@ -2,6 +2,7 @@ import type { CheckoutPrMergeMethod } from "@getpaseo/protocol/messages";
 import { create } from "zustand";
 import { queryClient as appQueryClient } from "@/data/query-client";
 import { useSessionStore } from "@/stores/session-store";
+import { askWhichNewFiles, readCommitChanges } from "@/git/commit-new-files";
 import { invalidateCheckoutGitQueriesForClient } from "@/git/query-keys";
 import { i18n } from "@/i18n/i18next";
 import { normalizeWorkspacePath } from "@/utils/workspace-identity";
@@ -27,6 +28,8 @@ export type CheckoutGitAsyncActionId =
   | "merge-branch"
   | "merge-from-base"
   | "discard-changes";
+
+export type CheckoutActionOutcome = "done" | "cancelled";
 
 type CheckoutKey = string;
 type StatusMap = Partial<Record<CheckoutGitAsyncActionId, CheckoutGitActionStatus>>;
@@ -88,7 +91,7 @@ function invalidateCheckoutGitQueries(serverId: string, cwd: string) {
 }
 
 const successTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const inFlight = new Map<string, Promise<unknown>>();
+const inFlight = new Map<string, Promise<CheckoutActionOutcome>>();
 
 function inFlightKey(key: CheckoutKey, actionId: CheckoutGitAsyncActionId): string {
   return `${key}::${actionId}`;
@@ -103,7 +106,8 @@ interface CheckoutGitActionsStoreState {
     actionId: CheckoutGitAsyncActionId;
   }) => CheckoutGitActionStatus;
 
-  commit: (params: { serverId: string; cwd: string }) => Promise<void>;
+  /** Asks first when Git does not know some of the files. */
+  commit: (params: { serverId: string; cwd: string }) => Promise<CheckoutActionOutcome>;
   pull: (params: { serverId: string; cwd: string }) => Promise<void>;
   push: (params: { serverId: string; cwd: string }) => Promise<void>;
   pullAndPush: (params: { serverId: string; cwd: string }) => Promise<void>;
@@ -134,16 +138,13 @@ async function runCheckoutAction({
   serverId: string;
   cwd: string;
   actionId: CheckoutGitAsyncActionId;
-  run: () => Promise<void>;
-}): Promise<void> {
+  run: () => Promise<CheckoutActionOutcome | void>;
+}): Promise<CheckoutActionOutcome> {
   const key = checkoutKey(serverId, cwd);
   const inflightId = inFlightKey(key, actionId);
 
   const existing = inFlight.get(inflightId);
-  if (existing) {
-    await existing;
-    return;
-  }
+  if (existing) return existing;
 
   const prevTimer = successTimers.get(inflightId);
   if (prevTimer) {
@@ -153,9 +154,12 @@ async function runCheckoutAction({
 
   setStatus(key, actionId, "pending");
 
-  const promise = (async () => {
+  const promise = (async (): Promise<CheckoutActionOutcome> => {
     try {
-      await run();
+      if ((await run()) === "cancelled") {
+        setStatus(key, actionId, "idle");
+        return "cancelled";
+      }
       await invalidateCheckoutGitQueries(serverId, cwd);
       setStatus(key, actionId, "success");
       const timer = setTimeout(() => {
@@ -163,6 +167,7 @@ async function runCheckoutAction({
         successTimers.delete(inflightId);
       }, SUCCESS_DISPLAY_MS);
       successTimers.set(inflightId, timer);
+      return "done";
     } catch (error) {
       setStatus(key, actionId, "idle");
       throw error;
@@ -172,7 +177,7 @@ async function runCheckoutAction({
   })();
 
   inFlight.set(inflightId, promise);
-  await promise;
+  return promise;
 }
 
 export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()((set, get) => ({
@@ -183,20 +188,37 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
     return get().statusByCheckout[key]?.[actionId] ?? "idle";
   },
 
-  commit: async ({ serverId, cwd }) => {
-    await runCheckoutAction({
+  commit: ({ serverId, cwd }) =>
+    runCheckoutAction({
       serverId,
       cwd,
       actionId: "commit",
       run: async () => {
         const client = resolveClient(serverId);
-        const payload = await client.checkoutCommit(cwd, { addAll: true });
+        // COMPAT(checkoutCommitNewFiles): added in v0.23.0, remove gate after 2027-06-29.
+        const hostPicksFiles =
+          useSessionStore.getState().sessions[serverId]?.serverInfo?.features
+            ?.checkoutCommitNewFiles === true;
+        const changes = await readCommitChanges(client, cwd, hostPicksFiles);
+        let newFiles: string[] = [];
+        if (changes.newFolders.length > 0 || !changes.newFilesNamed) {
+          const key = checkoutKey(serverId, cwd);
+          // Nothing runs while the question is open.
+          setStatus(key, "commit", "idle");
+          const answer = await askWhichNewFiles(changes);
+          if (!answer) return "cancelled";
+          setStatus(key, "commit", "pending");
+          newFiles = answer;
+        }
+        const payload = await client.checkoutCommit(
+          cwd,
+          hostPicksFiles ? { addAll: true, newFiles } : { addAll: true },
+        );
         if (payload.error) {
           throw new Error(payload.error.message);
         }
       },
-    });
-  },
+    }),
 
   pull: async ({ serverId, cwd }) => {
     await runCheckoutAction({

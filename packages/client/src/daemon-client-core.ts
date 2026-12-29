@@ -6647,9 +6647,21 @@ export class DaemonClientCore {
     );
   }
 
+  async getCheckoutCommitChanges(
+    cwd: string,
+  ): Promise<CorrelatedResponsePayload<"checkout.commit.get_changes.response">> {
+    return this.sendNamespacedCorrelatedSessionRequest<"checkout.commit.get_changes.response">({
+      message: { type: "checkout.commit.get_changes.request", cwd },
+    });
+  }
+
+  /**
+   * Without `newFiles` the commit takes every untracked file. Older daemons ignore the field, so
+   * send it only with the `checkoutCommitNewFiles` feature.
+   */
   async checkoutCommit(
     cwd: string,
-    input: { message?: string; addAll?: boolean },
+    input: { message?: string; addAll?: boolean; newFiles?: string[] },
     requestId?: string,
   ): Promise<CheckoutCommitPayload> {
     return this.sendCorrelatedSessionRequest({
@@ -6659,6 +6671,7 @@ export class DaemonClientCore {
         cwd,
         message: input.message,
         addAll: input.addAll,
+        newFiles: input.newFiles,
       },
       responseType: "checkout_commit_response",
     });

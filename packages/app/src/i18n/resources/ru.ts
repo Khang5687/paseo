@@ -1057,6 +1057,27 @@ export const ru: TranslationResources = {
       hideFolderTree: "Скрыть дерево папок",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "Войдёт {{count}} изменённый файл",
+        changed_few: "Войдут {{count}} изменённых файла",
+        changed_many: "Войдут {{count}} изменённых файлов",
+        changed_other: "Войдут {{count}} изменённого файла",
+        pick: "Новые файлы не войдут, пока вы их не отметите",
+        tickAll: "Отметить все",
+        topFolder: "Корневая папка",
+        tooMany: "Слишком много файлов, чтобы выбирать здесь",
+        showMore: "Показать ещё {{more}}",
+        show: "Показать файлы в {{folder}}",
+        hide: "Скрыть файлы в {{folder}}",
+        updateHost:
+          "Этот хост добавляет в коммит все новые файлы. Обновите хост, чтобы выбирать, какие войдут.",
+        notNamed: "Изменений слишком много, чтобы показать имена новых файлов",
+        commit_one: "Закоммитить {{count}} файл",
+        commit_few: "Закоммитить {{count}} файла",
+        commit_many: "Закоммитить {{count}} файлов",
+        commit_other: "Закоммитить {{count}} файла",
+        commitAll: "Закоммитить вместе со всеми",
+      },
       actions: {
         moreOptions: "Дополнительные параметры",
         moreActions: "Дополнительные действия",

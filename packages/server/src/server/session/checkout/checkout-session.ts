@@ -47,6 +47,7 @@ import {
   createPullRequest,
   discardChanges,
   forgeAuthStateFromError,
+  getCommitChanges,
   isForgeAuthError,
   mergeFromBase,
   mergeToBase,
@@ -832,6 +833,31 @@ export class CheckoutSession {
     }
   }
 
+  async handleCommitChangesRequest(
+    msg: Extract<SessionInboundMessage, { type: "checkout.commit.get_changes.request" }>,
+  ): Promise<void> {
+    const { cwd, requestId } = msg;
+    try {
+      await this.ensureCheckoutGitRepository(cwd);
+      const changes = await getCommitChanges(cwd, await this.checkoutContextForCwd(cwd));
+      this.host.emit({
+        type: "checkout.commit.get_changes.response",
+        payload: { cwd, ...changes, error: null, requestId },
+      });
+    } catch (error) {
+      this.host.emit({
+        type: "checkout.commit.get_changes.response",
+        payload: {
+          cwd,
+          changedFileCount: 0,
+          newFolders: [],
+          error: toCheckoutError(error),
+          requestId,
+        },
+      });
+    }
+  }
+
   async handleCheckoutCommitRequest(
     msg: Extract<SessionInboundMessage, { type: "checkout_commit_request" }>,
   ): Promise<void> {
@@ -841,7 +867,7 @@ export class CheckoutSession {
       await this.ensureCheckoutGitRepository(cwd);
       let message = msg.message?.trim() ?? "";
       if (!message) {
-        message = await this.gitMetadataGenerator.generateCommitMessage(cwd);
+        message = await this.gitMetadataGenerator.generateCommitMessage(cwd, msg.newFiles);
       }
       if (!message) {
         throw new Error("Commit message is required");
@@ -851,6 +877,7 @@ export class CheckoutSession {
       const commitOptions = {
         message,
         addAll: msg.addAll ?? true,
+        ...(msg.newFiles ? { newFiles: msg.newFiles } : {}),
       };
       if (context) {
         await commitChanges(cwd, commitOptions, context);

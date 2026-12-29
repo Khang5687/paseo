@@ -1042,6 +1042,23 @@ export const es: TranslationResources = {
       hideFolderTree: "Ocultar árbol de carpetas",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "Se incluye {{count}} archivo modificado",
+        changed_other: "Se incluyen {{count}} archivos modificados",
+        pick: "Los archivos nuevos quedan fuera hasta que los marques",
+        tickAll: "Marcar todos",
+        topFolder: "Carpeta principal",
+        tooMany: "Demasiados archivos para elegirlos aquí",
+        showMore: "Mostrar {{more}} más",
+        show: "Mostrar los archivos de {{folder}}",
+        hide: "Ocultar los archivos de {{folder}}",
+        updateHost:
+          "Este host incluye todos los archivos nuevos en el commit. Actualiza el host para elegir cuáles entran.",
+        notNamed: "Hay demasiados cambios para mostrar los nombres de los archivos nuevos",
+        commit_one: "Hacer commit de {{count}} archivo",
+        commit_other: "Hacer commit de {{count}} archivos",
+        commitAll: "Hacer commit con todos",
+      },
       actions: {
         moreOptions: "Más opciones",
         moreActions: "Más acciones",

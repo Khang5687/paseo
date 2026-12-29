@@ -1596,21 +1596,24 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     // starting a cold diff, rather than invalidating that build halfway through.
     await this.workspaceTargets.get(normalizedCwd)?.observationSetupPromise;
     this.assertNotDisposed();
+    const load = (signal?: AbortSignal) =>
+      this.deps.getCheckoutDiff(
+        normalizedCwd,
+        normalizedOptions,
+        {
+          paseoHome: this.paseoHome,
+          worktreesRoot: this.worktreesRoot,
+          metadataReader: this.metadataReader,
+        },
+        signal,
+      );
+    // A diff of picked files describes one commit, so nothing else reads it again.
+    if (normalizedOptions.newFiles) return load();
     return this.checkoutDiffCache.read({
       cwd: normalizedCwd,
       compare: normalizedOptions,
       ...readOptions,
-      load: (signal) =>
-        this.deps.getCheckoutDiff(
-          normalizedCwd,
-          normalizedOptions,
-          {
-            paseoHome: this.paseoHome,
-            worktreesRoot: this.worktreesRoot,
-            metadataReader: this.metadataReader,
-          },
-          signal,
-        ),
+      load,
     });
   }
 
@@ -1622,6 +1625,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         : {}),
       ...(options.ignoreWhitespace === true ? { ignoreWhitespace: true } : {}),
       ...(options.includeStructured === true ? { includeStructured: true } : {}),
+      ...(options.mode === "uncommitted" && options.newFiles ? { newFiles: options.newFiles } : {}),
     };
   }
 

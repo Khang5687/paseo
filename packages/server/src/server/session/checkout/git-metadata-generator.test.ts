@@ -96,6 +96,26 @@ describe("createGitMetadataGenerator", () => {
     expect(generateCalls[0].prompt).toContain("diff --git a/src/foo.ts");
   });
 
+  it("generateCommitMessage describes only the new files the commit takes", async () => {
+    const { diffSource, diffCalls } = createDiffSource(DIFF_WITH_ONE_FILE);
+    const { generation } = createGeneration(() => ({ message: "Add the picked file" }));
+    const generator = createGitMetadataGenerator({
+      workspaceGitService: diffSource,
+      projectConfigStore: createTestProjectConfigStore(),
+      generation,
+      logger: createLogger().logger,
+    });
+
+    await generator.generateCommitMessage("/repo", ["picked.txt"]);
+
+    expect(diffCalls).toEqual([
+      {
+        cwd: "/repo",
+        options: { mode: "uncommitted", includeStructured: true, newFiles: ["picked.txt"] },
+      },
+    ]);
+  });
+
   it("generateCommitMessage falls back to a default message when generation exhausts its providers", async () => {
     const { diffSource } = createDiffSource(DIFF_WITH_ONE_FILE);
     const { generation } = createGeneration(() => {

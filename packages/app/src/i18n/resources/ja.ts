@@ -1040,6 +1040,23 @@ export const ja: TranslationResources = {
       hideFolderTree: "フォルダツリーを非表示",
     },
     git: {
+      commitNewFiles: {
+        changed_one: "変更された{{count}}件のファイルが含まれます",
+        changed_other: "変更された{{count}}件のファイルが含まれます",
+        pick: "新しいファイルは、選ぶまで含まれません",
+        tickAll: "すべて選択",
+        topFolder: "最上位フォルダー",
+        tooMany: "ファイルが多すぎるため、ここでは選べません",
+        showMore: "さらに{{more}}件を表示",
+        show: "{{folder}}のファイルを表示",
+        hide: "{{folder}}のファイルを隠す",
+        updateHost:
+          "このホストは新しいファイルをすべてコミットします。含めるファイルを選ぶには、ホストを更新してください。",
+        notNamed: "変更が多すぎるため、新しいファイルの名前を表示できません",
+        commit_one: "{{count}}件のファイルをコミット",
+        commit_other: "{{count}}件のファイルをコミット",
+        commitAll: "すべて含めてコミット",
+      },
       actions: {
         moreOptions: "その他のオプション",
         moreActions: "その他のアクション",
