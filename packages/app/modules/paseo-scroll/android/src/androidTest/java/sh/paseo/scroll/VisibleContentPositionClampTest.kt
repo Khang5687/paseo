@@ -109,7 +109,8 @@ class VisibleContentPositionClampTest {
     val timeline = openTimeline(anchor = Anchor.END)
 
     timeline.beginDrag()
-    val frames = timeline.framesDrawnAfter(settle = false) { timeline.endDrag() }
+    // Cancelled, so no fling draws frames of its own.
+    val frames = timeline.framesDrawnAfter(settle = false) { timeline.cancelDrag() }
 
     assertTrue("Drew $frames frames, too few for a scroll bar that fades out", frames > 6)
   }
@@ -266,6 +267,8 @@ class VisibleContentPositionClampTest {
       touch(MotionEvent.ACTION_MOVE)
       touch(MotionEvent.ACTION_UP)
     }
+
+    fun cancelDrag() = touch(MotionEvent.ACTION_CANCEL)
 
     fun settledScrollY(): Int {
       var previous = scrollY()
