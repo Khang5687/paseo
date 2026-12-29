@@ -88,6 +88,8 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
     }
     return visibleRevealedText(stateRef.current, { streaming: true });
   }
+  // Nothing is left for the effect to reveal, which would render every arrival a second time.
+  stateRef.current = completeTextReveal(stateRef.current);
   // Painted whole as it arrives, an arrival can still end inside a closing fence.
   return phase === "streaming" ? withholdPartialClosingFence(text) : text;
 }
