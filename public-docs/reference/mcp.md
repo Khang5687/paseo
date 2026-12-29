@@ -487,11 +487,11 @@ Lists all new-agent schedules managed by the daemon. Takes no parameters.
 :::entry[`inspect_schedule` — Inspect a schedule {#inspect_schedule}]
 **Scope**: `both` · **Group**: `schedules` · **Permission**: `automation.manage`
 
-Returns a new-agent schedule's configuration and full run history.
+Returns the configuration and full run history of a new-agent schedule, or of one of the calling agent's heartbeats, ended ones included.
 
-| Parameter | Type     | Required | Description  |
-| --------- | -------- | -------- | ------------ |
-| `id`      | `string` | Yes      | Schedule ID. |
+| Parameter | Type     | Required | Description               |
+| --------- | -------- | -------- | ------------------------- |
+| `id`      | `string` | Yes      | Schedule or heartbeat ID. |
 
 :::
 

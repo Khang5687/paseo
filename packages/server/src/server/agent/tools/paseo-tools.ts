@@ -1292,19 +1292,22 @@ function createToolCatalog(
     };
   };
 
-  async function requireScheduleTarget(id: string, type: "agent" | "new-agent") {
+  async function findSchedule(id: string) {
     if (!scheduleService) {
       throw new Error("Schedule service is not configured");
     }
-    let schedule: Awaited<ReturnType<ScheduleService["inspect"]>>;
     try {
-      schedule = await scheduleService.inspect(id);
+      return await scheduleService.inspect(id);
     } catch (error) {
       if (error instanceof ScheduleNotFoundError || error instanceof InvalidScheduleIdError) {
         throw new PaseoToolInputError(error.message);
       }
       throw error;
     }
+  }
+
+  async function requireScheduleTarget(id: string, type: "agent" | "new-agent") {
+    const schedule = await findSchedule(id);
     if (schedule.target.type !== type) {
       throw new PaseoToolInputError(
         type === "agent" ? `Heartbeat not found: ${id}` : `Schedule not found: ${id}`,
@@ -3770,18 +3773,18 @@ function createToolCatalog(
     "inspect_schedule",
     {
       title: "Inspect schedule",
-      description: "Inspect a schedule and its run history.",
+      description: "Inspect a schedule, or one of your heartbeats, and its run history.",
       inputSchema: {
         id: z.string(),
       },
       outputSchema: StoredScheduleSchema.shape,
     },
     async ({ id }) => {
-      if (!scheduleService) {
-        throw new Error("Schedule service is not configured");
-      }
-
-      const schedule = await requireScheduleTarget(id, "new-agent");
+      const { target } = await findSchedule(id);
+      const schedule =
+        callerAgentId && target.type === "agent"
+          ? await requireCallerHeartbeat(id)
+          : await requireScheduleTarget(id, "new-agent");
       return {
         content: [],
         structuredContent: ensureValidJson(schedule),

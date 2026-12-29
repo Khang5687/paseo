@@ -1163,6 +1163,27 @@ describe("Suite C: Schedule Tools", () => {
     }
   });
 
+  test("inspect_schedule shows an agent its own heartbeat and nobody else's", async () => {
+    let scheduleId: string | null = null;
+    try {
+      const created = await callToolStructured(agentScopedClient, "create_heartbeat", {
+        prompt: "say hello",
+        cron: "*/5 * * * *",
+        maxRuns: 1,
+      });
+      scheduleId = str(created.id);
+      const inspected = await callToolStructured(agentScopedClient, "inspect_schedule", {
+        id: scheduleId,
+      });
+      expect(inspected).toMatchObject({ id: scheduleId, status: "active", runs: [] });
+      expect(
+        await callToolStructured(topLevelClient, "inspect_schedule", { id: scheduleId }),
+      ).toMatchObject({ text: `Schedule not found: ${scheduleId}` });
+    } finally {
+      await deleteScheduleIfPresent(scheduleId);
+    }
+  });
+
   test("create_schedule on agent MCP accepts provider/model override for new-agent", async () => {
     let scheduleId: string | null = null;
     try {
