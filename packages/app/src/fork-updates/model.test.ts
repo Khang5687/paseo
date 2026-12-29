@@ -19,6 +19,7 @@ import {
   forkUpdateCardDismissalKey,
   forkUpdateMenuMark,
   formatForkBuildLabel,
+  formatOwnForkBuildLabel,
   formatForkDownloadedMb,
   macInstallAfterGithubCheck,
   nextMacStep,
@@ -642,6 +643,23 @@ describe("build label", () => {
   it("reads as day and 24-hour time", () => {
     const label = formatForkBuildLabel("2026-11-30T08:56:00Z", "en-US");
     expect(label).toMatch(/^Nov 30 · \d{2}:56$/);
+  });
+
+  it("gives this device's build the time it came out, not the time the app was made", () => {
+    const own = { id: "b1", sha: "s1", builtAt: "2026-12-29T08:08:00Z" };
+    const builds = [{ id: "b1", sha: "s1", builtAt: "2026-12-29T13:46:59Z", changes: [] }];
+    expect(formatOwnForkBuildLabel(own, status({ builds }), "en-US")).toBe(
+      formatForkBuildLabel(builds[0].builtAt, "en-US"),
+    );
+  });
+
+  it("keeps this device's own time when the feed is away or does not have the build", () => {
+    const own = { id: "b0", sha: "s0-longer-than-nine", builtAt: "2026-12-29T08:08:00Z" };
+    const builds = [{ id: "b1", sha: "s1", builtAt: "2026-12-29T13:46:59Z", changes: [] }];
+    const made = formatForkBuildLabel(own.builtAt, "en-US");
+    expect(formatOwnForkBuildLabel(own, null, "en-US")).toBe(made);
+    expect(formatOwnForkBuildLabel(own, status({ builds }), "en-US")).toBe(made);
+    expect(formatOwnForkBuildLabel({ ...own, builtAt: null }, null, "en-US")).toBe("s0-longer");
   });
 });
 

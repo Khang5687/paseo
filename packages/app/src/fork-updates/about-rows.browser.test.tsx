@@ -46,6 +46,40 @@ function autoDownloadHint(platform: "android" | "mac", on: boolean): string {
   return text;
 }
 
+describe("the build times in Settings › About", () => {
+  it("shows one time for one build, also when it came out hours after it was made", () => {
+    const newest = {
+      id: "b1",
+      sha: "s1",
+      builtAt: "2026-12-29T13:46:59Z",
+      path: null,
+      bytes: null,
+    };
+    useForkUpdatesStore.setState({
+      own: { platform: "android", build: { id: "b1", sha: "s1", builtAt: "2026-12-29T08:08:00Z" } },
+      source: {
+        serverId: "host",
+        partialChanges: false,
+        status: {
+          feed: true,
+          newest,
+          updateAvailable: false,
+          changes: [],
+          builds: [{ id: "b1", sha: "s1", builtAt: newest.builtAt, changes: [] }],
+        },
+      },
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root?.render(<ForkUpdateAboutRows />));
+    const time = (row: string) =>
+      /\d{2}:\d{2}/.exec(document.querySelector(`[data-testid="${row}"]`)?.textContent ?? "")?.[0];
+    expect(time("fork-about-newest")).toMatch(/:46$/);
+    expect(time("fork-about-this-device")).toBe(time("fork-about-newest"));
+  });
+});
+
 describe("the Download updates automatically hint in Settings › About", () => {
   it("says what the switch does in the position it is in", () => {
     // Before the fix the phone row said "Off: …" with the switch on.

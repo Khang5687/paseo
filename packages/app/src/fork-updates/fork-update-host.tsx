@@ -17,8 +17,10 @@ import {
   describeForkUpdateCard,
   describeForkUpdateFailure,
   formatForkBuildLabel,
+  formatOwnForkBuildLabel,
   forkUpdateCardDismissalKey,
   FORK_UPDATE_CALLOUT_ID,
+  type ForkBuildIdentity,
   type ForkUpdateCard,
   type ForkUpdateCardAction,
   type ForkUpdateDownload,
@@ -97,9 +99,19 @@ export function ForkUpdateHost() {
   return own ? <ForkWhatsNewSheet /> : null;
 }
 
+/** Reads the store itself: the feed can answer while the toast is already up. */
+function UpdatedToastText({ build }: { build: ForkBuildIdentity }) {
+  const { t } = useTranslation();
+  const status = useForkUpdatesStore((state) => state.source?.status ?? null);
+  return (
+    <Text style={styles.toastText}>
+      {t("forkUpdates.updatedToast", { build: formatOwnForkBuildLabel(build, status) })}
+    </Text>
+  );
+}
+
 /** "Updated to build Nov 30 · 08:56" once, the first time a new build opens. */
 function useUpdatedToast() {
-  const { t } = useTranslation();
   const toast = useToast();
   const build = useForkUpdatesStore((state) => state.own?.build ?? null);
 
@@ -112,16 +124,12 @@ function useUpdatedToast() {
       await AsyncStorage.setItem(LAST_BUILD_KEY, build.sha).catch(() => undefined);
       // The first fork build with this feature has no earlier one to compare with.
       if (last === null) return;
-      toast.show(
-        <Text style={styles.toastText}>
-          {t("forkUpdates.updatedToast", { build: formatForkBuildLabel(build.builtAt) })}
-        </Text>,
-      );
+      toast.show(<UpdatedToastText build={build} />);
     })();
     return () => {
       cancelled = true;
     };
-  }, [build, t, toast]);
+  }, [build, toast]);
 }
 
 /**

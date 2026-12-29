@@ -320,6 +320,19 @@ export function formatForkBuildLabel(builtAt: string | null | undefined, locale?
   return `${day} · ${time}`;
 }
 
+/**
+ * The label of the build this app is. The feed's time wins when it has the build: that is when the
+ * build came out, and it can be hours after the app was made.
+ */
+export function formatOwnForkBuildLabel(
+  own: ForkBuildIdentity,
+  status: Pick<ForkUpdatesStatus, "builds"> | null,
+  locale?: string,
+): string {
+  const published = status?.builds.find((build) => build.sha === own.sha);
+  return formatForkBuildLabel(published?.builtAt ?? own.builtAt, locale) || own.sha.slice(0, 9);
+}
+
 /** A change as the What's new list shows it: `#245 Update card`, or the upstream sync's title. */
 export function formatForkChange(change: { pr: number | null; title: string }): string {
   return change.pr === null ? change.title : `#${change.pr} ${change.title}`;
