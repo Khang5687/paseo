@@ -1,0 +1,9 @@
+{
+  "pr": 781,
+  "title": "fix(server): a Stop while a start fails as stale does not send the prompt again",
+  "tests": [
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/provider-switch/provider-switch.integration.test.ts",
+    "packages/server/src/server/agent/timeline/sqlite-backend.test.ts"
+  ]
+}
