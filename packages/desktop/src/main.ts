@@ -51,6 +51,7 @@ import {
 } from "./window/window-manager.js";
 import { setupDarwinCompositorWatchdog } from "./window/compositor-watchdog/index.js";
 import { reloadWhenRendererExits } from "./window/renderer-recovery.js";
+import { setupAppInFrontEvents } from "./window/app-in-front.js";
 import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { resolveDesktopWindowChromeMode, windowChromeModeArgument } from "./window/chrome.js";
 import { registerDialogHandlers, showExternalProtocolPrompt } from "./features/dialogs.js";
@@ -1213,6 +1214,7 @@ async function bootstrap(): Promise<void> {
   ensureNotificationCenterRegistration();
   registerDaemonManager({ attachments: desktopAttachments, outputMute });
   registerWindowManager({ mode: DESKTOP_WINDOW_CHROME_MODE });
+  setupAppInFrontEvents();
   registerDialogHandlers();
   registerFileSaveHandlers();
   registerNotificationHandlers();

@@ -104,10 +104,14 @@ function textRevealStepAt(timestampMs: number): number {
   return Math.floor((timestampMs - STEP_GRID_ORIGIN_MS) / INDICATOR_STEP_MS);
 }
 
+/** Behind another Mac app, words show on every sixth step: five times a second. */
+const STEPS_PER_REVEAL_BEHIND = 6;
+
 /** How long until the next step, during which there is no reason to ask for a frame. */
-export function msUntilNextTextRevealStep(nowMs: number): number {
-  const nextStepAtMs = STEP_GRID_ORIGIN_MS + (textRevealStepAt(nowMs) + 1) * INDICATOR_STEP_MS;
-  return nextStepAtMs - nowMs;
+export function msUntilNextTextRevealStep(nowMs: number, appBehind = false): number {
+  const every = appBehind ? STEPS_PER_REVEAL_BEHIND : 1;
+  const nextStep = (Math.floor(textRevealStepAt(nowMs) / every) + 1) * every;
+  return STEP_GRID_ORIGIN_MS + nextStep * INDICATOR_STEP_MS - nowMs;
 }
 
 export interface TextRevealFrame {
