@@ -159,11 +159,14 @@ test.describe("The last message in the queue, on a phone", () => {
       await expectComposerVisible(page);
       await queueThroughHost(agent, ["Taken"]);
       await expect(queuePill(page)).toHaveText("Next: Taken");
+      const messages = page.getByTestId("user-message");
+      // Only a chat that is there sees the agent take a message.
+      await expect(messages).toHaveCount(1);
       const emptied = page.getByTestId("composer-queue-emptied");
       const isSent = expect(emptied).toHaveText("Sent", { timeout: 30_000 });
       await agent.finishTurn();
       await isSent;
-      await expect(page.getByTestId("user-message").filter({ hasText: "Taken" })).toHaveCount(1);
+      await expect(messages.filter({ hasText: "Taken" })).toHaveCount(1);
       await expect(emptied).toHaveCount(0);
     } finally {
       await agent.cleanup();

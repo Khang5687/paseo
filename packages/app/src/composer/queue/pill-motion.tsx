@@ -202,15 +202,21 @@ export function QueuePillFrame({
   children: ReactNode;
 }): ReactElement {
   const reducedMotion = useReducedMotion();
+  const rowWidth = useContext(ComposerPillRowContext)?.width;
   const scale = useSharedValue(1);
   const swell = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
   const shownLanded = useRef(landed);
   useLayoutEffect(() => {
     if (shownLanded.current === landed) return;
     shownLanded.current = landed;
-    if (reducedMotion) return;
-    scale.set(withSequence(withTiming(SWELL_SCALE, HALF_SWELL), withTiming(1, HALF_SWELL)));
-  }, [landed, reducedMotion, scale]);
+    const width = boundsOf(frameRef.current)?.width;
+    if (reducedMotion || !width) return;
+    // The row cuts what goes past its ends, so a pill as wide as the row has no room to swell.
+    const room = rowWidth ? Math.max(1, rowWidth / width) : SWELL_SCALE;
+    const peak = Math.min(SWELL_SCALE, room);
+    scale.set(withSequence(withTiming(peak, HALF_SWELL), withTiming(1, HALF_SWELL)));
+  }, [frameRef, landed, reducedMotion, rowWidth, scale]);
+  const swellStyle = useMemo(() => [motionStyles.swell, swell], [swell]);
   const frameStyle = useMemo(
     () => [isHidden && motionStyles.hidden, isLeaving && motionStyles.leaving],
     [isHidden, isLeaving],
@@ -223,7 +229,7 @@ export function QueuePillFrame({
       collapsable={false}
       testID="composer-queue-pill-frame"
     >
-      <Animated.View style={swell} pointerEvents="box-none">
+      <Animated.View style={swellStyle} pointerEvents="box-none">
         {children}
         {lit > 0 && !isHidden ? <PillLight key={lit} icon={litIcon} text={text} /> : null}
       </Animated.View>
@@ -263,6 +269,8 @@ function PillLight({
 // Plain styles: Reanimated's views must not carry theme-driven ones (docs/unistyles.md).
 const motionStyles = {
   hidden: { opacity: 0 },
+  // The row begins where the pill does.
+  swell: { transformOrigin: "left center" },
   light: {
     position: "absolute",
     top: 0,
