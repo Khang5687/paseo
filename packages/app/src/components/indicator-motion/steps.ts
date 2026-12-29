@@ -8,13 +8,13 @@
  */
 export const INDICATOR_STEP_MS = 1000 / 30;
 
+/** The whole number of indicator steps closest to `periodMs`, and never fewer than one. */
+export function getIndicatorSteps(periodMs: number, stepMs = INDICATOR_STEP_MS): number {
+  return Math.max(1, Math.round(periodMs / stepMs));
+}
+
 /**
  * Every second step of the grid, for an indicator that reads the same at fifteen positions a
  * second. It turns over only where the others do, so beside a ring it costs no frames of its own.
  */
 export const SLOW_INDICATOR_STEP_MS = 2 * INDICATOR_STEP_MS;
-
-/** The whole number of steps closest to `periodMs`, and never fewer than one. */
-export function getIndicatorSteps(periodMs: number, stepMs = INDICATOR_STEP_MS): number {
-  return Math.max(1, Math.round(periodMs / stepMs));
-}

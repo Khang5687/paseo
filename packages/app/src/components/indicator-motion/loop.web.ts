@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { View } from "react-native";
-import { SLOW_INDICATOR_STEP_MS } from "./steps";
+import { INDICATOR_STEP_MS } from "./steps";
 
 // Where the step grid starts on the document timeline. Browsers stamp a frame at a whole number of
 // microseconds, often coarsened to 5 or 100. Each loop works out a step boundary from its own
@@ -24,12 +24,12 @@ export interface IndicatorLoop {
   phase: "shared" | "own";
 }
 
-// The start of the slow step the document timeline is in now. It is a step of the whole grid too, so
-// loops of either pace that start here turn over with each other.
+// The start of the step of the indicator step grid the document timeline is in now.
 function currentStepStartMs(): number {
   const sinceOrigin = Number(document.timeline.currentTime ?? 0) - STEP_GRID_ORIGIN_MS;
-  const steps = Math.floor(sinceOrigin / SLOW_INDICATOR_STEP_MS);
-  return STEP_GRID_ORIGIN_MS + steps * SLOW_INDICATOR_STEP_MS;
+  // Of every second step, so that loops that hold each position for two turn over together too.
+  const pairMs = 2 * INDICATOR_STEP_MS;
+  return STEP_GRID_ORIGIN_MS + Math.floor(sinceOrigin / pairMs) * pairMs;
 }
 
 /**
