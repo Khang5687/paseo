@@ -1,0 +1,13 @@
+{
+  "pr": 795,
+  "title": "feat(app): speak an answer into a question's box",
+  "tests": [
+    "packages/app/src/needs-you/moved-press.browser.test.tsx",
+    "packages/app/src/questions/answer-message.test.ts",
+    "packages/app/src/questions/question-card.browser.test.tsx",
+    "packages/app/src/questions/spoken-answer.test.ts",
+    "packages/protocol/src/voice/spoken-input.test.ts",
+    "packages/server/src/server/agent/text-questions.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/question-spoken-answer.spec.ts"]
+}
