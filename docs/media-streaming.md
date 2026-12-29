@@ -28,7 +28,10 @@ player ◀── list + 2 s pieces ◀── readHostPieces ──▶ file_explo
 - `packages/server/src/server/small-copies`: what gets a copy (`ffmpeg.ts`: not HDR, not over 4K, not
   under 2.5 Mbit/s already) and who gets pieces. A host without `ffmpeg` and `ffprobe` offers none,
   and the row stays away.
-- **One `ffmpeg` for the whole host.** It uses about 200 MB and two threads at low priority. The
+- **It opens that one file only.** `ffmpeg` goes by what is in a file, not by its name, and a
+  playlist named `.mp4` can point at other files and addresses. Keep the two whitelists in
+  `ffmpeg.ts` on every command that reads a file.
+- **One `ffmpeg` for the whole host.** It uses about 200 MB and three cores at low priority. The
   newest viewing has it. The one before plays the pieces that are there, then goes on with the
   original. A run makes five minutes at most and ends by itself, so a daemon that crashed leaves
   nothing behind; it also ends 30 s after the last request.

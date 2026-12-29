@@ -1,10 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import pino from "pino";
 import { afterEach, describe, expect, test } from "vitest";
 import { createTempDirSync, removeTempDir } from "../../test-utils/temp-dir.js";
-import type { PieceMaker, PieceRunInput } from "./ffmpeg.js";
+import { ffmpegPieceMaker, type PieceMaker, type PieceRunInput } from "./ffmpeg.js";
 import {
   SmallCopies,
   SmallCopyOvertakenError,
@@ -251,6 +251,46 @@ const hasFfmpeg = ["ffmpeg", "ffprobe"].every(
 );
 
 describe.skipIf(!hasFfmpeg)("SmallCopies with ffmpeg", () => {
+  test("a playlist named .mp4 does not open the video it names", async () => {
+    const home = makeHome();
+    const makeOther =
+      "-v error -f lavfi -i testsrc2=size=640x360:rate=30:duration=5 -c:v libx264 " +
+      "-preset ultrafast";
+    execFileSync("ffmpeg", [...makeOther.split(" "), path.join(home, "other.mp4")]);
+    const file = path.join(home, "list.mp4");
+    const list =
+      '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT5S" ' +
+      'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period>' +
+      '<AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1">' +
+      "<BaseURL>other.mp4</BaseURL><SegmentBase/>" +
+      "</Representation></AdaptationSet></Period></MPD>";
+    // Big enough for a video of this length that is worth a copy.
+    writeFileSync(file, `${list}<!--${"x".repeat(3_000_000)}-->`);
+    const copies = new SmallCopies({ paseoHome: home, logger: pino({ level: "silent" }) });
+    cleanups.push(() => copies.close());
+
+    expect(await copies.describe({ file, revision: "1", size: statSync(file).size })).toBeNull();
+    const folder = path.join(home, "pieces");
+    mkdirSync(folder);
+    const run = await ffmpegPieceMaker.run({ file, folder, first: 0, count: 3, isLast: true });
+    expect(await run.ended).not.toBe(0);
+    expect(readdirSync(folder)).toEqual([]);
+  }, 60_000);
+
+  test("the last run ends near the length the header gave", async () => {
+    const home = makeHome();
+    const file = path.join(home, "longer.webm");
+    const makeClip =
+      "-v error -f lavfi -i testsrc2=size=640x360:rate=30:duration=12 -c:v libvpx -deadline realtime";
+    execFileSync("ffmpeg", [...makeClip.split(" "), file]);
+    const folder = path.join(home, "pieces");
+    mkdirSync(folder);
+    const run = await ffmpegPieceMaker.run({ file, folder, first: 0, count: 2, isLast: true });
+    expect(await run.ended).toBe(0);
+    const pieces = readdirSync(folder).filter((name) => name.endsWith(".ts"));
+    expect(pieces.toSorted()).toEqual(["0.ts", "1.ts", "2.ts"]);
+  }, 60_000);
+
   test("pieces of two runs share one clock, and a small video gets no copy", async () => {
     const home = makeHome();
     const file = path.join(home, "clip.mp4");

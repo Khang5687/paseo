@@ -15,6 +15,11 @@ const MAX_SOURCE_PIXELS = 4096 * 2304;
 /** Tone mapping needs filters most ffmpeg builds lack, and without it an HDR copy looks washed out. */
 const HDR_TRANSFERS = new Set(["smpte2084", "arib-std-b67"]);
 const PROBE_TIMEOUT_MS = 10_000;
+/**
+ * ffmpeg goes by what is in a file, not by its name, and a playlist named .mp4 could make it open
+ * other files of this host and addresses on its network. These two kinds hold their own picture.
+ */
+const ONLY_THIS_FILE = "-protocol_whitelist file -format_whitelist mov,matroska";
 /** A run that starts at zero would shift its clock by the frames it reorders; later ones do not. */
 const CLOCK_START_SECONDS = 10;
 
@@ -68,7 +73,7 @@ export const ffmpegPieceMaker: PieceMaker = {
     const { stdout } = await execCommand(
       ffprobe,
       [
-        ...words("-v error -select_streams v:0 -of json"),
+        ...words(`-v error ${ONLY_THIS_FILE} -select_streams v:0 -of json`),
         ...words("-show_entries stream=width,height,color_transfer,duration:format=duration"),
         `file:${file}`,
       ],
@@ -89,17 +94,22 @@ export const ffmpegPieceMaker: PieceMaker = {
   async run(input) {
     const ffmpeg = await findExecutable("ffmpeg");
     if (!ffmpeg) throw new Error("ffmpeg is missing on this host.");
-    const child = spawnProcess(ffmpeg, pieceArguments(input), { stdio: "ignore" });
+    // Set later, a low priority misses the threads that already run. Windows has no `nice`, and
+    // there a priority counts for all threads.
+    const isWindows = process.platform === "win32";
+    const child = isWindows
+      ? spawnProcess(ffmpeg, pieceArguments(input), { stdio: "ignore" })
+      : spawnProcess("nice", ["-n", "10", ffmpeg, ...pieceArguments(input)], { stdio: "ignore" });
     const ended = new Promise<number | null>((resolve) => {
       child.once("error", () => resolve(null));
       child.once("exit", (code) => resolve(code));
     });
     const pid = await waitForSpawnedPid(child);
-    if (pid !== null) {
+    if (isWindows && pid !== null) {
       try {
         setPriority(pid, 10);
       } catch {
-        // Already over, or not allowed here. It then runs at the daemon's priority.
+        // Already over.
       }
     }
     return { pid, kill: () => void child.kill("SIGKILL"), ended };
@@ -108,10 +118,12 @@ export const ffmpegPieceMaker: PieceMaker = {
 
 function pieceArguments(input: PieceRunInput): string[] {
   const start = input.first * PIECE_SECONDS;
+  // Always a limit: a video can be longer than its header says. The last run may need a bit more.
+  const seconds = input.count * PIECE_SECONDS + (input.isLast ? PIECE_SECONDS : 0);
   const size = `if(gt(iw,ih),-2,min(${SHORT_SIDE},iw))':'if(gt(iw,ih),min(${SHORT_SIDE},ih),-2)`;
   return [
-    ...words(`-nostdin -v error -threads 2 -ss ${start}`),
-    ...(input.isLast ? [] : words(`-t ${input.count * PIECE_SECONDS}`)),
+    ...words(`-nostdin -v error -filter_threads 1 ${ONLY_THIS_FILE}`),
+    ...words(`-threads 2 -ss ${start} -t ${seconds}`),
     "-i",
     `file:${input.file}`,
     ...words("-map 0:v:0 -map 0:a:0? -sn -dn"),
