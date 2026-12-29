@@ -1,0 +1,10 @@
+{
+  "pr": 775,
+  "title": "perf(server): list agents without loading every archived workspace",
+  "tests": [
+    "packages/server/src/server/session.test.ts",
+    "packages/server/src/server/session.workspaces.test.ts",
+    "packages/server/src/server/session/workspace-provisioning/workspace-provisioning-service.test.ts",
+    "packages/server/src/server/workspace-registry.test.ts"
+  ]
+}

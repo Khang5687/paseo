@@ -3648,18 +3648,14 @@ export class Session {
   private async listWorkspaceProjectKeys(
     workspaceIds: readonly string[],
   ): Promise<Map<string, string | null>> {
-    const uniqueWorkspaceIds = [...new Set(workspaceIds)];
-    const workspaces = await Promise.all(
-      uniqueWorkspaceIds.map((workspaceId) => this.workspaceRegistry.get(workspaceId)),
-    );
-    const validWorkspaces = workspaces.filter(
-      (workspace): workspace is PersistedWorkspaceRecord => workspace !== null,
-    );
+    const keysByWorkspaceId = await this.workspaceRegistry.listProjectIds([
+      ...new Set(workspaceIds),
+    ]);
     const uniqueProjectIds = [
       ...new Set(
-        validWorkspaces
-          .map((workspace) => workspace.projectId)
-          .filter((projectId): projectId is string => projectId !== null),
+        [...keysByWorkspaceId.values()].filter(
+          (projectId): projectId is string => projectId !== null,
+        ),
       ),
     ];
     const projects = await Promise.all(
@@ -3668,12 +3664,9 @@ export class Session {
     const validProjectIds = new Set(
       uniqueProjectIds.filter((_, index) => projects[index] !== null),
     );
-    const keysByWorkspaceId = new Map<string, string | null>();
-    for (const workspace of validWorkspaces) {
-      if (workspace.projectId === null) {
-        keysByWorkspaceId.set(workspace.workspaceId, null);
-      } else if (validProjectIds.has(workspace.projectId)) {
-        keysByWorkspaceId.set(workspace.workspaceId, workspace.projectId);
+    for (const [workspaceId, projectId] of keysByWorkspaceId) {
+      if (projectId !== null && !validProjectIds.has(projectId)) {
+        keysByWorkspaceId.delete(workspaceId);
       }
     }
     return keysByWorkspaceId;
@@ -9119,21 +9112,14 @@ export class Session {
       if (activePlacementsByWorkspaceId) {
         return prefiltered;
       }
-      const uniqueWorkspaceIds = [
-        ...new Set(
-          prefiltered.map((agent) => agent.workspaceId).filter((id): id is string => Boolean(id)),
-        ),
-      ];
-      const placements = await Promise.all(uniqueWorkspaceIds.map((id) => getPlacement(id)));
-      const validWorkspaceIds = new Set(
-        uniqueWorkspaceIds.filter((_, index) => {
-          const placement = placements[index];
-          return placement !== null && (includeProjectless || placement.project !== null);
-        }),
+      const projectKeysByWorkspaceId = await this.listWorkspaceProjectKeys(
+        prefiltered.map((agent) => agent.workspaceId).filter((id): id is string => Boolean(id)),
       );
-      return prefiltered.filter(
-        (agent) => agent.workspaceId !== undefined && validWorkspaceIds.has(agent.workspaceId),
-      );
+      return prefiltered.filter((agent) => {
+        if (!agent.workspaceId) return false;
+        const projectKey = projectKeysByWorkspaceId.get(agent.workspaceId);
+        return projectKey !== undefined && (includeProjectless || projectKey !== null);
+      });
     }
 
     const matched: AgentDirectoryCandidate[] = [];

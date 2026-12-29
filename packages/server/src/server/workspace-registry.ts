@@ -269,6 +269,11 @@ export interface WorkspaceRegistry {
   ): Promise<PersistedWorkspaceRecord[]>;
   /** Records from a change request whose automation is still blocked. */
   listUntrusted(): Promise<PersistedWorkspaceRecord[]>;
+  /**
+   * The project of each known workspace of `workspaceIds`, null when it has none. One query and no
+   * records, however many of them are archived.
+   */
+  listProjectIds(workspaceIds: readonly string[]): Promise<Map<string, string | null>>;
   get(workspaceId: string): Promise<PersistedWorkspaceRecord | null>;
   peekSync?(workspaceId: string): PersistedWorkspaceRecord | null | undefined;
   /**
