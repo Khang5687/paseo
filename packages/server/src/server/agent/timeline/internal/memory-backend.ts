@@ -24,7 +24,12 @@ import type {
   TimelineScope,
   TimelineSeed,
 } from "./backend.js";
-import { isPromptRow, UnknownTimelineError, type PromptTimelineRow } from "./backend.js";
+import {
+  isPromptRow,
+  UnknownTimelineError,
+  type PromptPage,
+  type PromptTimelineRow,
+} from "./backend.js";
 import { fetchTimelinePage } from "./fetch-page.js";
 import { buildSourceRow } from "./source-row.js";
 
@@ -161,8 +166,12 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
     return this.requireState(scope).projection.isRetired(entry);
   }
 
-  promptRows(scope: TimelineScope): PromptTimelineRow[] {
-    return this.requireState(scope).projection.getRows().filter(isPromptRow).map(cloneRow);
+  promptRows(scope: TimelineScope, page?: PromptPage): PromptTimelineRow[] {
+    const prompts = this.requireState(scope).projection.getRows().filter(isPromptRow);
+    const asked = page
+      ? prompts.filter((row) => row.seqStart > page.afterSeq).slice(0, page.limit)
+      : prompts;
+    return asked.map(cloneRow);
   }
 
   setRewind(scope: TimelineScope, rewind: TimelineRewindIntent | null): TimelineHead {

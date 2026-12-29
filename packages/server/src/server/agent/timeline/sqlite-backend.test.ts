@@ -258,6 +258,8 @@ function expectSameHistory(
   expect(readAllBackendRows(sqlite, target)).toEqual(readAllBackendRows(memory, target));
   expect(sqlite.retiredRows(target)).toEqual(memory.retiredRows(target));
   expect(sqlite.promptRows(target)).toEqual(memory.promptRows(target));
+  const secondPage = { afterSeq: memory.promptRows(target)[0]?.seqStart ?? 0, limit: 2 };
+  expect(sqlite.promptRows(target, secondPage)).toEqual(memory.promptRows(target, secondPage));
   expect(sqlite.lastItem(target)).toEqual(memory.lastItem(target));
   expect(sqlite.lastAssistantMessage(target)).toEqual(memory.lastAssistantMessage(target));
   const maxSeq = memory.head(target)!.seq;
@@ -654,6 +656,34 @@ describe("SQLite timeline reads", () => {
     expect(outline.head).toMatchObject({ epoch: "e", retirementCount: 0 });
     expect(outline.rows.map((row) => row.item)).toEqual([entries[0]!.item]);
     expect(database.rowsRead).toBeLessThan(5);
+    await timeline.close();
+    database.close();
+  });
+
+  it("lets other work run while it reads the prompts of a long chat", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+    let mostAtOnce = 0;
+    const countRows = () => {
+      mostAtOnce = Math.max(mostAtOnce, database.rowsRead);
+      database.rowsRead = 0;
+      otherWork = setImmediate(countRows);
+    };
+    database.rowsRead = 0;
+    let otherWork = setImmediate(countRows);
+
+    const reads = timeline.readPrompts(scope);
+    const append = timeline.append(scope, [
+      entry({ type: "user_message", text: "late", messageId: "late" }),
+    ]);
+    const outline = await reads;
+    clearImmediate(otherWork);
+    await append;
+
+    expect(outline.rows).toEqual(backend.promptRows(scope).slice(0, -1));
+    expect(outline.rows).toHaveLength(500);
+    expect(mostAtOnce).toBeLessThanOrEqual(110);
+    expect((await timeline.readPrompts(scope)).rows.at(-1)?.item).toMatchObject({ text: "late" });
     await timeline.close();
     database.close();
   });

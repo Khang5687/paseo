@@ -148,6 +148,7 @@ export interface TimelineSearchResult {
 }
 
 const DEFAULT_WALK_BATCH_SIZE = 200;
+const PROMPT_BATCH_SIZE = 50;
 
 export class TimelineRewindPendingError extends Error {
   constructor(readonly intent: TimelineRewindIntent) {
@@ -602,12 +603,27 @@ export class AgentTimeline {
     };
   }
 
-  /** The active user prompt rows and the head they belong to, without replies or tool output. */
+  /**
+   * The active user prompt rows and the head they belong to, without replies or tool output. A long
+   * chat has thousands of them, so they are read in batches that let other work run in between. The
+   * chat's own changes wait for the last batch.
+   */
   readPrompts(scope: TimelineScope): Promise<TimelinePrompts> {
-    return this.run(scope, async () => ({
-      head: await this.requireHead(scope),
-      rows: await this.backendFor(scope).promptRows(scope),
-    }));
+    return this.run(scope, async () => {
+      const head = await this.requireHead(scope);
+      const backend = this.backendFor(scope);
+      const rows: PromptTimelineRow[] = [];
+      let batch: PromptTimelineRow[];
+      do {
+        if (rows.length > 0) await setImmediate();
+        batch = await backend.promptRows(scope, {
+          afterSeq: rows.at(-1)?.seqStart ?? -1,
+          limit: PROMPT_BATCH_SIZE,
+        });
+        rows.push(...batch);
+      } while (batch.length === PROMPT_BATCH_SIZE);
+      return { head, rows };
+    });
   }
 
   /** What the history shows of messages sent to the agent, to tell which ones reached it. */
