@@ -179,7 +179,7 @@ export function FilePane({
           file={handle.file}
           params={panelLocation}
           revision={navigationRevision}
-          openStream={handle.openStream}
+          media={handle.media}
           mediaMoment={mediaMoment}
           suspendPendingSave={handle.holdWrites}
         />
@@ -319,7 +319,7 @@ export function SavedFilePane({
           file={handle.file}
           params={params}
           revision={0}
-          openStream={handle.openStream}
+          media={handle.media}
           mediaMoment={mediaMoment}
         />
       </>

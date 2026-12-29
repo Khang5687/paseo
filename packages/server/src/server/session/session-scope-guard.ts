@@ -810,6 +810,7 @@ export const INBOUND_SCOPE_CHECKERS: {
   "agent.todo.ran.request": loc,
   "agent.permission.draft.set.request": loc,
   "fs.directory.subscribe.request": fsSingle,
+  "fs.file.get_small_copy.request": fsSingle,
   "terminal.owner.set.request": (msg, ctx) =>
     loc({ terminalId: msg.terminalId, agentId: msg.ownerAgentId ?? undefined }, ctx),
   "terminal.run_log.save.request": loc,
@@ -1434,6 +1435,7 @@ const OUTBOUND_FILTERS: {
   "workspace.archive.get_open_work.response": "unrestricted",
   "workspace.archive.save_and_archive.response": "unrestricted",
   "fs.directory.subscribe.response": "unrestricted",
+  "fs.file.get_small_copy.response": "unrestricted",
   "terminal.owner.set.response": "unrestricted",
   "terminal.run_log.save.response": "unrestricted",
   "notes.list.response": "unrestricted",

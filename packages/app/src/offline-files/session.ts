@@ -7,6 +7,7 @@ import type {
   FileContents,
   FileObservation,
   FileSession,
+  FileStat,
   FileStreamUrl,
 } from "@/file-panels/file/handle";
 import { getAppSettings } from "@/hooks/use-settings";
@@ -81,6 +82,12 @@ export function withSavedCopy(
       observed = { kind: observation.kind, mimeType: observation.mimeType };
     }
   };
+  const findSaved = async (stat: FileStat) => {
+    const saved = await getOfflineFile(input.serverId, input.path);
+    if (!saved || !isSameOfflineVersion(saved, stat)) return null;
+    // The system may have deleted the copy; the host still has the file.
+    return (await findExistingAttachment(saved.attachment)) ? saved : null;
+  };
   return {
     ...session,
     async observe(target, onObservation) {
@@ -97,13 +104,8 @@ export function withSavedCopy(
       return contents;
     },
     async openStream(target, stat) {
-      const saved = await getOfflineFile(input.serverId, input.path);
-      if (
-        saved &&
-        isSameOfflineVersion(saved, stat) &&
-        // The system may have deleted the copy; the host still has the file.
-        (await findExistingAttachment(saved.attachment))
-      ) {
+      const saved = await findSaved(stat);
+      if (saved) {
         void touchOfflineFile(input.serverId, input.path);
         return openSavedCopy(saved);
       }
@@ -113,6 +115,10 @@ export function withSavedCopy(
         maxBytes: offlineFilesMaxFileMb * MB,
         keep: (bytes) => void keepCopy(input, { ...stat, bytes }, observed).catch(() => undefined),
       });
+    },
+    async findSmallCopy(target, stat) {
+      if (!session.findSmallCopy || (await findSaved(stat))) return null;
+      return session.findSmallCopy(target, stat);
     },
   };
 }

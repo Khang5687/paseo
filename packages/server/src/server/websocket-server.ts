@@ -74,6 +74,7 @@ import type {
   PluginAccessTransport,
 } from "@getpaseo/plugin/server";
 import type { FileObserver } from "./file-explorer/observer.js";
+import { SmallCopies } from "./small-copies/index.js";
 import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { CreationService } from "./creation/index.js";
 import type { DaemonDatabase } from "./database/index.js";
@@ -1158,6 +1159,7 @@ export class VoiceAssistantWebSocketServer {
   readonly agentQueue: AgentQueueBackend;
   private readonly archiveHeads: ArchiveHeads;
   private readonly liveHeartbeats: LiveHeartbeatsBackend;
+  private readonly smallCopies: SmallCopies;
   private readonly workspaceFileObserver: FileObserver;
   private readonly projectConfigStore: ProjectConfigStore;
   private readonly creationService: CreationService;
@@ -1610,6 +1612,7 @@ export class VoiceAssistantWebSocketServer {
       checkoutDiffManager,
     });
     this.scheduleService = requiredServices.scheduleService;
+    this.smallCopies = new SmallCopies({ paseoHome, logger: this.logger });
     this.liveHeartbeats = createLiveHeartbeatsBackend({
       scheduleService: this.scheduleService,
       onError: (err) => this.logger.error({ err }, "Failed to emit live heartbeats update"),
@@ -2216,6 +2219,7 @@ export class VoiceAssistantWebSocketServer {
     this.archiveHeads.close();
     this.liveHeartbeats.close();
     this.connectedClientsNotifier.close();
+    await this.smallCopies.close();
     await this.agentMessages.close();
     this.detachFileCopySender();
     this.forkUpdates.stop();
@@ -2952,6 +2956,7 @@ export class VoiceAssistantWebSocketServer {
       agentQueue: this.agentQueue,
       archiveHeads: this.archiveHeads,
       liveHeartbeats: this.liveHeartbeats,
+      smallCopies: this.smallCopies,
       workspaceFileObserver: this.workspaceFileObserver,
       projectConfigStore: this.projectConfigStore,
       creationService: this.creationService,
@@ -4401,6 +4406,8 @@ export class VoiceAssistantWebSocketServer {
         fileByteWrites: true,
         // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29.
         fileRangeReads: true,
+        // COMPAT(videoSmallCopies): added in v0.22.4, remove gate after 2027-06-29.
+        videoSmallCopies: true,
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
         providerUsageList: true,
         // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.

@@ -4863,6 +4863,20 @@ export const FileExplorerRequestSchema = z.object({
   range: z
     .object({ offset: z.number().int().nonnegative(), length: z.number().int().positive() })
     .optional(),
+  // COMPAT(videoSmallCopies): added in v0.22.4, remove gate after 2027-06-29. Reads `range` from one
+  // piece of the video's small copy instead. `viewing` names one opened player: the newest one gets
+  // new pieces made.
+  smallCopy: z
+    .object({ piece: z.number().int().nonnegative(), viewing: z.string().max(100) })
+    .optional(),
+});
+
+/** Asks whether the host offers a video as a small copy, for a link too slow for the original. */
+export const FileGetSmallCopyRequestSchema = z.object({
+  type: z.literal("fs.file.get_small_copy.request"),
+  cwd: z.string(),
+  path: z.string(),
+  requestId: z.string(),
 });
 
 export const FileVersionSchema = z.discriminatedUnion("status", [
@@ -5776,6 +5790,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentTodoRanRequestSchema,
   AgentPermissionDraftSetRequestSchema,
   FileExplorerRequestSchema,
+  FileGetSmallCopyRequestSchema,
   FileSubscribeRequestSchema,
   DirectorySubscribeRequestSchema,
   FileUnsubscribeRequestSchema,
@@ -6468,6 +6483,8 @@ export const ServerInfoStatusPayloadSchema = z
         fileByteWrites: z.boolean().optional(),
         // COMPAT(fileRangeReads): added in v0.22.4, remove gate after 2027-06-29.
         fileRangeReads: z.boolean().optional(),
+        // COMPAT(videoSmallCopies): added in v0.22.4, remove gate after 2027-06-29.
+        videoSmallCopies: z.boolean().optional(),
         // COMPAT(fsDirectorySubscriptions): added after v0.17.4, remove gate after 2027-05-25.
         fsDirectorySubscriptions: z.boolean().optional(),
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
@@ -9742,6 +9759,16 @@ export const FileUnsubscribeResponseSchema = z.object({
   }),
 });
 
+export const FileGetSmallCopyResponseSchema = z.object({
+  type: z.literal("fs.file.get_small_copy.response"),
+  payload: z.object({
+    /** Null when this video gets none, or the host has no ffmpeg. */
+    copy: z.object({ durationSeconds: z.number().positive() }).nullable(),
+    error: z.string().nullable(),
+    requestId: z.string(),
+  }),
+});
+
 export const DirectorySubscribeResponseSchema = z.object({
   type: z.literal("fs.directory.subscribe.response"),
   payload: z.object({
@@ -11256,6 +11283,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   PaseoWorktreeArchiveResponseSchema,
   CreatePaseoWorktreeResponseSchema,
   FileExplorerResponseSchema,
+  FileGetSmallCopyResponseSchema,
   FileSubscribeResponseSchema,
   FileUnsubscribeResponseSchema,
   DirectorySubscribeResponseSchema,
@@ -11869,6 +11897,7 @@ export type AgentTodoRanRequest = z.infer<typeof AgentTodoRanRequestSchema>;
 export type AgentRunResultAddRequest = z.infer<typeof AgentRunResultAddRequestSchema>;
 export type AgentPermissionDraftSetRequest = z.infer<typeof AgentPermissionDraftSetRequestSchema>;
 export type FileExplorerRequest = z.infer<typeof FileExplorerRequestSchema>;
+export type FileGetSmallCopyRequest = z.infer<typeof FileGetSmallCopyRequestSchema>;
 export type FileExplorerResponse = z.infer<typeof FileExplorerResponseSchema>;
 export type FileVersion = z.infer<typeof FileVersionSchema>;
 export type FileSubscribeRequest = z.infer<typeof FileSubscribeRequestSchema>;

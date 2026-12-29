@@ -1,5 +1,5 @@
 import { useEventListener } from "expo";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { useVideoPlayer, VideoView, type VideoSource } from "expo-video";
 import { useRef } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -12,7 +12,7 @@ import type { MediaPlayerProps } from "./types";
 export function MediaPlayer({ url, kind, moment, testID, onError }: MediaPlayerProps) {
   const resumed = useRef<string | null>(null);
   // Every URL gets a player of its own.
-  const player = useVideoPlayer(url, (created) => {
+  const player = useVideoPlayer(sourceOf(url), (created) => {
     created.timeUpdateEventInterval = 1;
   });
   useEventListener(player, "statusChange", ({ status }) => {
@@ -40,6 +40,11 @@ export function MediaPlayer({ url, kind, moment, testID, onError }: MediaPlayerP
       />
     </View>
   );
+}
+
+/** The phone finds out what a file is by itself, except for a list of pieces. */
+function sourceOf(url: string): VideoSource {
+  return url.endsWith(".m3u8") ? { uri: url, contentType: "hls" } : url;
 }
 
 const styles = StyleSheet.create((theme) => ({

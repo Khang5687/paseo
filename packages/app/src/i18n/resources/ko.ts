@@ -3982,6 +3982,16 @@ export const ko: TranslationResources = {
       openFrom: "열 위치",
       chooseFile: "어떤 파일인가요?",
       failedToLoadPreview: "파일 미리보기를 불러오지 못했습니다",
+      quality: {
+        label: "화질",
+        auto: "자동",
+        full: "원본",
+        small: "저용량",
+        autoPlaying: "자동 · {{playing}}",
+        autoDescription: "연결이 느리면 저용량으로 재생",
+        fullDescription: "원본 파일",
+        smallDescription: "720p, 데이터 절약",
+      },
       pdfLocked: "이 PDF에는 비밀번호가 있습니다. 다른 앱으로 여세요.",
       pdfBroken: "이 PDF를 표시할 수 없습니다. 다른 앱으로 여세요.",
       editor: {

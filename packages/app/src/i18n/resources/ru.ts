@@ -4110,6 +4110,16 @@ export const ru: TranslationResources = {
       openFrom: "Открыть с",
       chooseFile: "Какой файл вы имеете в виду?",
       failedToLoadPreview: "Не удалось загрузить предварительный просмотр файла.",
+      quality: {
+        label: "Качество",
+        auto: "Авто",
+        full: "Полное",
+        small: "Сжатое",
+        autoPlaying: "Авто · {{playing}}",
+        autoDescription: "Сжатое при медленном соединении",
+        fullDescription: "Исходный файл",
+        smallDescription: "720p, меньше трафика",
+      },
       pdfLocked: "Этот PDF защищён паролем. Откройте его в другом приложении.",
       pdfBroken: "Не удаётся показать этот PDF. Откройте его в другом приложении.",
       editor: {

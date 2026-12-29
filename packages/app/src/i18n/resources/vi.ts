@@ -3991,6 +3991,16 @@ export const vi: TranslationResources = {
       openFrom: "Mở từ",
       chooseFile: "Bạn muốn nói tệp nào?",
       failedToLoadPreview: "Không tải được bản xem trước",
+      quality: {
+        label: "Chất lượng",
+        auto: "Tự động",
+        full: "Gốc",
+        small: "Nhẹ",
+        autoPlaying: "Tự động · {{playing}}",
+        autoDescription: "Dùng bản nhẹ khi mạng chậm",
+        fullDescription: "Tệp gốc",
+        smallDescription: "720p, tốn ít dữ liệu hơn",
+      },
       pdfLocked: "PDF này có mật khẩu. Hãy mở bằng ứng dụng khác.",
       pdfBroken: "Không hiển thị được PDF này. Hãy mở bằng ứng dụng khác.",
       editor: {

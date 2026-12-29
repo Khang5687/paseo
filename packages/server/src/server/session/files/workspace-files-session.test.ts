@@ -27,6 +27,7 @@ import { DownloadTokenStore } from "../../file-download/token-store.js";
 import { FileObserver } from "../../file-explorer/observer.js";
 import { DaemonStateGuard } from "../../daemon-state-guard.js";
 import type { SessionOutboundMessage } from "../../messages.js";
+import { SmallCopies } from "../../small-copies/index.js";
 
 const tempDirs: string[] = [];
 const fileObservers: FileObserver[] = [];
@@ -53,6 +54,7 @@ function makeSubsystem(
     paseoHome?: string;
     worktreesRoot?: string;
     canAccessDaemonState?: () => boolean;
+    smallCopies?: SmallCopies;
   } = {},
 ) {
   const emitted: SessionOutboundMessage[] = [];
@@ -80,6 +82,7 @@ function makeSubsystem(
       canAccessDaemonState: options.canAccessDaemonState,
     }),
     fileObserver,
+    smallCopies: options.smallCopies,
     logger: pino({ level: "silent" }),
   });
   return {
@@ -419,6 +422,66 @@ describe("WorkspaceFilesSession", () => {
       .map((payload) => new TextDecoder().decode(payload))
       .join("");
     expect(text).toBe("wor");
+  });
+
+  test("offers a small copy of a video and streams parts of its pieces", async () => {
+    const cwd = makeDir("workspace-files-small-copy-");
+    writeFileSync(join(cwd, "clip.mp4"), "hello world");
+    writeFileSync(join(cwd, "notes.txt"), "hello world");
+    const smallCopies = new SmallCopies({
+      paseoHome: makeDir("workspace-files-small-copy-home-"),
+      logger: pino({ level: "silent" }),
+      maker: {
+        maxPieceBytes: 0,
+        probe: async () => ({ durationSeconds: 3 }),
+        async run({ folder, first }) {
+          writeFileSync(join(folder, `${first}.ts`), `piece ${first}`);
+          return { pid: null, kill: () => {}, ended: Promise.resolve(0) };
+        },
+      },
+    });
+    const { subsystem, emitted, binary } = makeSubsystem({ hasBinaryChannel: true, smallCopies });
+
+    for (const path of ["clip.mp4", "notes.txt"]) {
+      await subsystem.handleFileGetSmallCopyRequest({
+        type: "fs.file.get_small_copy.request",
+        cwd,
+        path,
+        requestId: path,
+      });
+    }
+    expect(emitted.map((message) => "payload" in message && message.payload)).toEqual([
+      { copy: { durationSeconds: 3 }, error: null, requestId: "clip.mp4" },
+      { copy: null, error: "This file is not a video.", requestId: "notes.txt" },
+    ]);
+
+    for (const offset of [2, 7]) {
+      await subsystem.handleFileExplorerRequest({
+        type: "file_explorer_request",
+        cwd,
+        path: "clip.mp4",
+        mode: "file",
+        acceptBinary: true,
+        range: { offset, length: 5 },
+        smallCopy: { piece: 1, viewing: "phone" },
+        requestId: `req-${offset}`,
+      });
+    }
+    await smallCopies.close();
+    const frames = binary.map((frame) => decodeFileTransferFrame(frame));
+    const begins = frames.flatMap((frame) =>
+      frame?.opcode === FileTransferOpcode.FileBegin ? [frame.metadata] : [],
+    );
+    expect(begins).toMatchObject([
+      { mime: "video/mp2t", size: 5 },
+      { mime: "video/mp2t", size: 0 },
+    ]);
+    const chunks = frames.flatMap((frame) =>
+      frame?.opcode === FileTransferOpcode.FileChunk
+        ? [new TextDecoder().decode(frame.payload)]
+        : [],
+    );
+    expect(chunks).toEqual(["ece 1"]);
   });
 
   test("never answers a part with the whole file", async () => {

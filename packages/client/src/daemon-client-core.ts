@@ -8846,6 +8846,7 @@ export class DaemonClientCore {
     timeout?: number,
     ifRevision?: string,
     range?: { offset: number; length: number },
+    smallCopy?: { piece: number; viewing: string },
   ): Promise<FileExplorerPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
@@ -8858,6 +8859,7 @@ export class DaemonClientCore {
         ...(maxBytes ? { maxBytes } : {}),
         ...(ifRevision ? { ifRevision } : {}),
         ...(range ? { range } : {}),
+        ...(smallCopy ? { smallCopy } : {}),
       },
       responseType: "file_explorer_response",
       timeout,
@@ -8937,18 +8939,35 @@ export class DaemonClientCore {
   /**
    * Reads one part of a file, cut at the end of the file. The result's `size` is the part's, its
    * `revision` the whole file's. Requires `server_info.features.fileRangeReads`.
+   *
+   * `smallCopy` reads from one piece of the video's small copy instead; a part past the end of the
+   * piece is empty. Requires `server_info.features.videoSmallCopies`.
    */
   async readFileRange(
     cwd: string,
     path: string,
     range: { offset: number; length: number },
+    smallCopy?: { piece: number; viewing: string },
   ): Promise<FileReadResult> {
-    const result = await this.readFileInternal({ cwd, path, range });
+    const result = await this.readFileInternal({ cwd, path, range, smallCopy });
     if (result.status !== "modified") {
       throw new Error("File unavailable.");
     }
     const { status: _status, ...part } = result;
     return part;
+  }
+
+  /**
+   * The small copy a host offers of a video, or null when it offers none. Requires
+   * `server_info.features.videoSmallCopies`.
+   */
+  async getSmallCopy(cwd: string, path: string): Promise<{ durationSeconds: number } | null> {
+    const { copy, error } = await this.sendCorrelatedSessionRequest({
+      message: { type: "fs.file.get_small_copy.request", cwd, path },
+      responseType: "fs.file.get_small_copy.response",
+    });
+    if (error) throw new Error(error);
+    return copy;
   }
 
   private async readFileInternal(input: {
@@ -8959,6 +8978,7 @@ export class DaemonClientCore {
     timeout?: number;
     ifRevision?: string;
     range?: { offset: number; length: number };
+    smallCopy?: { piece: number; viewing: string };
     sink?: FileReadSink;
     onProgress?: (received: number, total: number) => void;
   }): Promise<ConditionalFileReadResult> {
@@ -8977,6 +8997,7 @@ export class DaemonClientCore {
         input.timeout,
         input.ifRevision,
         input.range,
+        input.smallCopy,
       );
       if (payload.error) {
         throw new Error(payload.error);

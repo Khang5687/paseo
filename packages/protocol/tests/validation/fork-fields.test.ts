@@ -591,7 +591,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
     paths: ["attachmentRefs", "hiddenFromAgents"],
   },
   { direction: "inbound", type: "directory_suggestions_request", paths: ["includeIgnored"] },
-  { direction: "inbound", type: "file_explorer_request", paths: ["range"] },
+  { direction: "inbound", type: "file_explorer_request", paths: ["range", "smallCopy"] },
   { direction: "inbound", type: "create_terminal_request", paths: ["ownerAgentId"] },
 ];
 

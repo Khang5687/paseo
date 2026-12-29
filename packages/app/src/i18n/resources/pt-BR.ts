@@ -3994,6 +3994,16 @@ export const ptBR: TranslationResources = {
       openFrom: "Abrir de",
       chooseFile: "Qual arquivo você quer dizer?",
       failedToLoadPreview: "Falha ao carregar prévia do arquivo",
+      quality: {
+        label: "Qualidade",
+        auto: "Automática",
+        full: "Completa",
+        small: "Reduzida",
+        autoPlaying: "Automática · {{playing}}",
+        autoDescription: "Reduzida quando a conexão está lenta",
+        fullDescription: "O arquivo original",
+        smallDescription: "720p, usa menos dados",
+      },
       pdfLocked: "Este PDF tem senha. Abra com outro app.",
       pdfBroken: "Não é possível mostrar este PDF. Abra com outro app.",
       editor: {

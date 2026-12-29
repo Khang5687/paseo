@@ -31,6 +31,10 @@ export function useFileHandle(input: {
   const fileRangeReads = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.fileRangeReads === true,
   );
+  // COMPAT(videoSmallCopies): added in v0.22.4, remove gate after 2027-06-29.
+  const videoSmallCopies = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.videoSmallCopies === true,
+  );
   const cwd = target?.cwd ?? null;
   const path = target?.path ?? null;
   const [handle, setHandle] = useState<{ key: string; handle: FileHandle } | null>(null);
@@ -45,7 +49,7 @@ export function useFileHandle(input: {
       session = withSavedCopy(
         createDaemonFileSession(
           client,
-          { workspaceFileEditing, fileByteWrites, fileRangeReads },
+          { workspaceFileEditing, fileByteWrites, fileRangeReads, videoSmallCopies },
           { serverId },
         ),
         { serverId, path: absolutePath },
@@ -67,6 +71,7 @@ export function useFileHandle(input: {
     path,
     serverId,
     source,
+    videoSmallCopies,
     workspaceFileEditing,
   ]);
 

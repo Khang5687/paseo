@@ -1,7 +1,7 @@
 import type { MediaFile } from "./answer";
 
-/** Finds a file of one address by name, so an address can hold a playlist and its pieces. */
-export type FindMediaFile = (name: string) => MediaFile | null;
+/** Finds a file of one address by name, so an address can hold a list and its pieces. */
+export type FindMediaFile = (name: string) => MediaFile | null | Promise<MediaFile | null>;
 
 export interface MediaAddress {
   /** Ends in a slash; the file's name goes behind it. */
@@ -33,9 +33,9 @@ export class MediaAddressBook {
   }
 
   /** The file at `<key>/<name>`; null for a wrong or closed key, or an unknown name. */
-  find(path: string): MediaFile | null {
+  async find(path: string): Promise<MediaFile | null> {
     const slash = path.indexOf("/");
     if (slash < 0) return null;
-    return this.open.get(path.slice(0, slash))?.(path.slice(slash + 1)) ?? null;
+    return (await this.open.get(path.slice(0, slash))?.(path.slice(slash + 1))) ?? null;
   }
 }

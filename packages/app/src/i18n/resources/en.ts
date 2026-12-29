@@ -3974,6 +3974,16 @@ export const en = {
       openFrom: "Open from",
       chooseFile: "Which file do you mean?",
       failedToLoadPreview: "Failed to load file preview",
+      quality: {
+        label: "Quality",
+        auto: "Auto",
+        full: "Full",
+        small: "Small",
+        autoPlaying: "Auto · {{playing}}",
+        autoDescription: "Small on a slow connection",
+        fullDescription: "The original file",
+        smallDescription: "720p, uses less data",
+      },
       pdfLocked: "This PDF has a password. Open it with another app.",
       pdfBroken: "This PDF cannot be shown. Open it with another app.",
       editor: {

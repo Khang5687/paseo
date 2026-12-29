@@ -4016,6 +4016,16 @@ export const es: TranslationResources = {
       openFrom: "Abrir desde",
       chooseFile: "¿A qué archivo te refieres?",
       failedToLoadPreview: "No se pudo cargar la vista previa del archivo",
+      quality: {
+        label: "Calidad",
+        auto: "Automática",
+        full: "Completa",
+        small: "Reducida",
+        autoPlaying: "Automática · {{playing}}",
+        autoDescription: "Reducida si la conexión es lenta",
+        fullDescription: "El archivo original",
+        smallDescription: "720p, usa menos datos",
+      },
       pdfLocked: "Este PDF tiene contraseña. Ábrelo con otra app.",
       pdfBroken: "No se puede mostrar este PDF. Ábrelo con otra app.",
       editor: {
