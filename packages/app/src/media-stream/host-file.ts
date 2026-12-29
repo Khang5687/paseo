@@ -3,9 +3,12 @@ export const BLOCK_BYTES = 64 * 1024;
 const MAX_PIECE_BLOCKS = 8;
 /** Pieces asked for beyond the one the player waits for. The rest of the file waits for the player. */
 const PIECES_AHEAD = 2;
-/** Chat messages and a jump wait behind the pieces on their way, so each piece stays short. */
-const FAST_PIECE_MS = 100;
-const SLOW_PIECE_MS = 300;
+/**
+ * Chat messages and a jump wait behind the pieces on their way, so little may queue on the link.
+ * A host far away needs more on its way to fill the link, so there the queue may be longer.
+ */
+const SHORT_QUEUE = { ms: 50, ofDistance: 1 / 3 };
+const LONG_QUEUE = { ms: 200, ofDistance: 1.5 };
 const CACHE_BLOCKS = (32 * 1024 * 1024) / BLOCK_BYTES;
 /** About half a minute in all: long enough for a phone to change networks. */
 const RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 15000];
@@ -43,7 +46,8 @@ export class HostFile {
   private readonly blockCount: number;
   private readonly cacheBlocks: number;
   private pieceBlocks = 1;
-  private lastArrival = 0;
+  /** The quickest answer so far: how far away the host is. What a piece takes beyond it is queue. */
+  private distanceMs = Infinity;
   private wholeReported = false;
   private closed = false;
 
@@ -152,11 +156,11 @@ export class HostFile {
       try {
         const bytes = await this.options.readPart(offset, length);
         if (bytes.byteLength !== length) throw new HostFileChangedError();
-        if (count === this.pieceBlocks)
-          this.adaptPiece(now() - Math.max(askedAt, this.lastArrival));
-        this.lastArrival = now();
+        this.adaptPiece(now() - askedAt, count);
         return bytes;
       } catch (error) {
+        // The next connection may take another way.
+        this.distanceMs = Infinity;
         const delay = RETRY_DELAYS_MS[attempt];
         if (delay === undefined || this.closed || !this.options.canRetry(error)) throw error;
         await wait(delay);
@@ -165,10 +169,14 @@ export class HostFile {
     }
   }
 
-  private adaptPiece(tookMs: number): void {
-    if (tookMs < FAST_PIECE_MS) {
+  private adaptPiece(tookMs: number, count: number): void {
+    const isFirst = this.distanceMs === Infinity;
+    this.distanceMs = Math.min(this.distanceMs, tookMs);
+    if (isFirst || count !== this.pieceBlocks) return;
+    const queuedMs = tookMs - this.distanceMs;
+    if (queuedMs < Math.max(SHORT_QUEUE.ms, this.distanceMs * SHORT_QUEUE.ofDistance)) {
       this.pieceBlocks = Math.min(MAX_PIECE_BLOCKS, this.pieceBlocks * 2);
-    } else if (tookMs > SLOW_PIECE_MS) {
+    } else if (queuedMs > Math.max(LONG_QUEUE.ms, this.distanceMs * LONG_QUEUE.ofDistance)) {
       this.pieceBlocks = Math.max(1, this.pieceBlocks / 2);
     }
   }

@@ -7,9 +7,8 @@ function byteAt(position: number): number {
   return (position * 31 + (position >> 16)) % 256;
 }
 
-/** A host whose reads take `msPerRead` on a clock of its own, one after another as on one link. */
-function createHost(size: number, options: Partial<HostFileOptions> & { msPerRead?: number } = {}) {
-  const { msPerRead = 10, ...overrides } = options;
+/** A host whose reads take 10 ms on a clock of its own, one after another as on one link. */
+function createHost(size: number, overrides: Partial<HostFileOptions> = {}) {
   const reads: { offset: number; length: number }[] = [];
   const waits: number[] = [];
   let clock = 0;
@@ -19,7 +18,7 @@ function createHost(size: number, options: Partial<HostFileOptions> & { msPerRea
     readPart(offset, length) {
       reads.push({ offset, length });
       const read = link.then(() => {
-        clock += msPerRead;
+        clock += 10;
         return Uint8Array.from({ length }, (_, index) => byteAt(offset + index));
       });
       link = read;
@@ -33,6 +32,34 @@ function createHost(size: number, options: Partial<HostFileOptions> & { msPerRea
     ...overrides,
   });
   return { file, reads, waits, requested: () => reads.reduce((sum, read) => sum + read.length, 0) };
+}
+
+/** Reads for ten seconds over a link with a speed and a distance, on a clock of its own. */
+async function playOver({ mbit, roundTripMs }: { mbit: number; roundTripMs: number }) {
+  let clock = 0;
+  let linkFreeAt = 0;
+  let biggestPiece = 0;
+  let bytes = 0;
+  const arrivals: { at: number; run: () => void }[] = [];
+  const { file } = createHost(200 * MB, {
+    now: () => clock,
+    async readPart(_offset, length) {
+      biggestPiece = Math.max(biggestPiece, length);
+      linkFreeAt = Math.max(linkFreeAt, clock + roundTripMs / 2) + (length * 8) / (mbit * 1000);
+      await new Promise<void>((run) => arrivals.push({ at: linkFreeAt + roundTripMs / 2, run }));
+      return new Uint8Array(length);
+    },
+  });
+  void (async () => {
+    for await (const chunk of file.stream(0, 200 * MB)) bytes += chunk.byteLength;
+  })();
+  while (clock < 10_000) {
+    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    const next = arrivals.shift()!;
+    clock = next.at;
+    next.run();
+  }
+  return { biggestPiece, mbit: (bytes * 8) / clock / 1000 };
 }
 
 async function readAll(file: HostFile, start: number, end: number): Promise<Uint8Array> {
@@ -86,14 +113,15 @@ describe("HostFile", () => {
     expect(reads[before]?.offset).toBe(100 * MB);
   });
 
-  it("uses big pieces on a fast link and small ones on a slow link", async () => {
-    const fast = createHost(20 * MB, { msPerRead: 20 });
-    await readAll(fast.file, 0, 20 * MB);
-    expect(Math.max(...fast.reads.map((read) => read.length))).toBe(8 * BLOCK_BYTES);
+  it("asks for small pieces on a slow link, so chat does not wait long behind them", async () => {
+    expect((await playOver({ mbit: 2, roundTripMs: 100 })).biggestPiece).toBe(BLOCK_BYTES);
+  });
 
-    const slow = createHost(4 * MB, { msPerRead: 2000 });
-    await readAll(slow.file, 0, 4 * MB);
-    expect(Math.max(...slow.reads.map((read) => read.length))).toBe(BLOCK_BYTES);
+  it.each([
+    { mbit: 20, roundTripMs: 100 },
+    { mbit: 20, roundTripMs: 250 },
+  ])("fills most of $mbit Mbit/s to a host $roundTripMs ms away", async (link) => {
+    expect((await playOver(link)).mbit).toBeGreaterThan(0.75 * link.mbit);
   });
 
   it("serves a part it already has without asking again", async () => {
