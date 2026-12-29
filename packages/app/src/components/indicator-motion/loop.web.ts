@@ -18,8 +18,8 @@ export interface IndicatorLoop {
   /**
    * `shared` puts every instance at the same point of the cycle, wherever and whenever it mounted:
    * the loop counts from the step grid's origin instead of from its own start. `own` starts
-   * the cycle at the step of the indicator step grid the loop starts in, so a stepped loop turns
-   * over with every other; see `steps.ts`.
+   * the cycle at the last even step of the indicator step grid, so a stepped loop turns over with
+   * every other, also when it holds each position for two steps; see `steps.ts`.
    */
   phase: "shared" | "own";
 }
