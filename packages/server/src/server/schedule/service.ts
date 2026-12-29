@@ -13,6 +13,9 @@ import {
   startAgentRun,
   takeOverOnceAccepted,
   type AgentRunController,
+  type PromptDispatchResult,
+  AgentTurnBusyError,
+  AgentTurnChangedError,
 } from "../agent/agent-prompt.js";
 import { resolveCreateAgentTitles } from "../agent/create-agent-title.js";
 import { type BoundCreateAgentCommand, formatProviderModel } from "../agent/create-agent/create.js";
@@ -36,6 +39,8 @@ import type {
 import type { FirstAgentContext } from "@getpaseo/protocol/messages";
 
 const SCHEDULE_TICK_INTERVAL_MS = 1000;
+/** A turn that did not take a heartbeat is offered it again after this long. */
+const STEER_RETRY_MS = 30_000;
 
 // A run failed because its target no longer exists: the agent was deleted or
 // archived, or a new-agent cwd was removed. These are permanent, so the schedule
@@ -186,8 +191,50 @@ function shouldArchiveScheduleRunWorkspace(input: {
   return input.agentId === null || (input.archiveOnFinish ?? true);
 }
 
+function hasExpired(schedule: StoredSchedule, at: Date): boolean {
+  return schedule.expiresAt != null && new Date(schedule.expiresAt).getTime() <= at.getTime();
+}
+
+function isLastOfMaxRuns(schedule: StoredSchedule): boolean {
+  return schedule.maxRuns !== null && countCompletedRuns(schedule) + 1 >= schedule.maxRuns;
+}
+
+/** No later run can make up for this one. */
+function isFinalRun(schedule: StoredSchedule, now: Date): boolean {
+  return isLastOfMaxRuns(schedule) || hasExpired(schedule, now);
+}
+
+/**
+ * The last run of a heartbeat came due before the expiry and is not sent yet, so neither the expiry
+ * nor a restart takes it away.
+ */
+function isFinalHeartbeatOwed(schedule: StoredSchedule, now: Date): boolean {
+  if (schedule.target.type !== "agent" || schedule.status !== "active" || !schedule.nextRunAt) {
+    return false;
+  }
+  const dueAt = new Date(schedule.nextRunAt);
+  return isFinalRun(schedule, now) && dueAt <= now && !hasExpired(schedule, dueAt);
+}
+
+function isLastHeartbeatClaimed(schedule: StoredSchedule): boolean {
+  return (
+    schedule.target.type === "agent" &&
+    schedule.status === "active" &&
+    schedule.nextRunAt === null &&
+    isLastOfMaxRuns(schedule)
+  );
+}
+
+/** A repeating run that fell due while the daemon was down does not outlive the expiry. */
+function endsAtRestart(schedule: StoredSchedule, now: Date): boolean {
+  return (
+    shouldCompleteSchedule(schedule, now) ||
+    (hasExpired(schedule, now) && !isLastOfMaxRuns(schedule))
+  );
+}
+
 function shouldCompleteSchedule(schedule: StoredSchedule, now: Date): boolean {
-  if (schedule.expiresAt && new Date(schedule.expiresAt).getTime() <= now.getTime()) {
+  if (hasExpired(schedule, now) && !isFinalHeartbeatOwed(schedule, now)) {
     return true;
   }
   if (schedule.maxRuns == null) {
@@ -287,6 +334,7 @@ type ScheduleAgentManager = Pick<
   AgentLoaderManager &
   Pick<
     AgentManager,
+    | "canSteer"
     | "runAgent"
     | "waitForAgentEvent"
     | "setDaemonBackgroundWork"
@@ -319,8 +367,14 @@ export interface ScheduleServiceOptions {
   ) => Promise<CreatePaseoWorktreeWorkflowResult>;
   archiveWorkspace: (workspaceId: string) => Promise<void>;
   now?: () => Date;
-  runner?: (schedule: StoredSchedule, runId: string) => Promise<ScheduleExecutionResult>;
+  runner?: ScheduleRunner;
 }
+
+/** Null when the agent was busy and nothing was sent. */
+type ScheduleRunner = (
+  schedule: StoredSchedule,
+  runId: string,
+) => Promise<ScheduleExecutionResult | null>;
 
 function createDispatchReadiness() {
   let resolve!: () => void;
@@ -344,15 +398,14 @@ export class ScheduleService {
   ) => Promise<CreatePaseoWorktreeWorkflowResult>;
   private readonly archiveWorkspace: (workspaceId: string) => Promise<void>;
   private readonly now: () => Date;
-  private readonly runner: (
-    schedule: StoredSchedule,
-    runId: string,
-  ) => Promise<ScheduleExecutionResult>;
+  private readonly runner: ScheduleRunner;
   private readonly runningScheduleIds = new Set<string>();
   /** Fork (docs/pause.md): one-time runs that fell due while their chat was paused. */
   private readonly owedRuns = new Set<string>();
   private readonly heartbeatStops = new Map<string, () => Promise<void>>();
   private readonly liveHeartbeatListeners = new Set<() => void>();
+  /** Due heartbeats that wait for a running turn, and when that turn may be offered them again. */
+  private readonly waitingForTurn = new Map<string, number>();
   private recovering = false;
   private recovery: Promise<void> | null = null;
   private dispatchReady: ReturnType<typeof createDispatchReadiness> | null =
@@ -524,6 +577,9 @@ export class ScheduleService {
 
   private handleStoreChange(schedule: StoredSchedule, change: "write" | "delete"): void {
     this.syncHeartbeat(schedule, change);
+    if (change === "delete" || schedule.status !== "active") {
+      this.waitingForTurn.delete(schedule.id);
+    }
     if (schedule.target.type !== "agent") return;
     for (const listener of Array.from(this.liveHeartbeatListeners)) {
       listener();
@@ -718,10 +774,42 @@ export class ScheduleService {
         return schedule;
       }
       completed = true;
-      return completeSchedule(schedule, now);
+      return this.completeForGoneAgent(schedule, agentId, now);
     });
     requireSchedule(updated, scheduleId);
     return completed;
+  }
+
+  /** Ends a heartbeat whose agent is gone. A run that was due leaves a failed run behind. */
+  private completeForGoneAgent(
+    schedule: StoredSchedule,
+    agentId: string,
+    now: Date,
+  ): StoredSchedule {
+    const completed = completeSchedule(schedule, now);
+    const { nextRunAt } = schedule;
+    if (!nextRunAt || new Date(nextRunAt).getTime() > now.getTime()) return completed;
+    const missedRun = this.failUnsentRun(schedule.id, agentId, {
+      id: randomUUID(),
+      scheduledFor: nextRunAt,
+      startedAt: now.toISOString(),
+      endedAt: now.toISOString(),
+      status: "failed",
+      agentId: null,
+      output: null,
+      error: null,
+    });
+    return { ...completed, runs: [...schedule.runs, missedRun] };
+  }
+
+  private failUnsentRun(scheduleId: string, agentId: string, run: ScheduleRun): ScheduleRun {
+    const error = `Agent ${agentId} was archived or deleted before the run was sent`;
+    this.warnOfFailedRun(scheduleId, run.id, error);
+    return { ...run, status: "failed", endedAt: this.now().toISOString(), error };
+  }
+
+  private warnOfFailedRun(scheduleId: string, runId: string, reason: string | null): void {
+    this.logger.warn({ scheduleId, runId, reason }, "Scheduled run failed");
   }
 
   async runOnce(id: string): Promise<StoredSchedule> {
@@ -738,7 +826,14 @@ export class ScheduleService {
       throw new ScheduleStateConflictError(`Schedule ${id} is already running`);
     }
     await this.runSchedule(schedule, this.now(), { manual: true });
-    return this.inspect(id);
+    const afterRun = await this.inspect(id);
+    // An agent that did not take the prompt leaves no run behind.
+    if (afterRun.runs.length === schedule.runs.length) {
+      throw new ScheduleStateConflictError(
+        `Schedule ${id} was not run: its agent is working and takes no message until it is done`,
+      );
+    }
+    return afterRun;
   }
 
   async tick(): Promise<void> {
@@ -853,24 +948,26 @@ export class ScheduleService {
             runId: runningRun.id,
           });
         }
-        runs[runningIndex] = {
-          ...runningRun,
-          status: "failed",
-          endedAt: now.toISOString(),
-          error: "Daemon restarted before the scheduled run completed",
-        };
-        updated = { ...updated, runs };
+        if (runningRun.agentId === null && isLastHeartbeatClaimed(updated)) {
+          runs.splice(runningIndex, 1);
+          updated = { ...updated, runs, nextRunAt: runningRun.scheduledFor };
+        } else {
+          runs[runningIndex] = {
+            ...runningRun,
+            status: "failed",
+            endedAt: now.toISOString(),
+            error: "Daemon restarted before the scheduled run completed",
+          };
+          updated = { ...updated, runs };
+        }
         dirty = true;
       }
 
-      if (
-        (updated.status === "active" || runningIndex !== -1) &&
-        shouldCompleteSchedule(updated, now)
-      ) {
+      if ((updated.status === "active" || runningIndex !== -1) && endsAtRestart(updated, now)) {
         return completeSchedule(updated, now);
       }
 
-      if (updated.status === "active") {
+      if (updated.status === "active" && !isFinalHeartbeatOwed(updated, now)) {
         const nextRunAt = nextRunAfterSlot(updated, updated.runs.at(-1)?.scheduledFor, now);
         if (nextRunAt && nextRunAt !== updated.nextRunAt) {
           updated.nextRunAt = nextRunAt;
@@ -921,8 +1018,36 @@ export class ScheduleService {
       if (record && !record.archivedAt) {
         return schedule;
       }
-      return completeSchedule(schedule, now);
+      return this.completeForGoneAgent(schedule, schedule.target.agentId, now);
     });
+  }
+
+  /**
+   * A due heartbeat never cuts a running turn short. The last one goes into the turn when the
+   * provider takes messages there. Any other keeps its slot until the turn ends, so ticks that
+   * pass meanwhile arrive as one.
+   */
+  private waitsForTurn(schedule: StoredSchedule, now: Date): boolean {
+    if (schedule.target.type !== "agent") return false;
+    const { agentId } = schedule.target;
+    if (!this.agentManager.hasInFlightRun(agentId)) return false;
+    const offerAgainAt = this.waitingForTurn.get(schedule.id);
+    if (
+      isFinalRun(schedule, now) &&
+      this.agentManager.canSteer(agentId) &&
+      now.getTime() >= (offerAgainAt ?? 0)
+    ) {
+      return false;
+    }
+    if (offerAgainAt === undefined) this.holdForTurn(schedule.id, agentId, 0);
+    return true;
+  }
+
+  private holdForTurn(scheduleId: string, agentId: string, offerAgainAt: number): void {
+    if (!this.waitingForTurn.has(scheduleId)) {
+      this.logger.info({ scheduleId, agentId }, "Heartbeat waits for the running turn");
+    }
+    this.waitingForTurn.set(scheduleId, offerAgainAt);
   }
 
   private async runSchedule(
@@ -931,6 +1056,7 @@ export class ScheduleService {
     options?: { manual?: boolean; owed?: boolean },
   ): Promise<void> {
     const manual = options?.manual === true;
+    if (!manual && this.waitsForTurn(schedule, now)) return;
     // Reserve before store I/O; persisted history cannot prove a run is still alive.
     this.runningScheduleIds.add(schedule.id);
     try {
@@ -959,6 +1085,12 @@ export class ScheduleService {
 
       try {
         const result = await this.runner(scheduleWithRun, runId);
+        if (!result) {
+          if (manual) await this.removeRun(schedule.id, runId);
+          else await this.returnSlot(scheduleWithRun, runId);
+          return;
+        }
+        this.waitingForTurn.delete(schedule.id);
         await this.finishRun({
           scheduleId: schedule.id,
           runId,
@@ -1032,9 +1164,7 @@ export class ScheduleService {
       }
 
       const scheduledFor = schedule.nextRunAt;
-      const isFinalRun =
-        schedule.maxRuns !== null && countCompletedRuns(schedule) + 1 >= schedule.maxRuns;
-      const nextRunAt = isFinalRun
+      const nextRunAt = isFinalRun(schedule, now)
         ? null
         : advanceNextRunAtPast(
             schedule.cadence,
@@ -1067,6 +1197,39 @@ export class ScheduleService {
     return claimed;
   }
 
+  private async removeRun(scheduleId: string, runId: string): Promise<void> {
+    await this.store.update(scheduleId, (schedule) => ({
+      ...schedule,
+      updatedAt: this.now().toISOString(),
+      runs: schedule.runs.filter((entry) => entry.id !== runId),
+    }));
+  }
+
+  /** The run was claimed and not sent, so it never happened: its slot is due again. */
+  private async returnSlot(claimed: StoredSchedule, runId: string): Promise<void> {
+    const { target } = claimed;
+    if (target.type !== "agent") return;
+    const offerAgainAt = this.now().getTime() + STEER_RETRY_MS;
+    this.holdForTurn(claimed.id, target.agentId, offerAgainAt);
+    await this.store.update(claimed.id, (schedule) => {
+      const run = schedule.runs.find((entry) => entry.id === runId);
+      if (schedule.status === "completed") {
+        // The agent went away while the prompt was on offer, so there is no slot to go back to.
+        const runs = schedule.runs.map((entry) =>
+          entry.id === runId ? this.failUnsentRun(claimed.id, target.agentId, entry) : entry,
+        );
+        return { ...schedule, updatedAt: this.now().toISOString(), runs };
+      }
+      const isUntouched = schedule.status === "active" && schedule.nextRunAt === claimed.nextRunAt;
+      return {
+        ...schedule,
+        ...(run && isUntouched ? { nextRunAt: run.scheduledFor } : {}),
+        updatedAt: this.now().toISOString(),
+        runs: schedule.runs.filter((entry) => entry.id !== runId),
+      };
+    });
+  }
+
   private async appendRunningRun(
     scheduleId: string,
     runningRun: ScheduleRun,
@@ -1089,6 +1252,9 @@ export class ScheduleService {
     targetGone: boolean;
     manual: boolean;
   }): Promise<void> {
+    if (params.status === "failed") {
+      this.warnOfFailedRun(params.scheduleId, params.runId, params.error);
+    }
     // A Stop can delete the schedule while its already launched turn is still running.
     await this.store.update(params.scheduleId, (schedule) => {
       const now = this.now();
@@ -1162,10 +1328,69 @@ export class ScheduleService {
     requireSchedule(updatedSchedule, params.scheduleId);
   }
 
+  /** Says that the agent has the prompt, so a restart does not send it again. */
+  private async recordRunSent(scheduleId: string, runId: string, agentId: string): Promise<void> {
+    await this.store.update(scheduleId, (schedule) => ({
+      ...schedule,
+      updatedAt: this.now().toISOString(),
+      runs: schedule.runs.map((run) => (run.id === runId ? { ...run, agentId } : run)),
+    }));
+  }
+
+  /**
+   * `busy`: the agent works, and neither its turn nor a new one took the prompt. Any other error is
+   * thrown: after a lost answer the agent may have the prompt, so asking again could repeat it.
+   */
+  private async sendToAgent(
+    agentId: string,
+    prompt: string,
+    caller: DaemonCaller,
+  ): Promise<"steered" | "started" | "busy"> {
+    let result: PromptDispatchResult;
+    try {
+      result = await startAgentRun(this.agentManager, agentId, prompt, this.logger, {
+        replaceRunning: false,
+        activeTurnBehavior: "steer",
+        caller,
+      });
+    } catch (error) {
+      if (error instanceof AgentTurnBusyError || error instanceof AgentTurnChangedError) {
+        return "busy";
+      }
+      throw error;
+    }
+    void takeOverOnceAccepted({
+      prompt,
+      result,
+      takeOver: () => this.agentManager.supersedePendingResume(agentId),
+    });
+    if (result.disposition !== "turn_started") return "steered";
+    await result.started;
+    return "started";
+  }
+
+  private async waitForHeartbeatTurn(agentId: string): Promise<ScheduleExecutionResult> {
+    const waitResult = await this.agentManager.waitForAgentEvent(agentId, { waitForActive: true });
+    if (waitResult.permission) {
+      throw new Error(`Scheduled agent ${agentId} is waiting for permission`);
+    }
+    if (waitResult.status === "error") {
+      throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agentId} failed`);
+    }
+    return {
+      agentId,
+      output: buildRunOutput({
+        output: null,
+        timelineText: "",
+        finalText: waitResult.lastMessage ?? "",
+      }),
+    };
+  }
+
   private async executeSchedule(
     schedule: StoredSchedule,
     runId: string,
-  ): Promise<ScheduleExecutionResult> {
+  ): Promise<ScheduleExecutionResult | null> {
     if (schedule.target.type === "agent") {
       const wrappedPrompt = formatSystemNotificationPrompt(buildScheduleFireBody(schedule, runId));
       const record = await this.agentStorage.get(schedule.target.agentId);
@@ -1183,36 +1408,12 @@ export class ScheduleService {
         caller,
         logger: this.logger,
       });
-      if (this.agentManager.hasInFlightRun(agent.id)) {
-        throw new Error(`Agent ${agent.id} already has an active run`);
-      }
-      const result = await startAgentRun(this.agentManager, agent.id, wrappedPrompt, this.logger, {
-        replaceRunning: true,
-        activeTurnBehavior: "steer",
-        caller,
-      });
-      void takeOverOnceAccepted({
-        prompt: wrappedPrompt,
-        result,
-        takeOver: () => this.agentManager.supersedePendingResume(agent.id),
-      });
-      const waitResult = await this.agentManager.waitForAgentEvent(agent.id, {
-        waitForActive: true,
-      });
-      if (waitResult.permission) {
-        throw new Error(`Scheduled agent ${agent.id} is waiting for permission`);
-      }
-      if (waitResult.status === "error") {
-        throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agent.id} failed`);
-      }
-      return {
-        agentId: agent.id,
-        output: buildRunOutput({
-          output: null,
-          timelineText: "",
-          finalText: waitResult.lastMessage ?? "",
-        }),
-      };
+      const sent = await this.sendToAgent(agent.id, wrappedPrompt, caller);
+      if (sent === "busy") return null;
+      // The rest of the turn is not this run's.
+      if (sent === "steered") return { agentId: agent.id, output: null };
+      await this.recordRunSent(schedule.id, runId, agent.id);
+      return this.waitForHeartbeatTurn(agent.id);
     }
 
     const config = schedule.target.type === "new-agent" ? schedule.target.config : null;

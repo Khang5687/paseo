@@ -76,7 +76,7 @@ Protocol 9 adds `joinWrapped` to `captureTerminal`. A draining protocol 8 worker
 When a program reads a line with echo off (sudo, ssh's password prompt, `read -s`), the phone keyboard turns into a password keyboard. The session reads that from the pty, never from the prompt text (`terminal-secret-input.ts`).
 
 - It runs `stty -a` on the pty's slave device (node-pty's `ptsName`; `-F` on Linux, `-f` on macOS). Linux reports the slave's flags through the master too, macOS does not, so both read the slave.
-- Hidden means echo off in canonical mode. Raw mode (`-icanon`) turns echo off as well: the bash and zsh line editors at the prompt, full-screen programs, and the ssh and tmux clients. Raw mode reads as "cannot tell", so a password asked on the far side of ssh or inside tmux is not seen.
+- Hidden means echo off in canonical mode. Raw mode (`-icanon`) turns echo off as well: the bash and zsh line editors at the prompt, full-screen programs, and the ssh and tmux clients. Raw mode reads as "cannot tell", so a password asked on the far side of ssh or inside tmux is not seen. sudo runs its command in a pty of its own (`use_pty`, on by default since sudo 1.9.14) and keeps the outer one raw, so a script under sudo that asks for a secret is not seen either. There the Run card goes by the question's words: "hidden", "secret", "token", "API key" (`SECRET_PROMPT` in `code-run/command.ts`).
 - A look runs only after output or input, at most twice a second, with one more look 600 ms later; an idle terminal spawns nothing. A capture (`captureTerminal`) looks first, so the Run card's answer field matches the screen it got.
 - Windows has no reading.
 

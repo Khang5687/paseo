@@ -1,0 +1,5 @@
+{
+  "pr": 783,
+  "title": "fix(omp): show what Claude says between tool calls as messages",
+  "tests": ["packages/server/src/server/agent/providers/omp/thinking-narration.test.ts"]
+}

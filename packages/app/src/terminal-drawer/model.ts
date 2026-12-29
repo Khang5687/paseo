@@ -1,5 +1,5 @@
 import type { ListTerminalsResponse } from "@getpaseo/protocol/messages";
-import { terminalNameLabel } from "@/code-run/run-name";
+import { terminalNameLabel } from "@getpaseo/protocol/command-run";
 
 export type DrawerTerminal = ListTerminalsResponse["payload"]["terminals"][number];
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { stepTogether } from "@/components/indicator-motion/step-together";
 import { isWeb } from "@/constants/platform";
+import { isAppBehind, subscribeToAppBehind } from "@/desktop/app-behind/state";
 import {
   advanceTextReveal,
   beginTextReveal,
@@ -42,6 +43,9 @@ function currentTarget(told: string, text: string, live: LiveText | undefined): 
  *
  * With `liveText`, text that arrives moves the target without a render: nothing on the screen
  * changes until the next step.
+ *
+ * Behind another Mac app nobody follows the words, so a step comes five times a second and shows
+ * all there is. Coming back shows the rest at once.
  */
 export function useRevealedText(text: string, phase: MarkdownPhase, liveText?: LiveText): string {
   const pacingSupported = isTextRevealPacingSupported();
@@ -70,7 +74,10 @@ export function useRevealedText(text: string, phase: MarkdownPhase, liveText?: L
       return;
     }
     const waitForNextStep = () => {
-      const timerId = setTimeout(onStep, msUntilNextTextRevealStep(performance.now()));
+      const timerId = setTimeout(
+        onStep,
+        msUntilNextTextRevealStep(performance.now(), isAppBehind()),
+      );
       cancelNextStepRef.current = () => clearTimeout(timerId);
     };
     const onStep = () => {
@@ -91,7 +98,9 @@ export function useRevealedText(text: string, phase: MarkdownPhase, liveText?: L
       }
       lastStepRef.current = frame.step;
 
-      const next = advanceTextReveal(stateRef.current, frame.elapsedMs);
+      const next = isAppBehind()
+        ? completeTextReveal(stateRef.current)
+        : advanceTextReveal(stateRef.current, frame.elapsedMs);
       if (next !== stateRef.current) {
         stateRef.current = next;
         forceRender((count) => count + 1);
@@ -119,7 +128,16 @@ export function useRevealedText(text: string, phase: MarkdownPhase, liveText?: L
     };
     // Text can have come between the render and this effect.
     follow();
-    return liveText?.subscribe(follow);
+    const unsubscribe = [
+      liveText?.subscribe(follow),
+      subscribeToAppBehind(() => {
+        if (isAppBehind()) return;
+        cancelNextStepRef.current?.();
+        cancelNextStepRef.current = null;
+        settle();
+      }),
+    ];
+    return () => unsubscribe.forEach((stop) => stop?.());
   }, [text, pacingSupported, phase, liveText]);
 
   useEffect(
@@ -137,6 +155,8 @@ export function useRevealedText(text: string, phase: MarkdownPhase, liveText?: L
     }
     return visibleRevealedText(stateRef.current, { streaming: true });
   }
+  // Nothing is left for the effect to reveal, which would render every arrival a second time.
+  stateRef.current = completeTextReveal(stateRef.current);
   // Painted whole as it arrives, an arrival can still end inside a closing fence.
   return phase === "streaming" ? withholdPartialClosingFence(text) : text;
 }

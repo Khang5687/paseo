@@ -113,6 +113,14 @@ describe("built-in file panels", () => {
     },
   );
 
+  it("plays video and audio of any size where they stream, and still caps PDFs", () => {
+    const streaming = filePanelCatalog([], { inlinePdf: true, streamsMedia: true });
+    const file = { kind: "binary", size: MEDIA_PREVIEW_MAX_BYTES * 50 } as const;
+    expect(panelId({ ...file, path: "clip.mp4" }, streaming)).toBe("builtin:video");
+    expect(panelId({ ...file, path: "song.mp3" }, streaming)).toBe("builtin:audio");
+    expect(panelId({ ...file, path: "report.pdf" }, streaming)).toBeNull();
+  });
+
   it("keeps a plugin panel for a media file over the cap", () => {
     const player: FilePanelCandidate = {
       id: "plugin:player/video",

@@ -8,7 +8,7 @@ import { runTitle } from "@/code-run/run-title";
 
 export interface QueueRowView {
   id: string;
-  icon: "agent" | "change_request" | null;
+  icon: "agent" | "change_request" | "command" | null;
   /** Who or what queued the message. Null for the user's own messages. */
   label: string | null;
   preview: string;
@@ -154,6 +154,13 @@ function presentSender(
   // Messages written for agents open with blank lines and markup. Run them together so the
   // two preview lines carry text.
   const preview = item.text.replace(/\s+/g, " ").trim();
+  // The title says which command and how it went; the output is for the agent.
+  if (sender.kind === "agent_message" && sender.commandEnded)
+    return {
+      icon: "command",
+      label: t("codeRun.tell.queued"),
+      preview: sender.title ?? "",
+    };
   if (sender.kind === "agent_message" && sender.ownerRelay) {
     const chat = sender.ownerRelay.agentId ? agentTitle(sender.ownerRelay.agentId) : null;
     return {

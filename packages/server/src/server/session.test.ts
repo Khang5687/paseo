@@ -630,10 +630,20 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
       existsOnDisk: vi.fn(),
       ...options.projectRegistry,
     },
-    workspaceRegistry: options.workspaceRegistry ?? {
-      listActive: async () => [],
-      get: vi.fn(),
-      list: vi.fn().mockResolvedValue([]),
+    workspaceRegistry: {
+      listProjectIds: async (workspaceIds: readonly string[]) => {
+        const projectIds = new Map<string, string | null>();
+        for (const workspaceId of workspaceIds) {
+          const workspace = await options.workspaceRegistry?.get(workspaceId);
+          if (workspace) projectIds.set(workspaceId, workspace.projectId);
+        }
+        return projectIds;
+      },
+      ...(options.workspaceRegistry ?? {
+        listActive: async () => [],
+        get: vi.fn(),
+        list: vi.fn().mockResolvedValue([]),
+      }),
     },
     workspaceLabelService: options.workspaceLabelService,
     filesystem: options.filesystem,

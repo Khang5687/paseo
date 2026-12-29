@@ -1,9 +1,9 @@
+import { formatRunDuration } from "@getpaseo/protocol/command-run";
 import { array, assert as assertProperty, constantFrom, nat, option, property } from "fast-check";
 import { describe, expect, it, test } from "vitest";
 import {
   buildRunInput,
   commandRisk,
-  formatRunDuration,
   formatRunReport,
   readRunOutput,
   readRunPrompt,
@@ -255,7 +255,32 @@ describe("resolveRunPrompt", () => {
       sudo: true,
       named: true,
     });
-    expect(resolve(["2FA key:"], undefined)).toBeNull();
+    expect(resolve(["What is your name?"], undefined)).toBeNull();
+  });
+
+  it("masks a question that says its answer is hidden or names a secret when the pty cannot tell", () => {
+    const masked = { kind: "password", sudo: false, named: false };
+    for (const line of [
+      "Paste that password (hidden):",
+      "Google client secret (hidden):",
+      "Paste the address (hidden): ",
+      "Copy it from Bitwarden again and paste it once more (hidden):",
+      "ElevenLabs API key:",
+      "2FA key:",
+      "Paste your token (it will not be shown) >",
+    ])
+      expect(resolve([line], undefined), line).toEqual(masked);
+  });
+
+  it("keeps ordinary lines that mention a secret visible", () => {
+    for (const line of [
+      "password saved root-only in /etc/offsite-backup/restic-password; both pastes match",
+      "Google client ID (ends .apps.googleusercontent.com):",
+      "Address of the SECOND Google account (the one with the 5 TB plan):",
+      "3 hidden files skipped",
+    ])
+      expect(resolve([line], undefined), line).toBeNull();
+    expect(resolve(["Overwrite the token? [y/N]:"], undefined)).toEqual({ kind: "confirm" });
   });
 });
 

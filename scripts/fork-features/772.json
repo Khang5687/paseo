@@ -1,0 +1,11 @@
+{
+  "pr": 772,
+  "title": "feat(app): a subagent's message box says who gets the message",
+  "tests": [
+    "packages/app/src/composer/message-hint.browser.test.ts",
+    "packages/app/src/dictation/store.test.ts",
+    "packages/app/src/panels/agent-tracks-order.browser.test.tsx",
+    "packages/app/src/subagents/parent/recipient.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/subagent-recipient.spec.ts"]
+}

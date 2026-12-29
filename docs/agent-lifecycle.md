@@ -21,6 +21,7 @@ Cross-cutting invariants for agent state, recovery, residency, parentage, settle
 - **Delivery and queue invariants:** Messages persist with a receipt before provider dispatch (cap 100 per recipient). One ordered queue per recipient prevents overtaking. Direct human `steer` or `interrupt` runs immediately without sweeping queued rows, except in a chat that [compacts](#compaction). Stop holds admitted messages until reopened by a direct non-command prompt, a new message, or Send now. Out-of-band slash commands run alone without ending the turn.
 - **Provider switches and compatibility:** `agent.provider.switch.request` sends no prompt. A pending permission always blocks the switch. A running turn blocks it unless the caller requests an interrupt, which waits for target availability (not a Stop, does not hold the queue). A queued `send_agent_message_request` with `providerSwitch` (`activeTurnBehavior: "queue"`) splits the queue around the switch. Shutdown sends nothing new (waits only for in-flight dispatches). Hosts without `agentActiveTurnBehaviors` read an agent sender's `steer` as `queue`. Hosts without `nonAgentMessageQueue` refuse non-agent `queue` before sending.
 - **Provider-managed children:** Providers own their native runtime; Paseo records a row only for tracking and archive cascade. Do not treat provider thread IDs as Paseo agent IDs.
+- **Heartbeats and running turns:** A due heartbeat never replaces a turn and never fails because of one. Its last run steers into the turn, or waits for the end when the provider takes no steer; any other run waits. The due slot in the schedule file is the only record of the wait, so an owed last run also outlives a restart and its expiry.
 
 ## Background visibility
 
@@ -324,7 +325,7 @@ A child row keeps its own status, actions, and pin. It follows its parent's row:
 Every thread row in the sidebar carries its subagents behind one fold row ("3 subagents"), folded by default. Unfolding is remembered per thread in the sidebar's persisted collapse state (`expandedThreadKeys`); there is no global toggle. The count covers three kinds of children, all derived from state the client already holds:
 
 - Same-workspace Paseo subagents (and their descendants), using the root rule from [Workspace status and child rows](#workspace-status-and-child-rows): an agent whose parent shares its workspace has no row of its own, so it shows here (`packages/app/src/subagents/thread-children.ts`). Tapping opens it as an agent tab.
-- Provider subagents of any agent in the workspace. They are read-only rows; tapping opens their transcript tab in the thread's workspace. The sidebar issues no list request of its own: a provider subagent shows once its parent has been listed (the subagents track lists the agent you open, and reconnects re-list it) or once the daemon announced it live. A thread whose parent you have not opened since the app started shows only the provider subagents that started meanwhile.
+- Provider subagents of any agent in the workspace. They are read-only rows; tapping opens their transcript tab in the thread's workspace. The sidebar issues no list request of its own: a provider subagent shows once its parent has been listed (the subagents track lists the agent you open, its open list each row's agent, and reconnects re-list them) or once the daemon announced it live. A thread whose parent you have not opened since the app started shows only the provider subagents that started meanwhile.
 - Subagent workspace rows nested under this one. They fold with the thread instead of rendering as indented rows.
 
 Detached children have no parent label, so they are top-level rows like any other agent.
@@ -419,7 +420,8 @@ not act on takes room of its own above the message box, so do not add a second l
 
 - **Your messages** (what you typed, and what a hidden chat passed on for you) have the first pill
   of the row, before open questions and waiting commands: further along, a long pill pushes them out
-  of sight and you miss that they wait. One waiting message shows its words ("Next: ..."), more
+  of sight and you miss that they wait. Only a subagent's pill back to its parent stands before
+  them. One waiting message shows its words ("Next: ..."), more
   show their number. A held queue says "Paused · N" there, so you see it without opening the list.
 - **Notes for the agent** are the rest: what scripts and plugins send in your name, agent
   messages, finish notifications, change-request updates. They are a quiet group under your messages
@@ -457,10 +459,35 @@ phone's and a computer's size, and `packages/app/e2e/browser/queue-controls.spec
 real host. By hand, start a long turn, queue two messages and send a finish notice from another
 agent: you see one pill with "2 queued", and the notice under your messages in its list.
 
+### A subagent's message box
+
+A subagent's chat looks like any other, so people write to it by mistake. Its box therefore says who
+gets the message (`packages/app/src/subagents/parent/`): in the hint of the empty box, and on a line
+at the top that stays while you type or speak. The box also has a frame color of its own
+(`subagentFrame`), which nothing else in the composer uses. All of it hangs on the parent label, so
+a main agent's box is untouched, and a detached subagent's box too.
+
+The line ends with a button that moves the unsent message to the direct parent's box, under what
+waits there, and opens that chat. It sends nothing, and Undo puts both boxes back. What to keep:
+
+- A photo still loading and a voice text still being written belong to the message, so the move
+  waits for them. When one fails, nothing moves.
+- No button while the parent is archived or its host is away; the line stays.
+- The host's copy of a photo (`uploadId`) belongs to one chat's draft and is deleted with it, so it
+  never moves: the other box uploads its own.
+- Quotes belong to a workspace, not to a draft, so they move only when the parent is in another one.
+  Review comments cannot move, so a message with those stays.
+- A parent on another host cannot read files uploaded to this one, so such a message stays and the
+  app says why.
+- After Undo, words written in the parent's box since the move stay there, and the subagent's box
+  gets its copy back.
+
 ### The subagents track
 
 The popover opens 6 px above the pill and starts with a small gray title row repeating the pill's text ("Subagents · 1 working"), so it reads as the pill's own list; the sheet shows the panel title in its header instead.
 
 Provider subagents are child executions owned by Claude, Codex, OpenCode, or OMP (its `task` tool, `packages/server/src/server/agent/providers/omp/subagent-index.ts`).
+
+A row's gray line starts with the subagents that subagent has itself, "3 subagents, 2 working". It counts with `useSubagentsForParent`, the hook of the pill in that subagent's own chat, so the two agree: direct ones only, on every host, without hidden ones. The app learns a provider's subagents only from a list request, so an open list sends one per row whose host has not answered yet. That request is `storedOnly`: the host answers from the history it holds and never starts the agent's program. A host without `providerSubagentsStoredOnly` is asked only about agents that are open there, and the reconnect catch-up (`resyncProviderSubagents`) follows the same rule for a parent known only from a row.
 
 After Detach the user stays in the parent chat; a toast offers to open the detached one.

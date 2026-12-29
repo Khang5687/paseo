@@ -25,10 +25,22 @@ function estimateWidth(text: string, fontSize: number): number {
  * longer one, and the box hides its second line.
  */
 export function phoneMessageHint(t: TFunction, screenWidth: number, fontSize: number): string {
+  return longestThatFits(screenWidth, fontSize, [
+    t("composer.placeholders.mobile"),
+    t("composer.placeholders.mobileShort"),
+    t("composer.placeholders.fallback"),
+  ]);
+}
+
+/** The same for a subagent's box, which says so. Its name is on the line above the text. */
+export function phoneSubagentHint(t: TFunction, screenWidth: number, fontSize: number): string {
+  return longestThatFits(screenWidth, fontSize, [
+    t("subagents.recipient.hintUnnamed"),
+    t("composer.placeholders.fallback"),
+  ]);
+}
+
+function longestThatFits(screenWidth: number, fontSize: number, hints: [string, ...string[]]) {
   const room = screenWidth - BESIDE_HINT;
-  const fits = (hint: string) => estimateWidth(hint, fontSize) <= room;
-  const whole = t("composer.placeholders.mobile");
-  if (fits(whole)) return whole;
-  const short = t("composer.placeholders.mobileShort");
-  return fits(short) ? short : t("composer.placeholders.fallback");
+  return hints.find((hint) => estimateWidth(hint, fontSize) <= room) ?? hints[hints.length - 1]!;
 }

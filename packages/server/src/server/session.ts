@@ -224,6 +224,9 @@ import type { ForkUpdatesService } from "./fork-updates/service.js";
 import { ForkUpdatesSession } from "./fork-updates/session.js";
 import type { ScriptJobs } from "./agent/script-jobs/index.js";
 import { ScriptJobsSession } from "./agent/script-jobs/session.js";
+import { RunTellsSession } from "./agent/run-tells/session.js";
+import type { RunTells } from "./agent/run-tells/index.js";
+import type { RunEnds } from "../terminal/run-ends.js";
 import { SpendSession } from "./spend/session.js";
 import { HiddenChatsSession } from "./hidden-chats/session.js";
 import {
@@ -354,6 +357,7 @@ import {
   type SpeechModelsSessionOptions,
 } from "./session/speech/speech-models-session.js";
 import type { FileObserver } from "./file-explorer/observer.js";
+import type { SmallCopies } from "./small-copies/index.js";
 import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { WorkspaceFilesSession } from "./session/files/workspace-files-session.js";
 import { AgentConfigSession } from "./session/agent-config/agent-config-session.js";
@@ -797,6 +801,8 @@ export interface SessionOptions {
   archiveHeads?: ArchiveHeads;
   /** The daemon's live heartbeats collection, owned by the WebSocket server and shared by every session. */
   liveHeartbeats: LiveHeartbeatsBackend;
+  /** The daemon's small video copies, owned by the WebSocket server. A session without them offers none. */
+  smallCopies?: SmallCopies;
   /** The daemon's file observer, owned by bootstrap and shared by every session. */
   workspaceFileObserver: FileObserver;
   /** The daemon's project config store, owned by bootstrap and shared by every session. */
@@ -819,6 +825,8 @@ export interface SessionOptions {
   forkUpdates?: ForkUpdatesService;
   /** Fork-only: jobs scripts register on agents (docs/script-jobs.md). */
   scriptJobs?: ScriptJobs;
+  /** Fork-only: "Tell the agent when it ends" on a Run box (docs/run-tells.md). */
+  runTells?: { service: RunTells; runEnds: RunEnds | null };
   /** Fork-only: each chat's spend, the spend warning, and Pause (docs/spend.md). */
   spendTracker?: SpendTracker;
   /**
@@ -1199,6 +1207,18 @@ export class Session {
     );
   }
 
+  private createRunTellsSession(runTells: SessionOptions["runTells"]): RunTellsSession | null {
+    if (!runTells) return null;
+    return new RunTellsSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      runTells: runTells.service,
+      runEnds: runTells.runEnds,
+      permissions: () => this.getPermissions(),
+      requestSignal: () => this.delivery.requestSignal,
+      resolveAgentId: (identifier) => this.resolveAgentIdentifier(identifier),
+    });
+  }
+
   private createScriptJobsSession(scriptJobs: ScriptJobs | undefined): ScriptJobsSession | null {
     if (!scriptJobs) return null;
     return new ScriptJobsSession(
@@ -1373,6 +1393,7 @@ export class Session {
   private readonly fileSendSession: FileSendSession | null;
   private readonly forkUpdatesSession: ForkUpdatesSession | null;
   private readonly scriptJobsSession: ScriptJobsSession | null;
+  private readonly runTellsSession: RunTellsSession | null;
   private readonly spendSession: SpendSession | null;
   private readonly hiddenChatsSession: HiddenChatsSession;
   /** Fork-only (docs/hidden-chats.md): what this socket may see. The owner's app sees all. */
@@ -1469,6 +1490,7 @@ export class Session {
       fileSend,
       forkUpdates,
       scriptJobs,
+      runTells,
       spendTracker,
       usageStore,
       usageTaps,
@@ -1596,6 +1618,7 @@ export class Session {
       paseoHome,
       daemonState: this.daemonState,
       fileObserver: this.workspaceFileObserver,
+      smallCopies: options.smallCopies,
       logger: this.sessionLogger,
     });
     this.fileCopiesSession = this.createFileCopiesSession(fileCopies, paseoHome);
@@ -1603,6 +1626,7 @@ export class Session {
     this.fileSendSession = this.createFileSendSession(fileSend);
     this.forkUpdatesSession = this.createForkUpdatesSession(forkUpdates);
     this.scriptJobsSession = this.createScriptJobsSession(scriptJobs);
+    this.runTellsSession = this.createRunTellsSession(runTells);
     this.spendSession = this.createSpendSession(options, spendTracker);
     this.hiddenChatsSession = new HiddenChatsSession({
       emit: (msg, source) => this.emitForSource(msg, source),
@@ -2003,6 +2027,8 @@ export class Session {
         this.scriptRuntimeStore?.subscribe(listener) ?? (() => {}),
       getClientBufferedAmount: (source) => this.getTransportBufferedAmount(source),
       runLogDir: join(this.paseoHome, "command-runs"),
+      onClosing: (terminalId) => runTells?.runEnds?.noteClosing(terminalId),
+      onInput: (terminalId, data) => runTells?.runEnds?.noteInput(terminalId, data),
     });
     this.agentDirectory = new AgentDirectory({
       manager: this.agentManager,
@@ -3626,18 +3652,14 @@ export class Session {
   private async listWorkspaceProjectKeys(
     workspaceIds: readonly string[],
   ): Promise<Map<string, string | null>> {
-    const uniqueWorkspaceIds = [...new Set(workspaceIds)];
-    const workspaces = await Promise.all(
-      uniqueWorkspaceIds.map((workspaceId) => this.workspaceRegistry.get(workspaceId)),
-    );
-    const validWorkspaces = workspaces.filter(
-      (workspace): workspace is PersistedWorkspaceRecord => workspace !== null,
-    );
+    const keysByWorkspaceId = await this.workspaceRegistry.listProjectIds([
+      ...new Set(workspaceIds),
+    ]);
     const uniqueProjectIds = [
       ...new Set(
-        validWorkspaces
-          .map((workspace) => workspace.projectId)
-          .filter((projectId): projectId is string => projectId !== null),
+        [...keysByWorkspaceId.values()].filter(
+          (projectId): projectId is string => projectId !== null,
+        ),
       ),
     ];
     const projects = await Promise.all(
@@ -3646,12 +3668,9 @@ export class Session {
     const validProjectIds = new Set(
       uniqueProjectIds.filter((_, index) => projects[index] !== null),
     );
-    const keysByWorkspaceId = new Map<string, string | null>();
-    for (const workspace of validWorkspaces) {
-      if (workspace.projectId === null) {
-        keysByWorkspaceId.set(workspace.workspaceId, null);
-      } else if (validProjectIds.has(workspace.projectId)) {
-        keysByWorkspaceId.set(workspace.workspaceId, workspace.projectId);
+    for (const [workspaceId, projectId] of keysByWorkspaceId) {
+      if (projectId !== null && !validProjectIds.has(projectId)) {
+        keysByWorkspaceId.delete(workspaceId);
       }
     }
     return keysByWorkspaceId;
@@ -5265,6 +5284,8 @@ export class Session {
     switch (msg.type) {
       case "file_explorer_request":
         return this.workspaceFilesSession.handleFileExplorerRequest(msg, source);
+      case "fs.file.get_small_copy.request":
+        return this.workspaceFilesSession.handleFileGetSmallCopyRequest(msg);
       case "fs.file.subscribe.request":
         return this.workspaceFilesSession.handleFileSubscribeRequest(msg, this.delivery);
       case "fs.file.unsubscribe.request":
@@ -5305,6 +5326,7 @@ export class Session {
       this.fileCopiesSession?.dispatch(msg, source) ??
       this.forkUpdatesSession?.dispatch(msg, source) ??
       this.scriptJobsSession?.dispatch(msg, source) ??
+      this.runTellsSession?.dispatch(msg, source) ??
       this.spendSession?.dispatch(msg, source) ??
       this.hiddenChatsSession.dispatch(msg, source) ??
       this.usageStoreSession?.dispatch(msg, source) ??
@@ -9096,21 +9118,14 @@ export class Session {
       if (activePlacementsByWorkspaceId) {
         return prefiltered;
       }
-      const uniqueWorkspaceIds = [
-        ...new Set(
-          prefiltered.map((agent) => agent.workspaceId).filter((id): id is string => Boolean(id)),
-        ),
-      ];
-      const placements = await Promise.all(uniqueWorkspaceIds.map((id) => getPlacement(id)));
-      const validWorkspaceIds = new Set(
-        uniqueWorkspaceIds.filter((_, index) => {
-          const placement = placements[index];
-          return placement !== null && (includeProjectless || placement.project !== null);
-        }),
+      const projectKeysByWorkspaceId = await this.listWorkspaceProjectKeys(
+        prefiltered.map((agent) => agent.workspaceId).filter((id): id is string => Boolean(id)),
       );
-      return prefiltered.filter(
-        (agent) => agent.workspaceId !== undefined && validWorkspaceIds.has(agent.workspaceId),
-      );
+      return prefiltered.filter((agent) => {
+        if (!agent.workspaceId) return false;
+        const projectKey = projectKeysByWorkspaceId.get(agent.workspaceId);
+        return projectKey !== undefined && (includeProjectless || projectKey !== null);
+      });
     }
 
     const matched: AgentDirectoryCandidate[] = [];
@@ -12151,15 +12166,25 @@ export class Session {
 
   /**
    * Provider children are part of their parent's history: a stored parent, archived or not, is
-   * read without resuming its provider.
+   * read without resuming its provider. `storedOnly` fails when that history is not held, where
+   * the default resumes the provider to import it.
    */
-  private async loadProviderSubagentParent(parentAgentId: string): Promise<void> {
-    const source = await loadAgentHistory(parentAgentId, {
-      agentManager: this.agentManager,
-      agentStorage: this.agentStorage,
-      logger: this.sessionLogger,
-      purpose: "history",
-    });
+  private async loadProviderSubagentParent(
+    parentAgentId: string,
+    options?: { storedOnly: boolean },
+  ): Promise<void> {
+    const source = options?.storedOnly
+      ? await findStoredAgentHistory(parentAgentId, {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+        })
+      : await loadAgentHistory(parentAgentId, {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+          logger: this.sessionLogger,
+          purpose: "history",
+        });
+    if (!source) throw new Error("No stored history");
     if (source.kind === "stored" && source.record.internal) {
       throw new Error(`Unknown agent '${parentAgentId}'`);
     }
@@ -12169,7 +12194,9 @@ export class Session {
     msg: Extract<SessionInboundMessage, { type: "agent.provider_subagents.list.request" }>,
   ): Promise<void> {
     try {
-      await this.loadProviderSubagentParent(msg.parentAgentId);
+      await this.loadProviderSubagentParent(msg.parentAgentId, {
+        storedOnly: msg.storedOnly === true,
+      });
       this.emit({
         type: "agent.provider_subagents.list.response",
         payload: {
@@ -13208,6 +13235,11 @@ export class Session {
     }
     const agentId = resolved.agentId;
     try {
+      // The host tells the agent about this run itself, and knows better how it ended.
+      if (await this.agentManager.tellsAgentOfRun(agentId, msg.runId)) {
+        respond(agentId, true, false, null);
+        return;
+      }
       const result = await this.agentManager.recordOwnerTodoRun(agentId, {
         todoId: msg.todoId,
         label: msg.label,

@@ -1,4 +1,4 @@
-import { codeRunFenceHash } from "./run-name";
+import { codeRunFenceHash } from "@getpaseo/protocol/command-run";
 
 const SEPARATOR = "\u0000";
 

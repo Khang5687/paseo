@@ -95,18 +95,24 @@ const CONTROL_CHARACTERS =
 
 /**
  * The end of a run's output for its message: control codes removed, blank lines at both ends
- * dropped, the last `TODO_RUN_TAIL_LINES` lines, then at most `TODO_RUN_TAIL_BYTES` bytes, cut
- * from the front so the end stays whole.
+ * dropped, the last lines, then at most so many bytes (`TODO_RUN_TAIL_LINES` and
+ * `TODO_RUN_TAIL_BYTES` unless the caller sets its own), cut from the front so the end stays whole.
  */
-export function todoRunTail(lines: readonly string[]): string[] {
+export function todoRunTail(
+  lines: readonly string[],
+  limit: { lines: number; bytes: number } = {
+    lines: TODO_RUN_TAIL_LINES,
+    bytes: TODO_RUN_TAIL_BYTES,
+  },
+): string[] {
   const clean = lines.map((line) => line.replace(CONTROL_CHARACTERS, "").trimEnd());
   let start = 0;
   let end = clean.length;
   while (start < end && clean[start] === "") start += 1;
   while (end > start && clean[end - 1] === "") end -= 1;
-  const tail = clean.slice(Math.max(start, end - TODO_RUN_TAIL_LINES), end);
+  const tail = clean.slice(Math.max(start, end - limit.lines), end);
   const kept: string[] = [];
-  let budget = TODO_RUN_TAIL_BYTES;
+  let budget = limit.bytes;
   for (let index = tail.length - 1; index >= 0; index -= 1) {
     const line = tail[index];
     // Each kept line costs its bytes plus the newline that joins it.
@@ -193,7 +199,7 @@ export function formatTodoRunMessage(message: TodoRunMessage): string {
 }
 
 /** A fence longer than any run of backticks in its body, so nothing in the body closes it. */
-function fenced(language: string, body: string): string {
+export function fenced(language: string, body: string): string {
   let longest = 0;
   for (const run of body.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
   const fence = "`".repeat(Math.max(3, longest + 1));

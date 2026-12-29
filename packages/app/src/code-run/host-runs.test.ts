@@ -9,10 +9,15 @@ import {
 } from "fast-check";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ListTerminalsResponse } from "@getpaseo/protocol/messages";
-import { hashCode } from "./command";
+import {
+  commandHash,
+  formatRunName,
+  hashCode,
+  parseRunName,
+  terminalNameLabel,
+} from "@getpaseo/protocol/command-run";
 import { adoptHostRun, pickHostRun, readHostRuns } from "./host-runs";
 import { codeRunKey, fenceHashOfKey } from "./run-key";
-import { commandHash, formatRunName, parseRunName, terminalNameLabel } from "./run-name";
 import {
   migrateCodeRuns,
   rememberCodeRun,

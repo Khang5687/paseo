@@ -5,6 +5,8 @@ export {
   createPromptLanguage,
   hasPromptCommandCandidate,
   insertPromptCompletion,
+  mapFileMentions,
+  mentionsFile,
   promptCompletion,
   type PromptCommand,
   type PromptCommands,

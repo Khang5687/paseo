@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, type ReactNode, type Ref, type RefObject } from "react";
+import { useCallback, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import {
   Text,
   View,
@@ -37,6 +37,8 @@ function keepEditorFocused(event: PointerEvent) {
  */
 function framePressProps(
   focusText: (() => void) | undefined,
+  /** A phone's touch event does not say whose handler it asks. */
+  frame: RefObject<View | null>,
   /** Outlives a render between the finger's down and up. */
   touchStart: RefObject<{ x: number; y: number } | null>,
 ): ViewProps {
@@ -48,8 +50,7 @@ function framePressProps(
       event.preventDefault();
       focusText();
     },
-    onStartShouldSetResponder: (event: GestureResponderEvent) =>
-      event.target === event.currentTarget,
+    onStartShouldSetResponder: (event: GestureResponderEvent) => event.target === frame.current,
     onResponderGrant: (event) => {
       touchStart.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
     },
@@ -83,6 +84,7 @@ export function ComposerInputPresentation({
   inputWrapperRef,
   inputWrapperStyle,
   inputPointerEvents,
+  recipientLine,
   attachmentSlot,
   showFullscreenButton,
   onEnter,
@@ -100,9 +102,11 @@ export function ComposerInputPresentation({
   toolbar: ReactNode;
   error: ReactNode;
   onExit: () => void;
-  inputWrapperRef: Ref<View>;
+  inputWrapperRef: RefObject<View | null>;
   inputWrapperStyle: ViewProps["style"];
   inputPointerEvents: ViewProps["pointerEvents"];
+  /** Who gets the message, above everything else in the box. */
+  recipientLine: ReactNode;
   attachmentSlot: ReactNode;
   showFullscreenButton: boolean;
   onEnter: () => void;
@@ -117,7 +121,10 @@ export function ComposerInputPresentation({
   const { isActiveComposer } = useComposerKeyboardScope();
   const exitScopeRef = useComposerFullscreenExit(fullscreen && isActiveComposer, onExit);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const framePress = useMemo(() => framePressProps(onPressFrame, touchStartRef), [onPressFrame]);
+  const framePress = useMemo(
+    () => framePressProps(onPressFrame, inputWrapperRef, touchStartRef),
+    [inputWrapperRef, onPressFrame],
+  );
   const glyphSize = iconSizeFor("md")[controlSizing];
   const railOffset = resolveGlyphRailOffset({
     controlSize: TOOLBAR_CONTROL_SIZES[controlSizing],
@@ -173,6 +180,7 @@ export function ComposerInputPresentation({
           {...framePress}
         >
           {fullscreen ? null : resizeGrip}
+          {recipientLine}
           {attachmentSlot}
           <View style={fullscreen ? styles.fullscreenTextSurface : styles.inlineTextSurface}>
             {surface}

@@ -354,6 +354,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "features.messageSearch",
       "features.messageSearchCopies",
       "features.directorySuggestionsIncludeIgnored",
+      "features.fileRangeReads",
       "features.fsDirectorySubscriptions",
       "features.agentUnarchive",
       "features.agentCloseSearch",
@@ -371,6 +372,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "features.runResultAdd",
       "features.saveBeforeArchive",
       "features.scriptJobs",
+      "features.runTells",
       "features.spend",
       "features.hiddenChats",
       "features.ownerRelay",
@@ -398,6 +400,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "payload.kind=upsert.agent.ownerTodos",
       "payload.kind=upsert.agent.runResults.command",
       "payload.kind=upsert.agent.runResults.stopped",
+      "payload.kind=upsert.agent.runTells.told",
       "payload.kind=upsert.agent.todoProgress",
       "payload.kind=upsert.agent.pausedAt",
       "payload.kind=upsert.agent.pausedBy",
@@ -588,6 +591,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
     paths: ["attachmentRefs", "hiddenFromAgents"],
   },
   { direction: "inbound", type: "directory_suggestions_request", paths: ["includeIgnored"] },
+  { direction: "inbound", type: "file_explorer_request", paths: ["range", "smallCopy"] },
   { direction: "inbound", type: "create_terminal_request", paths: ["ownerAgentId"] },
 ];
 

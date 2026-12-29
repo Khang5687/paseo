@@ -8,6 +8,7 @@ import type {
   UserMessageAuthorSchema,
 } from "./messages.js";
 import type { ProviderInstanceSettingsSnapshot } from "./provider-config.js";
+import type { CommandEnd } from "./run-tells/schemas.js";
 import type { z } from "zod";
 
 export type AgentProvider = string;
@@ -366,6 +367,8 @@ export type ToolCallDetail =
       label?: string;
       text?: string;
       icon?: ToolCallIconName;
+      /** The parts of a `command_ended` notice (docs/run-tells.md). */
+      commandEnd?: CommandEnd;
     }
   | {
       type: "plan";

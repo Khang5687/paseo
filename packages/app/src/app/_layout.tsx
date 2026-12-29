@@ -143,6 +143,7 @@ import { AndroidBackToLastPlace } from "@/navigation/visit-history/android-back"
 import { VisitHistoryHost } from "@/navigation/visit-history/host";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { AgentNavigationListener } from "@/desktop/agent-navigation";
+import { AppBehindListener } from "@/desktop/app-behind/listener";
 import { EditCommandListener } from "@/desktop/edit-command-listener";
 import { LegacyAgentSkillsMigration } from "@/agent-skills/legacy-migration";
 import { legacyFavoriteProfileMigration } from "@/agent-profiles/migration";
@@ -998,6 +999,7 @@ function AppShell() {
           <OpenProjectListener />
           <AgentNavigationListener />
           <EditCommandListener />
+          <AppBehindListener />
           <AppContainer chromeEnabled={shouldShowAppChrome}>
             <WorkspaceRouteNavigationBridge />
             <RootStack />

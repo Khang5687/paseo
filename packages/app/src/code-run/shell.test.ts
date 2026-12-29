@@ -1,9 +1,9 @@
+import { runTitle } from "@getpaseo/protocol/command-run";
 import { spawn } from "node:child_process";
 import { asyncProperty, assert as assertProperty, constantFrom, array } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createNativeHeadlessTerminal } from "@/terminal/native-renderer/headless-terminal-state";
 import { buildRunInput, readRunOutput, type RunOutput } from "./command";
-import { runTitle } from "./run-name";
 
 // What a command typed by the Run card does in a real shell. `script` (util-linux) gives bash a
 // terminal to live in; macOS ships another `script`, so these run on Linux.

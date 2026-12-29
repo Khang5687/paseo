@@ -102,6 +102,9 @@ export function agentSocketRefusal(
   view: Pick<SocketAgentView, "hides" | "isAgentFacing">,
 ): { error: string; code: string } | null {
   if (!view.isAgentFacing()) return null;
+  // The message it leads to says that the owner's Run box asked for it (docs/run-tells.md).
+  if (msg.type === "agent.run_tell.set.request")
+    return { error: OWNER_ONLY, code: "access_denied" };
   // A workspace create carries its first agent's create inside it.
   const agent = "agent" in msg ? msg.agent : undefined;
   const refused = createRefusal(msg, view) ?? createRefusal(agent, view);

@@ -1,6 +1,6 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ListTerminalsResponse } from "@getpaseo/protocol/messages";
-import { commandHash, parseRunName, type RunName } from "./run-name";
+import { commandHash, parseRunName, type RunName } from "@getpaseo/protocol/command-run";
 import { rememberCodeRun, useCodeRunStore } from "./store";
 
 type ListedTerminal = ListTerminalsResponse["payload"]["terminals"][number];

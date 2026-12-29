@@ -180,6 +180,7 @@ const INBOUND_PERMISSION = {
   file_explorer_request: "workspace.read",
   "forge.search.request": "workspace.read",
   "fs.directory.subscribe.request": "workspace.read",
+  "fs.file.get_small_copy.request": "workspace.read",
   "fs.entry.create.request": "workspace.write",
   "fs.entry.delete.request": "workspace.write",
   "fs.entry.duplicate.request": "workspace.write",
@@ -341,6 +342,8 @@ const INBOUND_PERMISSION = {
   // Fork-only. Scripts register their long jobs on an agent (docs/script-jobs.md).
   "agent.script_job.start.request": "workspace.write",
   "agent.script_job.end.request": "workspace.write",
+  "agent.run_tell.set.request": "workspace.write",
+  "terminal.run.wait_end.request": "workspace.read",
   // Fork-only. Spend per chat and Pause (docs/spend.md).
   "spend.get_report.request": "workspace.read",
   "agent.pause.set.request": ["workspace.write", "hub.execute"],
@@ -572,6 +575,7 @@ const OUTBOUND_PERMISSION = {
   file_explorer_response: "workspace.read",
   "forge.search.response": "workspace.read",
   "fs.directory.subscribe.response": "workspace.read",
+  "fs.file.get_small_copy.response": "workspace.read",
   "fs.directory.update": "workspace.read",
   "fs.entry.create.response": "workspace.write",
   "fs.entry.delete.response": "workspace.write",
@@ -745,6 +749,8 @@ const OUTBOUND_PERMISSION = {
   "fork.updates.status.response": "workspace.write",
   "agent.script_job.start.response": "workspace.write",
   "agent.script_job.end.response": "workspace.write",
+  "agent.run_tell.set.response": "workspace.write",
+  "terminal.run.wait_end.response": "workspace.read",
   "spend.get_report.response": "workspace.read",
   "agent.pause.set.response": ["workspace.write", "hub.execute"],
   "agent.hidden.set.response": ["workspace.write", "hub.execute"],

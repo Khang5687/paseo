@@ -1,7 +1,7 @@
 import type { PluginTerminalSnapshot } from "@getpaseo/plugin";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { TerminalsChanged } from "@getpaseo/protocol/messages";
-import { terminalNameLabel } from "@/code-run/run-name";
+import { terminalNameLabel } from "@getpaseo/protocol/command-run";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { entityRefs } from "./refs";
 import type { PluginTerminalsSource } from "./source";

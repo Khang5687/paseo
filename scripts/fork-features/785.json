@@ -1,0 +1,5 @@
+{
+  "pr": 785,
+  "title": "perf(app): a chat being written is saved every five seconds, not every second",
+  "tests": ["packages/app/src/runtime/replica-cache/save-pace.test.ts"]
+}

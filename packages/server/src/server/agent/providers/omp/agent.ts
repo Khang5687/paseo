@@ -176,6 +176,7 @@ import { mapOmpAdvisorMessageToToolCall } from "./advisor-message.js";
 import { renderOmpToolResultImages, splitOmpToolResultImages } from "./tool-result-images.js";
 import { handleOmpHostToolRuntimeEvent, OmpHostToolRouter } from "./host-tools.js";
 import { OmpSubagentIndex } from "./subagent-index.js";
+import { canNarrateInThinking, isNarrationEnd } from "./thinking-narration.js";
 import { OmpQuestionUi } from "./question-ui.js";
 import { OmpBackgroundJobDetails } from "./background-jobs.js";
 import { mapOmpToolDetail } from "./tool-call-mapper.js";
@@ -1236,6 +1237,8 @@ export class OmpAgentSession implements AgentSession {
       throw new Error("An OMP turn is already active");
     }
 
+    // Text of a run OMP started by itself may still wait for its block to end.
+    this.flushActiveAssistantContent(this.currentTurnIdForEvent());
     this.lastProviderActivityAt = Date.now();
     const turnId = randomUUID();
     this.live = true;
@@ -1243,7 +1246,6 @@ export class OmpAgentSession implements AgentSession {
     this.autonomousTurnId = null;
     this.turnMeter.begin(Date.now());
     this.activeAssistantMessageId = null;
-    this.activeAssistantContent.reset();
     this.activeTurnTerminalAssistantMessage = null;
     this.turnEndMessages = null;
     this.turnRecoveries = 0;
@@ -1746,6 +1748,7 @@ export class OmpAgentSession implements AgentSession {
     if (this.closed) {
       return;
     }
+    this.flushActiveAssistantContent(this.currentTurnIdForEvent());
     this.closed = true;
     this.unsubscribeRuntime?.();
     this.usagePoller.close();
@@ -3039,8 +3042,11 @@ export class OmpAgentSession implements AgentSession {
       return;
     }
     const message = event.message?.role === "assistant" ? event.message : undefined;
+    const update = event.assistantMessageEvent;
     this.emitMessageContentChunks(
-      this.activeAssistantContent.update(event.assistantMessageEvent),
+      this.activeAssistantContent.update(
+        isNarrationEnd(update) ? { ...update, narration: true } : update,
+      ),
       turnId,
       event.messageId ?? message?.responseId,
     );
@@ -3090,7 +3096,7 @@ export class OmpAgentSession implements AgentSession {
     if (event.message.role === "assistant") {
       this.flushActiveAssistantContent(turnId);
       this.activeAssistantMessageId = event.message.responseId || null;
-      this.activeAssistantContent.reset();
+      this.activeAssistantContent.begin({ holdsThinking: canNarrateInThinking(event.message.api) });
     }
   }
 

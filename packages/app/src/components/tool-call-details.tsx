@@ -17,6 +17,7 @@ import {
   buildPaseoToolDetailSections,
   type PaseoToolDetailSection,
 } from "@getpaseo/protocol/paseo-tool-presentation/index";
+import { CommandEndDetail } from "@/code-run/command-end";
 import { buildLineDiff, parseUnifiedDiff, type DiffLine } from "@/utils/tool-call-parsers";
 import { useHighlightedDiffLines } from "@/utils/diff-highlight";
 import { hasMeaningfulToolCallDetail } from "@/utils/tool-call-detail-state";
@@ -527,6 +528,7 @@ function buildDetailSections(
     return [<FetchDetailSection key="fetch" url={detail.url} result={detail.result} ds={ds} />];
   }
   if (detail.type === "plain_text") {
+    if (detail.commandEnd) return [<CommandEndDetail key="command-end" end={detail.commandEnd} />];
     if (!detail.text) return [];
     return [<ScrollablePlainTextSection key="plain-text" text={detail.text} ds={ds} />];
   }

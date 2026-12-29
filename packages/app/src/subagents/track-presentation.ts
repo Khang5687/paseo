@@ -120,6 +120,27 @@ export function buildSubagentPillPresentation(
   };
 }
 
+/**
+ * What a row says about the subagents its own subagent has: "3 subagents, 2 working". It counts
+ * with the pill's rule, so the row and the pill one tap deeper cannot disagree. The states follow
+ * the total, because a waiting or failed child behind a bare "3 subagents" would read as done.
+ */
+export function buildChildCountLabel(t: TFunction, rows: readonly SubagentRow[]): string | null {
+  const total = rows.length;
+  if (total === 0) return null;
+  const counts = summarizeSubagentStatus(rows);
+  const [first] = counts;
+  if (first?.count === total) {
+    if (first.bucket === "running") return t("subagents.childCountWorking", { count: total });
+    if (first.bucket === "waiting") return t("subagents.childCountWaiting", { count: total });
+    if (first.bucket === "failed") return t("subagents.childCountFailed", { count: total });
+  }
+  return [
+    t("subagents.childCount", { count: total }),
+    ...counts.map(({ bucket, count }) => statusLabel(t, bucket, count)),
+  ].join(", ");
+}
+
 /** Wording comes from the sidebar's status groups — one name per state across the whole app. */
 function statusLabel(t: TFunction, bucket: ActiveStatusBucket, count: number): string {
   switch (bucket) {

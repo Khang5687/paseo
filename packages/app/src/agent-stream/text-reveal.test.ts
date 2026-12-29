@@ -177,6 +177,12 @@ describe("nextTextRevealFrame", () => {
     expect(nextTextRevealFrame(current?.step ?? null, 1010 + wait - 0.1)).toBeNull();
     expect(nextTextRevealFrame(current?.step ?? null, 1010 + wait + 0.1)).not.toBeNull();
   });
+
+  it("sleeps to the next fifth of a second behind another app, the same for every text", () => {
+    for (const now of [1010, 1100, 1199]) {
+      expect(now + msUntilNextTextRevealStep(now, true)).toBeCloseTo(1200, 1);
+    }
+  });
 });
 
 describe("text reveal state", () => {

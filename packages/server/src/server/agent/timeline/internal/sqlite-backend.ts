@@ -50,7 +50,12 @@ import type {
   TimelineScope,
   TimelineSeed,
 } from "./backend.js";
-import { isPromptRow, UnknownTimelineError, type PromptTimelineRow } from "./backend.js";
+import {
+  isPromptRow,
+  UnknownTimelineError,
+  type PromptPage,
+  type PromptTimelineRow,
+} from "./backend.js";
 import { fetchTimelinePage } from "./fetch-page.js";
 import type { TimelinePageRowShape, TimelinePageSource } from "./page-selector.js";
 import { buildSourceRow } from "./source-row.js";
@@ -333,15 +338,17 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
   }
 
-  promptRows(scope: TimelineScope): PromptTimelineRow[] {
+  promptRows(scope: TimelineScope, page?: PromptPage): PromptTimelineRow[] {
     return this.database.read((sql) => {
       const { id } = requireScope(sql, scope);
       // A prompt's text is in its row; only streamed text rows keep chunks beside it.
       return sql
         .all<RowRecord>(
           `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
-            "AND item_type = 'user_message' ORDER BY seq_start",
+            "AND item_type = 'user_message' AND seq_start > ? ORDER BY seq_start LIMIT ?",
           id,
+          page?.afterSeq ?? -1,
+          page?.limit ?? -1,
         )
         .map(parseRow)
         .filter(isPromptRow);
@@ -702,15 +709,17 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
   chatMessages(scope: TimelineScope, range: ChatMessageRange): ChatMessage[] {
     return this.database.read((sql) => {
       const { id } = requireScope(sql, scope);
-      const records = sql.iterate<RowRecord>(
-        `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+      // A turn can hold hundreds of tool calls, each up to 256 KB. Their payloads are not read.
+      const records = sql.iterate<{ row: string | null }>(
+        "SELECT CASE WHEN item_type IN ('assistant_message', 'user_message', 'notification') " +
+          `THEN row END AS row FROM timeline_rows WHERE ${ACTIVE} ` +
           "AND seq_start > ? AND seq_start <= ? ORDER BY seq_start",
         id,
         range.afterSeq,
         range.throughSeq,
       );
       function* oldestFirst() {
-        for (const record of records) yield parseRow(record);
+        for (const { row } of records) yield row === null ? null : parseRow({ row });
       }
       return readChatMessages(oldestFirst(), (row) =>
         extractStreamedText(withText(sql, id, row).item),

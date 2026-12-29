@@ -2,7 +2,7 @@ import { assert as assertProperty, constantFrom, double, integer, property } fro
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import { LANGUAGE_OPTIONS } from "@/i18n/locales";
-import { phoneMessageHint } from "./message-hint";
+import { phoneMessageHint, phoneSubagentHint } from "./message-hint";
 
 const LANGUAGES = LANGUAGE_OPTIONS.map(({ value }) => value).filter((value) => value !== "system");
 
@@ -37,11 +37,22 @@ it("rule: the hint of the empty message box is never cut, on any phone, text siz
       double({ min: 0.85, max: 2, noNaN: true }),
       (language, width, textSize) => {
         const fontSize = 16 * textSize;
-        const hint = phoneMessageHint(i18n.getFixedT(language), width, fontSize);
-        expect(drawnWidth(hint, fontSize)).toBeLessThanOrEqual(ROOM_AT_360 + width - 360);
+        for (const hintOf of [phoneMessageHint, phoneSubagentHint]) {
+          const hint = hintOf(i18n.getFixedT(language), width, fontSize);
+          expect(drawnWidth(hint, fontSize)).toBeLessThanOrEqual(ROOM_AT_360 + width - 360);
+        }
       },
     ),
   );
+});
+
+it("says on an ordinary phone, at large text too, that the box writes to a subagent", () => {
+  for (const language of LANGUAGES) {
+    const t = i18n.getFixedT(language);
+    for (const fontSize of [15, 18]) {
+      expect(phoneSubagentHint(t, 360, fontSize)).toBe(t("subagents.recipient.hintUnnamed"));
+    }
+  }
 });
 
 // What an Android phone showed whole, and what it cut.

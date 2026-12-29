@@ -121,13 +121,14 @@ export function projectReplyLists(
   agent: Agent,
 ): Pick<
   AgentSnapshotPayload,
-  "openQuestions" | "elsewhereQuestions" | "ownerTodos" | "runResults" | "todoProgress"
+  "openQuestions" | "elsewhereQuestions" | "ownerTodos" | "runResults" | "runTells" | "todoProgress"
 > {
   return {
     ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
     ...(agent.elsewhereQuestions?.length ? { elsewhereQuestions: agent.elsewhereQuestions } : {}),
     ...(agent.ownerTodos?.length ? { ownerTodos: agent.ownerTodos } : {}),
     ...(agent.runResults?.length ? { runResults: agent.runResults } : {}),
+    ...(agent.runTells?.length ? { runTells: agent.runTells } : {}),
     ...(agent.todoProgress ? { todoProgress: agent.todoProgress } : {}),
   };
 }
@@ -205,6 +206,8 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     ownerTodos: snapshot.ownerTodos,
     // COMPAT(runResultChips): fork; absent on daemons without `features.runResultChips`.
     runResults: snapshot.runResults,
+    // COMPAT(runTells): fork; absent on daemons without `features.runTells`.
+    runTells: snapshot.runTells,
     // COMPAT(todoProgress): fork; absent on upstream daemons.
     todoProgress: snapshot.todoProgress,
     // COMPAT(spend): fork; absent on daemons without `features.spend`.

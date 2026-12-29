@@ -278,6 +278,7 @@ import type {
   MutableDaemonConfig,
   MutableDaemonConfigPatch,
 } from "@getpaseo/protocol/messages";
+import type { AgentRunTellRun, TerminalRunEndPayload } from "@getpaseo/protocol/run-tells/schemas";
 import { isReservedRelayRouteId } from "@getpaseo/protocol/connection-offer-wire";
 import { isRelayClientWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
 import {
@@ -3943,6 +3944,45 @@ export class DaemonClientCore {
     return response.accepted;
   }
 
+  /**
+   * Turns the switch "Tell the agent when it ends" of one Run block, on the chat's host. `run` when
+   * its command is starting or running. Resolves to the state the host keeps: `told` when the run
+   * ended first and the agent already knows. Needs `features.runTells`.
+   */
+  async setAgentRunTell(input: {
+    agentId: string;
+    block: string;
+    tell: boolean;
+    run?: AgentRunTellRun;
+  }): Promise<{ tell: boolean; told: boolean }> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.run_tell.set.response">({
+        message: { type: "agent.run_tell.set.request", ...input },
+      });
+    if (response.error) throw new Error(response.error);
+    return { tell: response.tell, told: response.told };
+  }
+
+  /** Resolves when the run ends, however long it takes. Needs `features.runTells`. */
+  async waitForRunEnd(
+    input: { terminalId: string; runId: string },
+    signal?: AbortSignal,
+  ): Promise<TerminalRunEndPayload> {
+    if (this.hostFeatures()?.runTells !== true)
+      throw new HostFeatureUnsupportedError("runTells", "Update the host to wait for a command.");
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"terminal.run.wait_end.response">({
+        message: { type: "terminal.run.wait_end.request", ...input },
+        timeout: 0,
+        ...(signal ? { signal } : {}),
+      });
+    if (response.error || !response.end) {
+      const error = response.error ?? "No run end";
+      throw new DaemonRpcError({ requestId: response.requestId, error });
+    }
+    return response.end;
+  }
+
   /** Each chat's spend today and this week (docs/spend.md). Needs `features.spend`. */
   async getSpendReport(
     input: { todayStartMs: number; weekStartMs: number },
@@ -6501,7 +6541,13 @@ export class DaemonClientCore {
 
   async listProviderSubagents(
     parentAgentId: string,
-    options: { includeArchived?: boolean; requestId?: string; timeout?: number } = {},
+    options: {
+      includeArchived?: boolean;
+      /** Never starts the parent: fails when the host holds no history of it. */
+      storedOnly?: boolean;
+      requestId?: string;
+      timeout?: number;
+    } = {},
   ): Promise<ProviderSubagentListPayload> {
     // COMPAT(providerSubagents): added in v0.1.107, remove gate after 2027-01-12.
     if (this.hostFeatures()?.providerSubagents !== true) {
@@ -6517,6 +6563,13 @@ export class DaemonClientCore {
         "Update the host to list archived provider subagents.",
       );
     }
+    // COMPAT(providerSubagentsStoredOnly): added after v0.22.4, remove gate after 2027-06-29.
+    if (options.storedOnly && this.hostFeatures()?.providerSubagentsStoredOnly !== true) {
+      throw new HostFeatureUnsupportedError(
+        "providerSubagentsStoredOnly",
+        "Update the host to list provider subagents without starting their agent.",
+      );
+    }
     const requestId = this.createRequestId(options.requestId);
     const message = this.codec.parseInbound({
       type: "agent.provider_subagents.list.request",
@@ -6525,6 +6578,7 @@ export class DaemonClientCore {
       ...(options.includeArchived !== undefined
         ? { includeArchived: options.includeArchived }
         : {}),
+      ...(options.storedOnly === true ? { storedOnly: true } : {}),
     });
     const payload = await this.sendRequest({
       requestId,
@@ -8791,6 +8845,8 @@ export class DaemonClientCore {
     maxBytes?: number,
     timeout?: number,
     ifRevision?: string,
+    range?: { offset: number; length: number },
+    smallCopy?: { piece: number; viewing: string },
   ): Promise<FileExplorerPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
@@ -8802,6 +8858,8 @@ export class DaemonClientCore {
         ...(acceptBinary ? { acceptBinary: true } : {}),
         ...(maxBytes ? { maxBytes } : {}),
         ...(ifRevision ? { ifRevision } : {}),
+        ...(range ? { range } : {}),
+        ...(smallCopy ? { smallCopy } : {}),
       },
       responseType: "file_explorer_response",
       timeout,
@@ -8878,6 +8936,40 @@ export class DaemonClientCore {
     return meta;
   }
 
+  /**
+   * Reads one part of a file, cut at the end of the file. The result's `size` is the part's, its
+   * `revision` the whole file's. Requires `server_info.features.fileRangeReads`.
+   *
+   * `smallCopy` reads from one piece of the video's small copy instead; a part past the end of the
+   * piece is empty. Requires `server_info.features.videoSmallCopies`.
+   */
+  async readFileRange(
+    cwd: string,
+    path: string,
+    range: { offset: number; length: number },
+    smallCopy?: { piece: number; viewing: string },
+  ): Promise<FileReadResult> {
+    const result = await this.readFileInternal({ cwd, path, range, smallCopy });
+    if (result.status !== "modified") {
+      throw new Error("File unavailable.");
+    }
+    const { status: _status, ...part } = result;
+    return part;
+  }
+
+  /**
+   * The small copy a host offers of a video, or null when it offers none. Requires
+   * `server_info.features.videoSmallCopies`.
+   */
+  async getSmallCopy(cwd: string, path: string): Promise<{ durationSeconds: number } | null> {
+    const { copy, error } = await this.sendCorrelatedSessionRequest({
+      message: { type: "fs.file.get_small_copy.request", cwd, path },
+      responseType: "fs.file.get_small_copy.response",
+    });
+    if (error) throw new Error(error);
+    return copy;
+  }
+
   private async readFileInternal(input: {
     cwd: string;
     path: string;
@@ -8885,6 +8977,8 @@ export class DaemonClientCore {
     maxBytes?: number;
     timeout?: number;
     ifRevision?: string;
+    range?: { offset: number; length: number };
+    smallCopy?: { piece: number; viewing: string };
     sink?: FileReadSink;
     onProgress?: (received: number, total: number) => void;
   }): Promise<ConditionalFileReadResult> {
@@ -8902,6 +8996,8 @@ export class DaemonClientCore {
         maxBytes,
         input.timeout,
         input.ifRevision,
+        input.range,
+        input.smallCopy,
       );
       if (payload.error) {
         throw new Error(payload.error);

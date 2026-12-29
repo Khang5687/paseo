@@ -113,6 +113,10 @@ export interface CachedTimeline {
 }
 
 const PERSIST_DELAY_MS = 1_000;
+// A chat that is being written changes all the time, and every save serializes its last rows again.
+// Hiding the app saves at once. A desktop quit does not, so the copy can be this old at the next
+// start, until the chat has caught up with its host.
+const PERSIST_OPEN_TURN_DELAY_MS = 5_000;
 const MAX_TIMELINE_ITEMS = 200;
 // UTF-8 bytes of one chat's stored payload. A chat that outgrows the shared budget would evict every
 // other cached chat.
@@ -350,6 +354,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
   elsewhereQuestions: AgentSnapshotPayloadSchema.shape.elsewhereQuestions,
   ownerTodos: AgentSnapshotPayloadSchema.shape.ownerTodos,
   runResults: AgentSnapshotPayloadSchema.shape.runResults,
+  runTells: AgentSnapshotPayloadSchema.shape.runTells,
   todoProgress: AgentSnapshotPayloadSchema.shape.todoProgress,
   pausedAt: AgentSnapshotPayloadSchema.shape.pausedAt,
   compactingSince: AgentSnapshotPayloadSchema.shape.compactingSince,
@@ -1379,6 +1384,7 @@ export class ReplicaCache {
   private readonly syncResources: ReadonlyMap<string, SyncPersistenceResourceSpec>;
   private totalBytes = 0;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private persistTimerDelayMs = 0;
   private writeQueue: Promise<void> = Promise.resolve();
   private preparePromise: Promise<void> | null = null;
   private storePrepared = false;
@@ -1813,7 +1819,7 @@ export class ReplicaCache {
     if (!this.activeServerIds.has(serverId)) return;
     if (timeline.agentId !== agentId) throw new Error("Timeline cache key does not match payload");
     this.queueUpsert({ serverId, kind: "timeline", id: agentId, value: timeline });
-    this.schedulePersist();
+    this.schedulePersist(timeline.unsettledTurn ? PERSIST_OPEN_TURN_DELAY_MS : PERSIST_DELAY_MS);
   }
 
   commitAccounts(serverId: string, accounts: readonly AccessAccountSummary[]): void {
@@ -2591,11 +2597,16 @@ export class ReplicaCache {
     }).catch(() => undefined);
   }
 
-  private schedulePersist(): void {
-    if (this.persistTimer) return;
+  /** Everything pending is saved together, so the shortest delay asked for wins. */
+  private schedulePersist(delayMs = PERSIST_DELAY_MS): void {
+    if (this.persistTimer) {
+      if (this.persistTimerDelayMs <= delayMs) return;
+      clearTimeout(this.persistTimer);
+    }
+    this.persistTimerDelayMs = delayMs;
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null;
       void this.flushPending();
-    }, PERSIST_DELAY_MS);
+    }, delayMs);
   }
 }

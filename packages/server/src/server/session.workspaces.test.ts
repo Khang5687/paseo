@@ -203,7 +203,7 @@ interface SessionTestAccess {
   handleCreatePaseoWorktreeRequest(params: unknown): Promise<unknown>;
   listAgentPayloads(...args: unknown[]): Promise<unknown[]>;
   listFetchWorkspacesEntries(params: unknown): Promise<ListFetchResult>;
-  listFetchAgentsEntries(params: unknown): Promise<ListFetchResult>;
+  listFetchAgentsEntries(params: unknown, showBackground?: boolean): Promise<ListFetchResult>;
   resolveAgentIdentifier(identifier: string): Promise<unknown>;
   getAgentPayloadById(agentId: string): Promise<unknown>;
   buildProjectPlacementForWorkspaceId(workspaceId: string): Promise<unknown>;
@@ -3617,6 +3617,64 @@ test("active-scoped fetch_agents pages within active scope instead of global his
   expect(firstPage.pageInfo.hasMore).toBe(true);
   expect(agentIdsFromEntries(secondPage.entries)).toEqual(["active-two"]);
   expect(secondPage.pageInfo.hasMore).toBe(false);
+});
+
+test("a sorted page of agents reads only the workspaces it shows", async () => {
+  const { session, storedAgents } = storedAgentSession(["codex"]);
+  const times = { createdAt: "2026-03-01T12:00:00.000Z", updatedAt: "2026-03-01T12:00:00.000Z" };
+  const project = createPersistedProjectRecord({
+    projectId: "proj-many",
+    rootPath: "/tmp/many",
+    kind: "non_git",
+    displayName: "many",
+    ...times,
+  });
+  const workspaces = Array.from({ length: 20 }, (_, index) =>
+    createPersistedWorkspaceRecord({
+      workspaceId: `ws-many-${index}`,
+      projectId: index === 0 ? "proj-gone" : project.projectId,
+      cwd: `/tmp/many/${index}`,
+      kind: "directory",
+      displayName: `many ${index}`,
+      ...times,
+      archivedAt: "2026-03-02T12:00:00.000Z",
+    }),
+  );
+  session.projectRegistry.get = async (id: string) => (id === project.projectId ? project : null);
+  session.workspaceRegistry.listAll = async () => workspaces;
+  const read: string[] = [];
+  session.workspaceRegistry.get = async (id: string) => {
+    read.push(id);
+    return workspaces.find((workspace) => workspace.workspaceId === id) ?? null;
+  };
+  for (const [index, workspace] of workspaces.entries()) {
+    storedAgents.push(
+      makeStoredAgent({
+        id: `agent-many-${index}`,
+        cwd: workspace.cwd,
+        workspaceId: workspace.workspaceId,
+        status: "idle",
+        updatedAt: `2026-03-01T12:${String(59 - index).padStart(2, "0")}:00.000Z`,
+      }),
+    );
+  }
+
+  const page = await session.listFetchAgentsEntries(
+    {
+      type: "fetch_agents_request",
+      requestId: "req-many",
+      filter: { includeArchived: true, includeBackground: true },
+      sort: [{ key: "updated_at", direction: "desc" }],
+      page: { limit: 2 },
+    },
+    true,
+  );
+
+  // The newest one is left out: its project is gone.
+  expect(agentIdsFromEntries(page.entries)).toEqual(["agent-many-1", "agent-many-2"]);
+  expect(page.pageInfo).toMatchObject({ hasMore: true, totalCount: 19 });
+  // One more than the page, to know that there is a next one.
+  expect(new Set(read)).toEqual(new Set(["ws-many-1", "ws-many-2", "ws-many-3"]));
 });
 
 test("legacy unscoped fetch_agents keeps global workspace behavior", async () => {
