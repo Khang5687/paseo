@@ -107,7 +107,8 @@ export interface CachedTimeline {
 
 const PERSIST_DELAY_MS = 1_000;
 // A chat that is being written changes all the time, and every save serializes its last rows again.
-// Leaving the app saves at once, and a reopened chat catches up with its host anyway.
+// Hiding the app saves at once. A desktop quit does not, so the copy can be this old at the next
+// start, until the chat has caught up with its host.
 const PERSIST_OPEN_TURN_DELAY_MS = 5_000;
 const MAX_TIMELINE_ITEMS = 200;
 // UTF-8 bytes of one chat's stored payload. A chat that outgrows the host budget would evict every
