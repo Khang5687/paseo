@@ -47,6 +47,12 @@ function resolveClient(serverId: string) {
   return client;
 }
 
+// COMPAT(checkoutCommitNewFiles): added in v0.23.0, remove gate after 2027-06-29.
+function hostPicksNewFiles(serverId: string): boolean {
+  const { sessions } = useSessionStore.getState();
+  return sessions[serverId]?.serverInfo?.features?.checkoutCommitNewFiles === true;
+}
+
 type AutoMergeActionsRpc = "forge" | "github";
 
 function resolveAutoMergeActionsRpc(serverId: string): AutoMergeActionsRpc {
@@ -194,12 +200,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "commit",
       run: async () => {
-        const client = resolveClient(serverId);
-        // COMPAT(checkoutCommitNewFiles): added in v0.23.0, remove gate after 2027-06-29.
-        const hostPicksFiles =
-          useSessionStore.getState().sessions[serverId]?.serverInfo?.features
-            ?.checkoutCommitNewFiles === true;
-        const changes = await readCommitChanges(client, cwd, hostPicksFiles);
+        const hostPicksFiles = hostPicksNewFiles(serverId);
+        const changes = await readCommitChanges(resolveClient(serverId), cwd, hostPicksFiles);
         let newFiles: string[] = [];
         if (changes.newFolders.length > 0 || !changes.newFilesNamed) {
           const key = checkoutKey(serverId, cwd);
@@ -210,7 +212,12 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
           setStatus(key, "commit", "pending");
           newFiles = answer;
         }
-        const payload = await client.checkoutCommit(
+        // The host can reconnect, as another version too, while the question is open. An older one
+        // would ignore the picks and commit every new file.
+        if (hostPicksFiles && !hostPicksNewFiles(serverId)) {
+          throw new Error(i18n.t("workspace.git.commitNewFiles.hostChanged"));
+        }
+        const payload = await resolveClient(serverId).checkoutCommit(
           cwd,
           hostPicksFiles ? { addAll: true, newFiles } : { addAll: true },
         );

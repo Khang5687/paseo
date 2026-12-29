@@ -91,7 +91,9 @@ import {
 import {
   type CommitChanges,
   readCommitChanges,
+  listIntentToAddFiles,
   requireNewFiles,
+  stageKnownChanges,
   stageNewFiles,
 } from "./git-new-files.js";
 import { parseGitRevParsePath, resolveGitRevParsePath } from "./git-rev-parse-path.js";
@@ -306,8 +308,8 @@ interface CheckoutDiffRefs {
   baseRef: string;
   targetRef?: string;
   includeUntracked: boolean;
-  /** When set, the only untracked files to include. */
-  untrackedPaths?: ReadonlySet<string>;
+  /** When set, the only new files to include, besides the staged ones. */
+  pickedNewFiles?: ReadonlySet<string>;
 }
 
 function getCheckoutDiffRefArgs(refs: CheckoutDiffRefs): string[] {
@@ -657,6 +659,23 @@ export async function checkoutResolvedBranch(
   }
 }
 
+/** Drops the new files that are neither picked nor staged. */
+async function leaveOutUnpickedFiles(
+  cwd: string,
+  changes: readonly CheckoutFileChange[],
+  picked: ReadonlySet<string>,
+): Promise<CheckoutFileChange[]> {
+  const newFiles = new Set(await listIntentToAddFiles(runGitCommand, cwd));
+  return changes.flatMap((change): CheckoutFileChange[] => {
+    const isNewFile = change.isUntracked === true || newFiles.has(change.path);
+    if (!isNewFile || picked.has(change.path)) return [change];
+    // The new name stays out, and the old one is still gone.
+    return change.oldPath && change.status.startsWith("R")
+      ? [{ path: change.oldPath, status: "D", isNew: false, isDeleted: true }]
+      : [];
+  });
+}
+
 async function listCheckoutFileChanges(
   cwd: string,
   refs: CheckoutDiffRefs,
@@ -711,7 +730,6 @@ async function listCheckoutFileChanges(
       },
     );
     for (const file of untrackedOut.split("\0").filter(Boolean)) {
-      if (refs.untrackedPaths && !refs.untrackedPaths.has(file)) continue;
       changes.push({
         path: file,
         status: "U",
@@ -734,7 +752,8 @@ async function listCheckoutFileChanges(
       byPath.set(change.path, change);
     }
   }
-  return Array.from(byPath.values());
+  const all = Array.from(byPath.values());
+  return refs.pickedNewFiles ? leaveOutUnpickedFiles(cwd, all, refs.pickedNewFiles) : all;
 }
 
 async function tryResolveMergeBase(cwd: string, baseRef: string): Promise<string | null> {
@@ -4793,7 +4812,7 @@ async function resolveCheckoutDiffRefs(
     return {
       baseRef: "HEAD",
       includeUntracked: compare.newFiles?.length !== 0,
-      ...(compare.newFiles ? { untrackedPaths: new Set(compare.newFiles) } : {}),
+      ...(compare.newFiles ? { pickedNewFiles: new Set(compare.newFiles) } : {}),
     };
   }
   const bestBaseRef = await resolveCheckoutDiffBase(cwd, compare, context);
@@ -5042,7 +5061,7 @@ export async function getCommitChanges(
 }
 
 /**
- * `newFiles` names the only untracked files the commit takes. Without it, `addAll` takes them all.
+ * `newFiles` names the only new files the commit takes. Without it, `addAll` takes them all.
  * A new file that is already staged always goes in.
  */
 export async function commitChanges(
@@ -5057,7 +5076,8 @@ export async function commitChanges(
   if (options.addAll ?? true) {
     const conflicted = await listFilesWithConflictMarks(cwd, context);
     if (conflicted.length > 0) throw new UnresolvedConflictError(conflicted);
-    await runGit(["add", newFiles ? "-u" : "-A"], { cwd, timeout: 120_000 });
+    if (newFiles) await stageKnownChanges(runGit, worktreeRoot, newFiles);
+    else await runGit(["add", "-A"], { cwd, timeout: 120_000 });
   }
   if (newFiles) await stageNewFiles(runGit, worktreeRoot, newFiles);
   await runGit(["commit", "-m", options.message], {

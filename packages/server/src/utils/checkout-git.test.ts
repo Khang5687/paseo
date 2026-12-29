@@ -29,6 +29,7 @@ import {
   __resetPullRequestStatusCacheForTests,
   __setPullRequestStatusCacheTtlForTests,
   commitAll,
+  commitChanges,
   discardChanges,
   CHECKOUT_DIFF_MAX_STRUCTURED_BYTES,
   createPullRequest,
@@ -521,6 +522,16 @@ describe("checkout git utilities", () => {
     );
     expect(readTextFile(join(repoDir, "notes.txt"))).toContain("<<<<<<<");
     expect(runTestGit(repoDir, "diff", "--name-only", "--diff-filter=U").trim()).toBe("notes.txt");
+  });
+
+  it("refuses it before any picked new file is staged", async () => {
+    startConflictedMerge(repoDir, ["notes.txt"]);
+    writeFileSync(join(repoDir, "picked.txt"), "picked\n");
+
+    await expect(
+      commitChanges(repoDir, { message: "Merge other", newFiles: ["picked.txt"] }),
+    ).rejects.toThrow(new UnresolvedConflictError(["notes.txt"]));
+    expect(runTestGit(repoDir, "status", "--porcelain", "picked.txt").trim()).toBe("?? picked.txt");
   });
 
   it("pulls a branch that has commits on both sides", async () => {

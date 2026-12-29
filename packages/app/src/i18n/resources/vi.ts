@@ -1373,6 +1373,7 @@ export const vi: TranslationResources = {
         hide: "Ẩn các tệp trong {{folder}}",
         updateHost:
           "Máy chủ này commit mọi tệp mới, kể cả tệp không hiện bên dưới. Hãy cập nhật máy chủ để chọn tệp nào sẽ vào.",
+        hostChanged: "Máy chủ đã thay đổi trong lúc bạn chọn tệp. Chưa commit gì cả. Hãy thử lại.",
         notNamed: "Có quá nhiều thay đổi nên không hiện được tên các tệp mới",
         commit_one: "Commit {{count}} tệp",
         commit_other: "Commit {{count}} tệp",

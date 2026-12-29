@@ -1374,7 +1374,10 @@ export const en = {
         showMore: "Show {{more}} more",
         show: "Show the files in {{folder}}",
         hide: "Hide the files in {{folder}}",
-        updateHost: "This host commits every new file. Update the host to pick which ones go in.",
+        updateHost:
+          "This host commits every new file, also ones that are missing below. Update the host to pick which ones go in.",
+        hostChanged:
+          "The host changed while you picked files. Nothing was committed. Commit again.",
         notNamed: "There are too many changes to show the names of the new files",
         commit_one: "Commit {{count}} file",
         commit_other: "Commit {{count}} files",

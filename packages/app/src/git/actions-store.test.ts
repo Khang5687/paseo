@@ -362,7 +362,7 @@ const commitStatus = () =>
 
 function olderHost(diff: Record<string, unknown>) {
   const client = {
-    getCheckoutDiff: vi.fn(async () => ({ ...diff, error: null })),
+    getCheckoutDiff: vi.fn(async () => ({ error: null, ...diff })),
     checkoutCommit: vi.fn(async () => ({ error: null })),
   };
   connect(client, {});
@@ -413,6 +413,34 @@ describe("commit", () => {
     expect(commitStatus()).toBe("idle");
   });
 
+  it("commits through the connection the host has when the answer comes", async () => {
+    const before = hostThatPicks({ changedFileCount: 0, newFolders: NEW_FOLDERS });
+    const outcome = commit();
+    await questionAsked();
+    useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+    const after = hostThatPicks({ changedFileCount: 0, newFolders: NEW_FOLDERS });
+    getNewFilesQuestion()?.answer(["src/a.ts"]);
+
+    expect(await outcome).toBe("done");
+    expect(before.checkoutCommit).not.toHaveBeenCalled();
+    expect(after.checkoutCommit).toHaveBeenCalledWith(cwd, {
+      addAll: true,
+      newFiles: ["src/a.ts"],
+    });
+  });
+
+  it("commits nothing when the host came back as a version that ignores the picks", async () => {
+    hostThatPicks({ changedFileCount: 0, newFolders: NEW_FOLDERS });
+    const outcome = commit();
+    await questionAsked();
+    useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+    const after = olderHost({ files: [] });
+    getNewFilesQuestion()?.answer(["src/a.ts"]);
+
+    await expect(outcome).rejects.toThrow("Nothing was committed");
+    expect(after.checkoutCommit).not.toHaveBeenCalled();
+  });
+
   it("commits nothing when the new files cannot be read", async () => {
     const client = hostThatPicks({ changedFileCount: 0, newFolders: [] });
     client.getCheckoutCommitChanges.mockResolvedValue({
@@ -453,7 +481,11 @@ describe("commit", () => {
   });
 
   it("asks when an older host has too many changes to name the new files", async () => {
-    const client = olderHost({ files: [], diffTooLarge: true });
+    const client = olderHost({
+      files: [],
+      diffTooLarge: true,
+      error: { code: "UNKNOWN", message: "Diff too large to display" },
+    });
 
     const outcome = commit();
     await questionAsked();

@@ -22,10 +22,38 @@ export interface CommitChanges {
 }
 
 /**
+ * New files marked with `git add --intent-to-add`. Git tracks their names, not their content, and a
+ * plain commit leaves them out, so they are new files like any other here.
+ */
+export async function listIntentToAddFiles(
+  runGit: RunGitCommand,
+  worktreeRoot: string,
+): Promise<string[]> {
+  const { stdout } = await runGit(
+    ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z"],
+    {
+      cwd: worktreeRoot,
+      envOverlay: READ_ONLY_GIT_ENV,
+      maxOutputBytes: NEW_FILES_MAX_OUTPUT_BYTES,
+    },
+  );
+  return stdout.split("\0").filter(Boolean);
+}
+
+/** Every file a commit asks about. */
+async function listNewFiles(runGit: RunGitCommand, worktreeRoot: string): Promise<string[]> {
+  const [untracked, intentToAdd] = await Promise.all([
+    listUntrackedFiles(runGit, worktreeRoot),
+    listIntentToAddFiles(runGit, worktreeRoot),
+  ]);
+  return [...untracked, ...intentToAdd];
+}
+
+/**
  * The files Git does not know yet and does not ignore. A nested repository is one entry that ends
  * in a slash. Git lists only what lies under its cwd, so this needs the worktree root.
  */
-async function listNewFiles(runGit: RunGitCommand, worktreeRoot: string): Promise<string[]> {
+async function listUntrackedFiles(runGit: RunGitCommand, worktreeRoot: string): Promise<string[]> {
   const { stdout, truncated } = await runGit(["ls-files", "-z", "--others", "--exclude-standard"], {
     cwd: worktreeRoot,
     envOverlay: READ_ONLY_GIT_ENV,
@@ -68,7 +96,8 @@ async function countChangedFiles(runGit: RunGitCommand, worktreeRoot: string): P
   const entries = stdout.split("\0");
   let count = 0;
   for (let index = 0; index < entries.length; index++) {
-    if (!entries[index]) continue;
+    // An intent-to-add file is a new file, not a change.
+    if (!entries[index] || entries[index].startsWith("1 .A ")) continue;
     count += 1;
     // A rename carries its old path as the next entry.
     if (entries[index].startsWith("2 ")) index += 1;
@@ -128,11 +157,40 @@ export async function requireNewFiles(
   paths: readonly string[],
 ): Promise<void> {
   if (paths.length === 0) return;
+  // Git's bytes did not decode to this name, so sending it back would name another file.
+  const unreadable = paths.find((path) => path.includes("\uFFFD"));
+  if (unreadable !== undefined) {
+    throw new Error(
+      `Nothing was committed: the name ${JSON.stringify(unreadable)} is not valid UTF-8. Leave it out, or add it with Git.`,
+    );
+  }
   const newFiles = new Set(await listNewFiles(runGit, worktreeRoot));
   const unknown = paths.find((path) => !newFiles.has(path));
   if (unknown !== undefined) {
     throw new Error(`Nothing was committed: ${JSON.stringify(unknown)} is no longer a new file.`);
   }
+}
+
+/** Stages every changed and deleted file, and no new file outside `newFiles`. */
+export async function stageKnownChanges(
+  runGit: RunGitCommand,
+  worktreeRoot: string,
+  newFiles: readonly string[],
+): Promise<void> {
+  const picked = new Set(newFiles);
+  const leftOut = (await listIntentToAddFiles(runGit, worktreeRoot)).filter(
+    (path) => !picked.has(path),
+  );
+  if (leftOut.length === 0) {
+    await runGit(["add", "-u"], { cwd: worktreeRoot, timeout: STAGE_TIMEOUT_MS });
+    return;
+  }
+  const pathspecs = [":/", ...leftOut.map((path) => `:(top,exclude,literal)${path}`)];
+  await runGit(["add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+    cwd: worktreeRoot,
+    input: pathspecs.map((pathspec) => `${pathspec}\0`).join(""),
+    timeout: STAGE_TIMEOUT_MS,
+  });
 }
 
 /** `update-index` takes exact paths: no patterns, and a directory never stands for its files. */
@@ -142,9 +200,16 @@ export async function stageNewFiles(
   paths: readonly string[],
 ): Promise<void> {
   if (paths.length === 0) return;
-  await runGit(["update-index", "--add", "-z", "--stdin"], {
-    cwd: worktreeRoot,
-    input: paths.map((path) => `${path.replace(/\/$/, "")}\0`).join(""),
-    timeout: STAGE_TIMEOUT_MS,
-  });
+  try {
+    await runGit(["update-index", "--add", "-z", "--stdin"], {
+      cwd: worktreeRoot,
+      input: paths.map((path) => `${path.replace(/\/$/, "")}\0`).join(""),
+      timeout: STAGE_TIMEOUT_MS,
+    });
+  } catch (error) {
+    throw new Error(
+      "Nothing was committed: Git could not add the new files. A folder that is its own repository needs a commit first.",
+      { cause: error },
+    );
+  }
 }

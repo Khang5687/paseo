@@ -1390,7 +1390,8 @@ export const fr: TranslationResources = {
         show: "Afficher les fichiers de {{folder}}",
         hide: "Masquer les fichiers de {{folder}}",
         updateHost:
-          "Cet hôte inclut tous les nouveaux fichiers dans le commit. Mettez l’hôte à jour pour choisir lesquels inclure.",
+          "Cet hôte inclut tous les nouveaux fichiers dans le commit, même ceux qui manquent ci-dessous. Mettez l’hôte à jour pour choisir lesquels inclure.",
+        hostChanged: "L’hôte a changé pendant votre choix. Aucun commit n’a été fait. Réessayez.",
         notNamed: "Il y a trop de modifications pour afficher les noms des nouveaux fichiers",
         commit_one: "Commiter {{count}} fichier",
         commit_other: "Commiter {{count}} fichiers",

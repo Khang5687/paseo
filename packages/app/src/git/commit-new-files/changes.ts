@@ -33,7 +33,8 @@ export async function readCommitChanges(
   // COMPAT(checkoutCommitNewFiles): the diff of an older daemon is the only list of its new files.
   // It counts staged new files too. Remove after 2027-06-29.
   const { files, diffTooLarge, error } = await client.getCheckoutDiff(cwd, { mode: "uncommitted" });
-  if (error) throw new Error(error.message);
+  // A diff over the host's limit arrives with an error as well.
+  if (error && !diffTooLarge) throw new Error(error.message);
   const newFiles = files.filter((file) => file.isNew).map((file) => file.path);
   return {
     changedFileCount: files.length - newFiles.length,

@@ -1378,7 +1378,9 @@ export const ko: TranslationResources = {
         show: "{{folder}}의 파일 보기",
         hide: "{{folder}}의 파일 숨기기",
         updateHost:
-          "이 호스트는 새 파일을 모두 커밋합니다. 포함할 파일을 고르려면 호스트를 업데이트하세요.",
+          "이 호스트는 아래에 없는 파일까지 새 파일을 모두 커밋합니다. 포함할 파일을 고르려면 호스트를 업데이트하세요.",
+        hostChanged:
+          "파일을 고르는 동안 호스트가 바뀌었습니다. 커밋된 내용이 없습니다. 다시 시도하세요.",
         notNamed: "변경 사항이 너무 많아 새 파일 이름을 표시할 수 없습니다",
         commit_one: "파일 {{count}}개 커밋",
         commit_other: "파일 {{count}}개 커밋",

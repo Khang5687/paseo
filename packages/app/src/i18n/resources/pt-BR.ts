@@ -1381,7 +1381,9 @@ export const ptBR: TranslationResources = {
         show: "Mostrar os arquivos de {{folder}}",
         hide: "Ocultar os arquivos de {{folder}}",
         updateHost:
-          "Este host inclui todos os arquivos novos no commit. Atualize o host para escolher quais entram.",
+          "Este host inclui todos os arquivos novos no commit, até os que faltarem abaixo. Atualize o host para escolher quais entram.",
+        hostChanged:
+          "O host mudou enquanto você escolhia os arquivos. Nenhum commit foi feito. Tente de novo.",
         notNamed: "Há alterações demais para mostrar os nomes dos arquivos novos",
         commit_one: "Fazer commit de {{count}} arquivo",
         commit_other: "Fazer commit de {{count}} arquivos",

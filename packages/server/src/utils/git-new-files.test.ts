@@ -124,6 +124,57 @@ describe("commitChanges with newFiles", () => {
     expect(git("diff", "--cached", "--name-only")).toBe("");
   });
 
+  it("leaves out a file marked with intent-to-add unless it is picked", async () => {
+    write("src/known.txt", "changed\n");
+    rmSync(join(repo, "src/gone.txt"));
+    // The same content as the deleted file, so Git calls it a rename.
+    write("n [x].txt", "src/gone.txt\n");
+    write("picked.txt");
+    git("add", "--intent-to-add", "n [x].txt", "picked.txt");
+
+    expect(await getCommitChanges(repo)).toEqual({
+      changedFileCount: 2,
+      newFolders: [{ path: "", fileCount: 2, files: ["n [x].txt", "picked.txt"] }],
+    });
+    const { structured } = await getCheckoutDiff(repo, {
+      mode: "uncommitted",
+      includeStructured: true,
+      newFiles: ["picked.txt"],
+    });
+    expect(structured?.map((file) => file.path).sort()).toEqual([
+      "picked.txt",
+      "src/gone.txt",
+      "src/known.txt",
+    ]);
+
+    await commitChanges(join(repo, "src"), { message: "picked", newFiles: ["picked.txt"] });
+
+    expect(lastCommit()).toEqual(["A picked.txt", "D src/gone.txt", "M src/known.txt"]);
+    expect(git("status", "--porcelain")).toBe(' A "n [x].txt"\n');
+  });
+
+  it("says why it cannot take a nested repository without a commit", async () => {
+    const nested = join(repo, "nested");
+    mkdirSync(nested);
+    execFileSync("git", ["init", "-b", "main"], { cwd: nested });
+    const head = git("rev-parse", "HEAD");
+
+    await expect(commitChanges(repo, { message: "no", newFiles: ["nested/"] })).rejects.toThrow(
+      "needs a commit first",
+    );
+    expect(git("rev-parse", "HEAD")).toBe(head);
+  });
+
+  it.skipIf(process.platform !== "linux")("refuses a name that is not UTF-8", async () => {
+    writeFileSync(Buffer.concat([Buffer.from(`${repo}/bad`), Buffer.from([0xff])]), "bad\n");
+    const [name] = (await getCommitChanges(repo)).newFolders[0].files;
+
+    await expect(commitChanges(repo, { message: "no", newFiles: [name] })).rejects.toThrow(
+      "is not valid UTF-8",
+    );
+    expect(git("diff", "--cached", "--name-only")).toBe("");
+  });
+
   it("commits a new file somebody staged already", async () => {
     write("staged.txt");
     write("unstaged.txt");

@@ -1367,7 +1367,9 @@ export const zhCN: TranslationResources = {
         showMore: "再显示 {{more}} 个",
         show: "显示 {{folder}} 中的文件",
         hide: "隐藏 {{folder}} 中的文件",
-        updateHost: "此主机会提交所有新文件。更新主机后即可选择要提交的文件。",
+        updateHost:
+          "此主机会提交所有新文件，包括下方未列出的文件。更新主机后即可选择要提交的文件。",
+        hostChanged: "选择文件时主机发生了变化。未提交任何内容。请重试。",
         notNamed: "更改太多，无法显示新文件的名称",
         commit_one: "提交 {{count}} 个文件",
         commit_other: "提交 {{count}} 个文件",
