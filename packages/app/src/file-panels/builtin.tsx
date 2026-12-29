@@ -5,6 +5,7 @@ import { ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { ZoomableImage } from "@/components/zoomable-viewport/image";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { FileHtmlPreview } from "./html-preview";
 import { FilePanelLoading } from "./loading";
@@ -93,10 +94,17 @@ function MediaPanel({
   file,
   openStream,
   mediaMoment,
+  host,
   kind,
 }: BuiltinFilePanelProps & { kind: "video" | "audio" }) {
   const { t } = useTranslation();
-  const { media, reportUnplayable } = useMediaUrl(file, openStream);
+  const connected = useHostRuntimeIsConnected(host.id);
+  const { media, reportUnplayable } = useMediaUrl({
+    file,
+    openStream,
+    moment: mediaMoment,
+    connected,
+  });
   if (media.status === "loading") return <FilePanelLoading />;
   if (media.status === "error") return <FilePanelError message={media.error.message} />;
   if (media.status === "unplayable") {

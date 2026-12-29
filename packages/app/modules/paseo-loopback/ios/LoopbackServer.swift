@@ -48,10 +48,14 @@ final class LoopbackServer {
       if answered { return }
       answered = true
       probe.cancel()
+      // Stopped meanwhile, and perhaps started again on another port.
+      guard self.port == port, !self.starting.isEmpty else { return }
       if alive {
         self.finishStart(.success(Int(port.rawValue)))
       } else {
-        self.closeAll { self.listen(on: port) }
+        self.closeAll {
+          if !self.starting.isEmpty { self.listen(on: port) }
+        }
       }
     }
     probe.stateUpdateHandler = { state in
@@ -160,9 +164,13 @@ final class LoopbackServer {
   }
 
   private func accept(_ connection: NWConnection) {
-    guard connections.count < Self.maxConnections else {
-      connection.cancel()
-      return
+    if connections.count >= Self.maxConnections {
+      // Another app that asks for nothing must not keep the player out.
+      guard let oldest = unread.min() else {
+        connection.cancel()
+        return
+      }
+      drop(oldest)
     }
     nextId += 1
     let id = nextId

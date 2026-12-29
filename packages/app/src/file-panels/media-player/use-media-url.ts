@@ -2,9 +2,7 @@ import { PluginFileDeletedError, type PluginFile } from "@getpaseo/plugin/client
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MEDIA_PREVIEW_MAX_BYTES } from "../catalog";
 import type { OpenFileStream } from "../file/handle";
-
-/** A stream that breaks is opened anew, unless it broke again this soon: then it will not play. */
-const REOPEN_AFTER_MS = 30_000;
+import type { MediaMoment } from "./types";
 
 export type MediaUrlState =
   | { status: "loading" }
@@ -15,20 +13,28 @@ export type MediaUrlState =
 /**
  * The URL a player plays the file from, replaced when the file changes on disk or its stream
  * breaks. It streams the file where the host and this device can, and else reads all of it first.
+ *
+ * A broken stream is opened anew once, and again only after it played on or the host came back:
+ * a file the device cannot play would otherwise load without end.
  */
-export function useMediaUrl(
-  file: PluginFile,
-  openStream: OpenFileStream,
-): { media: MediaUrlState; reportUnplayable(url: string): void } {
+export function useMediaUrl(input: {
+  file: PluginFile;
+  openStream: OpenFileStream;
+  moment: MediaMoment;
+  connected: boolean;
+}): { media: MediaUrlState; reportUnplayable(url: string): void } {
+  const { file, openStream, moment, connected } = input;
   const [media, setMedia] = useState<MediaUrlState>({ status: "loading" });
   const reopen = useRef<(url: string) => boolean>(() => false);
+  const handleConnected = useRef(() => {});
 
   useEffect(() => {
     let generation = 0;
     let active = true;
     let releaseStream: (() => void) | null = null;
     let streamUrl: string | null = null;
-    let lastReopen = -Infinity;
+    let reopenedAt: number | null = null;
+    let broken = false;
 
     const load = async () => {
       const current = ++generation;
@@ -57,15 +63,22 @@ export function useMediaUrl(
       }
       releaseStream?.();
       releaseStream = release;
+      broken = false;
       streamUrl = release && next.status === "ready" ? next.url : null;
       setMedia(next);
     };
 
     reopen.current = (url) => {
-      if (url !== streamUrl || Date.now() - lastReopen < REOPEN_AFTER_MS) return false;
-      lastReopen = Date.now();
+      if (url !== streamUrl) return false;
+      broken = moment.time === reopenedAt;
+      if (broken) return false;
+      reopenedAt = moment.time;
       void load();
       return true;
+    };
+    handleConnected.current = () => {
+      reopenedAt = null;
+      if (broken) void load();
     };
     setMedia({ status: "loading" });
     void load();
@@ -82,7 +95,11 @@ export function useMediaUrl(
       unwatch();
       releaseStream?.();
     };
-  }, [file, openStream]);
+  }, [file, moment, openStream]);
+
+  useEffect(() => {
+    if (connected) handleConnected.current();
+  }, [connected]);
 
   const reportUnplayable = useCallback((url: string) => {
     if (reopen.current(url)) return;

@@ -13,3 +13,7 @@ useDefaultAndroidSdkVersions()
 android {
   namespace "sh.paseo.loopback"
 }
+
+dependencies {
+  testImplementation "junit:junit:4.13.2"
+}

@@ -6,6 +6,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentSkipListSet
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
@@ -13,14 +14,19 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Listens on 127.0.0.1, on a port the system picks, and hands each connection's request to
  * [onRequest]. Any app on the phone can connect, so this gives nothing away by itself: JavaScript
- * answers only an address that holds the key.
+ * answers only an address that holds the key. [ids] outlives the server, so bytes on their way to
+ * a connection of an earlier one never reach a connection of this one.
  */
-internal class LoopbackServer(private val onRequest: (id: Int, head: String) -> Unit) {
+internal class LoopbackServer(
+  private val ids: AtomicInteger,
+  private val onRequest: (id: Int, head: String) -> Unit,
+) {
   private val listener =
     ServerSocket(0, MAX_CONNECTIONS, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
   private val threads = Executors.newCachedThreadPool()
   private val connections = ConcurrentHashMap<Int, Socket>()
-  private val nextId = AtomicInteger()
+  /** Connections whose request has not come in whole yet, oldest first. */
+  private val unread = ConcurrentSkipListSet<Int>()
 
   val port: Int = listener.localPort
 
@@ -48,6 +54,7 @@ internal class LoopbackServer(private val onRequest: (id: Int, head: String) -> 
   }
 
   fun end(id: Int) {
+    unread.remove(id)
     connections.remove(id)?.closeQuietly()
   }
 
@@ -69,11 +76,17 @@ internal class LoopbackServer(private val onRequest: (id: Int, head: String) -> 
         return
       }
       if (connections.size >= MAX_CONNECTIONS) {
-        socket.closeQuietly()
-        continue
+        // Another app that asks for nothing must not keep the player out.
+        val oldest = unread.pollFirst()
+        if (oldest == null) {
+          socket.closeQuietly()
+          continue
+        }
+        end(oldest)
       }
-      val id = nextId.incrementAndGet()
+      val id = ids.incrementAndGet()
       connections[id] = socket
+      unread.add(id)
       try {
         threads.execute { readRequest(id, socket) }
       } catch (_: RejectedExecutionException) {
@@ -85,32 +98,31 @@ internal class LoopbackServer(private val onRequest: (id: Int, head: String) -> 
 
   private fun readRequest(id: Int, socket: Socket) {
     val head = try {
-      socket.soTimeout = REQUEST_TIMEOUT_MS
       socket.sendBufferSize = SEND_BUFFER_BYTES
       readHead(socket)
     } catch (_: IOException) {
       null
     }
-    if (head == null) end(id) else onRequest(id, head)
+    if (head != null && unread.remove(id)) onRequest(id, head) else end(id)
   }
 
   /** The request up to its empty line. A player sends no body. */
   private fun readHead(socket: Socket): String? {
-    val input = socket.getInputStream().buffered()
+    val input = socket.getInputStream()
+    val deadline = System.nanoTime() + REQUEST_TIMEOUT_MS * 1_000_000L
     val head = ByteArrayOutputStream()
-    var matched = 0
+    val part = ByteArray(2048)
     while (head.size() < MAX_HEAD_BYTES) {
-      val byte = input.read()
-      if (byte < 0) return null
-      head.write(byte)
-      matched = when {
-        byte == END_OF_HEAD[matched].code -> matched + 1
-        byte == END_OF_HEAD[0].code -> 1
-        else -> 0
-      }
-      if (matched == END_OF_HEAD.length) {
-        return head.toString(Charsets.ISO_8859_1.name()).removeSuffix(END_OF_HEAD)
-      }
+      // For the whole request: a timeout per read lets one byte now and then hold a place for hours.
+      val left = (deadline - System.nanoTime()) / 1_000_000L
+      if (left <= 0) return null
+      socket.soTimeout = left.toInt()
+      val count = input.read(part)
+      if (count < 0) return null
+      head.write(part, 0, count)
+      val text = head.toString(Charsets.ISO_8859_1.name())
+      val end = text.indexOf(END_OF_HEAD)
+      if (end >= 0) return text.substring(0, end)
     }
     return null
   }

@@ -26,9 +26,9 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-/** Asks only the page the player is in, so an address opens nothing in another tab. */
+/** Asks only the page the player is in, so an address opens nothing in another tab or as a page. */
 async function answer(event, path) {
-  const page = await self.clients.get(event.clientId);
+  const page = event.request.mode !== "navigate" && (await self.clients.get(event.clientId));
   if (!page) return new Response(null, { status: 404 });
   const { port1: port, port2 } = new MessageChannel();
   return new Promise((resolve) => {

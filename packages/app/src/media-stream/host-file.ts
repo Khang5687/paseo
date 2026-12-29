@@ -41,6 +41,7 @@ export class HostFile {
   private readonly cache = new Map<number, Uint8Array>();
   private readonly pending = new Map<number, Promise<Uint8Array>>();
   private readonly blockCount: number;
+  private readonly cacheBlocks: number;
   private pieceBlocks = 1;
   private lastArrival = 0;
   private wholeReported = false;
@@ -49,6 +50,8 @@ export class HostFile {
   constructor(private readonly options: HostFileOptions) {
     this.size = options.size;
     this.blockCount = Math.ceil(options.size / BLOCK_BYTES);
+    const keepsWhole = options.onWhole && options.size <= (options.keepWholeBytes ?? 0);
+    this.cacheBlocks = keepsWhole ? Math.max(CACHE_BLOCKS, this.blockCount) : CACHE_BLOCKS;
   }
 
   close(): void {
@@ -172,7 +175,7 @@ export class HostFile {
 
   private trimCache(): void {
     for (const index of this.cache.keys()) {
-      if (this.cache.size <= CACHE_BLOCKS) return;
+      if (this.cache.size <= this.cacheBlocks) return;
       this.cache.delete(index);
     }
   }

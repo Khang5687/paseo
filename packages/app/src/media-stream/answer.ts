@@ -27,7 +27,12 @@ export function answerMediaRequest(file: MediaFile | null, request: MediaRequest
   }
   const etag = `"${encodeURIComponent(file.version)}"`;
   const headers = {
-    "content-type": file.mimeType,
+    // The type is the host's word, and in a browser the address has the app's origin.
+    "content-type": /^(video|audio)\/[\w.+-]+$/.test(file.mimeType)
+      ? file.mimeType
+      : "application/octet-stream",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "sandbox",
     "accept-ranges": "bytes",
     "cache-control": "no-store",
     etag,

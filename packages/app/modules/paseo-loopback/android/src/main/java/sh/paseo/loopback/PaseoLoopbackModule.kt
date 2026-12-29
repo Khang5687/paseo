@@ -3,8 +3,10 @@ package sh.paseo.loopback
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.concurrent.atomic.AtomicInteger
 
 class PaseoLoopbackModule : Module() {
+  private val connectionIds = AtomicInteger()
   @Volatile private var server: LoopbackServer? = null
 
   override fun definition() = ModuleDefinition {
@@ -14,7 +16,7 @@ class PaseoLoopbackModule : Module() {
 
     // Android keeps the socket of an app in the background, so there is nothing to check.
     AsyncFunction("start") { _: Boolean ->
-      val running = server ?: LoopbackServer { id, head ->
+      val running = server ?: LoopbackServer(connectionIds) { id, head ->
         sendEvent("onRequest", mapOf("id" to id, "head" to head))
       }.also { server = it }
       running.port

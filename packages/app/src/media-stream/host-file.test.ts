@@ -173,4 +173,16 @@ describe("HostFile", () => {
     await readAll(tooBig.file, 0, size);
     expect(whole.length).toBe(1);
   });
+
+  it("hands over a whole file that is bigger than what it keeps of others", async () => {
+    const size = 40 * MB;
+    let kept = 0;
+    const { file } = createHost(size, {
+      readPart: async (_offset, length) => new Uint8Array(length),
+      onWhole: (bytes) => (kept = bytes.byteLength),
+      keepWholeBytes: size,
+    });
+    for await (const chunk of file.stream(0, size)) expect(chunk.byteLength).toBeGreaterThan(0);
+    expect(kept).toBe(size);
+  });
 });

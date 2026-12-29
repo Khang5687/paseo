@@ -70,6 +70,15 @@ describe("answerMediaRequest", () => {
     expect((await ask("bytes=10-", { ifRange: '"older"' })).status).toBe(200);
   });
 
+  it.each(["text/html", "image/svg+xml", "video/mp4\r\nx-evil: 1"])(
+    "never serves a file as %j",
+    (mimeType) => {
+      const request = { method: "GET", range: null, ifRange: null };
+      const { headers } = answerMediaRequest({ ...file, mimeType }, request);
+      expect(headers["content-type"]).toBe("application/octet-stream");
+    },
+  );
+
   it("answers HEAD without a body and refuses other methods", async () => {
     const head = await ask(null, { method: "HEAD" });
     expect([head.status, head.headers["content-length"], head.bytes]).toEqual([200, "100", []]);

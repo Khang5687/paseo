@@ -27,9 +27,6 @@ export async function openMediaAddress(find: FindMediaFile): Promise<MediaAddres
 async function startWorker(): Promise<void> {
   const { serviceWorker } = navigator;
   if (serviceWorker.controller) return;
-  await serviceWorker.register(WORKER_URL);
-  const { active } = await serviceWorker.ready;
-  if (serviceWorker.controller) return;
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error("The media worker did not start.")),
@@ -43,9 +40,16 @@ async function startWorker(): Promise<void> {
       },
       { once: true },
     );
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- not a window
-    active?.postMessage("claim");
+    claimPage().catch(reject);
   });
+}
+
+async function claimPage(): Promise<void> {
+  const { serviceWorker } = navigator;
+  await serviceWorker.register(WORKER_URL);
+  const { active } = await serviceWorker.ready;
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- not a window
+  if (!serviceWorker.controller) active?.postMessage("claim");
 }
 
 function handleMessage(event: MessageEvent): void {

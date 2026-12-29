@@ -3,6 +3,8 @@ import { paseoLoopback, type LoopbackRequest } from "../../modules/paseo-loopbac
 import { MediaAddressBook, type FindMediaFile, type MediaAddress } from "./address-book";
 import { answerMediaRequest, type MediaAnswer } from "./answer";
 
+type Loopback = NonNullable<typeof paseoLoopback>;
+
 /** False in a phone app built before the module. */
 export const canServeMedia: boolean = paseoLoopback !== null;
 
@@ -21,7 +23,7 @@ export async function openMediaAddress(find: FindMediaFile): Promise<MediaAddres
     loopback.addListener("onRequest", (request) => void serve(loopback, request));
     AppState.addEventListener("change", (state) => {
       // iOS can take the socket away while the app is in the background, and says nothing.
-      if (state === "active" && book.size > 0) loopback.start(true).catch(() => undefined);
+      if (state === "active" && book.size > 0) void reviveListener(loopback);
     });
   }
   const key = book.add(find);
@@ -40,10 +42,13 @@ export async function openMediaAddress(find: FindMediaFile): Promise<MediaAddres
   }
 }
 
-async function serve(
-  loopback: NonNullable<typeof paseoLoopback>,
-  { id, head }: LoopbackRequest,
-): Promise<void> {
+async function reviveListener(loopback: Loopback): Promise<void> {
+  await loopback.start(true).catch(() => undefined);
+  // The last player may have closed meanwhile.
+  if (book.size === 0) loopback.stop();
+}
+
+async function serve(loopback: Loopback, { id, head }: LoopbackRequest): Promise<void> {
   try {
     const { path, ...request } = parseRequestHead(head);
     const { status, headers, body } = answerMediaRequest(book.find(path), request);
