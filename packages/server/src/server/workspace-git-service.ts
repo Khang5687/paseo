@@ -552,17 +552,22 @@ class PriorityConcurrencyLimit<K> {
     return this.queuedByKey.size;
   }
 
-  run<T>(key: K, priority: number, fn: () => Promise<T> | T): Promise<T> {
+  /** `fn` can call `leave` to give its place to the next task before it ends. */
+  run<T>(key: K, priority: number, fn: (leave: () => void) => Promise<T> | T): Promise<T> {
     return new Promise<T>((resolveTask, reject) => {
       const execute = () => {
         this.active += 1;
+        let left = false;
+        const leave = () => {
+          if (left) return;
+          left = true;
+          this.active -= 1;
+          this.drain();
+        };
         Promise.resolve()
-          .then(fn)
+          .then(() => fn(leave))
           .then(resolveTask, reject)
-          .finally(() => {
-            this.active -= 1;
-            this.drain();
-          });
+          .finally(leave);
       };
 
       if (this.active < this.concurrency) {
@@ -1167,6 +1172,10 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   private readonly workspaceRefreshLimit = new PriorityConcurrencyLimit<string>(
     WORKSPACE_GIT_REFRESH_CONCURRENCY,
   );
+  /** A forge can take seconds, so a refresh that asks it holds no place other refreshes need. */
+  private readonly workspaceForgeLimit = new PriorityConcurrencyLimit<string>(
+    WORKSPACE_GIT_REFRESH_CONCURRENCY,
+  );
   private readonly workspaceObservationSetupLimit = pLimit({
     concurrency: WORKSPACE_GIT_OBSERVATION_SETUP_CONCURRENCY,
     rejectOnClear: true,
@@ -1299,7 +1308,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       this.startWorkspaceSubscriptionTimers(target);
     }
     if (target.refreshState.status === "in-flight") {
-      this.workspaceRefreshLimit.promote(target.cwd, refreshOriginPriority("initial"));
+      this.promoteRefresh(target, "initial");
     }
     if (!target.latestSnapshot || target.latestGitLoadedAtMs === null) {
       this.scheduleInitialWorkspaceRefresh(target);
@@ -1995,6 +2004,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     this.disposed = true;
     this.disposeController.abort(new WorkspaceGitServiceDisposedError());
     this.workspaceRefreshLimit.clearQueue();
+    this.workspaceForgeLimit.clearQueue();
     this.workspaceObservationSetupLimit.clearQueue();
 
     for (const target of this.workspaceTargets.values()) {
@@ -4993,7 +5003,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       return Promise.resolve(target.latestSnapshot ?? buildNotGitSnapshot(target.cwd));
     }
     if (target.refreshState.status === "in-flight") {
-      this.workspaceRefreshLimit.promote(target.cwd, refreshOriginPriority(request.origin));
+      this.promoteRefresh(target, request.origin);
       const { request: running, gitReadAtMs } = target.refreshState;
       if (
         (request.queueIfBusy || refreshRequestAddsWork(running, request)) &&
@@ -5035,6 +5045,12 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     };
 
     return promise;
+  }
+
+  private promoteRefresh(target: WorkspaceGitTarget, origin: WorkspaceGitRefreshOrigin): void {
+    const priority = refreshOriginPriority(origin);
+    this.workspaceRefreshLimit.promote(target.cwd, priority);
+    this.workspaceForgeLimit.promote(target.cwd, priority);
   }
 
   private canJoinRunningGitRead(
@@ -5193,7 +5209,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         const admittedSnapshot = await this.workspaceRefreshLimit.run(
           target.cwd,
           refreshOriginPriority(request.origin),
-          () => {
+          (leave) => {
             if (
               target.closed ||
               target.folderMissing ||
@@ -5201,7 +5217,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
             ) {
               return null;
             }
-            return this.refreshSnapshot(target, request, runRefreshGitCommand);
+            return this.refreshSnapshot(target, request, runRefreshGitCommand, leave);
           },
         );
         if (target.folderMissing) {
@@ -5254,7 +5270,17 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     target: WorkspaceGitTarget,
     request: WorkspaceGitRefreshRequest,
     runRefreshGitCommand: RunGitCommand,
+    leaveRefreshLimit: () => void,
   ): Promise<WorkspaceGitRuntimeSnapshot> {
+    const refreshForge = (
+      forgeRequest: WorkspaceGitRefreshRequest,
+      forgeFacts: CheckoutSnapshotFacts,
+    ) => {
+      leaveRefreshLimit();
+      return this.workspaceForgeLimit.run(target.cwd, refreshOriginPriority(request.origin), () =>
+        this.refreshForgeSnapshot(target, forgeRequest, forgeFacts, runRefreshGitCommand),
+      );
+    };
     let facts = target.latestFacts;
     if (request.movedRemoteRefs.size > 0 && !request.refreshStructure && !request.refreshWorktree) {
       if (facts?.isGit && target.latestGit?.isGit) {
@@ -5297,16 +5323,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         target.refreshState.gitReadAtMs = this.deps.now().getTime();
         this.answerGitCallersBeforeForge(target, request);
       }
-      await this.refreshForgeSnapshot(target, request, facts, runRefreshGitCommand);
+      await refreshForge(request, facts);
     } else if (this.hasRemoteChangedSinceForgeRefresh(target)) {
       // `git remote set-url` reaches here as a git-only refresh. The forge, its host and the
       // fork's parent all belong to the old remote, so resolve the new one now.
-      await this.refreshForgeSnapshot(
-        target,
-        { ...request, includeForge: true, force: true },
-        facts,
-        runRefreshGitCommand,
-      );
+      await refreshForge({ ...request, includeForge: true, force: true }, facts);
     }
 
     const snapshot = this.combineSnapshot(target);
