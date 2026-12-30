@@ -20,7 +20,7 @@ export function AnswersFooter({
 }: {
   summary: string;
   sendLabel: string;
-  /** Between Copy answers and Send. */
+  /** Before Send. */
   children?: ReactNode;
   getCopyText: () => string | null;
   answered: number;
@@ -33,11 +33,13 @@ export function AnswersFooter({
 }): ReactElement {
   return (
     <View ref={rowRef} style={[styles.footer, style]} dataSet={ANSWERS_FOOTER_DATASET}>
-      <Text style={styles.summary} testID={`${ids}-summary`}>
-        {summary}
-      </Text>
-      <View style={styles.actions}>
+      <View style={styles.status}>
+        <Text style={styles.summary} testID={`${ids}-summary`}>
+          {summary}
+        </Text>
         <CopyAnswersButton getText={getCopyText} disabled={answered === 0} testID={`${ids}-copy`} />
+      </View>
+      <View style={styles.actions}>
         {children}
         <Button
           variant="default"
@@ -64,11 +66,18 @@ const styles = StyleSheet.create((theme) => ({
     columnGap: theme.spacing[2],
     rowGap: theme.spacing[1],
   },
-  summary: {
+  status: {
     flexGrow: 9999,
     flexShrink: 1,
-    flexBasis: 120,
-    minWidth: 120,
+    flexBasis: 160,
+    minWidth: 160,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+  },
+  summary: {
+    flex: 1,
+    minWidth: 0,
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },

@@ -155,6 +155,7 @@ function mountedInput(on: { revealed: boolean }) {
       isLive: () => on.revealed,
       setText() {},
       insertText() {},
+      markSpoken() {},
       isRevealed: () => on.revealed,
       focus: async (options?: unknown) => {
         focused.push(options);
