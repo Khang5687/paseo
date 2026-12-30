@@ -13,7 +13,7 @@ import type { FillRequest } from "./fill";
 import { Knocks, type Knock, type NotifyStatus } from "./knocks";
 import type { OwnerEdit } from "./owner-edits";
 import { Sends } from "./sends";
-import { SendStore, type SendRecord } from "./store";
+import { SendStore, WA_IMAGE_MAX_BYTES, type SendRecord } from "./store";
 import { dueAfter } from "./when";
 import { YesBook } from "./yes";
 
@@ -240,6 +240,27 @@ describe("send when done", () => {
       await later(0);
       await later(10 * MINUTE);
       assert.deepEqual(went(), [["chart.png"], []]);
+    });
+
+    it("one over WhatsApp's limit is refused at the fill, by the sender's own number, and a smaller one still counts", async () => {
+      const go = readFileSync(join(import.meta.dirname, "../../wa/send.go"), "utf8");
+      const [, mb] = /\bmaxImageBytes\s*=\s*(\d+) << 20\b/.exec(go) ?? [];
+      assert.equal(WA_IMAGE_MAX_BYTES, Number(mb) * 1024 * 1024);
+      const sized = (bytes: number) => png("chart.png", "x".repeat(bytes - 8)); // after the 8 bytes a PNG starts with
+      await ask({ platform: "wa", later: ["chart.png"], job });
+      await tap("when-done");
+      await assert.rejects(handIn(sized(WA_IMAGE_MAX_BYTES + 1)), /chart\.png is over 16 MB, the most WhatsApp takes for a picture\. Make it smaller/);
+      assert.deepEqual([card().state, card().job?.done], ["armed", false]);
+      await handIn(sized(WA_IMAGE_MAX_BYTES));
+      await later(0);
+      clock += 3 * MINUTE;
+      sized(WA_IMAGE_MAX_BYTES + 1);
+      await later(7 * MINUTE);
+      assert.match(card().error ?? "", /chart\.png changed after your yes and is over 16 MB now/);
+      await tap("send");
+      assert.deepEqual(went(), [["chart.png"], []]);
+      const { id } = await ask({ platform: "zalo", later: ["chart.png"], job });
+      await fill({ id, values: {}, files: [sized(WA_IMAGE_MAX_BYTES + 1)] }); // the limit is WhatsApp's
     });
 
     it("a newer picture has another sha256 on the card, so the app does not show the old one", async () => {
@@ -636,7 +657,7 @@ describe("send when done", () => {
   it("he changes the words before his yes: the agent fills those, and can add no blank", async () => {
     await askReport();
     const changes = [{ index: 0, text: "Total {total}, that is all." }];
-    assert.equal(await tap("when-done", { changes: [{ index: 0, text: "Total {sum}" }] }), "blanks");
+    assert.equal(await tap("when-done", { changes: [{ index: 0, text: "Total {sum}" }] }), "notes");
     assert.equal(card().messages[0].text, TEMPLATE);
     assert.equal(await tap("when-done", { changes }), null);
     assert.match(heard()[0], /--set "total=\.\.\." --file .*Now it says:\nTotal \{total\}, that is all\./s);

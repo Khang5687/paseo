@@ -50,6 +50,13 @@ export const postRecord = z.object({
   text: z.string(),
   /** What the agent wrote, when the owner changed it. */
   agentText: z.string().nullable(),
+  /** Older records have none of these four. */
+  asIs: z.boolean().default(false),
+  rewritten: z.enum(["done", "no-answer"]).nullable().default(null),
+  /** How often he wrote notes, so an edit for older ones is known. */
+  rounds: z.number().default(0),
+  /** What he told the agent in them, for the texts to learn from. */
+  notes: z.array(z.string()).default([]),
   files: z.array(postFile),
   /** Goes up with each text for the same post. */
   version: z.number(),

@@ -66,6 +66,7 @@ export function makePlanStyles(theme: PluginTheme) {
     // Words of the message, on the app's own bubble colors.
     blank: { fontWeight: "600", backgroundColor: "rgba(255, 176, 0, 0.32)" },
     filled: { fontWeight: "600", backgroundColor: "rgba(20, 140, 255, 0.2)" },
+    note: { fontStyle: "italic", backgroundColor: "rgba(255, 176, 0, 0.32)" },
     later: { borderStyle: "dashed", borderColor: c.foregroundMuted, backgroundColor: "transparent" },
 
     screen: { flex: 1 },

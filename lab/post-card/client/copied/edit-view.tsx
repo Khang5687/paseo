@@ -1,6 +1,6 @@
 // Changing the words of a card. Nothing here knows about chats, apps or posts.
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, type ComponentRef } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Keyboard, Platform, Pressable, Text, View } from "react-native";
 import type { CardStyles } from "./styles";
 
@@ -15,6 +15,8 @@ export interface EditChip {
   action?: { icon: string; label: string; onPress: () => void };
   /** A tap puts this in where the cursor is. */
   insert?: string;
+  /** A tap puts braces in at the cursor, for a note, and the cursor between them. */
+  isNote?: boolean;
 }
 
 interface EditViewProps {
@@ -56,7 +58,6 @@ export function EditView({
   styles,
 }: EditViewProps) {
   const cursor = useRef({ start: text.length, end: text.length });
-  useLeaveWithKeyboard(onLeave);
   // The answer first, so that the keyboard which goes with the text box finds nothing left to end. The keyboard goes
   // before the text box does: Android hands the cursor of a box that is gone to the next box, and the keyboard stays.
   const end = (answer: () => void) => () => {
@@ -73,14 +74,26 @@ export function EditView({
     isDone.current = true;
     Keyboard.dismiss();
   };
-  const onBlur = () => {
+  const leave = () => {
     if (!isDone.current) return onLeave?.();
     isDone.current = false;
     doneNow.current();
   };
-  const insert = (words: string) => {
+  // The keyboard closes before the box loses the cursor on one phone, and after it on another. Null while it is no answer.
+  useLeaveWithKeyboard(leave);
+  // Set once: a box that is told its cursor all the time jumps while he types.
+  const [put, setPut] = useState<{ start: number; end: number } | undefined>(undefined);
+  const insert = ({ insert: words = "", isNote }: EditChip) => {
     const { start, end: stop } = cursor.current;
-    onChange(text.slice(0, start) + words + text.slice(stop));
+    if (!isNote) return onChange(text.slice(0, start) + words + text.slice(stop));
+    // Words he marked stay: the note is about them.
+    const before = text.slice(0, stop);
+    const gap = before === "" || /\s$/.test(before) ? "" : " ";
+    onChange(`${before}${gap}{}${text.slice(stop)}`);
+    const inside = stop + gap.length + 1;
+    cursor.current = { start: inside, end: inside };
+    setPut(cursor.current);
+    box.current?.focus();
   };
   return (
     <View style={styles.editor} testID="edit-view">
@@ -89,9 +102,16 @@ export function EditView({
         accessibilityLabel={label}
         autoFocus={autoFocus}
         multiline
-        onBlur={Platform.OS === "web" ? undefined : onBlur}
-        onChangeText={onChange}
-        onSelectionChange={(event) => (cursor.current = event.nativeEvent.selection)}
+        onBlur={Platform.OS === "web" ? undefined : leave}
+        onChangeText={(next) => {
+          setPut(undefined);
+          onChange(next);
+        }}
+        onSelectionChange={(event) => {
+          cursor.current = event.nativeEvent.selection;
+          setPut(undefined);
+        }}
+        selection={put}
         numberOfLines={editorRows(text, compact)}
         style={styles.input}
         testID="edit-view-input"
@@ -142,7 +162,8 @@ function EditButton({ label, onPress, styles }: { label: string; onPress: () => 
   );
 }
 
-function Chip({ chip: { icon, label, look, action, insert }, onInsert, styles }: { chip: EditChip; onInsert: (words: string) => void; styles: CardStyles }) {
+function Chip({ chip, onInsert, styles }: { chip: EditChip; onInsert: (chip: EditChip) => void; styles: CardStyles }) {
+  const { icon, label, look, action, insert, isNote } = chip;
   const body = (
     <>
       <Icon name={icon} size={16} color={styles.muted.color} />
@@ -152,9 +173,9 @@ function Chip({ chip: { icon, label, look, action, insert }, onInsert, styles }:
     </>
   );
   const box = [styles.chip, look === "off" && styles.chipOff, look === "blank" && styles.chipBlank, action && styles.chipWithAction];
-  if (insert !== undefined) {
+  if (insert !== undefined || isNote) {
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={`Put ${label} in`} onPress={() => onInsert(insert)} style={box} testID="edit-view-insert">
+      <Pressable accessibilityRole="button" accessibilityLabel={isNote ? label : `Put ${label} in`} onPress={() => onInsert(chip)} style={box} testID={isNote ? "edit-view-note" : "edit-view-insert"}>
         {body}
       </Pressable>
     );
@@ -172,7 +193,7 @@ function Chip({ chip: { icon, label, look, action, insert }, onInsert, styles }:
 }
 
 /** Back closes the keyboard and leaves the cursor in the box. He is done then, so the box must not wait for a Done. */
-function useLeaveWithKeyboard(onLeave: (() => void) | null): void {
+function useLeaveWithKeyboard(onLeave: () => void): void {
   const leave = useRef(onLeave);
   leave.current = onLeave;
   useEffect(() => {
@@ -181,7 +202,7 @@ function useLeaveWithKeyboard(onLeave: (() => void) | null): void {
     const listeners = [
       Keyboard.addListener("keyboardDidShow", () => (shown = true)),
       Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => {
-        if (shown) leave.current?.();
+        if (shown) leave.current();
       }),
     ];
     return () => listeners.forEach((listener) => listener.remove());

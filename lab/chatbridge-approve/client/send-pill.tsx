@@ -9,6 +9,7 @@ import { chatName, isTrouble, lineText, problemText } from "./wording";
 import { pillOf, shortWhen, useJustNow, WorkList, WorkRow } from "./work-list";
 
 const goesLater = ({ state }: SendCard): boolean => state === "scheduled" || state === "armed";
+const withAgent = ({ state }: SendCard): boolean => state === "rewriting";
 const countsDown = ({ state }: SendCard): boolean => state === "holding";
 
 /** This chat's sends that wait for him and are not open as a card. It stands first in the line above the message box. */
@@ -39,9 +40,11 @@ export function SendsUnderWay({ agentId, openPopover }: PluginComposerPillItemPr
   const fresh = useJustNow(lastOut?.stateAt ?? null, now);
   const sending = rest.filter(({ state }) => state === "sending");
   const later = rest.filter(goesLater);
-  const isIdle = sending.length + later.length === 0;
+  const edits = rest.filter(withAgent);
+  const isIdle = sending.length + later.length + edits.length === 0;
   const pill = pillOf([
     { count: sending.length, one: "Sending…", many: `Sending ${sending.length}`, icon: "Send" },
+    { count: edits.length, one: "Agent edits", many: `${edits.length} with the agent`, icon: "Bot" },
     { count: later.length, one: later[0] ? laterText(later[0], now) : "", many: `${later.length} go out later`, icon: "Clock" },
     { count: fresh && isIdle ? 1 : 0, one: `Sent to ${lastOut ? chatName(lastOut) : ""}`, many: "", icon: "Check" },
   ]);
@@ -77,7 +80,7 @@ function SendList({ agentId, theme, layout, close }: PluginComposerPillPopoverPr
 
 /** As the pill counts them. */
 const weight = (card: SendCard): number =>
-  isTrouble(card) ? 0 : countsDown(card) ? 1 : card.state === "waiting" ? 2 : card.state === "sending" ? 3 : goesLater(card) ? 4 : 5;
+  isTrouble(card) ? 0 : countsDown(card) ? 1 : card.state === "waiting" ? 2 : card.state === "sending" ? 3 : withAgent(card) ? 4 : goesLater(card) ? 5 : 6;
 
 function SendRow({ card, rows, now, styles, onOpen }: { card: SendCard; rows: string; now: number; styles: CardStyles; onOpen: () => void }) {
   const { answer, busy } = useAnswer(card, now, () => askAnew(card.id));
@@ -86,13 +89,13 @@ function SendRow({ card, rows, now, styles, onOpen }: { card: SendCard; rows: st
   return (
     <WorkRow
       rows={rows}
-      icon={out ? "Check" : problemText(card) ? "TriangleAlert" : canStop ? "Clock" : "Send"}
+      icon={out ? "Check" : problemText(card) ? "TriangleAlert" : canStop ? "Clock" : withAgent(card) ? "Bot" : "Send"}
       tone={out ? "good" : card.state === "sending" ? "busy" : isTrouble(card) ? "bad" : "quiet"}
       text={lineText(card, now)}
       about={aboutOf(card)}
       hint="Opens it as a card"
       onPress={out ? null : onOpen}
-      action={canStop ? { label: "Cancel", onPress: () => answer("stop") } : null}
+      action={canStop || withAgent(card) ? { label: canStop ? "Cancel" : "Take back", onPress: () => answer("stop") } : null}
       busy={busy}
       styles={styles}
     />

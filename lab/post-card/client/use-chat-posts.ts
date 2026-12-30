@@ -32,9 +32,9 @@ export function useChatPosts(agentId: string) {
   };
 }
 
-/** Each failure, or yes that ran out, shows in full, also after he folded the ask or the failure before. */
+/** Each failure, edit of the agent, or yes that ran out, shows in full, also after he folded the ask or the failure before. */
 function keyOf(card: PostCard): string {
-  const { id, state, stateAt, error } = card;
-  const isPlain = state === "waiting" ? !error : state === "copied" || !needsHim(card);
+  const { id, state, stateAt, error, rewritten } = card;
+  const isPlain = state === "waiting" ? !error && rewritten === null : state === "copied" || !needsHim(card);
   return isPlain ? id : `${id} ${state} ${stateAt}`;
 }

@@ -86,9 +86,9 @@ export function lineText(card: PostCard, now: number): string {
   const name = shortName(card);
   switch (card.state) {
     case "waiting":
-      return card.error ? `Tap Post again: ${name}` : `Waits for you: ${name}`;
+      return card.error && card.rewritten === null ? `Tap Post again: ${name}` : `Waits for you: ${name}`;
     case "changing":
-      return `New version comes: ${name}`;
+      return card.wish === null ? `The agent edits it: ${name}` : `New version comes: ${name}`;
     case "planned":
       return `Goes out at ${clockText(card.notBefore ?? now, now)}: ${name}`;
     case "ready":
@@ -118,6 +118,7 @@ export function problemText(card: PostCard, copyFailed: boolean, now: number): s
   const reason = card.error ? sentence(card.error) : "";
   switch (card.state) {
     case "waiting":
+      if (card.rewritten === "no-answer") return reason;
       return card.error ? `${reason} Tap Post once more.${time}` : null;
     case "copied":
       return copyFailed ? "Could not copy the text. Hold it here to copy it by hand." : null;
@@ -140,7 +141,7 @@ export function noteText(card: PostCard, now: number): string | null {
       if (!agentPosts(card.site) && card.files.length > 0) return "Open each file to save it first.";
       return laterText(card, now);
     case "changing":
-      return `You asked: ${card.wish}`;
+      return card.wish === null ? "The agent is editing it. It comes back here for your yes." : `You asked: ${card.wish}`;
     case "planned":
       return `Goes out at ${clockText(card.notBefore ?? now, now)}.`;
     case "ready":

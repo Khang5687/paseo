@@ -52,8 +52,9 @@ export function useSendsNote(): string | null {
   const [note, setNote] = useState<string | null>(null);
   useSubscription(openCards, {}, ({ cards }) => {
     const count = (state: SendCard["state"]) => cards.filter((card) => card.state === state).length;
-    const [scheduled, armed] = [count("scheduled"), count("armed")];
+    const [edits, scheduled, armed] = [count("rewriting"), count("scheduled"), count("armed")];
     const parts = [
+      ...(edits > 0 ? [`${edits} with the agent`] : []),
       ...(scheduled > 0 ? [`${scheduled} scheduled`] : []),
       ...(armed > 0 ? [`${armed} ${armed === 1 ? "waits" : "wait"} for a job`] : []),
     ];

@@ -48,6 +48,7 @@ export function makePostStyles(theme: PluginTheme, compact: boolean, site?: stri
       showAll: { color: c.foregroundMuted, fontSize: small, fontWeight: "600", paddingTop: 2 },
       title: { color: c.foreground, fontSize: base, fontWeight: "700", paddingBottom: 4 },
       // Not by color alone.
+      note: { fontStyle: "italic", backgroundColor: "rgba(255, 176, 0, 0.32)" },
       newWords: { backgroundColor: `${c.statusSuccess}40`, textDecorationLine: "underline" },
       oldWords: { color: c.foregroundMuted, textDecorationLine: "line-through" },
       footNote: { color: c.foregroundMuted, fontSize: small + 1, paddingHorizontal: 12, paddingTop: 6 },

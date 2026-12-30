@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MAX_MESSAGES } from "../shared/approval";
 import type { SendRequest } from "./ask";
 import { gapsOf } from "./content";
+import { editCommand, notedOf } from "./rewrite";
 import type { Sends } from "./sends";
 import { filesOf, type SendRecord } from "./store";
 
@@ -58,6 +59,15 @@ const fillBody = z.object({
   files: z.array(absolute).max(600),
   refused: z.string().nullable(),
   give_up: z.string().min(1).nullable(),
+});
+
+const editBody = z.object({
+  v: z.literal(WIRE_VERSION),
+  profile: z.string().min(1),
+  id: z.string().min(1),
+  message: z.number().int().min(1).nullable(),
+  round: z.number().int().min(1),
+  text: z.string(),
 });
 
 const lookupBody = z.object({ v: z.literal(WIRE_VERSION), profile: z.string().min(1), id: z.string().optional() });
@@ -127,6 +137,8 @@ function toWire(r: SendRecord) {
     state_at: r.stateAt / 1000,
     at: r.at === null ? null : r.at / 1000,
     due: r.due === null ? null : r.due / 1000,
+    // The commands that hand in what he asked for with his notes.
+    edits: r.state === "rewriting" ? notedOf(r).map(({ number }) => editCommand(r, number)) : [],
     job: r.job && { wait: r.job.waitMs / 1000, valid_until: r.job.validUntil && r.job.validUntil / 1000, done: r.job.done, open: gapsOf(r) },
     ...(one && more.length === 0
       ? { text: one.text, text_before_edit: one.text_before_edit, files: one.files, parts: one.parts }
@@ -139,8 +151,8 @@ function toWire(r: SendRecord) {
 
 /**
  * Loopback endpoints for chatbridge. There is deliberately none that answers a card: `/send` puts one
- * up and returns at once, `/fill` hands in what a yes from before left open, `/status` and `/withdraw` follow
- * them, and a sender spends its token on `/consume`.
+ * up and returns at once, `/fill` hands in what a yes from before left open, `/rewrite` the edit he asked for with a
+ * note, `/status` and `/withdraw` follow them, and a sender spends its token on `/consume`.
  */
 export function startServer(sends: Sends, port: number): Promise<{ port: number; close(): Promise<void> }> {
   const allowedHosts = new Set<string>();
@@ -172,6 +184,10 @@ export function startServer(sends: Sends, port: number): Promise<{ port: number;
     if (route === "POST /fill") {
       const { give_up: giveUp, v: _v, ...b } = parse(fillBody, await readJson(req), ASK_VERSION);
       return reply(res, 200, toWire(await sends.fill({ ...b, giveUp })));
+    }
+    if (route === "POST /rewrite") {
+      const { v: _v, ...b } = parse(editBody, await readJson(req));
+      return reply(res, 200, toWire(await sends.edit(b)));
     }
     if (route === "POST /status") {
       const b = parse(lookupBody, await readJson(req));

@@ -1,6 +1,7 @@
 // What a send holds, and the fingerprints of it. Nothing here changes a record.
 import { blanksOf, splitBlanks } from "../shared/blanks";
-import { isUnclear, isUnsent, type SendCard } from "../shared/approval";
+import { isUnclear, isUnsent, openNotes, type SendCard } from "../shared/approval";
+import type { Note } from "../shared/notes";
 import { hashParts, type SendBinding } from "./digest";
 import { filesOf, type SendMessage, type SendRecord } from "./store";
 
@@ -33,10 +34,10 @@ const planOf = ({ state, at, due, job }: SendRecord) => [
 
 /**
  * What was on the screen. How far each message got counts too, and so do the attempts: "Send again" for the
- * first try is no yes to a third one.
+ * first try is no yes to a third one. An edit of the agent is a new screen, whatever words it brings.
  */
 export function screenDigest(r: SendRecord): string {
-  return hashOf([contentDigest(r), planOf(r), r.error, r.attempts, r.messages.map((m) => m.state)]);
+  return hashOf([contentDigest(r), planOf(r), r.error, r.attempts, r.rounds, r.messages.map((m) => m.state)]);
 }
 
 /** What an early yes covers: all he saw, and when it goes. */
@@ -83,15 +84,18 @@ export function gapsOf(r: SendRecord, messages: readonly SendMessage[] = keptOf(
   ]);
 }
 
+/** The owner's notes to the agent in a message. With one of these it never goes out. */
+export const notesOf = (r: SendRecord, m: SendMessage): Note[] => openNotes(r.job, { ...m, agentText: m.originalText });
+
 export function toCard(r: SendRecord): SendCard {
   return {
     ...{ id: r.id, platform: r.platform, chatName: r.chatName, chatId: r.chatId, profile: r.profile, agentId: r.agentId },
-    messages: r.messages.flatMap(({ text, originalText, filled, attachments, state, msgIds, parts }, index) =>
+    messages: r.messages.flatMap(({ text, originalText, beforeRewrite, asIs, filled, attachments, state, msgIds, parts }, index) =>
       state === "removed"
         ? []
         : [
             {
-              ...{ index, text, agentText: originalText, filled, state, parts, partsSent: msgIds.length },
+              ...{ index, text, agentText: originalText, beforeRewrite, asIs, filled, state, parts, partsSent: msgIds.length },
               attachments: attachments.flatMap(({ off, kind, name, size, path, sha256, later }, at) =>
                 off ? [] : [{ index: at, kind, name, size, path, sha256, later }],
               ),
@@ -99,7 +103,7 @@ export function toCard(r: SendRecord): SendCard {
           ],
     ),
     digest: screenDigest(r),
-    ...{ askedAt: r.askedAt, at: r.at, job: r.job, due: r.due, byItself: r.byItself, learn: r.learn },
+    ...{ askedAt: r.askedAt, at: r.at, job: r.job, due: r.due, byItself: r.byItself, learn: r.learn, rewritten: r.rewrite?.ended ?? null },
     ...{ state: r.state, stateAt: r.stateAt, error: r.error, maybeOut: r.messages.some((m) => m.maybeOut) },
   };
 }

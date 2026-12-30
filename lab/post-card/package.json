@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test server/copied/*.test.ts server/*.test.ts shared/*.test.ts"
+    "test": "tsx --test server/copied/*.test.ts server/*.test.ts shared/copied/*.test.ts shared/*.test.ts"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.22.4",

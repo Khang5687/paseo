@@ -2,7 +2,8 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Link } from "./copied/review-parts";
-import { changedWords } from "../shared/words";
+import { changedWords } from "../shared/copied/changed-words";
+import type { Note } from "../shared/copied/notes";
 import type { PostStyles } from "./post-styles";
 
 interface QuoteProps {
@@ -40,6 +41,8 @@ export function Quote({ label, text, lines = 4, compact, styles }: QuoteProps) {
 
 interface PostTextProps {
   text: string;
+  /** His notes to the agent in it. While there are some, they are all that is marked. */
+  notes?: readonly Note[];
   /** What to mark the changes against. */
   base: string | null;
   /** Null where he cannot change it any more. */
@@ -50,9 +53,10 @@ interface PostTextProps {
 }
 
 /** The post, letter for letter. Changed words are marked; the old ones come in only when he asks. */
-export function PostText({ text, base, onEdit, showOld = false, styles }: PostTextProps) {
+export function PostText({ text, notes = [], base, onEdit, showOld = false, styles }: PostTextProps) {
   const [old, setOld] = useState(showOld);
-  const pieces = useMemo(() => (base === null ? [] : changedWords(base, text)), [base, text]);
+  const isNoted = notes.length > 0;
+  const pieces = useMemo(() => (base === null || isNoted ? [] : changedWords(base, text)), [base, text, isNoted]);
   const changed = pieces.some((piece) => piece.kind !== "same");
   const shown = pieces.filter((piece) => old || piece.kind !== "old");
   const words = changed
@@ -63,7 +67,15 @@ export function PostText({ text, base, onEdit, showOld = false, styles }: PostTe
             {piece.kind === "old" && shown[index + 1]?.kind === "new" && /\S$/.test(piece.text) ? " " : null}
           </Text>
         ))
-    : text;
+    : [
+        ...notes.flatMap(({ start, text: words }, index) => [
+          text.slice(notes[index - 1]?.end ?? 0, start),
+          <Text key={start} style={styles.note} testID="post-card-braces">
+            {words}
+          </Text>,
+        ]),
+        text.slice(notes.at(-1)?.end ?? 0),
+      ];
   const bubble = (
     <View style={styles.bubble}>
       <Text selectable={onEdit === null} style={styles.bubbleText}>

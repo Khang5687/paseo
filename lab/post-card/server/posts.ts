@@ -2,16 +2,19 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { hashFile, hashParts } from "./copied/digest";
 import type { OwnerEdit } from "./copied/owner-edits";
+import { noteWords, notesIn } from "../shared/copied/notes";
 import {
   DONE_LINE_MS,
+  MAX_TEXT,
   OLD_AFTER_MS,
   agentPosts,
+  openNotes,
   type DecideInput,
   type PostCard,
   type Refusal,
 } from "../shared/post";
 import { hiddenCharacters, isSamePost } from "../shared/words";
-import { noticeFor } from "./notices";
+import { editCommand, noticeFor } from "./notices";
 import { siteOf } from "./pages";
 import type { FileSource, PostFile, PostRecord, PostStore } from "./store";
 
@@ -54,6 +57,8 @@ export interface PostsOptions {
 }
 
 const MAX_WAITING = 100;
+/** So long the agent has for his notes. After that the card is his again, with his words. */
+export const REWRITE_MS = 15 * 60 * 1000;
 /** Of all files of one post. They are copied and hashed inside Paseo, which stands still that long. */
 const MAX_BYTES = 100 * 1024 * 1024;
 /** Its text may still change. Once it is taken or copied, words that are no longer on the card may be on the page. */
@@ -80,6 +85,9 @@ function isSameAsk(r: PostRecord, wanted: PostRecord): boolean {
   // Older records can still end in white space.
   return (asShown(r.text) === wanted.text || (r.agentText !== null && asShown(r.agentText) === wanted.text)) && place(r) === place(wanted);
 }
+
+/** The agent works on the notes he wrote inside the text. */
+const isRewriting = (r: PostRecord): boolean => r.state === "changing" && r.wish === null;
 
 /** What was on the screen: also which version, how far it got, and how often it was tried. */
 function screenDigest(r: PostRecord): string {
@@ -127,7 +135,7 @@ export class Posts {
         ...post,
         text: asShown(post.text),
         ...{ v: 1, id, version: 1, files: this.store.stage(id, 1, post.files) },
-        ...{ against: null, wish: null, agentText: null },
+        ...{ against: null, wish: null, agentText: null, asIs: false, rewritten: null, rounds: 0, notes: [] },
         ...{ askedAt: now, state: "waiting", stateAt: now, attempts: 0, maybeOut: false },
         ...{ error: null, link: null, onPage: null, learn: true, closed: false, notice: null, notices: 0 },
       };
@@ -158,6 +166,8 @@ export class Posts {
     if (!REPLACEABLE.has(record.state) || record.maybeOut) {
       throw new PostError(`post ${record.id} is "${record.state}", so its text cannot change any more. ${this.advice(record)}`);
     }
+    if (isRewriting(record)) throw new PostError(`the owner wrote you notes inside the text. Hand in your edit with: ${editCommand(record)}`);
+    if (openNotes(record).length > 0) throw new PostError(`the owner has the card of post ${record.id}, with words of his own that you would write over. Wait until he answers`);
     const version = record.version + 1;
     const files = next.files ? this.store.stage(record.id, version, next.files) : record.files;
     const changed: PostRecord = {
@@ -167,7 +177,7 @@ export class Posts {
       text: asShown(next.text),
       title: next.title ?? record.title,
       notBefore: next.notBefore ?? record.notBefore,
-      agentText: null,
+      ...{ agentText: null, asIs: false, rewritten: null, notes: [] },
       // Marked against what he read last: the text he asked to change, or the first one he has not answered yet.
       against: record.state === "changing" ? record.text : (record.against ?? record.text),
       askedAt: this.options.now(),
@@ -182,6 +192,40 @@ export class Posts {
     }
     this.store.save(changed);
     this.approved.delete(record.id);
+    Object.assign(record, changed);
+    this.changed();
+    return record;
+  }
+
+  /** The agent's edit after the notes he wrote inside the text. It waits for his tap, as before. */
+  edit(id: string, agentId: string | null, written: string, round: number): PostRecord {
+    this.tick();
+    const record = this.own(id, agentId);
+    if (!isRewriting(record)) {
+      throw new PostError(
+        record.rewritten === "no-answer"
+          ? `too late: the owner has the card of post ${id} back, with his own words. Nothing changed`
+          : `the owner does not wait for an edit of post ${id} (it is "${record.state}" now), so nothing changed. Only he can ask for one, with a note on the card`,
+      );
+    }
+    if (round !== record.rounds) throw new PostError(`that edit is for older notes; he wrote new ones since. See: agent-home post show ${id}`);
+    const text = asShown(written);
+    checkContent({ text, title: null, files: [] });
+    if (text.length > MAX_TEXT) throw new PostError(`the text is ${text.length} characters long, and ${MAX_TEXT} is the most`);
+    if (text === "") throw new PostError("the text is empty");
+    const [left] = notesIn({ text, agentText: record.agentText });
+    if (left) throw new PostError(`the text still holds ${left.text.slice(0, 100)}. Do what the note asks and leave it out, braces too`);
+    const now = this.options.now();
+    const changed: PostRecord = {
+      ...record,
+      text,
+      version: record.version + 1,
+      against: record.text,
+      agentText: record.agentText === text ? null : record.agentText,
+      notes: [...record.notes, ...openNotes(record).map(noteWords)],
+      ...{ rewritten: "done", askedAt: now, state: "waiting", stateAt: now, error: null, notice: null },
+    };
+    this.store.save(changed);
     Object.assign(record, changed);
     this.changed();
     return record;
@@ -242,20 +286,28 @@ export class Posts {
     if (input.seen !== screenDigest(record)) return "changed";
     if (input.action === "change") {
       if (state === "unclear") return "gone";
-      const wish = input.wish?.trim();
-      if (!wish) return "empty";
-      this.useHisText(record, input.text);
-      record.wish = wish;
+      if (record.agentId === null) return "no-agent";
+      const wish = input.wish?.trim() || null;
+      if (wish === null) {
+        if (openNotes(withHisText(record, input.text)).length === 0) return "empty";
+        record.rounds += 1;
+      }
+      Object.assign(record, withHisText(record, input.text), { wish, rewritten: null });
       return this.move(record, "changing", null, true);
     }
     if ((input.action === "post") !== agentPosts(record.site)) return "gone";
     // What may be out goes out a second time only as it was.
     if (state === "unclear" && input.confirm !== "again") return "confirm-again";
     if (state === "unclear" && input.text !== undefined && asShown(input.text) !== record.text) return "changed";
-    if ((input.text ?? record.text).trim() === "" && record.files.length === 0) return "empty";
+    const words = withHisText(record, input.text);
+    if (words.text.trim() === "" && record.files.length === 0) return "empty";
+    if (openNotes(words).length > 0) {
+      if (input.confirm !== "braces") return "notes";
+      words.asIs = true;
+    }
     if (input.action === "copied") {
       // His own hands: what he has in the clipboard is what he saw, so there is nothing to stop.
-      this.useHisText(record, input.text);
+      Object.assign(record, words, { rewritten: null });
       return this.move(record, "copied", null, false);
     }
     if (this.options.now() - record.askedAt > OLD_AFTER_MS && !input.confirm) return "confirm-old";
@@ -263,7 +315,7 @@ export class Posts {
       this.move(record, "withdrawn", "its files on this machine changed after the card came up", true);
       return "files";
     }
-    this.useHisText(record, input.text);
+    Object.assign(record, words, { rewritten: null });
     const planned = record.notBefore !== null && record.notBefore > this.options.now();
     this.approved.set(record.id, contentDigest(record));
     this.move(record, planned ? "planned" : "ready", null, !planned);
@@ -281,6 +333,8 @@ export class Posts {
     if (record.state !== "ready" || this.approved.get(id) !== contentDigest(record)) {
       throw new PostError(`post ${id} is "${record.state}": nothing to post now. ${this.advice(record)}`);
     }
+    // Every way out comes through here.
+    if (openNotes(record).length > 0) throw new PostError(`post ${id} holds a note to you, so it cannot go out`);
     this.approved.delete(id);
     if (!this.filesUntouched(record)) {
       this.move(record, "failed", "its files on this machine changed after the card came up", false);
@@ -388,10 +442,17 @@ export class Posts {
     this.saveOrLog(record);
   }
 
-  /** The agent of an approved post is archived or gone, so nobody would post it. */
+  /** The agent of an approved post, or of his notes, is archived or gone, so nobody would do it. */
   nobodyThere(record: PostRecord): void {
+    if (!this.disposed && isRewriting(record)) return this.noEdit(record, "the chat that wrote it is gone, so no agent can edit it");
     if (this.disposed || record.state !== "ready") return;
     this.hold(record, "the chat that asked is closed, so nobody can post it");
+  }
+
+  /** The card is his again, with his own words. */
+  private noEdit(record: PostRecord, why: string): void {
+    record.rewritten = "no-answer";
+    this.move(record, "waiting", why, false);
   }
 
   subscribe(listener: () => void): () => void {
@@ -431,6 +492,7 @@ export class Posts {
     if (r.state === "planned") return r.notBefore ?? 0;
     if (r.state === "ready") return r.stateAt + this.options.readyMs;
     if (r.state === "posting") return r.stateAt + this.options.postingMs;
+    if (isRewriting(r)) return r.stateAt + REWRITE_MS;
     return OVER.has(r.state) && (r.closed || r.onPage === null) ? r.stateAt + this.options.keepMs : null;
   }
 
@@ -438,6 +500,8 @@ export class Posts {
     if (record.state === "planned") {
       if (late > this.options.lateMs) this.hold(record, "its time passed while this machine slept");
       else this.move(record, "ready", null, true);
+    } else if (isRewriting(record)) {
+      this.noEdit(record, `the agent did not edit it within ${REWRITE_MS / 60_000} minutes`);
     } else if (record.state === "ready") {
       this.hold(record, "the agent did not pick it up in time");
     } else if (record.state === "posting") {
@@ -477,18 +541,9 @@ export class Posts {
     return null;
   }
 
-  private keepEdit({ id, learn, agentText, text, site, to, where }: PostRecord): void {
+  private keepEdit({ id, learn, agentText, text, notes, site, to, where }: PostRecord): void {
     if (!learn || agentText === null) return;
-    this.options.keepEdit({ id: `${id}-1`, at: this.options.now(), source: site, to: to ?? where ?? "a new post", agentText, ownText: text });
-  }
-
-  private useHisText(record: PostRecord, written: string | undefined): void {
-    if (written === undefined) return;
-    const text = asShown(written);
-    if (text === record.text) return;
-    record.agentText ??= record.text;
-    record.text = text;
-    if (record.agentText === text) record.agentText = null;
+    this.options.keepEdit({ id: `${id}-1`, at: this.options.now(), source: site, to: to ?? where ?? "a new post", agentText, ownText: text, ...(notes.length > 0 ? { notes } : {}) });
   }
 
   private own(id: string, agentId: string | null): PostRecord {
@@ -544,6 +599,14 @@ export class Posts {
   }
 }
 
+/** The post with the words of his tap in it. A yes to its braces was for other words. */
+function withHisText({ text: old, agentText, asIs }: PostRecord, written: string | undefined): Pick<PostRecord, "text" | "agentText" | "asIs"> {
+  const text = written === undefined ? old : asShown(written);
+  if (text === old) return { text, agentText, asIs };
+  const first = agentText ?? old;
+  return { text, agentText: first === text ? null : first, asIs: false };
+}
+
 /** What he could not see on the card, or what Paseo should not carry. */
 function checkContent({ text, title, files }: Pick<NewPost, "text" | "title" | "files">): void {
   const hidden = hiddenCharacters(`${title ?? ""} ${text}`);
@@ -558,7 +621,7 @@ function isOnScreen(r: PostRecord, now: number): boolean {
 }
 
 function toCard(r: PostRecord): PostCard {
-  const { v, attempts, maybeOut, closed, notice, notices, files, state, ...shown } = r;
+  const { v, attempts, maybeOut, closed, notice, notices, rounds, notes, files, state, ...shown } = r;
   return {
     ...shown,
     state: state as PostCard["state"], // isOnScreen lets only card states through

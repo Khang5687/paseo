@@ -1,5 +1,5 @@
 // From what an agent asks for to the record of a new send.
-import { waitsForJob, type Change, type JobTerms, type Refusal } from "../shared/approval";
+import { type Change, type JobTerms, type Refusal } from "../shared/approval";
 import { blanksOf } from "../shared/blanks";
 import { isEmpty, isUnclearMessage, isUnsentMessage, partCount } from "./content";
 import type { Attachment, SendRecord } from "./store";
@@ -43,7 +43,7 @@ export function checkJob(req: SendRequest): void {
 }
 
 /** Nobody sees white space at the end, so it is no part of a text: not on the card, not in his yes, not in the send. */
-const asShown = (text: string): string => text.trimEnd();
+export const asShown = (text: string): string => text.trimEnd();
 
 const isPictureName = (name: string): boolean => /\.(png|jpe?g)$/i.test(name);
 
@@ -83,6 +83,9 @@ export function newRecord(id: string, req: SendRequest, stage: Stage, terms: Job
         text,
         attachments,
         originalText: null,
+        beforeRewrite: null,
+        notes: [],
+        asIs: false,
         filled: null,
         state: "waiting",
         attempt: null,
@@ -107,6 +110,8 @@ export function newRecord(id: string, req: SendRequest, stage: Stage, terms: Job
     editingSince: null,
     state: "waiting",
     stateAt: now,
+    rewrite: null,
+    rounds: 0,
     attempts: 0,
     error: null,
     closed: false,
@@ -132,10 +137,9 @@ export function applyChanges(record: SendRecord, changes: readonly Change[]): Re
       file.off = true;
     }
     if (text !== message.text) {
-      if (waitsForJob(record) && blanksOf([text]).some((name) => !record.job?.blanks.includes(name))) return "blanks";
       message.originalText ??= message.text;
       message.text = text;
-      message.filled = null;
+      Object.assign(message, { filled: null, asIs: false });
       if (message.originalText === text) message.originalText = null;
     }
     message.parts = partCount(record.platform, message);

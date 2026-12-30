@@ -129,7 +129,7 @@ const type = async (words) => {
   await sleep(1000);
 };
 const PARTS =
-  "^(send-card|send-card-(line|body|main|quiet|extra|edited|file|done|problem|fold|removed)|edit-view(-.*)?|message-input-root|learn-switch|send-card-Undo|post-card|post-card-edited|open-question-Q901(-text)?|code-run-(card|command|confirm))$";
+  "^(send-card|send-card-(line|body|main|quiet|extra|edited|file|done|problem|fold|removed)|edit-view(-.*)?|message-input-root|send-card-(rewritten|note|new)|post-card-(rewritten|note|braces)|learn-switch|send-card-Undo|post-card|post-card-edited|open-question-Q901(-text)?|code-run-(card|command|confirm))$";
 
 // "Learn from this": the switch by finger, and what it leaves in the file.
 const kept = () => {
@@ -357,6 +357,218 @@ async function learn({ variant, say, film, has, waitFor, back }) {
   await say("p3-light-no-picture");
 }
 
+// A note in {braces}: the agent edits, the card comes back.
+const typeRaw = async (words) => {
+  for (const part of words.match(/.{1,40}/g)) shell(`input text '${part.replaceAll(" ", "%s")}'`);
+  await sleep(1200);
+};
+const lastSent = () => JSON.parse(readFileSync("/tmp/fake-chat/sent.jsonl", "utf8").trim().split("\n").at(-1));
+const expectSent = (text) => {
+  const { text: sent } = lastSent();
+  console.log("sent:", sent === text ? "OK" : "WRONG", JSON.stringify(sent));
+  if (sent !== text) throw new Error(`sent other words: ${sent}`);
+};
+async function notes({ variant, say, film, has, waitFor, back }) {
+  const START = "Hi Jordan, the crates left the dock this morning. The new price list for December is in the file.";
+  const one = [{ text: START, files: [PDF] }];
+  const handIn = (id, text, round = 1, message = null) => post("/rewrite", { v: 2, profile: "personal", id, message, round, text });
+  const need = async (testID) => {
+    if (!(await has(testID))) throw new Error(`no ${testID}`);
+  };
+  const fromPill = async (words) => {
+    if (await has("send-card")) return;
+    await tapWords(words);
+    if (!(await has("send-card"))) await tap("work-row-open");
+    await waitFor("send-card");
+  };
+
+  const first = await askSend(one);
+  await waitFor("send-card");
+  await film("s-by-hand-then-chip", async () => {
+    await say("s1-open");
+    await tap("send-card-edit");
+    await say("s2-edit");
+    await typeRaw(" {i may send something here, make it shorter if needed)");
+    await say("s3-note-by-hand");
+    await tap("edit-view-Done");
+    await sleep(2500);
+    await say("s4-with-the-agent");
+    await fromPill(/^Agent edits/);
+    await say("s5-with-the-agent-open");
+    const no = await handIn(first.id, `${START} {still}`).then(() => "taken", String);
+    if (!no.includes("still holds")) throw new Error(no);
+    await handIn(first.id, "Hi Jordan, the crates left this morning. The December price list is in the file, and more may follow.");
+    await sleep(3000);
+    await waitFor("send-card-main");
+    await say("s6-back-with-marks");
+    await tap("send-card-Undo");
+    await say("s7-undone");
+    await tap("send-card-Undo");
+    await say("s8-undo-undone");
+    await tap("send-card-edit");
+    await tap("edit-view-note");
+    await say("s9-chip");
+    await typeRaw("add a greeting");
+    await say("s10-chip-typed");
+    await back();
+    await say("s11-note-on-the-card");
+    await tap("send-card-main");
+    await sleep(2500);
+    await say("s12-with-the-agent-again");
+    const done = "Hi Jordan, the crates left this morning. The December price list is in the file, and more may follow. Have a good week!";
+    await handIn(first.id, done, 2);
+    await sleep(3000);
+    await waitFor("send-card-main");
+    await say("s13-back-again");
+    await tap("send-card-main");
+    await sleep(4000);
+    await say("s14-sent");
+    expectSent(done);
+  });
+
+  await askSend(one);
+  await waitFor("send-card");
+  await film("t-as-it-is-and-take-back", async () => {
+    await tap("send-card-edit");
+    await tap("edit-view-note");
+    await typeRaw("price");
+    await tap("edit-view-Done");
+    await sleep(2000);
+    await fromPill(/^Agent edits/);
+    await say("t1-with-the-agent");
+    await tap("send-card-Take it back");
+    await sleep(1500);
+    await say("t2-taken-back");
+    await tap("send-card-quiet");
+    await say("t3-asks-once-more");
+    await tap("send-card-quiet");
+    await say("t4-not-now");
+    await tap("send-card-quiet");
+    await sleep(1200);
+    await tap("send-card-main");
+    await sleep(4000);
+    await say("t5-sent-as-it-is");
+    expectSent(`${START} {price}`);
+  });
+
+  const set = await askSend([{ text: "Hi Mai, the report is ready." }, { text: "See you Friday!" }], { chat_name: "Mai" });
+  await waitFor("send-card");
+  await film("u-several", async () => {
+    await tap("send-card-edit", 1);
+    await tap("edit-view-note");
+    await typeRaw("name the hour");
+    await say("u1-second-noted");
+    await tap("edit-view-Done");
+    await say("u2-on-the-card");
+    await tap("send-card-main");
+    await sleep(2500);
+    await handIn(set.id, "See you Friday at nine!", 1, 2);
+    await sleep(3000);
+    await waitFor("send-card-main");
+    await say("u3-back");
+    await tap("send-card-main");
+    await sleep(7000);
+    expectSent("See you Friday at nine!");
+  });
+
+  const poster = variant === "new" ? "Posts new" : "Posts";
+  const command = (...args) => {
+    const env = { ...process.env, PASEO_AGENT_ID: agents[poster], POST_CARD_PORT: "47931" };
+    const out = execFileSync("python3", ["/tmp/lab/agent-home-post", ...args], { encoding: "utf8", env, cwd: "/tmp/files" }).trim();
+    console.log(out.slice(0, 300));
+    return out;
+  };
+  const words = (name, text) => {
+    writeFileSync(`/tmp/files/${name}`, text);
+    return name;
+  };
+  const askPost = (text) =>
+    /post ([0-9a-f]{8})/.exec(command("ask", "--site", "xda", "--page", "https://xdaforums.com/t/throwback32.4799999/", "--where", "Throwback32 thread", "--text-file", words("post.txt", text), "--to", "yaros1av", "--their-words", words("their.txt", "Does it run on the Note 8 too?")))[1];
+  const POST = "Yes, it runs on the Note 8. I tested it there last week.";
+  const postId = askPost(POST);
+  await ask("go", { serverId, workspaceId: chats[poster] });
+  await waitFor("post-card");
+  await sleep(3000);
+  await film("v-post", async () => {
+    await tap("post-card-edit");
+    await say("v1-edit");
+    await typeRaw(" {say which version)");
+    await say("v2-note-by-hand");
+    await tap("edit-view-Done");
+    await sleep(2500);
+    await say("v3-with-the-agent");
+    await tapWords(/^Agent edits/);
+    if (!(await has("post-card"))) await tap("work-row-open");
+    await waitFor("post-card");
+    await say("v4-with-the-agent-open");
+    command("edit", postId, "--text-file", words("edit.txt", "Yes, version 2.1 runs on the Note 8. I tested it there last week."));
+    await sleep(3000);
+    await say("v5-back-with-marks");
+    await tapWords(/^Changes are marked/);
+    await say("v6-old-words");
+    await tap("post-card-edit");
+    await tap("edit-view-note");
+    await typeRaw("thank him");
+    await say("v7-chip-typed");
+    await back();
+    await say("v8-note-on-the-card");
+    await tap("send-card-quiet");
+    await say("v9-asks-once-more");
+    await tap("send-card-quiet");
+    await sleep(1200);
+    await tap("send-card-main");
+    await sleep(2500);
+    command("edit", postId, "--round", "2", "--text-file", words("edit.txt", "Thanks for asking! Version 2.1 runs on the Note 8. I tested it there last week."));
+    await sleep(3000);
+    await say("v10-back-again");
+    await tap("send-card-main");
+    await sleep(2500);
+    await say("v11-yes-given");
+    const taken = command("take", postId, "--out", `/tmp/taken-${postId}`);
+    if (!taken.includes("Thanks for asking! Version 2.1 runs")) throw new Error("other words were handed out");
+  });
+
+  await ask("setting", { uiBaseFontSize: 18 });
+  await launch();
+  const big = askPost("Text at eighteen. It runs on the Note 8.");
+  await ask("go", { serverId, workspaceId: chats[poster] });
+  await waitFor("post-card");
+  await sleep(3000);
+  await film("w-post-18", async () => {
+    await tap("post-card-edit");
+    await tap("edit-view-note");
+    await typeRaw("say which version it was that I tested there");
+    await say("w1-edit");
+    await back();
+    await say("w2-on-the-card");
+  });
+  command("cancel", big);
+  await ask("go", { serverId, workspaceId: chats[manager] });
+  await sleep(5000);
+  const last = await askSend(one);
+  await waitFor("send-card");
+  await film("x-send-18", async () => {
+    await tap("send-card-edit");
+    await tap("edit-view-note");
+    await typeRaw("say when the crates arrive");
+    await say("x1-edit");
+    await back();
+    await say("x2-on-the-card");
+    await tap("send-card-main");
+    await sleep(2500);
+    await say("x3-with-the-agent");
+    await handIn(last.id, "Hi Jordan, the crates left the dock this morning and arrive on Friday. The new price list for December is in the file.");
+    await sleep(3000);
+    await waitFor("send-card-main");
+    await say("x4-back");
+  });
+  await ask("skin", { skin: "off" });
+  shell("cmd uimode night no");
+  await sleep(3000);
+  await say("x5-light-no-picture");
+  await need("send-card");
+}
+
 let failed = false;
 for (const variant of variants) {
   manager = variant === "new" ? "Manager new" : "Manager";
@@ -431,6 +643,10 @@ for (const variant of variants) {
     for (const id of ids.splice(0)) await post("/withdraw", { profile: "personal", id }).catch(() => {});
     if (process.env.CASES === "learn") {
       await learn({ variant, say, film, has, waitFor, back });
+      continue;
+    }
+    if (process.env.CASES === "notes") {
+      await notes({ variant, say, film, has, waitFor, back });
       continue;
     }
     const oneFile = [{ text: "Hi Jordan, the new price list for December is here.", files: [PDF] }];

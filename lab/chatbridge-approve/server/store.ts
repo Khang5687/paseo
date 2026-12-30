@@ -42,6 +42,12 @@ const sendMessage = z.object({
   text: z.string(),
   /** What the agent wrote, when the owner changed it. With the blanks filled in once its job is done. */
   originalText: z.string().nullable(),
+  /** The owner's words with his notes, while the agent's edit stands in their place. Older records have none of these three. */
+  beforeRewrite: z.string().nullable().default(null),
+  /** The notes that the agent worked in, over all rounds. */
+  notes: z.array(z.string()).default([]),
+  /** The owner said yes to the braces in the text as they stand. */
+  asIs: z.boolean().default(false),
   /** How the text came together. Null when it has no blanks, or the owner changed it after they were filled. */
   filled: z.object({ template: z.string(), values: z.record(z.string(), z.string()) }).nullable(),
   attachments: z.array(attachment),
@@ -76,6 +82,15 @@ const sendJob = jobTerms.extend({
 });
 export type SendJob = z.infer<typeof sendJob>;
 
+const rewrite = z.object({
+  since: z.number(),
+  /** Where the card goes back to, and what it said there. */
+  from: z.enum(["waiting", "failed"]),
+  error: z.string().nullable(),
+  /** Null while the agent works on it. */
+  ended: z.enum(["done", "no-answer"]).nullable(),
+});
+
 export const sendRecord = z.object({
   v: z.literal(3),
   id: z.string(),
@@ -100,6 +115,10 @@ export const sendRecord = z.object({
   editingSince: z.number().nullable(),
   state: cardState,
   stateAt: z.number(),
+  /** The owner's notes to the agent. Null once they are of no more use: he took them back, or said yes to the edit. */
+  rewrite: rewrite.nullable().default(null),
+  /** How many times he sent notes. An edit for older ones is refused. */
+  rounds: z.number().default(0),
   /** How many times a sender started, over all messages. */
   attempts: z.number(),
   /** On a waiting one: why it came back to him. */
@@ -181,6 +200,14 @@ export function isPngOrJpeg(path: string): boolean {
     closeSync(fd);
   }
   return start.equals(PNG) || start.subarray(0, JPEG.length).equals(JPEG);
+}
+
+/** The sender's own limit: `maxImageBytes` in wa/send.go. A test holds the two together. */
+export const WA_IMAGE_MAX_BYTES = 16 * 1024 * 1024;
+
+/** WhatsApp takes bigger files, but no bigger picture. */
+export function isTooBigPicture(platform: string, path: string): boolean {
+  return platform === "wa" && statSync(path).size > WA_IMAGE_MAX_BYTES;
 }
 
 /** On disk before it returns, whole or not at all. */

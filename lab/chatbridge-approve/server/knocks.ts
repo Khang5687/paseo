@@ -25,13 +25,19 @@ function knockFor(card: SendCard, now: number): Knock | null {
   const count = card.messages.length;
   const [what, was, waits, goes] =
     count === 1 ? ["Message", "was", "waits", "It goes"] : [`${count} messages`, "were", "wait", "They go"];
-  const to = `${what} to ${card.chatName === "self" ? "you" : (card.chatName ?? card.chatId)}`;
+  const name = card.chatName === "self" ? "you" : (card.chatName ?? card.chatId);
+  const to = `${what} to ${name}`;
   const say = (why: string, title: string, ...body: string[]) => ({
     ...{ title, body: [`${platformName(card.platform)}.`, ...body].filter(Boolean).join(" "), key: `${card.id}:${why}` },
     // The card is there too. A tap on the notification opens it and does nothing else.
     open: { type: "screen", screenId: "sends", params: { id: card.id } } as const,
   });
   const words = `"${firstWords(card)}"`;
+  if (card.rewritten && (card.state === "waiting" || card.state === "failed")) {
+    const key = `rewritten-${card.stateAt}`;
+    if (card.rewritten === "no-answer") return say(key, `${to} ${waits} for you`, sentence(card.error ?? "The agent did not edit it"), words);
+    return say(key, `The agent edited your ${what.toLowerCase()} to ${name}`, words, "Look at it, then send it.");
+  }
   switch (card.state) {
     case "holding": {
       const due = card.due ?? dueAfter(now, card.job ?? { waitMs: 0, anyHour: true });

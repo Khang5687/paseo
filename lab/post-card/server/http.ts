@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { MAX_TEXT, agentPosts } from "../shared/post";
+import { editCommand } from "./notices";
 import { siteOf } from "./pages";
 import { PostError, type Posts } from "./posts";
 import type { PostRecord } from "./store";
@@ -33,6 +34,7 @@ const askBody = agent.extend({
 });
 const reviseBody = one.extend({ text: words, title: line.nullable(), files: files.nullable(), not_before: time });
 const doneBody = one.extend({ link: z.string().max(2000), on_page: words.min(1), title_on_page: z.string().max(400).nullable() });
+const editBody = one.extend({ text: words, round: z.number().int().min(1) });
 const failedBody = one.extend({ why: z.string().trim().min(1).max(2000), maybe_out: z.boolean() });
 
 const millis = (seconds: number | null): number | null => (seconds === null ? null : seconds * 1000);
@@ -62,6 +64,8 @@ function toWire(r: PostRecord) {
   return {
     ...{ id: r.id, state: r.state, site: r.site, to: r.to, where: r.where, page: r.page, title: r.title },
     ...{ text: r.text, text_before_edit: r.agentText, wish: r.wish, version: r.version, agent_id: r.agentId },
+    /** The command that hands in what he asked for with notes inside the text. */
+    edit: r.state === "changing" && r.wish === null ? editCommand(r) : null,
     files: r.files.map((f) => f.name),
     not_before: r.notBefore === null ? null : r.notBefore / 1000,
     asked_at: r.askedAt / 1000,
@@ -82,7 +86,8 @@ function check(b: z.infer<typeof askBody>): void {
 
 /**
  * Loopback endpoints for `agent-home post`. There is deliberately none that answers a card: `/ask` and `/revise`
- * put a text on one and return at once, and `/take` hands out only what he said yes to in the Paseo UI.
+ * put a text on one and return at once, `/edit` works only while he waits for one, and `/take`
+ * hands out only what he said yes to in the Paseo UI.
  */
 export function startServer(posts: Posts, port: number): Promise<{ port: number; close(): Promise<void> }> {
   const allowedHosts = new Set<string>();
@@ -108,6 +113,10 @@ export function startServer(posts: Posts, port: number): Promise<{ port: number;
     "POST /revise": (body) => {
       const { agent_id: agentId, not_before, v, ...rest } = reviseBody.parse(body);
       return toWire(posts.revise({ ...rest, agentId, notBefore: millis(not_before) }));
+    },
+    "POST /edit": (body) => {
+      const b = editBody.parse(body);
+      return toWire(posts.edit(b.id, b.agent_id, b.text, b.round));
     },
     "POST /list": (body) => {
       agent.parse(body);

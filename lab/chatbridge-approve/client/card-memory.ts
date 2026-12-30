@@ -53,6 +53,9 @@ export function useChanges(id: string): Changes {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** The same, at the moment of a tap: the words of the box he just left are in it. */
+export const changesNow = (id: string): Changes => memory.get(id)?.changes ?? NO_CHANGES;
+
 /** He has words or files here that the host does not know. */
 export const hasEdits = (id: string): boolean => {
   const { draft, changes } = memory.get(id) ?? {};

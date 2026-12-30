@@ -58,6 +58,15 @@ test("from the ask to the link, every byte of the text stays, but for white spac
   assert.match(again.out, /is out already/);
 });
 
+test("the agent hands in its edit after his notes, and nothing goes out", async () => {
+  const { id } = posts.ask({ site: "xda", to: null, where: null, page: "https://xdaforums.com/", title: null, theirWords: null, liveText: null, text: "Hello", files: [], agentId: "agent-1", notBefore: null });
+  assert.match((await post("edit", id, "--text-file", file("e.md", "Hello, all"))).out, /does not wait for an edit/);
+  assert.equal(posts.decide({ id, action: "change", seen: seen(id), text: "Hello {to all}" }), null);
+  assert.match((await post("list")).out, new RegExp(`wrote notes to you.*agent-home post edit ${id} --text-file`));
+  assert.match((await post("edit", id, "--text-file", "e.md")).out, /NOT POSTED/);
+  assert.deepEqual([posts.find(id)?.state, posts.find(id)?.text], ["waiting", "Hello, all"]);
+});
+
 test("it says what is wrong with an ask", async () => {
   const text = ["--text-file", file("t.md", "hello")];
   const xda = ["ask", "--site", "xda", "--page", "https://xdaforums.com/t/a.1/", ...text];

@@ -1,4 +1,5 @@
-import { siteName } from "../shared/post";
+import { noteWords } from "../shared/copied/notes";
+import { openNotes, siteName } from "../shared/post";
 import type { Posts } from "./posts";
 import type { PostRecord } from "./store";
 
@@ -12,6 +13,14 @@ export function postName(r: Pick<PostRecord, "site" | "to" | "where" | "liveText
 
 const hisWords = (r: PostRecord): string =>
   r.agentText === null ? "" : `\nHe changed the text on the card.\nYou wrote:\n${r.agentText}\n\nHis text:\n${r.text}`;
+
+/** Hands in the edit after his notes. */
+export const editCommand = (r: PostRecord): string => `agent-home post edit ${r.id}${r.rounds > 1 ? ` --round ${r.rounds}` : ""} --text-file <file>`;
+
+const notesText = (r: PostRecord): string =>
+  openNotes(r)
+    .map((note, at) => `${at + 1}. ${noteWords(note) || "(empty: fill in what fits there)"}`)
+    .join("\n");
 
 /** Names in quotes and on one line, so none reads as the plugin's own sentence. */
 const quotedName = (r: PostRecord): string =>
@@ -29,6 +38,9 @@ export function noticeFor(r: PostRecord, alsoReady: readonly PostRecord[] = []):
         alsoReady.length > 0 ? `\nAlso approved and not taken yet: ${alsoReady.map(quotedName).join("; ")}.` : ""
       }${hisWords(r)}`;
     case "changing":
+      if (r.wish === null) {
+        return `The owner wants you to edit the ${quotedName(r)}. Nothing is out, and nothing will be until he taps again. He wrote notes to you inside the text, in {braces}.\n\nThe text, with his notes in it:\n${r.text}\n\nThe notes:\n${notesText(r)}\n\nWrite the whole text into a file: do what each note asks and leave the note out, braces too. Every word outside the notes is his and stays as it is, unless a note asks for a change there. Hand it in within 15 minutes with\n${editCommand(r)}\nThen the card shows him what you changed. Do not put up another card.`;
+      }
       return `${what} needs other words. The owner asks: ${r.wish}\nWrite it and run "agent-home post ask --new-version-of ${r.id} --text-file <file>". It takes the place of the old one on his card.${hisWords(r)}`;
     case "waiting":
       return r.error

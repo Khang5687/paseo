@@ -9,6 +9,7 @@ import { URL, fileURLToPath } from "node:url";
 const COPIES = {
   client: ["edit-view.tsx", "learn-switch.tsx", "open-place.ts", "review-parts.tsx", "styles.ts", "work-list.tsx"],
   server: ["caller.ts", "caller.test.ts", "callers.json", "digest.ts", "owner-edits.ts", "owner-edits.test.ts"],
+  shared: ["changed-words.ts", "changed-words.test.ts", "notes.ts", "notes.test.ts"],
 };
 const SEND_CARD = join(homedir(), "working/projects/chatbridge/paseo-plugin");
 

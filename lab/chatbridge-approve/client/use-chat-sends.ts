@@ -43,8 +43,9 @@ export function useChatSends(agentId: string) {
 /** On its way without a tap of his now, so it takes no other card's turn. */
 const leaves = ({ state, byItself }: SendCard): boolean => state === "sending" && byItself;
 
-/** The countdown and each failure show in full, also after he folded the ask or the failure before. */
+/** The countdown, the agent's edit and each failure show in full, also after he folded the ask or the failure before. */
 function keyOf(card: SendCard): string {
   if (card.state === "holding") return `${card.id} holding`;
-  return isTrouble(card) ? `${card.id} ${card.state} ${card.stateAt}` : card.id;
+  const isNew = isTrouble(card) || (card.state === "waiting" && card.rewritten !== null);
+  return isNew ? `${card.id} ${card.state} ${card.stateAt}` : card.id;
 }

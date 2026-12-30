@@ -1,5 +1,7 @@
 import { isApproved, isUnsent } from "../shared/approval";
-import { gapsOf, openBlanks } from "./content";
+import { noteWords } from "../shared/notes";
+import { gapsOf, notesOf, openBlanks } from "./content";
+import { REWRITE_MS, editCommand, notedOf } from "./rewrite";
 import { filesOf } from "./store";
 import type { SendMessage, SendRecord } from "./store";
 import type { Sends } from "./sends";
@@ -110,9 +112,26 @@ function earlyNoticeFor(r: SendRecord): string {
   return `${what} did not go out: ${why}. The card waits for his tap, so do not ask for it a second time.${more}`;
 }
 
+/** His notes, and how to hand in the edit. */
+function rewriteNoticeFor(r: SendRecord): string {
+  const noted = notedOf(r);
+  const each = noted.map(({ message, number }) => {
+    const which = r.messages.length > 1 ? `Message ${number}, with his notes in it` : "The text, with his notes in it";
+    const notes = notesOf(r, message).map((note, at) => `${at + 1}. ${noteWords(note) || "(empty: fill in what fits there)"}`);
+    return `${which}:\n${message.text}\n\nThe notes:\n${notes.join("\n")}\n\nHand it in:\n${editCommand(r, number)}`;
+  });
+  const blanks = [...new Set(noted.flatMap(({ message }) => openBlanks(r, message)))].map((name) => `{${name}}`);
+  return [
+    `The owner wants you to edit the ${r.messages.length > 1 ? "messages" : "message"} to ${chatOf(r)} on ${platformName(r.platform)} (id ${r.id}). Nothing went out, and nothing will until he taps again. He wrote notes to you inside the text, in {braces}.`,
+    ...each,
+    `Write the whole text into a file: do what each note asks and leave the note out, braces too. Every word outside the notes is his and stays as it is, unless a note asks for a change there.${blanks.length > 0 ? ` The job's blanks stay blanks: ${blanks.join(", ")}.` : ""} Hand it in within ${REWRITE_MS / 60_000} minutes; then the card shows him what you changed. Do not ask for the send again.`,
+  ].join("\n\n");
+}
+
 /** What the asking agent hears when a send changes, or null when it already knows. */
 export function noticeFor(r: SendRecord): string | null {
   const [message, ...more] = r.messages;
+  if (r.state === "rewriting") return rewriteNoticeFor(r);
   if (r.state === "waiting" || isApproved(r.state)) return earlyNoticeFor(r);
   if (!message || more.length > 0) return setNoticeFor(r);
   const what = `The message to ${chatOf(r)} on ${platformName(r.platform)} (id ${r.id})`;
@@ -189,8 +208,9 @@ export class NoticeRunner {
           }
           try {
             // The id makes a second try after a crash the same message, not another one.
-            await this.agents.tell(record.agentId, asScriptMessage(notice.text), `chatbridge-${notice.id}`);
+            const heard = await this.agents.tell(record.agentId, asScriptMessage(notice.text), `chatbridge-${notice.id}`);
             this.sends.told(record, notice.id);
+            if (!heard) await this.sends.agentGone(record.id);
           } catch (err) {
             failed = true;
             console.error(`chatbridge approval: agent ${record.agentId} not told yet`, err);

@@ -44,6 +44,7 @@ export function SendsPage({ theme, layout, navigation, params }: PluginScreenPro
       // What goes out soon comes first: that one has the least time.
       cards: cards.filter(needsHim).sort(byTime((card) => (card.state === "holding" ? (card.due ?? 0) : Number.MAX_SAFE_INTEGER))),
     },
+    { title: "With the agent", cards: cards.filter(({ state }) => state === "rewriting") },
     { title: "Waits for a job", cards: cards.filter(({ state }) => state === "armed") },
     { title: "Scheduled", cards: cards.filter(({ state }) => state === "scheduled").sort(byTime((card) => card.due ?? 0)) },
     { title: "Last 7 days", cards: over },
@@ -135,6 +136,8 @@ function rowWhen(card: SendCard, now: number): string {
   switch (card.state) {
     case "scheduled":
       return capital(whenText(card.due ?? now, now).replace(/^at /, "Today "));
+    case "rewriting":
+      return "The agent edits it";
     case "armed":
       return "When done";
     case "declined":

@@ -118,6 +118,12 @@ def ask(args):
           "Go on with other work. You hear his answer as a message in this chat; do not ask him in words as well.")
 
 
+def edit(args):
+    post = call("/edit", id=args.id, text=words(args.text_file), round=args.round)
+    print(f"handed in, NOT POSTED: the card of post {post['id']} shows him your text and waits for his tap.\n"
+          "Go on with other work. You hear his answer as a message in this chat; do not ask him in words as well.")
+
+
 def clock(seconds):
     return datetime.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M")
 
@@ -133,6 +139,7 @@ def show(post):
     print(f"{post['id']}  {MEANS.get(post['state'], post['state'])}  {post['site']}"
           + (f", to {post['to']}" if post["to"] else "") + f"  asked {clock(post['asked_at'])}  {post['page']}")
     for label, value in (("not before", post["not_before"] and clock(post["not_before"])), ("he asks", post["wish"]),
+                         ("he wrote notes to you in the text, in {braces}. Do what they ask, then", post["edit"]),
                          ("problem", post["error"]), ("link", post["link"])):
         if value:
             print(f"  {label}: {value}")
@@ -230,6 +237,12 @@ def main():
     p.add_argument("--not-before", metavar="TIME", help="xda only: +3h, 14:30 or '2026-12-28 09:10'")
     p.add_argument("--new-version-of", metavar="ID", help="another text on the same card; it keeps the rest")
     p.add_argument("--no-files", action="store_true", help="with --new-version-of: drop the old files")
+
+    p = cmds.add_parser("edit", help="after the notes he wrote inside the text: your edit of it")
+    p.set_defaults(run=edit)
+    p.add_argument("id")
+    p.add_argument("--text-file", metavar="FILE", required=True, help="the whole new text, without his notes")
+    p.add_argument("--round", type=int, default=1, metavar="N", help="as in the command you got")
 
     p = cmds.add_parser("list", help="this chat's posts")
     p.set_defaults(run=listed)

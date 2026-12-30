@@ -136,6 +136,26 @@ test("line breaks and empty lines arrive as they were written, but for those at 
   assert.deepEqual(e2e.wentOut(), [{ text: words, files: [] }]);
 });
 
+test("a note in the text goes to the agent, and the agent's edit goes to the card", async (t) => {
+  const e2e = await setUp(t);
+  const ask = ["send", "wa:self", "--text", "The crates left."];
+  await e2e.chat(...ask);
+  const card = await e2e.until("waiting");
+  const edit = ["sends", "edit", card.id, "--text-file", join(e2e.root, "edit.txt")];
+  writeFileSync(join(e2e.root, "edit.txt"), "The crates left today.\n");
+  assert.match((await e2e.chat(...edit)).out, /edit refused: the owner does not wait/);
+  const changes = [{ index: 0, text: "The crates left. {say when}" }];
+  assert.equal(await e2e.sends.decide({ id: card.id, action: "send", seen: card.digest, changes }), "notes");
+  assert.equal(await e2e.sends.decide({ id: card.id, action: "rewrite", seen: card.digest, changes }), null);
+  assert.match((await e2e.chat(...ask)).out, /asked already.*wrote notes to you.*chat sends edit/s);
+  assert.match((await e2e.chat(...edit)).out, /^handed in, NOT SENT YET/);
+  const back = await e2e.until("waiting");
+  assert.deepEqual([back.messages[0].text, e2e.wentOut()], ["The crates left today.", []]);
+  assert.equal(await e2e.sends.decide({ id: card.id, action: "send", seen: back.digest }), null);
+  await e2e.until("sent");
+  assert.deepEqual(e2e.wentOut(), [{ text: "The crates left today.", files: [] }]);
+});
+
 test("one tap before the job is done: the filled message and the new file go out after the wait", async (t) => {
   const e2e = await setUp(t);
   const ask = ["send", "wa:self", "--text", "Total {total}", "--file-later", "report.txt", "--when-done", "--wait", "20m"];

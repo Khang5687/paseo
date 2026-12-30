@@ -1,5 +1,7 @@
-import { DONE_LINE_MS, OWN_CHAT, isUnclear, type CardMessage, type SendCard } from "../shared/approval";
+import { DONE_LINE_MS, OWN_CHAT, isUnclear, openNotes, type CardMessage, type SendCard } from "../shared/approval";
 import { blanksOf, splitBlanks } from "../shared/blanks";
+import { changedWords } from "../shared/changed-words";
+import type { Note } from "../shared/notes";
 import type { Mark } from "./review-parts";
 import { whenText } from "./times";
 
@@ -73,6 +75,8 @@ export function lineText(card: SendCard, now: number): string {
   switch (card.state) {
     case "waiting":
       return count > 1 ? `${count} messages to ${to} wait` : `Message to ${to} waits`;
+    case "rewriting":
+      return `The agent edits the ${count > 1 ? "messages" : "message"} to ${to}`;
     case "armed":
       return `Goes out when done, to ${to}`;
     case "holding":
@@ -128,7 +132,8 @@ export function unclearName(card: SendCard): string {
 
 /** What stands under one bubble of several once he tapped Send. */
 export function markOf(card: SendCard, message: CardMessage): Mark | null {
-  if (card.messages.length === 1 || !["sending", "failed", "unknown"].includes(card.state)) return null;
+  const isShared = ["sending", "failed", "unknown"].includes(card.state) || (card.state === "rewriting" && sentCount(card) > 0);
+  if (card.messages.length === 1 || !isShared) return null;
   if (message.state === "sent") return { label: "Sent", tone: "good" };
   if (message.state === "sending") return { label: "Sending", tone: "busy" };
   if (message.partsSent > 0 && message.state === "unknown") {
@@ -147,20 +152,62 @@ function sentence(text: string): string {
   return capital(trimmed) + (/[.!?)]$/.test(trimmed) ? "" : ".");
 }
 
-/** A stretch of a message: plain words, a part the agent filled in, or a blank it still has to. */
+/** A stretch of a message: plain words, a part the agent filled in, a blank it still has to, or a note to it. */
 export interface Stretch {
   text: string;
-  as: "plain" | "filled" | "blank";
+  as: "plain" | "filled" | "blank" | "note";
 }
+
+/** His notes to the agent, by the host's rule: with one of these it cannot go out. `edited`: his own words in their place. */
+export const notesOf = (card: SendCard, message: CardMessage, edited: string = message.text): Note[] =>
+  openNotes(card.job, edited === message.text ? message : { text: edited, agentText: message.agentText ?? message.text, filled: null, asIs: false });
 
 /** The words of a message with its blanks. `edited`: his own words in their place. */
 export function stretchesOf(card: SendCard, message: CardMessage, edited?: string): Stretch[] {
   const known = card.job?.blanks ?? [];
   const filled = edited === undefined ? message.filled : null;
-  return splitBlanks(filled?.template ?? edited ?? message.text).map(({ text, blank }) => {
-    if (blank === null || !known.includes(blank)) return { text, as: "plain" };
-    const value = filled && Object.hasOwn(filled.values, blank) ? filled.values[blank] : undefined;
-    return value === undefined ? { text: blank, as: "blank" } : { text: value, as: "filled" };
+  const whole = filled?.template ?? edited ?? message.text;
+  const between = (start: number, end?: number): Stretch[] =>
+    splitBlanks(whole.slice(start, end)).map(({ text, blank }) => {
+      if (blank === null || !known.includes(blank)) return { text, as: "plain" };
+      const value = filled && Object.hasOwn(filled.values, blank) ? filled.values[blank] : undefined;
+      return value === undefined ? { text: blank, as: "blank" } : { text: value, as: "filled" };
+    });
+  const notes = notesOf(card, message, edited);
+  return [...notes.flatMap(({ start, text }, at): Stretch[] => [...between(notes[at - 1]?.end ?? 0, start), { text, as: "note" }]), ...between(notes.at(-1)?.end ?? 0)];
+}
+
+/** Those stretches, and in the agent's edit after his notes the words that are new in it. */
+export function shownWords(card: SendCard, message: CardMessage, edited?: string): (Stretch | { text: string; as: "new" })[] {
+  const stretches = stretchesOf(card, message, edited);
+  if (edited !== undefined || message.beforeRewrite === null || message.filled) return stretches;
+  const pieces = changedWords(message.beforeRewrite, message.text).filter(({ kind }) => kind !== "old");
+  const added: { start: number; end: number }[] = [];
+  let at = 0;
+  for (const { kind, text } of pieces) {
+    const start = at;
+    at += text.length;
+    if (kind !== "new" || !text.trim()) continue;
+    const last = added.at(-1);
+    // One mark for new words in a row: the spaces between them are in the old text somewhere too.
+    if (last && message.text.slice(last.end, start).trim() === "") last.end = at;
+    else added.push({ start, end: at });
+  }
+  at = 0;
+  return stretches.flatMap((stretch) => {
+    const from = at;
+    at += stretch.text.length + (stretch.as === "blank" ? 2 : 0);
+    if (stretch.as !== "plain") return [stretch];
+    const cut: (Stretch | { text: string; as: "new" })[] = [];
+    let done = from;
+    for (const part of added) {
+      const [start, stop] = [Math.max(part.start, from), Math.min(part.end, at)];
+      if (start >= stop) continue;
+      cut.push({ text: message.text.slice(done, start), as: "plain" }, { text: message.text.slice(start, stop), as: "new" });
+      done = stop;
+    }
+    cut.push({ text: message.text.slice(done, at), as: "plain" });
+    return cut.filter(({ text }) => text !== "");
   });
 }
 
@@ -173,10 +220,6 @@ export const sentenceIn = (card: SendCard): string | null => {
   const name = card.job?.done ? null : (card.job?.sentence ?? null);
   return name !== null && card.messages.some((m) => blanksOf([m.text]).includes(name)) ? name : null;
 };
-
-/** Blanks in his words that the agent never asked for. It fills none of them. */
-export const strangeBlanks = (card: SendCard, text: string): string[] =>
-  card.job && !card.job.done ? blanksOf([text]).filter((name) => !card.job?.blanks.includes(name)) : [];
 
 /** It did not go out, or nobody knows, or it came back to him with a reason. */
 export const isTrouble = ({ state, error }: SendCard): boolean =>

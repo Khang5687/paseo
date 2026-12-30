@@ -3,7 +3,8 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Pressable, Text, View } from "react-native";
-import { EditView } from "./copied/edit-view";
+import type { Note } from "../shared/copied/notes";
+import { EditView, type EditChip } from "./copied/edit-view";
 import { LearnSwitch } from "./copied/learn-switch";
 import {
   BubbleList,
@@ -22,6 +23,7 @@ import {
   agentPosts,
   decidePost,
   isKnownSite,
+  openNotes,
   siteName,
   type DecideInput,
   type PostCard,
@@ -38,6 +40,8 @@ const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string
   changed: "The card changed. Look at it again.",
   files: "Its files changed on that machine, so it was not posted. The agent has been told.",
   empty: "There is nothing to send",
+  notes: "A note to the agent is still in it",
+  "no-agent": "No agent can edit it: it did not come from a chat",
   "not-owner": "Only you can answer this, from the Paseo app",
 };
 
@@ -64,10 +68,15 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
   const older = useOlderWords(card);
   const { typing, edit } = editable ? kept : { typing: undefined, edit: undefined };
   const text = edit ?? card.text;
-  const { answer, busy, confirm, dropConfirm } = useAnswer(card, now);
+  // Any of these and nothing goes out: the agent gets them first.
+  const notes = editable ? openNotes(withText(card, typing?.what === "text" ? typing.text : text)) : [];
+  const isNoted = notes.length > 0;
+  const { answer, ask, busy, confirm: asked, dropConfirm } = useAnswer(card, now);
+  // Without a note in it any more there is nothing left to ask.
+  const confirm = asked === "braces" && !isNoted ? undefined : asked;
   const setLearn = useLearn(card);
   // One that he sent back for other words, or that is out, has nothing left to learn from.
-  const learns = card.state !== "changing" && card.state !== "posted" && text.trimEnd() !== (card.agentText ?? card.text).trimEnd();
+  const learns = card.state !== "changing" && card.state !== "posted" && !isNoted && text.trimEnd() !== (card.agentText ?? card.text).trimEnd();
   // "Show less" or "Undo" makes the card shorter, and the buttons move up under his finger. Its first height is no change.
   const [height, setHeight] = useState<number | null>(null);
   const firstHeight = useRef<number | null>(null);
@@ -88,20 +97,27 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
   }, [orphan]);
   // Also when a new version comes: what he typed belongs to the text he saw.
   useEffect(() => () => leaveTyping(card), [key]);
-  const copyAndOpen = async () => {
+  const copyAndOpen = async (sure?: Extra["confirm"]) => {
     // One after the other: a page that opens takes the focus the clipboard needs. The answer leaves before the page
     // opens too, as the phone may freeze this app then.
     const copyFailed = await copyText(text).then(() => false, () => true);
     remember(key, { copyFailed });
-    answer("copied", { text });
+    answer("copied", { text, confirm: sure });
     openPage(card.page).catch(() => toast.error(`Could not open ${card.page}`));
     if (copyFailed) toast.error("Could not copy the text. Hold it on the card to copy it.");
   };
   const toast = useToast();
-  const note = noteText(card, now);
+  const note = isNoted ? (card.agentId === null ? `${REFUSALS["no-agent"]}.` : NOTE_HINT) : noteText(card, now);
+  const rewritten = editable && edit === undefined && card.rewritten === "done";
   if (typing) {
     const wish = typing.what === "wish";
     const empty = typing.text.trim() === "";
+    const goesNow = isNoted && card.agentId !== null;
+    const finish = () => {
+      if (wish) return answer("change", { wish: typing.text, text });
+      leaveTyping(card);
+      if (goesNow) answer("change", { text: typing.text });
+    };
     return (
       <Animated.View style={[styles.card, pull.style]} testID="post-card">
         <SlimHead card={card} wishing={wish} pull={pull} styles={styles} onFold={onFold && pull.fold} />
@@ -113,10 +129,12 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
           onChange={(next) => isTyping(key) && remember(key, { typing: { ...typing, text: next } })}
           autoFocus={!wish || empty}
           onCancel={close}
-          onDone={wish ? () => answer("change", { wish: typing.text, text }) : () => leaveTyping(card)}
+          chips={wish || card.agentId === null ? [] : [NOTE_CHIP]}
+          hint={isNoted ? NOTE_HINT : null}
+          onDone={finish}
           // A wish goes out with its button only, so closing the keyboard keeps it open.
           onLeave={!wish ? () => leaveTyping(card) : empty ? close : null}
-          done={wish ? "Ask for it" : "Done"}
+          done={wish ? "Ask for it" : goesNow ? "Let agent edit" : "Done"}
           blocked={busy || (empty && (wish || card.files.length === 0))}
           compact={compact}
           styles={styles}
@@ -135,7 +153,7 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
         </View>
       ) : null}
       <Problem text={problemText(card, kept.copyFailed === true, now)} styles={styles} />
-      <Body card={card} text={text} editable={editable} compact={compact} openFile={openFile} pull={pull} styles={styles} />
+      <Body card={card} text={text} notes={notes} editable={editable} compact={compact} openFile={openFile} pull={pull} styles={styles} />
       {older ? (
         <View style={styles.changedRow}>
           <ChangeLine
@@ -148,25 +166,32 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
           />
         </View>
       ) : null}
-      {edit !== undefined || learns ? (
+      {edit !== undefined || rewritten || learns ? (
         <View style={styles.changedRow}>
           {edit === undefined ? null : (
             <ChangeLine text="Changed" undo="Undo" onUndo={() => remember(key, { edit: undefined })} styles={styles} testID="post-card-edited" />
           )}
+          {rewritten ? (
+            <ChangeLine text="The agent edited it" undo="Undo" onUndo={() => remember(key, { edit: card.against ?? undefined })} styles={styles} testID="post-card-rewritten" />
+          ) : null}
           {learns ? <LearnSwitch value={card.learn} onChange={setLearn} styles={styles} /> : null}
         </View>
       ) : null}
       {confirm ? (
         <>
           <Text style={styles.question}>
-            {confirm === "old" ? `Asked ${ageText(card.askedAt, now)}. Still post it?` : "Post it a second time?"}
+            {confirm === "old" ? `Asked ${ageText(card.askedAt, now)}. Still post it?` : confirm === "braces" ? bracesText(notes) : "Post it a second time?"}
           </Text>
           <Buttons
             acts={acts}
             styles={styles}
             busy={busy}
             quiet={{ label: "Not now", onPress: dropConfirm }}
-            main={{ label: "Yes, post", onPress: () => answer("post", { text, confirm }) }}
+            main={
+              agentPosts(card.site)
+                ? { label: "Yes, post", onPress: () => answer("post", { text, confirm }) }
+                : { label: "Yes, copy it", onPress: () => void copyAndOpen(confirm) }
+            }
           />
         </>
       ) : (
@@ -184,6 +209,7 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
             styles={styles}
             onPost={() => answer("post", { text })}
             onCopy={() => void copyAndOpen()}
+            notes={isNoted ? { asItIs: () => ask("braces"), edit: card.agentId === null ? null : () => answer("change", { text }) } : null}
             onChange={() => remember(key, { typing: { what: "wish", text: "" } })}
             onAnswer={answer}
             opened={justOpened}
@@ -192,6 +218,19 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
       )}
     </Animated.View>
   );
+}
+
+const NOTE_CHIP: EditChip = { key: "note", icon: "Bot", label: "Note to agent", look: "plain", isNote: true };
+const NOTE_HINT = "The {braces} are for the agent. It edits the text, and nothing goes out before your next yes.";
+
+/** The card as the host would have it after his tap. */
+const withText = (card: PostCard, text: string): PostCard =>
+  text === card.text ? card : { ...card, text, agentText: card.agentText ?? card.text, asIs: false };
+
+function bracesText([first, ...more]: readonly Note[]): string {
+  const words = first ? first.text.replace(/\s+/g, " ") : "";
+  const shown = words.length > 60 ? `${words.slice(0, 40)}…${words.slice(-15)}` : words;
+  return `Post it with ${shown}${more.length > 0 ? ` and ${more.length} more` : ""}, as it stands? The agent will not see ${more.length > 0 ? "them" : "it"}.`;
 }
 
 /** Keeps his words. Once the edit ended, a late call does nothing. */
@@ -241,7 +280,7 @@ export function useAnswer(card: PostCard, now: number) {
   const [question, setQuestion] = useState<{ confirm: Extra["confirm"]; digest: string } | null>(null);
   const setConfirm = (confirm: Extra["confirm"]) => setQuestion({ confirm, digest: card.digest });
 
-  const done = (action: Action) => {
+  const done = (action: Action, { wish }: Extra) => {
     if (action === "copied" || action === "close") return;
     // Folded again, so the pill shows how it goes on.
     forget(card.id, ...(action === "not-yet" ? [] : [editKey(card)]));
@@ -249,7 +288,7 @@ export function useAnswer(card: PostCard, now: number) {
     if (action === "post") {
       const later = card.notBefore !== null && card.notBefore > now;
       toast.show(later ? `Goes out at ${clockText(card.notBefore ?? now, now)}` : `On its way to ${siteName(card.site)}`);
-    } else if (action === "change") toast.show("The agent writes a new version");
+    } else if (action === "change") toast.show(wish ? "The agent writes a new version" : "The agent edits it. It comes back here.");
   };
   const answer = async (action: Action, extra: Extra) => {
     if (action === "post" && !extra.confirm) {
@@ -261,10 +300,11 @@ export function useAnswer(card: PostCard, now: number) {
       const { reason } = await decide({ id: card.id, action, seen: card.digest, ...extra });
       if (reason === "confirm-old") setConfirm("old");
       else if (reason === "confirm-again") setConfirm("again");
+      else if (reason === "notes") setConfirm("braces");
       else {
         setQuestion(null);
         if (reason) toast.show(REFUSALS[reason], { variant: "warning" });
-        else done(action);
+        else done(action, extra);
       }
     } catch (err) {
       // The answer may have arrived all the same. The card shows what is true once the host is back.
@@ -275,6 +315,8 @@ export function useAnswer(card: PostCard, now: number) {
   };
   return {
     answer: (action: Action, extra: Extra = {}) => void answer(action, extra),
+    /** Asks for his second yes. */
+    ask: setConfirm,
     busy,
     confirm: question?.digest === card.digest ? question.confirm : undefined,
     dropConfirm: () => setQuestion(null),
@@ -379,6 +421,7 @@ function Head({
 function Body({
   card,
   text,
+  notes,
   editable,
   compact,
   openFile,
@@ -387,6 +430,7 @@ function Body({
 }: {
   card: PostCard;
   text: string;
+  notes: readonly Note[];
   editable: boolean;
   compact: boolean;
   openFile: OpenFile;
@@ -419,6 +463,7 @@ function Body({
             <PostText
               key={key}
               text={text}
+              notes={notes}
               base={card.against ?? card.liveText}
               onEdit={editable ? () => remember(key, { typing: { what: "text", text } }) : null}
               styles={styles}
@@ -473,6 +518,7 @@ function Choices({
   styles,
   onPost,
   onCopy,
+  notes,
   onChange,
   onAnswer,
   opened,
@@ -484,18 +530,26 @@ function Choices({
   styles: PostStyles;
   onPost: () => void;
   onCopy: () => void;
+  /** While his text holds notes: the ways on. `edit` is null where no agent asked. */
+  notes: { asItIs: () => void; edit: (() => void) | null } | null;
   onChange: () => void;
   onAnswer: (action: Action) => void;
   /** He just opened the card. */
   opened: boolean;
 }) {
   const does = (label: string, action: Action): Choice => ({ label, onPress: () => onAnswer(action) });
-  const row = (quiet: Choice | null, main: Choice) => <Buttons acts={acts} styles={styles} busy={busy} opened={opened} quiet={quiet} main={main} />;
+  const row = (quiet: Choice | null, main: Choice & { tone?: "plain" }) => <Buttons acts={acts} styles={styles} busy={busy} opened={opened} quiet={quiet} main={main} />;
+  if (notes) {
+    const asItIs = { label: agentPosts(card.site) ? "Post as it is" : "Copy as it is", onPress: notes.asItIs };
+    if (notes.edit) return row(asItIs, { label: "Let agent edit", onPress: notes.edit });
+    return row(does("Don't post", "decline"), { ...asItIs, tone: "plain" });
+  }
   switch (card.state) {
     case "posting":
       return <BusyButton label="Posting…" styles={styles} />;
     case "changing":
-      return row(does("Don't post", "decline"), does("Keep this one", "take-back"));
+      if (card.wish !== null) return row(does("Don't post", "decline"), does("Keep this one", "take-back"));
+      return row(does("Don't post", "decline"), { ...does("Take it back", "take-back"), tone: "plain" });
     case "planned":
     case "ready":
       return <StopButton acts={acts} busy={busy} onStop={() => onAnswer("cancel")} styles={styles} />;

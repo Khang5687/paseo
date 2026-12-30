@@ -42,7 +42,7 @@ export function PostsUnderWay({ agentId, openPopover }: PluginComposerPillItemPr
     // Approved, but no agent took it yet: "posting" would not be true.
     { count: ready.length, one: "Agent posts it", many: `Agent posts ${ready.length}`, icon: "MessageSquareQuote" },
     { count: planned.length, one: `Post ${shortWhen(planned[0]?.notBefore ?? now, now)}`, many: `${planned.length} post later`, icon: "Clock" },
-    { count: changing.length, one: "New version comes", many: `${changing.length} new versions`, icon: "MessageSquareQuote" },
+    { count: changing.length, one: changing[0]?.wish === null ? "Agent edits" : "New version comes", many: `${changing.length} new versions`, icon: "MessageSquareQuote" },
     { count: fresh && isIdle ? 1 : 0, one: "Posted", many: "", icon: "Check" },
   ]);
   if (!pill) return null;
@@ -89,7 +89,13 @@ function PostRow({ card, rows, now, styles, onOpen }: { card: PostCard; rows: st
       about={aboutText(card)}
       hint={done ? "Opens the page" : "Opens it as a card"}
       onPress={done ? openPage : onOpen}
-      action={card.state === "planned" || card.state === "ready" ? { label: "Cancel", onPress: () => answer("cancel") } : null}
+      action={
+        card.state === "planned" || card.state === "ready"
+          ? { label: "Cancel", onPress: () => answer("cancel") }
+          : card.state === "changing" && card.wish === null
+            ? { label: "Take back", onPress: () => answer("take-back") }
+            : null
+      }
       busy={busy}
       styles={styles}
     />

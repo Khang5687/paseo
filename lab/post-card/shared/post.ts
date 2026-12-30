@@ -1,5 +1,6 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { notesIn, type Note } from "./copied/notes";
 
 /** Asked longer ago than this needs a second yes, so an old text never goes out by habit. */
 export const OLD_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -24,7 +25,7 @@ export type CardFile = z.infer<typeof cardFile>;
 
 /**
  * - `waiting`: nothing goes out without his tap. `error` says why an approved one came back.
- * - `changing`: he asked for another text; the agent writes it.
+ * - `changing`: he asked for another text; the agent writes it. Without a `wish` he wrote notes inside the text.
  * - `planned`: approved, waits for its time.
  * - `ready`: approved, the agent was told to post it.
  * - `posting`: the agent has the text. From here on it may be out.
@@ -64,6 +65,10 @@ export const postCard = z.object({
   text: z.string(),
   /** What the agent wrote, when the host holds his words in their place. */
   agentText: z.string().nullable(),
+  /** He said that the braces in it go out as they stand. */
+  asIs: z.boolean(),
+  /** How the agent's last try on his notes ended. After `done` his words with the notes are in `against`. */
+  rewritten: z.enum(["done", "no-answer"]).nullable(),
   files: z.array(cardFile),
   version: z.number(),
   agentId: z.string().nullable(),
@@ -84,6 +89,9 @@ export const postCard = z.object({
 });
 export type PostCard = z.infer<typeof postCard>;
 
+/** His notes to the agent in a post, by the same rule here and on the host. None once he said yes to the braces as they stand. */
+export const openNotes = ({ asIs, ...post }: Pick<PostCard, "text" | "agentText" | "asIs">): Note[] => (asIs ? [] : notesIn(post));
+
 /** Every card the owner should see, pushed on each change. `now` is the host's clock. Read-only. */
 export const openPosts = defineSubscription({
   name: "post-card.cards",
@@ -95,7 +103,8 @@ export const decideInput = z.strictObject({
   id: z.string(),
   /**
    * `post`: yes, the agent posts it. `copied`: he took the text to post it himself. `not-yet`: he did not.
-   * `posted`: he says it is out. `change`: he wants other words. `take-back`: he does not, after all.
+   * `posted`: he says it is out. `change`: he wants other words, by a `wish` or by the notes in his text.
+   * `take-back`: he does not, after all.
    * `cancel`: takes his yes back. `learn`: turns that switch, which is no answer.
    */
   action: z.enum(["post", "copied", "not-yet", "posted", "change", "take-back", "cancel", "learn", "decline", "close"]),
@@ -105,12 +114,12 @@ export const decideInput = z.strictObject({
   text: z.string().max(MAX_TEXT).optional(),
   wish: z.string().max(4000).optional(),
   learn: z.boolean().optional(),
-  /** His second yes: `old` for a card over a day old, `again` when it may be out already. */
-  confirm: z.enum(["old", "again"]).optional(),
+  /** His second yes: `old` for a card over a day old, `again` when it may be out already, `braces` for a note that is none. */
+  confirm: z.enum(["old", "again", "braces"]).optional(),
 });
 export type DecideInput = z.infer<typeof decideInput>;
 
-export const refusal = z.enum(["gone", "changed", "files", "confirm-old", "confirm-again", "empty", "not-owner"]);
+export const refusal = z.enum(["gone", "changed", "files", "confirm-old", "confirm-again", "empty", "notes", "no-agent", "not-owner"]);
 export type Refusal = z.infer<typeof refusal>;
 
 /** The only way to answer a card. Called by the card's buttons. */

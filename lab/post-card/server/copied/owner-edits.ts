@@ -17,6 +17,8 @@ export interface OwnerEdit {
   to: string;
   agentText: string;
   ownText: string;
+  /** What he told the agent to change in it. Not there when he told it nothing. */
+  notes?: string[];
 }
 
 /** Of the whole lines. One that a crash tore is no saved text. */
