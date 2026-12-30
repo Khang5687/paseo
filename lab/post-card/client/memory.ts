@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { PostCard } from "../shared/post";
+import { chooseOpen, lastOpenIn, useKeepOpen } from "./copied/open-place";
 
 /** What the owner did to one card on this device. */
 interface PostMemory {
@@ -34,7 +35,25 @@ export function usePostMemory(key: string): PostMemory {
   return useSyncExternalStore(subscribe, read, read);
 }
 
-export const isTyping = (key: string): boolean => memory.get(key)?.typing !== undefined;
+/** The newest version before this one that has words of his, and those words. */
+export function useOlderWords({ id, version }: PostCard): { words: string; drop(): void } | null {
+  const read = () => {
+    for (let older = version - 1; older > 0; older -= 1) {
+      const kept = memory.get(`${id}-${older}`);
+      const words = kept?.typing?.text.trim() || kept?.edit;
+      if (words) return words;
+    }
+    return null;
+  };
+  const words = useSyncExternalStore(subscribe, read, read);
+  if (words === null) return null;
+  // Still older ones were offered on the version after them.
+  return { words, drop: () => forget(...Array.from({ length: version - 1 }, (_, older) => `${id}-${older + 1}`)) };
+}
+
+export const typingIn = (key: string): PostMemory["typing"] => memory.get(key)?.typing;
+
+export const isTyping = (key: string): boolean => typingIn(key) !== undefined;
 
 export function remember(key: string, next: PostMemory): void {
   memory.set(key, { ...memory.get(key), ...next });
@@ -46,18 +65,22 @@ export function forget(...keys: string[]): void {
   for (const listener of listeners) listener();
 }
 
-/** Which of a chat's cards shows in full: the one he opened, else the oldest that needs him and he never folded. */
-export function useOpenPost(ids: readonly string[], needHim: readonly string[]) {
-  const read = () =>
-    ids.find((id) => memory.get(id)?.folded === false) ??
-    needHim.find((id) => memory.get(id)?.folded === undefined) ??
-    null;
-  const openId = useSyncExternalStore(subscribe, read, read);
+/** Which of a chat's cards shows in full. */
+export function useOpenPost(chat: string, ready: boolean, cards: readonly { key: string; id: string; typingKey: string; quiet: boolean }[]) {
+  const folded = (key: string) => memory.get(key)?.folded;
+  const read = () => {
+    const candidates = cards.map((card) => ({ ...card, folded: folded(card.key), typed: isTyping(card.typingKey) }));
+    return chooseOpen(candidates, lastOpenIn(chat))?.key ?? null;
+  };
+  const openKey = useSyncExternalStore(subscribe, read, read);
+  useKeepOpen(chat, ready, cards.find(({ key }) => key === openKey)?.id);
+  // Read on its own: his tap on the row of the card whose turn it is changes only this.
+  const isOpened = () => openKey !== null && folded(openKey) === false;
   return {
-    openId,
+    openKey,
     /** He opened it, as opposed to one that opens by itself. */
-    opened: openId !== null && memory.get(openId)?.folded === false,
+    opened: useSyncExternalStore(subscribe, isOpened, isOpened),
     // Folding one folds all: another card must not jump into its place.
-    show: (chosen: string | null) => ids.forEach((id) => remember(id, { folded: id !== chosen })),
+    show: (chosen: string | null) => cards.forEach(({ key }) => remember(key, { folded: key !== chosen })),
   };
 }

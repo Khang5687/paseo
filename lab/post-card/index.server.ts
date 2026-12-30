@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { isOwner, type Caller } from "./server/copied/caller";
+import { EditBook, OWNER_EDITS } from "./server/copied/owner-edits";
 import { startServer } from "./server/http";
 import { NoticeRunner, postName } from "./server/notices";
 import { Posts } from "./server/posts";
@@ -46,11 +47,13 @@ function knockFor(card: PostCard): string | null {
 
 export default function contribute(server: PluginServerContext) {
   const store = new PostStore(server.dataDir);
+  const edits = new EditBook(OWNER_EDITS);
   const posts = new Posts(store, {
     readyMs: 2 * HOUR,
     postingMs: 30 * MINUTE,
     lateMs: HOUR,
     keepMs: 30 * 24 * HOUR,
+    keepEdit: (edit) => edits.add(edit),
     now: Date.now,
   });
   const notices = new NoticeRunner(posts, {

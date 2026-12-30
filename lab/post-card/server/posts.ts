@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { hashFile, hashParts } from "./copied/digest";
+import type { OwnerEdit } from "./copied/owner-edits";
 import {
   DONE_LINE_MS,
   OLD_AFTER_MS,
@@ -47,6 +48,8 @@ export interface PostsOptions {
   lateMs: number;
   /** A finished post stays readable for `agent-home post show` this long. */
   keepMs: number;
+  /** Takes the words he changed in a post that is out. Must not throw. */
+  keepEdit(edit: OwnerEdit): void;
   now(): number;
 }
 
@@ -126,7 +129,7 @@ export class Posts {
         ...{ v: 1, id, version: 1, files: this.store.stage(id, 1, post.files) },
         ...{ against: null, wish: null, agentText: null },
         ...{ askedAt: now, state: "waiting", stateAt: now, attempts: 0, maybeOut: false },
-        ...{ error: null, link: null, onPage: null, closed: false, notice: null, notices: 0 },
+        ...{ error: null, link: null, onPage: null, learn: true, closed: false, notice: null, notices: 0 },
       };
       const same = [...this.records.values()].filter((r) => isSameAsk(r, record));
       const posted = same.find((r) => r.state === "posted");
@@ -212,6 +215,15 @@ export class Posts {
         if (state !== "changing") return "gone";
         record.wish = null;
         return this.move(record, "waiting", null, true);
+      case "learn": {
+        if (OVER.has(state)) return "gone";
+        // No part of a yes: no digest holds it, so every screen and yes stays as it is.
+        const changed = { ...record, learn: input.learn ?? record.learn };
+        this.store.save(changed);
+        record.learn = changed.learn;
+        this.changed();
+        return null;
+      }
       case "close":
         if (state !== "posted") return "gone";
         record.closed = true;
@@ -448,6 +460,8 @@ export class Posts {
   }
 
   private move(record: PostRecord, state: PostRecord["state"], error: string | null, tell: boolean): null {
+    // Before the record says so on disk: a crash in between does it again, under the same id.
+    if (state === "posted") this.keepEdit(record);
     Object.assign(record, { state, error, stateAt: this.options.now(), notice: null });
     if (tell && record.agentId) {
       record.notices += 1;
@@ -460,6 +474,11 @@ export class Posts {
     this.saveOrLog(record);
     this.changed();
     return null;
+  }
+
+  private keepEdit({ id, learn, agentText, text, site, to, where }: PostRecord): void {
+    if (!learn || agentText === null) return;
+    this.options.keepEdit({ id: `${id}-1`, at: this.options.now(), source: site, to: to ?? where ?? "a new post", agentText, ownText: text });
   }
 
   private useHisText(record: PostRecord, written: string | undefined): void {
@@ -538,7 +557,7 @@ function isOnScreen(r: PostRecord, now: number): boolean {
 }
 
 function toCard(r: PostRecord): PostCard {
-  const { v, agentText, attempts, maybeOut, closed, notice, notices, files, state, ...shown } = r;
+  const { v, attempts, maybeOut, closed, notice, notices, files, state, ...shown } = r;
   return {
     ...shown,
     state: state as PostCard["state"], // isOnScreen lets only card states through

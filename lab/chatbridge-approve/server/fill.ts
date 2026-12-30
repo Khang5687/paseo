@@ -92,10 +92,14 @@ export function tooMuch(values: Readonly<Record<string, string>>, sentence: stri
 /** Puts the text of each message together from the fixed words and the values. */
 export function putIn(record: SendRecord, values: Readonly<Record<string, string>>): void {
   for (const message of keptOf(record)) {
+    // His words and the agent's differ by what he changed, not by what the job brought.
+    if (message.originalText !== null) message.originalText = fillIn(message.originalText, values);
     const here = blanksOf([message.text]).filter((name) => record.job?.blanks.includes(name));
-    if (here.length === 0) continue;
-    const own = Object.fromEntries(here.flatMap((name) => (Object.hasOwn(values, name) ? [[name, values[name] ?? ""]] : [])));
-    message.filled = { template: message.text, values: own };
-    message.text = fillIn(message.text, own);
+    if (here.length > 0) {
+      const own = Object.fromEntries(here.flatMap((name) => (Object.hasOwn(values, name) ? [[name, values[name] ?? ""]] : [])));
+      message.filled = { template: message.text, values: own };
+      message.text = fillIn(message.text, own);
+    }
+    if (message.originalText === message.text) message.originalText = null;
   }
 }

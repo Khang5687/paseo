@@ -1,4 +1,4 @@
-import { DONE_LINE_MS, isUnclear, type CardMessage, type SendCard } from "../shared/approval";
+import { DONE_LINE_MS, OWN_CHAT, isUnclear, type CardMessage, type SendCard } from "../shared/approval";
 import { blanksOf, splitBlanks } from "../shared/blanks";
 import type { Mark } from "./review-parts";
 import { whenText } from "./times";
@@ -11,14 +11,6 @@ export const APP_NAMES: Record<string, string> = { wa: "WhatsApp", zalo: "Zalo" 
 
 export function appName(card: SendCard): string {
   return APP_NAMES[card.platform] ?? card.platform;
-}
-
-/** What the CLI calls the owner's own chat. */
-const OWN_CHAT = "self";
-
-/** Heads the card: the person, or "You" for his own chat. */
-export function chatTitle(card: SendCard): string {
-  return card.chatName === OWN_CHAT ? "You" : chatName(card);
 }
 
 /** Inside a sentence: "to Jordan", "to you". */
@@ -185,3 +177,7 @@ export const sentenceIn = (card: SendCard): string | null => {
 /** Blanks in his words that the agent never asked for. It fills none of them. */
 export const strangeBlanks = (card: SendCard, text: string): string[] =>
   card.job && !card.job.done ? blanksOf([text]).filter((name) => !card.job?.blanks.includes(name)) : [];
+
+/** It did not go out, or nobody knows, or it came back to him with a reason. */
+export const isTrouble = ({ state, error }: SendCard): boolean =>
+  state === "failed" || state === "unknown" || (state === "waiting" && error !== null);

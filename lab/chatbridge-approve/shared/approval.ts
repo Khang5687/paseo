@@ -60,6 +60,8 @@ const cardMessage = z.object({
   /** Its place in the ask. Stays the same when another one is removed. */
   index: z.number(),
   text: z.string(),
+  /** What the agent wrote, when the host holds his words in their place. */
+  agentText: z.string().nullable(),
   /** The words with their blanks, and what the agent filled in. Null once he wrote words of his own. */
   filled: z.object({ template: z.string(), values: z.record(z.string(), z.string()) }).nullable(),
   /** Without the ones he took off. */
@@ -123,6 +125,8 @@ export const sendCard = z.object({
   due: z.number().nullable(),
   /** The plugin started it at its time. */
   byItself: z.boolean(),
+  /** The words he changes are kept once they are out. */
+  learn: z.boolean(),
   state: cardState,
   stateAt: z.number(),
   error: z.string().nullable(),
@@ -130,6 +134,11 @@ export const sendCard = z.object({
   maybeOut: z.boolean(),
 });
 export type SendCard = z.infer<typeof sendCard>;
+
+/** What the CLI calls the owner's own chat. */
+export const OWN_CHAT = "self";
+/** Heads the card: the person, or "You" for his own chat. */
+export const titleOf = ({ chatName, chatId }: Pick<SendCard, "chatName" | "chatId">): string => (chatName === OWN_CHAT ? "You" : (chatName ?? chatId));
 
 /** Goes out by itself, on a yes he gave ahead of time. */
 export const isApproved = (state: string): boolean => state === "armed" || state === "holding" || state === "scheduled";
@@ -163,15 +172,17 @@ export const decideInput = z.strictObject({
    * - `send`: now. `when-done`: when the job is done, on `terms`. `later`: at `at`; also changes a scheduled one.
    * - `stop`: takes an early yes back; the card waits for a tap again.
    * - `edit`: he opened (`editing`) or left the words of a scheduled one, so it does not go out under his hands.
+   * - `learn`: turns that switch. No answer: whatever he said yes to stays as it is.
    * - `sent-already` settles an unknown outcome; `close` takes a finished card away.
    */
-  action: z.enum(["send", "when-done", "later", "stop", "edit", "decline", "sent-already", "close"]),
+  action: z.enum(["send", "when-done", "later", "stop", "edit", "learn", "decline", "sent-already", "close"]),
   /** The digest of the card that was on screen. A different one is refused. */
   seen: z.string(),
   changes: z.array(change).optional(),
   at: z.number().int().optional(),
   terms: jobTerms.optional(),
   editing: z.boolean().optional(),
+  learn: z.boolean().optional(),
   /** His second yes: `old` for a card over a day old, `again` after an unknown outcome. */
   confirm: z.enum(["old", "again"]).optional(),
 });

@@ -44,14 +44,8 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     alignItems: "center",
     justifyContent: "center",
   } as const;
-  // Room for two lines of words, and at least for a finger.
-  const lineWords = Math.round((small + 1) * 1.3);
-  const line = Math.max(46, 2 * lineWords + 4);
   return StyleSheet.create({
     stack: { gap: 8, flexShrink: 1, minHeight: 0, paddingBottom: 8 },
-    // One line of the other sends stays in view however little room there is; the rest scroll.
-    lines: { flexGrow: 0, flexShrink: 1000, minHeight: line, maxHeight: 3 * line + 2 * 8 },
-    linesContent: { gap: 8 },
     card: {
       flexShrink: 1,
       minHeight: 0,
@@ -111,7 +105,7 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     message: { alignItems: "flex-start" },
     mark: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 18, paddingLeft: 4, marginTop: -1, paddingBottom: 6 },
     past: { opacity: 0.6 },
-    changed: { flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "stretch", paddingLeft: 4 },
+    changed: { flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "stretch", flexShrink: 1, maxWidth: "100%", paddingLeft: 4 },
     changedText: { flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: small, fontStyle: "italic" },
     // The only thing here that gives way and scrolls: the files and the buttons stay whole.
     editor: { flexShrink: 1, minHeight: 0, paddingTop: 4 },
@@ -141,9 +135,11 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     editButtons: { flexDirection: "row", flexShrink: 0, gap: 12, paddingLeft: 4, paddingRight: PAD, paddingVertical: 8 },
     // As wide as its word: a slip from Remove must not land on it.
     done: { flexGrow: 0, flexShrink: 0, flexBasis: "auto", minWidth: 104, marginLeft: "auto" },
-    /** His change, over the buttons, where no scroll hides it. */
+    /** His change, over the buttons, where no scroll hides it. The switch goes under it when both do not fit in one line. */
     // Gives way only when the words are at their least already: the buttons must stay in the card.
-    changedRow: { flexShrink: 1, minHeight: 0, overflow: "hidden", paddingHorizontal: PAD },
+    changedRow: { flexShrink: 1, minHeight: 0, overflow: "hidden", flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, paddingHorizontal: PAD },
+    // The kit's row has 16 around it, for a page. Here its switch is as high as the line, 44, and the words set the width.
+    learn: { width: Math.round(base * 7.4) + 88, marginHorizontal: -16, marginVertical: -7 },
     tiles: { flexShrink: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: 8 },
     picture: { width: 84, height: 84, borderRadius: 10, overflow: "hidden", backgroundColor: c.surface2 },
     pictureAlone: { width: 200, height: 150, borderRadius: 12, overflow: "hidden", backgroundColor: c.surface2 },
@@ -200,17 +196,15 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     busy: { flexDirection: "row", gap: 8 },
     mainText: { color: c.accentForeground, fontSize: base, fontWeight: "600", textAlign: "center" },
     faded: { opacity: 0.5 },
-    line: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 10,
-      minHeight: 44,
-      paddingLeft: 14,
-      borderWidth: 1,
-      borderRadius: 14,
-      borderColor: c.border,
-      backgroundColor: c.surface1,
-    },
-    lineText: { flex: 1, minWidth: 0, color: c.foreground, fontSize: small + 1, lineHeight: lineWords },
+    // The sheet of a phone takes its height from a scroll area that fills it; a popover from its rows.
+    workList: compact ? { flex: 1 } : { flexGrow: 0, flexShrink: 1 },
+    workListContent: { paddingHorizontal: PAD, paddingTop: 10, paddingBottom: 14 },
+    workListTitle: { color: c.foreground, fontSize: base + 1, fontWeight: "600", paddingBottom: 6 },
+    workRow: { flexDirection: "row", alignItems: "center", minHeight: 56, borderTopWidth: 1, borderTopColor: c.border },
+    workRowPress: { flex: 1, minWidth: 0, minHeight: 56, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 12 },
+    workRowWords: { flex: 1, minWidth: 0, gap: 2 },
+    workRowText: { color: c.foreground, fontSize: base },
+    workRowButton: { minHeight: 44, minWidth: 44, justifyContent: "center", paddingLeft: 14, paddingRight: 4 },
+    workRowButtonText: { color: c.foreground, fontSize: small + 1, fontWeight: "600" },
   });
 }

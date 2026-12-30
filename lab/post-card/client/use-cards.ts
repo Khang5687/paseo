@@ -11,10 +11,12 @@ interface Snapshot {
   skew: number;
 }
 
-export function useCards(): { cards: PostCard[]; now: number } {
+export function useCards(): { cards: PostCard[]; now: number; ready: boolean } {
   const [{ cards, skew }, setSnapshot] = useState<Snapshot>({ cards: [], skew: 0 });
+  const [ready, setReady] = useState(false);
   const [clock, setClock] = useState(Date.now);
   useSubscription(openPosts, {}, (event) => {
+    setReady(true);
     setClock(Date.now());
     setSnapshot({ cards: event.cards, skew: event.now - Date.now() });
   });
@@ -25,7 +27,7 @@ export function useCards(): { cards: PostCard[]; now: number } {
     return () => clearInterval(timer);
   }, [ticking]);
   const now = clock + skew;
-  return { cards: cards.filter((card) => !isGone(card, now)), now };
+  return { cards: cards.filter((card) => !isGone(card, now)), now, ready };
 }
 
 /** How many posts need the owner, for the Needs you number. */

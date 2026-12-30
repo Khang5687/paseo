@@ -86,12 +86,12 @@ export function gapsOf(r: SendRecord, messages: readonly SendMessage[] = keptOf(
 export function toCard(r: SendRecord): SendCard {
   return {
     ...{ id: r.id, platform: r.platform, chatName: r.chatName, chatId: r.chatId, profile: r.profile, agentId: r.agentId },
-    messages: r.messages.flatMap(({ text, filled, attachments, state, msgIds, parts }, index) =>
+    messages: r.messages.flatMap(({ text, originalText, filled, attachments, state, msgIds, parts }, index) =>
       state === "removed"
         ? []
         : [
             {
-              ...{ index, text, filled, state, parts, partsSent: msgIds.length },
+              ...{ index, text, agentText: originalText, filled, state, parts, partsSent: msgIds.length },
               attachments: attachments.flatMap(({ off, kind, name, size, path, later }, at) =>
                 off ? [] : [{ index: at, kind, name, size, path, later }],
               ),
@@ -99,7 +99,7 @@ export function toCard(r: SendRecord): SendCard {
           ],
     ),
     digest: screenDigest(r),
-    ...{ askedAt: r.askedAt, at: r.at, job: r.job, due: r.due, byItself: r.byItself },
+    ...{ askedAt: r.askedAt, at: r.at, job: r.job, due: r.due, byItself: r.byItself, learn: r.learn },
     ...{ state: r.state, stateAt: r.stateAt, error: r.error, maybeOut: r.messages.some((m) => m.maybeOut) },
   };
 }

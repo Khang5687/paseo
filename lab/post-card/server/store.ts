@@ -65,6 +65,8 @@ export const postRecord = z.object({
   error: z.string().nullable(),
   link: z.string().nullable(),
   onPage: z.string().nullable(),
+  /** The words he changes are kept once it is out, to learn how he writes. Older records do not say it. */
+  learn: z.boolean().default(true),
   /** The owner took the finished card away. */
   closed: z.boolean(),
   /** What the agent still has to hear. Only the last one: an older one is no longer true. */

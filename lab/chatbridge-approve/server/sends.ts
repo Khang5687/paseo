@@ -5,6 +5,7 @@ import {
   OLD_AFTER_MS,
   isApproved,
   isOpen,
+  titleOf,
   waitsForJob,
   type DecideInput,
   type JobTerms,
@@ -29,6 +30,7 @@ import type { Deliverer, DeliverJob, DeliverResult } from "./deliver";
 import { digestOf, hashFile, type SendBinding } from "./digest";
 import { foreignWords, putIn, readFill, tooMuch, type FillRequest } from "./fill";
 import { noticeFor } from "./notices";
+import type { OwnerEdit } from "./owner-edits";
 import { filesOf, markOf, type SendMessage, type SendRecord, type SendStore } from "./store";
 import { clockOf, dueAfter } from "./when";
 import type { YesBook } from "./yes";
@@ -40,6 +42,8 @@ export interface SendsOptions {
   keepMs: number;
   /** What a send that waits for a job starts with. */
   terms(): JobTerms;
+  /** Takes the words he changed in a message that is out. Must not throw. */
+  keepEdit(edit: OwnerEdit): void;
   now(): number;
   /** Milliseconds that really went by, whatever the clock says. */
   uptime(): number;
@@ -239,6 +243,15 @@ export class Sends {
         this.saveOrLog(record);
         return null;
       }
+      if (input.action === "learn") {
+        // No part of a yes: no digest holds it, so every screen, yes and countdown stays as it is.
+        await this.orAsBefore(record, () => {
+          record.learn = input.learn ?? record.learn;
+          this.store.save(record);
+        });
+        this.changed();
+        return null;
+      }
       if (input.action === "decline") {
         // From a screen that was behind: it may be in the chat, so "not sent" would be a lie.
         if (unclear || unsentOf(record).length === 0) return "gone";
@@ -249,6 +262,7 @@ export class Sends {
       if (input.action === "sent-already") {
         if (!unclear) return "gone";
         Object.assign(unclear, { state: "sent", maybeOut: false, error: null });
+        this.keepEdit(record, unclear);
         this.conclude(record, null, false);
         return null;
       }
@@ -461,6 +475,7 @@ export class Sends {
     this.next.delete(record.id);
     if (result?.ok) {
       Object.assign(message, { state: "sent", msgIds: result.msg_ids, maybeOut: false });
+      this.keepEdit(record, message);
       this.goOn(record, rest);
       return;
     }
@@ -473,6 +488,20 @@ export class Sends {
     const state = !unsent || (message.maybeOut && message.msgIds.length === 0) ? "unknown" : "failed";
     Object.assign(message, { state, error });
     this.setState(record, state, error, true);
+  }
+
+  /** It is out, that is sure now. Before the record says so on disk: a crash in between does it again, under the same id. */
+  private keepEdit(record: SendRecord, message: SendMessage): void {
+    const { originalText: agentText, text: ownText } = message;
+    if (!record.learn || agentText === null) return;
+    this.options.keepEdit({
+      id: `${record.id}-${record.messages.indexOf(message) + 1}`,
+      at: this.options.now(),
+      source: record.platform === "wa" ? "whatsapp" : record.platform,
+      to: titleOf(record),
+      agentText,
+      ownText,
+    });
   }
 
   private goOn(record: SendRecord, rest: readonly SendMessage[]): void {

@@ -25,7 +25,18 @@ Shows the owner every public post an agent wrote for him before it goes out: who
 - Only the owner's Paseo app can answer (`server/copied/caller.ts`). A yes, a copy and an ask for a change name the exact version, state and try that was on the screen, taken when the finger goes down; the buttons sleep for a second after the card changed or moved. The other answers send nothing out and need no such check.
 - Stored in the plugin's data folder, one folder per post with its own copy of each file, 30 days after its end.
 
+## Texts to learn from
+
+Once he changed the words, the switch **Learn from this** shows by the "Changed" line, on from the start (decision `decisions/paseo-send.md` q703-learn-from-my-edits). When the post is known to be out (the agent read it back, or he said so) and the switch is on, one line is added to `~/.local/share/owner-edits/edits.jsonl`: `id`, `at`, `source` (the site), `to`, `agentText`, `ownText`. The folder is private, in no repo and not synced.
+
+- Nothing is kept of a post he left as it was, did not post, or sent back for other words, nor while it is unclear.
+- The switch belongs to the card. It is no part of a yes and is in no digest, so turning it asks him nothing again.
+- The send card writes to the same file. Its settings (plugin **Chatbridge send card**, **Sends**) show the count and have **Delete all**. By hand: delete the file.
+- Check: change the text of a post, post it, then `tail -1 ~/.local/share/owner-edits/edits.jsonl`.
+
 ## Look
+
+At most one card is open above the message box, and only when it needs his tap. All other posts of the chat are in two pills in the line above the box (`client/post-pill.tsx`): what waits for him stands first, what goes on without him after his queue. A tap opens the list, with Cancel where the post can still be stopped; one post that waits opens at once. What the pills and the open card share is in `client/use-chat-posts.ts`.
 
 `client/copied/` and `server/copied/` hold files of the send card (chatbridge `paseo-plugin/`), because Paseo refuses an import from outside a plugin's folder. Change them there, then copy them here; `server/copied/copied.test.ts` fails while they differ. What only a post has is in `client/`.
 

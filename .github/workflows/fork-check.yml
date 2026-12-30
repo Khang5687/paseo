@@ -11,11 +11,29 @@ on:
       build:
         required: true
         type: string
+      cases:
+        description: "all, or learn"
+        default: all
+        type: string
 permissions:
   contents: read
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
 jobs:
+  plugins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cp -r lab /tmp/lab
+      - run: bash /tmp/lab/plugins.sh
+        env:
+          VARIANTS: ${{ inputs.sha }}
   phone:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -44,7 +62,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /tmp/apk
-          key: card-edit-apk-1
+          key: card-edit-apk-2
       - if: steps.apk.outputs.cache-hit != 'true'
         run: bash /tmp/lab/apk.sh
         env:
@@ -53,7 +71,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /tmp/apk
-          key: card-edit-apk-1
+          key: card-edit-apk-2
       - run: bash /tmp/lab/bundle.sh
         env:
           VARIANTS: ${{ inputs.sha }}
@@ -64,6 +82,7 @@ jobs:
       - run: bash /tmp/lab/run.sh
         env:
           VARIANTS: ${{ inputs.sha }}
+          CASES: ${{ inputs.cases }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:

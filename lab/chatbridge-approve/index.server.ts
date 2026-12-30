@@ -5,10 +5,12 @@ import { ChatDeliverer, chatBinary } from "./server/deliver";
 import { startServer } from "./server/http";
 import { Knocks } from "./server/knocks";
 import { NoticeRunner } from "./server/notices";
+import { EditBook, OWNER_EDITS } from "./server/owner-edits";
 import { Sends } from "./server/sends";
 import { SendStore } from "./server/store";
 import { YesBook } from "./server/yes";
 import { allCards, decideCard, openCards, previewImage, type SendCard } from "./shared/approval";
+import { deleteSavedTexts, savedTexts } from "./shared/saved-texts";
 import { DEFAULT_TERMS, sendSettings } from "./shared/settings";
 
 const DEFAULT_PORT = 47821;
@@ -52,10 +54,12 @@ export default function contribute(server: PluginServerContext) {
   const stopSettings = settings.subscribe(useTerms);
   settings.read().then(useTerms, (err: unknown) => console.error("chatbridge approval: settings not read", err));
 
+  const edits = new EditBook(OWNER_EDITS);
   const sends = new Sends(store, new YesBook(server.dataDir), new ChatDeliverer(chatBinary()), {
     tokenTtlMs: TEN_MINUTES,
     keepMs: 7 * ONE_DAY,
     terms: () => terms,
+    keepEdit: (edit) => edits.add(edit),
     now: Date.now,
     uptime: () => performance.now(),
   });
@@ -85,6 +89,13 @@ export default function contribute(server: PluginServerContext) {
     }
     const reason = owner ? await sends.decide(input) : ("not-owner" as const);
     return { ok: reason === null, reason };
+  });
+
+  server.handle(savedTexts, () => ({ count: edits.count() }));
+  server.handle(deleteSavedTexts, (_input, context) => {
+    const ok = isOwner(context);
+    if (ok) edits.clear();
+    return { ok };
   });
 
   const publishTo = (push: (event: { now: number; cards: SendCard[] }) => void, signal: AbortSignal, read: () => SendCard[]) => {

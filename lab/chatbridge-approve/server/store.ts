@@ -39,7 +39,7 @@ export type Attachment = z.infer<typeof attachment>;
 const sendMessage = z.object({
   /** What goes out. Before the job is done it can hold blanks. */
   text: z.string(),
-  /** What the agent wrote, when the owner changed it. */
+  /** What the agent wrote, when the owner changed it. With the blanks filled in once its job is done. */
   originalText: z.string().nullable(),
   /** How the text came together. Null when it has no blanks, or the owner changed it after they were filled. */
   filled: z.object({ template: z.string(), values: z.record(z.string(), z.string()) }).nullable(),
@@ -107,6 +107,8 @@ export const sendRecord = z.object({
   closed: z.boolean(),
   /** The plugin started it at its time, on a yes from before. */
   byItself: z.boolean(),
+  /** The words he changes are kept once they are out, to learn how he writes. Older records do not say it. */
+  learn: z.boolean().default(true),
   /** What the asking agent still has to hear. */
   notices: z.array(z.object({ id: z.string(), text: z.string(), at: z.number(), done: z.boolean() })),
 });

@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Pressable, Text, View } from "react-native";
+import { Animated, Pressable, Text, View } from "react-native";
 import {
   CHECK_SAID_NO,
   OLD_AFTER_MS,
@@ -10,6 +10,7 @@ import {
   isOpen,
   isUnclear,
   isUnsent,
+  titleOf,
   waitsForJob,
   type CardMessage,
   type DecideInput,
@@ -37,6 +38,7 @@ import {
   type Edit,
 } from "./card-memory";
 import { EditView, type EditChip } from "./edit-view";
+import { LearnSwitch } from "./learn-switch";
 import { Countdown, PlanLine, TermsPanel, TimePanel, pickedFrom, planText, type PickedTime } from "./plan";
 import { makePlanStyles, type PlanStyles } from "./plan-styles";
 import {
@@ -58,7 +60,6 @@ import {
   ageText,
   appName,
   chatName,
-  chatTitle,
   clockText,
   lineText,
   markOf,
@@ -112,13 +113,14 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
   const [panel, setPanel] = useState(false);
   const [picked, setPicked] = useState<PickedTime | null>(null);
   const [ownTerms, setOwnTerms] = useState<JobTerms | null>(null);
+  const setLearn = useLearn(card);
   const { answer, busy, confirm, dropConfirm } = useAnswer(card, now, (action, extra) => {
     if (action === "stop") keepOpen(card.id);
     if (action === "stop" || action === "sent-already" || action === "close") return;
     forgetEdits(card.id);
     setPanel(false);
     setOwnTerms(null);
-    // In the chat its line says so. Elsewhere the card leaves or moves, so say there that the tap counted.
+    // In the chat the pill says so. Elsewhere the card leaves or moves, so say there that the tap counted.
     const done = onFold === null || onPage === null ? doneText(card, action, extra, now) : null;
     if (done) toast.show(done);
   });
@@ -191,6 +193,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
   }
   const only = alone ? card.messages[0] : undefined;
   const changed = only && changes.get(only.index);
+  const learns = isOpen(card.state) && card.state !== "sending" && card.messages.some((m) => isRewritten(m, changes.get(m.index)));
   return (
     <Animated.View style={[styles.card, pull.style]} testID="send-card">
       <Head
@@ -214,9 +217,10 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
         openFile={isOpen(card.state) ? openFile : null}
         onStopToEdit={() => answer("stop")}
       />
-      {only && changed ? (
+      {(only && changed) || learns ? (
         <View style={styles.changedRow}>
-          <ChangedLine cardId={card.id} message={only} change={changed} styles={styles} />
+          {only && changed ? <ChangedLine cardId={card.id} message={only} change={changed} styles={styles} /> : null}
+          {learns ? <LearnSwitch value={card.learn} onChange={setLearn} styles={styles} /> : null}
         </View>
       ) : null}
       {!panel && sentenceIn(card) ? <Text style={plan.hint}>{`${sentenceIn(card)}: the agent writes up to 200 characters here`}</Text> : null}
@@ -339,6 +343,26 @@ function useHoldWhileChanging(card: SendCard, picking: boolean, changed: boolean
   );
 }
 
+/** Not out yet, and it says other words than the agent wrote, here or on the host. */
+const isRewritten = (message: CardMessage, edit: Edit | null | undefined): boolean =>
+  message.state !== "sent" && message.partsSent === 0 && edit !== null && (edit?.text ?? message.text).trimEnd() !== (message.agentText ?? message.text).trimEnd();
+
+/** Turns the switch on the host, so it is the same on all his devices. False when that did not work. */
+function useLearn(card: SendCard): (learn: boolean) => Promise<boolean> {
+  const decide = useRpc(decideCard);
+  const toast = useToast();
+  return async (learn) => {
+    try {
+      const { reason } = await decide({ id: card.id, action: "learn", seen: card.digest, learn });
+      if (reason) toast.show(REFUSALS[reason === "not-owner" ? reason : "gone"], { variant: "warning" });
+      return reason === null;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not reach the host");
+      return false;
+    }
+  };
+}
+
 /** The agent was done while he wrote: what it filled in goes into his words too. */
 const wordsWithValues = (card: SendCard, { index, text }: Edit & { index: number }): string => {
   const filled = card.messages.find((m) => m.index === index)?.filled;
@@ -363,7 +387,7 @@ function againText(card: SendCard): string {
 type Action = DecideInput["action"];
 type Extra = Pick<DecideInput, "changes" | "confirm" | "at" | "terms">;
 
-function useAnswer(card: SendCard, now: number, onDone: (action: Action, extra: Extra) => void) {
+export function useAnswer(card: SendCard, now: number, onDone: (action: Action, extra: Extra) => void) {
   const decide = useRpc(decideCard);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -418,7 +442,7 @@ function SlimHead({ card, number, styles, onFold }: { card: SendCard; number: nu
       {onFold ? <View style={styles.grip} /> : null}
       <AppIcon card={card} size={18} styles={styles} />
       <Text numberOfLines={1} style={styles.headSlimText}>
-        <Text style={styles.headSlimName}>{chatTitle(card)}</Text>
+        <Text style={styles.headSlimName}>{titleOf(card)}</Text>
         {number === null ? ` · ${appName(card)}` : ` · message ${number} of ${card.messages.length}`}
       </Text>
       {onFold ? (
@@ -473,7 +497,7 @@ function Head({
         testID="send-card-details"
       >
         <Text numberOfLines={1} style={styles.name}>
-          {chatTitle(card)}
+          {titleOf(card)}
         </Text>
         <Text numberOfLines={2} style={styles.small}>
           {`${appName(card)} · ${summary(card, off, mark ?? shortAge(card.askedAt, now))}`}
@@ -816,48 +840,4 @@ function sendLabel(card: SendCard, count: number, started: boolean): string {
   if (card.state === "failed" || checkSaidNo(card)) return "Try again";
   if (count > 1) return count === 2 ? "Send both" : `Send all ${count}`;
   return "Send";
-}
-
-export function FoldedLine({
-  card,
-  now,
-  place,
-  styles,
-  onOpen,
-}: {
-  card: SendCard;
-  now: number;
-  /** Changes when the lines move. One can come up where his finger was when he tapped Send. */
-  place: string;
-  styles: CardStyles;
-  onOpen: () => void;
-}) {
-  const { resting, finger, guard } = useRest(place);
-  return (
-    <Pressable accessibilityRole="button" disabled={resting} {...finger} onPress={guard(onOpen)} style={styles.line} testID="send-card-line">
-      {card.state === "sending" ? <ActivityIndicator size="small" color={styles.muted.color} /> : <AppIcon card={card} size={20} styles={styles} />}
-      <Text numberOfLines={2} style={styles.lineText}>
-        {lineText(card, now)}
-      </Text>
-      {problemText(card) ? <Icon name="TriangleAlert" size={16} color={styles.danger.color} /> : null}
-      <View style={styles.iconButton}>
-        <Icon name="ChevronUp" size={20} color={styles.muted.color} />
-      </View>
-    </Pressable>
-  );
-}
-
-export function DoneLine({ card, now, styles }: { card: SendCard; now: number; styles: CardStyles }) {
-  const { answer } = useAnswer(card, now, () => {});
-  return (
-    <View style={styles.line} testID="send-card-done">
-      <Icon name="Check" size={18} color={styles.success.color} />
-      <Text numberOfLines={1} style={styles.lineText}>
-        {lineText(card, now)}
-      </Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => answer("close")} style={styles.iconButton}>
-        <Icon name="X" size={18} color={styles.muted.color} />
-      </Pressable>
-    </View>
-  );
 }

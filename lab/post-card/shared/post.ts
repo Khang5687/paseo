@@ -62,6 +62,8 @@ export const postCard = z.object({
   /** What he asked to be different. */
   wish: z.string().nullable(),
   text: z.string(),
+  /** What the agent wrote, when the host holds his words in their place. */
+  agentText: z.string().nullable(),
   files: z.array(cardFile),
   version: z.number(),
   agentId: z.string().nullable(),
@@ -77,6 +79,8 @@ export const postCard = z.object({
   tried: z.boolean(),
   link: z.string().nullable(),
   onPage: z.string().nullable(),
+  /** The words he changes are kept once it is out. */
+  learn: z.boolean(),
 });
 export type PostCard = z.infer<typeof postCard>;
 
@@ -92,14 +96,15 @@ export const decideInput = z.strictObject({
   /**
    * `post`: yes, the agent posts it. `copied`: he took the text to post it himself. `not-yet`: he did not.
    * `posted`: he says it is out. `change`: he wants other words. `take-back`: he does not, after all.
-   * `cancel`: takes his yes back.
+   * `cancel`: takes his yes back. `learn`: turns that switch, which is no answer.
    */
-  action: z.enum(["post", "copied", "not-yet", "posted", "change", "take-back", "cancel", "decline", "close"]),
+  action: z.enum(["post", "copied", "not-yet", "posted", "change", "take-back", "cancel", "learn", "decline", "close"]),
   /** The digest of the card that was on screen. A different one is refused. */
   seen: z.string(),
   /** His own text, when he edited it. */
   text: z.string().max(MAX_TEXT).optional(),
   wish: z.string().max(4000).optional(),
+  learn: z.boolean().optional(),
   /** His second yes: `old` for a card over a day old, `again` when it may be out already. */
   confirm: z.enum(["old", "again"]).optional(),
 });

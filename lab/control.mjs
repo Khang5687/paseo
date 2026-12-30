@@ -1,6 +1,7 @@
 // Lab only. control.mjs <variant...>: opens each screen at each phone width, takes its picture, writes the boxes.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -128,7 +129,200 @@ const type = async (words) => {
   await sleep(1000);
 };
 const PARTS =
-  "^(send-card|send-card-(line|body|main|quiet|extra|edited|file|done|problem|fold|removed)|edit-view(-.*)?|message-input-root|open-question-Q901(-text)?|code-run-(card|command|confirm))$";
+  "^(send-card|send-card-(line|body|main|quiet|extra|edited|file|done|problem|fold|removed)|edit-view(-.*)?|message-input-root|learn-switch|send-card-Undo|post-card|post-card-edited|open-question-Q901(-text)?|code-run-(card|command|confirm))$";
+
+// "Learn from this": the switch by finger, and what it leaves in the file.
+const kept = () => {
+  const path = `${process.env.HOME}/.local/share/owner-edits/edits.jsonl`;
+  if (!existsSync(path)) return [];
+  copyFileSync(path, `${OUT}/edits.jsonl`);
+  const mode = (at) => (statSync(at).mode & 0o777).toString(8);
+  console.log("modes", mode(dirname(path)), mode(path));
+  return readFileSync(path, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line)).map(({ source, to, agentText, ownText }) => [source, to, agentText, ownText]);
+};
+const expectKept = (count, name) => {
+  const now = kept();
+  console.log(name, now.length === count ? "OK" : "WRONG", `${now.length} kept`, JSON.stringify(now.at(-1) ?? null));
+  if (now.length !== count) throw new Error(`${name}: ${now.length} kept, not ${count}`);
+};
+const flip = async () => {
+  const [, , w] = await box("learn-switch");
+  await tap("learn-switch", 0, w - 38);
+};
+const tapWords = async (words) => {
+  for (let left = 10; left > 0; left -= 1) {
+    const found = (await ask("texts")).find((one) => one.words === words && one.box[3] > 0 && one.box[1] > 60 && one.box[1] < 740);
+    if (found) {
+      const [x, y, w, h] = found.box;
+      shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+      return sleep(1500);
+    }
+    shell("input swipe 540 1700 540 1100 300");
+    await sleep(1000);
+  }
+  throw new Error(`no words ${words}`);
+};
+async function learn({ variant, say, film, has, waitFor, back }) {
+  const change = async (words, nth) => {
+    await tap("send-card-edit", nth);
+    await type(words);
+    await tap("edit-view-Done");
+    await sleep(800);
+  };
+  const open = async (testID) => {
+    await sleep(2500);
+    if (!(await has(testID))) await tap("send-card-line");
+    await waitFor(testID);
+  };
+  const one = [{ text: "Hi Jordan, the new price list for December is here.", files: [PDF] }];
+
+  await askSend(one);
+  await waitFor("send-card");
+  await film("i-learn", async () => {
+    await say("i1-open");
+    if (await has("learn-switch")) throw new Error("a switch on a card he did not change");
+    await change(" Thx");
+    await say("i2-changed-on");
+    await flip();
+    await say("i3-off");
+    await tap("send-card-Undo");
+    if (await has("learn-switch")) throw new Error("a switch after Undo");
+    await say("i4-undone");
+    await change(" Cheers");
+    await say("i5-changed-still-off");
+    await flip();
+    await say("i6-on");
+    await tap("send-card-main");
+    await sleep(3500);
+    await say("i7-sent");
+    expectKept(1, "sent with the switch on");
+  });
+
+  await askSend(one);
+  await open("send-card");
+  await film("j-learn-off", async () => {
+    await change(" Not this");
+    await flip();
+    await say("j1-off");
+    await tap("send-card-main");
+    await sleep(3500);
+    expectKept(1, "sent with the switch off");
+  });
+
+  await askSend(one);
+  await open("send-card");
+  await film("k-only-a-file-off", async () => {
+    await tap("send-card-edit");
+    await tap("edit-view-chip-X");
+    await tap("edit-view-Done");
+    await say("k1-file-off");
+    if (await has("learn-switch")) throw new Error("a switch for a file he took off");
+    await change(" Thx");
+    await say("k2-file-off-and-words");
+    await tap("send-card-main");
+    await sleep(3500);
+    expectKept(2, "words and a file");
+  });
+
+  await askSend([{ text: "Hi Mai, the report is ready.", files: [PDF] }, { text: "See you Friday!" }, { text: "Bring the keys." }], { chat_name: "Mai" });
+  await open("send-card");
+  await film("l-several", async () => {
+    await change(" At nine", 1);
+    await say("l1-second-changed");
+    await flip();
+    await say("l2-off");
+    await flip();
+    await tap("send-card-main");
+    await sleep(9000);
+    await say("l3-sent");
+    expectKept(3, "one of three");
+  });
+
+  const { id } = await askSend([{ text: "Hi Jordan, the total is {total}.", files: [] }], { job: { sentence: null, wait: 40 } });
+  await open("send-card");
+  await film("m-early-yes", async () => {
+    await change(" Thx");
+    await say("m1-changed");
+    await tap("send-card-main");
+    await sleep(2000);
+    await say("m2-yes-given");
+    if (!(await has("send-card"))) await tap("send-card-line");
+    await say("m3-open-again");
+    await post("/fill", { v: 4, profile: "personal", id, values: { total: "12.4M" }, files: [], refused: null, give_up: null });
+    await sleep(4000);
+    await say("m4-counts-down");
+    await sleep(42_000);
+    await say("m5-sent");
+    expectKept(4, "an early yes");
+  });
+
+  const poster = variant === "new" ? "Posts new" : "Posts";
+  const command = (...args) => {
+    const env = { ...process.env, PASEO_AGENT_ID: agents[poster], POST_CARD_PORT: "47931" };
+    const out = execFileSync("python3", ["/tmp/lab/agent-home-post", ...args], { encoding: "utf8", env, cwd: "/tmp/files" }).trim();
+    console.log(out.slice(0, 300));
+    return out;
+  };
+  writeFileSync("/tmp/their.txt", "Does it run on the Note 8 too?");
+  writeFileSync("/tmp/post.txt", "Yes, it runs on the Note 8. I tested it there last week.");
+  const asked = command("ask", "--site", "xda", "--page", "https://xdaforums.com/t/throwback32.4799999/", "--where", "Throwback32 thread", "--text-file", "/tmp/post.txt", "--to", "yaros1av", "--their-words", "/tmp/their.txt");
+  await ask("go", { serverId, workspaceId: chats[poster] });
+  await waitFor("post-card");
+  await sleep(3000);
+  await film("n-post", async () => {
+    await say("n1-open");
+    if (await has("learn-switch")) throw new Error("a switch on a post he did not change");
+    await tap("post-card-edit");
+    await type(" Have fun");
+    await tap("edit-view-Done");
+    await sleep(800);
+    await say("n2-changed-on");
+    await flip();
+    await say("n3-off");
+    await flip();
+    await say("n4-on");
+    await tap("send-card-main");
+    await sleep(2500);
+    await say("n5-yes-given");
+    expectKept(4, "a post that is not out yet");
+    const postId = asked.match(/\bpost ([\w-]+)/)?.[1] ?? asked.match(/[0-9a-f]{6,}/)?.[0];
+    const taken = command("take", postId);
+    writeFileSync("/tmp/page.txt", "Yes, it runs on the Note 8. I tested it there last week. Have fun");
+    if (!taken.includes("Have fun")) console.log("take did not say his words");
+    command("done", postId, "--link", "https://xdaforums.com/t/throwback32.4799999/post-1", "--read-back", "/tmp/page.txt");
+    await sleep(2000);
+    expectKept(5, "a post that is out");
+  });
+
+  await ask("route", { path: `/settings/hosts/${serverId}/plugins/chatbridge-approve/sends` });
+  await sleep(5000);
+  await film("o-settings", async () => {
+    await say("o1-settings");
+    await tapWords("Delete all");
+    await say("o2-sure");
+    await tapWords("Yes, delete all");
+    await sleep(1500);
+    await say("o3-deleted");
+    if (existsSync(`${process.env.HOME}/.local/share/owner-edits/edits.jsonl`)) throw new Error("the file is still there");
+  });
+
+  await ask("setting", { uiBaseFontSize: 18 });
+  await launch();
+  await ask("go", { serverId, workspaceId: chats[manager] });
+  await sleep(5000);
+  await askSend(one);
+  await open("send-card");
+  await film("p-text-18", async () => {
+    await change(" Thx");
+    await say("p1-changed");
+    await flip();
+    await say("p2-off");
+  });
+  await ask("skin", { skin: "off" });
+  shell("cmd uimode night no");
+  await sleep(3000);
+  await say("p3-light-no-picture");
+}
 
 let failed = false;
 for (const variant of variants) {
@@ -202,6 +396,10 @@ for (const variant of variants) {
 
     // What the variant before this one left.
     for (const id of ids.splice(0)) await post("/withdraw", { profile: "personal", id }).catch(() => {});
+    if (process.env.CASES === "learn") {
+      await learn({ variant, say, film, has, waitFor, back });
+      continue;
+    }
     const oneFile = [{ text: "Hi Jordan, the new price list for December is here.", files: [PDF] }];
     await askSend(oneFile);
     await waitFor("send-card");

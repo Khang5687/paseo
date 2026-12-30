@@ -61,6 +61,14 @@ function shortName(card: PostCard): string {
   return card.to ? `reply to ${card.to}` : `post on ${siteName(card.site)}`;
 }
 
+/** Tells two posts on one site apart: the first words, or of a change the first line that is new. */
+export function aboutText(card: PostCard): string {
+  const old = new Set(card.liveText?.split("\n").map((line) => line.trim()));
+  const lines = card.text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const words = card.liveText === null && card.title ? card.title : (lines.find((line) => !old.has(line)) ?? lines[0] ?? card.files[0]?.name ?? "");
+  return [words, card.where].filter(Boolean).join(" · ");
+}
+
 /** He has to do something. The others go on by themselves. */
 export function needsHim(card: PostCard): boolean {
   if (card.state === "posted") return card.onPage !== null;

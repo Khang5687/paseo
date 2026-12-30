@@ -2,14 +2,14 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import type { SendCard } from "../shared/approval";
+import { titleOf, type SendCard } from "../shared/approval";
 import { CardWithChat } from "./chat-cards";
 import { makePlanStyles, type PlanStyles } from "./plan-styles";
 import { AppIcon } from "./send-card";
 import { makeStyles, type CardStyles } from "./styles";
 import { whenText } from "./times";
 import { useCards } from "./use-cards";
-import { chatTitle, clockText, needsHim, plural, problemText } from "./wording";
+import { clockText, needsHim, plural, problemText } from "./wording";
 
 const byTime = (time: (card: SendCard) => number) => (a: SendCard, b: SendCard) => time(a) - time(b);
 
@@ -116,7 +116,7 @@ function Row({
       <View style={plan.rowText}>
         <View style={plan.rowTop}>
           <Text numberOfLines={1} style={plan.rowName}>
-            {chatTitle(card)}
+            {titleOf(card)}
           </Text>
           <Text numberOfLines={1} style={plan.rowWhen}>
             {rowWhen(card, now)}

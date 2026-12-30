@@ -102,6 +102,7 @@ export function newRecord(id: string, req: SendRequest, stage: Stage, terms: Job
     error: null,
     closed: false,
     byItself: false,
+    learn: true,
     notices: [],
   };
 }

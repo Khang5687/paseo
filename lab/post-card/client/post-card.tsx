@@ -2,8 +2,9 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Pressable, Text, View } from "react-native";
+import { Animated, Pressable, Text, View } from "react-native";
 import { EditView } from "./copied/edit-view";
+import { LearnSwitch } from "./copied/learn-switch";
 import {
   BubbleList,
   Buttons,
@@ -27,9 +28,9 @@ import {
   type Refusal,
 } from "../shared/post";
 import { Files, type OpenFile } from "./files";
-import { editKey, forget, isTyping, remember, usePostMemory } from "./memory";
+import { editKey, forget, isTyping, remember, typingIn, useOlderWords, usePostMemory } from "./memory";
 import { makePostStyles, type PostStyles } from "./post-styles";
-import { ageText, cardTitle, clockText, isDone, lineText, noteText, problemText, shortAge, shortHost } from "./wording";
+import { ageText, cardTitle, clockText, noteText, problemText, shortAge, shortHost } from "./wording";
 import { PostText, Quote } from "./words";
 
 const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string> = {
@@ -60,13 +61,13 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
   const key = editKey(card);
   const editable = card.state === "waiting" || card.state === "failed";
   const kept = usePostMemory(key);
-  // He may have answered from another device since.
-  const older = card.version > 1 ? `${card.id}-${card.version - 1}` : "";
-  const forOlder = usePostMemory(older);
-  const lost = forOlder.typing?.text.trim() || forOlder.edit;
+  const older = useOlderWords(card);
   const { typing, edit } = editable ? kept : { typing: undefined, edit: undefined };
   const text = edit ?? card.text;
   const { answer, busy, confirm, dropConfirm } = useAnswer(card, now);
+  const setLearn = useLearn(card);
+  // One that he sent back for other words, or that is out, has nothing left to learn from.
+  const learns = card.state !== "changing" && card.state !== "posted" && text.trimEnd() !== (card.agentText ?? card.text).trimEnd();
   // "Show less" or "Undo" makes the card shorter, and the buttons move up under his finger. Its first height is no change.
   const [height, setHeight] = useState<number | null>(null);
   const firstHeight = useRef<number | null>(null);
@@ -78,21 +79,15 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
   const [details, setDetails] = useState(false);
 
   const close = () => remember(key, { typing: undefined });
-  // His words for the post stay in whatever way he leaves them. An empty box is no wish to post nothing.
-  const leaveEdit = useRef(() => {});
-  leaveEdit.current = () => {
-    if (typing?.what === "text") finishEdit(key, typing.text, card);
-    // Nothing asked yet, so the keyboard must not come up with the card next time.
-    else if (typing?.text.trim() === "") close();
-  };
   // Answered from another device while he typed: the edit must not wait for him out of sight.
   const orphan = !editable && kept.typing !== undefined;
   useEffect(() => {
     if (!orphan) return;
-    if (kept.typing?.what === "text") finishEdit(key, kept.typing.text, card);
+    if (kept.typing?.what === "text") leaveTyping(card);
     else close();
   }, [orphan]);
-  useEffect(() => () => leaveEdit.current(), []);
+  // Also when a new version comes: what he typed belongs to the text he saw.
+  useEffect(() => () => leaveTyping(card), [key]);
   const copyAndOpen = async () => {
     // One after the other: a page that opens takes the focus the clipboard needs. The answer leaves before the page
     // opens too, as the phone may freeze this app then.
@@ -118,9 +113,9 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
           onChange={(next) => isTyping(key) && remember(key, { typing: { ...typing, text: next } })}
           autoFocus={!wish || empty}
           onCancel={close}
-          onDone={wish ? () => answer("change", { wish: typing.text, text }) : () => leaveEdit.current()}
+          onDone={wish ? () => answer("change", { wish: typing.text, text }) : () => leaveTyping(card)}
           // A wish goes out with its button only, so closing the keyboard keeps it open.
-          onLeave={!wish ? () => leaveEdit.current() : empty ? close : null}
+          onLeave={!wish ? () => leaveTyping(card) : empty ? close : null}
           done={wish ? "Ask for it" : "Done"}
           blocked={busy || (empty && (wish || card.files.length === 0))}
           compact={compact}
@@ -141,21 +136,24 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
       ) : null}
       <Problem text={problemText(card, kept.copyFailed === true, now)} styles={styles} />
       <Body card={card} text={text} editable={editable} compact={compact} openFile={openFile} pull={pull} styles={styles} />
-      {lost ? (
+      {older ? (
         <View style={styles.changedRow}>
           <ChangeLine
-            text="Your words were for the version before"
+            text="Your words were for an older version"
             undo="Copy"
             icon="Copy"
-            onUndo={() => copyText(lost).then(() => forget(older), () => toast.error("Could not copy your words"))}
+            onUndo={() => copyText(older.words).then(older.drop, () => toast.error("Could not copy your words"))}
             styles={styles}
             testID="post-card-lost-words"
           />
         </View>
       ) : null}
-      {edit !== undefined ? (
+      {edit !== undefined || learns ? (
         <View style={styles.changedRow}>
-          <ChangeLine text="Changed" undo="Undo" onUndo={() => remember(key, { edit: undefined })} styles={styles} testID="post-card-edited" />
+          {edit === undefined ? null : (
+            <ChangeLine text="Changed" undo="Undo" onUndo={() => remember(key, { edit: undefined })} styles={styles} testID="post-card-edited" />
+          )}
+          {learns ? <LearnSwitch value={card.learn} onChange={setLearn} styles={styles} /> : null}
         </View>
       ) : null}
       {confirm ? (
@@ -203,6 +201,15 @@ function finishEdit(key: string, text: string, card: PostCard): void {
   remember(key, { typing: undefined, ...(empty ? {} : { edit: text.trimEnd() === card.text.trimEnd() ? undefined : text }) });
 }
 
+/** His words for the post stay in whatever way he leaves them. */
+function leaveTyping(card: PostCard): void {
+  const key = editKey(card);
+  const typing = typingIn(key);
+  if (typing?.what === "text") finishEdit(key, typing.text, card);
+  // Nothing asked yet, so the keyboard must not come up with the card next time.
+  else if (typing?.text.trim() === "") remember(key, { typing: undefined });
+}
+
 /** The head while he types: one line, the rest of the room is for his words. */
 function SlimHead({ card, wishing, pull, styles, onFold }: { card: PostCard; wishing: boolean; pull: Pull; styles: PostStyles; onFold: (() => void) | null }) {
   return (
@@ -226,7 +233,7 @@ const openPage = async (page: string): Promise<void> => openExternalUrl(page);
 type Action = DecideInput["action"];
 type Extra = Pick<DecideInput, "text" | "wish" | "confirm">;
 
-function useAnswer(card: PostCard, now: number) {
+export function useAnswer(card: PostCard, now: number) {
   const decide = useRpc(decidePost);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -236,7 +243,7 @@ function useAnswer(card: PostCard, now: number) {
 
   const done = (action: Action) => {
     if (action === "copied" || action === "close") return;
-    // Folded again, so the line shows how it goes on.
+    // Folded again, so the pill shows how it goes on.
     forget(card.id, ...(action === "not-yet" ? [] : [editKey(card)]));
     // Needs you drops the card once he answered, so say there that the tap counted.
     if (action === "post") {
@@ -274,6 +281,22 @@ function useAnswer(card: PostCard, now: number) {
   };
 }
 
+/** Turns the switch on the host, so it is the same on all his devices. False when that did not work. */
+function useLearn(card: PostCard): (learn: boolean) => Promise<boolean> {
+  const decide = useRpc(decidePost);
+  const toast = useToast();
+  return async (learn) => {
+    try {
+      const { reason } = await decide({ id: card.id, action: "learn", seen: card.digest, learn });
+      if (reason) toast.show(REFUSALS[reason === "not-owner" ? reason : "gone"], { variant: "warning" });
+      return reason === null;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not reach the host");
+      return false;
+    }
+  };
+}
+
 const BADGES: Record<string, string> = { xda: "XDA", github: "GH", x: "X", reddit: "r/", youtube: "YT", hn: "HN", linkedin: "in", facebook: "f" };
 
 function Badge({ card, styles }: { card: PostCard; styles: PostStyles }) {
@@ -295,7 +318,7 @@ function IconButton({ icon, label, onPress, styles }: { icon: string; label: str
   );
 }
 
-function useOpenPage(page: string): () => void {
+export function useOpenPage(page: string): () => void {
   const toast = useToast();
   return () => void openPage(page).catch(() => toast.error(`Could not open ${page}`));
 }
@@ -504,55 +527,4 @@ function Choices({
         />
       );
   }
-}
-
-/** A card in one line: folded, on its way, or done. */
-export function PostLine({
-  card,
-  now,
-  place,
-  styles,
-  onOpen,
-}: {
-  card: PostCard;
-  now: number;
-  /** Changes when the lines move. */
-  place: string;
-  styles: PostStyles;
-  onOpen: () => void;
-}) {
-  const { answer, busy } = useAnswer(card, now);
-  // It comes up where his finger was when he tapped Post.
-  const { resting, finger, guard } = useRest(`${card.digest} ${place}`);
-  const openLink = useOpenPage(card.link ?? card.page);
-  const done = isDone(card);
-  const moving = card.state === "ready" || card.state === "posting";
-  return (
-    <View style={styles.line} {...finger} testID={done ? "post-card-done" : "post-card-line"}>
-      <Pressable accessibilityRole="button" disabled={resting} onPress={guard(done ? openLink : onOpen)} style={styles.linePress} testID="post-card-line-open">
-        {done ? (
-          <Icon name="Check" size={18} color={styles.success.color} />
-        ) : moving ? (
-          <ActivityIndicator size="small" color={styles.muted.color} />
-        ) : (
-          <Icon name={problemText(card, false, now) ? "TriangleAlert" : "MessageSquareQuote"} size={18} color={problemText(card, false, now) ? styles.danger.color : styles.muted.color} />
-        )}
-        <Text numberOfLines={1} style={styles.lineText}>
-          {lineText(card, now)}
-        </Text>
-      </Pressable>
-      {card.state === "planned" || card.state === "ready" ? (
-        <Pressable accessibilityRole="button" disabled={busy || resting} onPress={guard(() => answer("cancel"))} style={resting ? [styles.lineButton, styles.faded] : styles.lineButton} testID="post-card-cancel">
-          <Text style={styles.lineButtonText}>Cancel</Text>
-        </Pressable>
-      ) : done ? (
-        <>
-          <IconButton icon="ExternalLink" label="Open the post" onPress={openLink} styles={styles} />
-          <IconButton icon="X" label="Close" onPress={() => (busy ? undefined : answer("close"))} styles={styles} />
-        </>
-      ) : (
-        <IconButton icon="ChevronUp" label="Show the whole card" onPress={guard(onOpen)} styles={styles} />
-      )}
-    </View>
-  );
 }
