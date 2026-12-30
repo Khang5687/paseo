@@ -46,7 +46,8 @@ const successIconMapping = (theme: Theme) => ({ color: theme.colors.statusSucces
 
 const EMPTY_QUESTIONS: readonly AgentOpenQuestion[] = [];
 const EMPTY_FILES: AgentQuestionAnswerFile[] = [];
-const FOLDED_ANSWER_MIN_WIDTH = 180;
+// Two buttons beside less than this cut the pick off on a phone, so they go under it.
+const FOLDED_ANSWER_MIN_WIDTH = 220;
 
 /** An agent's open ❓ questions, with the answer each card shows: this device's or the host's. */
 export function useOpenQuestionAnswers(serverId: string, agentId: string) {
