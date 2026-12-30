@@ -429,6 +429,7 @@ it("in any order of taps, edits, fills, waits and restarts, the card shows what 
   const top = root;
   let sent = 0;
   let edited = 0;
+  let editedFilled = 0;
   for (let walk = 0; walk < 250; walk += 1) {
     sends.dispose();
     root = mkdtempSync(join(top, "walk-"));
@@ -437,6 +438,13 @@ it("in any order of taps, edits, fills, waits and restarts, the card shows what 
     const isJob = pick(true, false);
     await ask(isJob ? { job: { sentence: null, waitMs: 0 }, messages: [message("Total {total}."), message("Bye")] } : { messages: [message(TEXT), message("Bye")] });
     let rounds = 0;
+    if (isJob && pick(true, false)) {
+      // The steps after a fill are the ones that chance seldom finds: here the card starts with a note in a filled text.
+      await tap("rewrite", say("Total {total}. {thank him}"));
+      await tap("stop");
+      await sends.fill({ id: card().id, profile: "test", values: { total: "12" }, files: [], refused: null, giveUp: null });
+      rounds = 1;
+    }
     for (let step = 0; step < 20; step += 1) {
       const words = pick("Hi", "Hi {warmer}", "Total {total}.", "Total {total}. {thank him}", "Bye {now", undefined, undefined);
       const extra = words === undefined ? {} : { changes: [{ index: pick(0, 1), text: words }] };
@@ -446,7 +454,9 @@ it("in any order of taps, edits, fills, waits and restarts, the card shows what 
       if (act === "rewrite" && (await tap("rewrite", extra)) === null) rounds += 1;
       if (act === "edit") {
         const round = pick(rounds, rounds, 1);
-        const took = await sends.edit({ id: before.id, profile: "test", message: pick(1, 2), round, text: pick("Edited", "Edited {total}", "Edited {no}") }).catch(() => null);
+        const at = pick(0, 1);
+        const took = await sends.edit({ id: before.id, profile: "test", message: at + 1, round, text: pick("Edited", "Edited {total}", "Edited {no}") }).catch(() => null);
+        if (took && before.messages[at]?.filled) editedFilled += 1;
         if (took) edited += 1;
         else assert.deepEqual(card(), before);
       }
@@ -473,5 +483,5 @@ it("in any order of taps, edits, fills, waits and restarts, the card shows what 
     }
   }
   root = top;
-  assert.ok(sent > 20 && edited > 20, `${sent} sent and ${edited} edited: the walks reach too little`);
+  assert.ok(sent > 20 && edited > 20 && editedFilled > 5, `${sent} sent, ${edited} edited, ${editedFilled} after a fill: the walks reach too little`);
 });
