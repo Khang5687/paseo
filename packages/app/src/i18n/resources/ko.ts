@@ -4941,6 +4941,9 @@ export const ko: TranslationResources = {
         enabled: "받아쓰기",
         enabledHint: "입력하는 대신 메시지 상자에 말하세요",
         muteAudio: "받아쓰기 중 오디오 음소거",
+        wholeRecording: "전체 녹음 다시 듣기",
+        wholeRecordingHint:
+          "중지하면 Scribe가 전체 녹음을 다시 듣고, 그 텍스트가 실시간 텍스트를 대체합니다. 몇 초 걸립니다.",
       },
       phone: {
         title: "이 휴대폰",

@@ -50,6 +50,14 @@ export class CloudWithLocalFallbackStt implements SpeechToTextProvider {
     this.id = cloud.id;
   }
 
+  get model(): string | undefined {
+    return this.cloud.model;
+  }
+
+  get recordingTranscriber(): SpeechToTextProvider["recordingTranscriber"] {
+    return this.cloud.recordingTranscriber;
+  }
+
   createSession(params: SessionParams): StreamingTranscriptionSession {
     return new FallbackSttSession(this, this.cloud.createSession(params), () =>
       this.local.createSession(params),

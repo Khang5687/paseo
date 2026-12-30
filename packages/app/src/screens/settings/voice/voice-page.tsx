@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { StyleSheet } from "react-native-unistyles";
-import type { SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
+import type { SpeechSettings, SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
 import { outputMute } from "@/audio/output-mute";
 import {
   SettingsCard,
@@ -147,6 +147,11 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
     (enabled: boolean) => saveSwitch({ dictation: { enabled } }),
     [saveSwitch],
   );
+  const setWholeRecording = useCallback(
+    (wholeRecording: boolean) => saveSwitch({ dictation: { wholeRecording } }),
+    [saveSwitch],
+  );
+
   const setMuteAudioWhileDictating = useCallback(
     (enabled: boolean) => {
       updateAppSettings({ muteAudioWhileDictating: enabled }).catch((error: unknown) => {
@@ -298,6 +303,12 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
           onChangeMuteAudio={setMuteAudioWhileDictating}
         >
           {siteRow("dictation.stt", t("settings.voice.sites.dictationStt"))}
+          <WholeRecordingRow
+            serverId={serverId}
+            dictation={features.dictation}
+            disabled={isOffline}
+            onChange={setWholeRecording}
+          />
         </VoiceDictationCard>
       </SettingsSection>
       <SettingsSection
@@ -512,6 +523,34 @@ function siteLabel(t: TFunction, siteId: SpeechSiteId): string {
     case "voiceMode.tts":
       return t("settings.voice.sites.voiceModeTts");
   }
+}
+
+/** Only Scribe hears a dictation again as a whole; hidden for other speech-to-text. */
+function WholeRecordingRow({
+  serverId,
+  dictation,
+  disabled,
+  onChange,
+}: {
+  serverId: string;
+  dictation: SpeechSettings["dictation"];
+  disabled: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const supported = useHostFeature(serverId, "dictationWholeRecording");
+  if (!supported || dictation.stt.provider !== "elevenlabs") return null;
+  return (
+    <FeatureSwitchRow
+      label={t("settings.voice.dictation.wholeRecording")}
+      hint={t("settings.voice.dictation.wholeRecordingHint")}
+      envVar={undefined}
+      value={dictation.wholeRecording !== false}
+      disabled={disabled}
+      onChange={onChange}
+      testID="voice-whole-recording"
+    />
+  );
 }
 
 /** Hidden unless the host stores the switch and this device can run the detector. */

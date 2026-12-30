@@ -162,6 +162,8 @@ export const SpeechSettingsSchema = z
         // `true`: dictation uses voice mode's speech-to-text ("Same as voice mode"), and `stt`
         // reports voice mode's site. Choose it by saving `stt.provider: "voice"`.
         sttFollowsVoiceMode: z.boolean().optional(),
+        // COMPAT(dictationWholeRecording): added after v0.22.4; older daemons omit it.
+        wholeRecording: z.boolean().optional(),
       })
       .passthrough(),
     voiceMode: z
@@ -296,6 +298,7 @@ export const SpeechSettingsPatchSchema = z
       .object({
         enabled: z.boolean().nullable().optional(),
         stt: SpeechSttSettingsPatchSchema.optional(),
+        wholeRecording: z.boolean().nullable().optional(),
       })
       .passthrough()
       .optional(),

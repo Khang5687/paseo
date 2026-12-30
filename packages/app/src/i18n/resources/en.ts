@@ -5019,6 +5019,9 @@ export const en = {
         enabled: "Dictation",
         enabledHint: "Speak into the message box instead of typing",
         muteAudio: "Mute audio while dictating",
+        wholeRecording: "Hear the whole recording",
+        wholeRecordingHint:
+          "When you stop, Scribe hears the whole recording again and its text replaces the live text. Takes a few seconds.",
       },
       phone: {
         title: "This phone",

@@ -5160,6 +5160,9 @@ export const ar: TranslationResources = {
         enabled: "الإملاء",
         enabledHint: "تحدّث في مربع الرسالة بدلًا من الكتابة",
         muteAudio: "كتم الصوت أثناء الإملاء",
+        wholeRecording: "سماع التسجيل كاملاً",
+        wholeRecordingHint:
+          "عند التوقف، يستمع Scribe إلى التسجيل كاملاً مرة أخرى ويحل نصه محل النص المباشر. يستغرق بضع ثوانٍ.",
       },
       phone: {
         title: "هذا الهاتف",

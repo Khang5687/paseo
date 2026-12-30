@@ -5022,6 +5022,9 @@ export const fr: TranslationResources = {
         enabled: "Dictée",
         enabledHint: "Parlez dans la zone de message au lieu de taper",
         muteAudio: "Couper le son pendant la dictée",
+        wholeRecording: "Écouter tout l'enregistrement",
+        wholeRecordingHint:
+          "Quand vous arrêtez, Scribe réécoute tout l'enregistrement et son texte remplace le texte en direct. Cela prend quelques secondes.",
       },
       phone: {
         title: "Ce téléphone",

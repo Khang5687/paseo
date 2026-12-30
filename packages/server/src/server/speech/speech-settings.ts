@@ -265,6 +265,7 @@ export function readSpeechSettings(
           dictationFollows ? "PASEO_VOICE_LOCAL_STT_MODEL" : "PASEO_DICTATION_LOCAL_STT_MODEL",
         ),
         sttFollowsVoiceMode: dictationFollows,
+        wholeRecording: dictation?.wholeRecording !== false,
       },
       voiceMode: {
         enabled: providers.voiceStt.enabled !== false,

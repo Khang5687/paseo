@@ -4938,6 +4938,9 @@ export const vi: TranslationResources = {
         enabled: "Đọc chính tả",
         enabledHint: "Nói vào ô soạn tin thay vì gõ",
         muteAudio: "Tắt tiếng khi đang đọc chính tả",
+        wholeRecording: "Nghe lại toàn bộ bản ghi",
+        wholeRecordingHint:
+          "Khi bạn dừng, Scribe nghe lại toàn bộ bản ghi và văn bản đó thay cho văn bản trực tiếp. Mất vài giây.",
       },
       phone: {
         title: "Điện thoại này",

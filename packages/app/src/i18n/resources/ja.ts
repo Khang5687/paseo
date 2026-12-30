@@ -4913,6 +4913,9 @@ export const ja: TranslationResources = {
         enabled: "音声入力",
         enabledHint: "入力する代わりにメッセージ欄に話しかけます",
         muteAudio: "音声入力中は音声をミュート",
+        wholeRecording: "録音全体を聞き直す",
+        wholeRecordingHint:
+          "停止すると Scribe が録音全体を聞き直し、その文章がリアルタイムの文章に置き換わります。数秒かかります。",
       },
       phone: {
         title: "このスマートフォン",

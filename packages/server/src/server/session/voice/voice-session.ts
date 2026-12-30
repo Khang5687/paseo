@@ -452,6 +452,8 @@ export interface VoiceSessionOptions {
     finalTimeoutMs?: number;
     stt?: Resolvable<SpeechToTextProvider | null>;
     sttLanguage?: string;
+    /** `features.dictation.wholeRecording`, read at each dictation. */
+    wholeRecording?: () => boolean;
     getSpeechReadiness?: () => SpeechReadinessSnapshot;
   };
   /** Kept by the caller per socket, so "go back" and the arrival speech survive a move. */
@@ -605,6 +607,7 @@ export class VoiceSession {
       stt: dictation?.stt ?? null,
       language: dictation?.sttLanguage,
       finalTimeoutMs: dictation?.finalTimeoutMs,
+      wholeRecording: dictation?.wholeRecording,
       onIdle: this.onIdle,
       trace: voice?.trace,
       cleanup: cleanup

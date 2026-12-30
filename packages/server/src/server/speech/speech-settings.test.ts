@@ -171,6 +171,17 @@ describe("speech settings with dictation following voice mode", () => {
     expect(readSpeechSettings(following, {}).features.dictation.sttFollowsVoiceMode).toBe(true);
   });
 
+  test("hearing the whole recording is on until switched off, and keeps following voice", () => {
+    expect(readSpeechSettings(scribeVoice, {}).features.dictation.wholeRecording).toBe(true);
+
+    const off = mergeSpeechSettingsPatch(scribeVoice, { dictation: { wholeRecording: false } });
+    expect(off.features?.dictation).toEqual({ wholeRecording: false });
+    expect(readSpeechSettings(off, {}).features.dictation).toMatchObject({
+      wholeRecording: false,
+      sttFollowsVoiceMode: true,
+    });
+  });
+
   test("a change to voice mode's speech-to-text reaches dictation on the next apply", () => {
     const reconfigure = vi.fn();
     const owner = createSpeechSettingsOwner({
