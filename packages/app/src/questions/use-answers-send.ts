@@ -3,7 +3,6 @@ import type { GestureResponderEvent } from "react-native";
 import { useTranslation } from "react-i18next";
 import { longPressHint, sendActionText } from "@/composer/input/labels";
 import { useSendPresses } from "@/composer/input/use-send-presses";
-import { useSendTapGuard } from "@/composer/input/use-send-tap-guard";
 import { useWorkingChatSendActions, type SendPress } from "@/composer/send-to-chat";
 
 export interface AnswersSendButton {
@@ -30,13 +29,10 @@ export function useAnswersSend({
 }): AnswersSendButton {
   const { t } = useTranslation();
   const actions = useWorkingChatSendActions(chats);
-  const guard = useSendTapGuard();
   const presses = useSendPresses({
-    guard,
     holdDiffers: actions !== null,
     onTap: useCallback(() => onSend("tap"), [onSend]),
     onHold: useCallback(() => onSend("hold"), [onSend]),
-    sendsOnce: true,
   });
   return {
     ...presses,

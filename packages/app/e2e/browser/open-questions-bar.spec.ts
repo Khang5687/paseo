@@ -291,7 +291,7 @@ test.describe("phone width, while the agent works", () => {
     });
     try {
       await workspace.client.waitForFinish(workspace.agentId, 30_000);
-      await workspace.client.sendAgentMessage(workspace.agentId, "Go on with the rail.");
+      await workspace.client.sendAgentMessage(workspace.agentId, "Now draw the rail itself.");
       await page.addInitScript(() =>
         localStorage.setItem(
           "@paseo:app-settings",
