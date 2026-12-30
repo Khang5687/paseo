@@ -76,6 +76,12 @@ async function tapQuestionsPill(page: Page) {
   await waitForSettledRow(page.getByTestId("open-questions-send"));
 }
 
+/** The chat above the sheet closes it. */
+async function closeQuestionsSheet(page: Page) {
+  await page.touchscreen.tap(180, 24);
+  await expect(page.getByTestId("open-questions-panel")).toHaveCount(0);
+}
+
 async function openQuestions(page: Page) {
   const pill = page.getByTestId("open-questions-pill");
   await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
@@ -309,8 +315,9 @@ test.describe("phone width, while the agent works", () => {
       await send.tap();
       await expect(page.getByTestId("open-question-Q100")).toHaveCount(0);
       await expect(page.getByTestId("open-question-Q101")).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(pill).toContainText("2 open questions");
+      await closeQuestionsSheet(page);
+      // Beside the queue the pill is short, its name is not.
+      await expect(pill).toHaveAccessibleName(/^2 open questions/);
       await expectQueued(page, "Q100 (Strip icons)");
       await openQueue(page);
       await page.screenshot({ path: test.info().outputPath("queued-answers.png") });
@@ -329,8 +336,8 @@ test.describe("phone width, while the agent works", () => {
       await page.getByTestId("open-question-Q101-pick").tap();
       await send.tap();
       await expect(page.getByTestId("open-question-Q101")).toHaveCount(0);
-      await page.keyboard.press("Escape");
-      await expect(pill).toContainText("1 open question");
+      await closeQuestionsSheet(page);
+      await expect(pill).toHaveAccessibleName(/^1 open question/);
       await sendQueuedMessageNow(page, "Q101 (Needs you icon)");
       await expectDeliveredOnce(page, "Q101 (Needs you icon)");
       await workspace.client.waitForAgentUpsert(
