@@ -12,7 +12,7 @@ import {
   questionAnswerScopeKey,
   useQuestionAnswerStore,
 } from "@/questions/answer-store";
-import { useAnswersInMessageBox } from "@/questions/in-message-box";
+import { getAnswersInMessageBox, useAnswersInMessageBox } from "@/questions/in-message-box";
 import { sendQuestionAnswers } from "@/questions/send-answers";
 import { recordTap } from "@/usage-store/taps";
 import { questionKey, type AnswerFor, type NeedsYouChat } from "./model";
@@ -43,13 +43,18 @@ export function useAnswerFor(): AnswerFor {
   );
 }
 
-/** Every card on the given chats, and how many of them hold an answer. */
+/**
+ * Every card on the given chats, and how many of them hold an answer. One whose answer stands in
+ * its chat's message box is not a card here.
+ */
 export function countAnswers(chats: readonly NeedsYouChat[], answerFor: AnswerFor) {
   let total = 0;
   let answered = 0;
+  const inMessageBox = getAnswersInMessageBox();
   for (const chat of chats) {
     for (const group of chat.questionGroups) {
       for (const question of group.questions) {
+        if (inMessageBox.has(answerKey(chat.serverId, group.agentId, question.id))) continue;
         total += 1;
         if (isQuestionAnswered(answerFor(chat.serverId, group.agentId, question))) answered += 1;
       }

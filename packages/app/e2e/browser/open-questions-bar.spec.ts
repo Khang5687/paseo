@@ -1,7 +1,7 @@
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { expect, test, type Page } from "../support/fixtures";
 import { primeAdditionalPage } from "../support/helpers/archive-tab";
-import { composerLocator } from "../support/helpers/composer";
+import { composerLocator, expectComposerText } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { waitForSettledRow } from "../support/helpers/sheet-layout";
 
@@ -239,7 +239,7 @@ test.describe("phone width, more room for an answer", () => {
       const box = composerLocator(page);
       const line =
         'Q100 (Strip icons) go with the agent\'s pick "square icons with the project letter", and in my own words: bigger on the phone';
-      await expect(box).toHaveValue(`${line}\n\n`);
+      await expectComposerText(page, `${line}\n\n`);
       await expect(box).toBeFocused();
       await expect(pill).toContainText("2 open questions");
       await page.screenshot({ path: test.info().outputPath("in-message-box.png") });

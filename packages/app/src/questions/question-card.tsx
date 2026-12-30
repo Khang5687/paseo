@@ -456,6 +456,7 @@ const styles = StyleSheet.create((theme) => ({
   foldedLines: {
     flex: 1,
     minWidth: 0,
+    paddingRight: theme.spacing[2],
   },
   foldedButtons: {
     flexDirection: "row",
