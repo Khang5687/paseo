@@ -5,6 +5,7 @@ import {
   findNamedPair,
   findPicturePair,
   isSameShape,
+  pictureToMarkUp,
   recentShots,
   type ReplyPicture,
 } from "./pair";
@@ -71,17 +72,30 @@ describe("a pair the agent named", () => {
     expect(findNamedPair(several, "menu1")).toEqual({ before: "menu1", after: "menu2" });
   });
 
-  it("takes an After to the Before in front of it when names come twice", () => {
-    const twice = [
+  it("takes names that come twice only when each After is right behind its Before", () => {
+    const reply = (...names: string[]) =>
+      names.map((name) => ({ url: name, alt: name.replace(/\d/, "") }));
+    const inTurn = reply("Before1", "After1", "Before2", "After2");
+    expect(findNamedPair(inTurn, "Before2")).toEqual({ before: "Before2", after: "After2" });
+    expect(findNamedPair(inTurn, "After1")).toEqual({ before: "Before1", after: "After1" });
+    for (const unclear of [
+      reply("Before1", "Before2", "After1", "After2"),
+      reply("After1", "Before1", "After2", "Before2"),
+      reply("Before1", "After1", "After2"),
+    ]) {
+      for (const { url } of unclear) expect(findNamedPair(unclear, url)).toBeNull();
+    }
+  });
+
+  it("never pairs across a picture that does not show", () => {
+    const pictures = [
       { url: "a1", alt: "Before" },
-      { url: "b1", alt: "After" },
-      { url: "a2", alt: "Before" },
+      { url: null, alt: "After" },
+      { url: null, alt: "Before" },
       { url: "b2", alt: "After" },
-      { url: "b3", alt: "After" },
     ];
-    expect(findNamedPair(twice, "a2")).toEqual({ before: "a2", after: "b2" });
-    expect(findNamedPair(twice, "b1")).toEqual({ before: "a1", after: "b1" });
-    expect(findNamedPair(twice, "b3")).toBeNull();
+    expect(findNamedPair(pictures, "a1")).toBeNull();
+    expect(findNamedPair(pictures, "b2")).toBeNull();
   });
 
   it("needs both halves, two pictures, and a name that says no more than before or after", () => {
@@ -171,4 +185,15 @@ it("calls shapes the same within 1%", () => {
   expect(isSameShape(PHONE, { width: 1080, height: 2399 })).toBe(true);
   expect(isSameShape(PHONE, { width: 1080, height: 2410 })).toBe(false);
   expect(isSameShape(PHONE, { width: 2376, height: 1080 })).toBe(false);
+});
+
+describe("the picture to mark up unasked", () => {
+  it("is the result, not the before next to it, and never one from the web", () => {
+    const before = { url: "a", alt: "Before" };
+    const web = { url: "https://example.com/x.png", alt: "A chart" };
+    expect(pictureToMarkUp([before, web, { url: "b", alt: "After" }])).toBe("b");
+    // The after is still on its way.
+    expect(pictureToMarkUp([before, { url: null, alt: "After" }])).toBeNull();
+    expect(pictureToMarkUp([before])).toBe("a");
+  });
 });

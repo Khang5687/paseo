@@ -8,9 +8,9 @@ import type { MarkedPhoto } from "./store";
  * or a shot you marked and a newer picture of the same shape.
  */
 
-/** A picture in an agent's reply, as it shows: its URL and its Markdown alt text. */
+/** A picture in an agent's reply: its URL as it shows, null until then, and its Markdown alt text. */
 export interface ReplyPicture {
-  url: string;
+  url: string | null;
   alt: string;
 }
 
@@ -34,7 +34,7 @@ const SHAPE_TOLERANCE = 0.01;
 const NAMED_SIDE = /^\s*(before|after)\s*(?::\s*(.*?)\s*)?$/is;
 
 interface NamedPicture {
-  url: string;
+  url: string | null;
   side: "before" | "after";
   topic: string;
 }
@@ -46,10 +46,36 @@ function readName({ url, alt }: ReplyPicture): NamedPicture | null {
   return { url, side, topic: (match[2] ?? "").toLowerCase() };
 }
 
+export function isNamedBefore(picture: ReplyPicture): boolean {
+  return readName(picture)?.side === "before";
+}
+
+/**
+ * The picture of a reply to open in the editor unasked: the first one that shows and is no before,
+ * or a before when there is nothing else. Only host pictures can be marked up.
+ */
+export function pictureToMarkUp(pictures: readonly ReplyPicture[]): string | null {
+  const results = pictures.filter((picture) => !isNamedBefore(picture));
+  const shown = (results.length > 0 ? results : pictures).find(
+    ({ url }) => url !== null && !/^https?:/i.test(url),
+  );
+  return shown?.url ?? null;
+}
+
+/** Pictures with one name, as pairs in reading order; none when it is not clear which go together. */
+function pairUp(group: readonly NamedPicture[]): { before: NamedPicture; after: NamedPicture }[] {
+  const inOrder = group.length === 2 && group[0]!.side === "after" ? group.toReversed() : group;
+  if (inOrder.length % 2 !== 0) return [];
+  if (inOrder.some(({ side }, index) => side !== (index % 2 === 0 ? "before" : "after"))) return [];
+  return inOrder.flatMap((before, index) =>
+    index % 2 === 0 ? [{ before, after: inOrder[index + 1]! }] : [],
+  );
+}
+
 /**
  * The pair the agent named that holds the picture at `url`: "Before" and "After", or "Before:
- * cart" and "After: cart" for several. When a name comes more than once, an After belongs to the
- * Before right in front of it.
+ * cart" and "After: cart" for several. A name may come more than once when each Before has its
+ * After right behind it.
  */
 export function findNamedPair(
   pictures: readonly ReplyPicture[],
@@ -57,12 +83,8 @@ export function findNamedPair(
 ): { before: string; after: string } | null {
   const named = pictures.flatMap((picture) => readName(picture) ?? []);
   for (const { topic } of named.filter((picture) => picture.url === url)) {
-    const group = named.filter((picture) => picture.topic === topic);
-    if (group.length === 2 && group[0]!.side === "after") group.reverse();
-    for (let index = 1; index < group.length; index += 1) {
-      const before = group[index - 1]!;
-      const after = group[index]!;
-      if (before.side !== "before" || after.side !== "after" || before.url === after.url) continue;
+    for (const { before, after } of pairUp(named.filter((picture) => picture.topic === topic))) {
+      if (!before.url || !after.url || before.url === after.url) continue;
       if (before.url === url || after.url === url) return { before: before.url, after: after.url };
     }
   }
@@ -118,9 +140,7 @@ export async function findPicturePair(input: {
   }
 
   // A picture the agent calls a before is not the result of anything you marked.
-  const isBefore = pictures.some(
-    (picture) => picture.url === url && readName(picture)?.side === "before",
-  );
+  const isBefore = pictures.some((picture) => picture.url === url && isNamedBefore(picture));
   if (isBefore || shots.length === 0) return null;
   const after = await open(url);
   if (!after) return null;

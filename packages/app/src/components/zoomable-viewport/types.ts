@@ -22,8 +22,11 @@ export interface ZoomableViewportProps {
   /** Splits the canvas in two equal panes that show the same spot. `children` places them. */
   panes?: ViewportPanes;
   actions?: ZoomableViewportAction[];
-  /** False leaves out the buttons over the canvas; pinch, wheel and double tap still zoom. */
-  controls?: boolean;
+  /**
+   * The buttons over the canvas. `auto` shows them on web while the pointer is on the canvas, and
+   * always elsewhere. With `none` pinch, wheel and double tap still zoom.
+   */
+  controls?: "auto" | "always" | "none";
   accessibilityLabel?: string;
   fit?: ViewportFitOptions;
   maxScale?: number;

@@ -3,10 +3,12 @@ import {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import type { ResolvedMarkdownSource } from "@/components/markdown/images";
 import type { ReplyPicture } from "./pair";
 
 /**
@@ -61,4 +63,19 @@ export function useReplyPictures(own: readonly ReplyPicture[]): readonly ReplyPi
     reply?.getSnapshot ?? readNone,
     readNone,
   );
+}
+
+/** The pictures of this Markdown in reading order. Stable while they stay the same. */
+export function useMarkdownPictures({
+  images,
+  imageSources,
+}: Pick<ResolvedMarkdownSource, "images" | "imageSources">): readonly ReplyPicture[] {
+  const urls = new Map(Object.entries(imageSources).map(([url, source]) => [source, url]));
+  const pictures = images.map(({ source, alt }) => ({
+    url: urls.get(source) ?? (/^(https?:|data:|blob:)/i.test(source) ? source : null),
+    alt,
+  }));
+  const key = JSON.stringify(pictures);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => pictures, [key]);
 }

@@ -25,7 +25,7 @@ export function ZoomableViewport({
   contentSize,
   children,
   actions = [],
-  controls = true,
+  controls = "auto",
   accessibilityLabel,
   fit,
   maxScale = DEFAULT_MAX_SCALE,
@@ -286,7 +286,7 @@ export function ZoomableViewport({
           {fittedContent && typeof children !== "function" ? frame(children) : null}
         </View>
       </GestureDetector>
-      {controls ? (
+      {controls !== "none" ? (
         <ViewportToolbar
           actions={actions}
           maxScale={maxScale}

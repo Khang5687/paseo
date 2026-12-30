@@ -46,7 +46,7 @@ export function ZoomableViewport({
   contentSize,
   children,
   actions = [],
-  controls = true,
+  controls = "auto",
   accessibilityLabel,
   fit,
   maxScale = DEFAULT_MAX_SCALE,
@@ -231,8 +231,10 @@ export function ZoomableViewport({
   const renderedContentStyle = useMemo<React.CSSProperties>(
     () => ({
       ...contentDomStyle,
-      width: fittedContent?.width ?? 0,
-      height: fittedContent?.height ?? 0,
+      // Whole pixels: the browser rounds a part of one either way, so two contents that zoom as one
+      // would come out unlike.
+      width: Math.round(fittedContent?.width ?? 0),
+      height: Math.round(fittedContent?.height ?? 0),
       transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})`,
     }),
     [fittedContent, transform],
@@ -240,7 +242,8 @@ export function ZoomableViewport({
   const frame = (content: ReactNode) => <div style={renderedContentStyle}>{content}</div>;
   const zoomed = (content: ReactNode) => <div style={zoomedDomStyle}>{frame(content)}</div>;
   const toolbarRow = canvasHeight !== undefined;
-  const controlsVisible = toolbarRow || isHovered || isFocusWithin || hasTouchInput;
+  const controlsVisible =
+    controls === "always" || toolbarRow || isHovered || isFocusWithin || hasTouchInput;
   const handleFocus = useCallback(() => setIsFocusWithin(true), []);
   const handleBlur = useCallback(() => setIsFocusWithin(false), []);
   const handleMouseEnter = useCallback(() => setIsHovered(true), []);
@@ -268,7 +271,7 @@ export function ZoomableViewport({
       >
         {typeof children === "function" ? children(zoomed) : frame(children)}
       </div>
-      {controls ? (
+      {controls !== "none" ? (
         <div
           onBlurCapture={handleBlur}
           onFocusCapture={handleFocus}

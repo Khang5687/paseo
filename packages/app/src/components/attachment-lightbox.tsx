@@ -21,6 +21,7 @@ import { FLOATING_RAIL } from "@/components/ui/floating-control";
 import { Icon } from "@/components/ui/icon";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { ToolbarChrome, ToolbarPill } from "@/components/ui/toolbar-chrome";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import { SPACING } from "@/styles/theme";
 import { WindowChromeRootRegion } from "@/utils/desktop-window";
@@ -39,6 +40,8 @@ export interface LightboxBottomAction {
   icon: ComponentType<{ color: string; size: number }>;
   variant: "default" | "secondary";
   onPress: () => void;
+  /** Holds the button's place until it can be used. */
+  disabled?: boolean;
   testID?: string;
 }
 
@@ -167,6 +170,7 @@ function LightboxPicture({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const compact = useIsCompactFormFactor();
   const [errored, setErrored] = useState(false);
   const failed = errored || missing;
   const handleImageError = useCallback(() => setErrored(true), []);
@@ -192,6 +196,8 @@ function LightboxPicture({
           <ZoomableImage
             accessibilityLabel={t("composer.attachments.openImage")}
             contentSize={contentSize}
+            // On a phone fingers zoom, and the buttons would lie over the picture.
+            controls={compact ? "none" : "always"}
             fit={LIGHTBOX_FIT}
             onError={handleImageError}
             onPressOutsideContent={onClose}
@@ -253,6 +259,7 @@ function LightboxImageArea({
               variant={action.variant}
               leftIcon={action.icon}
               onPress={action.onPress}
+              disabled={action.disabled}
               testID={action.testID}
             >
               {action.label}

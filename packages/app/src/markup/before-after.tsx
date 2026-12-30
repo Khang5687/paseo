@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import {
+  StyleSheet as PlainStyleSheet,
   Text,
   View,
   type AccessibilityActionEvent,
@@ -52,6 +53,11 @@ const PairImage = withUnistyles(Image);
 
 type Side = "before" | "after";
 
+/** Web: whether the keyboard is on something in `view`, which then gets Space. */
+function isFocusIn(view: View | null): boolean {
+  return isWeb && view instanceof HTMLElement && view.contains(document.activeElement);
+}
+
 function clampSplit(value: number): number {
   "worklet";
   return Math.min(1, Math.max(0, value));
@@ -91,15 +97,21 @@ export function BeforeAfterView({
   const [percent, setPercent] = useState(START_SPLIT * 100);
   const moveSplit = useCallback(
     (step: number) => {
-      split.value = clampSplit(split.value + step);
-      setPercent(Math.round(split.value * 100));
+      // Read once: on native a write shows in a later read only.
+      const next = clampSplit(split.value + step);
+      split.value = next;
+      setPercent(Math.round(next * 100));
     },
     [split],
   );
 
+  const buttonsRef = useRef<View>(null);
   const handleKeyDown = useCallback(
     (event: KeyboardInputEvent) => {
       if (event.key === "Escape") onClose();
+      // On a stage he types beside the picture, and these keys belong to his words.
+      else if (staged || event.altKey || event.ctrlKey || event.metaKey) return false;
+      else if (event.key === " " && isFocusIn(buttonsRef.current)) return false;
       else if (event.key === " " && view === "flip") flip();
       else if (event.key === "ArrowLeft" && view === "slide") moveSplit(-SPLIT_STEP);
       else if (event.key === "ArrowRight" && view === "slide") moveSplit(SPLIT_STEP);
@@ -108,7 +120,7 @@ export function BeforeAfterView({
       event.stopPropagation();
       return true;
     },
-    [flip, moveSplit, onClose, view],
+    [flip, moveSplit, onClose, staged, view],
   );
   const overlayHandle = useOverlayRegistration({
     keys: KEYS,
@@ -168,7 +180,7 @@ export function BeforeAfterView({
           touchLine
           testID="markup-compare-views"
         />
-        <View style={styles.buttons}>
+        <View ref={buttonsRef} style={styles.buttons}>
           <Button leftIcon={X} onPress={onClose} testID="markup-before-after-close">
             {t("common.actions.close")}
           </Button>
@@ -240,11 +252,11 @@ function CompareStage({
       <>
         <View
           style={[
-            styles.layer,
+            fixed.layer,
             pane,
             panes === "row" && { left: pane.width },
             panes === "column" && { top: pane.height },
-            !shown("after") && styles.hidden,
+            !shown("after") && fixed.hidden,
           ]}
           testID="markup-compare-after"
         >
@@ -252,10 +264,10 @@ function CompareStage({
         </View>
         <Animated.View
           style={[
-            styles.layer,
+            fixed.layer,
             { height: pane.height },
             beforeWidth,
-            !shown("before") && styles.hidden,
+            !shown("before") && fixed.hidden,
           ]}
           testID="markup-compare-before"
         >
@@ -289,7 +301,7 @@ function CompareStage({
             onPress={view === "flip" ? onFlip : undefined}
             panes={panes}
             // Fingers zoom there, and the buttons would lie over the picture.
-            controls={!compact}
+            controls={compact ? "none" : "always"}
             testID="markup-compare"
             wheelActivation="always"
           >
@@ -351,16 +363,17 @@ function CompareLabels({
     () => ({ left: (slides ? split.value : 0.5) * width }),
     [slides, split, width],
   );
-  const shown = (picture: Side) => view !== "flip" || side === picture;
+  // Flip names both, so one sees that there is another one to tap to.
+  const dimmed = (picture: Side) => view === "flip" && side !== picture;
   return (
     <View style={styles.header} accessible={false}>
       <Animated.View
         style={[
-          styles.labelClip,
-          styles.labelBefore,
-          view === "both" && styles.labelPane,
+          fixed.labelClip,
+          fixed.labelBefore,
+          view === "both" && fixed.labelPane,
           beforeLabelWidth,
-          !shown("before") && styles.hidden,
+          dimmed("before") && fixed.dimmed,
         ]}
       >
         <Text numberOfLines={1} style={styles.label}>
@@ -369,11 +382,11 @@ function CompareLabels({
       </Animated.View>
       <Animated.View
         style={[
-          styles.labelClip,
-          styles.labelAfter,
-          view === "both" && styles.labelPane,
+          fixed.labelClip,
+          fixed.labelAfter,
+          view === "both" && fixed.labelPane,
           afterLabelLeft,
-          !shown("after") && styles.hidden,
+          dimmed("after") && fixed.dimmed,
         ]}
       >
         <Text numberOfLines={1} style={styles.label}>
@@ -481,7 +494,7 @@ function SplitHandle({
   );
   return (
     <>
-      <Animated.View pointerEvents="none" style={[styles.line, lineStyle]} />
+      <Animated.View pointerEvents="none" style={[fixed.line, lineStyle]} />
       <GestureDetector gesture={gesture}>
         <Animated.View
           accessible
@@ -492,7 +505,7 @@ function SplitHandle({
           aria-valuenow={percent}
           accessibilityActions={SLIDER_ACTIONS}
           onAccessibilityAction={handleAccessibilityAction}
-          style={[styles.knobTouch, knobStyle]}
+          style={[fixed.knobTouch, knobStyle]}
           testID="markup-compare-handle"
         >
           <View style={styles.knob}>
@@ -506,13 +519,8 @@ function SplitHandle({
 
 const FULL: ViewStyle = { width: "100%", height: "100%" };
 
-const styles = StyleSheet.create((theme) => ({
-  root: { flex: 1 },
-  header: {
-    height: 40,
-    marginTop: SPACING[2],
-    overflow: "hidden",
-  },
+/** What goes on an `Animated.View`, which must not carry themed styles (docs/unistyles.md). */
+const fixed = PlainStyleSheet.create({
   /** Cuts a label off where its side ends, instead of squeezing it. */
   labelClip: {
     position: "absolute",
@@ -525,6 +533,45 @@ const styles = StyleSheet.create((theme) => ({
   labelBefore: { left: 0, justifyContent: "flex-end" },
   labelAfter: { right: 0 },
   labelPane: { justifyContent: "center" },
+  layer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    overflow: "hidden",
+  },
+  hidden: { opacity: 0 },
+  line: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: LINE,
+    backgroundColor: "#fff",
+    // A dark edge keeps the split visible on a white screenshot.
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: "rgba(0,0,0,0.4)",
+  },
+  knobTouch: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    width: KNOB_TOUCH,
+    height: KNOB_TOUCH,
+    alignItems: "center",
+    justifyContent: "center",
+    ...(isWeb ? { cursor: "ew-resize" as ViewStyle["cursor"], userSelect: "none" as const } : {}),
+  },
+  dimmed: { opacity: 0.45 },
+});
+
+const styles = StyleSheet.create((theme) => ({
+  root: { flex: 1 },
+  header: {
+    height: 40,
+    marginTop: SPACING[2],
+    overflow: "hidden",
+  },
   label: {
     flexShrink: 0,
     color: "#fff",
@@ -544,13 +591,6 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 0,
     overflow: "hidden",
   },
-  layer: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    overflow: "hidden",
-  },
-  hidden: { opacity: 0 },
   frame: {
     width: "100%",
     height: "100%",
@@ -577,28 +617,6 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: SPACING[1],
     borderRadius: theme.borderRadius.md,
     overflow: "hidden",
-  },
-  line: {
-    position: "absolute",
-    top: 0,
-    bottom: 0,
-    left: 0,
-    width: LINE,
-    backgroundColor: "#fff",
-    // A dark edge keeps the split visible on a white screenshot.
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: "rgba(0,0,0,0.4)",
-  },
-  knobTouch: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    width: KNOB_TOUCH,
-    height: KNOB_TOUCH,
-    alignItems: "center",
-    justifyContent: "center",
-    ...(isWeb ? { cursor: "ew-resize" as ViewStyle["cursor"], userSelect: "none" as const } : {}),
   },
   knob: {
     width: KNOB,

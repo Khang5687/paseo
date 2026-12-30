@@ -1,8 +1,10 @@
-import React, { act } from "react";
+import React, { act, Fragment, type ComponentType, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { PortalProvider } from "@gorhom/portal";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { PictureStage } from "@/components/picture-stage";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
 import { WindowLayoutProvider } from "@/window-layout";
@@ -60,7 +62,11 @@ async function phonePair(changes: Partial<PicturePair>): Promise<PicturePair> {
   };
 }
 
-async function openPair(pair: Partial<PicturePair> = {}, window = { width: 360, height: 792 }) {
+async function openPair(
+  pair: Partial<PicturePair> = {},
+  window = { width: 360, height: 792 },
+  Around: ComponentType<{ children: ReactNode }> = Fragment,
+) {
   await page.viewport(window.width, window.height);
   const full = await phonePair(pair);
   await act(async () => {
@@ -68,7 +74,9 @@ async function openPair(pair: Partial<PicturePair> = {}, window = { width: 360, 
       <CoreRegistriesProvider>
         <SafeAreaProvider>
           <WindowLayoutProvider>
-            <BeforeAfterView pair={full} onClose={onClose} onMarkUp={null} />
+            <Around>
+              <BeforeAfterView pair={full} onClose={onClose} onMarkUp={null} />
+            </Around>
           </WindowLayoutProvider>
         </SafeAreaProvider>
       </CoreRegistriesProvider>,
@@ -262,5 +270,33 @@ describe("before and after", () => {
     expect(isShown("before")).toBe(true);
     await userEvent.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the space bar to a button the keyboard is on", async () => {
+    await openPair();
+    await choose("flip");
+    byTestId("markup-before-after-close")!.focus();
+    await userEvent.keyboard(" ");
+    await settle();
+    expect(isShown("after")).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no keys but Escape in half a screen, where he types beside it", async () => {
+    await openPair({}, undefined, ({ children }) => (
+      <PortalProvider>
+        <PictureStage>
+          <textarea data-testid="answer" />
+          {children}
+        </PictureStage>
+      </PortalProvider>
+    ));
+    await choose("flip");
+    const answer = byTestId("answer") as HTMLTextAreaElement;
+    answer.focus();
+    await userEvent.keyboard("make it{ArrowLeft} ");
+    await settle();
+    expect(answer.value).toBe("make i t");
+    expect(isShown("after")).toBe(true);
   });
 });

@@ -1,0 +1,12 @@
+{
+  "pr": 802,
+  "title": "feat(app): zoom an agent's picture, and compare only a real before and after",
+  "tests": [
+    "packages/app/src/components/zoomable-viewport/geometry.test.ts",
+    "packages/app/src/components/zoomable-viewport/use-desktop-viewport.test.tsx",
+    "packages/app/src/markup/before-after.browser.test.tsx",
+    "packages/app/src/markup/pair.test.ts",
+    "packages/app/src/markup/show-me.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/before-after.spec.ts"]
+}

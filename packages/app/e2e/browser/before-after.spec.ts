@@ -22,7 +22,8 @@ function shopPage(isNew: boolean): string {
     const price = isNew && index === 2 ? "3.20" : `${index + 2}.50`;
     return `<div class="row"><i></i><div><b>${item}</b><p>Baked this morning</p></div><span>€${price}</span></div>`;
   });
-  return `<style>
+  return `<meta name="viewport" content="width=device-width">
+  <style>
     body { margin: 0; font: 15px sans-serif; background: #fdfaf5; color: #222; }
     header { padding: 44px 20px 14px; background: ${isNew ? "#2f6f4e" : "#8a4b2a"}; color: #fff; font-size: 22px; }
     .row { display: flex; gap: 12px; align-items: center; margin: 14px 20px; padding: 12px; background: #fff; border-radius: 12px; }
@@ -130,6 +131,7 @@ for (const look of LOOKS) {
         await open("After: phone");
         await expect(compareButton).toBeVisible();
         await expect(comparison).toHaveCount(0);
+        await expect(page.getByTestId("zoomable-viewport-toolbar")).toHaveCount(look.phone ? 0 : 1);
         await shot("1-big-view");
         await compareButton[press]();
         await expect(comparison).toBeVisible();

@@ -5,11 +5,19 @@ import PenLine from "lucide-react-native/icons/pen-line";
 import { resolveAttachmentPreviewUrl } from "@/attachments/service";
 import type { ImageLightboxSource, LightboxBottomAction } from "@/components/attachment-lightbox";
 import { usePictureStage } from "@/components/picture-stage";
+import type { ViewportSize } from "@/components/zoomable-viewport/geometry";
 import { measureImage } from "@/components/zoomable-viewport/image-size";
 import { photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
 import { BeforeAfterView } from "./before-after";
 import { useMarkUpChat } from "./chat-context";
-import { findPicturePair, recentShots, type PicturePair, type ReplyPicture } from "./pair";
+import {
+  findNamedPair,
+  findPicturePair,
+  pictureToMarkUp,
+  recentShots,
+  type PicturePair,
+  type ReplyPicture,
+} from "./pair";
 import { useReplyPictures } from "./reply-pictures";
 import { claimShowMe, openMarkUp } from "./session";
 import { useMarkupStore } from "./store";
@@ -32,7 +40,7 @@ export function usePictureMarkUp(input: {
   streaming: boolean;
   /** The message's host pictures as they load: shown URL to Markdown source. */
   imageSources: Record<string, string>;
-  /** This part's pictures that show. A stable array. */
+  /** This part's pictures. A stable array. */
   pictures: readonly ReplyPicture[];
   /** The picture open in the lightbox. */
   lightbox: ImageLightboxSource | null;
@@ -44,11 +52,11 @@ export function usePictureMarkUp(input: {
   const enabled = photoEditorAvailable && chat !== null;
   const { messageAt, streaming, imageSources, lightbox, closeLightbox } = input;
   const lightboxUri = lightbox?.type === "uri" ? lightbox.uri : null;
-  const pair = usePicturePair({
-    url: lightboxUri,
-    pictures: useReplyPictures(input.pictures),
-    messageAt,
-  });
+  const pictures = useReplyPictures(input.pictures);
+  const pair = usePicturePair({ url: lightboxUri, pictures, messageAt });
+  // Its button takes its place at once: one that came later would move the picture.
+  const awaitsPair =
+    pair === undefined && lightboxUri !== null && findNamedPair(pictures, lightboxUri) !== null;
   const [comparing, setComparing] = useState(false);
   // The next picture opens as a picture, not as the comparison this one was closed in.
   useEffect(() => {
@@ -63,12 +71,13 @@ export function usePictureMarkUp(input: {
     [chat, stage, t],
   );
 
-  // Show me: the first picture of the answer opens in the editor by itself, once.
-  const firstPicture = Object.keys(imageSources)[0];
+  // Show me: a picture of the answer opens in the editor by itself, once.
+  const answer = pictureToMarkUp(pictures);
+  const answerPicture = answer !== null && answer in imageSources ? answer : null;
   useEffect(() => {
-    if (!enabled || !chat || streaming || messageAt === undefined || !firstPicture) return;
-    if (claimShowMe(chat.serverId, chat.agentId, messageAt)) markUp(firstPicture);
-  }, [chat, enabled, firstPicture, markUp, messageAt, streaming]);
+    if (!enabled || !chat || streaming || messageAt === undefined || !answerPicture) return;
+    if (claimShowMe(chat.serverId, chat.agentId, messageAt)) markUp(answerPicture);
+  }, [answerPicture, chat, enabled, markUp, messageAt, streaming]);
 
   const markUpFromLightbox = useCallback(
     (uri: string) => {
@@ -79,13 +88,14 @@ export function usePictureMarkUp(input: {
   );
   const bottomActions = useMemo((): LightboxBottomAction[] => {
     const actions: LightboxBottomAction[] = [];
-    if (pair) {
+    if (pair || awaitsPair) {
       actions.push({
         label: t("markup.compare"),
         icon: Columns2,
         variant: "secondary",
         testID: "attachment-lightbox-compare",
         onPress: () => setComparing(true),
+        disabled: awaitsPair,
       });
     }
     if (enabled && lightboxUri) {
@@ -98,7 +108,7 @@ export function usePictureMarkUp(input: {
       });
     }
     return actions;
-  }, [enabled, lightboxUri, markUpFromLightbox, pair, t]);
+  }, [awaitsPair, enabled, lightboxUri, markUpFromLightbox, pair, t]);
 
   const markUpAfter = useCallback(() => {
     if (pair) markUpFromLightbox(pair.after.url);
@@ -115,12 +125,31 @@ export function usePictureMarkUp(input: {
   return { bottomActions, compare };
 }
 
-/** The pair the open picture belongs to; null while it is looked up and when there is none. */
+const MAX_KNOWN_SIZES = 100;
+const knownSizes = new Map<string, Promise<ViewportSize>>();
+
+/**
+ * A picture's size, decoded once: a reply that is still being written looks its pair up again with
+ * every new line, and a wide picture is held against each of the day's shots on every tap.
+ */
+function measureOnce(url: string): Promise<ViewportSize> {
+  const known = knownSizes.get(url);
+  if (known) return known;
+  const size = measureImage(url);
+  knownSizes.set(url, size);
+  size.catch(() => knownSizes.delete(url));
+  if (knownSizes.size > MAX_KNOWN_SIZES) {
+    knownSizes.delete(knownSizes.keys().next().value!);
+  }
+  return size;
+}
+
+/** The pair the open picture belongs to: undefined while it is looked up, null when it has none. */
 function usePicturePair(input: {
   url: string | null;
   pictures: readonly ReplyPicture[];
   messageAt: number | undefined;
-}): PicturePair | null {
+}): PicturePair | null | undefined {
   const { url, pictures, messageAt } = input;
   const chat = useMarkUpChat();
   const photos = useMarkupStore((state) => state.photos);
@@ -138,7 +167,7 @@ function usePicturePair(input: {
         url,
         pictures,
         shots,
-        measure: measureImage,
+        measure: measureOnce,
         locate: resolveAttachmentPreviewUrl,
       });
       if (!disposed) setFound({ url, pair });
@@ -147,5 +176,5 @@ function usePicturePair(input: {
       disposed = true;
     };
   }, [chat, messageAt, photos, pictures, url]);
-  return found?.url === url ? found.pair : null;
+  return found?.url === url ? found.pair : undefined;
 }
