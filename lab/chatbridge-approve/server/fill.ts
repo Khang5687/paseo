@@ -1,7 +1,7 @@
 // What the agent may hand in for a message he said yes to before the job was done.
 import { CHECK_SAID_NO } from "../shared/approval";
 import { blanksOf, fillIn } from "../shared/blanks";
-import { keptOf } from "./content";
+import { keptOf, notesOf } from "./content";
 import { editCommand, notedOf } from "./rewrite";
 import type { SendMessage, SendRecord } from "./store";
 
@@ -56,6 +56,10 @@ export function readFill(record: SendRecord, req: FillRequest): { values: Record
     Object.entries(req.values).flatMap(([name, value]) => (value.trim() === "" ? [] : [[name, value.trim()]])),
   );
   const kept = keptOf(record);
+  // In a value it would count as words of the agent, and his note would go out with it.
+  const notes = kept.flatMap((message) => notesOf(record, message).map(({ text }) => text));
+  const same = Object.keys(values).find((name) => notes.some((note) => values[name]?.includes(note)));
+  if (same !== undefined) throw new Error(`{${same}} holds a note that the owner wrote to you: ${values[same]}. Write it without the braces`);
   const wanted = kept.flatMap((message) =>
     message.attachments.flatMap((a, at) => (a.later && !a.off ? [{ message, at, name: a.name }] : [])),
   );

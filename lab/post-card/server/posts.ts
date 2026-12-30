@@ -167,7 +167,8 @@ export class Posts {
       throw new PostError(`post ${record.id} is "${record.state}", so its text cannot change any more. ${this.advice(record)}`);
     }
     if (isRewriting(record)) throw new PostError(`the owner wrote you notes inside the text. Hand in your edit with: ${editCommand(record)}`);
-    if (openNotes(record).length > 0) throw new PostError(`the owner has the card of post ${record.id}, with words of his own that you would write over. Wait until he answers`);
+    // While he waits for a new version it is not his turn, whatever braces stand in his text.
+    if (record.state !== "changing" && openNotes(record).length > 0) throw new PostError(`the owner has the card of post ${record.id}, with words of his own that you would write over. Wait until he answers`);
     const version = record.version + 1;
     const files = next.files ? this.store.stage(record.id, version, next.files) : record.files;
     const changed: PostRecord = {
@@ -541,8 +542,10 @@ export class Posts {
     return null;
   }
 
-  private keepEdit({ id, learn, agentText, text, notes, site, to, where }: PostRecord): void {
-    if (!learn || agentText === null) return;
+  private keepEdit(record: PostRecord): void {
+    const { id, learn, agentText, text, notes, site, to, where } = record;
+    // With a note in it these are not the words that went out: he wrote it after a try that turned up later.
+    if (!learn || agentText === null || openNotes(record).length > 0) return;
     this.options.keepEdit({ id: `${id}-1`, at: this.options.now(), source: site, to: to ?? where ?? "a new post", agentText, ownText: text, ...(notes.length > 0 ? { notes } : {}) });
   }
 

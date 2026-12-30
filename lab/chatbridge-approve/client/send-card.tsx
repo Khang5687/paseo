@@ -60,6 +60,7 @@ import { makeStyles, type CardStyles } from "./styles";
 import { whenText } from "./times";
 import {
   ageText,
+  asItIsText,
   appName,
   chatName,
   clockText,
@@ -250,13 +251,13 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
       {isNoted && !doubt ? <Text style={plan.hint}>{card.agentId === null ? `${REFUSALS["no-agent"]}.` : NOTE_HINT}</Text> : null}
       {doubt ? (
         <>
-          <Text style={styles.question}>{questionText(card, doubt.confirm, notes, now)}</Text>
+          <Text style={styles.question}>{questionText(card, doubt, notes, now)}</Text>
           <Buttons
             acts={acts}
             styles={styles}
             busy={busy}
             quiet={{ label: "Not now", onPress: dropConfirm }}
-            main={{ label: "Yes, send", onPress: () => act(doubt.action, { ...doubt.extra, confirm: doubt.confirm }) }}
+            main={{ label: doubt.action === "send" ? "Yes, send" : `Yes, ${goesText(doubt, now)}`, onPress: () => act(doubt.action, { ...doubt.extra, confirm: doubt.confirm }) }}
           />
         </>
       ) : (
@@ -400,18 +401,17 @@ const isEditable = ({ state, messages }: SendCard): boolean =>
 const isEmpty = (message: CardMessage, { text, without }: Edit): boolean =>
   text.trim() === "" && message.attachments.every(({ index }) => without.includes(index));
 
-const NOTE_HINT = "The {braces} are for the agent. It edits the text, and nothing goes out before your next yes.";
+const NOTE_HINT = "The {braces} are for the agent. Nothing goes out before your next yes.";
+
+/** When it goes out with that yes, inside a sentence. */
+const goesText = ({ action, extra }: Doubt, now: number): string =>
+  action === "when-done" ? "when the job is done" : action === "later" && extra.at !== undefined ? whenText(extra.at, now) : "now";
 
 /** Why he has to say yes once more. */
-function questionText(card: SendCard, confirm: NonNullable<DecideInput["confirm"]>, notes: readonly Note[], now: number): string {
-  if (confirm === "again") return againText(card);
-  const it = card.messages.length === 1 ? "it" : "them";
-  if (confirm === "old") return `Asked ${ageText(card.askedAt, now)}. Still send ${it}?`;
-  const [first] = notes;
-  const words = first ? first.text.replace(/\s+/g, " ") : "";
-  const shown = words.length > 60 ? `${words.slice(0, 40)}…${words.slice(-15)}` : words;
-  const more = notes.length > 1 ? ` and ${notes.length - 1} more` : "";
-  return `Send ${it} with ${shown}${more}, as it stands? The agent will not see ${notes.length > 1 ? "them" : "it"}.`;
+function questionText(card: SendCard, doubt: Doubt, notes: readonly Note[], now: number): string {
+  if (doubt.confirm === "again") return againText(card);
+  if (doubt.confirm === "braces") return asItIsText(card, notes, goesText(doubt, now), now);
+  return `Asked ${ageText(card.askedAt, now)}. Still send ${card.messages.length === 1 ? "it" : "them"}?`;
 }
 
 function againText(card: SendCard): string {

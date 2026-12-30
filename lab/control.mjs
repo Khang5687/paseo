@@ -471,6 +471,23 @@ async function notes({ variant, say, film, has, waitFor, back }) {
     expectSent("See you Friday at nine!");
   });
 
+  await askSend(one, { at: Math.floor(Date.now() / 1000) + 3 * 3600 });
+  await waitFor("send-card");
+  await film("y-later-as-it-is", async () => {
+    await say("y1-open");
+    await tap("send-card-edit");
+    await tap("edit-view-note");
+    await typeRaw("price");
+    await back();
+    await say("y2-on-the-card");
+    await tap("send-card-quiet");
+    await say("y3-asks-with-the-time");
+    await sleep(1200);
+    await tap("send-card-main");
+    await sleep(2500);
+    await say("y4-planned");
+  });
+
   const poster = variant === "new" ? "Posts new" : "Posts";
   const command = (...args) => {
     const env = { ...process.env, PASEO_AGENT_ID: agents[poster], POST_CARD_PORT: "47931" };

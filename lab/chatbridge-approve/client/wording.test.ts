@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CardMessage, SendCard } from "../shared/approval";
-import { notesOf, openBlanks, shownWords } from "./wording";
+import { asItIsText, notesOf, openBlanks, shownWords } from "./wording";
 
 const message = (over: Partial<CardMessage> = {}): CardMessage => ({
   ...{ index: 0, text: "Total {total}.", agentText: null, beforeRewrite: null, asIs: false, filled: null, attachments: [] },
@@ -33,4 +33,12 @@ test("the agent's edit marks what is new in it, around the blanks, and all of th
   assert.equal(words.map(({ text, as }) => (as === "blank" ? `{${text}}` : text)).join(""), edited.text);
   assert.deepEqual(words.filter(({ as }) => as === "new").map(({ text }) => text), [", sent on Friday."]);
   assert.deepEqual(marks(card({ job }), edited, "Total {total}, my own"), ["blank: total"]); // his own words again
+});
+
+test("one yes for a note as it stands says when it goes out, and how old the ask is", () => {
+  const now = Date.now();
+  const noted = message({ text: "Run {b}", agentText: "Run it" });
+  const asked = (askedAt: number, when: string) => asItIsText(card({ askedAt, messages: [noted] }), notesOf(card(), noted), when, now);
+  assert.equal(asked(now, "when the job is done"), "Send it when the job is done, with {b}, as it stands? The agent will not see it.");
+  assert.match(asked(now - 48 * 3600_000, "now"), /^Asked 2 days ago\. Send it now, with/);
 });

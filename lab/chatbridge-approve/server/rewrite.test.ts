@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
-import type { DecideInput, SendCard } from "../shared/approval";
+import { shownWords } from "../client/wording";
+import { isOpen, openNotes, type DecideInput, type SendCard } from "../shared/approval";
 import { DEFAULT_TERMS } from "../shared/settings";
 import type { MessageRequest, SendRequest } from "./ask";
 import type { Deliverer, DeliverJob, DeliverResult } from "./deliver";
@@ -33,6 +34,9 @@ let kept: OwnerEdit[];
 
 const sender: Deliverer = {
   run(_dir, _attempt, job) {
+    // What goes out stands on the card at that moment, word for word.
+    const sending = card().messages.find((m) => m.state === "sending");
+    assert.equal(job.text, sending && shownText(sending));
     const { promise, resolve } = Promise.withResolvers<DeliverResult | null>();
     runs.push({ job, finish: resolve });
     return { pid: 1, done: promise };
@@ -74,9 +78,18 @@ const ask = (over: Partial<SendRequest> = {}) =>
     messages: [message(TEXT)],
     ...over,
   });
+/** The words as the card draws them. An open blank shows without its braces. */
+const shownText = (message: SendCard["messages"][number], of = sends.all()[0]): string => {
+  assert.ok(of);
+  return shownWords(of, message)
+    .map(({ text, as }) => (as === "blank" ? `{${text}}` : text))
+    .join("");
+};
+/** Each look at the card holds it to that: what it shows is what the host has. */
 function card(): SendCard {
   const [found] = sends.all();
   assert.ok(found);
+  for (const message of found.messages) assert.equal(shownText(message, found), message.text);
   return found;
 }
 const texts = () => card().messages.map(({ text }) => text);
@@ -263,6 +276,13 @@ describe("the agent edits it", () => {
     assert.deepEqual([card().state, texts()], ["waiting", [TEXT]]);
   });
 
+  it("answered before the agent heard of the notes: it hears the answer alone", async () => {
+    await ask();
+    await tap("rewrite", say(NOTED));
+    await tap("decline");
+    assert.deepEqual([heard().length, heard()[0]?.includes("edit")], [1, false]);
+  });
+
   it("the agent can take its ask back meanwhile", async () => {
     await ask();
     await tap("rewrite", say(NOTED));
@@ -336,6 +356,33 @@ describe("with a yes from before", () => {
     assert.equal(runs[0]?.job.text, "Total 12. Thanks!");
   });
 
+  it("a note he took back, then the job's end: one edit, and what the card shows goes out", async () => {
+    await ask({ job: { sentence: null, waitMs: 0 }, messages: [message("Total {total}.")] });
+    await tap("rewrite", say("Total {total}. {thank him}"));
+    await tap("stop");
+    await sends.fill({ id: card().id, profile: "test", values: { total: "12" }, files: [], refused: null, giveUp: null });
+    assert.deepEqual([texts(), await tap("send")], [["Total 12. {thank him}"], "notes"]);
+    await tap("rewrite");
+    await handIn("Total 12. Thanks!", { round: 2 });
+    assert.deepEqual([card().state, card().messages[0].beforeRewrite], ["waiting", "Total 12. {thank him}"]);
+    await assert.rejects(handIn("Total 12. Bye!", { round: 2 }), /does not wait for an edit/);
+    await tap("rewrite", say("Total 12. Thanks! {warmer}"));
+    await tap("stop");
+    assert.deepEqual(texts(), ["Total 12. Thanks! {warmer}"]);
+    await tap("send", say("Total 12. Thanks!"));
+    assert.equal(runs[0]?.job.text, "Total 12. Thanks!");
+  });
+
+  it("a value that holds his note is refused, or the note would count as the agent's words", async () => {
+    await ask({ job: { sentence: null, waitMs: 0 }, messages: [message("Total {total}.")] });
+    await tap("rewrite", say("Total {total}. {x}"));
+    await tap("stop");
+    const fill = (total: string) => sends.fill({ id: card().id, profile: "test", values: { total }, files: [], refused: null, giveUp: null });
+    await assert.rejects(fill("5 {x}"), /holds a note that the owner wrote/);
+    await fill("5");
+    assert.equal(await tap("send"), "notes");
+  });
+
   it("after the job no blank is left for the edit", async () => {
     await ask({ job: { sentence: null, waitMs: 0 }, messages: [message("Total {total}.")] });
     await sends.fill({ id: card().id, profile: "test", values: { total: "12" }, files: [], refused: null, giveUp: null });
@@ -370,4 +417,61 @@ it("a card from the plugin before notes loads and can be answered", async () => 
   assert.equal(await tap("rewrite", say(NOTED)), null);
   await handIn(DONE);
   assert.equal(await tap("send"), null);
+});
+
+it("in any order of taps, edits, fills, waits and restarts, the card shows what goes out, and no note does", async () => {
+  // The same walks every time.
+  let seed = 7;
+  const pick = <T,>(...from: readonly T[]): T => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return from[Math.floor((seed / 2_147_483_647) * from.length)] as T;
+  };
+  const top = root;
+  let sent = 0;
+  let edited = 0;
+  for (let walk = 0; walk < 250; walk += 1) {
+    sends.dispose();
+    root = mkdtempSync(join(top, "walk-"));
+    [clock, runs] = [NOON, []];
+    start();
+    const isJob = pick(true, false);
+    await ask(isJob ? { job: { sentence: null, waitMs: 0 }, messages: [message("Total {total}."), message("Bye")] } : { messages: [message(TEXT), message("Bye")] });
+    let rounds = 0;
+    for (let step = 0; step < 20; step += 1) {
+      const words = pick("Hi", "Hi {warmer}", "Total {total}.", "Total {total}. {thank him}", "Bye {now", undefined, undefined);
+      const extra = words === undefined ? {} : { changes: [{ index: pick(0, 1), text: words }] };
+      const before = card();
+      const act = pick("tap", "tap", "rewrite", "edit", "edit", "wait", "restart", "end", ...(isJob ? (["fill", "rewrite"] as const) : []));
+      if (act === "tap") await tap(pick("send", "later", "when-done", "stop"), { ...extra, at: clock + HOUR, ...(pick(true, false, false) ? { confirm: "braces" } : {}) });
+      if (act === "rewrite" && (await tap("rewrite", extra)) === null) rounds += 1;
+      if (act === "edit") {
+        const round = pick(rounds, rounds, 1);
+        const took = await sends.edit({ id: before.id, profile: "test", message: pick(1, 2), round, text: pick("Edited", "Edited {total}", "Edited {no}") }).catch(() => null);
+        if (took) edited += 1;
+        else assert.deepEqual(card(), before);
+      }
+      if (act === "fill") {
+        await sends.fill({ id: before.id, profile: "test", values: { total: pick("12", "{12}", "{warmer}") }, files: [], refused: null, giveUp: null }).catch(() => null);
+        await knocks.flush();
+      }
+      if (act === "wait") await later(pick(MINUTE, 16 * MINUTE, 2 * HOUR));
+      if (act === "restart" && before.state !== "sending") {
+        sends.dispose();
+        start();
+      }
+      if (act === "end" && before.state === "sending") {
+        await ends(pick(OK, NO));
+        sent += 1;
+      }
+      const after = card();
+      // Nothing is on its way with a note that he did not say yes to as it stands.
+      if (after.state === "sending") for (const m of after.messages) if (m.state === "sending") assert.equal(openNotes(after.job, m).length, 0);
+      if (before.state === "rewriting" && after.state === "waiting" && after.rewritten !== "done") {
+        after.messages.forEach((m, at) => assert.equal(m.text, m.beforeRewrite ?? before.messages[at]?.beforeRewrite ?? before.messages[at]?.text));
+      }
+      if (!isOpen(after.state)) break;
+    }
+  }
+  root = top;
+  assert.ok(sent > 20 && edited > 20, `${sent} sent and ${edited} edited: the walks reach too little`);
 });

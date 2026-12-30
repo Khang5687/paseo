@@ -66,8 +66,10 @@ export function readEdit(r: SendRecord, req: EditRequest): { message: SendMessag
 
 /** Puts the edit in. True when no note is left, so the card can go back to him. */
 export function takeEdit(r: SendRecord, message: SendMessage, text: string): boolean {
-  message.beforeRewrite = message.text;
+  message.beforeRewrite ??= message.text;
   message.text = text;
+  // The card draws a filled text from its blanks, and these words are others.
+  message.filled = null;
   message.parts = partCount(r.platform, message);
   if (notedOf(r).length > 0) return false;
   for (const m of r.messages) {
@@ -76,6 +78,12 @@ export function takeEdit(r: SendRecord, message: SendMessage, text: string): boo
     if (m.originalText === m.text) m.originalText = null;
   }
   return true;
+}
+
+/** Nobody hears of his notes any more once they are answered. The last notice is theirs: nothing else is told meanwhile. */
+export function dropNotice(r: SendRecord): void {
+  const asked = r.state === "rewriting" ? r.notices.at(-1) : undefined;
+  if (asked) asked.done = true;
 }
 
 /** His own words again, with the notes, also where an edit came in already. */

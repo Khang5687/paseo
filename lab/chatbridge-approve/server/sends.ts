@@ -32,7 +32,7 @@ import { digestOf, hashFile, type SendBinding } from "./digest";
 import { foreignWords, putIn, readFill, tooMuch, type FillRequest } from "./fill";
 import { noticeFor } from "./notices";
 import type { OwnerEdit } from "./owner-edits";
-import { REWRITE_MS, askForRewrite, keepBraces, notedOf, putHisWordsBack, readEdit, settleRewrite, takeEdit, type EditRequest } from "./rewrite";
+import { REWRITE_MS, askForRewrite, dropNotice, keepBraces, notedOf, putHisWordsBack, readEdit, settleRewrite, takeEdit, type EditRequest } from "./rewrite";
 import { filesOf, isPngOrJpeg, isTooBigPicture, markOf, type Attachment, type SendMessage, type SendRecord, type SendStore } from "./store";
 import { clockOf, dueAfter } from "./when";
 import type { YesBook } from "./yes";
@@ -202,9 +202,7 @@ export class Sends {
     if (!rewrite) return;
     if (ended !== "done") putHisWordsBack(record);
     record.rewrite = ended === "taken-back" ? null : { ...rewrite, ended };
-    // Not heard yet, then it is not true any more. Nothing else is told while the agent works on it.
-    const asked = record.notices.at(-1);
-    if (asked) asked.done = true;
+    dropNotice(record);
     record.askedAt = this.options.now();
     this.setState(record, rewrite.from, why ?? rewrite.error);
   }
@@ -313,6 +311,7 @@ export class Sends {
       if (input.action === "decline") {
         // From a screen that was behind: it may be in the chat, so "not sent" would be a lie.
         if (unclear || unsentOf(record).length === 0) return "gone";
+        dropNotice(record);
         this.end(record, "declined");
         return null;
       }
@@ -403,6 +402,7 @@ export class Sends {
       const nothingLeft = record.state === "waiting" || (record.state === "rewriting" && record.rewrite?.from === "waiting") || isApproved(record.state);
       if (!nothingLeft) return false;
       this.yes.drop(id);
+      dropNotice(record);
       this.setState(record, "withdrawn", null);
       this.store.dropFiles(id);
       return true;

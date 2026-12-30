@@ -1,4 +1,4 @@
-import { DONE_LINE_MS, OWN_CHAT, isUnclear, openNotes, type CardMessage, type SendCard } from "../shared/approval";
+import { DONE_LINE_MS, OLD_AFTER_MS, OWN_CHAT, isUnclear, openNotes, type CardMessage, type SendCard } from "../shared/approval";
 import { blanksOf, splitBlanks } from "../shared/blanks";
 import { changedWords } from "../shared/changed-words";
 import type { Note } from "../shared/notes";
@@ -180,7 +180,7 @@ export function stretchesOf(card: SendCard, message: CardMessage, edited?: strin
 /** Those stretches, and in the agent's edit after his notes the words that are new in it. */
 export function shownWords(card: SendCard, message: CardMessage, edited?: string): (Stretch | { text: string; as: "new" })[] {
   const stretches = stretchesOf(card, message, edited);
-  if (edited !== undefined || message.beforeRewrite === null || message.filled) return stretches;
+  if (edited !== undefined || message.beforeRewrite === null) return stretches;
   const pieces = changedWords(message.beforeRewrite, message.text).filter(({ kind }) => kind !== "old");
   const added: { start: number; end: number }[] = [];
   let at = 0;
@@ -224,3 +224,12 @@ export const sentenceIn = (card: SendCard): string | null => {
 /** It did not go out, or nobody knows, or it came back to him with a reason. */
 export const isTrouble = ({ state, error }: SendCard): boolean =>
   state === "failed" || state === "unknown" || (state === "waiting" && error !== null);
+
+/** Asks whether it may go out with his notes in it. One yes for all of it, so it says how old the ask is and when it goes. */
+export function asItIsText(card: SendCard, notes: readonly Note[], when: string, now: number): string {
+  const words = notes[0]?.text.replace(/\s+/g, " ") ?? "";
+  const shown = words.length > 60 ? `${words.slice(0, 40)}…${words.slice(-15)}` : words;
+  const [more, them] = notes.length > 1 ? [` and ${notes.length - 1} more`, "them"] : ["", "it"];
+  const age = now - card.askedAt > OLD_AFTER_MS ? `Asked ${ageText(card.askedAt, now)}. ` : "";
+  return `${age}Send ${card.messages.length === 1 ? "it" : "them"} ${when}, with ${shown}${more}, as it stands? The agent will not see ${them}.`;
+}

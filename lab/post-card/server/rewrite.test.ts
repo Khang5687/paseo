@@ -164,6 +164,34 @@ test("a wish in words still takes its time, and nothing without a note or a wish
   assert.equal(tap("change", { text: "Nobody {warmer}" }), "no-agent");
 });
 
+test("a wish with braces in his text as well never locks the card", () => {
+  assert.equal(tap("change", { text: NOTED, wish: "shorter" }), null);
+  posts.revise({ id, agentId: "agent-1", text: "They can.", title: null, files: null, notBefore: null });
+  assert.deepEqual([card().state, card().text], ["waiting", "They can."]);
+  assert.equal(tap("post"), null);
+});
+
+test("the wish of a card from before the update, with braces in it, is answered as well", () => {
+  posts.dispose();
+  const path = join(dir, "posts", id, "post.json");
+  const json = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  for (const field of ["asIs", "rewritten", "rounds", "notes"]) delete json[field];
+  writeFileSync(path, JSON.stringify({ ...json, state: "changing", wish: "shorter", text: NOTED, agentText: TEXT }));
+  start();
+  posts.revise({ id, agentId: "agent-1", text: "They can.", title: null, files: null, notBefore: null });
+  assert.equal(card().state, "waiting");
+});
+
+test("a note he wrote after a try that turned up later is not kept as his words", () => {
+  tap("post", { text: "They can!" });
+  posts.take(id, "agent-1");
+  posts.failed(id, "agent-1", "down", false);
+  tap("change", { text: "They can! {say which}" });
+  tap("take-back");
+  posts.done(id, "agent-1", "https://xdaforums.com/t/a.1/post-3", "They can!", null);
+  assert.deepEqual(kept, []);
+});
+
 test("a card from the plugin before notes loads and can be answered", () => {
   posts.dispose();
   const path = join(dir, "posts", id, "post.json");

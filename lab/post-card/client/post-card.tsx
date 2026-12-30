@@ -32,7 +32,7 @@ import {
 import { Files, type OpenFile } from "./files";
 import { editKey, forget, isTyping, remember, typingIn, useOlderWords, usePostMemory } from "./memory";
 import { makePostStyles, type PostStyles } from "./post-styles";
-import { ageText, cardTitle, clockText, noteText, problemText, shortAge, shortHost } from "./wording";
+import { ageText, bracesText, cardTitle, clockText, noteText, problemText, shortAge, shortHost } from "./wording";
 import { PostText, Quote } from "./words";
 
 const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string> = {
@@ -153,7 +153,7 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
         </View>
       ) : null}
       <Problem text={problemText(card, kept.copyFailed === true, now)} styles={styles} />
-      <Body card={card} text={text} notes={notes} editable={editable} compact={compact} openFile={openFile} pull={pull} styles={styles} />
+      <Body card={card} text={text} notes={card.state === "changing" ? openNotes(card) : notes} editable={editable} compact={compact} openFile={openFile} pull={pull} styles={styles} />
       {older ? (
         <View style={styles.changedRow}>
           <ChangeLine
@@ -180,7 +180,7 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
       {confirm ? (
         <>
           <Text style={styles.question}>
-            {confirm === "old" ? `Asked ${ageText(card.askedAt, now)}. Still post it?` : confirm === "braces" ? bracesText(notes) : "Post it a second time?"}
+            {confirm === "old" ? `Asked ${ageText(card.askedAt, now)}. Still post it?` : confirm === "braces" ? bracesText(card, notes, now) : "Post it a second time?"}
           </Text>
           <Buttons
             acts={acts}
@@ -221,17 +221,11 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, open
 }
 
 const NOTE_CHIP: EditChip = { key: "note", icon: "Bot", label: "Note to agent", look: "plain", isNote: true };
-const NOTE_HINT = "The {braces} are for the agent. It edits the text, and nothing goes out before your next yes.";
+const NOTE_HINT = "The {braces} are for the agent. Nothing goes out before your next yes.";
 
 /** The card as the host would have it after his tap. */
 const withText = (card: PostCard, text: string): PostCard =>
   text === card.text ? card : { ...card, text, agentText: card.agentText ?? card.text, asIs: false };
-
-function bracesText([first, ...more]: readonly Note[]): string {
-  const words = first ? first.text.replace(/\s+/g, " ") : "";
-  const shown = words.length > 60 ? `${words.slice(0, 40)}…${words.slice(-15)}` : words;
-  return `Post it with ${shown}${more.length > 0 ? ` and ${more.length} more` : ""}, as it stands? The agent will not see ${more.length > 0 ? "them" : "it"}.`;
-}
 
 /** Keeps his words. Once the edit ended, a late call does nothing. */
 function finishEdit(key: string, text: string, card: PostCard): void {

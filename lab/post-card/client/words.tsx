@@ -70,7 +70,7 @@ export function PostText({ text, notes = [], base, onEdit, showOld = false, styl
     : [
         ...notes.flatMap(({ start, text: words }, index) => [
           text.slice(notes[index - 1]?.end ?? 0, start),
-          <Text key={start} style={styles.note} testID="post-card-braces">
+          <Text key={start} style={styles.noteToAgent} testID="post-card-braces">
             {words}
           </Text>,
         ]),

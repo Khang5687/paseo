@@ -1,4 +1,5 @@
-import { DONE_LINE_MS, agentPosts, siteName, type PostCard } from "../shared/post";
+import type { Note } from "../shared/copied/notes";
+import { DONE_LINE_MS, OLD_AFTER_MS, agentPosts, siteName, type PostCard } from "../shared/post";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -158,4 +159,13 @@ export function noteText(card: PostCard, now: number): string | null {
 function sentence(text: string): string {
   const trimmed = text.trim();
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1) + (/[.!?)]$/.test(trimmed) ? "" : ".");
+}
+
+/** One yes for all of it, so it says how old the ask is and when it goes out too. */
+export function bracesText(card: PostCard, [first, ...more]: readonly Note[], now: number): string {
+  const words = first ? first.text.replace(/\s+/g, " ") : "";
+  const shown = words.length > 60 ? `${words.slice(0, 40)}…${words.slice(-15)}` : words;
+  const age = now - card.askedAt > OLD_AFTER_MS ? `Asked ${ageText(card.askedAt, now)}. ` : "";
+  const when = !agentPosts(card.site) ? "Copy it" : card.notBefore !== null && card.notBefore > now ? `Post it at ${clockText(card.notBefore, now)},` : "Post it now,";
+  return `${age}${when} with ${shown}${more.length > 0 ? ` and ${more.length} more` : ""}, as it stands? The agent will not see ${more.length > 0 ? "them" : "it"}.`;
 }

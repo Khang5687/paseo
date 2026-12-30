@@ -11,6 +11,7 @@ mkdir -p /tmp/t/paseo-plugins /tmp/t/libexec "$HOME/working/projects/chatbridge"
 cp /tmp/lab/agent-home-post /tmp/t/libexec/
 cp -r /tmp/lab/post-card /tmp/t/paseo-plugins/post-card
 cp -r /tmp/lab/chatbridge-approve "$HOME/working/projects/chatbridge/paseo-plugin"
+mkdir -p "$HOME/working/projects/chatbridge/wa" && cp /tmp/lab/send.go "$HOME/working/projects/chatbridge/wa/"
 status=0
 for dir in /tmp/t/paseo-plugins/post-card "$HOME/working/projects/chatbridge/paseo-plugin"; do
   cd "$dir"
