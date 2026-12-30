@@ -7,7 +7,8 @@ import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import type { StreamItem } from "@/types/stream";
-import { SHOW_ME_MESSAGE, useShowMeMenuItem } from "./show-me";
+import { SAME_SCREEN_MESSAGE, SHOW_ME_MESSAGE, useShowMeMenuItem } from "./show-me";
+import { useMarkupStore, type MarkedPhoto } from "./store";
 
 const phone = vi.hoisted(() => ({ editor: true, client: null as unknown }));
 
@@ -88,6 +89,29 @@ describe("Show me in the message box's + menu", () => {
     expect(item.current).toBeNull();
     await waitFor(() => expect(sendAgentMessage).toHaveBeenCalledTimes(1));
     expect(sendAgentMessage.mock.calls[0]?.slice(0, 2)).toEqual([agentId, SHOW_ME_MESSAGE]);
+  });
+
+  it("asks for the same screen only when you sent this chat a marked shot in the last day", async () => {
+    const shotSent = (hoursAgo: number, to = agentId) => {
+      const sent = { serverId, agentId: to, at: Date.now() - hoursAgo * 60 * 60 * 1000 };
+      useMarkupStore.setState({ photos: { p: { sent } as MarkedPhoto } });
+    };
+    const askedText = async () => {
+      sendAgentMessage.mockClear();
+      openChat("idle", [asked, replied]);
+      const item = showMe();
+      act(() => item.current?.onSelect());
+      await waitFor(() => expect(sendAgentMessage).toHaveBeenCalledTimes(1));
+      return sendAgentMessage.mock.calls[0]?.[1];
+    };
+
+    shotSent(23);
+    expect(await askedText()).toBe(`${SHOW_ME_MESSAGE} ${SAME_SCREEN_MESSAGE}`);
+    shotSent(25);
+    expect(await askedText()).toBe(SHOW_ME_MESSAGE);
+    shotSent(1, "agent-2");
+    expect(await askedText()).toBe(SHOW_ME_MESSAGE);
+    useMarkupStore.setState({ photos: {} });
   });
 
   it("says so when the ask cannot be sent, and comes back for another try", async () => {

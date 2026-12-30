@@ -25,7 +25,7 @@ function renderViewportHook() {
   }
   render(<Harness />);
   act(() => {
-    latest.setViewport({ width: 800, height: 600 });
+    latest.setCanvas({ width: 800, height: 600 });
   });
   return () => latest;
 }

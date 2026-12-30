@@ -138,22 +138,3 @@ export function selectNumberedPhotos(
   }
   return found;
 }
-
-/**
- * The before shot for a picture an agent posted at `postedAt`: the newest marked photo sent to
- * that chat before then, sketches on a blank page left out. Null when the chat has none.
- */
-export function findBeforeShot(
-  photos: Record<string, MarkedPhoto>,
-  input: { serverId: string; agentId: string; postedAt: number },
-): MarkedPhoto | null {
-  let best: MarkedPhoto | null = null;
-  for (const marked of Object.values(photos)) {
-    const sent = marked.sent;
-    if (marked.sketch) continue;
-    if (!sent || sent.serverId !== input.serverId || sent.agentId !== input.agentId) continue;
-    if (sent.at > input.postedAt) continue;
-    if (!best || sent.at > (best.sent?.at ?? 0)) best = marked;
-  }
-  return best;
-}

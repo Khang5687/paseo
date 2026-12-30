@@ -110,6 +110,7 @@ export interface ResolvedMarkdownSource {
   linkSource: PreparedMarkdownSource["linkSource"];
   isBuiltInLink: PreparedMarkdownSource["isBuiltInLink"];
   builtInLinkPattern: PreparedMarkdownSource["builtInLinkPattern"];
+  images: PreparedMarkdownSource["images"];
   imageSources: Record<string, string>;
   /** The size in the file of each picture on show, by its URL. */
   imageSizes: MarkdownImageSizes;
@@ -159,6 +160,7 @@ export function finalizeImageFreeMarkdownSource(
     linkSource: prepared.linkSource,
     isBuiltInLink: prepared.isBuiltInLink,
     builtInLinkPattern: prepared.builtInLinkPattern,
+    images: prepared.images,
     imageSources: EMPTY_IMAGE_SOURCES,
     imageSizes: EMPTY_IMAGE_SIZES,
     measuredPictures: false,
@@ -368,6 +370,7 @@ export function useResolvedMarkdownImages(
     linkSource: prepared.linkSource,
     isBuiltInLink: prepared.isBuiltInLink,
     builtInLinkPattern: prepared.builtInLinkPattern,
+    images: prepared.images,
     imageSources: Object.fromEntries([...resolved].map(([source, url]) => [url, source])),
   };
 }

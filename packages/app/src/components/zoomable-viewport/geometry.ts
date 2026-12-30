@@ -25,11 +25,33 @@ export interface ViewportFitOptions {
   maxHeight?: number;
 }
 
+/** The canvas in two equal parts that show the same spot: beside or above each other. */
+export type ViewportPanes = "row" | "column";
+
 export const FIT_TRANSFORM: ViewportTransform = { scale: 1, x: 0, y: 0 };
 
 export function isActivePinchUpdate(activeTouches: number, reportedPointers: number): boolean {
   "worklet";
   return activeTouches >= 2 && reportedPointers >= 2;
+}
+
+/** The size of one pane; the whole canvas when it is not split. */
+export function paneSize(canvas: ViewportSize, panes?: ViewportPanes): ViewportSize {
+  if (panes === "row") return { width: canvas.width / 2, height: canvas.height };
+  if (panes === "column") return { width: canvas.width, height: canvas.height / 2 };
+  return canvas;
+}
+
+/** A point on the canvas, measured from the corner of the pane it is in. */
+export function panePoint(
+  point: ViewportPoint,
+  pane: ViewportSize,
+  panes?: ViewportPanes,
+): ViewportPoint {
+  "worklet";
+  if (panes === "row" && point.x >= pane.width) return { x: point.x - pane.width, y: point.y };
+  if (panes === "column" && point.y >= pane.height) return { x: point.x, y: point.y - pane.height };
+  return point;
 }
 
 export function isPointInsideTransformedContent(input: {
@@ -146,6 +168,13 @@ export function zoomContentAtPoint(input: {
     input.viewport,
     input.limits,
   );
+}
+
+/** What a double tap does: zoom in on the tapped spot, or back to the whole content. */
+export function doubleTapContent(
+  input: Parameters<typeof zoomContentAtPoint>[0],
+): ViewportTransform {
+  return input.transform.scale === FIT_TRANSFORM.scale ? zoomContentAtPoint(input) : FIT_TRANSFORM;
 }
 
 export function panContent(input: {

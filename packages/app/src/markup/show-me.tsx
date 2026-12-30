@@ -11,7 +11,9 @@ import { useToast } from "@/contexts/toast-context";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStreamStore } from "@/stores/session-store";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { recentShots } from "./pair";
 import { forgetShowMe, noteShowMeAsked } from "./session";
+import { useMarkupStore } from "./store";
 
 /**
  * What Show me sends. The second sentence is for the app: only a Markdown image in the reply shows
@@ -19,6 +21,13 @@ import { forgetShowMe, noteShowMeAsked } from "./session";
  */
 export const SHOW_ME_MESSAGE =
   "Take a screenshot of what you built and send it. Show it in your reply as a Markdown image.";
+
+/**
+ * Added when you sent this chat a marked shot in the last day: only a picture of the same shape can
+ * be compared with it.
+ */
+export const SAME_SCREEN_MESSAGE =
+  "I marked a screenshot for you, so show that same screen at the same size. Then I can compare the two.";
 
 /** Sends Show me to a chat; its answer's first picture then opens in the editor by itself. */
 export async function askShowMe(input: {
@@ -28,12 +37,14 @@ export async function askShowMe(input: {
 }): Promise<void> {
   const client = getHostRuntimeStore().getClient(input.serverId);
   if (!client) throw new Error("The host is not connected.");
-  noteShowMeAsked(input.serverId, input.agentId, Date.now());
+  const at = Date.now();
+  const shots = recentShots(useMarkupStore.getState().photos, { ...input, at });
+  noteShowMeAsked(input.serverId, input.agentId, at);
   try {
     await dispatchComposerAgentMessage({
       client,
       agentId: input.agentId,
-      text: SHOW_ME_MESSAGE,
+      text: shots.length > 0 ? `${SHOW_ME_MESSAGE} ${SAME_SCREEN_MESSAGE}` : SHOW_ME_MESSAGE,
       attachments: [],
       submission: createMessageSubmissionWriter(input.serverId),
       activeTurnBehavior: input.activeTurnBehavior,
