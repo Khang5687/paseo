@@ -31,7 +31,7 @@ import { digestOf, hashFile, type SendBinding } from "./digest";
 import { foreignWords, putIn, readFill, tooMuch, type FillRequest } from "./fill";
 import { noticeFor } from "./notices";
 import type { OwnerEdit } from "./owner-edits";
-import { filesOf, markOf, type SendMessage, type SendRecord, type SendStore } from "./store";
+import { filesOf, isPngOrJpeg, markOf, type SendMessage, type SendRecord, type SendStore } from "./store";
 import { clockOf, dueAfter } from "./when";
 import type { YesBook } from "./yes";
 
@@ -144,8 +144,13 @@ export class Sends {
       const staged = slots.map(({ message, at, from }) => ({
         message,
         at,
-        file: this.store.stage(record.id, record.messages.indexOf(message), at, "file", from),
+        file: this.store.stage(record.id, record.messages.indexOf(message), at, message.attachments[at].kind, from),
       }));
+      // Nothing in the record changed yet, so the agent can hand in the right one.
+      const fake = staged.find(({ file }) => file.kind === "image" && file.path !== null && !isPngOrJpeg(file.path));
+      if (fake) {
+        throw new Error(`${fake.file.name} is no PNG or JPEG inside, and the card promises a picture. Save it as a real one under this name and run the fill again`);
+      }
 
       await this.orAsBefore(record, () => {
         for (const { message, at, file } of staged) message.attachments[at] = { ...file, later: true };
@@ -601,6 +606,9 @@ export class Sends {
         if (hashFile(file.from) === file.sha256) {
           file.fromMark = mark;
           continue;
+        }
+        if (file.later && file.kind === "image" && !isPngOrJpeg(file.from)) {
+          throw new Error(`${file.name} changed after your yes and is no picture any more. The card has the one from before`);
         }
         const newer = this.store.stage(record.id, record.messages.indexOf(message), at, file.kind, file.from);
         message.attachments[at] = { ...newer, later: file.later };

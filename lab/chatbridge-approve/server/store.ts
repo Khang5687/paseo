@@ -8,6 +8,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -165,6 +166,21 @@ export function markOf(from: string): Attachment["fromMark"] {
   } catch {
     return null;
   }
+}
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff]);
+
+/** By its first bytes: a name says nothing about what is inside. */
+export function isPngOrJpeg(path: string): boolean {
+  const start = Buffer.alloc(PNG.length);
+  const fd = openSync(path, "r");
+  try {
+    readSync(fd, start);
+  } finally {
+    closeSync(fd);
+  }
+  return start.equals(PNG) || start.subarray(0, JPEG.length).equals(JPEG);
 }
 
 /** On disk before it returns, whole or not at all. */

@@ -108,7 +108,7 @@ function FileTile({ file, jobDone, openFile, styles, plan }: TileProps) {
         <Text numberOfLines={1} ellipsizeMode="middle" style={styles.fileName}>
           {file.name}
         </Text>
-        {comes ? <Text style={styles.small}>{jobDone ? "Missing" : "Comes with the job"}</Text> : null}
+        {comes ? <Text style={styles.small}>{jobDone ? "Missing" : file.kind === "image" ? "Picture, comes with the job" : "Comes with the job"}</Text> : null}
         {file.size === null ? null : <Text style={styles.small}>{sizeText(file.size)}</Text>}
       </View>
     </Pressable>

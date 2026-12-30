@@ -93,7 +93,7 @@ afterEach(() => {
 });
 
 /** Written a minute before now, so it does not look half done. */
-function file(name: string, content: string) {
+function file(name: string, content: string | Buffer) {
   const path = join(root, name);
   writeFileSync(path, content);
   utimesSync(path, (clock - MINUTE) / 1000, (clock - MINUTE) / 1000);
@@ -101,7 +101,7 @@ function file(name: string, content: string) {
 }
 
 const TEMPLATE = "Cash report {month}: total {total}. {note}";
-const ask = ({ text = "Hey Jordan", files = [], later = [], ...over }: Partial<SendRequest> & { text?: string; files?: string[]; later?: string[] } = {}) =>
+const ask = ({ text = "Hey Jordan", images = [], files = [], later = [], ...over }: Partial<SendRequest & SendRequest["messages"][number]> = {}) =>
   sends.request({
     platform: "zalo",
     ref: "358171",
@@ -111,7 +111,7 @@ const ask = ({ text = "Hey Jordan", files = [], later = [], ...over }: Partial<S
     agentId: "agent-1",
     at: null,
     job: null,
-    messages: [{ text, images: [], files, later }],
+    messages: [{ text, images, files, later }],
     ...over,
   });
 const askReport = (over: Parameters<typeof ask>[0] = {}) =>
@@ -176,6 +176,85 @@ describe("send when done", () => {
     assert.equal(heard().length, 1); // it went out as the agent was told
     await later(HOUR);
     assert.deepEqual([sender.runs.length, yesFiles(), told.length], [1, [], 1]);
+  });
+
+  describe("a picture that comes later", () => {
+    const png = (name: string, more = "") => file(name, Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from(more)]));
+    const jpg = (name: string) => file(name, Buffer.from("ffd8ffe000104a464946", "hex"));
+    const job = { sentence: null, waitMs: null };
+    const names = (paths: string[] | undefined) => paths?.map((path) => path.split("/").at(-1));
+    const went = () => [names(sender.runs.at(-1)?.job.images), names(sender.runs.at(-1)?.job.files)];
+    const handIn = (...files: string[]) => fill({ values: {}, files });
+
+    it("goes out as a picture with the text under it, and any other file as a file", async () => {
+      await ask({ platform: "wa", later: ["list.pdf", "Chart.PNG", "dock.jpeg"], job });
+      const { attachments, parts } = card().messages[0];
+      assert.deepEqual(
+        attachments.map(({ kind, name, later }) => [kind, name, later]),
+        [["image", "Chart.PNG", true], ["image", "dock.jpeg", true], ["file", "list.pdf", true]],
+      );
+      assert.equal(parts, 3); // the text is no message of its own
+      await tap("when-done");
+      await handIn(file("list.pdf", "pdf"), png("Chart.PNG"), jpg("dock.jpeg"));
+      await later(0);
+      await later(10 * MINUTE);
+      assert.deepEqual(went(), [["Chart.PNG", "dock.jpeg"], ["list.pdf"]]);
+      assert.equal(sender.runs[0]?.job.text, "Hey Jordan");
+    });
+
+    it("stands behind the pictures that are there and before the files, each with its own content", async () => {
+      mkdirSync(join(root, "old"));
+      // The same name twice: each needs a folder of its own in the plugin's copies.
+      await ask({ images: [png("a.png", "first")], files: [file("old/d.jpg", "second")], later: ["c.pdf", "d.jpg"], job });
+      assert.deepEqual(card().messages[0].attachments.map(({ kind, name }) => `${kind} ${name}`), ["image a.png", "image d.jpg", "file d.jpg", "file c.pdf"]);
+      await handIn(file("c.pdf", "third"), jpg("d.jpg"));
+      assert.equal(await tap("send"), null);
+      assert.deepEqual(went(), [["a.png", "d.jpg"], ["d.jpg", "c.pdf"]]);
+      const { images = [], files = [] } = sender.runs[0]?.job ?? {};
+      assert.ok(readFileSync(images[0] ?? "", "latin1").endsWith("first"));
+      assert.deepEqual(files.map((path) => readFileSync(path, "utf8")), ["second", "third"]);
+    });
+
+    it("a card from before goes out as the file he said yes to", async () => {
+      await ask({ later: ["chart.png"], job });
+      const [message] = sends.find(card().id, "test")?.messages ?? [];
+      assert.ok(message);
+      message.attachments[0].kind = "file"; // as every promised file was
+      message.parts = 2;
+      await tap("when-done");
+      restart();
+      await handIn(file("chart.png", "no picture inside, and nobody minds"));
+      await later(0);
+      await later(10 * MINUTE);
+      assert.deepEqual(went(), [[], ["chart.png"]]);
+    });
+
+    it("something else under such a name is refused, and the right one still counts on the same yes", async () => {
+      await ask({ later: ["chart.png"], job });
+      await tap("when-done");
+      for (const inside of ["<svg></svg>", ""]) {
+        await assert.rejects(handIn(file("chart.png", inside)), /chart\.png is no PNG or JPEG inside/);
+      }
+      assert.deepEqual([card().state, card().job?.done], ["armed", false]);
+      await handIn(png("chart.png"));
+      await later(0);
+      await later(10 * MINUTE);
+      assert.deepEqual(went(), [["chart.png"], []]);
+    });
+
+    it("spoiled after the yes, it comes back to him with the picture he saw", async () => {
+      await ask({ later: ["chart.png"], job });
+      await tap("when-done");
+      await handIn(png("chart.png", "good"));
+      await later(0);
+      clock += 3 * MINUTE;
+      file("chart.png", "half a file");
+      await later(7 * MINUTE);
+      assert.equal(card().state, "waiting");
+      assert.match(card().error ?? "", /chart\.png changed after your yes and is no picture any more/);
+      await tap("send");
+      assert.ok(readFileSync(sender.runs[0]?.job.images[0] ?? "", "latin1").endsWith("good"));
+    });
   });
 
   it("the switch keeps his choice until it goes out, and the yes, the countdown and the card stay as they are", async () => {

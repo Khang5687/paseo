@@ -256,6 +256,26 @@ async function learn({ variant, say, film, has, waitFor, back }) {
     expectKept(4, "an early yes");
   });
 
+  const promise = await askSend([{ text: "Hi Jordan, here is the chart.", files: [NOTES], later: ["chart.png"] }], { job: { sentence: null, wait: 40 } });
+  await open("send-card");
+  await film("r-picture-later", async () => {
+    await say("r1-promised");
+    await tap("send-card-main");
+    await sleep(2000);
+    const handIn = (path) => post("/fill", { v: 4, profile: "personal", id: promise.id, values: {}, files: [path], refused: null, give_up: null });
+    file("chart.png", "no picture");
+    const no = await handIn("/tmp/files/chart.png").then(() => "taken", String);
+    console.log("a fake picture:", no);
+    if (!no.includes("no PNG or JPEG")) throw new Error("a fake picture was taken");
+    copyFileSync(`${OUT}/${variant}-r1-promised.png`, "/tmp/files/chart.png");
+    await handIn("/tmp/files/chart.png");
+    await sleep(5000);
+    if (!(await has("send-card"))) await tap("send-card-line");
+    await say("r2-counts-down");
+    await sleep(42_000);
+    console.log("last sent:", readFileSync("/tmp/fake-chat/sent.jsonl", "utf8").trim().split("\n").at(-1));
+  });
+
   const poster = variant === "new" ? "Posts new" : "Posts";
   const command = (...args) => {
     const env = { ...process.env, PASEO_AGENT_ID: agents[poster], POST_CARD_PORT: "47931" };

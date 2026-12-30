@@ -45,8 +45,11 @@ export function checkJob(req: SendRequest): void {
 /** Nobody sees white space at the end, so it is no part of a text: not on the card, not in his yes, not in the send. */
 const asShown = (text: string): string => text.trimEnd();
 
+const isPictureName = (name: string): boolean => /\.(png|jpe?g)$/i.test(name);
+
+/** Its kind is settled here, by its name, so he says yes to a photo or to a file and that is what goes out. */
 const comesLater = (name: string): Attachment => ({
-  kind: "file",
+  kind: isPictureName(name) ? "image" : "file",
   name,
   from: "",
   fromMark: null,
@@ -65,10 +68,16 @@ export function newRecord(id: string, req: SendRequest, stage: Stage, terms: Job
     id,
     messages: messages.map(({ text: written, images, files, later }, message) => {
       const text = asShown(written);
-      const attachments = [
+      const promised = later.map(comesLater);
+      // Pictures first, as they go out. The place of each in this list is also its folder on the disk.
+      const pictures = [
         ...images.map((path, index) => stage(message, index, "image", path)),
-        ...files.map((path, index) => stage(message, images.length + index, "file", path)),
-        ...later.map(comesLater),
+        ...promised.filter(({ kind }) => kind === "image"),
+      ];
+      const attachments = [
+        ...pictures,
+        ...files.map((path, index) => stage(message, pictures.length + index, "file", path)),
+        ...promised.filter(({ kind }) => kind === "file"),
       ];
       return {
         text,
