@@ -84,6 +84,7 @@ import { MarkdownImageSizesContext } from "./image-sizes";
 import { drawRunnableFence, drawRunnableTaggedFence } from "@/code-run/fence";
 import { mayHaveFenceOption } from "@/code-run/target";
 import { useCodeRunScope } from "@/code-run/scope";
+import type { ReplyPicture } from "@/markup/pair";
 import { usePictureMarkUp } from "@/markup/use-picture-mark-up";
 import { CodeFenceDocument, useCodeFenceSegments, type DrawPlainFence } from "./fence";
 import { HostMarkdownMatchersContext } from "./host-matchers";
@@ -723,6 +724,21 @@ function MarkdownPartBody({
   );
 }
 
+/** The pictures of this Markdown that show, in reading order. Stable while they stay the same. */
+function useShownPictures(
+  prepared: PreparedMarkdownSource,
+  imageSources: Record<string, string>,
+): readonly ReplyPicture[] {
+  const urls = new Map(Object.entries(imageSources).map(([url, source]) => [source, url]));
+  const pictures = prepared.images.flatMap(({ source, alt }) => {
+    const url = urls.get(source) ?? (/^(https?:|data:|blob:)/i.test(source) ? source : null);
+    return url ? [{ url, alt }] : [];
+  });
+  const key = JSON.stringify(pictures);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => pictures, [key]);
+}
+
 function MarkdownPartWithImages({
   prepared,
   destinations,
@@ -746,15 +762,17 @@ function MarkdownPartWithImages({
   );
   const [image, setImage] = useState<ImageLightboxSource | null>(null);
   const closeImage = useStableEvent(() => setImage(null));
+  const pictures = useShownPictures(prepared, source.imageSources);
   const pictureMarkUp = usePictureMarkUp({
     messageAt: bodyProps.messageAt,
     streaming: bodyProps.streaming,
     imageSources: source.imageSources,
+    pictures,
     lightbox: image,
     closeLightbox: closeImage,
   });
   const pressImage = useStableEvent(({ url }: { url: string }) => {
-    if (url === PENDING_MARKDOWN_IMAGE || pictureMarkUp.openCompare(url)) return;
+    if (url === PENDING_MARKDOWN_IMAGE) return;
     setImage({ type: "uri", uri: url });
   });
   return (
@@ -766,10 +784,10 @@ function MarkdownPartWithImages({
         <AttachmentLightbox
           source={image}
           onClose={closeImage}
-          bottomAction={pictureMarkUp.bottomAction}
+          bottomActions={pictureMarkUp.bottomActions}
+          cover={pictureMarkUp.compare}
         />
       ) : null}
-      {pictureMarkUp.compare}
     </>
   );
 }

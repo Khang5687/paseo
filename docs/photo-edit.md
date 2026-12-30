@@ -23,10 +23,10 @@ Close-ups go at the end of the attachment row, never next to their photo: inline
 
 ## Agent pictures
 
-- **Mark up.** Tapping a picture in an agent's reply opens it big with a Mark up button. Mark up copies the picture into this device's attachment store (`markup/copy-image.ts`) and opens the editor on the copy. Done puts the marked picture at the end of that chat's message box with its `N: note` list, unsent, so you add words before sending. It works with the chat off screen (a notification tap can switch chats under the open editor): it writes the draft store through `agentComposer`, the same way hidden-chat owner drafts land. To check it: drop a pin with a note, open another chat with `paseo://h/<server>/agent/<id>`, tap Done, go back, type a letter. The note must still be there.
+- **Mark up.** Tapping a picture in an agent's reply always opens it big: pinch or double-tap to zoom, drag to move. A Mark up button sits under it, and Compare beside it when the picture has a partner (see Before and after). Mark up copies the picture into this device's attachment store (`markup/copy-image.ts`) and opens the editor on the copy. Done puts the marked picture at the end of that chat's message box with its `N: note` list, unsent, so you add words before sending. It works with the chat off screen (a notification tap can switch chats under the open editor): it writes the draft store through `agentComposer`, the same way hidden-chat owner drafts land. To check it: drop a pin with a note, open another chat with `paseo://h/<server>/agent/<id>`, tap Done, go back, type a letter. The note must still be there.
 - **One editor for the app.** `MarkUpHost` is mounted once at the root. The big view closes first and the editor opens about 350 ms later, because iOS cannot show a modal while another is still leaving.
-- **A chat in half a screen keeps its pictures in its half.** Wrap it in `PictureStage` (`components/picture-stage.tsx`) with its own `MarkUpHost stage={…}`: the big view, before and after, and the editor then draw over that half as plain views instead of modals, with no wait between them. The [control board](control-board.md#chat-beside-the-question) does this.
-- **Show me.** When the agent has stopped and its last item is a reply, the message box's `+` menu has Show me, between Send original size and Add issue or PR. It sends "Take a screenshot of what you built and send it. Show it in your reply as a Markdown image." at once and leaves what you typed in the box. It is in the menu and not on the line above the box because a stray tap there sent the message, and because that line's room belongs to what the chat waits on. Its place in the menu is on purpose: a phone draws the last rows where the `+` button was, so a slow second tap on `+` would send it from there, and next to Add image a near miss would. It goes away once anything is sent. The first picture in a reply written after the ask opens in the editor by itself. The ask lives in memory only, so after an app restart the picture still shows but does not open by itself.
+- **A chat in half a screen keeps its pictures in its half.** Wrap it in `PictureStage` (`components/picture-stage.tsx`) with its own `MarkUpHost stage={…}`: the big view with its comparison, and the editor then draw over that half as plain views instead of modals, with no wait between them. The [control board](control-board.md#chat-beside-the-question) does this.
+- **Show me.** When the agent has stopped and its last item is a reply, the message box's `+` menu has Show me, between Send original size and Add issue or PR. It sends "Take a screenshot of what you built and send it. Show it in your reply as a Markdown image." at once, adds a request for the same screen at the same size when you sent that chat a marked photo in the last day, and leaves what you typed in the box. It is in the menu and not on the line above the box because a stray tap there sent the message, and because that line's room belongs to what the chat waits on. Its place in the menu is on purpose: a phone draws the last rows where the `+` button was, so a slow second tap on `+` would send it from there, and next to Add image a near miss would. It goes away once anything is sent. The first picture in a reply written after the ask opens in the editor by itself. The ask lives in memory only, so after an app restart the picture still shows but does not open by itself.
 - Pictures outside a chat (changelog, plugin pages) have no chat to go to and get no button; web has no editor and gets none either. Show me opens only a picture read from the host (a file path in the Markdown image), not an `https` one.
 
 ## Keyboard
@@ -41,7 +41,15 @@ An inline editor lies over other inputs in the same window. When Android removes
 
 - **Marked photos are kept on the device.** The host's timeline does not know which photo carried which pins, so `markup/store.ts` keeps each marked photo's numbered notes by attachment id (newest 200). Sending adds the chat and the time. A photo edited twice keeps the first edit's numbers.
 - **Checklist.** Under your message, a row of numbered chips: a tick when the agent's reply says that number is done, a purple dot when it says it needs you, nothing while the agent has not said. `markup/checklist.ts` reads "1 done", "2: fixed", "Pin 3 needs you", "Done: 1, 2", "✅ 1" and close forms; a number said twice takes the last one. The reply is every agent message up to your next message. The chips sit under the message, not on the thumbnail: message thumbnails are about 26 px, too small for marks.
-- **Before and after.** Tapping a picture the agent posted after you sent that chat a marked photo opens a compare view: your marked photo over the new one, split by a slider (knob ⇄, labels "Before (yours)" and "After"). Drag fully left to see only the new shot. Mark up there marks the new shot. A chat you never sent a marked photo shows the plain big view.
+
+## Before and after
+
+Compare in the big view puts two pictures in one frame with one zoom. It shows only for a real pair (`markup/pair.ts`):
+
+- **A pair the agent names**, in one reply: `![Before](old.png)` and `![After](new.png)`. Several pairs carry a name: `![Before: cart](…)` and `![After: cart](…)`. A name used twice pairs each After with the Before right in front of it. This works on web too.
+- **Your marked photo**, when no pair is named: the newest one you sent that chat in the 24 hours before the reply, with the same shape (within 1%) as the picture. Its label is "Your shot" and the time. A photo of another shape is of another screen, so it never pairs.
+
+Slide shows both pictures split by a line, with the handle over the zoom so it never leaves the screen. Flip shows one at a time and swaps on a tap or the space bar; differences then jump out. A double tap does not zoom there, because fast tapping is how Flip is used. Both draws them side by side, or one above the other on a phone, and moves them together. Two shapes have no Slide: laid over each other they would line up wrong. A phone gets Both only for two shapes, since half a phone is too small to see a change in. The last way picked is kept on the device.
 
 ## Apple Pencil
 
@@ -52,7 +60,7 @@ An inline editor lies over other inputs in the same window. When Android removes
 
 ## Shape
 
-- **Native only.** The editor draws with Skia, which the app ships for native only. On web `photoEditorAvailable` is false: a tap opens the lightbox, as before, and there is no Mark up or Show me.
+- **Native only.** The editor draws with Skia, which the app ships for native only. On web `photoEditorAvailable` is false: a tap opens the lightbox, with Compare for a named pair, and there is no Mark up or Show me.
 - **Only `native-file` photos open the editor.** `openImage` in `packages/app/src/composer/index.tsx` sends every other storage type to the lightbox.
 - **Marks live in shown pixels.** Every point, box, note, pin and loop is stored in the photo's rotated ("shown") pixel space, so a 90° turn rotates the view, not the marks. `paintPhoto` in `paint.native.ts` draws both the screen and the saved file, so they cannot drift apart. Zoom only changes the viewport; marks drawn zoomed in are stored the same way.
 - **The saved file is upright.** The editor reads EXIF orientation once and bakes it in; Skia writes no EXIF, so the new file needs none.
@@ -75,9 +83,11 @@ Agent pictures, from a chat with an agent that can post a picture (ask it to "se
 
 8. Tap the picture: Mark up shows under it. Tap Mark up, drop a pin with a note, Done. The message box holds the picture and `1: <note>`, nothing is sent.
 9. Send it. Ask the agent to answer "1 done". The chip ① gets a tick. With "1 needs you" it gets a purple dot.
-10. Ask for a new screenshot. Tap it: the before and after view opens; drag the knob both ways.
+10. Ask for a new screenshot of the same screen. Tap it: it opens big. Pinch it, double-tap it. Tap Compare: your shot is on the left of the line. Pinch, then drag the handle both ways: the zoom holds. Tap Flip, then the picture: it swaps in the same place. Ask for a picture of another shape: it has no Compare. Ask for "Before" and "After" as two Markdown images of different sizes: Compare offers Flip and Both.
 11. Type half a sentence and do not send it. When the agent is done, tap `+`, then Show me. The message "Take a screenshot…" is sent, your half sentence stays in the box, and the reply's picture opens in the editor by itself. Open `+` while the agent works: Show me is not there. When the agent is done again, tap `+` twice on the same spot, about half a second apart: nothing is sent.
 
 Apple Pencil parts need an iPad with a Pencil and an iOS build: draw with the Pencil, then pan and pinch with fingers (they no longer draw); press lightly and firmly (the line thins and thickens); double-tap the Pencil (the last mark goes).
 
 `adb shell input` has no multitouch, so pinch on a note needs raw events. Run `adb root`, then write two-slot `ABS_MT_*` events to `/dev/input/event2` with `sendevent`, setting `ABS_MT_PRESSURE` and `ABS_MT_TOUCH_MAJOR` on each slot or the touch is ignored. `adb root` drops `adb reverse`; add the ports again after it. `adb shell input swipe x y x y 800` holds still for the talk check.
+
+`packages/app/e2e/browser/before-after.spec.ts` checks Compare in the web app.

@@ -22,6 +22,7 @@ import { CompactMessageAttachments } from "@/components/message-attachments";
 import { MessageNoteControls } from "@/chat-notes/add-note-button";
 import { useMessageHasWaitingNote } from "@/chat-notes/context";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
+import { ReplyPicturesProvider } from "@/markup/reply-pictures";
 import { MarkdownBlockStack } from "@/components/markdown/block-stack";
 import { splitQuestionLines } from "@/questions/question-lines";
 import { AnsweredQuestionLine } from "@/questions/answered-line";
@@ -1526,47 +1527,51 @@ export const AssistantMessage = memo(function AssistantMessage({
       style={assistantContainerStyle}
       onLayout={measureMessage}
     >
-      {split ? (
-        <MarkdownBlockStack>
-          {split.map((segment, index) => {
-            switch (segment.kind) {
-              case "markdown":
-                return renderMarkdown(segment.text, `markdown-${index}`);
-              case "withdrawn":
-                return (
-                  <WithdrawnQuestionLines
-                    key={`withdrawn-${segment.questions.map((question) => question.label).join("-")}`}
-                    questions={segment.questions}
-                  />
-                );
-              case "held":
-                return (
-                  <HeldQuestionLines
-                    key={`held-${segment.holds.map((hold) => hold.labels.join("-")).join("_")}`}
-                    holds={segment.holds}
-                  />
-                );
-              case "answered":
-                return (
-                  <AnsweredQuestionLine
-                    key={`answered-${segment.labels.join("-")}`}
-                    labels={segment.labels}
-                  />
-                );
-              case "heldTag":
-                return <HeldQuestionTag key={`held-tag-${segment.label}`} label={segment.label} />;
-              case "elsewhere": {
-                const mark = elsewhere?.get(segment.line);
-                return mark ? (
-                  <ElsewhereQuestionLine key={`elsewhere-${segment.line}`} mark={mark} />
-                ) : null;
+      <ReplyPicturesProvider>
+        {split ? (
+          <MarkdownBlockStack>
+            {split.map((segment, index) => {
+              switch (segment.kind) {
+                case "markdown":
+                  return renderMarkdown(segment.text, `markdown-${index}`);
+                case "withdrawn":
+                  return (
+                    <WithdrawnQuestionLines
+                      key={`withdrawn-${segment.questions.map((question) => question.label).join("-")}`}
+                      questions={segment.questions}
+                    />
+                  );
+                case "held":
+                  return (
+                    <HeldQuestionLines
+                      key={`held-${segment.holds.map((hold) => hold.labels.join("-")).join("_")}`}
+                      holds={segment.holds}
+                    />
+                  );
+                case "answered":
+                  return (
+                    <AnsweredQuestionLine
+                      key={`answered-${segment.labels.join("-")}`}
+                      labels={segment.labels}
+                    />
+                  );
+                case "heldTag":
+                  return (
+                    <HeldQuestionTag key={`held-tag-${segment.label}`} label={segment.label} />
+                  );
+                case "elsewhere": {
+                  const mark = elsewhere?.get(segment.line);
+                  return mark ? (
+                    <ElsewhereQuestionLine key={`elsewhere-${segment.line}`} mark={mark} />
+                  ) : null;
+                }
               }
-            }
-          })}
-        </MarkdownBlockStack>
-      ) : (
-        renderMarkdown(revealedMessage)
-      )}
+            })}
+          </MarkdownBlockStack>
+        ) : (
+          renderMarkdown(revealedMessage)
+        )}
+      </ReplyPicturesProvider>
       {renderedMessage.capped && phase === "complete" ? (
         <Text
           testID="assistant-message-capped-notice"
