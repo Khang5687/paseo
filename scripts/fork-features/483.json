@@ -1,0 +1,10 @@
+{
+  "pr": 483,
+  "title": "feat(voice): clean up speech through OMP auth gateway",
+  "tests": [
+    "packages/server/src/server/session/voice/omp-auth-gateway.test.ts",
+    "packages/server/src/server/session/voice/voice-cleanup.test.ts",
+    "packages/server/src/server/speech/speech-settings.test.ts",
+    "packages/server/scripts/supervisor.private-env.posix.test.ts"
+  ]
+}
