@@ -4,6 +4,7 @@ import { createControlGeometry } from "@/components/ui/control-geometry";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { focusedTextInput } from "@/components/ui/text-input/focused-input";
+import { isWeb } from "@/constants/platform";
 import { setCardFocus } from "./answer-store";
 
 /** Lines the box shows before it scrolls. */
@@ -51,9 +52,15 @@ export function AnswerField({
     const input = inputRef.current;
     if (startsFocusedRef.current === "no" || !input) return;
     if (startsFocusedRef.current === "if-free" && focusedTextInput()) return;
-    const end = input.getText().length;
-    input.focus();
-    input.setSelection({ start: end, end });
+    const focus = () => {
+      const end = input.getText().length;
+      input.focus();
+      input.setSelection({ start: end, end });
+    };
+    if (isWeb) return focus();
+    // Android gives a field that is not laid out yet the cursor, and no keyboard.
+    const frame = requestAnimationFrame(focus);
+    return () => cancelAnimationFrame(frame);
   }, []);
   return (
     <FormTextInput
