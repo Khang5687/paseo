@@ -1,0 +1,10 @@
+{
+  "pr": 801,
+  "title": "feat(server): dictation text from the whole recording with Scribe",
+  "tests": [
+    "packages/server/src/server/dictation/dictation-stream-manager.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/stt-config.test.ts",
+    "packages/server/src/server/speech/speech-config-resolver.test.ts",
+    "packages/server/src/server/speech/speech-settings.test.ts"
+  ]
+}
