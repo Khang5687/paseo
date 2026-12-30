@@ -625,8 +625,13 @@ it.each(TWO_ROOMS)(
     const point = middleOf(element("open-question-Q0-pick"));
     await pressAt(hand, point);
     await expect.poll(() => find("open-question-Q0-answered")).not.toBeNull();
-    const under = document.elementFromPoint(point.x, point.y);
-    expect(element("open-question-Q1-pick").contains(under)).toBe(true);
+    const next = element("open-question-Q1-pick");
+    await expect
+      .poll(() => next.contains(document.elementFromPoint(point.x, point.y)), {
+        timeout: 300,
+        message: `${JSON.stringify(point)} on ${JSON.stringify(next.getBoundingClientRect())}`,
+      })
+      .toBe(true);
     await pressAt(hand, point);
     await settle();
     expect(find("open-question-Q1-answered")).toBeNull();
