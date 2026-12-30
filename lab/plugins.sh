@@ -15,8 +15,9 @@ status=0
 for dir in /tmp/t/paseo-plugins/post-card "$HOME/working/projects/chatbridge/paseo-plugin"; do
   cd "$dir"
   npm install --no-audit --no-fund --no-package-lock --legacy-peer-deps
-  rm -rf node_modules/@getpaseo/plugin/dist node_modules/@getpaseo/protocol/dist
-  for one in plugin protocol; do cp -r "$kit/$one/dist" "node_modules/@getpaseo/$one/dist"; done
+  rm -rf node_modules/@getpaseo/plugin/dist node_modules/@getpaseo/protocol
+  cp -r "$kit/plugin/dist" node_modules/@getpaseo/plugin/dist
+  ln -s "$kit/protocol" node_modules/@getpaseo/protocol
   # Needs the chat command itself, which is not here.
   rm -f server/end-to-end.test.ts
   echo "== $dir types"; npx tsc --noEmit && echo "types OK" || status=1
