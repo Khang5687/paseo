@@ -1,0 +1,21 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    // The versions React Native itself was built with.
+    def versions = file("../../../../node_modules/react-native/gradle/libs.versions.toml").text
+    def versionOf = { (versions =~ /(?m)^${it} = "(.+)"/)[0][1] }
+    plugins {
+        id("com.android.library") version versionOf("agp")
+        id("org.jetbrains.kotlin.android") version versionOf("kotlin")
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "android-idle-frames"

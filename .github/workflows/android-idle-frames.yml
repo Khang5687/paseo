@@ -1,0 +1,47 @@
+# Compiles the React Native classes that the Android app swaps in (docs/android.md#idle-frames).
+# Commit the two files of the artifact when the patch or React Native's version changed.
+name: Android idle frames
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - patches/react-native+*.patch
+      - packages/app/android-idle-frames/**
+      - .github/workflows/android-idle-frames.yml
+permissions:
+  contents: read
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: React Native with its patch, nothing else
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/react-native'].version")
+          mkdir -p node_modules
+          npm pack --silent "react-native@$version" --pack-destination /tmp
+          mkdir -p node_modules/react-native
+          tar -xzf "/tmp/react-native-$version.tgz" -C node_modules/react-native --strip-components=1
+          patch -p1 --fuzz=0 < "patches/react-native+$version.patch"
+      - working-directory: packages/app/android-idle-frames/compile
+        run: |
+          curl -sfLo /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          JAVA_HOME=$JAVA_HOME_17_X64 /tmp/gradle-8.14.3/bin/gradle idleFrameClasses --no-daemon
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-idle-frames
+          path: |
+            packages/app/android-idle-frames/classes.jar
+            packages/app/android-idle-frames/classes.json
+      - name: The committed classes are these
+        run: |
+          git status --porcelain packages/app/android-idle-frames | tee /tmp/changed
+          test ! -s /tmp/changed

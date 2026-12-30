@@ -1,0 +1,5 @@
+{
+  "pr": 737,
+  "title": "perf(app): an idle Android app no longer wakes for every frame",
+  "tests": ["packages/app/plugins/with-android-idle-frames.test.ts"]
+}
