@@ -10,6 +10,7 @@ import { AnswersFooter } from "./answers-footer";
 void testI18n;
 
 const nothing = () => null;
+const NOWHERE: { serverId: string; agentId: string }[] = [];
 
 let container: HTMLDivElement;
 let root: Root;
@@ -48,6 +49,7 @@ it("rule: Send stays whole on the screen however long its words and narrow the p
               getCopyText={nothing}
               answered={1}
               sending={false}
+              sendsTo={NOWHERE}
               onSend={nothing}
               ids="footer"
             />,
@@ -78,6 +80,7 @@ describe("the bar with Send", () => {
             getCopyText={nothing}
             answered={1}
             sending={false}
+            sendsTo={NOWHERE}
             onSend={nothing}
             ids="footer"
           />,
@@ -95,4 +98,31 @@ describe("the bar with Send", () => {
       expect(box("summary").bottom).toBeGreaterThan(box("send").top);
     },
   );
+});
+
+it("sends once for a tap or a double tap, and the other way once for a hold", async () => {
+  await page.viewport(400, 800);
+  const onSend = vi.fn();
+  act(() =>
+    root.render(
+      <AnswersFooter
+        summary="1 of 1 answered"
+        sendLabel="Send 1 answer"
+        sendsTo={NOWHERE}
+        getCopyText={nothing}
+        answered={1}
+        sending={false}
+        onSend={onSend}
+        ids="footer"
+      />,
+    ),
+  );
+  const send = page.getByTestId("footer-send");
+  await send.dblClick();
+  expect(onSend.mock.calls).toEqual([["tap"]]);
+
+  onSend.mockClear();
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await send.click({ delay: 900 });
+  expect(onSend.mock.calls).toEqual([["hold"]]);
 });

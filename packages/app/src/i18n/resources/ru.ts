@@ -3966,6 +3966,10 @@ export const ru: TranslationResources = {
     send_other: "Отправить ответы: {{count}}",
     send_few: "Отправить {{count}} ответа",
     send_many: "Отправить {{count}} ответов",
+    queued_one: "Ждёт в очереди: {{count}} чат",
+    queued_other: "Ждёт в очереди, чатов: {{count}}",
+    queued_few: "Ждёт в очереди: {{count}} чата",
+    queued_many: "Ждёт в очереди: {{count}} чатов",
     sent_one: "Отправлено в {{count}} чат",
     sent_other: "Отправлено в чаты: {{count}}",
     sent_few: "Отправлено в {{count}} чата",
@@ -4014,6 +4018,7 @@ export const ru: TranslationResources = {
       show: "Показывать рядом с чатами",
     },
     peek: {
+      queued: "✓ «{{answer}}» ждёт в очереди. Агент получит его, когда закончит этот ход.",
       sent: "✓ Отправлено «{{answer}}». Снова в работе.",
       more_one: "Ещё {{count}} для вас",
       more_other: "Ещё {{count}} для вас",

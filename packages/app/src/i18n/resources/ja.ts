@@ -3867,6 +3867,8 @@ export const ja: TranslationResources = {
     summary: "{{total}} 件中 {{answered}} 件回答済み · スキップしたものは残ります",
     send_one: "{{count}} 件の回答を送信",
     send_other: "{{count}} 件の回答を送信",
+    queued_one: "{{count}} 件のチャットのキューで待機中",
+    queued_other: "{{count}} 件のチャットのキューで待機中",
     sent_one: "{{count}} 件のチャットに送信しました",
     sent_other: "{{count}} 件のチャットに送信しました",
     sendFailed: "{{title}} に送信できませんでした",
@@ -3911,6 +3913,7 @@ export const ja: TranslationResources = {
       show: "チャットの横に表示",
     },
     peek: {
+      queued: "✓ 「{{answer}}」はキューで待機中です。このターンが終わるとエージェントに届きます。",
       sent: "✓ 「{{answer}}」を送信しました。作業を再開しています。",
       more_one: "ほかに {{count}} 件があなた待ち",
       more_other: "ほかに {{count}} 件があなた待ち",

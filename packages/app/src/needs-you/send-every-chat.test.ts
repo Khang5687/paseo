@@ -62,7 +62,7 @@ async function send() {
   const result = await sendEveryChat({
     chats: [chat("alpha"), chat("beta")],
     answerFor: answerAlpha,
-    activeTurnBehavior: "steer",
+    press: "tap",
     onFailed: ({ title }, reason) => failed.push([title, reason]),
   });
   return { failed, count: result.sentChats };
@@ -98,7 +98,7 @@ test("rule: SEND names every chat that refused its answer, and a host the others
         chats,
         answerFor: (serverId) =>
           at(serverId).isAnswered ? { pick: true, text: "", files: [], updatedAt: 1 } : undefined,
-        activeTurnBehavior: "steer",
+        press: "tap",
         onFailed: ({ serverId }, reason) => failed.set(serverId, reason),
       });
 

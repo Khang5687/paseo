@@ -1,10 +1,9 @@
 import { useCallback, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import type { ActiveTurnBehavior, AgentOpenQuestion } from "@getpaseo/protocol/messages";
-import { resolveSendNowBehavior } from "@/composer/input/state";
+import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
+import type { SendPress } from "@/composer/send-to-chat";
 import { useToast } from "@/contexts/toast-context";
-import { useAppSettings } from "@/hooks/use-settings";
 import { goesOutText } from "@/hosts/goes-out-text";
 import { answerOnCard, isQuestionAnswered } from "@/questions/answer-message";
 import {
@@ -63,9 +62,34 @@ export function countAnswers(chats: readonly NeedsYouChat[], answerFor: AnswerFo
   return { total, answered };
 }
 
-/** What the toast after one Send says. */
-export function sentToastText(t: TFunction, count: number, waitsForHost: string | null): string {
-  return waitsForHost ? goesOutText(t, waitsForHost) : t("needsYou.sent", { count });
+/** The agents one Send goes to. */
+export function listAnsweredAgents(
+  chats: readonly NeedsYouChat[],
+  answerFor: AnswerFor,
+): { serverId: string; agentId: string }[] {
+  return chats.flatMap(({ serverId, questionGroups }) =>
+    questionGroups.flatMap(({ agentId, questions }) =>
+      questions.some((question) => isQuestionAnswered(answerFor(serverId, agentId, question)))
+        ? [{ serverId, agentId }]
+        : [],
+    ),
+  );
+}
+
+/** What the toast after one Send says: "Sent to 2 chats · 1 waits in the queue". */
+export function sentToastText(
+  t: TFunction,
+  {
+    sentChats,
+    queuedChats,
+    waitsForHost,
+  }: Pick<SendEveryChatResult, "sentChats" | "queuedChats" | "waitsForHost">,
+): string {
+  if (waitsForHost) return goesOutText(t, waitsForHost);
+  const parts: string[] = [];
+  if (sentChats > queuedChats) parts.push(t("needsYou.sent", { count: sentChats - queuedChats }));
+  if (queuedChats > 0) parts.push(t("needsYou.queued", { count: queuedChats }));
+  return parts.join(" · ");
 }
 
 /** Why a send failed, in the error's own words; null when it has none. */
@@ -74,8 +98,10 @@ export function readFailureReason(error: unknown): string | null {
 }
 
 export interface SendEveryChatResult {
-  /** Chats that got a message. */
+  /** Chats that got a message, also in their queue. */
   sentChats: number;
+  /** Those of them where a message waits in the queue. */
+  queuedChats: number;
   /** The questions those messages answered (`questionKey`); the host closes them shortly. */
   sentQuestions: string[];
   /** A host one of them waits for; null when every message is with its host. */
@@ -89,11 +115,12 @@ export interface SendEveryChatResult {
 export async function sendEveryChat(input: {
   chats: readonly NeedsYouChat[];
   answerFor: AnswerFor;
-  activeTurnBehavior: ActiveTurnBehavior;
+  press: SendPress;
   /** The host did not take the message; `reason` is the error's own words. */
   onFailed: (chat: NeedsYouChat, reason: string | null) => void;
 }): Promise<SendEveryChatResult> {
   let waitsForHost: string | null = null;
+  const queued = new Set<NeedsYouChat>();
   const results = await Promise.all(
     input.chats.map(async (chat): Promise<string[] | null> => {
       try {
@@ -110,9 +137,10 @@ export async function sendEveryChat(input: {
               agentId: group.agentId,
               questions: group.questions,
               answerFor,
-              activeTurnBehavior: input.activeTurnBehavior,
+              press: input.press,
             });
             if (outcome === "waiting") waitsForHost = chat.serverId;
+            if (outcome === "queued") queued.add(chat);
             return outcome ? ids.map((id) => questionKey(chat.serverId, group.agentId, id)) : [];
           }),
         );
@@ -125,37 +153,40 @@ export async function sendEveryChat(input: {
     }),
   );
   const sentKeys = results.filter((keys): keys is string[] => keys !== null);
-  return { sentChats: sentKeys.length, sentQuestions: sentKeys.flat(), waitsForHost };
+  return {
+    sentChats: sentKeys.length,
+    queuedChats: input.chats.filter((chat, index) => results[index] && queued.has(chat)).length,
+    sentQuestions: sentKeys.flat(),
+    waitsForHost,
+  };
 }
 
 /**
  * Send with the page's toasts: "Sent to 2 chats" or "Goes out when omen is back", and one error
- * per chat that failed.
+ * per chat that failed. Each chat takes a tap or a hold as its own message box would.
  */
 export function useSendEveryChat(answerFor: AnswerFor) {
   const { t } = useTranslation();
   const toast = useToast();
-  const { settings } = useAppSettings();
   const [sending, setSending] = useState(false);
   const send = useCallback(
-    async (chats: readonly NeedsYouChat[]): Promise<SendEveryChatResult> => {
+    async (chats: readonly NeedsYouChat[], press: SendPress): Promise<SendEveryChatResult> => {
       recordTap("needs_you_answer");
       setSending(true);
       try {
         const result = await sendEveryChat({
           chats,
           answerFor,
-          activeTurnBehavior: resolveSendNowBehavior(settings),
+          press,
           onFailed: (chat) => toast.error(t("needsYou.sendFailed", { title: chat.title })),
         });
-        if (result.sentChats > 0)
-          toast.show(sentToastText(t, result.sentChats, result.waitsForHost));
+        if (result.sentChats > 0) toast.show(sentToastText(t, result));
         return result;
       } finally {
         setSending(false);
       }
     },
-    [answerFor, settings, t, toast],
+    [answerFor, t, toast],
   );
   return { sending, send };
 }

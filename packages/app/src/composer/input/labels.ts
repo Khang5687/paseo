@@ -2,6 +2,21 @@ import type { TFunction } from "i18next";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
 import type { SendBehavior } from "@/hooks/use-settings/storage";
 
+const SEND_ACTION_KEYS = {
+  interrupt: "composer.input.sendAndInterrupt",
+  steer: "composer.input.sendAndSteer",
+  queue: "composer.input.queueMessage",
+} as const satisfies Record<SendBehavior, string>;
+
+/** What a send does while the agent works, in words. */
+export function sendActionText(action: SendBehavior, t: TFunction): string {
+  return t(SEND_ACTION_KEYS[action]);
+}
+
+export function longPressHint(action: SendBehavior, t: TFunction): string {
+  return t(LONG_PRESS_HINT_KEYS[action]);
+}
+
 export function resolveSubmitAccessibilityLabel(input: {
   submitButtonAccessibilityLabel: string | undefined;
   canPressLoadingButton: boolean;
@@ -13,13 +28,11 @@ export function resolveSubmitAccessibilityLabel(input: {
 }): string {
   if (input.submitButtonAccessibilityLabel) return input.submitButtonAccessibilityLabel;
   if (input.canPressLoadingButton) return input.t("composer.input.interruptAgent");
-  if (input.defaultActionQueues) return input.t("composer.input.queueMessage");
+  if (input.defaultActionQueues) return sendActionText("queue", input.t);
   if (input.isAgentRunning) {
     const behavior =
       input.defaultSendBehavior === "queue" ? input.sendNowBehavior : input.defaultSendBehavior;
-    return input.t(
-      behavior === "steer" ? "composer.input.sendAndSteer" : "composer.input.sendAndInterrupt",
-    );
+    return sendActionText(behavior, input.t);
   }
   return input.t("composer.input.sendMessage");
 }
@@ -36,7 +49,7 @@ export function resolveSubmitAccessibilityHint(input: {
   t: TFunction;
 }): string | undefined {
   if (input.canPressLoadingButton || !input.alternateSendAction) return undefined;
-  return input.t(LONG_PRESS_HINT_KEYS[input.alternateSendAction]);
+  return longPressHint(input.alternateSendAction, input.t);
 }
 
 export function resolveVoiceAccessibilityLabel(input: {

@@ -34,10 +34,12 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { useSidebarWorkspacesList } from "@/hooks/use-sidebar-workspaces-list";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { firstAndMore } from "@/needs-you/command-steps";
-import { useAnswerFor } from "@/needs-you/send-every-chat";
+import type { SendPress } from "@/composer/send-to-chat";
+import { listAnsweredAgents, useAnswerFor } from "@/needs-you/send-every-chat";
 import { useNeedsYouChats, useOwnerTodos } from "@/needs-you/use-needs-you";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { listPicksToTake } from "@/questions/take-picks";
+import { useAnswersSend, type AnswersSendButton } from "@/questions/use-answers-send";
 import { KeyboardRoom } from "@/keyboard/shift";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { useHosts } from "@/runtime/host-runtime";
@@ -421,21 +423,31 @@ function BoardContent(): ReactElement {
     return false;
   }, [onTouch]);
 
-  const sendAndHide = useCallback(() => {
-    // The review empties chat by chat as the answers go, so it closes first.
-    if (useBoardPlace.getState().view.kind === "review") showRound();
-    void send(chats, replies, (questions) => {
-      const sent = new Map(useBoardPlace.getState().sent);
-      const answered = new Set(questions);
-      for (const chat of chats) {
-        const to = { chatKey: chat.key, waitingSince: chat.waitingSince };
-        for (const { key } of listBoardQuestions(chat)) if (answered.has(key)) sent.set(key, to);
-      }
-      setBoardSent(sent);
-      moveOnFromAnswered(chats, sent, wide);
-    });
-  }, [chats, replies, send, wide]);
-  const handleSend = useCallback(() => afterTyping(sendAndHide), [sendAndHide]);
+  const sendAndHide = useCallback(
+    (press: SendPress) => {
+      // The review empties chat by chat as the answers go, so it closes first.
+      if (useBoardPlace.getState().view.kind === "review") showRound();
+      void send(press, chats, replies, (questions) => {
+        const sent = new Map(useBoardPlace.getState().sent);
+        const answered = new Set(questions);
+        for (const chat of chats) {
+          const to = { chatKey: chat.key, waitingSince: chat.waitingSince };
+          for (const { key } of listBoardQuestions(chat)) if (answered.has(key)) sent.set(key, to);
+        }
+        setBoardSent(sent);
+        moveOnFromAnswered(chats, sent, wide);
+      });
+    },
+    [chats, replies, send, wide],
+  );
+  const sendButton = useAnswersSend({
+    chats: useMemo(
+      () => [...listAnsweredAgents(chats, answerFor), ...replies],
+      [answerFor, chats, replies],
+    ),
+    label: t("board.sendLabel", { answers: ready.answers, count: ready.chats }),
+    onSend: useCallback((press: SendPress) => afterTyping(() => sendAndHide(press)), [sendAndHide]),
+  });
   const handleBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
@@ -532,7 +544,7 @@ function BoardContent(): ReactElement {
               toSend={ready}
               leftReplies={leftReplies}
               sending={sending}
-              onSend={handleSend}
+              sendButton={sendButton}
               onBack={handleBack}
               onSettings={openSettings}
               onNewChat={handleNewChat}
@@ -561,10 +573,9 @@ function BoardContent(): ReactElement {
   const sendKey = (
     <SendKey
       answers={ready.answers}
-      chats={ready.chats}
       projects={ready.projects}
       sending={sending}
-      onPress={handleSend}
+      sendButton={sendButton}
       phone={phone}
     />
   );
@@ -828,17 +839,15 @@ function BoardStrip({
  */
 function SendKey({
   answers,
-  chats,
   projects,
   sending,
-  onPress,
+  sendButton,
   phone,
 }: {
   answers: number;
-  chats: number;
   projects: number;
   sending: boolean;
-  onPress: () => void;
+  sendButton: AnswersSendButton;
   /** Upright; else on its side, in the thin strip. */
   phone: boolean;
 }): ReactElement {
@@ -871,10 +880,10 @@ function SendKey({
         tone="lit"
         lamp="off"
         disabled={!lit || sending}
-        onPress={onPress}
+        {...sendButton}
         style={phone ? styles.sendPhone : styles.sendLow}
         testID="board-send"
-        accessibilityLabel={sending ? undefined : t("board.sendLabel", { answers, count: chats })}
+        accessibilityLabel={sending ? undefined : sendButton.accessibilityLabel}
       />
     </>
   );

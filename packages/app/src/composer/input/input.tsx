@@ -67,7 +67,6 @@ import MicOff from "lucide-react-native/icons/mic-off";
 import CornerDownLeft from "lucide-react-native/icons/corner-down-left";
 import Plus from "lucide-react-native/icons/plus";
 import Square from "lucide-react-native/icons/square";
-import * as Haptics from "expo-haptics";
 import { awaitsDictationDecision, type DictationTarget, type DictationStatus } from "@/dictation";
 import { useDictation } from "@/hooks/use-dictation";
 import { hasFinePointer, usePointerCapabilities } from "@/hooks/pointer-capabilities";
@@ -96,8 +95,7 @@ import {
 import { useIosHardwareKeyboardSubmit } from "@/hooks/use-ios-hardware-keyboard-submit";
 import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
-import { getIsElectron, isNative, isWeb } from "@/constants/platform";
-import { supportsTouchHaptics } from "@/constants/touch-timing";
+import { getIsElectron, isWeb } from "@/constants/platform";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useKeepMessageBoxInView } from "@/composer/dock";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
@@ -106,6 +104,7 @@ import { RenderProfile } from "@/utils/render-profiler";
 import { ComposerInputPresentation } from "./presentation";
 import { ComposerResizeGrip } from "./resize-grip";
 import { MIN_INPUT_HEIGHT, useComposerInputHeight } from "./use-input-height";
+import { useSendPresses } from "./use-send-presses";
 import type { SendTapHandlers } from "./use-send-tap-guard";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { onOwnLines } from "@/composer/insert-text";
@@ -2029,25 +2028,20 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const alternateSendAction = resolveAlternateSendAction(sendActionContext);
 
-    const handleLongPressSend = useStableEvent((event: GestureResponderEvent) => {
-      if (sendTapGuard?.allowsSend() === false) return;
-      if (alternateSendAction && supportsTouchHaptics) {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      }
-      sendTapGuard?.sentByLongPress();
-      pressSend(handleAlternateSendAction, event);
+    const handleSendTap = useCallback(
+      (event: GestureResponderEvent) => pressSend(handleDefaultSendAction, event),
+      [handleDefaultSendAction, pressSend],
+    );
+    const handleSendHold = useCallback(
+      (event: GestureResponderEvent) => pressSend(handleAlternateSendAction, event),
+      [handleAlternateSendAction, pressSend],
+    );
+    const { onPress: handleSendPress, onLongPress: handleLongPressSend } = useSendPresses({
+      guard: sendTapGuard,
+      holdDiffers: alternateSendAction !== null,
+      onTap: handleSendTap,
+      onHold: handleSendHold,
     });
-
-    // The button only. Enter leaves no finger over the button that takes the place of Send.
-    const handleSendPress = useMemo(() => {
-      const press = (event: GestureResponderEvent) => {
-        if (sendTapGuard?.allowsSend() === false) return;
-        sendTapGuard?.sent();
-        pressSend(handleDefaultSendAction, event);
-      };
-      // A phone's keyboard may put words back in the box between the two taps of a double tap.
-      return isNative && sendTapGuard ? sendTapGuard.guardPress(press) : press;
-    }, [handleDefaultSendAction, pressSend, sendTapGuard]);
 
     const handlePaste = useComposerPaste({
       documentKey: textReplacement.documentKey,

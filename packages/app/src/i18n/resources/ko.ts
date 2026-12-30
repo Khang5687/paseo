@@ -3852,6 +3852,8 @@ export const ko: TranslationResources = {
     summary: "{{total}}개 중 {{answered}}개 답변 · 건너뛴 질문은 남습니다",
     send_one: "답변 {{count}}개 보내기",
     send_other: "답변 {{count}}개 보내기",
+    queued_one: "채팅 {{count}}개의 대기열에서 기다립니다",
+    queued_other: "채팅 {{count}}개의 대기열에서 기다립니다",
     sent_one: "채팅 {{count}}개에 보냈습니다",
     sent_other: "채팅 {{count}}개에 보냈습니다",
     sendFailed: "{{title}}에 보내지 못했습니다",
@@ -3896,6 +3898,7 @@ export const ko: TranslationResources = {
       show: "채팅 옆에 표시",
     },
     peek: {
+      queued: "✓ “{{answer}}” 대기열에 있음. 이 턴이 끝나면 에이전트가 받습니다.",
       sent: "✓ “{{answer}}” 보냄. 다시 작업 중입니다.",
       more_one: "{{count}}개 더 응답 필요",
       more_other: "{{count}}개 더 응답 필요",

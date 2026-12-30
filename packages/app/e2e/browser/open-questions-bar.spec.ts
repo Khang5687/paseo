@@ -2,6 +2,14 @@ import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { expect, test, type Page } from "../support/fixtures";
 import { primeAdditionalPage } from "../support/helpers/archive-tab";
 import { composerLocator, expectComposerText } from "../support/helpers/composer";
+import {
+  cancelQueuedMessage,
+  expectDeliveredOnce,
+  expectQueued,
+  expectQueueEmpty,
+  openQueue,
+  sendQueuedMessageNow,
+} from "../support/helpers/composer-queue";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { waitForSettledRow } from "../support/helpers/sheet-layout";
 
@@ -262,6 +270,74 @@ test.describe("phone width, more room for an answer", () => {
         30_000,
       );
       await expect(pill).toContainText("2 open questions");
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+});
+
+test.describe("phone width, while the agent works", () => {
+  test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
+
+  test("a tap on Send queues the answers and a hold sends them now, as his Send setting says", async ({
+    page,
+  }) => {
+    const workspace = await seedMockAgentWorkspace({
+      repoPrefix: "open-questions-queue-",
+      title: "Questions bar",
+      initialPrompt: "Plan the sidebar.",
+      model: "one-minute-stream",
+      featureValues: { mockAssistantResponses: [QUESTIONS_REPLY] },
+    });
+    try {
+      await workspace.client.waitForFinish(workspace.agentId, 30_000);
+      await workspace.client.sendAgentMessage(workspace.agentId, "Go on with the rail.");
+      await page.addInitScript(() =>
+        localStorage.setItem(
+          "@paseo:app-settings",
+          JSON.stringify({ sendBehavior: "queue", alternateSendBehavior: "steer" }),
+        ),
+      );
+      await openAgentRoute(page, workspace);
+      const pill = page.getByTestId("open-questions-pill");
+      await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
+      const send = page.getByTestId("open-questions-send");
+
+      await tapQuestionsPill(page);
+      await page.getByTestId("open-question-Q100-pick").tap();
+      await expect(send).toHaveAccessibleName("Send 1 answer. Queue message");
+      await send.tap();
+      await expect(page.getByTestId("open-question-Q100")).toHaveCount(0);
+      await expect(page.getByTestId("open-question-Q101")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(pill).toContainText("2 open questions");
+      await expectQueued(page, "Q100 (Strip icons)");
+      await openQueue(page);
+      await page.screenshot({ path: test.info().outputPath("queued-answers.png") });
+
+      // He takes it back: the card is there again, with its answer.
+      await cancelQueuedMessage(page, "Q100 (Strip icons)");
+      await expectQueueEmpty(page);
+      await expect(pill).toContainText("1 answer not sent · 3 open questions");
+      await expect(page.getByTestId("user-message").filter({ hasText: "Q100 (" })).toHaveCount(0);
+
+      await tapQuestionsPill(page);
+      await send.click({ delay: 900 });
+      await expectDeliveredOnce(page, "Q100 (Strip icons)");
+      await expect(page.getByTestId("open-question-Q100")).toHaveCount(0);
+
+      await page.getByTestId("open-question-Q101-pick").tap();
+      await send.tap();
+      await expect(page.getByTestId("open-question-Q101")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(pill).toContainText("1 open question");
+      await sendQueuedMessageNow(page, "Q101 (Needs you icon)");
+      await expectDeliveredOnce(page, "Q101 (Needs you icon)");
+      await workspace.client.waitForAgentUpsert(
+        workspace.agentId,
+        (snapshot) => openLabels(snapshot) === "Q104",
+        30_000,
+      );
     } finally {
       await workspace.cleanup();
     }

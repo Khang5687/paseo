@@ -7,15 +7,15 @@ import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/
 import { PermissionRequestCard } from "@/agent-stream/view";
 import { Button } from "@/components/ui/button";
 import { MenuTextField } from "@/components/ui/menu";
-import { resolveSendNowBehavior } from "@/composer/input/state";
+import type { SendPress } from "@/composer/send-to-chat";
 import { goesOutText } from "@/hosts/goes-out-text";
 import { useToast } from "@/contexts/toast-context";
-import { useAppSettings } from "@/hooks/use-settings";
 import { answerParts } from "@/questions/answer-message";
 import { answerKey } from "@/questions/answer-store";
 import { useAnswersInMessageBox } from "@/questions/in-message-box";
 import { questionHeading } from "@/questions/question-card";
 import { sendQuestionAnswers } from "@/questions/send-answers";
+import { useAnswersSend } from "@/questions/use-answers-send";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { recordTap } from "@/usage-store/taps";
 import { firstAndMore } from "./command-steps";
@@ -186,7 +186,6 @@ function PeekQuestion({
 }): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
-  const { settings } = useAppSettings();
   const { chat, agentId, question } = target;
   const typedRef = useRef("");
   const [typed, setTyped] = useState(false);
@@ -195,7 +194,7 @@ function PeekQuestion({
   const pickText = question.pick ? stripMarkdownToText(question.pick).trim() : null;
 
   const send = useCallback(
-    (answer: Omit<AgentQuestionAnswer, "updatedAt">) => {
+    (answer: Omit<AgentQuestionAnswer, "updatedAt">, press: SendPress) => {
       recordTap("needs_you_answer");
       setSending(true);
       onSending();
@@ -205,13 +204,13 @@ function PeekQuestion({
         agentId,
         questions: [question],
         answerFor: () => full,
-        activeTurnBehavior: resolveSendNowBehavior(settings),
+        press,
       })
         .then((outcome) => {
-          if (outcome === "sent") {
+          if (outcome === "sent" || outcome === "queued") {
             const shown = answerParts(question, answer, t);
             const lines = [shown.answer, shown.added].filter(Boolean).join("\n");
-            onSent(t("needsYou.peek.sent", { answer: lines }));
+            onSent(t(`needsYou.peek.${outcome}`, { answer: lines }));
           }
           if (outcome === "waiting") onSent(goesOutText(t, chat.serverId));
           return outcome;
@@ -219,20 +218,30 @@ function PeekQuestion({
         .catch(() => toast.error(t("needsYou.sendFailed", { title: chat.title })))
         .finally(() => setSending(false));
     },
-    [agentId, chat.serverId, chat.title, onSending, onSent, question, settings, t, toast],
+    [agentId, chat.serverId, chat.title, onSending, onSent, question, t, toast],
   );
-  const handlePick = useCallback(
-    () => send({ pick: true, text: typedRef.current.trim(), files: [] }),
-    [send],
-  );
+  const chats = useMemo(() => [{ serverId: chat.serverId, agentId }], [agentId, chat.serverId]);
+  const pickButton = useAnswersSend({
+    chats,
+    label: `${t("questions.myPick")} ${pickText}`,
+    onSend: useCallback(
+      (press: SendPress) => send({ pick: true, text: typedRef.current.trim(), files: [] }, press),
+      [send],
+    ),
+  });
   const handleChangeText = useCallback((text: string) => {
     typedRef.current = text;
     setTyped(text.trim().length > 0);
   }, []);
-  const handleSendText = useCallback(() => {
-    const text = typedRef.current.trim();
-    if (text) send({ pick: false, text, files: [] });
-  }, [send]);
+  const sendText = useCallback(
+    (press: SendPress) => {
+      const text = typedRef.current.trim();
+      if (text) send({ pick: false, text, files: [] }, press);
+    },
+    [send],
+  );
+  const handleEnter = useCallback(() => sendText("tap"), [sendText]);
+  const sendButton = useAnswersSend({ chats, label: t("needsYou.peek.send"), onSend: sendText });
 
   return (
     <View style={styles.question}>
@@ -247,7 +256,7 @@ function PeekQuestion({
           variant="secondary"
           size="sm"
           disabled={sending}
-          onPress={handlePick}
+          {...pickButton}
           testID={`${testID}-pick`}
         >
           {`➡️ ${t("questions.myPick")} ${pickText}`}
@@ -257,7 +266,7 @@ function PeekQuestion({
         <View style={styles.ownField}>
           <MenuTextField
             onChangeText={handleChangeText}
-            onSubmitEditing={handleSendText}
+            onSubmitEditing={handleEnter}
             placeholder={t("questions.ownPlaceholder")}
             editable={!sending}
             testID={`${testID}-text`}
@@ -268,7 +277,7 @@ function PeekQuestion({
           size="sm"
           disabled={!typed}
           loading={sending}
-          onPress={handleSendText}
+          {...sendButton}
           testID={`${testID}-send`}
         >
           {t("needsYou.peek.send")}

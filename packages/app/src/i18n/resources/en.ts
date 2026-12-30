@@ -3845,6 +3845,8 @@ export const en = {
     summary: "{{answered}} of {{total}} answered · skipped ones stay",
     send_one: "Send {{count}} answer",
     send_other: "Send {{count}} answers",
+    queued_one: "Waits in the queue of {{count}} chat",
+    queued_other: "Waits in the queue of {{count}} chats",
     sent_one: "Sent to {{count}} chat",
     sent_other: "Sent to {{count}} chats",
     sendFailed: "Could not send to {{title}}",
@@ -3889,6 +3891,7 @@ export const en = {
       show: "Show beside chats",
     },
     peek: {
+      queued: "✓ “{{answer}}” waits in the queue. The agent gets it when this turn ends.",
       sent: "✓ Sent “{{answer}}”. It is working again.",
       more_one: "{{count}} more needs you",
       more_other: "{{count}} more need you",

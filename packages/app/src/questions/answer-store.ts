@@ -339,6 +339,27 @@ export function clearQuestionAnswers(input: {
   });
 }
 
+/**
+ * The host took a message with these answers. The agent has it: this device's copies go. It waits
+ * in the agent's queue: they stay behind the cards, which are away until he takes the message back
+ * or the agent gets it.
+ */
+export function settleSentAnswers(input: {
+  serverId: string;
+  agentId: string;
+  questionIds: readonly string[];
+  isQueued: boolean;
+}): void {
+  const { serverId, agentId, isQueued } = input;
+  // COMPAT(questionQueued): an older host leaves the cards standing, so their answers go now.
+  const marksQueued = selectHostFeature(useSessionStore.getState(), serverId, "questionQueued");
+  if (isQueued && marksQueued) return;
+  const questionIds = input.questionIds.filter(
+    (questionId) => !findOpenQuestion(serverId, agentId, questionId)?.queued,
+  );
+  clearQuestionAnswers({ serverId, agentId, questionIds });
+}
+
 // Typing writes on every key; the host gets the answer once the typing pauses.
 function schedulePush(serverId: string, agentId: string, questionId: string): void {
   const key = answerKey(serverId, agentId, questionId);

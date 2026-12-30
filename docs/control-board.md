@@ -203,6 +203,9 @@ shows. A SEND from the review brings the round back at once, and the answers it 
 cards until the whole SEND is over (`holdSendingAnswers` in `model.ts`): each message clears this
 device's answers as it goes, so the review would empty and the cards open again in between.
 
+A tap and a hold on SEND do in each chat what they do on its message box's Send, for answers and for
+READY replies ([docs/questions.md](questions.md#a-tap-and-a-hold-on-send)).
+
 ## READY
 
 The third count, with an amber lamp: chats that finished and are unread (workspace status

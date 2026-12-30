@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import Settings from "lucide-react-native/icons/settings";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import type { AnswersSendButton } from "@/questions/use-answers-send";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { useSessionStore } from "@/stores/session-store";
 import type { IdleKey } from "../catch-up";
@@ -142,7 +143,7 @@ export function ListPanel({
   onNewChat,
   onReview,
   onScript,
-  onSend,
+  sendButton,
 }: {
   lists: BoardLists;
   answerFor: AnswerFor;
@@ -164,7 +165,7 @@ export function ListPanel({
   onNewChat: () => void;
   onReview: () => void;
   onScript: (key: string) => void;
-  onSend: () => void;
+  sendButton: AnswersSendButton;
 }): ReactElement {
   const { t } = useTranslation();
   const tab = useBoardPlace((state) => state.tab);
@@ -260,13 +261,9 @@ export function ListPanel({
             label={t(sending ? "settings.notifications.sending" : "board.send")}
             tone="lit"
             disabled={!lit || sending}
-            onPress={onSend}
+            {...sendButton}
             style={styles.send}
-            accessibilityLabel={
-              sending
-                ? undefined
-                : t("board.sendLabel", { answers: toSend.answers, count: toSend.chats })
-            }
+            accessibilityLabel={sending ? undefined : sendButton.accessibilityLabel}
             testID="board-send"
           />
         </View>
