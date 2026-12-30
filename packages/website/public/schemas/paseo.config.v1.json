@@ -1362,7 +1362,7 @@
                 },
                 "provider": {
                   "type": "string",
-                  "const": "mistral"
+                  "enum": ["mistral", "omp"]
                 },
                 "model": {
                   "type": "string",

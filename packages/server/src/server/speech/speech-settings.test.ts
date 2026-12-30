@@ -194,34 +194,34 @@ describe("speech settings with dictation following voice mode", () => {
 });
 
 describe("speech settings for word cleanup", () => {
-  test("cleanup is on with the picked model by default, and says whether the key is set, never the key", () => {
+  test("cleanup defaults to the OMP subscription and reports OMP executable availability", () => {
     const persisted = PersistedConfigSchema.parse({});
 
-    const withKey = readSpeechSettings(persisted, { MISTRAL_VIBE_API_KEY: "mistral-secret" });
-    const withoutKey = readSpeechSettings(persisted, { MISTRAL_VIBE_API_KEY: "  " });
+    const available = readSpeechSettings(persisted, {}, { cleanupAvailable: true });
+    const unavailable = readSpeechSettings(persisted, {}, { cleanupAvailable: false });
 
-    expect(withKey.features.voiceMode.cleanup).toEqual({
+    expect(available.features.voiceMode.cleanup).toEqual({
       enabled: true,
-      provider: "mistral",
-      model: "mistral-medium-2604",
+      provider: "mistral-subscription",
+      model: "mistral-subscription/zai-glm-5-3",
       timeoutMs: 5000,
       hasApiKey: true,
     });
-    expect(JSON.stringify(withKey)).not.toContain("mistral-secret");
-    expect(withoutKey.features.voiceMode.cleanup?.hasApiKey).toBe(false);
+    expect(unavailable.features.voiceMode.cleanup?.hasApiKey).toBe(false);
+    // Direct reads without startup wiring stay permissive; production always passes the value.
+    expect(readSpeechSettings(persisted, {}).features.voiceMode.cleanup?.hasApiKey).toBe(true);
   });
 
-  test("cleanup sends the key that the settings report", () => {
+  test("cleanup availability comes from the settings owner, not provider keys", () => {
     const owner = createSpeechSettingsOwner({
       paseoHome: "/tmp/paseo-home",
-      env: { MISTRAL_VIBE_API_KEY: "test-key-2" },
+      env: { MISTRAL_VIBE_API_KEY: "mistral-secret" },
       speechService: { reconfigure: vi.fn() },
+      cleanupAvailable: false,
     });
-
-    expect(owner.read(PersistedConfigSchema.parse({})).features.voiceMode.cleanup?.hasApiKey).toBe(
-      true,
+    expect(owner.read(PersistedConfigSchema.parse({})).features.voiceMode.cleanup).toEqual(
+      expect.objectContaining({ hasApiKey: false }),
     );
-    expect(owner.cleanupApiKey()).toBe("test-key-2");
   });
 
   test("turning cleanup off keeps its other fields, and a timeout out of range is refused", () => {

@@ -136,6 +136,7 @@ import type { MistralSttSiteConfigs } from "./speech/providers/mistral/stt-confi
 import type { RequestedSpeechProviders } from "./speech/speech-types.js";
 import { createSpeechService, type SpeechService } from "./speech/speech-runtime.js";
 import { createSpeechSettingsOwner } from "./speech/speech-settings.js";
+import { createOmpAuthGateway, resolveOmpExecutable } from "./session/voice/omp-auth-gateway.js";
 import { AgentManager } from "./agent/agent-manager.js";
 import { AskAgentThreads, type AskThreadSettings } from "./agent/ask-agent.js";
 import { AgentProjector } from "./agent/agent-projections.js";
@@ -812,6 +813,16 @@ async function assemblePaseoDaemon({
       speechConfig: config.speech,
     });
   logger.info({ elapsed: elapsed() }, "Speech service created");
+  const startupEnv = resolveReloadEnv(config);
+  // `process.env` is what every child gets: PATH and HOME are there and the private names are gone.
+  // `startupEnv` is neither: it holds only Paseo's own settings and the speech keys.
+  const ompExecutable = await resolveOmpExecutable(process.env);
+  const ompAuthGateway = createOmpAuthGateway({
+    paseoHome: config.paseoHome,
+    env: process.env,
+    resolveCommand: async () => ompExecutable,
+    logger: logger.child({ component: "omp-auth-gateway" }),
+  });
   const relayLocks = resolveRelayLocks(
     resolveRelayLaunchSources(resolveReloadEnv(config), config.configReload?.cli),
   );
@@ -820,8 +831,9 @@ async function assemblePaseoDaemon({
     startupPersisted: config.configReload?.startupPersisted,
     speech: createSpeechSettingsOwner({
       paseoHome: config.paseoHome,
-      env: resolveReloadEnv(config),
+      env: startupEnv,
       speechService,
+      cleanupAvailable: ompExecutable !== null,
     }),
     reloadSource: {
       resolve: (persisted) => {
@@ -2734,6 +2746,7 @@ async function assemblePaseoDaemon({
                 fileDevices,
                 workspaceFileObserver,
                 projectConfigStore,
+                ompAuthGateway,
                 database,
               },
               workspaceAutoName,

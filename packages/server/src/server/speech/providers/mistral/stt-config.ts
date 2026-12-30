@@ -1,7 +1,7 @@
 import type { PersistedConfig } from "../../../persisted-config.js";
-import { MISTRAL_API_KEY_ENV } from "../../../session/voice/voice-cleanup.js";
 import type { RequestedSpeechProviders } from "../../speech-types.js";
 import { buildSttKeyterms } from "../cloud/keyterms.js";
+import { MISTRAL_API_KEY_ENV } from "./tts-config.js";
 
 export const DEFAULT_MISTRAL_STT_MODEL = "voxtral-mini-transcribe-realtime-3-1";
 export const MISTRAL_REALTIME_BASE_URL = "wss://api.mistral.ai";
@@ -28,7 +28,7 @@ export interface MistralSttSiteConfigs {
 }
 
 /**
- * Voxtral takes the key the word cleanup uses. Without it a site set to Mistral gets no config,
+ * Without the Mistral key a site set to Mistral gets no config,
  * and the local model hears alone.
  */
 export function resolveMistralSttConfig(params: {

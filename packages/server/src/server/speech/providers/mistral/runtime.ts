@@ -1,13 +1,12 @@
 import type { Logger } from "pino";
 
-import { MISTRAL_API_KEY_ENV } from "../../../session/voice/voice-cleanup.js";
 import type { SpeechToTextProvider, TextToSpeechProvider } from "../../speech-provider.js";
 import type { RequestedSpeechProviders } from "../../speech-types.js";
 import { CloudWithLocalFallbackStt } from "../cloud/fallback-stt.js";
 import { CloudWithLocalFallbackTts } from "../cloud/fallback-tts.js";
 import { MistralRealtimeSTT } from "./realtime-stt.js";
 import type { MistralSttConfig } from "./stt-config.js";
-import type { MistralTtsConfig } from "./tts-config.js";
+import { MISTRAL_API_KEY_ENV, type MistralTtsConfig } from "./tts-config.js";
 import { MistralTTS } from "./tts.js";
 
 /**

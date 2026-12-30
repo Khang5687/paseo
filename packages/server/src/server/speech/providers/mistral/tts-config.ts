@@ -1,9 +1,10 @@
 import { DEFAULT_MISTRAL_TTS_VOICE } from "@getpaseo/protocol/speech/rpc-schemas";
 
 import type { PersistedConfig } from "../../../persisted-config.js";
-import { MISTRAL_API_KEY_ENV } from "../../../session/voice/voice-cleanup.js";
 import type { RequestedSpeechProviders } from "../../speech-types.js";
 
+/** The env var the daemon reads the Voxtral key from; nothing else holds it. */
+export const MISTRAL_API_KEY_ENV = "MISTRAL_VIBE_API_KEY";
 export const DEFAULT_MISTRAL_TTS_MODEL = "voxtral-mini-tts-3-1";
 export const MISTRAL_API_BASE_URL = "https://api.mistral.ai/v1/";
 
@@ -15,10 +16,7 @@ export interface MistralTtsConfig {
   baseUrl: string;
 }
 
-/**
- * Voxtral takes the key the word cleanup uses. Without it this returns undefined and voice
- * read-back uses the local voice.
- */
+/** Without the Mistral key this returns undefined and voice read-back uses the local voice. */
 export function resolveMistralTtsConfig(params: {
   env: NodeJS.ProcessEnv;
   persisted: PersistedConfig;
