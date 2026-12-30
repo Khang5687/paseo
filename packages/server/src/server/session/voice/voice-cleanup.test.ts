@@ -46,6 +46,8 @@ class MemoryTraceStore implements VoiceTraceStore {
 interface FakeReply {
   content?: string;
   status?: number;
+  /** The gateway's `error.message`, for a refused request. */
+  refusal?: string;
   error?: Error;
 }
 
@@ -60,7 +62,9 @@ class FakeGateway implements OmpAuthGateway {
     if (reply.error) throw reply.error;
     return {
       status: reply.status ?? 200,
-      body: { choices: [{ message: { role: "assistant", content: reply.content } }] },
+      body: reply.refusal
+        ? { error: { message: reply.refusal, type: "upstream_error" } }
+        : { choices: [{ message: { role: "assistant", content: reply.content } }] },
     };
   }
 
@@ -230,6 +234,17 @@ describe("MistralVoiceCleanup", () => {
 
     expect(text).toBe(VIETNAMESE_RAW);
     expect(store.only("cleanup.failed")).toMatchObject({ reason: "http 401" });
+  });
+
+  test("the trace names the provider's own reason, which the gateway hides behind 502", async () => {
+    answer({ status: 502, refusal: "402 Please resolve your last payment failure" });
+
+    const text = await createCleanup().clean({ text: VIETNAMESE_RAW, context: {}, trace });
+
+    expect(text).toBe(VIETNAMESE_RAW);
+    expect(store.only("cleanup.failed")).toMatchObject({
+      reason: "http 502: 402 Please resolve your last payment failure",
+    });
   });
 
   test("an OMP route failure sends the raw words", async () => {

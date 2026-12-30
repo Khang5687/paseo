@@ -187,6 +187,14 @@ function readCompletionText(body: unknown): string | null {
     .join("");
 }
 
+/** The gateway answers 502 for any provider refusal; the provider's own reason is in the body. */
+function describeRefusal({ status, body }: { status: number; body: unknown }): string {
+  const message = (body as { error?: { message?: unknown } } | null)?.error?.message;
+  return typeof message === "string" && message
+    ? `http ${status}: ${message.slice(0, 200)}`
+    : `http ${status}`;
+}
+
 class CleanupFailure extends Error {}
 
 export class MistralVoiceCleanup implements SpokenTextCleaner {
@@ -278,7 +286,7 @@ export class MistralVoiceCleanup implements SpokenTextCleaner {
       { timeoutMs: settings.timeoutMs },
     );
     if (response.status < 200 || response.status >= 300) {
-      throw new CleanupFailure(`http ${response.status}`);
+      throw new CleanupFailure(describeRefusal(response));
     }
     const output = readCompletionText(response.body);
     if (output === null) throw new CleanupFailure("no text in the reply");
