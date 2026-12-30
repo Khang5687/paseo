@@ -14,6 +14,7 @@ import { isNative } from "@/constants/platform";
 import { getAppSettings } from "@/hooks/use-settings";
 import {
   clearQuestionAnswers,
+  emptyQuestionAnswers,
   findQuestionsAnsweredIn,
   pushAnswersBeforeSend,
 } from "@/questions/answer-store";
@@ -274,7 +275,7 @@ async function settleAlone(
     if (result === "cancelled") return;
     useOutboxStore.getState().remove(id);
     if (questionIds) clearQuestionAnswers({ serverId, agentId, questionIds });
-    else clearAnswersInMessage(entry);
+    else emptyAnswersInMessage(entry);
   } catch (error) {
     createMessageSubmissionWriter(serverId).reject(agentId, id);
     box?.onReturned(error);
@@ -345,14 +346,14 @@ export async function sendThroughOutbox(
     return "returned";
   }
   useOutboxStore.getState().remove(entry.id);
-  if (!entry.questionIds) clearAnswersInMessage(entry);
+  if (!entry.questionIds) emptyAnswersInMessage(entry);
   return result;
 }
 
-/** The host has the answers he sent from the message box, so their cards need no copy. */
-function clearAnswersInMessage({ serverId, agentId, text }: OutboxEntry): void {
+/** The host has the answers he sent from the message box, so their cards offer them no more. */
+function emptyAnswersInMessage({ serverId, agentId, text }: OutboxEntry): void {
   const questionIds = findQuestionsAnsweredIn({ serverId, agentId }, text);
-  if (questionIds.length > 0) clearQuestionAnswers({ serverId, agentId, questionIds });
+  emptyQuestionAnswers({ serverId, agentId, questionIds });
 }
 
 /** Takes a message back. Does nothing once it left this device, for the host may have it. */

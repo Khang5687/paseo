@@ -17,7 +17,7 @@ import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { useSessionStore, type Agent } from "@/stores/session-store";
-import { answerFilesAsAttachments, isQuestionAnswered } from "./answer-message";
+import { answerFilesAsAttachments, hasUnsentAnswer, isQuestionAnswered } from "./answer-message";
 import {
   answerKey,
   readAnswerOnCard,
@@ -78,10 +78,10 @@ function ask(open: readonly AgentOpenQuestion[]) {
 const answer = (question: AgentOpenQuestion, given: Omit<AgentQuestionAnswer, "updatedAt">) =>
   saveQuestionAnswer({ ...chat, questionId: question.id, question, answer: given });
 
-const move = () =>
+const move = (open = questions) =>
   moveAnswersToMessageBox({
     ...chat,
-    questions,
+    questions: open,
     answerFor: (question) =>
       getAnswersInMessageBox().has(answerKey(serverId, agentId, question.id))
         ? undefined
@@ -197,9 +197,13 @@ describe("answers in the chat's message box", () => {
     expect(picks.map(({ question }) => question.id)).toEqual(["Q2", "Q3"]);
   });
 
-  it("stay away while the message goes, and the cards keep nothing once the host has it", async () => {
+  it.each([
+    ["as he moved it", (text: string) => text],
+    ["with its answer turned into a question", () => "Q1 (Title Q1) why? research it\n\n"],
+  ])("stay away while the message goes, and leave with it: %s", async (_case, change) => {
     const arrived = Promise.withResolvers<void>();
     const sent: string[] = [];
+    const saved = vi.fn(async () => {});
     runtime.client = {
       isConnected: true,
       getLastServerInfoMessage: () => null,
@@ -207,10 +211,13 @@ describe("answers in the chat's message box", () => {
         sent.push(message);
         return arrived.promise;
       },
+      setAgentQuestionAnswer: saved,
     };
-    answer(first, { pick: false, text: "blue" });
-    await move();
-    write(`${box()?.text}And make it fast.`);
+    // The host has its own copy, which stays while the question is open.
+    const asked = [{ ...first, answer: { pick: false, text: "blue", updatedAt: Date.now() } }];
+    ask(asked);
+    await move(asked);
+    write(`${change(box()?.text ?? "")}And make it fast.`);
     const sending = sendBox();
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(inBox()).toEqual([]);
@@ -220,8 +227,16 @@ describe("answers in the chat's message box", () => {
     await sending;
     // The agent can keep the question open; the answer it got is not offered again.
     expect(getQuestionsOnTheWay().size).toBe(0);
-    expect(readAnswerOnCard({ ...chat, question: first })).toBeUndefined();
-    expect(sent[0]).toContain("Q1 (Title Q1) blue\n\nAnd make it fast.");
+    expect(hasUnsentAnswer(readAnswerOnCard({ ...chat, question: asked[0] }))).toBe(false);
+    await vi.waitFor(() =>
+      expect(saved).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          questionId: "Q1",
+          answer: expect.objectContaining({ pick: false, text: "" }),
+        }),
+      ),
+    );
+    expect(sent[0]).toContain("\n\nAnd make it fast.");
   });
 
   it("words he spoke are not put there again when their question closes", async () => {

@@ -339,6 +339,25 @@ export function clearQuestionAnswers(input: {
   });
 }
 
+/**
+ * A message from the box used up these answers, whatever he made of their lines there. Emptied and
+ * not only dropped: the host and his other devices have copies, and a question that stays open, or
+ * waits for a message in the agent's queue, would offer them again.
+ */
+export function emptyQuestionAnswers(input: {
+  serverId: string;
+  agentId: string;
+  questionIds: readonly string[];
+}): void {
+  const { serverId, agentId } = input;
+  for (const questionId of input.questionIds) {
+    const question = findOpenQuestion(serverId, agentId, questionId);
+    if (!question || !readAnswerOnCard({ serverId, agentId, question })) continue;
+    const answer = { pick: false, text: "", files: [] };
+    saveQuestionAnswer({ serverId, agentId, questionId, question, answer });
+  }
+}
+
 // Typing writes on every key; the host gets the answer once the typing pauses.
 function schedulePush(serverId: string, agentId: string, questionId: string): void {
   const key = answerKey(serverId, agentId, questionId);
