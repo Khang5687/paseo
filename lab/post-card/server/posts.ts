@@ -460,8 +460,9 @@ export class Posts {
   }
 
   private move(record: PostRecord, state: PostRecord["state"], error: string | null, tell: boolean): null {
-    // Before the record says so on disk: a crash in between does it again, under the same id.
-    if (state === "posted") this.keepEdit(record);
+    // Before the record says so on disk: a crash in between does it again, under the same id. Once: after he said that it
+    // is out, the agent may find it as well, and he may have deleted the saved texts in between.
+    if (state === "posted" && record.state !== "posted") this.keepEdit(record);
     Object.assign(record, { state, error, stateAt: this.options.now(), notice: null });
     if (tell && record.agentId) {
       record.notices += 1;

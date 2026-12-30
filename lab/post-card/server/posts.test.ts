@@ -27,7 +27,7 @@ function setup(dir = mkdtempSync(join(tmpdir(), "post-card-"))) {
           const { id, source, to, agentText, ownText } = JSON.parse(line) as OwnerEdit;
           return [id, source, to, agentText, ownText];
         });
-  return { dir: join(dir, "data"), learned, clock, start, kept, posts: start() };
+  return { dir: join(dir, "data"), learned, clock, start, kept, book, posts: start() };
 }
 
 const reply: NewPost = {
@@ -427,6 +427,20 @@ test("the words he changed are kept once, when the post is out for sure", () => 
   assert.equal(kept().length, 1);
   tap(next, own, "posted");
   assert.deepEqual(kept()[1], [`${own}-1`, "github", "issue 1", reply.text, "fixed, thx"]);
+});
+
+test("words he deleted do not come back when the agent finds the post as well", () => {
+  const { posts, kept, book } = setup();
+  const { id } = posts.ask(reply);
+  tap(posts, id, "post", { text: "yep they can" });
+  posts.take(id, "agent-1");
+  posts.failed(id, "agent-1", "the page hangs", true);
+  tap(posts, id, "posted");
+  assert.equal(kept().length, 1);
+  book.clear();
+  posts.done(id, "agent-1", "https://xdaforums.com/t/a.1/post-3", "yep they can", null);
+  assert.equal(posts.find(id)?.state, "posted");
+  assert.deepEqual(kept(), []);
 });
 
 test("nothing is kept of a post he left as it was, did not post, or switched off", () => {

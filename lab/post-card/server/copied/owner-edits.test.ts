@@ -65,6 +65,20 @@ test("half a line from a crash does not take the next one with it", (t) => {
   assert.equal(JSON.parse(readFileSync(file, "utf8").split("\n")[2] ?? "").id, "s3-1");
 });
 
+test("a text whose line a crash tore is saved when it comes again", (t) => {
+  const { book, dir, file } = setUp(t);
+  mkdirSync(dir, { recursive: true });
+  // Torn in the middle of his words, right after a brace of theirs.
+  writeFileSync(file, '{"id":"s1-1","at":"2027-01-14T05:00:00.000Z","source":"zalo","to":"Jordan","agentText":"{total}');
+  assert.equal(book.count(), 0);
+  book.add(edit);
+  book.add(edit);
+  assert.equal(book.count(), 1);
+  const [, line, ...rest] = readFileSync(file, "utf8").split("\n");
+  assert.equal(JSON.parse(line ?? "").ownText, edit.ownText);
+  assert.deepEqual(rest, [""]);
+});
+
 test("a failure is one line in the log without a word of the message", (t) => {
   const { root, book } = setUp(t);
   writeFileSync(join(root, "share"), "a file where the folder should be");
