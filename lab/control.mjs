@@ -319,7 +319,7 @@ async function learn({ variant, say, film, has, waitFor, back }) {
     await say("n5-yes-given");
     expectKept(4, "a post that is not out yet");
     const postId = asked.match(/\bpost ([\w-]+)/)?.[1] ?? asked.match(/[0-9a-f]{6,}/)?.[0];
-    const taken = command("take", postId);
+    const taken = command("take", postId, "--out", `/tmp/taken-${postId}`);
     writeFileSync("/tmp/page.txt", "Yes, it runs on the Note 8. I tested it there last week. Have fun");
     if (!taken.includes("Have fun")) console.log("take did not say his words");
     command("done", postId, "--link", "https://xdaforums.com/t/throwback32.4799999/post-1", "--read-back", "/tmp/page.txt");
