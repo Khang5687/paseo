@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       cases:
-        description: "all, or learn"
+        description: "all, learn, or none for the types and tests alone"
         default: all
         type: string
 permissions:
@@ -35,6 +35,7 @@ jobs:
         env:
           VARIANTS: ${{ inputs.sha }}
   phone:
+    if: inputs.cases != 'none'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
