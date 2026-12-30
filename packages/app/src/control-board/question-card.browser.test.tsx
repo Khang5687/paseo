@@ -17,6 +17,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { queryClient } from "@/data/query-client";
 import { questionKey, type NeedsYouChat } from "@/needs-you/model";
+import { showMessageBox } from "@/questions/message-box";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
+import { useSessionStore, type Agent } from "@/stores/session-store";
 import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { buildAnswerMessage } from "@/questions/answer-message";
 import {
@@ -28,6 +32,9 @@ import { addClosedQuestion, resetBoardPlace } from "./place-store";
 import { BoardQuestionCard } from "./question-card";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+// The message box loads the whole composer.
+vi.mock("@/questions/message-box", () => ({ showMessageBox: vi.fn() }));
 
 const SERVER_ID = "srv-card";
 const AGENT_ID = "agent-card";
@@ -374,6 +381,51 @@ describe("BoardQuestionCard", () => {
     act(() => find("board-question-Q1-change")?.click());
     expect(find("board-question-Q1-answered")).toBeNull();
     expect(find("board-question-Q1-text")).not.toBeNull();
+  });
+
+  it("adds his words to a pick, and Change takes the pick back and keeps them", () => {
+    mountCard();
+    act(() => find("board-question-Q1-pick")?.click());
+    act(() => find("board-question-Q1-add-words")?.click());
+    expect(document.activeElement).toBe(find("board-question-Q1-text"));
+    expect(find("board-question-Q1-pick")?.textContent).toContain("Pick taken");
+    typeWords("a darker one");
+    finish("Set");
+    const both = 'Q1 (Button color) go with the agent\'s pick "Blue", and in my own words: ';
+    expect(sent()).toBe(`${both}a darker one`);
+    const folded = find("board-question-Q1-answered")?.textContent;
+    expect(folded).toContain("Agent's pick: Blue");
+    expect(folded).toContain("You added: a darker one");
+
+    act(() => find("board-question-Q1-change")?.click());
+    expect((find("board-question-Q1-text") as HTMLTextAreaElement).value).toBe("a darker one");
+    finish("Set");
+    expect(sent()).toBe("Q1 (Button color) a darker one");
+  });
+
+  it("offers no keys while the answer stands in the chat's message box, only the way there", () => {
+    const agent = { id: AGENT_ID, serverId: SERVER_ID, openQuestions: [QUESTION] };
+    act(() => {
+      useSessionStore.getState().initializeSession(SERVER_ID, null);
+      useSessionStore
+        .getState()
+        .setAgents(SERVER_ID, new Map([[AGENT_ID, agent as unknown as Agent]]));
+      useDraftStore.getState().replaceDraftText({
+        draftKey: buildDraftStoreKey({ serverId: SERVER_ID, agentId: AGENT_ID }),
+        text: "Q1 (Button color) blue",
+      });
+    });
+    mountCard();
+    expect(find("board-question-Q1-in-box")).not.toBeNull();
+    expect(find("board-question-Q1-pick")).toBeNull();
+    expect(find("board-question-Q1-text")).toBeNull();
+    act(() => find("board-question-Q1-show-box")?.click());
+    expect(showMessageBox).toHaveBeenCalledWith(SERVER_ID, AGENT_ID);
+    act(() => {
+      useDraftStore.setState({ drafts: {} });
+      useSessionStore.getState().clearSession(SERVER_ID);
+    });
+    expect(find("board-question-Q1-pick")).not.toBeNull();
   });
 
   it("shows the pick as the agent's own, before and after he takes it", async () => {

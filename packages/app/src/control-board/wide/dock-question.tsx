@@ -1,18 +1,19 @@
 import type { ReactElement, ReactNode } from "react";
 import { Text } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { useTranslation } from "react-i18next";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type { AnswerFor } from "@/needs-you/model";
-import { Key } from "../keycap";
 import type { BoardQuestion } from "../model";
 import {
   ClosedNote,
+  InMessageBox,
   OwnWordsField,
   PickNote,
   QuestionBody,
   SetKeys,
+  TakePickKey,
   useQuestionAnswer,
+  type QuestionAnswering,
 } from "../question-card";
 import { DockAsk, dockText } from "./dock-frame";
 
@@ -33,7 +34,6 @@ export function QuestionDock({
   onEnter: () => void;
   onAnswered: () => void;
 }): ReactElement {
-  const { t } = useTranslation();
   const { agentId, question } = entry;
   const answering = useQuestionAnswer({
     serverId,
@@ -46,16 +46,10 @@ export function QuestionDock({
   });
   const keys = (
     <>
-      {question.pick && !answering.closed ? (
-        <Key
-          label={t("board.takePick")}
-          tone="lit"
-          onPress={answering.takePick}
-          testID={`${answering.testId}-pick`}
-        />
-      ) : null}
-      <OwnWordsField answering={answering} placeholder={t("board.ownWords")} style={styles.field} />
-      <SetKeys answering={answering} />
+      {answering.isInMessageBox ? <InMessageBox answering={answering} /> : null}
+      {answering.isInMessageBox ? null : (
+        <AnswerKeys answering={answering} hasPick={Boolean(question.pick)} />
+      )}
     </>
   );
   return (
@@ -65,6 +59,22 @@ export function QuestionDock({
       <ClosedNote answering={answering} />
       {question.pick ? <PickNote pick={question.pick} style={styles.pick} /> : null}
     </DockAsk>
+  );
+}
+
+function AnswerKeys({
+  answering,
+  hasPick,
+}: {
+  answering: QuestionAnswering;
+  hasPick: boolean;
+}): ReactElement {
+  return (
+    <>
+      {hasPick && !answering.closed ? <TakePickKey answering={answering} /> : null}
+      <OwnWordsField answering={answering} style={styles.field} />
+      <SetKeys answering={answering} />
+    </>
   );
 }
 

@@ -38,6 +38,7 @@ export function AnswerBox({
   question,
   isSpeaking,
   onSpoken,
+  opensToType,
   ...field
 }: {
   serverId: string;
@@ -47,6 +48,8 @@ export function AnswerBox({
   isSpeaking: boolean;
   /** Spoken words are in the answer. */
   onSpoken: () => void;
+  /** The box came up because he asked to write in it. */
+  opensToType: boolean;
 } & Omit<Parameters<typeof AnswerField>[0], "trailing" | "startsFocused">): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
@@ -54,8 +57,9 @@ export function AnswerBox({
   const { settings } = useAppSettings();
   const isReady = useIsDictationReady({ serverId });
   const [startError, setStartError] = useState<AudioCaptureStartFailure | null>(null);
-  // With a mouse the cursor comes back for Enter; by touch it would raise the keyboard.
-  const [returnsFocus, setReturnsFocus] = useState(false);
+  const [startsFocused, setStartsFocused] = useState<"no" | "if-free" | "always">(
+    opensToType ? "always" : "no",
+  );
   useEffect(() => void restoreSpokenAnswers(), []);
   // The recording is taller than the field, and so are the words that take its place.
   const placeRef = useRef<View>(null);
@@ -81,7 +85,8 @@ export function AnswerBox({
     }
     recordTap("voice_dictation_start");
     setStartError(null);
-    setReturnsFocus(hasFinePointer());
+    // With a mouse the cursor comes back for Enter; by touch it would raise the keyboard.
+    setStartsFocused(hasFinePointer() ? "if-free" : "no");
     // Android leaves it up, with nothing to type in, when the field with the cursor goes away.
     closeKeyboard();
     void startSpokenAnswer({ serverId, agentId, question, muteOutput }).then(setStartError);
@@ -111,7 +116,7 @@ export function AnswerBox({
             onLanded={onSpoken}
           />
         ) : (
-          <AnswerField {...field} trailing={mic} startsFocused={returnsFocus} />
+          <AnswerField {...field} trailing={mic} startsFocused={startsFocused} />
         )}
       </View>
       {startError && !isSpeaking ? (

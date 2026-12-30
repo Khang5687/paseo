@@ -89,7 +89,8 @@ const PUSHBACK = new RegExp(
 );
 const LABEL = /(?<![A-Za-z0-9])q(\d+)(?![A-Za-z0-9])/gi;
 const LEADING_PUNCTUATION = /^[\s*_:：,;.\-–—]+/;
-// What a card's "Go with pick" sends after the title: `go with the agent's pick "<its words>"`.
+// What a card's "Go with pick" sends after the title: `go with the agent's pick "<its words>"`, and
+// `, and in my own words: <his words>` behind it when he added some, which never reopen it.
 // Older apps, and apps talking to a host without `features.questionGoWithPick`, send
 // `yes: the agent's pick "<its words>"`, and apps before 2026-12-25 `yes: <its words>`.
 const PICK_ANSWER = /^(?:yes\s*:|go with the agent's pick ")/iu;

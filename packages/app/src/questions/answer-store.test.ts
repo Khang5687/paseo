@@ -16,7 +16,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { useSessionStore, type Agent } from "@/stores/session-store";
-import { answerOnCard, buildAnswerMessage, togglePick } from "./answer-message";
+import { answerInWords, answerOnCard, buildAnswerMessage, togglePick } from "./answer-message";
 import {
   answerKey,
   changeAnswerFiles,
@@ -182,17 +182,20 @@ describe("question answers on this device", () => {
         const target = { serverId, agentId, questionId: id, question: byId[id] };
         const shown = onCard(byId[id]);
         if (kind === "type") {
-          saveQuestionAnswer({ ...target, answer: { pick: false, text: this.text }, typing: true });
-          cards[id] = { state: "typing", text: this.text };
+          saveQuestionAnswer({ ...target, answer: answerInWords(shown, this.text), typing: true });
+          cards[id] = { state: card.state === "pick" ? "pick" : "typing", text: this.text };
         } else if (kind === "enter" && shown?.text) {
-          saveQuestionAnswer({ ...target, answer: { pick: false, text: shown.text } });
-          cards[id] = { ...card, state: "finished" };
+          saveQuestionAnswer({ ...target, answer: answerInWords(shown, shown.text) });
+          if (card.state !== "pick") cards[id] = { ...card, state: "finished" };
         } else if (kind === "leave") {
           stopTypingAnswer(answerKey(serverId, agentId, id));
           if (card.state === "typing") cards[id] = { ...card, state: "left" };
         } else if (kind === "pick") {
-          saveQuestionAnswer({ ...target, answer: togglePick(shown) });
-          cards[id] = { state: card.state === "pick" ? "empty" : "pick", text: "" };
+          const next = togglePick(shown);
+          saveQuestionAnswer({ ...target, answer: next, typing: next.draft });
+          // Without the pick, the words he added count as words he is typing.
+          const withoutPick = card.text ? "typing" : "empty";
+          cards[id] = { ...card, state: card.state === "pick" ? withoutPick : "pick" };
         } else if (kind === "attach") {
           const file = { id: "f", fileName: "a.png", mimeType: "image/png", size: 1, path: "/f" };
           changeAnswerFiles({ ...target, change: (files) => [...files, file] });
@@ -202,6 +205,10 @@ describe("question answers on this device", () => {
         );
         const message = buildAnswerMessage(asked, onCard, true);
         expect(message?.questionIds ?? []).toEqual(ready.map(([entry]) => entry));
+        const picked = ready.filter(([, { state }]) => state === "pick").map(([entry]) => entry);
+        expect(asked.filter((entry) => onCard(entry)?.pick).map(({ id: at }) => at)).toEqual(
+          picked,
+        );
         // Words he left are still on the card.
         for (const [entry, { text }] of Object.entries(cards)) {
           expect(onCard(byId[entry])?.text ?? "").toBe(text);

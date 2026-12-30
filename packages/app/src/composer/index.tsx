@@ -1638,11 +1638,13 @@ function ComposerContentImpl({
       textSource,
       setText: replaceUserInput,
       insertText: insertUserInput,
+      markSpoken: () => boundInput()?.markSpoken(),
       attachments,
       changeAttachments: setSelectedAttachments,
     }),
     [
       attachments,
+      boundInput,
       inputRevealed,
       insertUserInput,
       isComposerLocked,

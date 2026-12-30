@@ -42,9 +42,8 @@ export function CopyAnswersButton({
       disabled={disabled}
       leftIcon={copied ? Check : Copy}
       onPress={handleCopy}
+      accessibilityLabel={copied ? t("questions.copiedAnswers") : t("questions.copyAnswers")}
       testID={testID}
-    >
-      {copied ? t("questions.copiedAnswers") : t("questions.copyAnswers")}
-    </Button>
+    />
   );
 }

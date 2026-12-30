@@ -1298,7 +1298,8 @@ export type AgentQuestionAnswerFile = z.infer<typeof AgentQuestionAnswerFileSche
 
 /**
  * A half-written answer to one open question, kept on the daemon so every device shows it.
- * `pick` true means "go with the agent's pick"; otherwise `text` is the user's own answer. Files
+ * `pick` true means "go with the agent's pick", and `text` is then what the user adds to it (see
+ * `toKeptAnswer` for how the host keeps the two); otherwise `text` is the user's own answer. Files
  * go with either. An empty answer (no pick, text or files) is a cleared one; it keeps its
  * `updatedAt` so an older write from another device cannot bring it back. Last write wins on
  * `updatedAt` (epoch ms).

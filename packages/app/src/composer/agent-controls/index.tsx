@@ -2252,6 +2252,7 @@ export const AgentControls = memo(function AgentControls({
             insertText: composerInput.insertText,
             isRevealed: composerInput.isRevealed,
             focus: composerInput.focus,
+            markSpoken: composerInput.markSpoken,
           })
         : undefined,
     [composer, composerInput],

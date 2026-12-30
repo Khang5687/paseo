@@ -12,6 +12,7 @@ import {
   questionAnswerScopeKey,
   useQuestionAnswerStore,
 } from "@/questions/answer-store";
+import { useAnswersInMessageBox } from "@/questions/in-message-box";
 import { sendQuestionAnswers } from "@/questions/send-answers";
 import { recordTap } from "@/usage-store/taps";
 import { questionKey, type AnswerFor, type NeedsYouChat } from "./model";
@@ -20,18 +21,25 @@ import { questionKey, type AnswerFor, type NeedsYouChat } from "./model";
 // both read the same half answers and send the same messages, so an answer typed on one page
 // shows on the other and in the chat.
 
-/** The answer a card shows: this device's newer half answer, else the host's. */
+/**
+ * The answer a card shows: this device's newer half answer, else the host's. None while it stands
+ * in the chat's message box, which sends it.
+ */
 export function useAnswerFor(): AnswerFor {
   const local = useQuestionAnswerStore((state) => state.answers);
   const typing = useQuestionAnswerStore((state) => state.typing);
+  const inMessageBox = useAnswersInMessageBox();
   return useCallback(
-    (serverId, agentId, question) =>
-      answerOnCard(
+    (serverId, agentId, question) => {
+      const key = answerKey(serverId, agentId, question.id);
+      if (inMessageBox.has(key)) return undefined;
+      return answerOnCard(
         question,
         local[questionAnswerScopeKey(serverId, agentId)]?.[question.id],
-        answerKey(serverId, agentId, question.id) in typing,
-      ),
-    [local, typing],
+        key in typing,
+      );
+    },
+    [inMessageBox, local, typing],
   );
 }
 

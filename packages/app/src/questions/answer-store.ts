@@ -9,20 +9,25 @@ import {
   type AgentQuestionAnswerFile,
 } from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
+import { holdsAnswerLine, toKeptAnswer } from "@getpaseo/protocol/question-answer-line";
 import { answersThisWording, questionVersion } from "@getpaseo/protocol/question-version";
 import { isAnswerOnItsWay, useOutboxStore } from "@/composer/outbox/store";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { selectHostFeature } from "@/runtime/host-features";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
 import { useSessionStore } from "@/stores/session-store";
 import { appendTranscript } from "@/utils/append-transcript";
 import {
+  answerAfterChange,
   answerInWords,
   answerOnCard,
   MAX_ANSWER_FILES,
   resolveAnswer,
   type AnswerDraft,
 } from "./answer-message";
+import { hostReadsGoWithPick } from "./host-reads-go-with-pick";
 
 const ANSWER_STORE_VERSION = 1;
 /** An answer to a chat this device never opened again goes after this long. */
@@ -109,6 +114,30 @@ export function findOpenQuestion(
   );
 }
 
+/** The chat's open questions, by id, that a message with this text answers on a line of their own. */
+export function findQuestionsAnsweredIn(
+  { serverId, agentId }: { serverId: string; agentId: string },
+  text: string,
+): string[] {
+  const open = findAgent(serverId, agentId)?.openQuestions ?? [];
+  return open.flatMap((question) => (holdsAnswerLine(text, question) ? question.id : []));
+}
+
+/** The answer the question's card shows now. */
+export function readAnswerOnCard(input: {
+  serverId: string;
+  agentId: string;
+  question: AgentOpenQuestion;
+}): AgentQuestionAnswer | undefined {
+  const { serverId, agentId, question } = input;
+  const { answers, typing } = useQuestionAnswerStore.getState();
+  return answerOnCard(
+    question,
+    answers[questionAnswerScopeKey(serverId, agentId)]?.[question.id],
+    answerKey(serverId, agentId, question.id) in typing,
+  );
+}
+
 export function saveQuestionAnswer(input: {
   serverId: string;
   agentId: string;
@@ -116,10 +145,14 @@ export function saveQuestionAnswer(input: {
   answer: AnswerDraft;
   /** The question as the card showed it; without it, the wording this device holds now. */
   question?: AgentOpenQuestion;
-  /** Words still being typed: they count here while the card is up and stay a draft elsewhere. */
+  /**
+   * Words still being typed: they count here while the card is up and stay a draft elsewhere. With
+   * the pick taken they go with it, finished or not: the pick is an answer already.
+   */
   typing?: boolean;
 }): void {
   const { serverId, agentId, questionId, typing = false } = input;
+  const { draft: isDraft, ...given } = input.answer;
   const scope = questionAnswerScopeKey(serverId, agentId);
   const key = answerKey(serverId, agentId, questionId);
   const current = findOpenQuestion(serverId, agentId, questionId);
@@ -132,9 +165,9 @@ export function saveQuestionAnswer(input: {
       (current?.answer?.updatedAt ?? 0) + 1,
     );
     const answer: AgentQuestionAnswer = {
-      ...input.answer,
+      ...given,
       ...(question ? { questionVersion: questionVersion(question) } : {}),
-      ...(typing ? { draft: true } : {}),
+      ...((typing || isDraft) && !given.pick ? { draft: true } : {}),
       updatedAt,
     };
     return {
@@ -190,16 +223,13 @@ export function changeAnswerFiles(input: {
   const { serverId, agentId, questionId } = input;
   const question = findOpenQuestion(serverId, agentId, questionId);
   if (!question) return;
-  const { answers, typing } = useQuestionAnswerStore.getState();
-  const isTyping = answerKey(serverId, agentId, questionId) in typing;
-  const local = answers[questionAnswerScopeKey(serverId, agentId)]?.[questionId];
-  const answer = answerOnCard(question, local, isTyping);
+  const answer = readAnswerOnCard({ serverId, agentId, question });
   saveQuestionAnswer({
     serverId,
     agentId,
     questionId,
     question,
-    typing: isTyping,
+    typing: answerKey(serverId, agentId, questionId) in useQuestionAnswerStore.getState().typing,
     answer: {
       pick: answer?.pick ?? false,
       text: answer?.text ?? "",
@@ -210,10 +240,21 @@ export function changeAnswerFiles(input: {
   });
 }
 
+/** "Change" on an answered question: what he writes next is his whole answer, without the pick. */
+export function takePickBack(input: {
+  serverId: string;
+  agentId: string;
+  question: AgentOpenQuestion;
+}): void {
+  const answer = answerAfterChange(readAnswerOnCard(input));
+  if (answer) saveQuestionAnswer({ ...input, questionId: input.question.id, answer });
+}
+
 /**
- * Puts words he spoke behind the ones the answer holds now, in place of a pick. On a card he is
- * looking at (`typing`) they count like words he types; anywhere else, and on a question asked
- * again with new words since, they are a draft, because he has not read them there.
+ * Puts words he spoke behind the ones the answer holds now. On a card he is looking at (`typing`)
+ * they count like words he types, beside a pick he took. Anywhere else, and on a question asked
+ * again with new words since, they are a draft in place of a pick, because he has not read them
+ * there.
  */
 export function addSpokenWords(input: {
   serverId: string;
@@ -233,8 +274,8 @@ export function addSpokenWords(input: {
   const state = useQuestionAnswerStore.getState();
   const local = state.answers[questionAnswerScopeKey(serverId, agentId)]?.[questionId];
   const isTyping = answerKey(serverId, agentId, questionId) in state.typing;
-  const answer = current ? answerOnCard(current, local, isTyping) : local;
-  const text = appendTranscript(answer && !answer.pick ? answer.text : "", input.text);
+  const answer = current ? readAnswerOnCard({ serverId, agentId, question: current }) : local;
+  const text = appendTranscript(answer?.text ?? "", input.text);
   const typing = !isAskedAgain && (input.typing || isTyping);
   saveQuestionAnswer({
     serverId,
@@ -246,7 +287,7 @@ export function addSpokenWords(input: {
     answer: {
       ...answerInWords(answer, text),
       spoken: true,
-      ...(typing ? {} : { draft: true }),
+      ...(typing ? {} : { pick: false, draft: true }),
     },
   });
 }
@@ -328,8 +369,9 @@ async function pushAnswer(serverId: string, agentId: string, questionId: string)
   // The host refuses an answer to a wording it no longer asks; one too old for versions takes it.
   const question = findOpenQuestion(serverId, agentId, questionId);
   if (question && !answersThisWording(question, answer)) return;
+  const kept = question ? toKeptAnswer(question, answer, hostReadsGoWithPick(serverId)) : answer;
   try {
-    await connection.client.setAgentQuestionAnswer({ agentId, questionId, answer });
+    await connection.client.setAgentQuestionAnswer({ agentId, questionId, answer: kept });
   } catch (error) {
     console.warn("[questions] Failed to save answer", error);
   }
@@ -403,11 +445,24 @@ interface HostCopy {
 /** By `answerKey`: the copy of a spoken answer its host showed last. */
 const hostCopies = new Map<string, HostCopy>();
 
+/** The chat's message box, or a message on its way from there, has the words already. */
+function isInMessageOfHis(chat: { serverId: string; agentId: string }, words: string): boolean {
+  return (
+    useDraftStore.getState().getDraftInput(buildDraftStoreKey(chat))?.text.includes(words) ||
+    Object.values(useOutboxStore.getState().entries).some(
+      (entry) =>
+        entry.serverId === chat.serverId &&
+        entry.agentId === chat.agentId &&
+        entry.text.includes(words),
+    )
+  );
+}
+
 /**
  * Whether these are words he spoke that nobody sent, now that their question is closed. The answer
- * is dropped like any other when it is on its way, when another device wrote a newer one, or when
- * it was finished, the host had it and a message closed the question: any device could send it. In
- * doubt it is left over.
+ * is dropped like any other when it is in a message of his, when another device wrote a newer one,
+ * or when it was finished, the host had it and a message closed the question: any device could
+ * send it. In doubt it is left over.
  */
 function isLeftOver(
   ref: Pick<SpokenAnswerLeftOver, "serverId" | "agentId" | "questionId">,
@@ -416,6 +471,7 @@ function isLeftOver(
 ): boolean {
   if (!answer.spoken || !answer.text.trim()) return false;
   if (isAnswerOnItsWay(useOutboxStore.getState(), ref)) return false;
+  if (isInMessageOfHis(ref, answer.text.trim())) return false;
   const copy = hostCopies.get(answerKey(ref.serverId, ref.agentId, ref.questionId));
   if (!copy || copy.updatedAt < answer.updatedAt) return true;
   if (copy.updatedAt > answer.updatedAt) return false;

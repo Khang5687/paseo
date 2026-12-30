@@ -22,7 +22,7 @@ export function AnswerField({
   onChangeText,
   onSubmit,
   trailing,
-  startsFocused = false,
+  startsFocused = "no",
   testID,
 }: {
   /** `answerKey` of the card, so its chat stays put while the cursor is here. */
@@ -37,8 +37,8 @@ export function AnswerField({
   onSubmit: () => void;
   /** Stands at the end of the field, inside it. */
   trailing?: ReactNode;
-  /** The cursor stands behind the words as soon as the field is there, unless he types elsewhere. */
-  startsFocused?: boolean;
+  /** The cursor stands behind the words as soon as the field is there; `if-free` unless he types elsewhere. */
+  startsFocused?: "no" | "if-free" | "always";
   testID: string;
 }): ReactElement {
   const handleFocus = useCallback(() => setCardFocus(cardKey, true), [cardKey]);
@@ -49,7 +49,8 @@ export function AnswerField({
   const startsFocusedRef = useRef(startsFocused);
   useEffect(() => {
     const input = inputRef.current;
-    if (!startsFocusedRef.current || !input || focusedTextInput()) return;
+    if (startsFocusedRef.current === "no" || !input) return;
+    if (startsFocusedRef.current === "if-free" && focusedTextInput()) return;
     const end = input.getText().length;
     input.focus();
     input.setSelection({ start: end, end });

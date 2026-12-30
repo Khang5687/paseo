@@ -89,10 +89,12 @@ What the box shows:
 - **Big area.** The chat in focus: its crumb, host, question lamps, how long it has waited, its
   permission boxes, its [commands](#act-where-the-wait-is), or the "asks in its reply" line with a
   lit Open chat.
-  Then one card per open ❓ question: the agent's pick on a lit Take pick key, or your own words
-  and Set. Set with an empty box puts the cursor in it. The box grows to four lines, then scrolls.
-  An answered card folds to its title and answer with Change, also when the answer was finished on
-  another device, but never while your cursor is in its box.
+  Then one card per open ❓ question: the agent's pick on a lit Take pick key, your own words
+  and Set, or both. A pick you took reads Pick taken, in green; a tap takes it back. Set with an empty box puts the cursor in it. The box grows to four lines, then scrolls.
+  An answered card folds to its title and answer with Change, which takes a pick back and keeps your
+  words, and with Add words on a pick, which keeps it, also when the answer was finished on
+  another device, but never while your cursor is in its box. One whose answer stands in the chat's
+  message box has Open chat in place of its keys ([questions.md](questions.md#to-message-box)).
 - **Footer of the big area.** All picks (this chat), All picks, all chats (a 1 s hold, so a brush
   never answers everything), and Next chat, on a row of its own above the note so it never moves. Once every
   waiting chat is answered, Next chat reads "All answered", goes dark, and the footer says SEND is

@@ -24,11 +24,14 @@ import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
 import { keptDictationKey } from "@/dictation/kept/store";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { raiseSheetKeyboard } from "@/test/phone-sheet";
 import { middleOf, pressAt, setTouch } from "@/test/press";
 import { spoken } from "@/test-utils/spoken-dictation";
 import { useQuestionAnswerStore } from "./answer-store";
+import { moveAnswersToMessageBox, showMessageBox } from "./message-box";
 import { sendQuestionAnswers } from "./send-answers";
 import { createPaneFocusContextValue, PaneFocusProvider } from "@/panels/pane-context";
 import { focusWaitingBox } from "@/waiting-focus";
@@ -98,9 +101,13 @@ vi.mock("@/dictation/app-store", async () => ({
 vi.mock("@/questions/send-answers", () => ({
   sendQuestionAnswers: vi.fn(() => Promise.resolve()),
 }));
+vi.mock("@/questions/message-box", () => ({
+  moveAnswersToMessageBox: vi.fn(() => Promise.resolve(true)),
+  showMessageBox: vi.fn(),
+}));
 vi.mock("@/contexts/toast-context", () => ({ useToast: vi.fn(), useOptionalToast: () => null }));
 
-const SEND_ROW = ["open-questions-summary", "open-questions-copy", "open-questions-send"];
+const SEND_ROW = ["summary", "copy", "to-box", "send"].map((part) => `open-questions-${part}`);
 /** What the composer under the pill takes from the window's foot. */
 const COMPOSER_HEIGHT = 130;
 
@@ -228,6 +235,7 @@ async function openPanel(
   const agent = { id: agentId, serverId, openQuestions: questions } as unknown as Agent;
   act(() => {
     useQuestionAnswerStore.setState({ answers: {}, typing: {}, focusedCard: null });
+    useDraftStore.setState({ drafts: {} });
     useSessionStore.getState().initializeSession(serverId, null);
     useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]]));
     root.render(
@@ -416,6 +424,36 @@ describe("a recording in the panel", () => {
     const place = scroller().scrollTop;
     await landWords("round, ".repeat(30));
     expect(scroller().scrollTop).toBeGreaterThanOrEqual(place - 1);
+  });
+});
+
+describe("answers in the message box", () => {
+  const room = { width: 360, height: 792, keyboard: 0 };
+  const write = (text: string) =>
+    act(() =>
+      useDraftStore
+        .getState()
+        .replaceDraftText({ draftKey: buildDraftStoreKey({ serverId, agentId }), text }),
+    );
+
+  it("the button closes the panel and shows the box, and waits for an answer first", async () => {
+    await openPanel(cards(2), room);
+    expect(element("open-questions-to-box").getAttribute("aria-disabled")).toBe("true");
+    act(() => element("open-question-Q0-pick").click());
+    act(() => element("open-questions-to-box").click());
+    await expect.poll(() => find("open-questions-panel")).toBeNull();
+    expect(moveAnswersToMessageBox).toHaveBeenCalledOnce();
+    expect(showMessageBox).toHaveBeenCalledWith(serverId, agentId);
+  });
+
+  it("leave the counts, and the pill names them once no other question is open", async () => {
+    await openPanel(cards(2), room);
+    write("Q0 (Question 0) round");
+    expect(element("open-questions-summary").textContent).toContain("0 of 1");
+    expect(element("open-questions-pill").textContent).toContain("1 open question");
+    write("Q0 (Question 0) round\nQ1 (Question 1) square");
+    expect(find("open-questions-send")).toBeNull();
+    expect(element("open-questions-pill").textContent).toContain("In your message box · Q0 · Q1");
   });
 });
 

@@ -17,6 +17,7 @@ import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { resolveSendNowBehavior } from "@/composer/input/state";
+import { Button } from "@/components/ui/button";
 import { MovedPressGuard } from "@/components/ui/moved-press-guard";
 import { useToast } from "@/contexts/toast-context";
 import { hasFinePointer } from "@/hooks/pointer-capabilities";
@@ -26,7 +27,10 @@ import { recordTap } from "@/usage-store/taps";
 import { useWaitingBox } from "@/waiting-focus";
 import { buildAnswerMessage, isQuestionAnswered, openQuestionsPillText } from "./answer-message";
 import { AllPicksButton } from "./all-picks-button";
+import { answerKey } from "./answer-store";
 import { AnswersFooter } from "./answers-footer";
+import { useAnswersInMessageBox } from "./in-message-box";
+import { moveAnswersToMessageBox, showMessageBox } from "./message-box";
 import { focusFirstOpenAnswer } from "./move-on";
 import { QuestionCard, questionHeading, useOpenQuestionAnswers } from "./question-card";
 import { hostReadsGoWithPick } from "./host-reads-go-with-pick";
@@ -49,7 +53,9 @@ function latestHoldReason(held: readonly AgentOpenQuestion[]): string {
  * Q123). Tapping it opens every card in one panel; one Send answers all the answered cards in
  * one message, and the skipped ones stay open. Questions the agent put on hold (Q244) are not
  * cards: the purple pill counts only the others, and a chat with only held ones shows a gray
- * "3 on hold · reason" pill. The panel lists held questions in gray under the cards.
+ * "3 on hold · reason" pill. The panel lists held questions in gray under the cards. A card whose
+ * answer stands in the message box is one line there, and the pill counts it only when no other is
+ * left.
  */
 export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
   serverId,
@@ -72,19 +78,28 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
     [questions],
   );
   const answerFor = (question: AgentOpenQuestion) => answers.get(question.id);
+  const movedKeys = useAnswersInMessageBox();
+  const moved = useMemo(
+    () => open.filter(({ id }) => movedKeys.has(answerKey(serverId, agentId, id))),
+    [agentId, movedKeys, open, serverId],
+  );
   // One he still speaks to waits for him like an open one.
-  const waiting = gone.length > 0 ? [...open, ...gone] : open;
+  const waiting = [...open.filter((question) => !moved.includes(question)), ...gone];
   const hasWaiting = waiting.length > 0;
   const openText = openQuestionsPillText(waiting, answerFor, t);
   const sharedText = openQuestionsPillText(waiting, answerFor, t, { isShort: true });
   const segments = useMemo((): ComposerTrackPillSegment[] => {
+    if (!hasWaiting && moved.length > 0) {
+      const labels = moved.flatMap((question) => question.label ?? []);
+      return [{ bucket: "done", text: [t("questions.inMessageBox"), ...labels].join(" · ") }];
+    }
     if (!hasWaiting) {
       const reason = latestHoldReason(held);
       const count = t("questions.heldPill", { count: held.length });
       return [{ bucket: "done", text: reason ? `${count} · ${reason}` : count }];
     }
     return [{ bucket: "needs_input", text: openText, shared: { text: sharedText } }];
-  }, [hasWaiting, held, openText, sharedText, t]);
+  }, [hasWaiting, held, moved, openText, sharedText, t]);
 
   if (questions.length === 0 && gone.length === 0) return null;
   const notAnswerable = (
@@ -104,9 +119,9 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
   return (
     <ComposerTrackPill
       segments={segments}
-      panelTitle={hasWaiting ? t("questions.panelTitle") : t("questions.heldPanelTitle")}
+      panelTitle={open.length > 0 ? t("questions.panelTitle") : t("questions.heldPanelTitle")}
       testID="open-questions-pill"
-      accessibilityLabel={hasWaiting ? openText : t("questions.heldPill", { count: held.length })}
+      accessibilityLabel={hasWaiting ? openText : segments[0].text}
       ownScroll
       open={panel.open}
       onOpenChange={panel.setOpen}
@@ -117,8 +132,10 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
           serverId={serverId}
           agentId={agentId}
           questions={open}
+          moved={moved}
           answers={answers}
           startsInAnswer={panel.startsInAnswer}
+          onClose={panel.close}
         >
           {notAnswerable}
         </OpenQuestionsPanel>
@@ -166,7 +183,8 @@ function usePanelForKeyboard({ serverId, agentId }: { serverId: string; agentId:
     [agentId, isInteractive, serverId],
   );
   useWaitingBox(box);
-  return { open, setOpen, startsInAnswer };
+  const close = useCallback(() => setOpen(false), [setOpen]);
+  return { open, setOpen, close, startsInAnswer };
 }
 
 /** Held questions in gray: not answerable here until the agent asks them again. */
@@ -200,16 +218,21 @@ function OpenQuestionsPanel({
   serverId,
   agentId,
   questions,
+  moved,
   answers,
   startsInAnswer,
+  onClose,
   children,
 }: {
   serverId: string;
   agentId: string;
   questions: readonly AgentOpenQuestion[];
+  /** Those whose answers stand in the message box. */
+  moved: readonly AgentOpenQuestion[];
   answers: ReadonlyMap<string, AgentQuestionAnswer>;
   /** Opened by the keyboard: the cursor goes to the first question he has not answered. */
   startsInAnswer: boolean;
+  onClose: () => void;
   /** Shown under the cards, and scrolls with them: questions no card answers. */
   children?: ReactNode;
 }): ReactElement {
@@ -224,6 +247,7 @@ function OpenQuestionsPanel({
   const answeredCount = questions.filter((question) =>
     isQuestionAnswered(answers.get(question.id)),
   ).length;
+  const total = questions.length - moved.length;
 
   const picks = useMemo(
     () => listAgentPicks({ serverId, agentId }, questions, (question) => answers.get(question.id)),
@@ -245,6 +269,19 @@ function OpenQuestionsPanel({
       )
       .finally(() => setSending(false));
   }, [agentId, answers, questions, serverId, settings, t, toast]);
+
+  const handleMove = useCallback(() => {
+    void moveAnswersToMessageBox({
+      serverId,
+      agentId,
+      questions,
+      answerFor: (question) => answers.get(question.id),
+    }).then((isMoved) => {
+      if (!isMoved) return undefined;
+      onClose();
+      return showMessageBox(serverId, agentId);
+    });
+  }, [agentId, answers, onClose, questions, serverId]);
 
   const getCopyText = useCallback(
     () =>
@@ -270,23 +307,34 @@ function OpenQuestionsPanel({
         ))}
         {children}
       </ComposerTrackScroll>
-      <AnswersFooter
-        summary={t("questions.summary", {
-          answered: answeredCount,
-          total: questions.length,
-          open: questions.length - answeredCount,
-        })}
-        sendLabel={t("questions.send", { count: answeredCount })}
-        getCopyText={getCopyText}
-        answered={answeredCount}
-        sending={sending}
-        onSend={handleSend}
-        style={styles.footer}
-        ids="open-questions"
-        rowRef={footerRef}
-      >
-        <AllPicksButton questions={questions} picks={picks} testID="open-questions-all-picks" />
-      </AnswersFooter>
+      {total > 0 ? (
+        <AnswersFooter
+          summary={t("questions.summary", {
+            answered: answeredCount,
+            total,
+            open: total - answeredCount,
+          })}
+          sendLabel={t("questions.send", { count: answeredCount })}
+          getCopyText={getCopyText}
+          answered={answeredCount}
+          sending={sending}
+          onSend={handleSend}
+          style={styles.footer}
+          ids="open-questions"
+          rowRef={footerRef}
+        >
+          <AllPicksButton questions={questions} picks={picks} testID="open-questions-all-picks" />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={answeredCount === 0 || sending}
+            onPress={handleMove}
+            testID="open-questions-to-box"
+          >
+            {t("questions.toMessageBox")}
+          </Button>
+        </AnswersFooter>
+      ) : null}
     </MovedPressGuard>
   );
 }

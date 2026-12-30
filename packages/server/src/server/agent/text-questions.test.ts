@@ -359,10 +359,15 @@ describe("answers a card sends", () => {
     path: "/f",
   }));
   const files = array(file, { maxLength: 2 });
-  // What a card can hold: nothing, its pick, or typed words, which may push back.
+  // What a card can hold: nothing, its pick, alone or with words he adds, or typed words, which may
+  // push back.
   const action = oneof(
     constant({ kind: "skip" as const }),
-    files.map((attached) => ({ kind: "pick" as const, files: attached })),
+    record({
+      kind: constant("pick" as const),
+      files,
+      added: oneof(constant(""), words, pushback, constant("bigger on\nthe phone")),
+    }),
     tuple(array(words, { minLength: 1, maxLength: 3 }), constantFrom(" ", "\n", "\n\n"))
       .map(([lines, gap]) => lines.join(gap))
       // Marks alone say nothing, so they answer nothing.
@@ -421,7 +426,14 @@ describe("answers a card sends", () => {
     return line.replace(/ yes: the agent's pick "(.*)"(?=$| \[files: )/u, " yes: $1");
   }
 
-  function send(entries: readonly CardValue[], app: AppAge = "today") {
+  function answerOf({ pick, action: did }: CardValue) {
+    if (did.kind === "skip") return null;
+    if (did.kind !== "pick") return { pick: false, text: did.text, files: did.files };
+    // The button is there only with a pick on the card.
+    return { pick: true, text: pick === null ? "" : did.added, files: did.files };
+  }
+
+  function send(entries: readonly CardValue[], app: AppAge = "today", under = "") {
     const asked = entries.map((entry) => ({
       id: idOf(entry),
       label: entry.label,
@@ -432,19 +444,16 @@ describe("answers a card sends", () => {
     }));
     const lines: string[] = [];
     let held = asked as ReturnType<typeof parseTextQuestions>;
-    entries.forEach(({ action: did }, index) => {
-      if (did.kind === "skip") return;
-      const answer = {
-        pick: did.kind === "pick",
-        text: did.kind === "pick" ? "" : did.text,
-        files: did.files,
-        updatedAt: 1_000 + index,
-      };
+    entries.forEach((entry, index) => {
+      const given = answerOf(entry);
+      if (!given) return;
+      const answer = { ...given, updatedAt: 1_000 + index };
       held = setQuestionAnswer(held, asked[index].id, answer) ?? held;
       lines.push(lineOf(app, asked[index], answer));
     });
     if (lines.length === 0) return { before: held, after: held };
-    return { before: held, after: answerTextQuestions(held, lines.join("\n"), new Date(500)) };
+    const message = lines.join("\n") + under;
+    return { before: held, after: answerTextQuestions(held, message, new Date(500)) };
   }
   /** As the app tags a message in which some or all answers were spoken. */
   function sendSpoken(entries: readonly CardValue[], spoken: readonly boolean[]) {
@@ -456,25 +465,18 @@ describe("answers a card sends", () => {
       pick: entry.pick,
       askedAt: AT,
     }));
-    const answered = entries.flatMap(({ action: did }, index) =>
-      did.kind === "skip"
-        ? []
-        : [
+    const answered = entries.flatMap((entry, index) => {
+      const answer = answerOf(entry);
+      return answer
+        ? [
             {
-              name: entries[index].label ?? `answer ${index + 1}`,
+              name: entry.label ?? `answer ${index + 1}`,
               spoken: spoken[index % spoken.length],
-              line: formatAnswerLine(
-                asked[index],
-                {
-                  pick: did.kind === "pick",
-                  text: did.kind === "pick" ? "" : did.text,
-                  files: did.files,
-                },
-                true,
-              ),
+              line: formatAnswerLine(asked[index], answer, true),
             },
-          ],
-    );
+          ]
+        : [];
+    });
     const text = answered.map(({ line }) => line).join("\n");
     const names = answered.flatMap((answer) => (answer.spoken ? answer.name : []));
     const tagged =
@@ -498,6 +500,18 @@ describe("answers a card sends", () => {
       expect(send(entries, app).after.map((question) => question.id)).toEqual(stayOpen.map(idOf));
     };
     assertProperty(property(cards, appAge, closesWhatHeAnswered));
+  });
+
+  it("rule: what he writes under his answers, in the message box, belongs to none of them", () => {
+    const under = constantFrom("also, why is it slow?", "wait for the release", "make it blue");
+    const gap = constantFrom("\n", "\n\n");
+    const hasLabel = (entry: CardValue) => entry.label !== null;
+    const labelledCards = cards.map((entries) => entries.filter(hasLabel));
+    assertProperty(
+      property(labelledCards, under, gap, (labelled, more, space) => {
+        expect(send(labelled, "today", space + more).after).toEqual(send(labelled).after);
+      }),
+    );
   });
 
   it("rule: the tag of spoken answers changes nothing about which questions they close", () => {

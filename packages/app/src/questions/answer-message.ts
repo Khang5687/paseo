@@ -3,7 +3,9 @@ import type {
   AgentQuestionAnswer,
   AgentQuestionAnswerFile,
 } from "@getpaseo/protocol/messages";
-import { formatAnswerLine } from "@getpaseo/protocol/question-answer-line";
+import type { TFunction } from "i18next";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
+import { formatAnswerLine, fromKeptAnswer } from "@getpaseo/protocol/question-answer-line";
 import { answersThisWording } from "@getpaseo/protocol/question-version";
 import { wrapPartlySpokenAnswers, wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 
@@ -23,30 +25,50 @@ export function hasUnsentAnswer(answer: AgentQuestionAnswer | undefined): boolea
 export type AnswerDraft = Omit<AgentQuestionAnswer, "updatedAt">;
 
 /**
- * "Go with pick" toggles: tapping it while the pick is lit takes the pick back. Either way typed
- * words go, since a card answers with the pick or with words, never both. Files stay.
+ * "Go with pick" toggles: tapping it while the pick is lit takes the pick back. His words and
+ * files stay either way: with the pick lit they go to the agent beside it, and left alone they
+ * are a draft, since he wrote them as an addition.
  */
 export function togglePick(answer: AgentQuestionAnswer | undefined): AnswerDraft {
-  return { pick: !answer?.pick, text: "", files: answer?.files ?? [] };
+  const words = answerInWords(answer, answer?.text ?? "");
+  if (!answer?.pick) return { ...words, pick: true };
+  return { ...words, pick: false, ...(words.text.trim() ? { draft: true } : {}) };
 }
 
-/** His own words as the answer. Words he spoke stay marked as such until he deletes them all. */
+/**
+ * What "Change" on a folded card saves: the pick is taken back, so what he types next is his whole
+ * answer. Null: there is no pick, so nothing to save.
+ */
+export function answerAfterChange(answer: AgentQuestionAnswer | undefined): AnswerDraft | null {
+  return answer?.pick ? togglePick(answer) : null;
+}
+
+/**
+ * His own words as the answer, or added to the pick he took. Words he spoke stay marked as such
+ * until he deletes them all.
+ */
 export function answerInWords(answer: AgentQuestionAnswer | undefined, text: string): AnswerDraft {
   return {
-    pick: false,
+    pick: answer?.pick ?? false,
     text,
     files: answer?.files ?? [],
     ...(answer?.spoken && text !== "" ? { spoken: true } : {}),
   };
 }
 
-/**
- * What "Change" on a folded card saves. A pick is taken back, so the card opens with nothing
- * lit and nothing is sent for it; typed words stay, to be edited. Null: nothing to save.
- */
-export function answerAfterChange(answer: AgentQuestionAnswer | undefined): AnswerDraft | null {
-  if (!answer?.pick) return null;
-  return togglePick(answer);
+/** What he answered, for a line on the screen; `added` is what he put beside the pick. */
+export function answerParts(
+  question: Pick<AgentOpenQuestion, "pick">,
+  answer: Pick<AgentQuestionAnswer, "pick" | "text"> | undefined,
+  t: TFunction,
+): { answer: string; added: string | null } {
+  const words = answer?.text.trim() ?? "";
+  if (!answer?.pick) return { answer: words, added: null };
+  const pick = question.pick ? stripMarkdownToText(question.pick).trim() : null;
+  return {
+    answer: pick ? t("questions.agentPick", { pick }) : t("questions.yes"),
+    added: words ? t("questions.addedToPick", { words }) : null,
+  };
 }
 
 /** An answer's files as attachments of a message; they are on the host already. */
@@ -65,6 +87,8 @@ export interface AnswerMessage {
   files: AgentQuestionAnswerFile[];
   /** Questions this message answers; the rest stay open. */
   questionIds: string[];
+  /** Some of the words came from the microphone. */
+  isSpoken: boolean;
 }
 
 /** One message for every answered question, in the order the agent asked them. */
@@ -89,7 +113,13 @@ export function buildAnswerMessage(
   }
   if (lines.length === 0) return null;
   const text = lines.join("\n");
-  return { text, agentText: taggedAsSpoken(text, spoken, lines.length), files, questionIds };
+  return {
+    text,
+    agentText: taggedAsSpoken(text, spoken, lines.length),
+    files,
+    questionIds,
+    isSpoken: spoken.length > 0,
+  };
 }
 
 function taggedAsSpoken(text: string, spoken: readonly string[], answers: number): string {
@@ -161,11 +191,12 @@ export function answerOnCard(
   local: AgentQuestionAnswer | undefined,
   typing: boolean,
 ): AgentQuestionAnswer | undefined {
-  const answer = resolveAnswer(local, question.answer);
+  const hosts = question.answer && fromKeptAnswer(question, question.answer);
+  const answer = resolveAnswer(local, hosts);
   if (!answer || answer !== local) return answer;
   if (!answersThisWording(question, local)) {
     // A host too old for versions takes this very answer and hands it back without one.
-    const kept = question.answer?.updatedAt === local.updatedAt ? undefined : question.answer;
+    const kept = hosts?.updatedAt === local.updatedAt ? undefined : hosts;
     return kept ?? { ...local, pick: false, draft: true };
   }
   if (!typing || !local.draft) return local;
