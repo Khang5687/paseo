@@ -1361,6 +1361,9 @@ export const AgentOpenQuestionSchema = z.object({
   // COMPAT(questionReply): fork; absent on older daemons. The user's newest message about this
   // question, when it left the question open ("Q12 why?"), until the agent asks again.
   reply: AgentQuestionReplySchema.optional(),
+  // COMPAT(questionQueued): fork; absent on older daemons. A message of the user's in the agent's
+  // queue answers this question. It closes when the agent gets the message.
+  queued: z.boolean().optional(),
 });
 
 export type AgentOpenQuestion = z.infer<typeof AgentOpenQuestionSchema>;
@@ -6672,6 +6675,10 @@ export const ServerInfoStatusPayloadSchema = z
         // takes `go with the agent's pick "<pick>"` as an answer. Without it the app sends
         // `yes: the agent's pick "<pick>"`.
         questionGoWithPick: z.boolean().optional(),
+        // COMPAT(questionQueued): fork, added 2026-12-30, remove gate after 2027-06-30. Daemon marks
+        // the questions a message in the agent's queue answers. Without it the app never queues
+        // answers: their cards would stand there as if nobody had answered.
+        questionQueued: z.boolean().optional(),
         workspaceSortTimes: z.boolean().optional(),
         // COMPAT(canonicalSubmittedPrompts): added in v0.2.6, remove gate after 2027-01-30.
         canonicalSubmittedPrompts: z.boolean().optional(),

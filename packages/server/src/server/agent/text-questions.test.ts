@@ -22,6 +22,7 @@ import { wrapPartlySpokenAnswers, wrapSpokenInput } from "@getpaseo/protocol/voi
 import {
   answerTextQuestions,
   applyReplyQuestions,
+  markQueuedQuestions,
   mergeAskedQuestions,
   parseTextQuestions,
   setQuestionAnswer,
@@ -771,5 +772,36 @@ describe("questions on hold", () => {
       "Q742",
       "Q743",
     ]);
+  });
+});
+
+describe("questions a message in the queue answers", () => {
+  const open = parseTextQuestions(GRILLING_REPLY, AT);
+  const marks = (questions: readonly { id: string; queued?: boolean }[]) =>
+    questions.flatMap((question) => (question.queued ? question.id : []));
+  const line = formatAnswerLine(open[0]!, { pick: true, text: "" }, true);
+  const waiting = markQueuedQuestions(open, [`Look at this too.\n${line}`], { keepsMarks: false })!;
+
+  it("are marked by a line of their own, typed or spoken, and by nothing else", () => {
+    expect(marks(waiting)).toEqual(["Q100"]);
+    const spoken = markQueuedQuestions(open, [wrapSpokenInput(line, "dictation")], {
+      keepsMarks: false,
+    });
+    expect(marks(spoken!)).toEqual(["Q100"]);
+    expect(
+      markQueuedQuestions(open, ["Q100 why?", "see Q100 (Strip icons)"], { keepsMarks: false }),
+    ).toBeNull();
+    expect(markQueuedQuestions(waiting, [line], { keepsMarks: false })).toBeNull();
+  });
+
+  it("lose the mark when he takes the message back, not while the agent is getting it", () => {
+    expect(markQueuedQuestions(waiting, [], { keepsMarks: true })).toBeNull();
+    expect(markQueuedQuestions(waiting, [], { keepsMarks: false })).toEqual(open);
+  });
+
+  it("lose it when the message arrives and leaves them open", () => {
+    const [asked] = answerTextQuestions(waiting, "Q100 (Strip icons) why?");
+    expect(asked).toMatchObject({ id: "Q100", reply: { text: "why?" } });
+    expect(marks([asked!])).toEqual([]);
   });
 });

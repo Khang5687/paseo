@@ -1576,7 +1576,13 @@ export class VoiceAssistantWebSocketServer {
     agentManager.setQueuedFollowUpHook({
       hasReadyFollowUp: (agentId) => this.agentMessages.hasReadyFollowUp(agentId),
       onForegroundTurnFinalized: (agentId) => this.agentMessages.notifyTurnEnded(agentId),
+      queuedOwnerTexts: (agentId) => this.agentMessages.pendingOwnerTexts(agentId),
     });
+    // Before the queue's own update: a client reads the answer as sent once, never as lost.
+    this.agentMessages.onChange((agentId) => agentManager.markQueuedAnswers(agentId));
+    this.agentMessages.onWithdrawn(({ recipientId }) =>
+      agentManager.markQueuedAnswers(recipientId, { isTakenBack: true }),
+    );
     this.agentQueue = createAgentQueueBackend({
       agentMessages: this.agentMessages,
       onError: (err, { agentId }) =>
@@ -4151,6 +4157,8 @@ export class VoiceAssistantWebSocketServer {
         questionClose: true,
         // COMPAT(questionGoWithPick): fork, a tapped pick's "go with" line answers.
         questionGoWithPick: true,
+        // COMPAT(questionQueued): fork, marks the questions a queued message answers.
+        questionQueued: true,
         // COMPAT(ownerTodos): fork, the owner's to-dos from agent replies, ticked off with Done.
         ownerTodos: true,
         // COMPAT(ownerTodoCommands): fork, command to-dos make the chat wait; Run reports its exit.

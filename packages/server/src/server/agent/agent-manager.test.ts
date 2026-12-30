@@ -9020,6 +9020,102 @@ test("open questions from replies stay through reading and close when a message 
   expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
 });
 
+test("a question a queued message answers is marked until the agent has the message", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-queued-answers-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const ASKS = "❓ **Q1** - **Storage**: SQLite or Postgres?";
+  const endTurn: (() => void)[] = [];
+  class AskingSession extends TestAgentSession {
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `asking-turn-${endTurn.length + 1}`;
+      const { provider } = this;
+      endTurn.push(() => {
+        const item = { type: "assistant_message" as const, text: ASKS };
+        this.pushEvent({ type: "timeline", provider, turnId, item });
+        this.pushEvent({ type: "turn_completed", provider, turnId });
+      });
+      setTimeout(() => this.pushEvent({ type: "turn_started", provider, turnId }), 0);
+      return { turnId };
+    }
+  }
+  class AskingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new AskingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new AskingClient() },
+    registry: storage,
+    logger,
+  });
+  let queue: string[] = [];
+  manager.setQueuedFollowUpHook({
+    hasReadyFollowUp: () => false,
+    onForegroundTurnFinalized: () => {},
+    queuedOwnerTexts: () => queue,
+  });
+  const { id } = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const shown = () =>
+    (toAgentPayload(manager.getAgent(id)!).openQuestions ?? []).map((q) => [
+      q.id,
+      q.queued ?? false,
+    ]);
+  let sent = 0;
+  const run = (text: string) => manager.runAgent(id, text, { clientMessageId: `queued-${++sent}` });
+  const untilTurn = (count: number) => vi.waitFor(() => expect(endTurn).toHaveLength(count));
+
+  const first = run("plan it");
+  await untilTurn(1);
+  endTurn[0]!();
+  await first;
+  await manager.flush();
+  expect(shown()).toEqual([["Q1", false]]);
+
+  // The agent works on, and his answer waits in its queue. Every client hears of it at once.
+  const second = run("look at the log");
+  await untilTurn(2);
+  const heard: unknown[] = [];
+  const stop = manager.subscribe(
+    (event) => {
+      if (event.type === "agent_state")
+        heard.push(toAgentPayload(event.agent).openQuestions?.[0]?.queued);
+    },
+    { agentId: id, replayState: false },
+  );
+  queue = ["Q1 (Storage) Postgres"];
+  manager.markQueuedAnswers(id);
+  expect(heard).toEqual([true]);
+  stop();
+
+  // He takes it back.
+  queue = [];
+  manager.markQueuedAnswers(id, { isTakenBack: true });
+  expect(shown()).toEqual([["Q1", false]]);
+
+  // Queued again; the turn ends and asks the same question once more.
+  queue = ["Q1 (Storage) Postgres"];
+  manager.markQueuedAnswers(id);
+  endTurn[1]!();
+  await second;
+  await manager.flush();
+  expect(shown()).toEqual([["Q1", true]]);
+  expect((await storage.get(id))?.openQuestions?.[0]?.queued).toBe(true);
+
+  // It leaves the queue for the agent, which closes the question.
+  const third = run("Q1 (Storage) Postgres");
+  queue = [];
+  manager.markQueuedAnswers(id);
+  await untilTurn(3);
+  expect(shown()).toEqual([]);
+  endTurn[2]!();
+  await third;
+  await manager.flush();
+  // Asked anew, with nothing on its way.
+  expect(shown()).toEqual([["Q1", false]]);
+});
+
 function oldFlags(agent: { ownerTodos?: { old?: boolean }[] } | null) {
   return agent?.ownerTodos?.map((todo) => todo.old);
 }
