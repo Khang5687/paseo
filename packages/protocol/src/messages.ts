@@ -6336,6 +6336,10 @@ export const ServerInfoStatusPayloadSchema = z
         // Hosts with it accept `features.dictation.stt.provider: "voice"` (dictation uses voice
         // mode's speech-to-text, the default when unset) and report `sttFollowsVoiceMode`.
         dictationSttFollowsVoice: z.boolean().optional(),
+        // COMPAT(dictationWholeRecording): added after v0.22.4, remove gate after 2027-12-31.
+        // Hosts with it store `features.dictation.wholeRecording` and hear a finished dictation
+        // whole (ElevenLabs Scribe v3) unless it is `false`.
+        dictationWholeRecording: z.boolean().optional(),
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it play the send beep unless `features.voiceMode.sendBeep` is `false`.
         voiceSendBeep: z.boolean().optional(),

@@ -4869,6 +4869,9 @@ export const zhCN: TranslationResources = {
         enabled: "听写",
         enabledHint: "对着消息框说话，无需打字",
         muteAudio: "听写时静音",
+        wholeRecording: "重听整段录音",
+        wholeRecordingHint:
+          "停止后，Scribe 会重新听整段录音，并用它的文字替换实时文字。需要几秒钟。",
       },
       phone: {
         title: "这部手机",

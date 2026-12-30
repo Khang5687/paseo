@@ -4911,6 +4911,9 @@ export const ptBR: TranslationResources = {
         enabled: "Ditado",
         enabledHint: "Fale na caixa de mensagem em vez de digitar",
         muteAudio: "Silenciar áudio durante o ditado",
+        wholeRecording: "Ouvir a gravação inteira",
+        wholeRecordingHint:
+          "Ao parar, o Scribe ouve a gravação inteira de novo e o texto dele substitui o texto ao vivo. Leva alguns segundos.",
       },
       phone: {
         title: "Este telefone",

@@ -3047,6 +3047,8 @@ export class VoiceAssistantWebSocketServer {
               finalTimeoutMs: this.dictation?.finalTimeoutMs,
               stt: () => this.speech?.resolveDictationStt() ?? null,
               sttLanguage: this.speech?.resolveDictationSttLanguage(),
+              wholeRecording: () =>
+                this.daemonConfigStore.get().features?.dictation.wholeRecording !== false,
               getSpeechReadiness: () => this.speech!.getReadiness(),
             }
           : undefined,
@@ -4260,6 +4262,8 @@ export class VoiceAssistantWebSocketServer {
         voiceMistralTts: true,
         // COMPAT(dictationSttFollowsVoice): added after v0.18.1, remove gate after 2027-12-01.
         dictationSttFollowsVoice: true,
+        // COMPAT(dictationWholeRecording): added after v0.22.4, remove gate after 2027-12-31.
+        dictationWholeRecording: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         voiceSendBeep: true,
         // COMPAT(voiceTraceAudio): added after v0.18.1, remove gate after 2027-12-01.

@@ -7,6 +7,7 @@ import {
   SttSegmentSocket,
   type SttSegmentEvents,
 } from "../cloud/segmented-stt.js";
+import { ElevenLabsRecordingTranscriber } from "./batch-stt.js";
 import type { ElevenLabsSttConfig } from "./stt-config.js";
 
 // Scribe's realtime API takes 16 kHz PCM16 (`pcm_16000`, its recommended format), the rate the
@@ -162,6 +163,8 @@ class ScribeSegment extends SttSegmentSocket {
 /** ElevenLabs Scribe over its realtime WebSocket API, with live partial text. */
 export class ElevenLabsRealtimeSTT implements SpeechToTextProvider {
   readonly id = "elevenlabs" as const;
+  readonly model: string;
+  readonly recordingTranscriber?: ElevenLabsRecordingTranscriber;
   private readonly logger: pino.Logger;
   private readonly responseTimeoutMs: number;
 
@@ -176,6 +179,10 @@ export class ElevenLabsRealtimeSTT implements SpeechToTextProvider {
       component: "stt",
     });
     this.responseTimeoutMs = options.responseTimeoutMs ?? ELEVENLABS_STT_RESPONSE_TIMEOUT_MS;
+    this.model = config.model;
+    if (config.recordingUrl) {
+      this.recordingTranscriber = new ElevenLabsRecordingTranscriber(config.recordingUrl, config);
+    }
     this.logger.info(
       { model: config.model, keyterms: config.keyterms.length, language: config.language },
       "STT (ElevenLabs Scribe realtime) initialized",

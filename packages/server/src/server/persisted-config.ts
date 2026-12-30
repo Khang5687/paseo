@@ -218,6 +218,12 @@ const FeatureDictationSchema = z
   .object({
     enabled: z.boolean().optional(),
     stt: DictationSttConfigSchema.optional(),
+    wholeRecording: z
+      .boolean()
+      .describe(
+        "With ElevenLabs Scribe: when dictation stops, send the whole recording to Scribe v3 and use its text in place of the live text. On unless false.",
+      )
+      .optional(),
   })
   .strict();
 

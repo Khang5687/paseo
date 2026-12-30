@@ -565,7 +565,11 @@ describe("resolveSpeechConfig with dictation following voice mode", () => {
     );
 
     expect(result.speech.providers.dictationStt.provider).toBe("elevenlabs");
-    expect(result.speech.elevenlabsStt?.dictation).toEqual(result.speech.elevenlabsStt?.voice);
+    // Dictation gets the recording endpoint on top; voice mode never does.
+    expect(result.speech.elevenlabsStt?.dictation).toEqual({
+      ...result.speech.elevenlabsStt?.voice,
+      recordingUrl: "https://api.elevenlabs.io/v1/speech-to-text",
+    });
     expect(result.speech.elevenlabsStt?.dictation?.keyterms).toContain("Throwback32");
     expect(result.speech.local?.models.dictationStt).toBeDefined();
   });

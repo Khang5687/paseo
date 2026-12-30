@@ -4935,6 +4935,9 @@ export const es: TranslationResources = {
         enabled: "Dictado",
         enabledHint: "Habla en el cuadro de mensaje en lugar de escribir",
         muteAudio: "Silenciar el audio durante el dictado",
+        wholeRecording: "Escuchar la grabación completa",
+        wholeRecordingHint:
+          "Al parar, Scribe vuelve a escuchar toda la grabación y su texto sustituye al texto en vivo. Tarda unos segundos.",
       },
       phone: {
         title: "Este teléfono",
