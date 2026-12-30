@@ -450,6 +450,8 @@ const styles = StyleSheet.create((theme) => ({
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: FOLDED_ANSWER_MIN_WIDTH,
+    // Without it iOS and Android keep the buttons beside the answer, however little room it has.
+    minWidth: FOLDED_ANSWER_MIN_WIDTH,
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
