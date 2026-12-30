@@ -2011,6 +2011,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.messages.unshift(...restored);
     inbox.restoring = true;
     inboxes.set(recipientId, inbox);
+    changed(recipientId);
     if (stoppedRecipients.has(recipientId)) hold(recipientId, inbox);
     const interrupted = restored.filter((_, index) => saved[index]!.state === "dispatching");
     if (interrupted.length) run(recipientId, () => reconcile(recipientId, interrupted));

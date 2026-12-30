@@ -6758,6 +6758,13 @@ export class AgentManager {
       // In one turn with the look at the other chats, so none opens them in between.
       await this.inQuestionTurn(async () => {
         nextRecord = await this.withoutQuestionsOpenElsewhere(nextRecord);
+        // Archiving emptied the queue after it saved the marks.
+        const openQuestions =
+          nextRecord.openQuestions &&
+          markQueuedQuestions(nextRecord.openQuestions, this.queuedOwnerWords(agentId), {
+            keepsMarks: false,
+          });
+        if (openQuestions) nextRecord = { ...nextRecord, openQuestions };
         await registry.upsert(nextRecord);
       });
     } catch (error) {
@@ -11431,6 +11438,11 @@ export class AgentManager {
         if (todos) target.ownerTodos = todos.length > 0 ? todos : undefined;
       }
       changed = true;
+    } else if (target.openQuestions) {
+      // A message can have left the queue without ever reaching the agent.
+      const marked = this.withQueuedMarks(target, target.openQuestions);
+      if (marked) target.openQuestions = marked;
+      changed = marked !== null;
     }
     const attention = target.attention;
     if (attention.requiresAttention && attention.attentionReason === "finished") {

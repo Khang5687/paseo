@@ -72,7 +72,8 @@ describe("holdsAnswerLine", () => {
     ["behind a draft and with more under it", `First this\n${line}\n\nAnd make it blue`, true],
     ["edited, with its head whole", "Q100 (Strip icons) no, square", true],
     ["with only the head left", "Q100 (Strip icons) \nmore", false],
-    ["in the middle of a line", `See ${line}`, false],
+    ["with words in front after a Backspace", `See ${line}`, true],
+    ["quoted in another question's pick", `Q99 (Font) go with the agent's pick "${line}"`, false],
     ["another question", "Q10 (Strip icons) round\nQ100 (Strip) round", false],
     ["asked by name only", "Why is Q100 slow?", false],
   ])("%s", (_case, message, holds) => {

@@ -26,7 +26,13 @@ function lineHead({ label, title }: Pick<AgentOpenQuestion, "label" | "title">):
   return label ? `${label} (${title}) ` : `(${title}) `;
 }
 
-/** Whether a message, sent or not, answers the question on a line as `formatAnswerLine` writes it. */
+// The pick quoted there may name other questions.
+const TAKES_PICK = /^(?:Q\d+ )?\(.*?\) (?:yes:|go with the agent's pick ")/;
+
+/**
+ * Whether a message, sent or not, answers the question as `formatAnswerLine` writes it. Words that
+ * came in front, as after a Backspace, change nothing: the host still reads the answer.
+ */
 export function holdsAnswerLine(
   message: string,
   question: Pick<AgentOpenQuestion, "label" | "title">,
@@ -34,9 +40,11 @@ export function holdsAnswerLine(
   const head = lineHead(question);
   return (
     message.includes(head) &&
-    message
-      .split(/\r?\n/)
-      .some((line) => line.startsWith(head) && line.slice(head.length).trim() !== "")
+    message.split(/\r?\n/).some((line) => {
+      const at = line.indexOf(head);
+      if (at < 0 || line.slice(at + head.length).trim() === "") return false;
+      return at === 0 || (question.label !== null && !TAKES_PICK.test(line));
+    })
   );
 }
 

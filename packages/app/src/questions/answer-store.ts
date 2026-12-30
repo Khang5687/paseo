@@ -9,7 +9,11 @@ import {
   type AgentQuestionAnswerFile,
 } from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
-import { holdsAnswerLine, toKeptAnswer } from "@getpaseo/protocol/question-answer-line";
+import {
+  formatAnswerLine,
+  holdsAnswerLine,
+  toKeptAnswer,
+} from "@getpaseo/protocol/question-answer-line";
 import { answersThisWording, questionVersion } from "@getpaseo/protocol/question-version";
 import { isAnswerOnItsWay, useOutboxStore } from "@/composer/outbox/store";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -358,6 +362,48 @@ export function settleSentAnswers(input: {
     (questionId) => !findOpenQuestion(serverId, agentId, questionId)?.queued,
   );
   clearQuestionAnswers({ serverId, agentId, questionIds });
+}
+
+/**
+ * A message from the box used up these answers, whatever he made of their lines there. Emptied and
+ * not only dropped: the host and his other devices have copies, and a question that stays open, or
+ * waits for a message in the agent's queue, would offer them again.
+ */
+export function emptyQuestionAnswers(input: {
+  serverId: string;
+  agentId: string;
+  questionIds: readonly string[];
+}): void {
+  const { serverId, agentId } = input;
+  for (const questionId of input.questionIds) {
+    const question = findOpenQuestion(serverId, agentId, questionId);
+    if (!question || !readAnswerOnCard({ serverId, agentId, question })) continue;
+    const answer = { pick: false, text: "", files: [] };
+    saveQuestionAnswer({ serverId, agentId, questionId, question, answer });
+  }
+}
+
+/** As `settleSentAnswers`, for a message he sent from the message box. */
+export function settleMessageBoxAnswers(input: {
+  serverId: string;
+  agentId: string;
+  text: string;
+  isQueued: boolean;
+}): void {
+  const { serverId, agentId, text, isQueued } = input;
+  const state = useSessionStore.getState();
+  const marksQueued = selectHostFeature(state, serverId, "questionQueued");
+  const usedUp = findQuestionsAnsweredIn({ serverId, agentId }, text).filter((questionId) => {
+    const question = findOpenQuestion(serverId, agentId, questionId);
+    if (!question || !isQueued || !marksQueued) return !question?.queued;
+    // He may take the message back. An answer that went as its card had it is then there again;
+    // one he changed in the box is not his answer any more.
+    const answer = readAnswerOnCard({ serverId, agentId, question });
+    return (
+      !answer || !text.includes(formatAnswerLine(question, answer, hostReadsGoWithPick(serverId)))
+    );
+  });
+  emptyQuestionAnswers({ serverId, agentId, questionIds: usedUp });
 }
 
 // Typing writes on every key; the host gets the answer once the typing pauses.

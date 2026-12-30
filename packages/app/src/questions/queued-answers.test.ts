@@ -69,7 +69,10 @@ class Host {
   /** What the agent got, in order. */
   received: { text: string; behavior: string | undefined }[] = [];
 
-  constructor(public isWorking: boolean) {}
+  constructor(
+    public isWorking: boolean,
+    private readonly marksQueued = true,
+  ) {}
 
   readonly client = {
     isConnected: true,
@@ -90,9 +93,10 @@ class Host {
       if (options.activeTurnBehavior === "queue" && this.isWorking) {
         this.queue.push({ id: options.messageId, text });
         this.show();
-        return;
+        return { deliveryStatus: "queued" };
       }
       this.deliver(text, options.activeTurnBehavior);
+      return {};
     },
   };
 
@@ -117,7 +121,9 @@ class Host {
   show(features: Record<string, boolean> = {}) {
     const openQuestions = this.questions.map(({ queued: _queued, ...question }) => ({
       ...question,
-      ...(this.queue.some(({ text }) => holdsAnswerLine(text, question)) ? { queued: true } : {}),
+      ...(this.marksQueued && this.queue.some(({ text }) => holdsAnswerLine(text, question))
+        ? { queued: true }
+        : {}),
     }));
     const turn = this.isWorking
       ? { phase: "open", turnId: "t", startedAt: null, cancellationRequestId: null }
@@ -140,7 +146,7 @@ function openHost(isWorking: boolean, features: Record<string, boolean> = {}): H
   useSessionStore.getState().initializeSession(serverId, null);
   useQuestionAnswerStore.setState({ answers: {}, typing: {}, focusedCard: null });
   useDraftStore.setState({ drafts: {} });
-  const host = new Host(isWorking);
+  const host = new Host(isWorking, features.questionQueued);
   runtime.client = host.client;
   host.show({
     agentMessageQueue: true,
@@ -283,6 +289,27 @@ describe("answers in the agent's queue", () => {
     host.takeBack(0);
     expect(cards(host).map(({ id }) => id)).toEqual(["Q1", "Q2", "Q3"]);
     expect(answerOn(host.questions[0]!)).toMatchObject({ pick: true, text: "bigger on the phone" });
+  });
+
+  it.each([
+    ["are gone from a card whose line he changed in the message box", true, "blue?", false],
+    ["come back to a card whose line he left alone", true, null, true],
+    ["are gone from the card on a host that marks no questions", false, null, false],
+  ])("%s", async (_case, questionQueued, changed, isBack) => {
+    const host = openHost(true, { questionQueued });
+    const [first] = host.questions;
+    say(first!, "");
+    // The host keeps a copy, as his other devices show it.
+    host.questions[0] = { ...first!, answer: answerOn(first!)! };
+    host.show();
+    addToBox(
+      changed ? `Q1 (Title Q1) ${changed}` : buildAnswerMessage([first!], answerOn, true)?.text,
+    );
+    await sendBox("tap");
+    expect(host.queue).toHaveLength(1);
+    await vi.waitFor(() => expect(isQuestionAnswered(host.questions[0]?.answer)).toBe(isBack));
+    host.takeBack(0);
+    expect(isQuestionAnswered(answerOn(host.questions[0]!))).toBe(isBack);
   });
 
   it("go out at once on a hold", async () => {

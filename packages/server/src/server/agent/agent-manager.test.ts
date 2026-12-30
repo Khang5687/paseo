@@ -9024,14 +9024,14 @@ test("a question a queued message answers is marked until the agent has the mess
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-queued-answers-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
   const ASKS = "❓ **Q1** - **Storage**: SQLite or Postgres?";
-  const endTurn: (() => void)[] = [];
+  const endTurn: ((reply?: string) => void)[] = [];
   class AskingSession extends TestAgentSession {
     override async startTurn(): Promise<{ turnId: string }> {
       const turnId = `asking-turn-${endTurn.length + 1}`;
       const { provider } = this;
-      endTurn.push(() => {
-        const item = { type: "assistant_message" as const, text: ASKS };
-        this.pushEvent({ type: "timeline", provider, turnId, item });
+      endTurn.push((text = ASKS) => {
+        const item = { type: "assistant_message" as const, text };
+        if (text) this.pushEvent({ type: "timeline", provider, turnId, item });
         this.pushEvent({ type: "turn_completed", provider, turnId });
       });
       setTimeout(() => this.pushEvent({ type: "turn_started", provider, turnId }), 0);
@@ -9114,6 +9114,31 @@ test("a question a queued message answers is marked until the agent has the mess
   await manager.flush();
   // Asked anew, with nothing on its way.
   expect(shown()).toEqual([["Q1", false]]);
+
+  // It leaves the queue for good while a turn runs that says nothing.
+  const fourth = run("look again");
+  await untilTurn(4);
+  queue = ["Q1 (Storage) Postgres"];
+  manager.markQueuedAnswers(id);
+  queue = [];
+  manager.markQueuedAnswers(id);
+  expect(shown()).toEqual([["Q1", true]]);
+  endTurn[3]!("");
+  await fourth;
+  await manager.flush();
+  expect(shown()).toEqual([["Q1", false]]);
+
+  // Archiving a closed chat empties its queue.
+  await manager.closeAgent(id);
+  queue = ["Q1 (Storage) Postgres"];
+  manager.markQueuedAnswers(id);
+  await manager.flush();
+  const stored = async () => (await storage.get(id))?.openQuestions?.[0]?.queued ?? false;
+  expect(await stored()).toBe(true);
+  await manager.archiveSnapshot(id, new Date().toISOString());
+  queue = [];
+  await manager.unarchiveSnapshot(id);
+  expect(await stored()).toBe(false);
 });
 
 function oldFlags(agent: { ownerTodos?: { old?: boolean }[] } | null) {

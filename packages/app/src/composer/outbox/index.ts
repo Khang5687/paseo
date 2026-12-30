@@ -13,8 +13,8 @@ import { describeSendError } from "@/composer/submit";
 import { isNative } from "@/constants/platform";
 import { getAppSettings } from "@/hooks/use-settings";
 import {
-  findQuestionsAnsweredIn,
   pushAnswersBeforeSend,
+  settleMessageBoxAnswers,
   settleSentAnswers,
 } from "@/questions/answer-store";
 import { i18n } from "@/i18n/i18next";
@@ -353,12 +353,9 @@ function settleAnswersInMessage(
   { serverId, agentId, questionIds, text }: OutboxEntry,
   result: "delivered" | "queued",
 ): void {
-  settleSentAnswers({
-    serverId,
-    agentId,
-    questionIds: questionIds ?? findQuestionsAnsweredIn({ serverId, agentId }, text),
-    isQueued: result === "queued",
-  });
+  const isQueued = result === "queued";
+  if (questionIds) settleSentAnswers({ serverId, agentId, questionIds, isQueued });
+  else settleMessageBoxAnswers({ serverId, agentId, text, isQueued });
 }
 
 /** Takes a message back. Does nothing once it left this device, for the host may have it. */
