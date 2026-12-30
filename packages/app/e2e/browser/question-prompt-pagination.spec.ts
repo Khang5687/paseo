@@ -8,7 +8,7 @@ import { buildSeededHost } from "../support/helpers/daemon-registry";
 import { killProcessTree } from "../support/helpers/spawn-node";
 import {
   buildAgentRoute,
-  openAgentRoute,
+  openAgentChat,
   seedMockAgentWorkspace,
 } from "../support/helpers/mock-agent";
 import {
@@ -53,7 +53,7 @@ async function openLinkedQuestions(page: Page, context: BrowserContext) {
     title: "Question option links e2e",
     initialPrompt: "Emit synthetic questions with links.",
   });
-  await openAgentRoute(page, session);
+  await openAgentChat(page, session);
   await waitForQuestionPrompt(page, 120_000);
   return { session, card: page.getByTestId("question-form-card").first() };
 }
@@ -208,7 +208,7 @@ test.describe("Question prompt pagination", () => {
     });
 
     try {
-      await openAgentRoute(page, session);
+      await openAgentChat(page, session);
       await waitForQuestionPrompt(page, 120_000);
 
       const card = page.getByTestId("question-form-card").first();
@@ -252,7 +252,7 @@ test.describe("Question prompt pagination", () => {
     });
 
     try {
-      await openAgentRoute(page, session);
+      await openAgentChat(page, session);
       await waitForQuestionPrompt(page, 120_000);
 
       await expectCurrentQuestion(page, {
@@ -312,7 +312,7 @@ test.describe("Question prompt pagination", () => {
     });
 
     try {
-      await openAgentRoute(page, session);
+      await openAgentChat(page, session);
       await waitForQuestionPrompt(page, 120_000);
 
       await expectCurrentQuestion(page, {
@@ -475,8 +475,12 @@ retryTest(
     await expect(card.getByRole("progressbar")).toBeVisible();
     await expectQuestionPrimaryActionDisabled(page, "Submit");
     await expect(card.getByRole("button", { name: "Dismiss" })).toBeDisabled();
-    await expect(card.getByRole("tab").first()).toBeDisabled();
     await expect(card.getByRole("textbox")).not.toBeEditable();
+    // The tabs stay open so the picks can be read while they wait. The picks stay locked.
+    await openQuestion(page, { index: 1, total: TOTAL_QUESTIONS });
+    await expectQuestionOptionSelected(page, "App");
+    await expect(card.getByRole("radio", { name: "Desktop" })).toBeDisabled();
+    await openQuestion(page, { index: 3, total: TOTAL_QUESTIONS });
     questionClient.releaseFirstResponse();
     await expectQuestionPrimaryActionEnabled(page, "Submit");
     await card.screenshot({ path: testInfo.outputPath("submission-failed.png") });

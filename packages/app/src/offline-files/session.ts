@@ -1,5 +1,15 @@
-import { releaseAttachmentPreviewUrl, resolveAttachmentPreviewUrl } from "@/attachments/service";
-import type { FileContents, FileObservation, FileSession } from "@/file-panels/file/handle";
+import {
+  findExistingAttachment,
+  releaseAttachmentPreviewUrl,
+  resolveAttachmentPreviewUrl,
+} from "@/attachments/service";
+import type {
+  FileContents,
+  FileObservation,
+  FileSession,
+  FileStat,
+  FileStreamUrl,
+} from "@/file-panels/file/handle";
 import { getAppSettings } from "@/hooks/use-settings";
 import { i18n } from "@/i18n/i18next";
 import {
@@ -36,14 +46,20 @@ export function createOfflineFileSession(entry: OfflineFile): FileSession {
     async write() {
       throw new Error(i18n.t("offlineFiles.readOnly"));
     },
-    async createUrl() {
-      const url = await resolveAttachmentPreviewUrl(entry.attachment);
-      return {
-        url,
-        release() {
-          void releaseAttachmentPreviewUrl({ attachment: entry.attachment, url });
-        },
-      };
+    async create() {
+      throw new Error(i18n.t("offlineFiles.readOnly"));
+    },
+    createUrl: () => openSavedCopy(entry),
+    openStream: () => openSavedCopy(entry),
+  };
+}
+
+async function openSavedCopy(entry: OfflineFile): Promise<FileStreamUrl> {
+  const url = await resolveAttachmentPreviewUrl(entry.attachment);
+  return {
+    url,
+    release() {
+      void releaseAttachmentPreviewUrl({ attachment: entry.attachment, url });
     },
   };
 }
@@ -52,6 +68,8 @@ export function createOfflineFileSession(entry: OfflineFile): FileSession {
  * Wraps a live session so every read keeps a copy in the Saved library: a file opened for the
  * first time is saved when it fits the per-file limit, and a saved file is refreshed when it
  * changed. The bytes are already in hand, so this costs no extra download.
+ * A video or sound plays from the saved copy while that is the version on the host, and one that
+ * streams from the host is saved once all of it has arrived.
  */
 export function withSavedCopy(
   session: FileSession,
@@ -63,6 +81,12 @@ export function withSavedCopy(
     if (observation.status === "ready") {
       observed = { kind: observation.kind, mimeType: observation.mimeType };
     }
+  };
+  const findSaved = async (stat: FileStat) => {
+    const saved = await getOfflineFile(input.serverId, input.path);
+    if (!saved || !isSameOfflineVersion(saved, stat)) return null;
+    // The system may have deleted the copy; the host still has the file.
+    return (await findExistingAttachment(saved.attachment)) ? saved : null;
   };
   return {
     ...session,
@@ -78,6 +102,23 @@ export function withSavedCopy(
       const contents = await session.read(target);
       void keepCopy(input, contents, observed).catch(() => undefined);
       return contents;
+    },
+    async openStream(target, stat) {
+      const saved = await findSaved(stat);
+      if (saved) {
+        void touchOfflineFile(input.serverId, input.path);
+        return openSavedCopy(saved);
+      }
+      if (!session.openStream) return null;
+      const { offlineFilesMaxFileMb } = await getAppSettings();
+      return session.openStream(target, stat, {
+        maxBytes: offlineFilesMaxFileMb * MB,
+        keep: (bytes) => void keepCopy(input, { ...stat, bytes }, observed).catch(() => undefined),
+      });
+    },
+    async findSmallCopy(target, stat) {
+      if (!session.findSmallCopy || (await findSaved(stat))) return null;
+      return session.findSmallCopy(target, stat);
     },
   };
 }

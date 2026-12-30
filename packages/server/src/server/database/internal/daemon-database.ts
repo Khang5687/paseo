@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import type { Logger } from "pino";
+import { noteWork } from "../../stop-recorder.js";
 import { createPrivateFileIfMissing, ensurePrivateFile } from "../../private-files.js";
 import { WalCheckpointer } from "./wal-checkpointer.js";
 
@@ -46,6 +47,11 @@ export interface DaemonDatabase {
   write<T>(fn: (sql: WriteSql) => T): T;
   /** One consistent read. Nested in a read or write, it joins the outer transaction. */
   read<T>(fn: (sql: ReadSql) => T): T;
+  /**
+   * Makes every committed write survive a power cut. A commit alone survives a crash of the daemon,
+   * not of the machine, so call this before removing the only other copy of what was written.
+   */
+  flush(): void;
   /** Checkpoints the WAL and closes the file. Later calls throw `DatabaseClosedError`. */
   close(): void;
 }
@@ -305,6 +311,11 @@ interface IterateInput {
 export class SqliteDaemonDatabase implements DaemonDatabase {
   private state: TransactionState = "none";
   private savepoints = 0;
+  /** Each statement of a transaction, with what its caller does until the next one, is a step. */
+  private stepSql = "";
+  private stepAt = 0;
+  private slowestSql = "";
+  private slowestMs = 0;
   private closed = false;
   private readonly statements = new Map<string, StatementSync>();
   private readonly iterating = new Set<StatementSync>();
@@ -338,6 +349,20 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
     this.checkpointer = { kind: "pending", path: file };
   }
 
+  flush(): void {
+    this.assertOpen();
+    if (this.state !== "none") throw new Error("Cannot flush the database inside a transaction");
+    const checkpoint = this.connection.prepare("PRAGMA wal_checkpoint(FULL)");
+    // SQLite's busy timeout does not cover the lock the checkpointer's own checkpoints take.
+    const deadline = Date.now() + BUSY_TIMEOUT_MS;
+    while ((checkpoint.get() as { busy: number } | undefined)?.busy) {
+      if (Date.now() >= deadline) {
+        throw new Error("Database WAL checkpoint was blocked by another connection");
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+
   close(): void {
     if (this.closed) return;
     if (this.state !== "none") throw new Error("Cannot close the database inside a transaction");
@@ -358,10 +383,16 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
   }
 
   private transaction<T>(state: TransactionState, begin: string, fn: (sql: WriteSql) => T): T {
-    this.connection.exec(begin);
-    this.state = state;
+    const startedAt = performance.now();
+    this.stepSql = begin;
+    this.stepAt = startedAt;
+    this.slowestMs = 0;
     try {
+      this.connection.exec(begin);
+      this.startStep("before the first statement");
+      this.state = state;
       const result = this.scoped(fn);
+      this.startStep("COMMIT");
       this.connection.exec("COMMIT");
       if (state === "write") this.startPendingCheckpointer();
       return result;
@@ -370,7 +401,21 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
       throw error;
     } finally {
       this.state = "none";
+      this.startStep("");
+      noteWork("database", startedAt, this.slowestSql);
     }
+  }
+
+  /** Ends the step before it. Naming the last statement would blame a quick one for a slow one. */
+  private startStep(sql: string): void {
+    const now = performance.now();
+    const ms = now - this.stepAt;
+    if (ms >= this.slowestMs) {
+      this.slowestMs = ms;
+      this.slowestSql = this.stepSql;
+    }
+    this.stepSql = sql;
+    this.stepAt = now;
   }
 
   private savepoint<T>(fn: (sql: WriteSql) => T): T {
@@ -437,6 +482,7 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
         }),
       exec: (sql: string) => {
         assertValid();
+        this.startStep(sql);
         this.connection.exec(sql);
       },
     };
@@ -534,6 +580,7 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
   }
 
   private prepareStatement(input: { sql: string; params: readonly SqlValue[] }): PreparedStatement {
+    this.startStep(input.sql);
     // node:sqlite has no clearBindings(); bypass the cache when bound buffers exceed 64 KiB so
     // cached statements do not pin large payloads in native memory indefinitely.
     if (exceedsStatementCacheParamBudget(input.params)) {

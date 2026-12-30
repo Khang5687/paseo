@@ -90,6 +90,8 @@ test.describe("Chat search with a sleeping host", () => {
       });
       // The phone from here on: the sidebar sits behind the menu button.
       await page.setViewportSize({ width: 390, height: 844 });
+      // Until the layout follows, the wide sidebar still shows its search, which then goes away.
+      await expect(page.locator('[data-testid="sidebar-search"]:visible')).toHaveCount(0);
       const rows = page
         .getByTestId("command-center-results")
         .getByTestId(new RegExp(`^command-center-message-.*:${agent.id}$`));

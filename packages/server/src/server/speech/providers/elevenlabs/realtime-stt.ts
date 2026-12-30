@@ -1,13 +1,12 @@
-import { EventEmitter } from "node:events";
 import type pino from "pino";
-import { v4 as uuidv4 } from "uuid";
-import { WebSocket } from "ws";
 
-import type {
-  SpeechToTextProvider,
-  StreamingTranscriptionEvent,
-  StreamingTranscriptionSession,
-} from "../../speech-provider.js";
+import type { SpeechToTextProvider, StreamingTranscriptionSession } from "../../speech-provider.js";
+import {
+  CloudSttError,
+  SegmentedSttSession,
+  SttSegmentSocket,
+  type SttSegmentEvents,
+} from "../cloud/segmented-stt.js";
 import type { ElevenLabsSttConfig } from "./stt-config.js";
 
 // Scribe's realtime API takes 16 kHz PCM16 (`pcm_16000`, its recommended format), the rate the
@@ -37,14 +36,9 @@ const INFO_MESSAGE_TYPES: Record<string, true> = {
   keyterms_update_rejected: true,
 };
 
-export class ElevenLabsSttError extends Error {
-  constructor(
-    message: string,
-    /** Short and safe to log: Scribe's error type, an HTTP status, or what timed out. */
-    readonly reason: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
+export class ElevenLabsSttError extends CloudSttError {
+  constructor(message: string, reason: string, options?: ErrorOptions) {
+    super(message, reason, options);
     this.name = "ElevenLabsSttError";
   }
 }
@@ -67,56 +61,30 @@ export function buildScribeRealtimeUrl(config: ElevenLabsSttConfig): string {
   return url.toString();
 }
 
-interface ScribeSegmentEvents {
-  onPartial(text: string): void;
-  onFinal(text: string): void;
-  onError(error: ElevenLabsSttError): void;
-}
-
 /**
- * One segment (the audio between two commits of the session) on its own socket. Scribe closes a
- * socket that gets no audio for 15 s, and voice sends audio only while the owner talks, so a
- * socket per segment is opened at its first audio and closed once its text is final.
+ * One segment on its own socket. Scribe closes a socket that gets no audio for 15 s, which a
+ * socket per segment never does.
  */
-class ScribeSegment {
-  private readonly socket: WebSocket;
-  private started = false;
-  private readonly waiting: string[] = [];
+class ScribeSegment extends SttSegmentSocket {
   private readonly committedTexts: string[] = [];
   private partial = "";
   private pendingCommits = 0;
   private bytesSinceCommit = 0;
-  private closingCommitSent = false;
-  private finished = false;
-  private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(
-    readonly id: string,
-    config: ElevenLabsSttConfig,
-    private readonly responseTimeoutMs: number,
-    private readonly events: ScribeSegmentEvents,
-  ) {
-    this.socket = new WebSocket(buildScribeRealtimeUrl(config), {
+  constructor(config: ElevenLabsSttConfig, responseTimeoutMs: number, events: SttSegmentEvents) {
+    super({
+      service: "Scribe",
+      url: buildScribeRealtimeUrl(config),
       headers: { "xi-api-key": config.apiKey },
-    });
-    this.armTimer("no session_started");
-    this.socket.on("message", (data) => this.handleMessage(data.toString()));
-    this.socket.on("error", (error) => {
-      // `Unexpected server response: 401` when the key or quota is refused at the upgrade.
-      const status = /Unexpected server response: (\d+)/.exec(error.message)?.[1];
-      this.fail(
-        new ElevenLabsSttError(`Scribe connection failed: ${error.message}`, status ?? "network", {
-          cause: error,
-        }),
-      );
-    });
-    this.socket.on("close", (code) => {
-      this.fail(new ElevenLabsSttError(`Scribe closed the connection (${code})`, `closed ${code}`));
+      readyMessage: "session_started",
+      finalMessage: "committed_transcript",
+      responseTimeoutMs,
+      events,
     });
   }
 
   appendPcm16(pcm16: Buffer): void {
-    if (this.finished) return;
+    if (this.isFinished) return;
     this.bytesSinceCommit += pcm16.length;
     const commit = this.bytesSinceCommit >= INTERNAL_COMMIT_BYTES;
     if (commit) {
@@ -133,8 +101,8 @@ class ScribeSegment {
 
   /** The closing commit: the segment's text is final once every commit is answered. */
   commit(): void {
-    if (this.finished || this.closingCommitSent) return;
-    this.closingCommitSent = true;
+    if (this.isFinished || this.awaitingFinal) return;
+    this.awaitingFinal = true;
     if (this.bytesSinceCommit > 0) {
       this.bytesSinceCommit = 0;
       this.pendingCommits += 1;
@@ -146,57 +114,26 @@ class ScribeSegment {
       });
     }
     if (this.pendingCommits === 0) {
-      this.finish();
+      this.finish(this.committedTexts.join(" "));
       return;
     }
-    this.armTimer("no committed_transcript");
+    this.armFinalTimer();
   }
 
-  close(): void {
-    if (this.finished) return;
-    this.finished = true;
-    clearTimeout(this.timer);
-    this.socket.terminate();
+  protected createError(message: string, reason: string, options?: ErrorOptions): CloudSttError {
+    return new ElevenLabsSttError(message, reason, options);
   }
 
-  private send(message: Record<string, unknown>): void {
-    const json = JSON.stringify(message);
-    if (this.started) this.socket.send(json);
-    else this.waiting.push(json);
-  }
-
-  private armTimer(what: string): void {
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.fail(
-        new ElevenLabsSttError(
-          `Scribe gave ${what} within ${this.responseTimeoutMs} ms`,
-          `timeout: ${what}`,
-        ),
-      );
-    }, this.responseTimeoutMs);
-  }
-
-  private handleMessage(raw: string): void {
-    if (this.finished) return;
-    let message: { message_type?: unknown; text?: unknown; error?: unknown };
-    try {
-      message = JSON.parse(raw);
-    } catch {
-      return;
-    }
+  protected handleMessage(message: Record<string, unknown>): void {
     const type = typeof message.message_type === "string" ? message.message_type : "";
     const text = typeof message.text === "string" ? message.text.trim() : "";
     if (!INFO_MESSAGE_TYPES[type] && typeof message.error === "string") {
-      this.fail(new ElevenLabsSttError(`Scribe ${type}: ${message.error}`, type || "error"));
+      this.fail(`Scribe ${type}: ${message.error}`, type || "error");
       return;
     }
     switch (type) {
       case "session_started":
-        this.started = true;
-        clearTimeout(this.timer);
-        for (const json of this.waiting.splice(0)) this.socket.send(json);
-        if (this.closingCommitSent) this.armTimer("no committed_transcript");
+        this.markReady();
         return;
       case "partial_transcript":
         // An empty partial is a keepalive or the start of a segment: nothing new to show.
@@ -208,8 +145,8 @@ class ScribeSegment {
         this.pendingCommits = Math.max(0, this.pendingCommits - 1);
         this.partial = "";
         if (text) this.committedTexts.push(text);
-        if (this.closingCommitSent && this.pendingCommits === 0) {
-          this.finish();
+        if (this.awaitingFinal && this.pendingCommits === 0) {
+          this.finish(this.committedTexts.join(" "));
           return;
         }
         if (text) this.events.onPartial(this.joined());
@@ -219,116 +156,6 @@ class ScribeSegment {
 
   private joined(): string {
     return [...this.committedTexts, this.partial].filter(Boolean).join(" ");
-  }
-
-  private finish(): void {
-    this.finished = true;
-    clearTimeout(this.timer);
-    this.socket.close(1000);
-    this.events.onFinal(this.committedTexts.join(" "));
-  }
-
-  private fail(error: ElevenLabsSttError): void {
-    if (this.finished) return;
-    this.finished = true;
-    clearTimeout(this.timer);
-    this.socket.terminate();
-    this.events.onError(error);
-  }
-}
-
-class ElevenLabsRealtimeSttSession extends EventEmitter implements StreamingTranscriptionSession {
-  readonly requiredSampleRate = SAMPLE_RATE;
-  private connected = false;
-  private segmentId = uuidv4();
-  private previousSegmentId: string | null = null;
-  private current: ScribeSegment | null = null;
-  private readonly open = new Set<ScribeSegment>();
-
-  constructor(
-    private readonly config: ElevenLabsSttConfig,
-    private readonly logger: pino.Logger,
-    private readonly responseTimeoutMs: number,
-  ) {
-    super();
-  }
-
-  // Sockets open per segment, at its first audio.
-  async connect(): Promise<void> {
-    this.connected = true;
-  }
-
-  appendPcm16(pcm16: Buffer): void {
-    if (!this.connected) {
-      this.emit("error", new Error("STT session not connected"));
-      return;
-    }
-    this.current ??= this.openSegment(this.segmentId);
-    this.current.appendPcm16(pcm16);
-  }
-
-  commit(): void {
-    if (!this.connected) {
-      this.emit("error", new Error("STT session not connected"));
-      return;
-    }
-    const segmentId = this.segmentId;
-    const segment = this.current;
-    this.emit("committed", { segmentId, previousSegmentId: this.previousSegmentId });
-    this.previousSegmentId = segmentId;
-    this.segmentId = uuidv4();
-    this.current = null;
-    if (segment) {
-      segment.commit();
-      return;
-    }
-    this.emitTranscript({ segmentId, transcript: "", isFinal: true, isLowConfidence: true });
-  }
-
-  clear(): void {
-    this.current?.close();
-    this.current = null;
-    this.segmentId = uuidv4();
-  }
-
-  close(): void {
-    this.connected = false;
-    for (const segment of this.open) segment.close();
-    this.open.clear();
-    this.current = null;
-  }
-
-  private openSegment(id: string): ScribeSegment {
-    const segment: ScribeSegment = new ScribeSegment(id, this.config, this.responseTimeoutMs, {
-      onPartial: (transcript) => {
-        this.emitTranscript({ segmentId: id, transcript, isFinal: false });
-      },
-      onFinal: (transcript) => {
-        this.open.delete(segment);
-        this.emitTranscript({
-          segmentId: id,
-          transcript,
-          isFinal: true,
-          ...(transcript ? {} : { isLowConfidence: true }),
-        });
-      },
-      onError: (error) => {
-        this.open.delete(segment);
-        // The failed segment is gone: the next audio opens a fresh one.
-        if (this.current === segment) {
-          this.current = null;
-          this.segmentId = uuidv4();
-        }
-        this.logger.warn({ reason: error.reason, segmentId: id }, error.message);
-        this.emit("error", Object.assign(error, { segmentId: id }));
-      },
-    });
-    this.open.add(segment);
-    return segment;
-  }
-
-  private emitTranscript(event: StreamingTranscriptionEvent): void {
-    this.emit("transcript", { ...event, provider: "elevenlabs" });
   }
 }
 
@@ -356,10 +183,11 @@ export class ElevenLabsRealtimeSTT implements SpeechToTextProvider {
   }
 
   createSession(params: { logger: pino.Logger }): StreamingTranscriptionSession {
-    return new ElevenLabsRealtimeSttSession(
-      this.config,
-      params.logger.child({ provider: "elevenlabs", component: "stt-session" }),
-      this.responseTimeoutMs,
-    );
+    return new SegmentedSttSession({
+      provider: this.id,
+      requiredSampleRate: SAMPLE_RATE,
+      logger: params.logger.child({ provider: this.id, component: "stt-session" }),
+      openSegment: (events) => new ScribeSegment(this.config, this.responseTimeoutMs, events),
+    });
   }
 }

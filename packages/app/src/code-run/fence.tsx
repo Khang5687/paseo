@@ -1,19 +1,23 @@
-import { useCallback, useContext, useMemo, useState } from "react";
+import { hashCode } from "@getpaseo/protocol/command-run";
+import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { View } from "react-native";
 import Play from "lucide-react-native/icons/play";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
-import { markdownCodeStyle } from "@/components/markdown/code-style";
-import { MarkdownStreamingContext } from "@/components/markdown/streaming-context";
+import { copyFenceCode, HighlightedCodeBlock } from "@/components/highlighted-code-block";
+import { FencedCodeBlock, fencedCodeStyles } from "@/components/markdown/fence/code-block";
+import type { CodeFencePhase } from "@/components/markdown/fence/registry";
+import type { PlainFence } from "@/components/markdown/fence/split";
 import { Button } from "@/components/ui/button";
+import { CopyIconButton } from "@/components/ui/copy-icon-button";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { CodeRunCard, CommandRiskLabel } from "./card";
-import { hashCode, shellFenceCommand } from "./command";
-import { codeRunKey, useCodeRunScope, type CodeRunScope } from "./scope";
+import { shellFenceCommand } from "./command";
+import { codeRunKey } from "./run-key";
+import { useCodeRunScope, type CodeRunScope } from "./scope";
 import { useCodeRunStore } from "./store";
 import {
   hasRunRequest,
@@ -24,34 +28,37 @@ import {
   type CodeRunTarget,
   type FenceRunRequest,
 } from "./target";
+import { useAdoptHostRun } from "./use-host-run";
 
 const ThemedCodeBlock = withUnistyles(HighlightedCodeBlock);
 const NO_WORKSPACES: ReadonlyMap<string, WorkspaceDescriptor> = new Map();
 
 interface CodeFenceProps {
   code: string;
-  language: string | null | undefined;
-  /** The info string after the language, where `host=` and `cwd=` live. */
+  language: string;
+  phase: CodeFencePhase;
+  /** The info string after the language, where `host=`, `cwd=` and `tell=` live. */
   meta?: string | null;
 }
 
 /** A Markdown code fence. Shell fences in a chat that can run them get a Run control. */
-export function CodeFence({ code, language, meta }: CodeFenceProps) {
+export function CodeFence({ code, language, phase, meta }: CodeFenceProps) {
   const scope = useCodeRunScope();
   const info = useMemo(() => parseFenceInfo(language, meta), [language, meta]);
   const command = useMemo(
     () => (scope ? shellFenceCommand(info.language, code) : null),
     [scope, info.language, code],
   );
-  if (!scope || command === null)
-    return <ThemedCodeBlock code={code} language={language} uniProps={markdownCodeStyle} />;
+  if (!scope || command === null) return <FencedCodeBlock code={code} language={language} />;
   return (
     <RunnableFence
       scope={scope}
       code={code}
       language={info.language}
       request={info.request}
+      tellMarked={info.tell}
       command={command}
+      phase={phase}
     />
   );
 }
@@ -61,14 +68,37 @@ export function isRunnableShellFence(language: string, code: string): boolean {
   return shellFenceCommand(parseFenceInfo(language, null).language, code) !== null;
 }
 
-/** A runnable fence that names its host or folder (`host=`, `cwd=`). */
+/** A runnable fence with options after its language (`host=`, `cwd=`, `tell=`). */
 export function isRunnableTaggedShellFence(
   language: string,
   code: string,
   meta: string | null,
 ): boolean {
   const info = parseFenceInfo(language, meta);
-  return hasRunRequest(info.request) && shellFenceCommand(info.language, code) !== null;
+  if (!hasRunRequest(info.request) && !info.tell) return false;
+  return shellFenceCommand(info.language, code) !== null;
+}
+
+/** Draws a native fence that gets a Run control, and leaves every other one in the text. */
+export function drawRunnableFence({
+  code,
+  language,
+  meta,
+  phase,
+}: PlainFence): ReactElement | null {
+  if (!isRunnableShellFence(language, code)) return null;
+  return <CodeFence code={code} language={language} meta={meta} phase={phase} />;
+}
+
+/** The web engine draws every other fence, but drops the info string these keep their options in. */
+export function drawRunnableTaggedFence({
+  code,
+  language,
+  meta,
+  phase,
+}: PlainFence): ReactElement | null {
+  if (!isRunnableTaggedShellFence(language, code, meta)) return null;
+  return <CodeFence code={code} language={language} meta={meta} phase={phase} />;
 }
 
 /**
@@ -111,16 +141,18 @@ function RunnableFence({
   code,
   language,
   request,
+  tellMarked,
   command,
+  phase,
 }: {
   scope: CodeRunScope;
   code: string;
   language: string | null;
   request: FenceRunRequest;
+  tellMarked: boolean;
   command: string;
+  phase: CodeFencePhase;
 }) {
-  // A fence still arriving may be cut mid-command; its card opens once the reply settles.
-  const streaming = useContext(MarkdownStreamingContext);
   const target = useCodeRunTarget(scope, request);
   // An unknown host never starts a run, so its key only has to keep the card's draft apart.
   const serverId = targetServerId(target) ?? "";
@@ -128,6 +160,7 @@ function RunnableFence({
     () => codeRunKey(serverId, scope, hashCode(code)),
     [serverId, scope, code],
   );
+  useAdoptHostRun(scope, runKey, command);
   const hasRun = useCodeRunStore(
     (state) => state.records[runKey] !== undefined || state.live[runKey] !== undefined,
   );
@@ -135,8 +168,10 @@ function RunnableFence({
   const openDraft = useCallback(() => setDrafting(true), []);
   const closeDraft = useCallback(() => setDrafting(false), []);
   const cardOpen = hasRun || drafting;
-  const available = !streaming && !cardOpen;
-  // Touch layouts get a labeled 44pt button under the block; hover layouts keep the icon by Copy.
+  // A fence still arriving may be cut mid-command.
+  const available = phase === "complete" && !cardOpen;
+  // Touch layouts get a labeled 44pt button under the block, with Copy beside it so the block
+  // keeps no empty line for it; hover layouts keep the icon by Copy.
   const compact = useIsCompactFormFactor();
   const touch = isNative || compact;
   const run = useMemo(() => ({ onPress: openDraft, available }), [openDraft, available]);
@@ -146,9 +181,10 @@ function RunnableFence({
         code={code}
         language={language}
         run={touch ? undefined : run}
-        uniProps={markdownCodeStyle}
+        hidesCopy={touch && available}
+        uniProps={fencedCodeStyles}
       />
-      {touch && available ? <TouchRunButton command={command} onPress={openDraft} /> : null}
+      {touch && available ? <TouchRunRow code={code} command={command} onRun={openDraft} /> : null}
       {cardOpen ? (
         <CodeRunCard
           runKey={runKey}
@@ -156,6 +192,7 @@ function RunnableFence({
           openTerminal={scope.openTerminal}
           chat={scope}
           command={command}
+          tellMarked={tellMarked}
           onClose={closeDraft}
         />
       ) : null}
@@ -163,21 +200,33 @@ function RunnableFence({
   );
 }
 
-function TouchRunButton({ command, onPress }: { command: string; onPress: () => void }) {
+function TouchRunRow({
+  code,
+  command,
+  onRun,
+}: {
+  code: string;
+  command: string;
+  onRun: () => void;
+}) {
   const { t } = useTranslation();
+  const copy = useCallback(() => copyFenceCode(code), [code]);
   return (
     <View style={styles.touchRow}>
       <Button
         variant="secondary"
         size="md"
         leftIcon={Play}
-        onPress={onPress}
+        onPress={onRun}
         accessibilityLabel={t("codeRun.runCommand")}
         testID="code-block-run"
       >
         {t("codeRun.run")}
       </Button>
-      <CommandRiskLabel command={command} />
+      <View style={styles.risk}>
+        <CommandRiskLabel command={command} />
+      </View>
+      <CopyIconButton onCopy={copy} label={t("message.actions.copyCode")} />
     </View>
   );
 }
@@ -188,5 +237,9 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[3],
     marginTop: theme.spacing[2],
+  },
+  risk: {
+    flex: 1,
+    minWidth: 0,
   },
 }));

@@ -1,3 +1,13 @@
+import {
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  oneof,
+  property,
+  string,
+  tuple,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 import {
   NO_ANSWER_YET,
@@ -12,6 +22,38 @@ import {
   resolveDismissLabel,
   shouldSubmitEmptyOnDismiss,
 } from "./question-form-card-core";
+
+test("rule: the app sends each option I tick and each answer I type as one answer, commas and all", () => {
+  const words = constantFrom("Red", "Red, warm", "a,b", "Đỏ, xanh");
+  const option = tuple(words, boolean());
+  const options = uniqueArray(option, { selector: ([label]) => label, minLength: 1 });
+  assertProperty(
+    property(options, oneof(words, string()), boolean(), (choices, typed, multiSelect) => {
+      const questions = parseQuestionFormQuestions({
+        questions: [
+          {
+            question: "Which colors?",
+            header: "Colors",
+            multiSelect,
+            allowOther: true,
+            options: choices.map(([label]) => ({ label })),
+          },
+        ],
+      });
+      if (!questions) throw new Error("questions did not parse");
+      const all = choices.flatMap(([, isTicked], index) => (isTicked ? [index] : []));
+      // A question with one answer holds one tick, and what I type takes its place.
+      const ticked = multiSelect ? all : all.slice(0, 1);
+      const typedAnswer = typed.trim() === "" ? [] : [typed.trim()];
+      const mine = ticked.map((index) => choices[index][0] as string);
+      const answers =
+        multiSelect || typedAnswer.length === 0 ? [...mine, ...typedAnswer] : typedAnswer;
+
+      const sent = buildQuestionFormAnswerLists(questions, { 0: new Set(ticked) }, { 0: typed });
+      expect(sent.Colors ?? []).toEqual(answers);
+    }),
+  );
+});
 
 describe("question form card core", () => {
   test("treats optional input prompts as skippable empty answers", () => {

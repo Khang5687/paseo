@@ -1,5 +1,11 @@
-import { useCallback, useMemo, type ReactNode, type Ref } from "react";
-import { Text, View, type ViewProps } from "react-native";
+import { useCallback, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import {
+  Text,
+  View,
+  type GestureResponderEvent,
+  type PointerEvent,
+  type ViewProps,
+} from "react-native";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
 import Minimize2 from "lucide-react-native/icons/minimize-2";
 import { useTranslation } from "react-i18next";
@@ -17,8 +23,46 @@ import { StyleSheet } from "react-native-unistyles";
 import { useComposerFullscreenExit } from "./fullscreen-exit";
 import { resolveGlyphRailOffset } from "./state";
 
-function keepEditorFocused(event: import("react-native").PointerEvent) {
+/** How far a finger may move, in points, and still tap. */
+const TAP_SLOP = 10;
+
+function keepEditorFocused(event: PointerEvent) {
   if (isWeb) event.preventDefault();
+}
+
+/**
+ * A press on the frame itself, beside the text and the buttons, belongs to the text. A mouse
+ * focuses it on the way down, so a cursor already there never leaves; a finger on the way up, or
+ * a phone's browser would not open its keyboard, and only when it did not travel.
+ */
+function framePressProps(
+  focusText: (() => void) | undefined,
+  /** A phone's touch event does not say whose handler it asks. */
+  frame: RefObject<View | null>,
+  /** Outlives a render between the finger's down and up. */
+  touchStart: RefObject<{ x: number; y: number } | null>,
+): ViewProps {
+  if (!focusText) return {};
+  return {
+    onPointerDown: (event) => {
+      if (!isWeb || event.target !== event.currentTarget) return;
+      if (event.nativeEvent.pointerType !== "mouse" || event.nativeEvent.button !== 0) return;
+      event.preventDefault();
+      focusText();
+    },
+    onStartShouldSetResponder: (event: GestureResponderEvent) => event.target === frame.current,
+    onResponderGrant: (event) => {
+      touchStart.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+    },
+    onResponderRelease: (event) => {
+      const start = touchStart.current;
+      const { pageX, pageY } = event.nativeEvent;
+      if (!start || Math.hypot(pageX - start.x, pageY - start.y) > TAP_SLOP) return;
+      // The browser's own mouse press after a tap would take the cursor away again.
+      if (isWeb) event.preventDefault();
+      focusText();
+    },
+  };
 }
 
 /**
@@ -40,9 +84,11 @@ export function ComposerInputPresentation({
   inputWrapperRef,
   inputWrapperStyle,
   inputPointerEvents,
+  recipientLine,
   attachmentSlot,
   showFullscreenButton,
   onEnter,
+  onPressFrame,
   overlay,
   resizeGrip,
 }: {
@@ -56,12 +102,16 @@ export function ComposerInputPresentation({
   toolbar: ReactNode;
   error: ReactNode;
   onExit: () => void;
-  inputWrapperRef: Ref<View>;
+  inputWrapperRef: RefObject<View | null>;
   inputWrapperStyle: ViewProps["style"];
   inputPointerEvents: ViewProps["pointerEvents"];
+  /** Who gets the message, above everything else in the box. */
+  recipientLine: ReactNode;
   attachmentSlot: ReactNode;
   showFullscreenButton: boolean;
   onEnter: () => void;
+  /** Puts the cursor in the text; absent when he cannot type. */
+  onPressFrame: (() => void) | undefined;
   overlay: ReactNode;
   resizeGrip: ReactNode;
 }) {
@@ -70,6 +120,11 @@ export function ComposerInputPresentation({
   // action (Escape, hardware back) belongs only to the pane the user is in.
   const { isActiveComposer } = useComposerKeyboardScope();
   const exitScopeRef = useComposerFullscreenExit(fullscreen && isActiveComposer, onExit);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const framePress = useMemo(
+    () => framePressProps(onPressFrame, inputWrapperRef, touchStartRef),
+    [inputWrapperRef, onPressFrame],
+  );
   const glyphSize = iconSizeFor("md")[controlSizing];
   const railOffset = resolveGlyphRailOffset({
     controlSize: TOOLBAR_CONTROL_SIZES[controlSizing],
@@ -122,8 +177,10 @@ export function ComposerInputPresentation({
           collapsable={false}
           style={fullscreen ? styles.fullscreenInputWrapper : inputWrapperStyle}
           pointerEvents={inputPointerEvents}
+          {...framePress}
         >
           {fullscreen ? null : resizeGrip}
+          {recipientLine}
           {attachmentSlot}
           <View style={fullscreen ? styles.fullscreenTextSurface : styles.inlineTextSurface}>
             {surface}

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   attachSettingsNativeTransitions,
   attachSettingsRootBackGuard,
+  createSettingsBack,
   presentSettingsWebContent,
   type SettingsBeforeRemoveEvent,
   type SettingsTransitionEvent,
@@ -141,7 +142,9 @@ describe("settings content presentation", () => {
     const adapter = createTestNavigationAdapter();
     let sidebarOpen = false;
     let openCalls = 0;
+    const back = createSettingsBack();
     const detachBack = attachSettingsRootBackGuard({
+      back,
       isWebPlatform: false,
       isRoot: true,
       isCompact: true,
@@ -166,7 +169,14 @@ describe("settings content presentation", () => {
     expect(adapter.emitBeforeRemove("POP")).toBe(false);
     expect(openCalls).toBe(1);
 
+    // Closing it changes nothing: Back had its turn in this visit, so the next one leaves.
     sidebarOpen = false;
+    back.sidebarClosed();
+    expect(adapter.emitBeforeRemove("POP")).toBe(false);
+    expect(openCalls).toBe(1);
+
+    // A new visit starts over.
+    back.leaveSettings();
     expect(adapter.emitBeforeRemove("POP")).toBe(true);
     expect(openCalls).toBe(2);
 
@@ -183,6 +193,7 @@ describe("settings content presentation", () => {
     ]) {
       const detach = attachSettingsRootBackGuard({
         ...input,
+        back: createSettingsBack(),
         navigation: adapter.navigation,
         isSidebarOpen: () => false,
         onOpenSidebar: () => {},

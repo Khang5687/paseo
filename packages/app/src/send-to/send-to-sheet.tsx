@@ -14,7 +14,7 @@ import {
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useToast } from "@/contexts/toast-context";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { getOrCreateClientId } from "@/utils/client-id";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
@@ -45,14 +45,15 @@ export function SendToSheet() {
   const request = useSendToStore((state) => state.request);
   const close = useSendToStore((state) => state.close);
   const client = useHostRuntimeClient(request?.serverId ?? "");
-  const devices = useFetchQuery({
+  const devices = useHostQuery({
+    serverId: request?.serverId,
     queryKey: ["file-devices", request?.serverId],
-    enabled: request !== null && client !== null,
+    enabled: request !== null,
     dataShape: "list",
     staleTimeMs: 0,
     gcTime: 0,
-    queryFn: async () => {
-      const [ownId, all] = await Promise.all([getOrCreateClientId(), client!.listFileDevices()]);
+    read: async (host) => {
+      const [ownId, all] = await Promise.all([getOrCreateClientId(), host.listFileDevices()]);
       return listSendTargets(all, ownId);
     },
   });

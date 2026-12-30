@@ -39,7 +39,6 @@ import ChevronRight from "lucide-react-native/icons/chevron-right";
 import Pencil from "lucide-react-native/icons/pencil";
 import Plus from "lucide-react-native/icons/plus";
 import Search from "lucide-react-native/icons/search";
-import Settings from "lucide-react-native/icons/settings";
 import type { AgentProvider } from "@getpaseo/protocol/agent-types";
 import {
   AgentProfileGlyph,
@@ -80,10 +79,8 @@ import {
 import { useProviderSettingsStore } from "@/stores/provider-settings-store";
 import { useCurrentOverlayLayer } from "@/lib/overlay-root";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
-import {
-  focusCameFromKeyboard,
-  focusedModelBrowserControlOwnsEnter,
-} from "@/components/model-browser-focus";
+import { focusedModelBrowserControlOwnsEnter } from "@/components/model-browser-focus";
+import { focusCameFromKeyboard } from "@/components/ui/focus-origin";
 import {
   MODEL_BROWSER_CREATE_PROFILE_KEY,
   MODEL_BROWSER_KEYBOARD_KEYS,
@@ -138,7 +135,7 @@ function ProviderSettingsAction({
 
   return (
     <SheetHeaderIconButton
-      icon={Settings}
+      icon="settings"
       label={label}
       onPress={handlePress}
       disabled={!serverId}
@@ -889,13 +886,16 @@ export function ModelRow({
   onEditProfiles?: () => void;
 }) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const [isHovered, setIsHovered] = useState(false);
   const leadingSlot = useMemo(
     () => <ModelProviderGlyph provider={row.provider} serverId={serverId} size={ICON_SIZE.sm} />,
     [row.provider, serverId],
   );
 
-  const description = showProviderLabel ? buildProviderQualifiedDescription(row) : row.description;
+  // Beside the name a phone has room for a word or two of the description, which says nothing.
+  const ownDescription = isCompact ? undefined : row.description;
+  const description = showProviderLabel ? buildProviderQualifiedDescription(row) : ownDescription;
   const primary = profiledRows[profiledRows.length - 1];
 
   const handleCreateProfile = useCallback(() => {
@@ -1001,7 +1001,6 @@ export function ModelRow({
     [isActive],
   );
 
-  const isCompact = useIsCompactFormFactor();
   return (
     <View
       style={[styles.modelRowHoverBoundary, styles.browserModelRow]}

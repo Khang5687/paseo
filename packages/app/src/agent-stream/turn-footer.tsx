@@ -1,10 +1,12 @@
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import React, { memo, useCallback, useMemo, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Hourglass from "lucide-react-native/icons/hourglass";
 import { SPACING, type Theme } from "@/styles/theme";
 import type { TurnTiming } from "@/timeline/turn-time";
+import { useSlowMessages } from "@/timeline/use-slow-messages";
 import {
   getAssistantReply,
   getStreamItemMessageId,
@@ -49,10 +51,11 @@ export type AssistantTurnForkHandler = (input: {
 }) => Promise<void> | void;
 /**
  * Fork handler for the turn that is still streaming. It deliberately takes no
- * boundary: `selectForkContextRows` projects the entire timeline when neither
- * boundary field is given, which is what captures the partially streamed text
- * the user is watching. Pinning a boundary here would silently drop the live
- * response — the opposite of what a fork button next to the loader promises.
+ * boundary: `buildAgentForkContextAttachment` walks back from the newest
+ * timeline row when neither boundary field is given, which is what captures the
+ * partially streamed text the user is watching. Pinning a boundary here would
+ * silently drop the live response — the opposite of what a fork button next to
+ * the loader promises.
  *
  * Kept separate from `AssistantTurnForkHandler` (whose `boundary` stays
  * required) so the compiler keeps enforcing that completed turns always pin one.
@@ -61,6 +64,7 @@ export type InFlightTurnForkHandler = (target: AssistantForkTarget) => Promise<v
 
 export const TurnFooter = memo(function TurnFooter({
   isRunning,
+  isAwaitingMessages,
   inFlightTurnStartedAt,
   waitingOn = null,
   host,
@@ -70,6 +74,8 @@ export const TurnFooter = memo(function TurnFooter({
   onForkInFlightTurn,
 }: {
   isRunning: boolean;
+  /** The turn ended on the host, and its last messages are still on their way here. */
+  isAwaitingMessages: boolean;
   inFlightTurnStartedAt: Date | null;
   /** The background job the open turn is blocked on ("" when unnamed). */
   waitingOn?: string | null;
@@ -79,6 +85,14 @@ export const TurnFooter = memo(function TurnFooter({
   onForkAssistantTurn?: AssistantTurnForkHandler;
   onForkInFlightTurn?: InFlightTurnForkHandler;
 }) {
+  const isSlow = useSlowMessages(isAwaitingMessages);
+  if (isRunning && isSlow) {
+    return (
+      <TurnFooterRow>
+        <AwaitingMessagesFooter />
+      </TurnFooterRow>
+    );
+  }
   if (isRunning) {
     return (
       <TurnFooterRow>
@@ -200,6 +214,20 @@ function RunningTurnFooter({
   );
 }
 
+/** Nothing is working any more, so the line stands still: no dots and no timer. */
+function AwaitingMessagesFooter() {
+  const { t } = useTranslation();
+  return (
+    <View style={stylesheet.turnFooterSlot} testID="turn-awaiting-messages">
+      <View style={stylesheet.turnFooterContent}>
+        <Text style={stylesheet.waitingLabel} numberOfLines={1} role="status">
+          {t("agentPanel.states.loadingReplySlow")}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 function CompletedTurnFooter({
   strategy,
   items,
@@ -301,7 +329,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     paddingBottom: TURN_FOOTER_BOTTOM_SPACING,
   },
   turnFooterContent: {
-    height: TURN_FOOTER_CONTENT_HEIGHT,
+    minHeight: TURN_FOOTER_CONTENT_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-start",

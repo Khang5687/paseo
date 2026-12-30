@@ -8,11 +8,12 @@ import {
   iconButtonChromeGlyphSize,
   mutedIconColorMapping,
 } from "@/components/ui/icon-button-chrome";
+import { useShortcutKeys } from "@/keyboard";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { useChatTerminalDrawer } from "./use-chat-terminal-drawer";
 
 const ThemedTerminalIcon = withUnistyles(SquareTerminal);
-const DRAWER_TOGGLE_KEYS: ShortcutKey[] = ["ctrl", "J"];
+const NO_KEYS: ShortcutKey[] = [];
 
 /** The header button that shows or hides the focused chat's terminal drawer. */
 export function ChatTerminalDrawerToggle({
@@ -27,6 +28,7 @@ export function ChatTerminalDrawerToggle({
   mobile: boolean;
 }) {
   const { t } = useTranslation();
+  const toggleKeys = useShortcutKeys("paseo/workspace.terminal.drawer.toggle");
   const drawer = useChatTerminalDrawer({ serverId, workspaceId, agentId });
   const { show, hide } = drawer;
   const open = drawer.view.open;
@@ -38,7 +40,7 @@ export function ChatTerminalDrawerToggle({
       testID="terminal-drawer-toggle"
       onPress={handlePress}
       tooltipLabel={t("settings.shortcuts.help.toggleChatTerminal")}
-      tooltipKeys={DRAWER_TOGGLE_KEYS}
+      tooltipKeys={toggleKeys?.[0] ?? NO_KEYS}
       tooltipSide="bottom"
       accessible
       accessibilityRole="button"

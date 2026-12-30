@@ -14,6 +14,7 @@ import * as ReactNative from "react-native";
 import * as ReactQuery from "@tanstack/react-query";
 import * as Zod from "zod";
 import { type PluginCleanup } from "@getpaseo/plugin";
+import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import {
   type PluginClientContext,
   type PluginSkinContribution,
@@ -24,6 +25,7 @@ import {
   type PluginScreenTitle,
   type PluginText,
   type PluginSurfaceProps,
+  type PluginComposerCardContribution,
   type PluginTimelineRendererContribution,
   type PluginTimelineTransformerContribution,
   type PluginNotificationOpenHandler,
@@ -44,6 +46,7 @@ import type {
   PluginWorkspacePanelContribution,
   PluginWorkspaceRowBadgeItemContribution,
   PluginNeedsYouItemContribution,
+  PluginNeedsYouLinkContribution,
   PluginProjectRailItemContribution,
   PluginComposerPillItemContribution,
 } from "./types";
@@ -52,6 +55,7 @@ import { parsePluginIcon, parseSerializablePluginIcon } from "./icons";
 import { parsePluginThemeContribution } from "./themes/palette";
 import { parsePluginSkinContribution } from "./skins";
 import { applyPluginSkin } from "@/skins/plugin-cache";
+import { parsePluginMarkdownMatcher } from "./markdown-matchers/contribution";
 import { evaluatePluginSource } from "./uncaught-errors";
 import { createPluginShortcutRuntime, requireBareId } from "./shortcuts";
 import { parseChordString } from "@/keyboard/shortcut-string";
@@ -60,19 +64,29 @@ import {
   defaultSidebarViewSelectionStore,
   type SidebarViewSelectionStore,
 } from "./sidebar-view/selection";
+import { emptyPluginContributions } from "./empty-contributions";
 
 const CONTRIBUTION_ID = /^[a-z][a-z0-9-]*$/;
 const PANEL_LOCATIONS = ["workspace", "explorer"] as const;
-const TIMELINE_ITEM_TYPES = new Set([
-  "user_message",
-  "assistant_message",
-  "reasoning",
-  "tool_call",
-  "todo",
-  "notification",
-  "error",
-  "compaction",
-]);
+// Exhaustive so that a new item type does not compile until it is marked here.
+const TRANSFORMABLE_ITEM_TYPES: Record<AgentTimelineItem["type"], boolean> = {
+  user_message: true,
+  assistant_message: true,
+  reasoning: true,
+  tool_call: true,
+  todo: true,
+  notification: true,
+  error: true,
+  compaction: true,
+  provider_switch: true,
+  // Transformers emit plugin rows, so they never receive them.
+  plugin: false,
+};
+const TIMELINE_ITEM_TYPES = new Set(
+  Object.entries(TRANSFORMABLE_ITEM_TYPES).flatMap(([type, transformable]) =>
+    transformable ? [type] : [],
+  ),
+);
 
 function normalizePanelLocations(
   panelId: string,
@@ -122,6 +136,22 @@ function isComponentType(value: unknown): boolean {
     typeof value === "function" ||
     (typeof value === "object" && value !== null && "$$typeof" in value)
   );
+}
+
+function isFenceLanguageName(name: unknown): name is string {
+  return typeof name === "string" && name.trim() !== "";
+}
+
+/** A copy of a code block renderer's fence languages. The fence registry decides what they match. */
+function requireFenceLanguages(rendererId: string, languages: unknown): string[] {
+  // `Array.from` also visits the holes of a sparse array.
+  const names: unknown[] = Array.isArray(languages) ? Array.from(languages) : [];
+  if (names.length === 0 || !names.every(isFenceLanguageName)) {
+    throw new Error(
+      `Code block renderer ${rendererId} needs languages: a non-empty array of fence language names`,
+    );
+  }
+  return names;
 }
 
 function normalizePluginText(text: import("@getpaseo/plugin/client").PluginText) {
@@ -200,31 +230,7 @@ export function runPluginClientBundle(
   onChange: () => void = () => undefined,
 ): EvaluatedPlugin {
   const id = installation.pluginId;
-  const collector: Omit<EvaluatedPlugin, "id" | "cleanup"> = {
-    surfaces: [],
-    settingsScreens: [],
-    sidebarViews: [],
-    sidebarItems: { header: [], footer: [] },
-    legacySidebarItems: [],
-    workspaceRowBadgeItems: [],
-    projectRailItems: [],
-    filePanels: [],
-    composerItems: [],
-    composerPillItems: [],
-    newWorkspaceItems: [],
-    workspacePanels: [],
-    actions: [],
-    keybindings: [],
-    commandCenterItems: [],
-    clientSlashCommands: [],
-    attachmentSources: [],
-    themes: [],
-    skins: [],
-    chatFooterItems: [],
-    timelineTransformers: [],
-    timelineRenderers: [],
-    notificationOpenHandlers: [],
-  };
+  const collector: Omit<EvaluatedPlugin, "id" | "cleanup"> = emptyPluginContributions();
   const surfaceIds = new Set<string>();
   const sidebarViewIds = new Set<string>();
   const settingsScreenIds = new Set<string>();
@@ -235,6 +241,10 @@ export function runPluginClientBundle(
   const workspaceRowItemIds = new Set<string>();
   const needsYouItems: PluginNeedsYouItemContribution[] = [];
   const needsYouItemIds = new Set<string>();
+  const needsYouLinks: PluginNeedsYouLinkContribution[] = [];
+  const needsYouLinkIds = new Set<string>();
+  const composerCards: PluginComposerCardContribution[] = [];
+  const composerCardIds = new Set<string>();
   const filePanelIds = new Set<string>();
   const composerItemIds = new Set<string>();
   const projectRailItemIds = new Set<string>();
@@ -252,6 +262,7 @@ export function runPluginClientBundle(
   const chatFooterItemIds = new Set<string>();
   const timelineTransformerIds = new Set<string>();
   const timelineRendererIds = new Set<string>();
+  const markdownMatcherIds = new Set<string>();
   const removals = new Set<PluginCleanup>();
   let setupComplete = false;
   let stopped = false;
@@ -329,7 +340,7 @@ export function runPluginClientBundle(
   const notifyChange = () => {
     if (setupComplete) onChange();
   };
-  function register<T>(items: T[], item: T, release: () => void): PluginCleanup {
+  function register<T>(items: T[], item: T, release?: () => void): PluginCleanup {
     items.push(item);
     notifyChange();
     let active = true;
@@ -338,7 +349,7 @@ export function runPluginClientBundle(
       active = false;
       const index = items.indexOf(item);
       if (index !== -1) items.splice(index, 1);
-      release();
+      release?.();
       removals.delete(remove);
       notifyChange();
     };
@@ -499,7 +510,12 @@ export function runPluginClientBundle(
       composerPillItemIds.add(itemId);
       return register(
         collector.composerPillItems,
-        { id: itemId, title, Component: contribution.Component },
+        {
+          id: itemId,
+          title,
+          asksUser: contribution.asksUser === true,
+          Component: contribution.Component,
+        },
         () => composerPillItemIds.delete(itemId),
       );
     },
@@ -574,10 +590,30 @@ export function runPluginClientBundle(
           id: itemId,
           title,
           icon,
+          everyHost: contribution.everyHost === true,
           useCount: contribution.useCount,
           Component: contribution.Component,
         },
         () => needsYouItemIds.delete(itemId),
+      );
+    },
+    addNeedsYouLink(contribution: PluginNeedsYouLinkContribution) {
+      const linkId = requireId(contribution.id, "needs you link id");
+      if (needsYouLinkIds.has(linkId)) throw new Error(`Duplicate needs you link: ${linkId}`);
+      const title = normalizePluginText(contribution.title);
+      if (!title) throw new Error(`Needs you link ${linkId} has no title`);
+      const icon = parsePluginIcon(`Needs you link ${linkId}`, contribution.icon);
+      // The screen may be added after the link, so the page checks it exists when it draws.
+      const screenId = requireId(contribution.screenId, "needs you link screen id");
+      const { useNote } = contribution;
+      if (useNote !== undefined && typeof useNote !== "function") {
+        throw new Error(`Needs you link ${linkId} useNote is not a function`);
+      }
+      needsYouLinkIds.add(linkId);
+      return register(
+        needsYouLinks,
+        { id: linkId, title, icon, screenId, everyHost: contribution.everyHost === true, useNote },
+        () => needsYouLinkIds.delete(linkId),
       );
     },
     addProjectRailItem(contribution: PluginProjectRailItemContribution) {
@@ -940,6 +976,20 @@ export function runPluginClientBundle(
         () => attachmentSourceIds.delete(normalizedId),
       );
     },
+    addMarkdownMatcher(contribution) {
+      if (typeof contribution !== "object" || contribution === null) {
+        throw new Error("addMarkdownMatcher takes { id, pattern, onPress }");
+      }
+      const normalizedId = requireId(contribution.id, "Markdown matcher id");
+      if (markdownMatcherIds.has(normalizedId)) {
+        throw new Error(`Duplicate Markdown matcher: ${normalizedId}`);
+      }
+      const matcher = parsePluginMarkdownMatcher(normalizedId, contribution);
+      markdownMatcherIds.add(normalizedId);
+      return register(collector.markdownMatchers, matcher, () =>
+        markdownMatcherIds.delete(normalizedId),
+      );
+    },
     addTheme(contribution: PluginThemeContribution) {
       const normalizedId = requireId(contribution.id, "theme id");
       if (themeIds.has(normalizedId)) throw new Error(`Duplicate theme: ${normalizedId}`);
@@ -982,6 +1032,30 @@ export function runPluginClientBundle(
         { id: normalizedId, Component: contribution.Component },
         () => chatFooterItemIds.delete(normalizedId),
       );
+    },
+    addComposerCard(contribution) {
+      const normalizedId = requireId(contribution.id, "composer card id");
+      if (composerCardIds.has(normalizedId))
+        throw new Error(`Duplicate composer card: ${normalizedId}`);
+      if (!isComponentType(contribution.Component))
+        throw new Error(`Composer card ${normalizedId} is not a component`);
+      composerCardIds.add(normalizedId);
+      return register(composerCards, { id: normalizedId, Component: contribution.Component }, () =>
+        composerCardIds.delete(normalizedId),
+      );
+    },
+    addCodeBlockRenderer(contribution) {
+      const normalizedId = requireId(contribution.id, "code block renderer id");
+      if (collector.codeBlockRenderers.some((renderer) => renderer.id === normalizedId))
+        throw new Error(`Duplicate code block renderer: ${normalizedId}`);
+      const languages = requireFenceLanguages(normalizedId, contribution.languages);
+      if (typeof contribution.render !== "function")
+        throw new Error(`Code block renderer ${normalizedId} has no render function`);
+      return register(collector.codeBlockRenderers, {
+        id: normalizedId,
+        languages,
+        render: contribution.render,
+      });
     },
     addTimelineTransformer(contribution: PluginTimelineTransformerContribution) {
       const normalizedId = requireId(contribution.id, "timeline transformer id");
@@ -1127,6 +1201,8 @@ export function runPluginClientBundle(
     legacySidebarItems: collector.legacySidebarItems,
     workspaceRowBadgeItems: collector.workspaceRowBadgeItems,
     needsYouItems,
+    needsYouLinks,
+    composerCards,
     projectRailItems: collector.projectRailItems,
     filePanels: collector.filePanels,
     composerItems: collector.composerItems,
@@ -1141,6 +1217,8 @@ export function runPluginClientBundle(
     themes: collector.themes,
     skins: collector.skins,
     chatFooterItems: collector.chatFooterItems,
+    codeBlockRenderers: collector.codeBlockRenderers,
+    markdownMatchers: collector.markdownMatchers,
     timelineTransformers: collector.timelineTransformers,
     timelineRenderers: collector.timelineRenderers,
     notificationOpenHandlers: collector.notificationOpenHandlers,

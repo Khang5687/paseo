@@ -1,7 +1,11 @@
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import type { TurnTiming } from "@/timeline/turn-time";
 import { getAssistantReply, type StreamItem } from "@/types/stream";
-import { getAssistantMessageSpacing, getGapBetweenStreamItems } from "./spacing";
+import {
+  getAssistantMessageSpacing,
+  getGapBetweenStreamItems,
+  isToolSequenceItem,
+} from "./spacing";
 import type { StreamFrameChildOrder, StreamStrategy } from "./strategy";
 import {
   continuesResponse,
@@ -95,6 +99,8 @@ function findTurnFooterSource(input: {
   boundaryAboveIndex?: number | null;
 }): TurnFooterSource | null {
   let fallback: TurnFooterSource | null = null;
+  // A turn that did nothing but compact gets no footer: its line already gives the time.
+  let hasWork = false;
   let items = input.items;
   let index = input.startIndex;
   let canCrossBoundary = true;
@@ -108,12 +114,15 @@ function findTurnFooterSource(input: {
     ) {
       const item = items[index];
       if (!item || (laterItem && !continuesResponse(item, laterItem))) {
-        return fallback;
+        return hasWork ? fallback : null;
       }
       if (getAssistantReply(item)) {
         return { item, items, index };
       }
-      if (!fallback && !isTurnTrigger(item)) fallback = { item, items, index };
+      if (!isTurnTrigger(item)) {
+        fallback ??= { item, items, index };
+        hasWork ||= item.kind !== "compaction";
+      }
       laterItem = item;
     }
 
@@ -123,7 +132,7 @@ function findTurnFooterSource(input: {
       input.boundaryAboveIndex === null ||
       input.boundaryAboveIndex === undefined
     ) {
-      return fallback;
+      return hasWork ? fallback : null;
     }
 
     items = input.boundaryAboveItems;
@@ -193,12 +202,6 @@ function resolveCompletedFooter(input: {
     index: source.index,
     timingByItemId: input.timingByItemId,
   });
-}
-
-function isToolSequenceItem(
-  item: StreamItem | null,
-): item is Extract<StreamItem, { kind: "tool_call" | "thought" | "todo_list" }> {
-  return item?.kind === "tool_call" || item?.kind === "thought" || item?.kind === "todo_list";
 }
 
 function getToolSequence(input: {

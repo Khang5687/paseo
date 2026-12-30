@@ -1,10 +1,10 @@
 import { useMemo, type ReactElement, type ReactNode } from "react";
 import { View } from "react-native";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
+import CircleChevronRight from "lucide-react-native/icons/circle-chevron-right";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
-import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
-import { getStatusDotColor } from "@/utils/status-dot-color";
+import { knockoutRing, type SurfaceBackdrop } from "@/styles/surface-backdrop";
+import { getStatusDotColor, type StatusDotBucket } from "@/utils/status-dot-color";
 import { StatusRing } from "@/components/status-ring";
 import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { getStatusRingOffset } from "@/components/status-ring/geometry";
@@ -16,24 +16,27 @@ import type { Theme } from "@/styles/theme";
 
 interface StatusIconProps {
   children: ReactNode;
-  statusBucket: SidebarStateBucket | null;
+  statusBucket: StatusDotBucket | null;
   size?: number;
-  statusDotBorderColor?: string;
   backdrop: SurfaceBackdrop;
 }
 const DEFAULT_STATUS_DOT_OFFSET = -2;
 const STATUS_ALERT_OFFSET = -3;
 const ThemedCircleAlert = withUnistyles(CircleAlert);
+const ThemedCircleChevronRight = withUnistyles(CircleChevronRight);
 const needsInputAlertMapping = (theme: Theme) => ({
   color: theme.colors.surface0,
   fill: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
+});
+const needsCommandMapping = (theme: Theme) => ({
+  color: theme.colors.surface0,
+  fill: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
 });
 
 export function StatusIcon({
   children,
   statusBucket,
   size = 14,
-  statusDotBorderColor,
   backdrop,
 }: StatusIconProps): ReactElement {
   const bucket = statusBucket;
@@ -42,20 +45,13 @@ export function StatusIcon({
   let statusDotColor: string | undefined;
   if (bucket === "failed") statusDotColor = styles.statusDotFailed.color;
   else if (bucket === "attention") statusDotColor = styles.statusDotAttention.color;
-  const showNeedsInputAlert = bucket === "needs_input";
   const agentIconWrapperStyle = useMemo(
     () => [styles.agentIconWrapper, { width: size, height: size }],
     [size],
   );
   const statusDotStyle = useMemo(
-    () => [
-      styles.statusDot,
-      {
-        backgroundColor: statusDotColor,
-        borderColor: statusDotBorderColor ?? styles[backdrop].borderColor,
-      },
-    ],
-    [statusDotColor, statusDotBorderColor, backdrop],
+    () => [styles.statusDot, styles[backdrop], { backgroundColor: statusDotColor }],
+    [statusDotColor, backdrop],
   );
 
   return (
@@ -76,14 +72,25 @@ export function StatusIcon({
         </View>
       ) : null}
       {statusDotColor ? <View style={statusDotStyle} /> : null}
-      {showNeedsInputAlert ? (
-        <View style={styles.statusAlertOverlay}>
+      {bucket === "needs_input" ? (
+        <View style={styles.statusAlertOverlay} testID="status-icon-needs_input">
           <ThemedCircleAlert size={STATUS_INDICATOR_ALERT_SIZE} uniProps={needsInputAlertMapping} />
+        </View>
+      ) : null}
+      {bucket === "needs_command" ? (
+        <View style={styles.statusAlertOverlay} testID="status-icon-needs_command">
+          <ThemedCircleChevronRight
+            size={STATUS_INDICATOR_ALERT_SIZE}
+            uniProps={needsCommandMapping}
+          />
         </View>
       ) : null}
     </View>
   );
 }
+
+const dotRing = (surface: string) =>
+  knockoutRing(surface, { size: STATUS_INDICATOR_DOT_SIZE, width: 1 });
 
 const styles = StyleSheet.create((theme) => ({
   agentIconWrapper: {
@@ -96,24 +103,23 @@ const styles = StyleSheet.create((theme) => ({
     position: "absolute",
     right: DEFAULT_STATUS_DOT_OFFSET,
     bottom: DEFAULT_STATUS_DOT_OFFSET,
-    width: STATUS_INDICATOR_DOT_SIZE,
-    height: STATUS_INDICATOR_DOT_SIZE,
     borderRadius: theme.borderRadius.full,
-    borderWidth: 1,
   },
   statusRing: {
     position: "absolute",
     right: getStatusRingOffset(DEFAULT_STATUS_DOT_OFFSET, STATUS_INDICATOR_DOT_SIZE),
     bottom: getStatusRingOffset(DEFAULT_STATUS_DOT_OFFSET, STATUS_INDICATOR_DOT_SIZE),
   },
-  surface0: { borderColor: theme.colors.surface0 },
-  surface1: { borderColor: theme.colors.surface1 },
-  surface2: { borderColor: theme.colors.surface2 },
-  surfaceHover: { borderColor: theme.colors.surfaceHover },
-  surfaceSelected: { borderColor: theme.colors.surfaceSelected },
-  surfaceSidebar: { borderColor: theme.colors.surfaceSidebar },
-  surfaceSidebarHover: { borderColor: theme.colors.surfaceSidebarHover },
-  surfaceSidebarSelected: { borderColor: theme.colors.surfaceSidebarSelected },
+  canvas: dotRing(theme.colors.canvas),
+  canvasSidebar: dotRing(theme.colors.canvasSidebar),
+  surface0: dotRing(theme.colors.surface0),
+  surface1: dotRing(theme.colors.surface1),
+  surface2: dotRing(theme.colors.surface2),
+  surfaceHover: dotRing(theme.colors.surfaceHover),
+  surfaceSelected: dotRing(theme.colors.surfaceSelected),
+  surfaceSidebar: dotRing(theme.colors.surfaceSidebar),
+  surfaceSidebarHover: dotRing(theme.colors.surfaceSidebarHover),
+  surfaceSidebarSelected: dotRing(theme.colors.surfaceSidebarSelected),
   statusAlertOverlay: {
     position: "absolute",
     right: STATUS_ALERT_OFFSET,

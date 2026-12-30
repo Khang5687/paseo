@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
+import type { MeasuredWidthReader } from "@/hooks/use-measured-width";
 import type { UserMessageAttachmentFile } from "@getpaseo/protocol/agent-types";
 import {
   getAgentAttachmentPillContent,
@@ -26,7 +27,7 @@ export function CompactMessageAttachments({
   hostFiles = NO_HOST_FILES,
   client,
   serverId,
-  availableWidth,
+  room,
 }: {
   images: readonly UserMessageImageAttachment[];
   attachments: readonly AgentAttachment[];
@@ -37,8 +38,8 @@ export function CompactMessageAttachments({
   hostFiles?: readonly UserMessageAttachmentFile[];
   client?: DaemonClient | null;
   serverId?: string;
-  /** The room the line has inside the message's bubble; null until it is measured. */
-  availableWidth: number | null;
+  /** The room the line has inside the message's bubble. */
+  room: MeasuredWidthReader;
 }) {
   const { t } = useTranslation();
   const uploads = useMemo(() => images.filter(isDaemonUpload), [images]);
@@ -67,7 +68,7 @@ export function CompactMessageAttachments({
     const hostFileEntries = hostFiles.map((file) => hostFileEntry(file, t));
     return [...imageEntries, ...attachmentEntries, ...hostFileEntries];
   }, [attachments, downloaded, hostFiles, images, t, uploads]);
-  return <CompactAttachments entries={entries} availableWidth={availableWidth} />;
+  return <CompactAttachments entries={entries} room={room} />;
 }
 
 const NO_HOST_FILES: readonly UserMessageAttachmentFile[] = [];

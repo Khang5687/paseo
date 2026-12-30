@@ -1,7 +1,7 @@
 import type { PluginActionContribution, PluginKeybindingContribution } from "./actions.js";
 import type { WorkspaceRef, AgentRef, ProjectRef, TerminalRef } from "../refs.js";
 import type { PluginText } from "../text.js";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactElement } from "react";
 import type { PluginPaseoApi } from "./reference-api.js";
 import type { AgentTimelineItem, JsonValue } from "@getpaseo/protocol/agent-types";
 import type { ZodType, input as ZodInput, output as ZodOutput } from "zod";
@@ -97,7 +97,7 @@ export interface PluginHostNavigationActions {
   }) => void;
 }
 
-interface PluginNavigableHostProps extends PluginHostProps {
+export interface PluginSurfaceProps extends PluginHostProps {
   /** Client-owned navigation. Undefined on older hosts; hide dependent affordances when absent. */
   readonly navigation?: PluginHostNavigationActions & {
     /** This client supports the focusHost option on agent/workspace navigation. */
@@ -134,15 +134,13 @@ export interface PluginScreenLocation {
   params: PluginScreenParams;
 }
 
-export interface PluginSurfaceProps extends PluginNavigableHostProps {}
-
 export interface PluginScreenProps extends PluginSurfaceProps {
   /** The params the screen was opened with; `{}` when none. */
   params: PluginScreenParams;
   openScreen(input: PluginOpenScreenInput): void;
 }
 
-export interface PluginPopoverProps extends PluginHostProps {
+export interface PluginPopoverProps extends PluginSurfaceProps {
   close(): void;
   openScreen(input: PluginOpenScreenInput): void;
 }
@@ -170,7 +168,7 @@ export interface PluginComposerPillPopoverProps extends PluginPopoverProps {
   agentId: string;
 }
 
-export interface PluginComposerPillItemProps extends PluginHostProps {
+export interface PluginComposerPillItemProps extends PluginSurfaceProps {
   workspaceId: string;
   agentId: string;
   openScreen(input: PluginOpenScreenInput): void;
@@ -186,10 +184,17 @@ export interface PluginComposerPillItemContribution<Text extends PluginText = st
   id: string;
   /** Default accessible label and compact sheet title for ComposerPill. */
   title: Text;
+  /**
+   * The pill can hold something that waits for the user, such as an approval or a failure. It then
+   * stands beside open questions, after the user's own queued messages. It keeps that place whatever
+   * it says, so it never moves under the user's finger. Work that is on its way by itself goes in a
+   * second pill without this, which stands after the work that is running.
+   */
+  asksUser?: boolean;
   Component: ComponentType<PluginComposerPillItemProps>;
 }
 
-export interface PluginSidebarItemProps extends PluginHostProps {
+export interface PluginSidebarItemProps extends PluginSurfaceProps {
   /** The chat open in the app, on any host. Null fields when none is open. */
   active: PluginActiveRefs;
   /** This plugin's screen open on this item's host, with its params, else null. */
@@ -270,20 +275,51 @@ export interface PluginWorkspaceRowBadgeItemContribution<Text extends PluginText
 export interface PluginNeedsYouItemProps extends PluginHostProps {
   /** What `useCount` last returned; always above 0 while the row shows. */
   count: number;
+  /** Opens a chat or workspace, on this copy's host unless told otherwise. Undefined on older apps. */
+  navigation?: PluginHostNavigationActions;
   openScreen(input: PluginOpenScreenInput): void;
 }
 
 /**
  * Things that wait on the owner, counted into Needs you: the rail's Needs you number and a row on
- * its page. The app calls `useCount` as a React hook for as long as it runs, on one host's copy of
- * the plugin; keep it cheap. The page draws `Component` only while the count is above 0.
+ * its page. The app calls `useCount` as a React hook for as long as it runs; keep it cheap. The page
+ * draws `Component` only while the count is above 0. Both run on one host's copy of the plugin,
+ * or on every host's with `everyHost`.
  */
 export interface PluginNeedsYouItemContribution<Text extends PluginText = string> {
   id: string;
   title: Text;
   icon: PluginIcon;
+  /**
+   * Counts and draws the item once per host that has the plugin. Set it when each host's copy holds
+   * things of its own; leave it out when all copies read the same thing.
+   */
+  everyHost?: boolean;
   useCount: (props: PluginHostProps) => number;
   Component: ComponentType<PluginNeedsYouItemProps>;
+}
+
+/**
+ * One row at the top of Needs you that opens one of the plugin's screens. It always shows, also
+ * when nothing waits, and never counts in the Needs you number: what waits on the owner belongs in
+ * `addNeedsYouItem`.
+ */
+export interface PluginNeedsYouLinkContribution<Text extends PluginText = string> {
+  id: string;
+  title: Text;
+  icon: PluginIcon;
+  /** The `addScreen` id the row opens. The row is left out while the plugin has no such screen. */
+  screenId: string;
+  /**
+   * Shows one row per host that has the plugin, each with its host's name. Set it when each host's
+   * copy holds things of its own; leave it out when all copies read the same thing.
+   */
+  everyHost?: boolean;
+  /**
+   * A few words after the title, such as `2 scheduled`. A React hook, called only while the Needs
+   * you page is open. Return null for the title alone.
+   */
+  useNote?: (props: PluginHostProps) => string | null | undefined;
 }
 
 /**
@@ -359,7 +395,7 @@ export interface PluginTab {
  * - **`tab`**: handle for panel-owned persisted UI state (`tab.state` / `tab.setState`), dirty
  *   status (`tab.setModified`), and layout tab ID (`tab.id`).
  */
-export interface PluginPanelProps<Params> extends PluginNavigableHostProps {
+export interface PluginPanelProps<Params> extends PluginSurfaceProps {
   workspaceId: string;
   /** Caller-sent, read-only inputs and retargeting hints for what this tab should show. */
   readonly params: Readonly<Params>;
@@ -461,6 +497,7 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
     contribution: PluginWorkspaceRowBadgeItemContribution<PluginText>,
   ): PluginCleanup;
   addNeedsYouItem(contribution: PluginNeedsYouItemContribution<PluginText>): PluginCleanup;
+  addNeedsYouLink(contribution: PluginNeedsYouLinkContribution<PluginText>): PluginCleanup;
   /**
    * Registers a workspace-scoped panel.
    *
@@ -485,6 +522,7 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
     contribution: PluginCommandCenterItemContribution<PluginText> | PluginCommandCenterActionItem,
   ): PluginCleanup;
   addSlashCommand(contribution: PluginClientSlashCommandContribution<PluginText>): PluginCleanup;
+  addMarkdownMatcher(contribution: PluginMarkdownMatcherContribution): PluginCleanup;
   addHeaderButton(
     contribution: PluginHeaderButtonContribution<PluginText>,
   ): PluginButtonRegistration<PluginText>;
@@ -510,6 +548,13 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
    */
   applySkin(id: string): Promise<void>;
   addChatFooterItem(contribution: PluginChatFooterItemContribution): PluginCleanup;
+  /**
+   * Pins a card above the message box of every agent tab on the plugin's host. It stays in view
+   * while the chat scrolls. Feature-detect with `client.addComposerCard?.(…)` on older apps.
+   */
+  addComposerCard(contribution: PluginComposerCardContribution): PluginCleanup;
+  /** Draws fenced code blocks of the given languages in the Markdown of the plugin's host. */
+  addCodeBlockRenderer(contribution: PluginCodeBlockRendererContribution): PluginCleanup;
   addTimelineTransformer<ItemType extends AgentTimelineItem["type"]>(
     contribution: PluginTimelineTransformerContribution<ItemType>,
   ): PluginCleanup;
@@ -648,7 +693,9 @@ export interface PluginSidebarContribution<Text extends PluginText = string> {
 }
 
 /** A per-agent surface at the bottom of the scrolling chat, before Paseo's turn status. */
-export interface PluginChatFooterItemProps extends PluginHostProps {
+export interface PluginChatFooterItemProps extends PluginSurfaceProps {
+  /** The agent's workspace. Undefined when the agent has none here, and on older apps. */
+  readonly workspaceId?: string;
   agentId: string;
   openScreen(input: PluginOpenScreenInput): void;
 }
@@ -656,6 +703,66 @@ export interface PluginChatFooterItemProps extends PluginHostProps {
 export interface PluginChatFooterItemContribution {
   id: string;
   Component: ComponentType<PluginChatFooterItemProps>;
+}
+
+/**
+ * The one place for an open card above a chat's message box, shared by all plugins. Draw the card
+ * in full only while `isOpen`. Older apps have none of these.
+ */
+export interface PluginComposerCardPlace {
+  isOpen: boolean;
+  /** For the user's own tap: takes the place, also from another card. */
+  open(): void;
+  /**
+   * Asks for the place, or takes the ask back. The first card that asked opens when the place is
+   * free. An open card stays open until `fold()` or `close()`. On a phone, a card whose plugin has
+   * a pill with `asksUser` waits while the user types in the message box.
+   */
+  wantsOpen(wants: boolean): void;
+  /** For the user's tap to fold it: leaves the place empty, and takes the ask back. */
+  fold(): void;
+  /** For a card that is done: leaves the place to the next that asked, and takes the ask back. */
+  close(): void;
+}
+
+/** A card pinned above the message box of an agent's tab. */
+export interface PluginComposerCardProps extends PluginSurfaceProps, PluginComposerCardPlace {
+  workspaceId: string;
+  agentId: string;
+  openScreen(input: PluginOpenScreenInput): void;
+}
+
+export interface PluginComposerCardContribution {
+  id: string;
+  Component: ComponentType<PluginComposerCardProps>;
+}
+
+/** Where the Markdown holding a code block is shown. */
+export type PluginCodeBlockContext =
+  | { context: "global" }
+  | { context: "workspace"; workspaceId: string }
+  | { context: "agent"; workspaceId: string; agentId: string };
+
+export type PluginCodeBlockRenderInput = PluginHostProps &
+  PluginCodeBlockContext & {
+    /** The text between the fence lines, without the final line ending. */
+    code: string;
+    /** The first word of the fence's info string, lowercase. */
+    language: string;
+    /** `"streaming"` while this block is still being written. */
+    phase: "streaming" | "complete";
+  };
+
+export interface PluginCodeBlockRendererContribution {
+  id: string;
+  /** The fence languages to draw. Matched without regard to case. */
+  languages: readonly string[];
+  /**
+   * Returns the element shown in place of the code block, or `null` or `undefined` to leave it to
+   * the next renderer and then the normal code block. A plain function, not a component: call hooks
+   * in the component it returns.
+   */
+  render(input: PluginCodeBlockRenderInput): ReactElement | null | undefined;
 }
 
 export type PluginTimelineTransformerContribution<
@@ -673,8 +780,12 @@ export type PluginTimelineTransformerContribution<
     }
   : never;
 
-export interface PluginTimelineItemProps<Data = unknown> extends PluginHostProps {
+export interface PluginTimelineItemProps<Data = unknown> extends PluginSurfaceProps {
+  /** The agent's workspace. Undefined when the agent has none here, and on older apps. */
+  readonly workspaceId?: string;
   agentId: string;
+  /** Opens one of this plugin's screens. Undefined on older apps. */
+  readonly openScreen?: (input: PluginOpenScreenInput) => void;
   item: {
     type: "plugin";
     kind: string;
@@ -780,6 +891,30 @@ export type PluginClientSlashCommandContribution<Text extends PluginText = strin
       context: "agent";
       onSubmit(context: PluginAgentCommandContext & { args: string }): void | Promise<void>;
     });
+
+/** How a matched run of text looks. Any style replaces the link color and underline. */
+export interface PluginMarkdownMatcherStyle {
+  color?: keyof PluginTheme["colors"];
+  backgroundColor?: keyof PluginTheme["colors"];
+  underline?: boolean;
+}
+
+export type PluginMarkdownMatcherPressContext = (
+  | PluginGlobalCommandContext
+  | PluginWorkspaceCommandContext
+  | PluginAgentCommandContext
+) & {
+  match: { text: string };
+};
+
+/** Makes text that matches `pattern` pressable wherever the app renders this host's Markdown. */
+export interface PluginMarkdownMatcherContribution {
+  id: string;
+  /** A portable subset of `RegExp`; registration throws for anything outside it. */
+  pattern: RegExp;
+  style?: PluginMarkdownMatcherStyle;
+  onPress(context: PluginMarkdownMatcherPressContext): void | Promise<void>;
+}
 
 export type SettingsState<Schema extends ZodType> = (
   | { status: "loading" }

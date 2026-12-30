@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { accessAccountKind, isServiceAccount } from "./access.js";
 import { CLIENT_CAPS } from "./client-capabilities.js";
 import {
   DaemonSessionSummarySchema,
@@ -244,6 +246,39 @@ describe("daemon accounts & device auth protocol schemas", () => {
         requestId: "r12",
         invitationId: "inv_1",
       },
+      {
+        type: "access.account.upsert_external.request",
+        requestId: "r13",
+        provider: "okta",
+        subject: "sub_alex",
+        label: "Alex",
+        service: false,
+        permissions: ["workspace.read", "workspace.write"],
+        metadata: { unixUser: "alex" },
+        allowReactivate: false,
+      },
+      {
+        type: "access.session.evict.request",
+        requestId: "r14",
+        accountId: "acc_alex",
+      },
+      {
+        type: "access.session.evict.request",
+        requestId: "r15",
+        sessionId: "sess_1",
+      },
+      {
+        type: "access.session.set_scope.request",
+        requestId: "r16",
+        sessionId: "sess_1",
+        scope: { projectIds: ["p1"], workspaceIds: [], pathPrefixes: ["/repo/a"] },
+      },
+      {
+        type: "access.session.set_scope.request",
+        requestId: "r17",
+        sessionId: "sess_1",
+        scope: null,
+      },
     ];
 
     for (const req of inboundRequests) {
@@ -266,10 +301,11 @@ describe("daemon accounts & device auth protocol schemas", () => {
 
     const accountEntry = {
       id: "acc_alex",
-      kind: "user",
+      service: false,
       label: "Alex",
       avatarRevision: null,
       permissions: ["workspace.read", "workspace.write"],
+      metadata: { unixUser: "alex", groups: ["eng"] },
       createdAt: "2026-12-18T00:00:00.000Z",
       credentials: [
         {
@@ -308,7 +344,7 @@ describe("daemon accounts & device auth protocol schemas", () => {
           },
           currentAccount: {
             id: "owner",
-            kind: "owner",
+            service: false,
             label: "Owner",
             avatarRevision: null,
             permissions: ["access.manage", "daemon.manage"],
@@ -341,7 +377,7 @@ describe("daemon accounts & device auth protocol schemas", () => {
         type: "access.accounts.changed",
         payload: {
           subscriptionId: "sub_1",
-          accounts: [{ id: "acc_alex", kind: "user", label: "Alex", avatarRevision: null }],
+          accounts: [{ id: "acc_alex", service: true, label: "Alex", avatarRevision: null }],
         },
       },
       {
@@ -381,6 +417,32 @@ describe("daemon accounts & device auth protocol schemas", () => {
         type: "access.invitation.revoke.response",
         payload: { requestId: "r12", invitationId: "inv_1", revoked: true },
       },
+      {
+        type: "access.account.upsert_external.response",
+        payload: { requestId: "r13", account: accountEntry },
+      },
+      {
+        type: "access.session.evict.response",
+        payload: { requestId: "r14", evicted: 2 },
+      },
+      {
+        type: "access.session.set_scope.response",
+        payload: {
+          requestId: "r15",
+          sessionId: "sess_1",
+          updated: true,
+          scope: { projectIds: ["p1"], pathPrefixes: ["/repo/a"] },
+        },
+      },
+      {
+        type: "access.session.set_scope.response",
+        payload: {
+          requestId: "r16",
+          sessionId: "sess_1",
+          updated: true,
+          scope: null,
+        },
+      },
     ];
 
     for (const msg of outboundMessages) {
@@ -389,5 +451,55 @@ describe("daemon accounts & device auth protocol schemas", () => {
         true,
       );
     }
+  });
+});
+
+// COMPAT(accessAccountKind): one account list, read across the v0.22.4 change from `kind` to
+// `service`. A reader that misses a required field drops its connection for good.
+describe("account list between an app and a host of different age", () => {
+  function accountsChanged(account: Record<string, unknown>) {
+    return {
+      type: "session",
+      message: {
+        type: "access.accounts.changed",
+        payload: {
+          subscriptionId: "sub_1",
+          accounts: [{ id: "acc_ci", label: "CI", avatarRevision: null, ...account }],
+        },
+      },
+    };
+  }
+
+  function readAccount(frame: unknown) {
+    const result = validateWSOutboundMessage(frame);
+    if (!result.success) throw result.error;
+    const { data } = result;
+    if (data.type !== "session" || data.message.type !== "access.accounts.changed") {
+      throw new Error("Expected an account list");
+    }
+    return data.message.payload.accounts[0];
+  }
+
+  it("an app reads the accounts of an older host, which sends only kind", () => {
+    expect(isServiceAccount(readAccount(accountsChanged({ kind: "service" })))).toBe(true);
+    expect(isServiceAccount(readAccount(accountsChanged({ kind: "user" })))).toBe(false);
+  });
+
+  it("an older app, which requires kind, reads the accounts of this host", () => {
+    const olderAccount = z.object({ id: z.string(), kind: z.enum(["owner", "user", "service"]) });
+    const sent = [
+      { id: "owner", service: false },
+      { id: "acc_alex", service: false },
+      { id: "acc_ci", service: true },
+    ].map((account) =>
+      readAccount(accountsChanged({ ...account, kind: accessAccountKind(account) })),
+    );
+
+    expect(sent.map((account) => olderAccount.parse(account).kind)).toEqual([
+      "owner",
+      "user",
+      "service",
+    ]);
+    expect(sent.map(isServiceAccount)).toEqual([false, false, true]);
   });
 });

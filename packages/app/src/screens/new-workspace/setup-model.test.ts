@@ -1,10 +1,25 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  option,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { CheckoutWorktree } from "@getpaseo/protocol/messages";
+import {
+  DEFAULT_FORM_PREFERENCES,
+  type FormPreferences,
+} from "@/create-agent-preferences/preferences";
 import type { PickerItem } from "../new-workspace-picker-item";
 import {
   BranchInWorktreeError,
   createNewWorkspaceSetup,
+  placementKeyOf,
+  rememberedIsolation,
   setupTargetOf,
+  withRememberedIsolation,
   type NewWorkspaceSetup,
   type SetupEffects,
   type SetupInputs,
@@ -65,6 +80,65 @@ function recordingEffects() {
   };
   return { effects, chosen, isolations };
 }
+
+type Isolation = "local" | "worktree";
+interface Visit {
+  project: string;
+  picks: Isolation | null;
+}
+
+/** Shows each project in turn on one New chat page; returns what Isolation said on arrival. */
+function isolationsOnArrival(visits: readonly Visit[]): Isolation[] {
+  const targetOf = ({ project }: Visit): SetupInputs => ({
+    ...READY,
+    placement: { kind: "project", id: project, name: project },
+  });
+  let preferences: FormPreferences = DEFAULT_FORM_PREFERENCES;
+  const setup = createNewWorkspaceSetup(targetOf(visits[0]!), {
+    persistIsolation: (isolation, target) => {
+      preferences = withRememberedIsolation(preferences, target, isolation);
+    },
+    syncBaseAttachment: () => {},
+  });
+  return visits.map((visit) => {
+    const target = targetOf(visit);
+    setup.syncInputs(target);
+    const shown = setup.getSnapshot().manualIsolation ?? rememberedIsolation(preferences, target);
+    if (visit.picks) setup.chooseIsolation(visit.picks);
+    return shown;
+  });
+}
+
+const visits = array(
+  record({
+    project: constantFrom("shop", "site", "notes"),
+    picks: option(constantFrom<Isolation>("local", "worktree")),
+  }),
+  { minLength: 1, maxLength: 8 },
+);
+
+it("rule: New worktree picked for one project never turns on in another", () => {
+  assertProperty(
+    property(visits, (steps) => {
+      const lastPicks = new Map<string, Isolation>();
+      const expected: Isolation[] = [];
+      for (const { project, picks } of steps) {
+        expected.push(lastPicks.get(project) ?? "local");
+        if (picks) lastPicks.set(project, picks);
+      }
+      expect(isolationsOnArrival(steps)).toEqual(expected);
+    }),
+  );
+});
+
+it("starts notes on Project directory after shop got a worktree, and remembers shop's", () => {
+  const visit = (project: string, picks: Isolation | null = null): Visit => ({ project, picks });
+  expect(isolationsOnArrival([visit("shop", "worktree"), visit("notes"), visit("shop")])).toEqual([
+    "local",
+    "local",
+    "worktree",
+  ]);
+});
 
 describe("New workspace setup commands", () => {
   it("accepts commands from the first moment, before the screen has committed", async () => {
@@ -364,5 +438,61 @@ describe("New workspace isolation and ref actions", () => {
     });
 
     expect(setup.getSnapshot().existingWorktreePath).toBeNull();
+  });
+});
+
+describe("placement key", () => {
+  const NEW_WORKTREE = {
+    createsWorktree: true,
+    workingDirectory: "/repo",
+    baseItem: branchItem("refs/remotes/origin/main"),
+    supportsRefActions: true,
+  };
+  const IN_PLACE = { ...NEW_WORKTREE, createsWorktree: false };
+
+  function newSetup() {
+    return createNewWorkspaceSetup(READY, recordingEffects().effects);
+  }
+
+  it("changes with the directory the workspace works in", () => {
+    const state = newSetup().getSnapshot();
+    const keyIn = (workingDirectory: string) =>
+      placementKeyOf(state, { ...IN_PLACE, workingDirectory });
+
+    expect(keyIn("/worktrees/a")).not.toBe(keyIn("/worktrees/b"));
+    expect(keyIn("/worktrees/a")).toBe(keyIn("/worktrees/a"));
+  });
+
+  it("changes with what a new worktree starts from", () => {
+    const state = newSetup().getSnapshot();
+    const keyFrom = (baseItem: PickerItem) => placementKeyOf(state, { ...NEW_WORKTREE, baseItem });
+
+    expect(keyFrom(branchItem("refs/heads/dev"))).not.toBe(keyFrom(PULL_REQUEST));
+  });
+
+  it("changes when the default base is checked out instead of branched off", () => {
+    const setup = newSetup();
+    const branchedOff = placementKeyOf(setup.getSnapshot(), NEW_WORKTREE);
+
+    setup.chooseRefAction("branch", "checkout");
+
+    expect(placementKeyOf(setup.getSnapshot(), NEW_WORKTREE)).not.toBe(branchedOff);
+  });
+
+  it("changes with the new branch's name", async () => {
+    const setup = newSetup();
+    const unnamed = placementKeyOf(setup.getSnapshot(), NEW_WORKTREE);
+
+    await commandsOf(setup).setBranch("spoken");
+
+    expect(placementKeyOf(setup.getSnapshot(), NEW_WORKTREE)).not.toBe(unnamed);
+  });
+
+  it("ignores the starting ref when no worktree is created", () => {
+    const state = newSetup().getSnapshot();
+
+    expect(placementKeyOf(state, { ...IN_PLACE, baseItem: PULL_REQUEST })).toBe(
+      placementKeyOf(state, IN_PLACE),
+    );
   });
 });

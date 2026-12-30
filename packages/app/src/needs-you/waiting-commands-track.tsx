@@ -1,21 +1,21 @@
 import { memo, useMemo, type ReactElement } from "react";
-import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import { ComposerTrackPill } from "@/composer/tracks";
+import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
-import { listChatWaitingCommandTodos, waitingCommandLabels } from "./model";
+import { commandName, pendingCommands } from "./command-steps";
+import { listChatWaitingCommandTodos } from "./model";
 import { OwnerTodoRowView } from "./owner-todos";
 
 const EMPTY_TODOS: readonly AgentOwnerTodo[] = [];
 
 /**
- * "Waiting on you: C35" beside the questions bar (owner decision Q577): the chat's to-dos that
- * name a command, the ones that turn its dot the command colour. Its panel holds the same rows as
- * "Your to-dos" on Needs you, with Run and Done; a clean Run or Done takes the row away on every
- * device.
+ * "Waiting on you: install the updated broker" beside the questions bar (owner decision Q577): the
+ * chat's to-dos that name a command, the ones that turn its dot the command colour. Its panel holds
+ * the same rows as "Your to-dos" on Needs you.
  * See docs/owner-todos.md.
  */
 export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
@@ -55,31 +55,39 @@ export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
       }),
     [agentId, cwd, hostWaitsOnCommands, serverId, todos, workspace, workspaceId],
   );
-  const labels = useMemo(() => waitingCommandLabels(rows).join(" · "), [rows]);
+  const commands = useMemo(() => pendingCommands(rows.map((row) => row.todo)), [rows]);
 
-  if (rows.length === 0) return null;
-  const text = t("needsYou.todos.waitingPill", { commands: labels });
+  if (commands.length === 0) return null;
+  const name = commandName(commands[0]);
+  const text = t("needsYou.todos.waitingPill", { commands: name });
+  const moreCount = commands.length - 1;
+  const more = moreCount > 0 ? t("needsYou.todos.more", { total: moreCount }) : undefined;
+  // The mark already says that a command waits; what it does is what tells it from the last one.
+  const shared = { text: name, suffix: moreCount > 0 ? `+${moreCount}` : undefined };
   return (
     <ComposerTrackPill
-      segments={[{ bucket: "needs_command", text }]}
+      segments={[{ bucket: "needs_command", text, suffix: more, shared }]}
       panelTitle={t("needsYou.todos.waitingTitle")}
-      panelStatus={labels}
+      panelStatus={null}
       testID="waiting-commands-pill"
-      accessibilityLabel={text}
+      accessibilityLabel={more ? `${text} ${more}` : text}
+      roomy
+      ownScroll
     >
-      <View style={styles.panel} testID="waiting-commands-panel">
+      <ComposerTrackScroll contentStyle={waitingPanelStyles.panel} testID="waiting-commands-panel">
         {rows.map((row) => (
           <OwnerTodoRowView key={row.key} row={row} inChat />
         ))}
-      </View>
+      </ComposerTrackScroll>
     </ComposerTrackPill>
   );
 });
 
-const styles = StyleSheet.create((theme) => ({
+export const waitingPanelStyles = StyleSheet.create((theme) => ({
+  // Level with the panel's heading.
   panel: {
     gap: theme.spacing[3],
-    paddingHorizontal: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
     paddingVertical: theme.spacing[2],
   },
 }));

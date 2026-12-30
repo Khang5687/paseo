@@ -31,14 +31,7 @@ async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
     return null;
   }
 
-  const result: SelectedFile[] = [];
-
-  for (const filePath of paths) {
-    const fileName = filePath.split("/").pop() ?? filePath.split("\\").pop() ?? filePath;
-    result.push(selectedFileFromDesktopPath(filePath, fileName));
-  }
-
-  return result;
+  return paths.map((path) => selectedFileFromDesktopPath(path));
 }
 
 function pickFilesWithWebInput(): Promise<SelectedFile[] | null> {

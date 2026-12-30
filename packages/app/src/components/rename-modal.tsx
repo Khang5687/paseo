@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
-import type { EditingTextInputHandle } from "@/components/ui/text-input";
+import { useKeyedState } from "@/hooks/use-keyed-state";
+import { useSelectOnOpen } from "@/hooks/use-select-on-open";
 
 export interface AdaptiveRenameModalProps {
   visible: boolean;
@@ -33,30 +34,16 @@ export function AdaptiveRenameModal({
   testID,
 }: AdaptiveRenameModalProps) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState(initialValue);
+  // Every opening starts from the name it was given.
+  const [draft, setDraft] = useKeyedState(`${visible}:${initialValue}`, initialValue);
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
-  const inputRef = useRef<EditingTextInputHandle>(null);
+  const selectOnOpen = useSelectOnOpen(visible, initialValue);
 
   useEffect(() => {
     if (!visible) return;
-    setDraft(initialValue);
     setError(null);
     setIsPending(false);
-  }, [visible, initialValue]);
-
-  useEffect(() => {
-    if (!visible) return;
-    const length = initialValue.length;
-    const timeout = setTimeout(() => {
-      const node = inputRef.current;
-      if (!node) return;
-      node.focus();
-      if (length > 0) {
-        node.setSelection({ start: 0, end: length });
-      }
-    }, 50);
-    return () => clearTimeout(timeout);
   }, [visible, initialValue]);
 
   const computeError = useCallback(
@@ -67,10 +54,13 @@ export function AdaptiveRenameModal({
     [validate, t],
   );
 
-  const handleChange = useCallback((value: string) => {
-    setDraft(value);
-    setError(null);
-  }, []);
+  const handleChange = useCallback(
+    (value: string) => {
+      setDraft(value);
+      setError(null);
+    },
+    [setDraft],
+  );
 
   const handleSubmit = useCallback(async () => {
     if (isPending) return;
@@ -119,8 +109,10 @@ export function AdaptiveRenameModal({
     >
       <View style={styles.body}>
         <FormTextInput
-          ref={inputRef}
-          initialValue={initialValue}
+          {...selectOnOpen}
+          // A window that turns from wide to phone width swaps the dialog for a sheet, and the new
+          // field starts with what he typed.
+          initialValue={draft}
           onChangeText={handleChange}
           placeholder={placeholder}
           autoCapitalize="none"
@@ -167,7 +159,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingBottom: theme.spacing[2],
   },
   errorText: {
-    color: theme.colors.palette.red[300],
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.sm,
   },
   actions: {

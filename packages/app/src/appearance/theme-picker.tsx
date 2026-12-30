@@ -5,10 +5,28 @@ import { View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { darkTheme, lightTheme, type Theme } from "@/styles/theme";
+import { useContainerWidth } from "@/hooks/use-container-width";
+import { useAppSettings } from "@/hooks/use-settings";
+import type { Theme } from "@/styles/theme";
+import type { SystemThemePreview } from "./theme-catalog";
 import { useThemeOptions } from "./theme-options";
 
 const PREVIEW_ASPECT_RATIO = 16 / 9;
+const MIN_COLUMNS = 3;
+const MAX_COLUMNS = 5;
+/** The narrowest tile that holds "Midnight" on one line, in letter heights of its label. */
+const MIN_TILE_WIDTH_IN_LETTERS = 7;
+
+/** As many tiles in a row as keep the names whole. Before the first layout: 3 on a phone, else 5. */
+function resolveThemeColumns(input: {
+  width: number;
+  fontSize: number;
+  isCompact: boolean;
+}): number {
+  if (input.width <= 0) return input.isCompact ? MIN_COLUMNS : MAX_COLUMNS;
+  const fitting = Math.floor(input.width / (input.fontSize * MIN_TILE_WIDTH_IN_LETTERS));
+  return Math.min(MAX_COLUMNS, Math.max(MIN_COLUMNS, fitting));
+}
 
 /**
  * Every theme as a tile with a small preview drawn from its own tokens. Picking a tile applies
@@ -17,10 +35,15 @@ const PREVIEW_ASPECT_RATIO = 16 / 9;
 export function ThemePicker() {
   const { t } = useTranslation();
   const options = useThemeOptions();
+  const { onLayout, width } = useContainerWidth();
+  const { settings } = useAppSettings();
+  const isCompact = useIsCompactFormFactor();
+  const columns = resolveThemeColumns({ width, fontSize: settings.uiBaseFontSize, isCompact });
 
   return (
     <View
       style={styles.grid}
+      onLayout={onLayout}
       accessibilityRole="radiogroup"
       accessibilityLabel={t("settings.appearance.theme.title")}
     >
@@ -31,6 +54,7 @@ export function ThemePicker() {
           selected={option.selected}
           onPress={option.select}
           previewTheme={option.previewTheme}
+          columns={columns}
         />
       ))}
     </View>
@@ -42,14 +66,18 @@ function ThemeTile({
   selected,
   onPress,
   previewTheme,
+  columns,
 }: {
   label: string;
   selected: boolean;
   onPress: () => void;
-  /** "system" follows the OS, so its preview shows both halves. */
-  previewTheme: Theme | "system";
+  previewTheme: Theme | SystemThemePreview;
+  columns: number;
 }) {
-  const isCompact = useIsCompactFormFactor();
+  const cellStyle = useMemo(
+    () => [styles.cell, { width: `${100 / columns}%` as const }],
+    [columns],
+  );
   const accessibilityState = useMemo(() => ({ checked: selected }), [selected]);
   const tileStyle = useCallback(
     ({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
@@ -60,7 +88,7 @@ function ThemeTile({
     [selected],
   );
   return (
-    <View style={isCompact ? styles.cellCompact : styles.cellWide}>
+    <View style={cellStyle}>
       <PressHighlight
         style={tileStyle}
         onPress={onPress}
@@ -70,10 +98,10 @@ function ThemeTile({
         aria-checked={selected}
       >
         <View style={styles.previewFrame}>
-          {previewTheme === "system" ? (
-            <SystemThemePreview />
-          ) : (
+          {"colorScheme" in previewTheme ? (
             <ThemePreview theme={previewTheme} />
+          ) : (
+            <SplitThemePreview light={previewTheme.light} dark={previewTheme.dark} />
           )}
         </View>
         <Text style={styles.label} numberOfLines={2}>
@@ -115,13 +143,13 @@ function ThemePreview({ theme }: { theme: Theme }) {
 }
 
 /** "System" follows the OS: light on the left half, dark on the right. */
-function SystemThemePreview() {
+function SplitThemePreview({ light, dark }: SystemThemePreview) {
   return (
     <View style={styles.preview}>
-      <ThemePreview theme={lightTheme} />
+      <ThemePreview theme={light} />
       <View style={styles.systemDarkHalf}>
         <View style={styles.systemDarkOffset}>
-          <ThemePreview theme={darkTheme} />
+          <ThemePreview theme={dark} />
         </View>
       </View>
     </View>
@@ -136,12 +164,7 @@ const styles = StyleSheet.create((theme) => ({
     flexWrap: "wrap",
     margin: -theme.spacing[2] / 2,
   },
-  cellCompact: {
-    width: "33.3333%",
-    padding: theme.spacing[2] / 2,
-  },
-  cellWide: {
-    width: "20%",
+  cell: {
     padding: theme.spacing[2] / 2,
   },
   tile: {
@@ -163,10 +186,10 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.border,
     overflow: "hidden",
   },
+  // As wide as its preview: with big text on a narrow phone "Midnight" needs all of it.
   label: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
-    paddingHorizontal: theme.spacing[1],
   },
   preview: {
     width: "100%",

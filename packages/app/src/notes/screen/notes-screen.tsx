@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useTranslation } from "react-i18next";
@@ -22,6 +22,7 @@ import {
   useContextMenu,
 } from "@/components/ui/context-menu";
 import { createCardRowGeometry } from "@/components/ui/control-geometry";
+import { HostsAwayLine } from "@/components/hosts/hosts-away-line";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
@@ -30,11 +31,13 @@ import { isNative } from "@/constants/platform";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
+import { useAwayHosts } from "@/hosts/use-host-reach";
 import { useHosts } from "@/runtime/host-runtime";
 import { filterNotes, type HostNote, type NoteFilter } from "@/notes/model";
 import { deleteNote, editNote, useAllNotes, type NotesHostError } from "@/notes/store";
 import { openNoteEditor } from "@/notes/composer-store";
 import { openNote } from "@/notes/open-note";
+import { usePageGutter } from "@/styles/page-gutter";
 import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -102,9 +105,11 @@ export function NotesScreen(): ReactElement {
 
 function NotesScreenContent(): ReactElement {
   const { t } = useTranslation();
+  const filterRowStyle = usePageGutter(styles.filterRow);
   const { notes, hostErrors, unsupportedHosts, loading } = useAllNotes();
   const { agents } = useAggregatedAgents({ includeArchived: true });
   const hosts = useHosts();
+  const awayHosts = useAwayHosts();
   const [filter, setFilter] = useState<NoteFilter>("all");
 
   const agentTitles = useMemo(() => {
@@ -142,24 +147,42 @@ function NotesScreenContent(): ReactElement {
         <LoadingSpinner size="large" color={styles.spinner.color} />
       </View>
     );
+  } else if (rows.length === 0 && awayHosts.length > 0) {
+    // Nobody knows that there are none while a host is away.
+    content = (
+      <View style={styles.centered}>
+        <HostsAwayLine
+          hosts={awayHosts}
+          missing="notes"
+          style={styles.awayAlone}
+          testID="notes-away"
+        />
+      </View>
+    );
   } else if (rows.length === 0) {
     content = <NotesEmptyState filter={filter} />;
   } else {
     content = (
-      <View style={styles.listContent}>
+      <PageGutter>
+        <HostsAwayLine
+          hosts={awayHosts}
+          missing="notes"
+          style={styles.awayOverList}
+          testID="notes-away"
+        />
         <View style={settingsStyles.card} testID="notes-list">
           {rows.map(({ note, model }, index) => (
             <NoteRow key={model.key} note={note} model={model} isFirst={index === 0} />
           ))}
         </View>
-      </View>
+      </PageGutter>
     );
   }
 
   return (
     <View style={styles.container}>
       <MenuHeader title={t("notes.screen.title")} />
-      <View style={styles.filterRow}>
+      <View style={filterRowStyle}>
         <SegmentedControl
           size="sm"
           value={filter}
@@ -176,17 +199,23 @@ function NotesScreenContent(): ReactElement {
       >
         {hostErrors.length > 0 ? <NotesHostErrorsBanner errors={hostErrors} /> : null}
         {unsupportedHosts.length > 0 ? (
-          <Text style={styles.quietLine} testID="notes-unsupported-hosts">
-            {t("notes.screen.unsupportedHosts", {
-              count: unsupportedHosts.length,
-              hosts: unsupportedHosts.map((host) => host.serverName).join(", "),
-            })}
-          </Text>
+          <PageGutter>
+            <Text style={styles.quietLine} testID="notes-unsupported-hosts">
+              {t("notes.screen.unsupportedHosts", {
+                count: unsupportedHosts.length,
+                hosts: unsupportedHosts.map((host) => host.serverName).join(", "),
+              })}
+            </Text>
+          </PageGutter>
         ) : null}
         {content}
       </ScrollView>
     </View>
   );
+}
+
+function PageGutter({ children }: { children: ReactNode }): ReactElement {
+  return <View style={usePageGutter()}>{children}</View>;
 }
 
 function NotesEmptyState({ filter }: { filter: NoteFilter }): ReactElement {
@@ -205,7 +234,7 @@ function NotesEmptyState({ filter }: { filter: NoteFilter }): ReactElement {
 function NotesHostErrorsBanner({ errors }: { errors: NotesHostError[] }): ReactElement {
   const { t } = useTranslation();
   return (
-    <View style={styles.listContent}>
+    <PageGutter>
       <View style={styles.errorsBanner} testID="notes-host-errors">
         {errors.map((error) => (
           <Text key={error.serverId} style={styles.errorsBannerText}>
@@ -213,7 +242,7 @@ function NotesHostErrorsBanner({ errors }: { errors: NotesHostError[] }): ReactE
           </Text>
         ))}
       </View>
-    </View>
+    </PageGutter>
   );
 }
 
@@ -485,12 +514,11 @@ function kebabStyle({ hovered = false }: PressableStateCallbackType & { hovered?
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   filterRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
   },
   scroll: {
@@ -502,9 +530,6 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[3],
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
-  },
-  listContent: {
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
   },
   centered: {
     flexGrow: 1,
@@ -570,7 +595,12 @@ const styles = StyleSheet.create((theme) => ({
   quietLine: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
+  },
+  awayAlone: {
+    textAlign: "center",
+  },
+  awayOverList: {
+    paddingBottom: theme.spacing[3],
   },
   errorsBanner: {
     borderWidth: 1,

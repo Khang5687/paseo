@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router/react-navigation";
 import { StyleSheet } from "react-native-unistyles";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useHostQuery } from "@/data/host-query";
+import equal from "fast-deep-equal";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
-import Pencil from "lucide-react-native/icons/pencil";
 import Plus from "lucide-react-native/icons/plus";
 import { ProjectIconView } from "@/components/project-icon-view";
 import type {
@@ -25,22 +26,38 @@ import {
 import { Alert } from "@/components/ui/alert";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Switch } from "@/components/ui/switch";
+import { TitleEditButton } from "@/components/ui/title-edit-button";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { ProjectEditSheet } from "@/components/project-edit-sheet";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { SettingsGroup } from "@/components/settings/headings/settings-group";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import type { PageTitleParent } from "@/components/page-layout";
+import { PageFooter } from "@/components/page-layout/footer";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { SettingsCard, SettingsDetailHeader, SettingsRow } from "@/components/settings";
-import { settingsStyles } from "@/styles/settings";
+import {
+  SettingsCard,
+  SettingsDetailHeader,
+  SettingsIconButton,
+  SettingsIconButtons,
+  SettingsRow,
+} from "@/components/settings";
+import { useLeaveAfterOwnAction } from "@/components/settings/unsaved-changes";
+import {
+  askToDiscard,
+  dropSettingsEdit,
+  peekSettingsEdit,
+  useSettingsEdit,
+} from "@/settings-edits";
 import { useProjects } from "@/hooks/use-projects";
+import { useRetainedValue } from "@/hooks/use-retained-value";
 import type { ProjectEditFormSnapshot } from "@/projects/edit-form";
 import { useProjectIcons } from "@/projects/icons";
 import { createProjectIconTarget } from "@/projects/icon-target";
 import { useRemoveProject } from "@/projects/use-remove-project";
 import { useHostRuntimeClient, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useHostFeature } from "@/runtime/host-features";
+import { HostOfflineConnectionBanner } from "@/screens/settings/host-page";
 import { useToast } from "@/contexts/toast-context";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import {
@@ -105,7 +122,7 @@ interface ActiveProjectTarget {
   key: string;
   project: ProjectSummary;
   selectedHost: ProjectHostEntry;
-  client: DaemonClient;
+  client: DaemonClient | null;
 }
 
 export default function ProjectSettingsScreen({
@@ -126,17 +143,17 @@ export default function ProjectSettingsScreen({
       selectedSnapshot?.connectionStatus === "error");
 
   const client = useHostRuntimeClient(serverId);
-  const canEdit =
-    selectedHost?.isOnline === true &&
+  const hasValidTarget =
+    selectedHost !== undefined &&
     selectedHost.serverId.trim().length > 0 &&
     selectedHost.repoRoot.trim().length > 0;
   const targetKey = `${serverId}:${projectId}`;
   const liveTarget = useMemo<ActiveProjectTarget | null>(
     () =>
-      project && selectedHost && client && canEdit
+      project && selectedHost && hasValidTarget
         ? { key: targetKey, project, selectedHost, client }
         : null,
-    [canEdit, client, project, selectedHost, targetKey],
+    [client, hasValidTarget, project, selectedHost, targetKey],
   );
   // Snapshot the target only while a removal is active or unwinding so live project-list
   // updates never flash NoProject before navigation settles, without double-rendering on updates.
@@ -159,11 +176,17 @@ export default function ProjectSettingsScreen({
     [shownTarget],
   );
   const activeDisplayName = shownTarget?.selectedHost.projectName ?? "";
+  const activeEditKey = shownTarget ? projectConfigEditKey(shownTarget.selectedHost) : null;
+  const leaveAfterOwnAction = useLeaveAfterOwnAction();
+  const handleRemoved = useCallback(() => {
+    if (activeEditKey) dropSettingsEdit(activeEditKey);
+    leaveAfterOwnAction(onBackToProjects);
+  }, [activeEditKey, leaveAfterOwnAction, onBackToProjects]);
   const { isRemoving, removeProject } = useRemoveProject({
     displayName: activeDisplayName,
     hosts: activeHosts,
     targetKey,
-    onRemoved: onBackToProjects,
+    onRemoved: handleRemoved,
   });
   const handlePressRemove = useCallback(() => {
     const captured = liveTarget;
@@ -188,6 +211,7 @@ export default function ProjectSettingsScreen({
 
   return (
     <ProjectSettingsBody
+      key={shownTarget.key}
       project={shownTarget.project}
       selectedHost={shownTarget.selectedHost}
       client={shownTarget.client}
@@ -247,7 +271,7 @@ function useProjectsParent(onPress: () => void): PageTitleParent {
 interface ProjectSettingsBodyProps {
   project: ProjectSummary;
   selectedHost: ProjectHostEntry;
-  client: DaemonClient;
+  client: DaemonClient | null;
   isHostGone: boolean;
   isRemoving: boolean;
   onRemoveProject: () => void;
@@ -264,8 +288,11 @@ function ProjectSettingsBody({
   onBackToProjects,
 }: ProjectSettingsBodyProps) {
   const { t } = useTranslation();
+  const isOffline = !selectedHost.isOnline || isHostGone || !client;
   const [isEditSheetOpen, setIsEditSheetOpen] = useState(false);
   const [editSessionId, setEditSessionId] = useState(0);
+  const [reloadVersion, setReloadVersion] = useState(0);
+  const [isFormDirty, setIsFormDirty] = useState(false);
   const openEditSheet = useCallback(() => {
     setEditSessionId((id) => id + 1);
     setIsEditSheetOpen(true);
@@ -276,16 +303,22 @@ function ProjectSettingsBody({
     [selectedHost.serverId, selectedHost.repoRoot],
   );
 
-  const readQuery = useQuery({
+  const readQuery = useHostQuery({
+    serverId: selectedHost.serverId,
     queryKey,
-    queryFn: () => client.readProjectConfig(selectedHost.repoRoot),
+    read: (hostClient) => hostClient.readProjectConfig(selectedHost.repoRoot),
+    dataShape: "value",
+    staleTimeMs: "untilInvalidated",
+    refetchOnMount: false,
     retry: false,
   });
   const refetchProjectConfig = readQuery.refetch;
   useFocusEffect(
     useCallback(() => {
-      void refetchProjectConfig();
-    }, [refetchProjectConfig]),
+      if (!isOffline) {
+        void refetchProjectConfig();
+      }
+    }, [isOffline, refetchProjectConfig]),
   );
 
   const data = readQuery.data;
@@ -318,15 +351,44 @@ function ProjectSettingsBody({
     () => [{ projectId: selectedHost.projectId, client }],
     [client, selectedHost.projectId],
   );
-  const loadedConfig: PaseoConfigRaw | null = data?.ok ? (data.config ?? {}) : null;
-  const loadedRevision: PaseoConfigRevision | null = data?.ok ? data.revision : null;
+  const liveLoaded = useMemo(
+    () =>
+      data?.ok
+        ? {
+            config: data.config ?? {},
+            revision: data.revision,
+            hasUncommittedWorktreeSetupChanges: data.hasUncommittedWorktreeSetupChanges === true,
+          }
+        : null,
+    [data],
+  );
+  // Keep the last valid loaded config while the user has unsaved edits so a failed reconnect read
+  // (e.g. invalid JSON written by another editor) surfaces the read error without discarding drafts.
+  const retainedLoaded = useRetainedValue(liveLoaded, liveLoaded !== null);
+  const activeLoaded = liveLoaded ?? (isFormDirty ? retainedLoaded : null);
+  const loadedConfig: PaseoConfigRaw | null = activeLoaded?.config ?? null;
+  const loadedRevision: PaseoConfigRevision | null = activeLoaded?.revision ?? null;
   const hasUncommittedWorktreeSetupChanges =
-    data?.ok === true && data.hasUncommittedWorktreeSetupChanges === true;
+    activeLoaded?.hasUncommittedWorktreeSetupChanges === true;
   const readError: ProjectConfigRpcError | null = data && !data.ok ? data.error : null;
 
+  const editKey = projectConfigEditKey(selectedHost);
+  // The unsaved changes he agreed to lose on Reload. They go only once the newer file is here.
+  const givenUpEdit = useRef<ProjectConfigEdit | null>(null);
+  const handleGiveUpEdit = useCallback((edit: ProjectConfigEdit) => {
+    givenUpEdit.current = edit;
+  }, []);
   const handleReload = useCallback(() => {
-    void readQuery.refetch();
-  }, [readQuery]);
+    void readQuery.refetch().then((result) => {
+      if (result.status === "success" && result.data?.ok) {
+        if (peekSettingsEdit(editKey) === givenUpEdit.current) dropSettingsEdit(editKey);
+        givenUpEdit.current = null;
+        setIsFormDirty(false);
+        setReloadVersion((current) => current + 1);
+      }
+      return undefined;
+    });
+  }, [editKey, readQuery]);
   const parent = useProjectsParent(onBackToProjects);
   const titleIcon = useMemo(
     () => (
@@ -340,18 +402,14 @@ function ProjectSettingsBody({
   );
   const editButton = useMemo(
     () => (
-      <Pressable
-        testID="project-edit-button"
-        accessibilityRole="button"
-        accessibilityLabel={t("settings.project.edit.title")}
+      <TitleEditButton
+        label={t("settings.project.edit.title")}
         onPress={openEditSheet}
-        hitSlop={8}
-        style={styles.editButton}
-      >
-        <Pencil size={ICON_SIZE} color={styles.iconColor.color} />
-      </Pressable>
+        disabled={isOffline}
+        testID="project-edit-button"
+      />
     ),
-    [openEditSheet, t],
+    [isOffline, openEditSheet, t],
   );
 
   return (
@@ -370,8 +428,16 @@ function ProjectSettingsBody({
         onClose={closeEditSheet}
         targets={editTargets}
         projectViewKey={project.viewKey}
+        isOffline={isOffline}
         supportsCustomIcon={supportsCustomIcon}
         snapshot={editSnapshot}
+      />
+
+      <HostOfflineConnectionBanner
+        serverId={selectedHost.serverId}
+        showFallback={isOffline && Boolean(loadedConfig)}
+        title={t("workspace.terminal.hostDisconnected")}
+        testID="project-settings-offline-alert"
       />
 
       {renderContent({
@@ -381,21 +447,33 @@ function ProjectSettingsBody({
         hasUncommittedWorktreeSetupChanges,
         readError,
         selectedHost,
+        editKey,
         queryKey,
         client,
         onReload: handleReload,
-        isHostGone,
+        onGiveUpEdit: handleGiveUpEdit,
+        onDirtyChange: setIsFormDirty,
+        reloadVersion,
+        isOffline,
         onBackToProjects,
       })}
 
-      {!readQuery.isLoading && !isHostGone ? (
-        <ProjectDangerZone removing={isRemoving} onRemove={onRemoveProject} />
+      {!readQuery.isLoading && (!isOffline || Boolean(loadedConfig)) ? (
+        <ProjectDangerZone removing={isRemoving} disabled={isOffline} onRemove={onRemoveProject} />
       ) : null}
     </View>
   );
 }
 
-function ProjectDangerZone({ removing, onRemove }: { removing: boolean; onRemove: () => void }) {
+function ProjectDangerZone({
+  removing,
+  disabled,
+  onRemove,
+}: {
+  removing: boolean;
+  disabled: boolean;
+  onRemove: () => void;
+}) {
   const { t } = useTranslation();
   return (
     <SettingsSection
@@ -412,7 +490,7 @@ function ProjectDangerZone({ removing, onRemove }: { removing: boolean; onRemove
             variant="outline"
             onPress={onRemove}
             loading={removing}
-            disabled={removing}
+            disabled={removing || disabled}
             testID="project-settings-remove-button"
           >
             {removing
@@ -426,16 +504,20 @@ function ProjectDangerZone({ removing, onRemove }: { removing: boolean; onRemove
 }
 
 interface RenderContentInput {
-  readQuery: ReturnType<typeof useQuery<ReadProjectConfigData>>;
+  readQuery: UseQueryResult<ReadProjectConfigData>;
   loadedConfig: PaseoConfigRaw | null;
   loadedRevision: PaseoConfigRevision | null;
   hasUncommittedWorktreeSetupChanges: boolean;
   readError: ProjectConfigRpcError | null;
   selectedHost: ProjectHostEntry;
+  editKey: string;
   queryKey: readonly [string, string, string];
-  client: DaemonClient;
+  client: DaemonClient | null;
   onReload: () => void;
-  isHostGone: boolean;
+  onGiveUpEdit: (edit: ProjectConfigEdit) => void;
+  onDirtyChange: (isDirty: boolean) => void;
+  reloadVersion: number;
+  isOffline: boolean;
   onBackToProjects: () => void;
 }
 
@@ -446,13 +528,17 @@ function renderContent({
   hasUncommittedWorktreeSetupChanges,
   readError,
   selectedHost,
+  editKey,
   queryKey,
   client,
   onReload,
-  isHostGone,
+  onGiveUpEdit,
+  onDirtyChange,
+  reloadVersion,
+  isOffline,
   onBackToProjects,
 }: RenderContentInput) {
-  if (readQuery.isLoading) {
+  if (readQuery.isLoading && !loadedConfig) {
     return (
       <View style={styles.centered}>
         <LoadingSpinner color={ResolveSpinnerColor()} />
@@ -460,16 +546,16 @@ function renderContent({
     );
   }
 
-  if (readQuery.isError) {
+  if (isOffline && !loadedConfig) {
+    return <NoEditableTarget onBackToProjects={onBackToProjects} />;
+  }
+
+  if (readQuery.isError && !loadedConfig) {
     return <ReadFailureCallout kind="transport" error={readQuery.error} onReload={onReload} />;
   }
 
-  if (readError) {
+  if (readError && !loadedConfig) {
     return <ReadFailureCallout kind={readError.code} error={null} onReload={onReload} />;
-  }
-
-  if (isHostGone) {
-    return <NoEditableTarget onBackToProjects={onBackToProjects} />;
   }
 
   if (!loadedConfig) {
@@ -480,19 +566,56 @@ function renderContent({
     );
   }
 
-  const formKey = `${selectedHost.serverId}::${selectedHost.repoRoot}::${revisionToKey(loadedRevision)}`;
+  let inlineReadFailure: React.ReactNode = null;
+  if (!isOffline && readQuery.isError) {
+    inlineReadFailure = (
+      <ReadFailureCallout kind="transport" error={readQuery.error} onReload={onReload} />
+    );
+  } else if (!isOffline && readError) {
+    inlineReadFailure = (
+      <ReadFailureCallout kind={readError.code} error={null} onReload={onReload} />
+    );
+  }
+
+  // Key on target + explicit Reload only, never on host revision: a background reconnect refetch
+  // with a newer revision must not unmount a dirty offline draft before Save checks staleness.
   return (
-    <ProjectConfigForm
-      key={formKey}
-      baseConfig={loadedConfig}
-      revision={loadedRevision}
-      hasUncommittedWorktreeSetupChanges={hasUncommittedWorktreeSetupChanges}
-      repoRoot={selectedHost.repoRoot}
-      queryKey={queryKey}
-      client={client}
-      onReload={onReload}
-    />
+    <>
+      {inlineReadFailure}
+      <ProjectConfigForm
+        key={`${editKey}::${reloadVersion}`}
+        editKey={editKey}
+        baseConfig={loadedConfig}
+        revision={loadedRevision}
+        hasUncommittedWorktreeSetupChanges={hasUncommittedWorktreeSetupChanges}
+        repoRoot={selectedHost.repoRoot}
+        queryKey={queryKey}
+        client={client}
+        isOffline={isOffline}
+        onReload={onReload}
+        onGiveUpEdit={onGiveUpEdit}
+        onDirtyChange={onDirtyChange}
+      />
+    </>
   );
+}
+
+/** What he edits on this page, with the version of paseo.json the changes were made from. */
+interface ProjectConfigEdit {
+  config: PaseoConfigRaw;
+  revision: PaseoConfigRevision | null;
+  draft: ProjectConfigDraft;
+}
+
+function toProjectConfigEdit(
+  config: PaseoConfigRaw,
+  revision: PaseoConfigRevision | null,
+): ProjectConfigEdit {
+  return { config, revision, draft: configToDraft(config) };
+}
+
+function projectConfigEditKey(host: ProjectHostEntry): string {
+  return `project-config::${host.serverId}::${host.repoRoot}`;
 }
 
 function revisionToKey(revision: PaseoConfigRevision | null): string {
@@ -565,29 +688,69 @@ function errorToDetail(error: unknown): string | null {
 }
 
 interface ProjectConfigFormProps {
+  editKey: string;
   baseConfig: PaseoConfigRaw;
   revision: PaseoConfigRevision | null;
   hasUncommittedWorktreeSetupChanges: boolean;
   repoRoot: string;
   queryKey: readonly [string, string, string];
-  client: DaemonClient;
+  client: DaemonClient | null;
+  isOffline: boolean;
   onReload: () => void;
+  onGiveUpEdit: (edit: ProjectConfigEdit) => void;
+  onDirtyChange: (isDirty: boolean) => void;
 }
 
 function ProjectConfigForm({
+  editKey,
   baseConfig,
   revision,
   hasUncommittedWorktreeSetupChanges,
   repoRoot,
   queryKey,
   client,
+  isOffline,
   onReload,
+  onGiveUpEdit,
+  onDirtyChange,
 }: ProjectConfigFormProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const toast = useToast();
 
-  const [draft, setDraft] = useState<ProjectConfigDraft>(() => configToDraft(baseConfig));
+  // Held, not rebuilt: `configToDraft` gives scripts new ids on every call.
+  const [loaded] = useState(() => toProjectConfigEdit(baseConfig, revision));
+  // Unsaved changes stay on the version they were made from: a newer file on disk then shows as a
+  // conflict when he saves, and never replaces what he typed.
+  const {
+    value: edit,
+    hasChanges,
+    read: readEdit,
+    change: changeEdit,
+    saveStarted,
+    saveFailed,
+    settle: settleEdit,
+  } = useSettingsEdit(editKey, loaded);
+  const { draft } = edit;
+  const [resetKey, setResetKey] = useState(0);
+
+  useEffect(() => {
+    onDirtyChange(hasChanges);
+    return () => onDirtyChange(false);
+  }, [hasChanges, onDirtyChange]);
+
+  // The version the last Save replaced: the page still holds it until the read below catches up.
+  const replacedRevisionKey = useRef<string | null>(null);
+  const loadedRevisionKey = revisionToKey(revision);
+  const editRevisionKey = revisionToKey(edit.revision);
+  // A newer file from the host fills the form only while he has no unsaved changes.
+  useEffect(() => {
+    if (hasChanges || loadedRevisionKey === editRevisionKey) return;
+    if (loadedRevisionKey === replacedRevisionKey.current) return;
+    settleEdit(toProjectConfigEdit(baseConfig, revision));
+    setResetKey((current) => current + 1);
+  }, [baseConfig, editRevisionKey, hasChanges, loadedRevisionKey, revision, settleEdit]);
+
   const [writeError, setWriteError] = useState<ProjectConfigRpcError | null>(null);
   const [editingScriptId, setEditingScriptId] = useState<string | null>(null);
 
@@ -595,15 +758,29 @@ function ProjectConfigForm({
     mutationFn: async (input: {
       config: PaseoConfigRaw;
       expectedRevision: PaseoConfigRevision | null;
+      draft: ProjectConfigDraft;
     }) => {
+      if (!client || isOffline) {
+        throw new Error(t("workspace.terminal.hostDisconnected"));
+      }
       return client.writeProjectConfig({
         repoRoot,
         config: input.config,
         expectedRevision: input.expectedRevision,
       });
     },
-    onSuccess: (result) => {
+    onSuccess: (result, submitted) => {
       if (result.ok) {
+        replacedRevisionKey.current = revisionToKey(submitted.expectedRevision);
+        const base = { config: result.config ?? {}, revision: result.revision };
+        const current = readEdit().draft;
+        if (equal(current, submitted.draft)) {
+          settleEdit(toProjectConfigEdit(base.config, base.revision));
+          setResetKey((count) => count + 1);
+        } else {
+          // He kept typing while it was being stored.
+          settleEdit({ ...base, draft: submitted.draft }, { ...base, draft: current });
+        }
         queryClient.setQueryData<ReadProjectConfigData>(queryKey, {
           ok: true,
           config: result.config,
@@ -620,25 +797,46 @@ function ProjectConfigForm({
         queryClient.invalidateQueries({ queryKey: ["projects"] });
         toast.show(t("settings.project.actions.saved"), { variant: "success" });
       } else {
+        saveFailed(t("settings.project.writeFailures.failedTitle"));
         setWriteError(result.error);
       }
     },
+    onError: () => saveFailed(t("settings.project.writeFailures.failedTitle")),
   });
 
   const handleSave = useCallback(() => {
     if (writeError?.code === "stale_project_config") return;
-    const config = applyDraftToConfig({ draft, base: baseConfig });
-    saveMutation.mutate({ config, expectedRevision: revision });
-  }, [draft, baseConfig, revision, writeError, saveMutation]);
+    const config = applyDraftToConfig({ draft, base: edit.config });
+    saveStarted();
+    saveMutation.mutate({ config, expectedRevision: edit.revision, draft });
+  }, [draft, edit.config, edit.revision, writeError, saveMutation, saveStarted]);
 
+  const { reset: resetSave } = saveMutation;
   const handleReload = useCallback(() => {
     setWriteError(null);
+    resetSave();
     onReload();
-  }, [onReload]);
+  }, [onReload, resetSave]);
 
-  const updateDraft = useCallback((updater: (draft: ProjectConfigDraft) => ProjectConfigDraft) => {
-    setDraft((prev) => updater(prev));
-  }, []);
+  // The newer file on disk replaces the whole form, so it needs his yes when he changed something.
+  const handleReloadStale = useCallback(() => {
+    const reload = async () => {
+      if (hasChanges) {
+        if (!(await askToDiscard())) return;
+        onGiveUpEdit(readEdit());
+      }
+      handleReload();
+    };
+    void reload();
+  }, [handleReload, hasChanges, onGiveUpEdit, readEdit]);
+
+  const updateDraft = useCallback(
+    (updater: (draft: ProjectConfigDraft) => ProjectConfigDraft) => {
+      const current = readEdit();
+      changeEdit({ ...current, draft: updater(current.draft) });
+    },
+    [changeEdit, readEdit],
+  );
 
   const handleSetupChange = useCallback(
     (text: string) => updateDraft((d) => ({ ...d, setupText: text })),
@@ -743,16 +941,14 @@ function ProjectConfigForm({
 
   const scriptsTrailing = useMemo(
     () => (
-      <Pressable
-        onPress={handleAddScript}
-        hitSlop={8}
-        style={settingsStyles.sectionHeaderLink}
-        accessibilityRole="button"
-        accessibilityLabel={t("settings.project.scripts.actions.add")}
-        testID="scripts-add-button"
-      >
-        <Plus size={ICON_SIZE} color={styles.iconColor.color} />
-      </Pressable>
+      <SettingsIconButtons>
+        <SettingsIconButton
+          icon={Plus}
+          label={t("settings.project.scripts.actions.add")}
+          onPress={handleAddScript}
+          testID="scripts-add-button"
+        />
+      </SettingsIconButtons>
     ),
     [handleAddScript, t],
   );
@@ -777,8 +973,8 @@ function ProjectConfigForm({
   );
 
   const isStale = writeError?.code === "stale_project_config";
-  const isWriteFailed = writeError?.code === "write_failed";
-  const saveDisabled = saveMutation.isPending || isStale || hasInvalidScripts;
+  const isWriteFailed = writeError?.code === "write_failed" || saveMutation.isError;
+  const saveDisabled = isOffline || saveMutation.isPending || isStale || hasInvalidScripts;
 
   return (
     <View>
@@ -805,6 +1001,7 @@ function ProjectConfigForm({
               appearance="flush"
               multiline
               numberOfLines={4}
+              resetKey={String(resetKey)}
               testID="worktree-setup-input"
               accessibilityLabel={t("settings.project.worktree.setupAccessibility")}
               initialValue={draft.setupText}
@@ -825,6 +1022,7 @@ function ProjectConfigForm({
               appearance="flush"
               multiline
               numberOfLines={4}
+              resetKey={String(resetKey)}
               testID="worktree-teardown-input"
               accessibilityLabel={t("settings.project.worktree.teardownAccessibility")}
               initialValue={draft.teardownText}
@@ -867,61 +1065,80 @@ function ProjectConfigForm({
             key={key}
             promptKey={key}
             value={draft.metadataPrompts[key]}
+            resetKey={String(resetKey)}
             onChange={handleMetadataPromptChange}
             flush={index === METADATA_PROMPT_KEYS.length - 1}
           />
         ))}
       </SettingsGroup>
 
-      {isStale ? (
-        <View style={styles.calloutWrap}>
-          <Alert
-            size="sm"
-            testID="stale-callout"
-            variant="error"
-            title={t("settings.project.writeFailures.staleTitle")}
-            description={t("settings.project.writeFailures.staleDescription")}
-          >
-            <Button testID="stale-callout-action-0" onPress={handleReload} variant="outline">
-              {t("settings.project.actions.reload")}
-            </Button>
-          </Alert>
-        </View>
-      ) : null}
+      <PageFooter>
+        <View style={styles.footer}>
+          {isStale ? (
+            <Alert
+              size="sm"
+              testID="stale-callout"
+              variant="error"
+              title={t("settings.project.writeFailures.staleTitle")}
+              description={t("settings.project.writeFailures.staleDescription")}
+            >
+              <Button
+                testID="stale-callout-action-0"
+                onPress={handleReloadStale}
+                disabled={isOffline}
+                variant="outline"
+              >
+                {t("settings.project.actions.reload")}
+              </Button>
+            </Alert>
+          ) : null}
 
-      {isWriteFailed ? (
-        <View style={styles.calloutWrap}>
-          <Alert
-            size="sm"
-            testID="write-failed-callout"
-            variant="error"
-            title={t("settings.project.writeFailures.failedTitle")}
-            description={t("settings.project.writeFailures.failedDescription")}
-          >
-            <Button testID="write-failed-callout-action-0" onPress={handleSave} variant="outline">
-              {t("settings.project.actions.tryAgain")}
-            </Button>
-            <Button testID="write-failed-callout-action-1" onPress={handleReload} variant="outline">
-              {t("settings.project.actions.reload")}
-            </Button>
-          </Alert>
-        </View>
-      ) : null}
+          {isWriteFailed ? (
+            <Alert
+              size="sm"
+              testID="write-failed-callout"
+              variant="error"
+              title={t("settings.project.writeFailures.failedTitle")}
+              description={t("settings.project.writeFailures.failedDescription")}
+            >
+              <Button
+                testID="write-failed-callout-action-0"
+                onPress={handleSave}
+                disabled={isOffline || saveMutation.isPending}
+                variant="outline"
+              >
+                {t("settings.project.actions.tryAgain")}
+              </Button>
+              <Button
+                testID="write-failed-callout-action-1"
+                onPress={handleReload}
+                disabled={isOffline}
+                variant="outline"
+              >
+                {t("settings.project.actions.reload")}
+              </Button>
+            </Alert>
+          ) : null}
 
-      <View style={styles.footer}>
-        <Button
-          testID="save-button"
-          accessibilityLabel={t("settings.project.actions.save")}
-          variant="default"
-          disabled={saveDisabled}
-          loading={saveMutation.isPending}
-          onPress={handleSave}
-        >
-          {saveMutation.isPending
-            ? t("settings.project.actions.saving")
-            : t("settings.project.actions.save")}
-        </Button>
-      </View>
+          <View style={styles.saveRow}>
+            <Text style={styles.saveStatus} numberOfLines={2} testID="project-settings-unsaved">
+              {hasChanges ? t("settingsHelp.unsaved.status") : ""}
+            </Text>
+            <Button
+              testID="save-button"
+              accessibilityLabel={t("settings.project.actions.save")}
+              variant="default"
+              disabled={saveDisabled}
+              loading={saveMutation.isPending}
+              onPress={handleSave}
+            >
+              {saveMutation.isPending
+                ? t("settings.project.actions.saving")
+                : t("settings.project.actions.save")}
+            </Button>
+          </View>
+        </View>
+      </PageFooter>
 
       {editingScript ? (
         <ScriptEditModal
@@ -963,11 +1180,18 @@ function ProjectTitleIcon({
 interface MetadataPromptSectionProps {
   promptKey: MetadataPromptKey;
   value: string;
+  resetKey: string;
   onChange: (key: MetadataPromptKey, text: string) => void;
   flush?: boolean;
 }
 
-function MetadataPromptSection({ promptKey, value, onChange, flush }: MetadataPromptSectionProps) {
+function MetadataPromptSection({
+  promptKey,
+  value,
+  resetKey,
+  onChange,
+  flush,
+}: MetadataPromptSectionProps) {
   const { t } = useTranslation();
   const meta = METADATA_PROMPT_FIELDS[promptKey];
   const title = t(meta.titleKey);
@@ -982,6 +1206,7 @@ function MetadataPromptSection({ promptKey, value, onChange, flush }: MetadataPr
           appearance="flush"
           multiline
           numberOfLines={4}
+          resetKey={resetKey}
           testID={meta.inputTestID}
           accessibilityLabel={title}
           initialValue={value}
@@ -1209,15 +1434,9 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
   },
-  editButton: {
-    padding: theme.spacing[1],
-  },
   titleIconFallbackText: {
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.medium,
-  },
-  iconColor: {
-    color: theme.colors.foregroundMuted,
   },
   centered: {
     flex: 1,
@@ -1252,14 +1471,19 @@ const styles = StyleSheet.create((theme) => ({
   scriptKebab: {
     padding: theme.spacing[1],
   },
-  calloutWrap: {
-    marginTop: theme.spacing[3],
-  },
   footer: {
-    marginTop: theme.spacing[4],
-    marginBottom: theme.spacing[8],
+    gap: theme.spacing[3],
+  },
+  saveRow: {
     flexDirection: "row",
-    justifyContent: "flex-end",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing[3],
+  },
+  saveStatus: {
+    flex: 1,
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
   modalSection: {
     gap: theme.spacing[2],

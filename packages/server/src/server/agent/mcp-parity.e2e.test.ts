@@ -15,6 +15,8 @@ import type { AgentClient, AgentProvider, AgentSessionConfig } from "./agent-sdk
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { parseAgentMessage } from "./agent-messages/index.js";
+import { createHostResolver, type HostOperations } from "./host-operations/index.js";
+import { readAllAgentTimelineItems } from "./timeline/testing.js";
 
 interface StructuredContent {
   [key: string]: unknown;
@@ -600,7 +602,7 @@ describe("Suite A: Core Fixes", () => {
         timeoutMs: 10000,
         label: "finish after reload",
         check: async () => {
-          for (const item of await manager.getTimeline(parentAgentId)) {
+          for (const item of await readAllAgentTimelineItems(manager, parentAgentId)) {
             if (
               item.type === "tool_call" &&
               item.name === "agent_finished" &&
@@ -648,7 +650,7 @@ describe("Suite A: Core Fixes", () => {
           label: `${outcome} notification`,
           check: async () => {
             const items = (
-              await daemonHandle.daemon.agentManager.getTimeline(parentAgentId)
+              await readAllAgentTimelineItems(daemonHandle.daemon.agentManager, parentAgentId)
             ).filter(
               (item) =>
                 item.type === "tool_call" &&
@@ -814,7 +816,10 @@ describe("Suite A: Core Fixes", () => {
     let agentId: string | null = null;
     try {
       agentId = await createTopLevelAgent({ settings: { features: { test_feature: true } } });
-      const status = await callToolStructured(topLevelClient, "get_agent_status", { agentId });
+      const status = await callToolStructured(topLevelClient, "get_agent_status", {
+        agentId,
+        detail: "full",
+      });
       const snapshot = z.record(z.string(), z.unknown()).parse(status.snapshot);
       expectAgentFeatureValue(snapshot, "test_feature", true);
     } finally {
@@ -829,7 +834,10 @@ describe("Suite A: Core Fixes", () => {
         provider: "claude/claude-test-model",
         settings: { features: { test_feature: true } },
       });
-      const status = await callToolStructured(topLevelClient, "get_agent_status", { agentId });
+      const status = await callToolStructured(topLevelClient, "get_agent_status", {
+        agentId,
+        detail: "full",
+      });
       const snapshot = z.record(z.string(), z.unknown()).parse(status.snapshot);
       expectAgentFeatureValue(snapshot, "test_feature", true);
     } finally {
@@ -846,7 +854,10 @@ describe("Suite A: Core Fixes", () => {
         settings: { features: { test_feature: true } },
       });
       expect(updated.success).toBe(true);
-      const status = await callToolStructured(topLevelClient, "get_agent_status", { agentId });
+      const status = await callToolStructured(topLevelClient, "get_agent_status", {
+        agentId,
+        detail: "full",
+      });
       const snapshot = z.record(z.string(), z.unknown()).parse(status.snapshot);
       expectAgentFeatureValue(snapshot, "test_feature", true);
     } finally {
@@ -935,7 +946,9 @@ describe("Suite B: Terminal Tools", () => {
       });
       terminalId = str(created.id);
 
-      const listed = await callToolStructured(agentScopedClient, "list_terminals");
+      const listed = await callToolStructured(agentScopedClient, "list_terminals", {
+        detail: "full",
+      });
       const terminals = recordArr(listed.terminals);
       expect(terminals).toEqual(
         expect.arrayContaining([
@@ -1204,6 +1217,27 @@ describe("Suite C: Schedule Tools", () => {
     }
   });
 
+  test("inspect_schedule shows an agent its own heartbeat and nobody else's", async () => {
+    let scheduleId: string | null = null;
+    try {
+      const created = await callToolStructured(agentScopedClient, "create_heartbeat", {
+        prompt: "say hello",
+        cron: "*/5 * * * *",
+        maxRuns: 1,
+      });
+      scheduleId = str(created.id);
+      const inspected = await callToolStructured(agentScopedClient, "inspect_schedule", {
+        id: scheduleId,
+      });
+      expect(inspected).toMatchObject({ id: scheduleId, status: "active", runs: [] });
+      expect(
+        await callToolStructured(topLevelClient, "inspect_schedule", { id: scheduleId }),
+      ).toMatchObject({ text: `Schedule not found: ${scheduleId}` });
+    } finally {
+      await deleteScheduleIfPresent(scheduleId);
+    }
+  });
+
   test("create_schedule on agent MCP accepts provider/model override for new-agent", async () => {
     let scheduleId: string | null = null;
     try {
@@ -1443,6 +1477,7 @@ describe("Suite E: Workspace Tools", () => {
       );
       const inherited = await callToolStructured(scoped, "create_workspace", {
         isolation: "local",
+        detail: "full",
       });
       ownedWorkspaces.push(str(inherited.workspaceId));
       expect(inherited.background).toBe(true);
@@ -1450,6 +1485,7 @@ describe("Suite E: Workspace Tools", () => {
       const visible = await callToolStructured(scoped, "create_workspace", {
         isolation: "local",
         background: false,
+        detail: "full",
       });
       ownedWorkspaces.push(str(visible.workspaceId));
       expect(visible.background).toBe(false);
@@ -1459,6 +1495,7 @@ describe("Suite E: Workspace Tools", () => {
         branchName: "parentage-child",
         baseBranch: "main",
         background: false,
+        detail: "full",
       });
       ownedWorkspaces.push(str(worktree.workspaceId));
       expect(worktree.parentWorkspaceId).toBe(parentWorkspaceId);
@@ -1742,6 +1779,106 @@ describe("Suite E: Workspace Tools", () => {
         label: "child archived with parent",
         check: async () => ((await client.fetchAgent(childId))?.agent.archivedAt ? true : null),
       });
+    } finally {
+      await mcp?.close();
+      await client.close();
+      await daemon.close();
+    }
+  }, 30_000);
+
+  test("get_agent_activity defaults to the newest 200 entries locally and honors explicit limit 250", async () => {
+    const daemon = await createTestPaseoDaemon({
+      agentClients: createTestAgentClients(),
+    });
+    const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+    let mcp: McpClient | undefined;
+    try {
+      await client.connect();
+      const caller = await client.createAgent({
+        provider: "claude",
+        cwd: daemon.paseoHome,
+        title: "Activity caller",
+        modeId: "bypassPermissions",
+      });
+      for (let index = 1; index <= 250; index += 1) {
+        await daemon.daemon.agentManager.appendTimelineItem(caller.id, {
+          type: "user_message",
+          text: `entry-${index}`,
+        });
+      }
+      mcp = await createMcpClient(
+        buildExpectedAgentMcpUrl({ host: "127.0.0.1", port: daemon.port, agentId: caller.id }),
+        ownerRequest(daemon.ownerEndpoint!),
+      );
+
+      const defaultActivity = await callToolStructured(mcp, "get_agent_activity", {
+        agentId: caller.id,
+      });
+      expect(defaultActivity.updateCount).toBe(250);
+      const defaultLines = str(defaultActivity.content).split("\n");
+      expect(defaultLines[0]).toBe("Showing 200 of 250 activities (limited to 200)");
+      expect(defaultLines.slice(2)).toEqual(
+        Array.from({ length: 200 }, (_, offset) => `[User] entry-${offset + 51}`),
+      );
+
+      const fullActivity = await callToolStructured(mcp, "get_agent_activity", {
+        agentId: caller.id,
+        limit: 250,
+      });
+      expect(fullActivity.updateCount).toBe(250);
+      const fullLines = str(fullActivity.content).split("\n");
+      expect(fullLines[0]).toBe("Showing all 250 activities");
+      expect(fullLines.slice(2)).toEqual(
+        Array.from({ length: 250 }, (_, offset) => `[User] entry-${offset + 1}`),
+      );
+
+      // Wire fetch emits O(1) totalCount so remote get_agent_activity matches local output exactly.
+      const tailPage = await client.fetchAgentTimeline(caller.id, {
+        direction: "tail",
+        limit: 200,
+      });
+      expect(tailPage.totalCount).toBe(250);
+      expect(tailPage.entries).toHaveLength(200);
+
+      const unusedLocalOperation: HostOperations["getActivity"] = async () => {
+        throw new Error("Unexpected local host operation call");
+      };
+      const unusedLocal: HostOperations = {
+        createAgent: unusedLocalOperation,
+        createWorkspace: unusedLocalOperation,
+        listWorkspaces: unusedLocalOperation,
+        inspectWorkspace: unusedLocalOperation,
+        updateWorkspace: unusedLocalOperation,
+        sendPrompt: unusedLocalOperation,
+        getStatus: unusedLocalOperation,
+        getActivity: unusedLocalOperation,
+        listAgents: unusedLocalOperation,
+      };
+      const remoteResolver = createHostResolver({
+        serverId: "origin",
+        caller: () => null,
+        callerPolicy: { assertMutableLabels() {} },
+        local: unusedLocal,
+        hosts: () => ({
+          directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+          use: (_serverId, action) => action(client),
+        }),
+      });
+      const { serverId: _defaultServerId, ...localDefault } = defaultActivity;
+      const remoteDefault = (
+        await remoteResolver.use("srv_remote", (host) =>
+          host.getActivity({ agentId: caller.id }, {}),
+        )
+      ).structuredContent;
+      expect(remoteDefault).toEqual(localDefault);
+
+      const { serverId: _fullServerId, ...localFull } = fullActivity;
+      const remoteFull = (
+        await remoteResolver.use("srv_remote", (host) =>
+          host.getActivity({ agentId: caller.id, limit: 250 }, {}),
+        )
+      ).structuredContent;
+      expect(remoteFull).toEqual(localFull);
     } finally {
       await mcp?.close();
       await client.close();

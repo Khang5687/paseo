@@ -2,9 +2,18 @@
 // Helpers shared by the fork build scripts (fork-prepare, fork-android-apk, fork-build,
 // fork-sync): input hashes for skip-when-unchanged stamps, free disk space, a per-checkout lock,
 // and step timing.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statfsSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { featureVerdicts } from "./fork-lib.mjs";
@@ -77,6 +86,40 @@ export function hashInputs(root, paths, extra = []) {
   return hash.digest("hex");
 }
 
+/** What decides a checkout's node_modules, besides Node and npm. */
+export const INSTALL_INPUTS = ["package-lock.json", "patches", "scripts/postinstall-patches.mjs"];
+/** The packages others use built, and where each build goes. */
+export const BUILT_PACKAGES = {
+  highlight: "dist",
+  protocol: "dist",
+  client: "dist",
+  relay: "dist",
+  plugin: "dist",
+  server: "dist",
+  cli: "dist",
+  "expo-two-way-audio": "build",
+};
+/** What decides those builds, besides the install. */
+export const PACKAGE_INPUTS = [
+  "package.json",
+  "tsconfig.base.json",
+  "tsconfig.json",
+  "scripts/clean-package-dist.mjs",
+  ...Object.keys(BUILT_PACKAGES).map((name) => `packages/${name}`),
+];
+
+/** Removes the built files that the build which started at `time` did not write. */
+export function removeBuildsBefore(root, time) {
+  for (const [name, out] of Object.entries(BUILT_PACKAGES)) {
+    const dir = path.join(root, "packages", name, out);
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      const file = path.join(entry.parentPath, entry.name);
+      if (entry.isFile() && statSync(file).mtimeMs < time) rmSync(file);
+    }
+  }
+}
+
 export function readStamp(file) {
   try {
     return readFileSync(file, "utf8").trim();
@@ -85,7 +128,7 @@ export function readStamp(file) {
   }
 }
 
-function isAlive(pid) {
+export function isAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
@@ -96,9 +139,73 @@ function isAlive(pid) {
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** Takes `lockPath`, waiting while a live process holds it. Returns the release function. */
-export function acquireLock(lockPath, log) {
+/** `pid` and every process it started, directly or not. */
+function processTree(pid) {
+  const { stdout } = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
+  const rows = stdout.split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const tree = [pid];
+  for (const parent of tree) {
+    for (const [child, startedBy] of rows) if (startedBy === parent) tree.push(child);
+  }
+  return tree;
+}
+
+function signalAll(pids, signal) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // It has ended.
+    }
+  }
+}
+
+/**
+ * Runs a command and returns its exit code. When this script is told to stop, or the process
+ * `owner` is gone, everything the command started stops too and the script exits: `npm ci` goes on
+ * without the process that started it, and `heavy` runs a job where no signal to its caller arrives.
+ */
+export async function runForOwner(command, args, { owner, ...options }) {
+  if (owner && !isAlive(owner)) process.exit(1);
+  const child = spawn(command, args, options);
+  const stop = () => {
+    const tree = processTree(child.pid);
+    signalAll(tree, "SIGTERM");
+    sleep(1000);
+    signalAll(tree, "SIGKILL");
+    process.exit(1);
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const signal of signals) process.on(signal, stop);
+  const watch = setInterval(() => owner && !isAlive(owner) && stop(), 1000);
+  try {
+    return await new Promise((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (code) => resolve(code ?? 1));
+    });
+  } finally {
+    clearInterval(watch);
+    for (const signal of signals) process.off(signal, stop);
+  }
+}
+
+/** Whether `pid`, or something it started, runs `heavy`. */
+function usesHeavy(pid) {
+  const pids = processTree(pid).join();
+  const { stdout } = spawnSync("ps", ["-o", "args=", "-p", pids], { encoding: "utf8" });
+  return /^(?:\S*sh )?(?:\S*\/)?heavy /m.test(stdout);
+}
+
+/**
+ * Takes `lockPath`, waiting while a live process holds it. Returns the release function.
+ *
+ * Inside a `heavy` job it gives up when the holder waits in the `heavy` line: that one would get its
+ * turn only after this job, and this job would end only after that one. On 24 Dec 2026 a `spare` in a
+ * heavy job kept everybody's jobs waiting for 44 minutes that way.
+ */
+export function acquireLock(lockPath, log, { everyMs = 2000 } = {}) {
   let announced = false;
+  let nextLook = process.env.HEAVY_HELD === "1" ? 0 : Infinity;
   for (;;) {
     try {
       writeFileSync(lockPath, String(process.pid), { flag: "wx" });
@@ -114,9 +221,19 @@ export function acquireLock(lockPath, log) {
       } catch {}
       continue;
     }
+    if (Date.now() >= nextLook) {
+      // There is one turn and this job has it, so a holder with a `heavy` of its own waits.
+      if (usesHeavy(holder)) {
+        throw new Error(
+          `pid ${holder} holds ${lockPath} and waits for the \`heavy\` turn that this job has. ` +
+            "Run this outside `heavy`; it takes a turn itself when it needs one.",
+        );
+      }
+      nextLook = Date.now() + 2000;
+    }
     if (!announced) log(`waiting for pid ${holder} (${lockPath})`);
     announced = true;
-    sleep(2000);
+    sleep(everyMs);
   }
   const release = () => {
     try {
@@ -144,11 +261,14 @@ export function createTimer(log) {
     record,
     run(name, fn) {
       const t = Date.now();
+      const end = () => record(name, (Date.now() - t) / 1000);
+      let result;
       try {
-        return fn();
+        result = fn();
       } finally {
-        record(name, (Date.now() - t) / 1000);
+        if (!(result instanceof Promise)) end();
       }
+      return result instanceof Promise ? result.finally(end) : result;
     },
     table() {
       const width = Math.max(5, ...rows.map((row) => row.name.length));
@@ -302,6 +422,14 @@ export function checkedSet({ passed, base, handoff }) {
   return { prs: passed.prs, runUrl: passed.runUrl, waiting };
 }
 
+/**
+ * A message a fork script sends with `paseo send`. No sender comes with it, so the tag, first in the
+ * text, is what keeps the daemon and agent-home's hooks from reading it as the owner's words.
+ */
+export function scriptMessage(text) {
+  return `<system-agent-home kind="script">\n${text.trimEnd()}\n</system-agent-home>`;
+}
+
 /** Sends the Paseo manager one message, kept in `file` too. Returns whether it was sent. */
 export function tellManager({ message, file, log, env }) {
   const cli = paseoCli();
@@ -311,7 +439,7 @@ export function tellManager({ message, file, log, env }) {
   });
   if (listed.status !== 0) throw new Error(`paseo ls failed: ${listed.stderr}`);
   const manager = pickManager(JSON.parse(listed.stdout));
-  writeFileSync(file, message);
+  writeFileSync(file, scriptMessage(message));
   if (!manager) {
     log(`no unarchived agent labelled topic=paseo-manager; the message is in ${file}`);
     return false;
@@ -543,27 +671,55 @@ export function runsOfTree(runs, tree, now, workflowRef = "main") {
  * GitHub runs 20 jobs at once for the whole account, which is one check. A build's own check (its
  * stamp is a time) goes first; `ahead-` and `yield-` checks can wait. Of the runs still going:
  * the build check, and the ones that make way for it. Any other run is somebody's own, left alone.
+ * A `full-` run, every test of main once a week, makes way for each other check. A run of the workflow
+ * with another title is a lab's: hours on one machine, so nobody waits for it.
+ * `joined` is the id of the run a build waits for instead of starting its own.
  */
-export function checksByTurn(runs) {
+export function checksByTurn(runs, joined = null) {
   const going = runs.filter((run) => run.status !== "completed");
+  const isFull = (run) => run.displayTitle.startsWith("Fork check full-");
+  const isBuild = (run) =>
+    run.databaseId === joined || /^Fork check \d{4}-\d\d-\d\dT/.test(run.displayTitle);
   return {
-    build: going.find((run) => /^Fork check \d{4}-\d\d-\d\dT/.test(run.displayTitle)) ?? null,
-    canWait: going.filter((run) => /^Fork check (ahead|yield)-/.test(run.displayTitle)),
+    build: going.find(isBuild) ?? null,
+    canWait: going.filter((run) => /^Fork check (ahead|yield|full)-/.test(run.displayTitle)),
+    full: going.filter(isFull),
+    others: going.filter((run) => run.displayTitle.startsWith("Fork check ") && !isFull(run)),
   };
 }
 
 /**
- * The PRs whose handoff entry (`## Open` in ~/git/paseo-HANDOFF.md) says `ready`, by number: what
- * the next "build it" merges.
+ * What the next "build it" merges: the PRs whose handoff entry (`## Open` in ~/git/paseo-HANDOFF.md)
+ * says `ready`, in merge order: by number, but a PR comes after the ones its entry names in
+ * "stacked on: #N" or "merge after #N". A PR stacked on one that is open and not ready is left out.
  */
 export function readyPrs(handoff) {
   const open = /^## Open\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(handoff)?.[1] ?? "";
-  return open
-    .split(/^(?=### )/m)
-    .filter((entry) => /^- status: *ready\s*$/m.test(entry))
-    .flatMap((entry) => /^### #(\d+) /.exec(entry)?.[1] ?? [])
-    .map(Number)
-    .sort((a, b) => a - b);
+  const entries = new Map();
+  for (const entry of open.split(/^(?=### )/m)) {
+    const pr = Number(/^### #(\d+) /.exec(entry)?.[1]);
+    if (!pr) continue;
+    const stacked = /^- stacked on: *#(\d+)/im.exec(entry)?.[1];
+    entries.set(pr, {
+      ready: /^- status: *ready *$/m.test(entry),
+      stacked: stacked ? Number(stacked) : null,
+      after: [...entry.matchAll(/merge after #(\d+)/gi)].map((match) => Number(match[1])),
+    });
+  }
+  const order = [];
+  const visit = (pr, seen) => {
+    const entry = entries.get(pr);
+    if (!entry) return true; // Merged already, or never listed.
+    if (!entry.ready || seen.includes(pr)) return false;
+    if (order.includes(pr)) return true;
+    const above = [...seen, pr];
+    for (const other of entry.after) visit(other, above);
+    if (entry.stacked !== null && !visit(entry.stacked, above)) return false;
+    order.push(pr);
+    return true;
+  };
+  for (const pr of [...entries.keys()].toSorted((a, b) => a - b)) visit(pr, []);
+  return order;
 }
 
 // GitHub takes 65,535 characters of dispatch inputs in all.
@@ -602,9 +758,10 @@ function mergeCheckResults(results) {
  * Reads a finished GitHub check run. `jobs` is `[{ name, conclusion, url }]` from `gh run view`;
  * `results` is every job's `fork-check --results` JSON that could be downloaded. Passes only when
  * every job succeeded. Failed spec and unit files are mapped back to fork PRs through `features`,
- * in the report shape fork-check prints, so the summary reads the same as a local check.
+ * in the report shape fork-check prints, so the summary reads the same as a local check. `full` is a
+ * run of every test but the listed specs.
  */
-export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
+export function githubCheckOutcome({ runUrl, head, jobs, results, features, full = false }) {
   const { files, staticFailures, listErrors, flaky } = mergeCheckResults(results);
   const verdicts = featureVerdicts(features, files);
   // The jobs split the files between them; one that is in no job's result was lost on the way.
@@ -619,25 +776,22 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
   const mapped = new Set(failing.flatMap((verdict) => verdict.failed));
   const unmapped = [...files].filter(([file, passed]) => !passed && !mapped.has(file));
   const failedJobs = jobs.filter((job) => job.conclusion !== "success");
-  const ok =
-    jobs.length > 0 &&
-    failedJobs.length === 0 &&
-    failing.length === 0 &&
-    listErrors.length === 0 &&
-    staticFailures.length === 0 &&
-    lost.length === 0;
+  // A job can also fail because its machine broke; then no test has a word to say about the files.
+  const failedTest =
+    [...files.values()].includes(false) || listErrors.length > 0 || staticFailures.length > 0;
+  const ok = jobs.length > 0 && failedJobs.length === 0 && !failedTest && lost.length === 0;
   const passing = verdicts.filter((verdict) => verdict.status === "pass").length;
   const lines = [
     `## Fork check: ${ok ? "PASS" : "FAIL"} (GitHub Actions)`,
     "",
-    `Commit ${head}. ${passing} of ${verdicts.length} features pass (unit + e2e).`,
+    `Commit ${head}. ${passing} of ${verdicts.length} features pass (${full ? `all ${files.size} test files` : "unit + e2e"}).`,
     "",
     `Run: ${runUrl}`,
     `- ${jobs
       .map((job) =>
         job.conclusion === "success"
           ? `${job.name} passed`
-          : `${job.name} ${(job.conclusion ?? "unfinished").toUpperCase()} (${job.url})`,
+          : `${job.name} ${(job.conclusion ?? "unfinished").toUpperCase()}${job.failedStep ? ` at "${job.failedStep}"` : ""} (${job.url})`,
       )
       .join(", ")}`,
   ];
@@ -655,5 +809,5 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
     lines.push(`- No tests by design: ${untested.map((v) => `#${v.pr}`).join(" ")}`);
   }
   if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join("; ")}`);
-  return { ok, report: `${lines.join("\n")}\n` };
+  return { ok, failedTest, report: `${lines.join("\n")}\n` };
 }

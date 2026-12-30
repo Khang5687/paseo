@@ -10,14 +10,14 @@ import { useOpenProjectPage } from "@/project-page/open";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
-import { formatElapsed, type WorkingChat } from "./model";
+import type { WorkingChat } from "./model";
 import { openFullChat } from "./open";
-import { Engraved, HostChip, Lamp, Readout, type LampTone } from "./parts";
+import { ElapsedReadout, Engraved, HostChip, Lamp, type LampTone } from "./parts";
 import { focusBoardChat } from "./place-store";
 import type { BoardProjectChats } from "./projects";
 import { ReadyRow } from "./ready-view";
-import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView } from "./view-parts";
+import { boardText } from "./text-size";
 
 // A project in the big area (docs/control-board.md): its chats in four groups (need you, working,
 // finished, failed), New chat in that project, and the project page. Rows here act as they do in
@@ -64,7 +64,6 @@ function ChatRow({
   onPress: () => void;
   testID: string;
 }): ReactElement {
-  const now = useNow();
   return (
     <PressHighlight
       onPress={onPress}
@@ -80,9 +79,7 @@ function ChatRow({
         <HostChip label={hostLabel} small />
       </View>
       {since === null ? null : (
-        <Readout tone={tone} textStyle={styles.timer}>
-          {formatElapsed(now - since)}
-        </Readout>
+        <ElapsedReadout since={since} tone={tone} textStyle={styles.timer} />
       )}
     </PressHighlight>
   );
@@ -160,7 +157,8 @@ export function ProjectView({
   groups: BoardProjectChats;
   hostLabels: ReadonlyMap<string, string>;
   phone: boolean;
-  onClose: () => void;
+  /** Null on the wide board, whose head has Close. */
+  onClose: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
   const label = (serverId: string) => hostLabels.get(serverId) ?? serverId;
@@ -229,7 +227,7 @@ export function ProjectView({
         <KeptScrollView
           area={`project:${project.viewKey}`}
           style={styles.scroll}
-          contentContainerStyle={styles.groups}
+          contentStyle={styles.groups}
         >
           {body}
         </KeptScrollView>
@@ -238,7 +236,7 @@ export function ProjectView({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   view: {
     flex: 1,
     minHeight: 0,
@@ -253,7 +251,7 @@ const styles = StyleSheet.create({
   },
   name: {
     color: "#ffffff",
-    fontSize: 22,
+    fontSize: boardText(theme, 22),
     fontWeight: "700",
     paddingHorizontal: 6,
   },
@@ -278,11 +276,11 @@ const styles = StyleSheet.create({
   },
   groupCount: {
     color: "#e6e6ee",
-    fontSize: 12.5,
+    fontSize: boardText(theme, 12.5),
   },
   none: {
     color: BOARD.muted,
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
     paddingHorizontal: 6,
   },
   row: {
@@ -310,10 +308,10 @@ const styles = StyleSheet.create({
   rowTitle: {
     flexShrink: 1,
     color: BOARD.text,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "500",
   },
   timer: {
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
-});
+}));

@@ -1,3 +1,12 @@
+import {
+  array,
+  assert as assertProperty,
+  constant,
+  constantFrom,
+  oneof,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createReviewEditor, createReviewEditorScope, type ReviewCommentWriter } from "./index";
 import type { ReviewDraftComment } from "../state";
@@ -47,6 +56,60 @@ function memoryWriter() {
   };
   return { writer, comments: (key: string) => drafts.get(key) ?? [] };
 }
+
+function otherLine(lineNumber: number) {
+  const key = `src/example.ts:new:${lineNumber}`;
+  return { ...target, key, lineNumber, newLineNumber: lineNumber };
+}
+
+it("rule: the words he typed for a line come back until he saves them or taps Cancel", () => {
+  const lines = [target, otherLine(3)];
+  assertProperty(
+    property(
+      array(
+        oneof(
+          record({ kind: constant("open" as const), line: constantFrom(...lines) }),
+          record({
+            kind: constant("type" as const),
+            words: constantFrom("fix this", "a", " two\nlines "),
+          }),
+          record({ kind: constantFrom("dismiss" as const, "cancel" as const, "save" as const) }),
+        ),
+        { maxLength: 30, size: "max" },
+      ),
+      (steps) => {
+        const editor = createReviewEditor("first", memoryWriter().writer);
+        const typed = new Map<string, string>();
+        for (const step of steps) {
+          const line = editor.getState()?.target.key;
+          if (step.kind === "open") {
+            editor.start(step.line);
+            expect(editor.getState()?.body).toBe(typed.get(step.line.key) ?? "");
+          } else if (step.kind === "type") {
+            editor.setBody(step.words);
+            if (line) typed.set(line, step.words);
+          } else if (step.kind === "dismiss") {
+            editor.dismiss();
+          } else {
+            if (step.kind === "cancel") editor.cancel();
+            else editor.save(editor.getState()?.body ?? "");
+            if (line && !editor.getState()) typed.delete(line);
+          }
+        }
+      },
+    ),
+  );
+});
+
+it("brings the words back after a tap beside the sheet", () => {
+  const editor = createReviewEditor("first", memoryWriter().writer);
+  editor.start(target);
+  editor.setBody("half a thought");
+  editor.dismiss();
+  expect(editor.getState()).toBeNull();
+  editor.start(target);
+  expect(editor.getState()?.body).toBe("half a thought");
+});
 
 describe("review editor", () => {
   it("saves trimmed comments, edits the same record, and cancels without altering saved comments", () => {

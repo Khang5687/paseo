@@ -1,0 +1,6 @@
+{
+  "pr": 727,
+  "title": "test(desktop): the battery meter can show how memory grows",
+  "untested": "a measurement that takes most of an hour, not a check; it runs through fork-battery-meter.yml on a push to meter/<name> with a Meter-Soak trailer",
+  "tests": []
+}

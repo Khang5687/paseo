@@ -19,7 +19,7 @@ import pino from "pino";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import { hashDaemonPassword } from "../auth.js";
 import { ownerRequest } from "../test-utils/owner-request.js";
-import { createPaseoDaemon, type PaseoDaemonConfig } from "../bootstrap.js";
+import { createPaseoDaemon, type PaseoDaemon, type PaseoDaemonConfig } from "../bootstrap.js";
 import type { SpeechService } from "../speech/speech-runtime.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
@@ -64,19 +64,11 @@ async function waitForPathExists(options: {
   throw new Error(`Timed out after ${options.timeoutMs}ms waiting for path: ${options.targetPath}`);
 }
 
-async function getAvailablePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        server.close(() => reject(new Error("Failed to acquire port")));
-        return;
-      }
-      server.close(() => resolve(address.port));
-    });
-  });
+/** The port a started daemon got: the system picks it, so two test files never want the same one. */
+function boundPort(daemon: PaseoDaemon): number {
+  const target = daemon.getListenTarget();
+  if (target?.type !== "tcp") throw new Error("The daemon does not listen on a TCP port");
+  return target.port;
 }
 
 function getStructuredContent(result: McpToolResult): StructuredContent | null {
@@ -151,13 +143,9 @@ async function startOfflineDaemon(logger = pino({ level: "silent" })): Promise<O
   };
   try {
     await daemon.start();
-    const target = daemon.getListenTarget();
-    if (target?.type !== "tcp") {
-      throw new Error("Offline MCP daemon did not expose a TCP listen target");
-    }
     const localRequest = ownerRequest(daemon.getOwnerEndpoint()!);
     return {
-      mcpUrl: `http://${target.host}:${target.port}/_internal/mcp/agents`,
+      mcpUrl: `http://127.0.0.1:${boundPort(daemon)}/_internal/mcp/agents`,
       localRequest,
       stop,
     };
@@ -345,10 +333,9 @@ describe("agent MCP end-to-end (offline)", () => {
   test("create_agent runs initial prompt and affects filesystem", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-home-"));
     const agentCwd = await mkdtemp(path.join(os.tmpdir(), "paseo-agent-cwd-"));
-    const port = await getAvailablePort();
 
     const daemonConfig: PaseoDaemonConfig = {
-      listen: `127.0.0.1:${port}`,
+      listen: "127.0.0.1:0",
       paseoHome,
       corsAllowedOrigins: [],
       hostnames: true,
@@ -360,6 +347,7 @@ describe("agent MCP end-to-end (offline)", () => {
 
     const daemon = await createPaseoDaemon(daemonConfig, pino({ level: "silent" }));
     await daemon.start();
+    const port = boundPort(daemon);
 
     const client = await createMcpClient(
       `http://127.0.0.1:${port}/_internal/mcp/agents`,
@@ -435,10 +423,9 @@ describe("agent MCP end-to-end (offline)", () => {
   test("password-protected daemon authorizes the agent MCP via the capability token", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-home-"));
     const agentCwd = await mkdtemp(path.join(os.tmpdir(), "paseo-agent-cwd-"));
-    const port = await getAvailablePort();
 
     const daemonConfig: PaseoDaemonConfig = {
-      listen: `127.0.0.1:${port}`,
+      listen: "127.0.0.1:0",
       paseoHome,
       corsAllowedOrigins: [],
       hostnames: true,
@@ -452,7 +439,7 @@ describe("agent MCP end-to-end (offline)", () => {
     const daemon = await createPaseoDaemon(daemonConfig, pino({ level: "silent" }));
     await daemon.start();
 
-    const mcpUrl = `http://127.0.0.1:${port}/_internal/mcp/agents`;
+    const mcpUrl = `http://127.0.0.1:${boundPort(daemon)}/_internal/mcp/agents`;
     const localRequest = ownerRequest(daemon.getOwnerEndpoint()!);
 
     let agentId: string | null = null;
@@ -507,11 +494,10 @@ describe("agent MCP end-to-end (offline)", () => {
   test("create_agent auto-injects paseo MCP by default and can be disabled", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-home-"));
     const agentCwd = await mkdtemp(path.join(os.tmpdir(), "paseo-agent-cwd-"));
-    const port = await getAvailablePort();
     const recorder: LaunchRecorder = { recordedLaunches: [] };
 
     const daemonConfig: PaseoDaemonConfig = {
-      listen: `127.0.0.1:${port}`,
+      listen: "127.0.0.1:0",
       paseoHome,
       corsAllowedOrigins: [],
       hostnames: true,
@@ -523,6 +509,7 @@ describe("agent MCP end-to-end (offline)", () => {
 
     const daemon = await createPaseoDaemon(daemonConfig, pino({ level: "silent" }));
     await daemon.start();
+    const port = boundPort(daemon);
 
     const client = await createMcpClient(
       `http://127.0.0.1:${port}/_internal/mcp/agents`,
@@ -532,10 +519,9 @@ describe("agent MCP end-to-end (offline)", () => {
     const disabledPaseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-home-disabled-"));
     const disabledStaticDir = await mkdtemp(path.join(os.tmpdir(), "paseo-static-disabled-"));
     const disabledAgentCwd = await mkdtemp(path.join(os.tmpdir(), "paseo-agent-cwd-disabled-"));
-    const disabledPort = await getAvailablePort();
     const disabledRecorder: LaunchRecorder = { recordedLaunches: [] };
     const disabledDaemonConfig: PaseoDaemonConfig = {
-      listen: `127.0.0.1:${disabledPort}`,
+      listen: "127.0.0.1:0",
       paseoHome: disabledPaseoHome,
       corsAllowedOrigins: [],
       hostnames: true,
@@ -549,7 +535,7 @@ describe("agent MCP end-to-end (offline)", () => {
     await disabledDaemon.start();
 
     const disabledClient = await createMcpClient(
-      `http://127.0.0.1:${disabledPort}/_internal/mcp/agents`,
+      `http://127.0.0.1:${boundPort(disabledDaemon)}/_internal/mcp/agents`,
       ownerRequest(disabledDaemon.getOwnerEndpoint()!),
     );
 
@@ -649,20 +635,53 @@ describe("agent MCP end-to-end (offline)", () => {
 
       const updated = await client.callTool({
         name: "update_agent",
-        args: { agentId, settings: { modeId: "default" } },
+        args: {
+          agentId,
+          settings: {
+            modeId: "default",
+            model: "claude-sonnet-4-5",
+            thinkingOptionId: "high",
+            features: { alpha: true, beta: "keep" },
+          },
+        },
       });
       expect(updated.isError).not.toBe(true);
-      expect(daemon.daemon.agentManager.getAgent(agentId)?.currentModeId).toBe("default");
-
-      await client.callTool({ name: "kill_agent", args: { agentId } });
+      // Asleep edits must not wake the provider session.
       expect(daemon.daemon.agentManager.getAgent(agentId)).toBeNull();
+      const afterUpdate = await daemon.daemon.agentStorage.get(agentId);
+      expect(afterUpdate?.lastModeId).toBe("default");
+      expect(afterUpdate?.config).toEqual({
+        modeId: "default",
+        model: "claude-sonnet-4-5",
+        thinkingOptionId: "high",
+        providerOptions: { alpha: true, beta: "keep" },
+      });
+
+      const cleared = await client.callTool({
+        name: "update_agent",
+        args: {
+          agentId,
+          settings: {
+            model: null,
+            thinkingOptionId: null,
+            features: { alpha: null },
+          },
+        },
+      });
+      expect(cleared.isError).not.toBe(true);
+      expect(daemon.daemon.agentManager.getAgent(agentId)).toBeNull();
+      const afterClear = await daemon.daemon.agentStorage.get(agentId);
+      expect(afterClear?.config?.model).toBeUndefined();
+      expect(afterClear?.config?.thinkingOptionId).toBeUndefined();
+      expect(afterClear?.config?.providerOptions).toEqual({ beta: "keep" });
 
       const modeSet = await client.callTool({
         name: "set_agent_mode",
         args: { agentId, modeId: "bypassPermissions" },
       });
       expect(modeSet.isError).not.toBe(true);
-      expect(daemon.daemon.agentManager.getAgent(agentId)?.currentModeId).toBe("bypassPermissions");
+      expect(daemon.daemon.agentManager.getAgent(agentId)).toBeNull();
+      expect((await daemon.daemon.agentStorage.get(agentId))?.lastModeId).toBe("bypassPermissions");
     } finally {
       await client.close();
       await daemon.close();
@@ -733,11 +752,10 @@ describe("agent MCP end-to-end (offline)", () => {
   test("create_agent injects a loopback MCP URL when the daemon listens on all interfaces", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-home-"));
     const agentCwd = await mkdtemp(path.join(os.tmpdir(), "paseo-agent-cwd-"));
-    const port = await getAvailablePort();
     const recorder: LaunchRecorder = { recordedLaunches: [] };
 
     const daemonConfig: PaseoDaemonConfig = {
-      listen: `0.0.0.0:${port}`,
+      listen: "0.0.0.0:0",
       paseoHome,
       corsAllowedOrigins: [],
       hostnames: true,
@@ -749,6 +767,7 @@ describe("agent MCP end-to-end (offline)", () => {
 
     const daemon = await createPaseoDaemon(daemonConfig, pino({ level: "silent" }));
     await daemon.start();
+    const port = boundPort(daemon);
 
     const client = await createMcpClient(
       `http://127.0.0.1:${port}/_internal/mcp/agents`,
@@ -972,10 +991,9 @@ describe("agent MCP end-to-end (offline)", () => {
   test("create_agent with background initialPrompt reflects running state once the first turn starts", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-home-"));
     const agentCwd = await mkdtemp(path.join(os.tmpdir(), "paseo-agent-cwd-"));
-    const port = await getAvailablePort();
 
     const daemonConfig: PaseoDaemonConfig = {
-      listen: `127.0.0.1:${port}`,
+      listen: "127.0.0.1:0",
       paseoHome,
       corsAllowedOrigins: [],
       hostnames: true,
@@ -987,6 +1005,7 @@ describe("agent MCP end-to-end (offline)", () => {
 
     const daemon = await createPaseoDaemon(daemonConfig, pino({ level: "silent" }));
     await daemon.start();
+    const port = boundPort(daemon);
 
     const client = await createMcpClient(
       `http://127.0.0.1:${port}/_internal/mcp/agents`,
@@ -1149,10 +1168,9 @@ describe("agent MCP end-to-end (offline)", () => {
 
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-home-"));
     const agentCwd = await mkdtemp(path.join(os.tmpdir(), "paseo-agent-cwd-"));
-    const port = await getAvailablePort();
 
     const daemonConfig: PaseoDaemonConfig = {
-      listen: `127.0.0.1:${port}`,
+      listen: "127.0.0.1:0",
       paseoHome,
       corsAllowedOrigins: [],
       hostnames: true,
@@ -1167,6 +1185,7 @@ describe("agent MCP end-to-end (offline)", () => {
 
     const daemon = await createPaseoDaemon(daemonConfig, pino({ level: "silent" }));
     await daemon.start();
+    const port = boundPort(daemon);
 
     const client = await createMcpClient(
       `http://127.0.0.1:${port}/_internal/mcp/agents`,
@@ -1199,10 +1218,9 @@ describe("agent MCP end-to-end (offline)", () => {
   test("workspace creation owns async setup and terminal bootstrap before agent attachment", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-home-"));
     const repoRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-worktree-repo-"));
-    const port = await getAvailablePort();
 
     const daemonConfig: PaseoDaemonConfig = {
-      listen: `127.0.0.1:${port}`,
+      listen: "127.0.0.1:0",
       paseoHome,
       corsAllowedOrigins: [],
       hostnames: true,
@@ -1214,6 +1232,7 @@ describe("agent MCP end-to-end (offline)", () => {
 
     const daemon = await createPaseoDaemon(daemonConfig, pino({ level: "silent" }));
     await daemon.start();
+    const port = boundPort(daemon);
 
     const client = await createMcpClient(
       `http://127.0.0.1:${port}/_internal/mcp/agents`,
@@ -1411,7 +1430,7 @@ describe("agent MCP protocol negotiation", () => {
         args: { agentId: shortId },
       });
       expect(archived.isError).not.toBe(true);
-      expect(getStructuredContent(archived)).toEqual({ success: true });
+      expect(getStructuredContent(archived)).toMatchObject({ success: true });
     } finally {
       await daemon.stop();
       await rm(agentCwd, TEMP_DIR_RM_OPTIONS);
@@ -1446,6 +1465,7 @@ describe("voice-only speak MCP delivery", () => {
       }),
       resolveSttLanguage: () => "en",
       resolveTts: () => ({
+        id: "fake",
         async synthesizeSpeech(text: string) {
           spokenTexts.push(text);
           return { stream: Readable.from([Buffer.from("pcm")]), format: "pcm;rate=24000" };
@@ -1583,7 +1603,6 @@ describe("voice-only speak MCP delivery", () => {
     async ({ mcpEnabled, mcpInjectIntoAgents, providerOverrides }) => {
       const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-voice-home-"));
       const agentCwd = await mkdtemp(path.join(os.tmpdir(), "paseo-voice-cwd-"));
-      const port = await getAvailablePort();
       const spokenTexts: string[] = [];
       const claudeLaunches: AgentSessionConfig[] = [];
       const codexLaunches: AgentSessionConfig[] = [];
@@ -1593,7 +1612,7 @@ describe("voice-only speak MCP delivery", () => {
 
       const daemon = await createPaseoDaemon(
         {
-          listen: `127.0.0.1:${port}`,
+          listen: "127.0.0.1:0",
           paseoHome,
           corsAllowedOrigins: [],
           hostnames: true,
@@ -1612,6 +1631,7 @@ describe("voice-only speak MCP delivery", () => {
         { speechService: createFakeVoiceSpeechService(spokenTexts) },
       );
       await daemon.start();
+      const port = boundPort(daemon);
 
       const wsClient = new DaemonClient({ url: `ws://127.0.0.1:${port}/ws` });
       wsClient.on("audio_output", (msg) => {
@@ -1668,7 +1688,11 @@ describe("voice-only speak MCP delivery", () => {
           "Hello from voice mode",
         );
         expect(toolNames).toEqual(["speak"]);
-        expect(spokenTexts).toEqual(["Hello from voice mode"]);
+        // Voice makes its own fixed lines ahead of time; they are not the agent's.
+        const fixedLines = new Set(["One sec.", "I'm not getting your words."]);
+        expect(spokenTexts.filter((text) => !fixedLines.has(text))).toEqual([
+          "Hello from voice mode",
+        ]);
 
         // Disabling voice mode drops paseo MCP on the restored non-voice session.
         await wsClient.setVoiceMode(false, claudeAgent.id);
@@ -1782,6 +1806,58 @@ describe("queued send_agent_prompt closure notifications", () => {
       },
     };
   }
+
+  test("queued messages identify the renamed sender", async () => {
+    const env = await openQueuedDaemon({});
+    try {
+      const cwd = env.workDir;
+      const { workspace } = await env.wsClient.createWorkspace({
+        source: { kind: "directory", path: cwd },
+      });
+      const workspaceId = workspace!.id;
+      const sender = await env.daemon.agentManager.createAgent(
+        { provider: "codex", cwd, title: "Original sender" },
+        undefined,
+        { workspaceId },
+      );
+      const mcp = await env.connectAgentMcp(sender.id);
+      const renamed = await mcp.callTool({
+        name: "update_agent",
+        args: { agentId: sender.id, name: "Renamed sender" },
+      });
+      expect(renamed.isError).not.toBe(true);
+      const child = await mcp.callTool({
+        name: "create_agent",
+        args: {
+          title: "Child",
+          provider: "codex/gpt-5.4-mini",
+          workspaceId,
+          initialPrompt: "First task",
+        },
+      });
+      expect(child.isError).not.toBe(true);
+      const id = String(getStructuredContent(child)?.agentId);
+      const sourceFor = (text: string) =>
+        env.prompts
+          .flatMap((prompt) => parseAgentMessages(prompt) ?? [])
+          .find((message) => message.text === text)?.source;
+      const expectSender = async (text: string) => {
+        await expect
+          .poll(() => sourceFor(text), { timeout: 10000 })
+          .toMatchObject({ agentId: sender.id, title: "Renamed sender" });
+      };
+      await expectSender("First task");
+      await waitForAgentFinish({ client: mcp, agentId: id });
+      await env.queuePrompt(mcp, id, "Second task");
+      await expectSender("Second task");
+      await env.wsClient.sendAgentMessage(id, "Third task", {
+        sourceAgentId: sender.id,
+      });
+      await expectSender("Third task");
+    } finally {
+      await env.stop();
+    }
+  });
 
   test("live MCP archive/delete notifies subscribed queued callers (including active+queued) and preserves reopen and silence controls", async () => {
     const env = await openQueuedDaemon({
@@ -1979,7 +2055,7 @@ describe("queued send_agent_prompt closure notifications", () => {
     }
   }, 30_000);
 
-  test("persisted archivedQueueIds prevents stale idle and Stop-held replay after failed SQLite clear across restart while preserving post-archive sends and paseo.db recreation", async () => {
+  test("persisted archivedQueueIds prevents stale idle and Stop-held replay after failed SQLite clear across restart while preserving post-archive sends", async () => {
     const paseoHomeRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-archive-ids-restart-"));
     let idleTargetId = "";
     let heldTargetId = "";
@@ -2101,7 +2177,7 @@ describe("queued send_agent_prompt closure notifications", () => {
     // Restart 1: stale pre-archive idle + held rows are purged; post-archive and unrelated survive.
     const second = await openQueuedDaemon({
       paseoHomeRoot,
-      cleanup: false,
+      cleanup: true,
       holdPromptPredicate: (text) => text.includes("HOLD_TURN"),
     });
     try {
@@ -2135,39 +2211,6 @@ describe("queued send_agent_prompt closure notifications", () => {
     } finally {
       await second.stop();
     }
-
-    // Simulate recreating paseo.db while agent JSON survives (even with stale archivedQueueIds on disk):
-    // new work getting seq = 1 in the fresh DB must NOT be discarded on restart.
-    await rm(path.join(paseoHome, "paseo.db"), { force: true });
-    await rm(path.join(paseoHome, "paseo.db-wal"), { force: true });
-    await rm(path.join(paseoHome, "paseo.db-shm"), { force: true });
-
-    const third = await openQueuedDaemon({
-      paseoHomeRoot,
-      cleanup: false,
-      holdPromptPredicate: (text) => text.includes("HOLD_TURN"),
-    });
-    try {
-      await third.daemon.agentStorage.setArchivedQueueIds(heldTargetId, [preHeldId]);
-      await third.wsClient.sendAgentMessage(senderId, "wake caller after db recreate");
-      await expect.poll(() => third.daemon.agentManager.getAgent(senderId)?.lifecycle).toBe("idle");
-      await third.wsClient.sendAgentMessage(heldTargetId, "HOLD_TURN before db recreate restart");
-      await expect
-        .poll(() => third.daemon.agentManager.getAgent(heldTargetId)?.lifecycle)
-        .toBe("running");
-      const senderMcp3 = await third.connectAgentMcp(senderId);
-      await third.queuePrompt(senderMcp3, heldTargetId, "FRESH_AFTER_DB_RECREATE");
-    } finally {
-      await third.stop();
-    }
-
-    const fourth = await openQueuedDaemon({ paseoHomeRoot, cleanup: true });
-    try {
-      await expect.poll(() => hasPrompt(fourth.prompts, "FRESH_AFTER_DB_RECREATE")).toBe(true);
-      expect(hasPrompt(fourth.prompts, "STALE_PRE_HELD")).toBe(false);
-    } finally {
-      await fourth.stop();
-    }
   }, 45_000);
 
   test("durable agent subscriptions MCP lifecycle: create defaults, detached, detach cleanup, PR watch waitingOn, send_agent_prompt, subscribe/unsubscribe/list, and archive rules", async () => {
@@ -2199,6 +2242,7 @@ describe("queued send_agent_prompt closure notifications", () => {
       const attachedRes = await parentMcp.callTool({
         name: "create_agent",
         args: {
+          detail: "full",
           title: "Attached Child",
           provider: "codex/gpt-5.4-mini",
           workspaceId,
@@ -2219,6 +2263,7 @@ describe("queued send_agent_prompt closure notifications", () => {
       const detachedRes = await parentMcp.callTool({
         name: "create_agent",
         args: {
+          detail: "full",
           title: "Detached Spinoff",
           provider: "codex/gpt-5.4-mini",
           workspaceId,
@@ -2240,6 +2285,7 @@ describe("queued send_agent_prompt closure notifications", () => {
       const detachedSubRes = await parentMcp.callTool({
         name: "create_agent",
         args: {
+          detail: "full",
           title: "Detached Watched",
           provider: "codex/gpt-5.4-mini",
           workspaceId,

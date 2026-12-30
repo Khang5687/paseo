@@ -255,6 +255,7 @@ function isBeep(message: SessionOutboundMessage): boolean {
 
 /** A TTS whose clips the tests play back at once (see `acknowledgeAudio`). */
 const playedTts: TextToSpeechProvider = {
+  id: "fake",
   async synthesizeSpeech() {
     return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
   },
@@ -283,7 +284,9 @@ function spokenAnnouncements(host: FakeVoiceHost): string[] {
   );
 }
 async function waitForAudioOutput(host: FakeVoiceHost): Promise<void> {
-  await vi.waitFor(() => expect(host.emitted.filter(isAudioOutput)).toHaveLength(1));
+  await vi.waitFor(() =>
+    expect(host.emitted.filter(isAudioOutput).length).toBeGreaterThanOrEqual(1),
+  );
 }
 
 /**
@@ -346,6 +349,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("an explicit abort request stops playback and interrupts the agent's run", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -454,6 +458,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("the agent's next spoken reply still plays after speech that produced no transcript", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -485,6 +490,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("session abort stops later audio even when the speak tool supplies its own signal", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -507,9 +513,13 @@ describe("VoiceSession streaming transcription", () => {
     try {
       await waitForAudioOutput(host);
       abortRequested = true;
+      // Voice mode sends the next sentence ahead of the confirmation, so a second segment may
+      // already be out when the abort arrives. Nothing may be emitted after it.
+      const emittedAtAbort = host.emitted.filter(isAudioOutput).length;
       await voiceSession.handleAbort();
       await playback;
-      expect(host.emitted.filter(isAudioOutput)).toHaveLength(1);
+      expect(host.emitted.filter(isAudioOutput)).toHaveLength(emittedAtAbort);
+      expect(emittedAtAbort).toBeLessThanOrEqual(2);
       expect(external.signal.aborted).toBe(false);
     } finally {
       external.abort();
@@ -649,6 +659,7 @@ describe("VoiceSession streaming transcription", () => {
     vi.useFakeTimers();
     try {
       const tts: TextToSpeechProvider = {
+        id: "fake",
         async synthesizeSpeech() {
           return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
         },
@@ -677,6 +688,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("holds a speak call that arrives while the user is talking until the turn ends", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -715,6 +727,7 @@ describe("VoiceSession streaming transcription", () => {
 
   test("drops a held speak call when voice mode is turned off during the user's turn", async () => {
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
       },
@@ -2959,6 +2972,7 @@ describe("VoiceSession lost talk, live text and alerts", () => {
     // Kokoro runs in the speech worker: once that worker hangs, no new speech comes out of it.
     let workerFrozen = false;
     const tts: TextToSpeechProvider = {
+      id: "fake",
       async synthesizeSpeech() {
         if (workerFrozen) return new Promise(() => {});
         return { stream: Readable.from([Buffer.from("warning")]), format: "pcm;rate=24000" };

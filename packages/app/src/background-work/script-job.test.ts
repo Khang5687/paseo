@@ -5,6 +5,12 @@ const MINUTE = 60_000;
 const startedAt = "2026-12-01T10:00:00.000Z";
 const start = Date.parse(startedAt);
 
+test("a job 90 seconds in says one minute, as its timer does", () => {
+  const item = { startedAt, job: { logPath: "/x.log", status: "running" } } as const;
+  expect(scriptJobProgress(item, start + 1.5 * MINUTE).label).toBe("running 1 min");
+  expect(scriptJobProgress(item, start + 0.5 * MINUTE).label).toBe("running <1 min");
+});
+
 test("a job with an estimate fills its bar and counts down the minutes left", () => {
   const item = {
     startedAt,

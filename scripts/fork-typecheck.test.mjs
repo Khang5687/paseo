@@ -1,13 +1,25 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs";
+import { changedPackages } from "./fork-typecheck-installs.mjs";
 import { ALL, changedParts, Declaration, shortened, usesChanged } from "./fork-typecheck-names.mjs";
 import { mentionedFiles, surfaceOf } from "./fork-typecheck-program.mjs";
 import { exportedTypes, outsideInputs, typecheckSteps } from "./fork-typecheck.mjs";
+import { assert as assertProperty, property, subarray } from "./property-tests.mjs";
 
 const scripts = import.meta.dirname;
 
@@ -317,15 +329,12 @@ function createRepo(t) {
   spawnSync("git", ["init", "-q"], { cwd: root });
   const env = { ...process.env, HEAVY_HELD: "1" };
   delete env.GITHUB_ACTIONS;
-  const check = (cwd = root) => {
-    const result = spawnSync(process.execPath, [path.join(scripts, "fork-typecheck.mjs")], {
-      cwd,
-      encoding: "utf8",
-      env,
-    });
+  const check = (cwd = root, ...args) => {
+    const script = path.join(scripts, "fork-typecheck.mjs");
+    const result = spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8", env });
     return { ok: result.status === 0, output: result.stdout + result.stderr };
   };
-  return { root, write, check };
+  return { root, write, check, env };
 }
 
 test("a type change is caught in a file that only sees it through another package and file", (t) => {
@@ -390,6 +399,8 @@ test("the first check in another worktree starts from this one's state", (t) => 
 
 test("deleting a file and adding one are both noticed", (t) => {
   const { root, write, check } = createRepo(t);
+  // A package without any file is an error of its own.
+  write("packages/protocol/src/kept.ts", "export const kept = 1;\n");
   assert.equal(check().ok, true);
   write("packages/app/src/new.ts", "export const wrong: string = 1;\n");
   assert.match(check().output, /src\/new\.ts\(1,\d+\): error TS2322/);
@@ -418,6 +429,302 @@ test("the type of a private member is known where another file reads it", (t) =>
   assert.match(check().output, /src\/use\.ts\(2,\d+\): error TS2741/);
   write("packages/app/src/box.ts", box("{ x: number }"));
   assert.equal(check().ok, true);
+});
+
+test("another version of an installed package is checked where its types arrive", (t) => {
+  const { write, check } = createRepo(t);
+  const install = (version, type) => {
+    write("package-lock.json", {
+      packages: {
+        "packages/app": { version },
+        "packages/app/node_modules/lib": { version, dependencies: { inner: "*" } },
+        "packages/app/node_modules/inner": { version },
+      },
+    });
+    const own = "packages/app/node_modules";
+    write(`${own}/inner/package.json`, { name: "inner", types: "index.d.ts" });
+    write(`${own}/inner/index.d.ts`, `export interface Inner { ${type} }\n`);
+    write(`${own}/lib/package.json`, { name: "lib", types: "index.d.ts" });
+    write(`${own}/lib/index.d.ts`, 'import { Inner } from "inner";\nexport type Lib = Inner;\n');
+  };
+  install("1", "x: number");
+  const near = 'import type { Lib } from "lib";\nexport declare function lib(): Lib;\n';
+  write("packages/app/src/near.ts", near);
+  write("packages/app/src/far.ts", 'import { lib } from "./near";\nexport const x = lib().x;\n');
+  assert.equal(check().ok, true);
+  install("2", "y: number");
+  assert.match(check().output, /src\/far\.ts\(2,\d+\): error TS2339/);
+  install("3", "x: number");
+  assert.equal(check().ok, true);
+});
+
+test("another version of the compiler checks every file again, another package does not", (t) => {
+  const { root, write } = createRepo(t);
+  const lock = (name, version) => {
+    // Nothing is installed in this place, so only the name can decide.
+    const at = `packages/app/node_modules/${name}`;
+    write("package-lock.json", { packages: { [at]: { version } } });
+    const args = ["hash-object", "-w", "package-lock.json"];
+    const id = spawnSync("git", args, { cwd: root, encoding: "utf8" }).stdout.trim();
+    return { lock: id, patches: {} };
+  };
+  const changed = (name) => changedPackages(root, lock(name, "7.1.2"), lock(name, "7.1.3"));
+  for (const compiler of [
+    "@typescript/typescript-linux-x64",
+    "@typescript/native-preview",
+    "typescript",
+  ]) {
+    assert.equal(changed(compiler), null, compiler);
+  }
+  assert.deepEqual([...changed("no-compiler")], ["no-compiler"]);
+});
+
+test("a path a package newly exports is found, and one it no longer exports is missed", (t) => {
+  const { root, write, check } = createRepo(t);
+  const manifest = path.join(root, "packages/protocol/package.json");
+  const before = readFileSync(manifest, "utf8");
+  const user = 'import type { Extra } from "@x/protocol/deep/extra";\nexport type E = Extra;\n';
+  write("packages/app/src/extra.ts", user);
+  assert.match(check().output, /src\/extra\.ts\(1,\d+\): error TS2307/);
+  write("packages/protocol/src/extra.ts", "export interface Extra { x: number }\n");
+  const types = { "./*": "./dist/*.d.ts", "./deep/extra": "./dist/extra.d.ts" };
+  const exports = Object.entries(types).map(([name, file]) => [name, { types: file }]);
+  writeFileSync(
+    manifest,
+    JSON.stringify({ ...JSON.parse(before), exports: Object.fromEntries(exports) }),
+  );
+  const found = check();
+  assert.equal(found.ok, true, found.output);
+  writeFileSync(manifest, before);
+  assert.match(check().output, /src\/extra\.ts\(1,\d+\): error TS2307/);
+});
+
+test("files another package deletes together are missed where they were used", (t) => {
+  const { root, write, check } = createRepo(t);
+  const remove = (file) => rmSync(path.join(root, file));
+  write("packages/protocol/src/inner.ts", "export interface Inner { x: number }\n");
+  const outer = 'import type { Inner } from "./inner";\nexport interface Outer { inner: Inner }\n';
+  write("packages/protocol/src/outer.ts", outer);
+  const user = 'import type { Outer } from "@x/protocol/outer";\nexport type O = Outer;\n';
+  write("packages/app/src/user.ts", user);
+  assert.equal(check().ok, true);
+  remove("packages/protocol/src/inner.ts");
+  remove("packages/protocol/src/outer.ts");
+  assert.match(check().output, /src\/user\.ts\(1,\d+\): error TS2307/);
+  remove("packages/app/src/user.ts");
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
+});
+
+test("a new script with its types beside it is read by those types", (t) => {
+  const { root, write, check } = createRepo(t);
+  const config = path.join(root, "packages/app/tsconfig.json");
+  const { compilerOptions } = JSON.parse(readFileSync(config, "utf8"));
+  const options = { ...compilerOptions, allowJs: true };
+  write("packages/app/tsconfig.json", { include: ["src/**/*.ts"], compilerOptions: options });
+  assert.equal(check().ok, true);
+  write("packages/app/src/scene.js", "export const other = 1;\n");
+  write("packages/app/src/scene.d.ts", "export interface Scene { x: number }\n");
+  const user = 'import type { Scene } from "./scene.js";\nexport type S = Scene;\n';
+  write("packages/app/src/about-scene.ts", user);
+  assert.equal(check().ok, true);
+  write("packages/app/src/about-scene.ts", `${user}export const x = 1;\n`);
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
+});
+
+test("a new script is found beside a new source of the same name that imports it", (t) => {
+  const { root, write, check } = createRepo(t);
+  const config = path.join(root, "packages/app/tsconfig.json");
+  const { compilerOptions } = JSON.parse(readFileSync(config, "utf8"));
+  const options = { ...compilerOptions, allowJs: true };
+  write("packages/app/tsconfig.json", { include: ["src/**/*.ts"], compilerOptions: options });
+  assert.equal(check().ok, true);
+  write("packages/app/src/serve.mjs", "export const port = 1;\n");
+  const source = (type) =>
+    `import { port } from "./serve.mjs";\nexport const own: ${type} = port;\n`;
+  write("packages/app/src/serve.ts", source("number"));
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
+  write("packages/app/src/serve.ts", source("string"));
+  assert.match(check().output, /src\/serve\.ts\(2,14\): error TS2322/);
+});
+
+test("--bail stops after the first errors and the next check finds the others", (t) => {
+  const { write, check } = createRepo(t);
+  assert.equal(check().ok, true);
+  for (let i = 0; i < 300; i++) {
+    write(`packages/app/src/many/${i}.ts`, "export const wrong: string = 1;\n");
+  }
+  const { ok, output } = check(undefined, "--bail");
+  assert.equal(ok, false);
+  assert.match(output, /stopped here, \d+ files not checked/);
+  assert.equal(check().output.match(/error TS2322/g).length, 300);
+});
+
+test("a new file is found by a file that is checked in an earlier run than it", (t) => {
+  const { write, check } = createRepo(t);
+  assert.equal(check().ok, true);
+  for (let i = 0; i < 300; i++) write(`packages/app/src/many/${i}.ts`, `export const n = ${i};\n`);
+  write("packages/app/src/zz/last.ts", "export const last = 1;\n");
+  write("packages/app/src/other.ts", 'import { last } from "./zz/last";\nexport const a = last;\n');
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
+  write("packages/app/src/zz/last.ts", 'export const last = "1";\n');
+  write("packages/app/src/use.ts", 'import { a } from "./other";\nexport const b: number = a;\n');
+  assert.match(check().output, /src\/use\.ts\(2,14\): error TS2322/);
+});
+
+test("a check that was stopped forgets nothing, a new file included", async (t) => {
+  const { root, write, check, env } = createRepo(t);
+  assert.equal(check().ok, true);
+  for (const delay of [100, 150, 200, 250, 300, 400]) {
+    write(`packages/app/src/new-${delay}.ts`, "export const wrong: string = 1;\n");
+    const running = spawn(process.execPath, [path.join(scripts, "fork-typecheck.mjs")], {
+      cwd: root,
+      env,
+      stdio: "ignore",
+      detached: true,
+    });
+    const ended = once(running, "exit");
+    await sleep(delay);
+    if (running.exitCode === null) process.kill(-running.pid, "SIGTERM");
+    await ended;
+    const { output } = check();
+    assert.match(output, new RegExp(`new-${delay}\\.ts\\(1,14\\): error TS2322`));
+  }
+});
+
+test("an edit during a check, undone after it, leaves no wrong answer", async (t) => {
+  const { root, write, check, env } = createRepo(t);
+  const file = "packages/app/src/other.ts";
+  const good = "export const other = 1;\n";
+  const wrong = "export const other: string = 1;\n";
+  assert.equal(check().ok, true);
+  for (const delay of [40, 80, 120, 160, 240, 320]) {
+    // So that this check has something to do.
+    write("packages/app/src/more.ts", `export const more = ${delay};\n`);
+    write(file, good);
+    const running = spawn(process.execPath, [path.join(scripts, "fork-typecheck.mjs")], {
+      cwd: root,
+      env,
+      stdio: "ignore",
+    });
+    const ended = once(running, "exit");
+    await sleep(delay);
+    write(file, wrong);
+    await ended;
+    write(file, good);
+    const after = check();
+    assert.equal(after.ok, true, `${delay} ms: ${after.output}`);
+    write(file, wrong);
+    assert.equal(check().ok, false, `${delay} ms`);
+    write(file, good);
+  }
+});
+
+test("a light check never starts the first check of a big package", (t) => {
+  const { root, write, check } = createRepo(t);
+  write("packages/app/src/other.ts", "export const other: string = 1;\n");
+  const light = () => check(root, "--light");
+  const refused = light();
+  assert.equal(refused.ok, false);
+  assert.match(refused.output, /packages\/protocol: ok/);
+  assert.match(refused.output, /NOT CHECKED: too big for --light/);
+  assert.doesNotMatch(refused.output, /error TS/, "nothing read the app");
+  write("packages/app/src/other.ts", "export const other = 1;\n");
+  assert.equal(check().ok, true);
+  write("packages/app/src/other.ts", "export const other: string = 1;\n");
+  assert.match(light().output, /other\.ts\(1,\d+\): error TS2322/, "a small one runs");
+});
+
+test("after an edit everything is checked, so the check the agent runs has nothing to do", async (t) => {
+  const { root, write, check, env } = createRepo(t);
+  assert.equal(check().ok, true);
+  env.HOME = mkdtempSync(path.join(os.tmpdir(), "fork-typecheck-home-"));
+  t.after(() => rmSync(env.HOME, { recursive: true, force: true }));
+  // Enough memory, whatever this machine has.
+  env.HEAVY_MEMINFO = path.join(env.HOME, "meminfo");
+  env.AGENT_ROOM_CG = env.HOME;
+  writeFileSync(env.HEAVY_MEMINFO, "MemAvailable: 8000000 kB\n");
+  const lock = path.join(env.HOME, ".paseo-fork-build/after-edit.lock");
+  const edited = () =>
+    spawn(process.execPath, [path.join(scripts, "fork-after-edit.mjs")], {
+      cwd: root,
+      env,
+      stdio: "ignore",
+    });
+  write("packages/app/src/other.ts", "export const other = 2;\n");
+  const worker = edited();
+  while (!existsSync(lock)) {
+    assert.equal(worker.exitCode, null, "it ended without a check");
+    await sleep(20);
+  }
+  write("packages/app/src/other.ts", "export const other = 3;\n");
+  await once(edited(), "exit");
+  await once(worker, "exit");
+  assert.equal(existsSync(lock), false);
+  assert.match(check().output, /passed: 0 checked, 2 unchanged/);
+});
+
+/** A line each of these settings finds a mistake in, and no other does. */
+const MISTAKES = {
+  noImplicitReturns: "export function returns(a: boolean): number | undefined { if (a) return 1; }",
+  noUnusedLocals: "export function locals(): void { const unused = 1; }",
+  noUnusedParameters: "export function parameters(unused: number): void {}",
+  noFallthroughCasesInSwitch:
+    "export function falls(a: number): void { switch (a) { case 1: falls(2); case 2: falls(3); } }",
+  noImplicitOverride: "class A { m(): void {} }; export class B extends A { m(): void {} }",
+  noUncheckedIndexedAccess: "export const at = (list: number[]): number => list[0];",
+};
+
+test("rule: a package's stricter settings find its own mistakes and none in a package it uses", (t) => {
+  const { root, write, check } = createRepo(t);
+  const settings = Object.keys(MISTAKES);
+  // Another file reads the private member, so the app loads this file's source and not only its
+  // declaration.
+  const box = `export class Box { private lid = 1; }\n${Object.values(MISTAKES).join("\n")}\n`;
+  write("packages/protocol/src/box.ts", box);
+  write(
+    "packages/protocol/src/lid.ts",
+    'import { Box } from "./box";\nconst box = new Box();\nexport const lid = box["lid"];\n',
+  );
+  write(
+    "packages/protocol/src/shelf.ts",
+    'import { Box } from "./box";\nexport const shelf = { box: new Box() };\n',
+  );
+  const config = path.join(root, "packages/app/tsconfig.json");
+  const { compilerOptions, include } = JSON.parse(readFileSync(config, "utf8"));
+  const using = 'import { shelf } from "@x/protocol/shelf";\nexport const box = shelf.box;\n';
+  const errorLines = (output) =>
+    [...output.matchAll(/^(\S+)\((\d+),\d+\): error/gm)].map(([, file, line]) => `${file}:${line}`);
+
+  assertProperty(
+    property(
+      subarray(settings, { minLength: 1 }),
+      subarray(settings),
+      subarray(settings),
+      (strict, first, second) => {
+        const options = Object.fromEntries(strict.map((name) => [name, true]));
+        write("packages/app/tsconfig.json", {
+          compilerOptions: { ...compilerOptions, ...options },
+          include,
+        });
+        // The first check loads the whole package, the second one only what changed.
+        for (const [round, mistakes] of [first, second].entries()) {
+          const lines = mistakes.map((name) => MISTAKES[name]).join("\n");
+          write("packages/app/src/shelf.ts", `${using}export const round = ${round};\n${lines}\n`);
+          const expected = mistakes.flatMap((name, index) =>
+            strict.includes(name) ? [`src/shelf.ts:${index + 4}`] : [],
+          );
+          const { ok, output } = check();
+          assert.deepEqual(errorLines(output), expected, output);
+          assert.equal(ok, expected.length === 0, output);
+        }
+      },
+    ),
+    { numRuns: 8 },
+  );
 });
 
 test("declarations that cannot be written are not errors in a package that writes none", (t) => {

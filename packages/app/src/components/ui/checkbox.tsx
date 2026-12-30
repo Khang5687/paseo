@@ -1,4 +1,5 @@
 import Check from "lucide-react-native/icons/check";
+import Minus from "lucide-react-native/icons/minus";
 import { useCallback, useMemo, type ReactNode } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -7,13 +8,18 @@ import type { Theme } from "@/styles/theme";
 import { PressHighlight } from "./press-highlight";
 
 const ThemedCheck = withUnistyles(Check);
+const ThemedMinus = withUnistyles(Minus);
 const checkedIconMapping = (theme: Theme) => ({ color: theme.colors.accentForeground });
 
+/** `mixed` is a box that stands for several things, some of them checked. */
+type CheckedState = boolean | "mixed";
+
 /** The checkbox glyph. A row that toggles it is a `CheckboxRow`. */
-export function Checkbox({ checked }: { checked: boolean }) {
+export function Checkbox({ checked }: { checked: CheckedState }) {
+  const Glyph = checked === "mixed" ? ThemedMinus : ThemedCheck;
   return (
     <View style={checked ? styles.boxChecked : styles.box}>
-      {checked ? <ThemedCheck size={14} uniProps={checkedIconMapping} /> : null}
+      {checked ? <Glyph size={14} uniProps={checkedIconMapping} /> : null}
     </View>
   );
 }
@@ -39,21 +45,24 @@ interface HoverState {
 
 /**
  * A row that toggles a checkbox: the whole row is the hit area, it announces its checked state,
- * and Space toggles it on web. The caller lays out the row and passes what follows the box.
+ * and Space toggles it on web. The caller lays out the row and passes what sits beside the box.
  */
 export function CheckboxRow({
   checked,
   onToggle,
   accessibilityLabel,
   disabled = false,
+  boxPosition = "leading",
   style,
   testID,
   children,
 }: {
-  checked: boolean;
+  checked: CheckedState;
   onToggle: () => void;
   accessibilityLabel: string;
   disabled?: boolean;
+  /** `trailing` in a list whose other rows end in a value instead of a box. */
+  boxPosition?: "leading" | "trailing";
   style?: StyleProp<ViewStyle>;
   testID?: string;
   children: ReactNode;
@@ -78,8 +87,9 @@ export function CheckboxRow({
       testID={testID}
       {...keyProps}
     >
-      <Checkbox checked={checked} />
+      {boxPosition === "leading" ? <Checkbox checked={checked} /> : null}
       {children}
+      {boxPosition === "trailing" ? <Checkbox checked={checked} /> : null}
     </PressHighlight>
   );
 }
@@ -91,7 +101,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
     borderRadius: theme.borderRadius.sm,
     borderWidth: 1,
-    borderColor: theme.colors.borderAccent,
+    borderColor: theme.colors.borderControl,
     alignItems: "center",
     justifyContent: "center",
   },

@@ -1,0 +1,6 @@
+{
+  "pr": 769,
+  "title": "fix(app): mask a Run card answer that a script under sudo asks for hidden",
+  "tests": ["packages/app/src/code-run/command.test.ts"],
+  "e2e": ["packages/app/e2e/browser/code-run.spec.ts"]
+}

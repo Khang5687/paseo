@@ -127,7 +127,7 @@ test.describe("context window meter", () => {
 
 const DESKTOP = { width: 1440, height: 900 };
 const COMPACT = { width: 390, height: 844 };
-const LOGIN_EXPIRED = /^Login expired .*Run claude to refresh it\.$/;
+const LOGIN_EXPIRED = /^Sign-in expired .*Run claude to refresh it\.$/;
 
 for (const layout of [
   {
@@ -578,7 +578,7 @@ test("Find remains available after dismissing context details", async ({ page, a
   await expect(contextWindowDetails(page)).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await page.keyboard.press("ControlOrMeta+f");
-  await expect(page.getByRole("textbox", { name: "Find in pane", exact: true })).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Find in this chat", exact: true })).toBeFocused();
 });
 
 test("switching agent tabs closes an open context window hover card", async ({ page }) => {
@@ -881,7 +881,7 @@ test("turn stats paint above two browser panes", async ({ page }) => {
     await page.setViewportSize(DESKTOP);
     await openAgent(page, session);
 
-    const trigger = page.getByRole("button", { name: "Turn stats" }).last();
+    const trigger = page.getByRole("button", { name: "Turn stats", exact: true }).last();
     const gap = await presentBrowsersAroundTrigger(page, trigger);
     await trigger.hover();
     const card = page.getByRole("dialog", { name: "Turn stats" });

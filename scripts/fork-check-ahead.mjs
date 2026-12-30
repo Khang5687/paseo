@@ -42,6 +42,7 @@ import {
   waitGithubCheck,
 } from "./fork-check-github.mjs";
 import { REPO } from "./fork-release-lib.mjs";
+import { stageNext } from "./fork-stage-lib.mjs";
 
 const HANDOFF = path.join(os.homedir(), "git/paseo-HANDOFF.md");
 const DIR = path.join(os.homedir(), ".paseo-fork-build", "ahead");
@@ -68,6 +69,8 @@ async function collect({ root, running, dryRun }) {
       features: featuresOf({ root, sha: running.sha, dir: logDir }),
       logDir,
       head: `main with ${running.prs.map((pr) => `#${pr}`).join(", ")}`,
+      // A pass never waits for the request limit; the timer starts the next one.
+      runGh: gh,
     },
   );
   rmSync(STATE, { force: true });
@@ -186,8 +189,12 @@ async function pass({ root, dryRun, workflowRef }) {
   }
   const running = await stillRunning({ root, dryRun });
   const next = fetchNextBuild(root, open);
-  if (next.tree !== null && running?.tree === next.tree) return;
-  const known = next.tree && findTreeRuns({ repo: REPO, tree: next.tree, log, workflowRef });
+  if (next.tree !== null && running?.tree === next.tree) {
+    if (!dryRun) await buildAhead({ root, next, open, workflowRef });
+    return;
+  }
+  const known =
+    next.tree && (await findTreeRuns({ repo: REPO, tree: next.tree, log, workflowRef }));
   const seen = known && (known.passed ?? known.going ?? known.failed);
   if (dryRun) {
     const fate = seen ? `${seen.conclusion || seen.status}, ${seen.url}` : "would be checked";
@@ -199,6 +206,12 @@ async function pass({ root, dryRun, workflowRef }) {
     keepPassed({ base: next.base, prs: next.included, runUrl: known.passed.url });
   }
   if (next.tree !== null && !seen) await start({ root, next, workflowRef });
+  await buildAhead({ root, next, open, workflowRef });
+}
+
+/** The same merge, built: a failure costs "build it" its head start and nothing else. */
+async function buildAhead(what) {
+  await stageNext({ ...what, log }).catch((error) => log(`not built ahead: ${error.message}`));
 }
 
 /** Its tree is not the next build's any more; its 20 machines are. */

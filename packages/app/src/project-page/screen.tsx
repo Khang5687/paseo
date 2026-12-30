@@ -5,10 +5,10 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PermissionRequestCard } from "@/agent-stream/view";
 import { openArchivedAgent } from "@/archived-agents";
-import { AgentStatusDot } from "@/components/agent-status-dot";
 import { CompactHeader } from "@/components/headers/compact-header";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { ProjectIconView, projectIconInitial } from "@/components/project-icon-view";
+import { ProjectStatusKindDot } from "@/components/sidebar/project-status-dots";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -18,13 +18,15 @@ import { OwnerTodosSection } from "@/needs-you/owner-todos";
 import { countAnswers, useAnswerFor, useSendEveryChat } from "@/needs-you/send-every-chat";
 import { useProjectIcons } from "@/projects/icons";
 import { QuestionCard } from "@/questions/question-card";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { usePageGutter } from "@/styles/page-gutter";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { formatCompactTimeAgo } from "@/utils/time";
 import {
+  describeChatState,
   isAgentRunning,
+  projectWaiting,
   type EarlierManager,
   type ProjectFile,
   type ProjectPageAgent,
@@ -82,6 +84,7 @@ function ProjectPageHeader({ title }: { title: string }): ReactElement {
 }
 
 function ProjectPageBody({ project }: { project: SidebarProjectEntry }): ReactElement {
+  const contentStyle = usePageGutter(styles.scrollContent);
   const hosts: readonly ProjectPageHost[] = project.hosts;
   const { managers, subagents, newestChat } = useProjectPageAgents(hosts);
   const primary = managers[0] ?? null;
@@ -97,7 +100,11 @@ function ProjectPageBody({ project }: { project: SidebarProjectEntry }): ReactEl
     null;
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={contentStyle}
+      keyboardShouldPersistTaps="handled"
+    >
       <ManagersSection
         project={project}
         managers={managers}
@@ -214,9 +221,7 @@ function ManagerRow({
 }): ReactElement {
   const { t } = useTranslation();
   const handleOpen = useCallback(() => openAgentChat(manager), [manager]);
-  const status = isAgentRunning(manager)
-    ? t("projectPage.running")
-    : t("projectPage.idleSince", { time: formatCompactTimeAgo(manager.lastActivityAt) });
+  const status = describeChatState(manager.state, formatCompactTimeAgo(manager.lastActivityAt), t);
 
   return (
     <View style={styles.managerRow} testID={`project-page-manager-${manager.agentId}`}>
@@ -226,11 +231,7 @@ function ManagerRow({
           {manager.title}
         </Text>
         <View style={styles.inlineRow}>
-          <AgentStatusDot
-            status={manager.status}
-            requiresAttention={manager.requiresAttention}
-            attentionReason={manager.attentionReason}
-          />
+          {manager.state.kind ? <ProjectStatusKindDot kind={manager.state.kind} /> : null}
           <Text style={styles.muted} numberOfLines={1}>
             {t("projectPage.managerStatus", { status, count: subagentCount })}
           </Text>
@@ -379,9 +380,9 @@ function NowLine({ label, text }: { label: string; text: string }): ReactElement
 
 function WaitingSection({ hosts }: { hosts: readonly ProjectPageHost[] }): ReactElement {
   const { t } = useTranslation();
-  const { chats, todos } = useProjectWaiting(hosts);
+  const { chats: waitingChats, todos } = useProjectWaiting(hosts);
   const answerFor = useAnswerFor();
-  const count = chats.length + todos.length;
+  const { chats, count } = projectWaiting(waitingChats, todos);
   return (
     <Section label={t("projectPage.waiting")} count={count} testID="project-page-waiting">
       {count === 0 ? <Text style={styles.muted}>{t("projectPage.nothingWaiting")}</Text> : null}
@@ -401,7 +402,6 @@ function WaitingChat({
   answerFor: AnswerFor;
 }): ReactElement {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(chat.serverId);
   const handleOpen = useCallback(() => {
     navigateToWorkspace(openChatInput(chat));
   }, [chat]);
@@ -436,7 +436,11 @@ function WaitingChat({
         )),
       )}
       {chat.permissions.map((permission) => (
-        <PermissionRequestCard key={permission.key} permission={permission} client={client} />
+        <PermissionRequestCard
+          key={permission.key}
+          permission={permission}
+          serverId={chat.serverId}
+        />
       ))}
       {chat.waitingCommands.length > 0 ? (
         <Text style={styles.muted}>
@@ -498,9 +502,7 @@ function SubagentsSection({ subagents }: { subagents: readonly ProjectPageAgent[
 function SubagentRow({ agent }: { agent: ProjectPageAgent }): ReactElement {
   const { t } = useTranslation();
   const handleOpen = useCallback(() => openAgentChat(agent), [agent]);
-  const meta = isAgentRunning(agent)
-    ? t("projectPage.running")
-    : t("projectPage.idleSince", { time: formatCompactTimeAgo(agent.lastActivityAt) });
+  const meta = describeChatState(agent.state, formatCompactTimeAgo(agent.lastActivityAt), t);
   return (
     <PressHighlight
       accessibilityRole="button"
@@ -509,12 +511,9 @@ function SubagentRow({ agent }: { agent: ProjectPageAgent }): ReactElement {
       highlightStyle={styles.listRowPressed}
       testID={`project-page-subagent-${agent.agentId}`}
     >
-      <AgentStatusDot
-        status={agent.status}
-        requiresAttention={agent.requiresAttention}
-        attentionReason={agent.attentionReason}
-        showInactive
-      />
+      <View style={styles.dotSlot}>
+        {agent.state.kind ? <ProjectStatusKindDot kind={agent.state.kind} /> : null}
+      </View>
       <Text style={styles.rowTitle} numberOfLines={1}>
         {agent.title}
       </Text>
@@ -677,7 +676,6 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: 760,
     alignSelf: "center",
     gap: theme.spacing[3],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },
@@ -735,6 +733,11 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[1],
+  },
+  // Keeps every subagent's name on one edge, with or without a dot.
+  dotSlot: {
+    width: 7,
+    alignItems: "center",
   },
   iconText: {
     fontSize: theme.fontSize.sm,

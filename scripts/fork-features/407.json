@@ -10,5 +10,5 @@
     "packages/app/src/composer/input/toolbar-rails.test.ts",
     "packages/app/src/hooks/use-settings/storage.test.ts"
   ],
-  "e2e": ["packages/app/e2e/browser/composer-control-density.spec.ts"]
+  "e2e": ["packages/app/e2e/browser/composer-controls-and-diff.spec.ts"]
 }

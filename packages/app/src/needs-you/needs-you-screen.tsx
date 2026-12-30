@@ -1,21 +1,40 @@
-import { useCallback, useMemo, type ReactElement } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import {
+  ScrollView,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
+import { MovedPressGuard } from "@/components/ui/moved-press-guard";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { PluginNeedsYouItems, usePluginNeedsYouCount } from "@/plugins/needs-you-items";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { PluginNeedsYouLinks } from "@/plugins/needs-you-links";
+import { usePageGutter } from "@/styles/page-gutter";
 import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "./chat-cards";
 import { chatLabel, type HeldQuestionsChat } from "./model";
+import {
+  getNeedsYouScroll,
+  openChatFromCard,
+  rememberNeedsYouScroll,
+  useForgetNeedsYouLeftFor,
+} from "./open";
 import { OwnerTodosSection } from "./owner-todos";
 import { countAnswers, useAnswerFor } from "./send-every-chat";
 import { useAnswerableChats, useHeldQuestionChats, useOwnerTodos } from "./use-needs-you";
+import { useFirstPage } from "./use-first-page";
 import { WatchColumnShowButton } from "./watch-column";
 
 const watchColumnShowButton = <WatchColumnShowButton />;
+
+/** The chats that cover a phone's screen. */
+const PHONE_FIRST_PAGE = 3;
 
 /**
  * Needs you (owner decisions Q91, Q98, Q107): every chat waiting on the owner, the longest
@@ -33,29 +52,63 @@ function NeedsYouScreenContent(): ReactElement {
   const todos = useOwnerTodos();
   const pluginCount = usePluginNeedsYouCount();
   const answerFor = useAnswerFor();
+  const isCompact = useIsCompactFormFactor();
+  const scroll = useKeptScroll();
+  const contentStyle = usePageGutter(styles.scrollContent);
+  useForgetNeedsYouLeftFor();
+  // Back where he left it further down, he sees the chats there: they are all needed at once.
+  const isAtTop = scroll.contentOffset.y === 0;
+  const shown = useFirstPage(chats.length, isCompact && isAtTop ? PHONE_FIRST_PAGE : chats.length);
   const { total, answered } = useMemo(() => countAnswers(chats, answerFor), [answerFor, chats]);
-  const empty = chats.length === 0 && todos.length === 0 && pluginCount === 0;
+  // Only old to-dos: nothing waits, and their folded line stays under the notice.
+  const empty = chats.length === 0 && todos.every((row) => row.todo.old) && pluginCount === 0;
 
   return (
-    <View style={styles.container} testID="needs-you-screen">
+    <MovedPressGuard style={styles.container} testID="needs-you-screen">
       <MenuHeader title={t("needsYou.title")} rightContent={watchColumnShowButton} />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        {...scroll}
+        style={styles.scroll}
+        contentContainerStyle={contentStyle}
+        keyboardShouldPersistTaps="handled"
+      >
+        <PluginNeedsYouLinks />
         {empty ? null : <Text style={styles.subtitle}>{t("needsYou.subtitle")}</Text>}
         <View style={empty ? styles.emptyNotice : null}>
           <ChatListNotice empty={empty} />
         </View>
-        {chats.map((chat) => (
+        {chats.slice(0, shown).map((chat) => (
           <NeedsYouChatSection key={chat.key} chat={chat} answerFor={answerFor} />
         ))}
-        {todos.length > 0 ? <OwnerTodosSection rows={todos} /> : null}
-        <PluginNeedsYouItems />
-        <HeldQuestionLines />
+        {/* What comes after the chats waits for the last of them, or it would jump down. */}
+        {shown === chats.length ? (
+          <>
+            {todos.length > 0 ? <OwnerTodosSection rows={todos} /> : null}
+            <PluginNeedsYouItems />
+            <HeldQuestionLines />
+          </>
+        ) : null}
       </ScrollView>
       {total > 0 ? (
         <NeedsYouFooter chats={chats} answerFor={answerFor} total={total} answered={answered} />
       ) : null}
-    </View>
+    </MovedPressGuard>
   );
+}
+
+/** Opens the page where he left it, and remembers where he is (`open.ts`). */
+function useKeptScroll() {
+  const ref = useRef<ScrollView>(null);
+  const [contentOffset] = useState(() => ({ x: 0, y: getNeedsYouScroll() }));
+  // The web ignores `contentOffset`; there the list is laid out by now.
+  useLayoutEffect(() => {
+    if (isWeb && contentOffset.y > 0) ref.current?.scrollTo({ ...contentOffset, animated: false });
+  }, [contentOffset]);
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // The web reports the end of a scroll 100 ms later; a list that is gone by then says 0.
+    if (ref.current) rememberNeedsYouScroll(event.nativeEvent.contentOffset.y);
+  }, []);
+  return { ref, contentOffset, onScroll, scrollEventThrottle: 32 };
 }
 
 /**
@@ -78,7 +131,7 @@ function HeldQuestionLine({ chat }: { chat: HeldQuestionsChat }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const handleOpen = useCallback(() => {
-    navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId });
+    openChatFromCard({ serverId: chat.serverId, workspaceId: chat.workspaceId });
   }, [chat.serverId, chat.workspaceId]);
   const values = { chat: chatLabel(chat), count: chat.count };
   // A phone has no room for the reason; the chat's own pill says it.
@@ -115,7 +168,6 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: 760,
     alignSelf: "center",
     gap: theme.spacing[4],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },

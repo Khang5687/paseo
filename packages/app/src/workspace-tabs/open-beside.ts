@@ -34,7 +34,7 @@ interface OpenWorkspaceTargetAtLocationInput extends OpenWorkspaceTargetInput {
   location: WorkspaceTargetOpenLocation;
 }
 
-interface OpenPreferredWorkspacePreviewInput extends OpenPreferredWorkspaceTargetInput {
+export interface OpenPreferredWorkspacePreviewInput extends OpenPreferredWorkspaceTargetInput {
   explorerSidebarPaneId: string | null;
   lastMainPaneId: string | null;
 }

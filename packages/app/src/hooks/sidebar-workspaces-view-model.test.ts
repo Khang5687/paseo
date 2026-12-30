@@ -1,5 +1,6 @@
 import { UNSEEN_AGENT_LABEL } from "@getpaseo/protocol/agent-labels";
-import { describe, expect, it } from "vitest";
+import { array, assert as assertProperty, constantFrom, nat, property } from "fast-check";
+import { describe, expect, it, test } from "vitest";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import type { WorkspaceStructureProject } from "@/projects/workspace-structure";
 import { buildWorkspaceAgentActivityIndex } from "@/utils/workspace-agent-activity";
@@ -24,6 +25,44 @@ import {
   type SidebarProjectEntry,
   type SidebarWorkspacePlacement,
 } from "./sidebar-workspaces-view-model";
+
+const CHAT_STATES = {
+  asks: { status: "needs_input" },
+  "asks for a command": { status: "needs_input", commandsOnly: true },
+  failed: { status: "failed" },
+  finished: { status: "attention" },
+  works: { status: "running" },
+  waits: { status: "waiting" },
+  opened: { status: "done" },
+} as const satisfies Record<string, Partial<WorkspaceDescriptor>>;
+const chatState = constantFrom(...(Object.keys(CHAT_STATES) as (keyof typeof CHAT_STATES)[]));
+
+test("rule: the project strip's dots are drawn again whenever a chat's state changes, and only then", () => {
+  const count = (chats: readonly (keyof typeof CHAT_STATES)[]) =>
+    countProjectWorkspaceStatuses({
+      workspaces: chats.map((_, index) => workspacePlacement({ workspaceId: `ws-${index}` })),
+      sessions: {
+        srv: sessionWith({
+          workspaces: chats.map((chat, index) => ({
+            ...projectWorkspace(`ws-${index}`, "done"),
+            ...CHAT_STATES[chat],
+          })),
+        }),
+      },
+    });
+  assertProperty(
+    property(
+      array(chatState, { minLength: 1, maxLength: 6 }),
+      nat(),
+      chatState,
+      (chats, pick, next) => {
+        const changed = pick % chats.length;
+        const after = chats.with(changed, next);
+        expect(sameProjectStatusCounts(count(chats), count(after))).toBe(chats[changed] === next);
+      },
+    ),
+  );
+});
 
 function workspaceWithForge(forge: string | undefined, prUrl: string): WorkspaceDescriptor {
   return {

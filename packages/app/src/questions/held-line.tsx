@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { isQuestionHeld, type QuestionHoldLine } from "@getpaseo/protocol/question-hold";
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
+import { ElsewhereQuestionsContext, type ElsewhereQuestionMark } from "./elsewhere-line";
 import { QuestionJumpContext } from "./withdrawn-line";
 
 /**
@@ -28,19 +29,28 @@ export function useHeldQuestionLabels(
   return useMemo(() => (joined ? new Set(joined.split(" ")) : null), [joined]);
 }
 
-/** The chat's question contexts in one element: the withdraw line's jump and the held labels. */
+/**
+ * The chat's question contexts in one element: the withdraw line's jump, the held labels and the
+ * lines asked in another chat.
+ */
 export function ChatQuestionsProvider({
   jumpToQuestion,
   heldLabels,
+  elsewhere,
   children,
 }: {
   jumpToQuestion: (label: string) => void;
   heldLabels: ReadonlySet<string> | null;
+  elsewhere: ReadonlyMap<string, ElsewhereQuestionMark> | null;
   children: ReactNode;
 }): ReactElement {
   return (
     <QuestionJumpContext.Provider value={jumpToQuestion}>
-      <HeldQuestionsContext.Provider value={heldLabels}>{children}</HeldQuestionsContext.Provider>
+      <HeldQuestionsContext.Provider value={heldLabels}>
+        <ElsewhereQuestionsContext.Provider value={elsewhere}>
+          {children}
+        </ElsewhereQuestionsContext.Provider>
+      </HeldQuestionsContext.Provider>
     </QuestionJumpContext.Provider>
   );
 }

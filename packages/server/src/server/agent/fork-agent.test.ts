@@ -6,7 +6,7 @@ import { createTestLogger } from "../../test-utils/test-logger.js";
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
 import { createTestAgentClient } from "../test-utils/fake-agent-client.js";
 import { AgentManager } from "./agent-manager.js";
-import { AgentStorage } from "./agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { forkAgent } from "./fork-agent.js";
 import { createPaseoToolCatalog } from "./tools/paseo-tools.js";
 import type { ToolHosts } from "./host-operations/index.js";

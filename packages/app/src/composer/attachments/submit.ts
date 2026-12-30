@@ -62,6 +62,8 @@ export function splitComposerAttachmentsForSubmit(
     }
 
     if (attachment.kind === "agent_attachment") {
+      const label = labels.get(index);
+      if (label) attachmentRefs.push({ label, attachmentIndex: agentAttachments.length });
       agentAttachments.push(attachment.attachment);
       continue;
     }

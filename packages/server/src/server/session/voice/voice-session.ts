@@ -637,6 +637,7 @@ export class VoiceSession {
 
     this.ttsManager = new TTSManager(this.sessionId, this.sessionLogger, tts, {
       speed: voice?.speechSpeed,
+      onFallback: (reason) => this.trace.event("tts.fallback", { reason }, { turn: null }),
     });
     this.sttManager = new STTManager(this.sessionId, this.sessionLogger, stt, {
       language: sttLanguage,

@@ -1,0 +1,16 @@
+{
+  "pr": 551,
+  "title": "fix(app): the board's keys, lists and text do what they say on every screen",
+  "tests": [
+    "packages/app/src/background-work/script-job.test.ts",
+    "packages/app/src/control-board/board-keys.browser.test.tsx",
+    "packages/app/src/control-board/model.test.ts",
+    "packages/app/src/control-board/question-card.browser.test.tsx",
+    "packages/app/src/control-board/ready.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/control-board.spec.ts",
+    "packages/app/e2e/browser/control-board-commands.spec.ts",
+    "packages/app/e2e/browser/control-board-wide.spec.ts"
+  ]
+}

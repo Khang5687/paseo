@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { darkHighlightColors, resolveSyntaxColors } from "@getpaseo/highlight/themes";
+import {
+  darkHighlightColors,
+  resolveSyntaxColors,
+  SYNTAX_THEME_IDS,
+  type SyntaxColors,
+} from "@getpaseo/highlight/themes";
+import { assert as assertProperty, constantFrom, property } from "fast-check";
 import {
   DEFAULT_DOT_COLORS,
   DEFAULT_UI_FONT_STACK,
@@ -7,7 +13,8 @@ import {
   REGISTERED_THEMES,
   type Theme,
 } from "@/styles/theme";
-import { applyAppearance, type AppearanceInput } from "./apply";
+import { contrastRatio } from "@/utils/color";
+import { applyAppearance, resolveThemeSyntax, type AppearanceInput } from "./apply";
 
 // Override the global react-native-unistyles mock (vitest.setup.ts) so that
 // UnistylesRuntime.updateTheme is a spy that records (themeName, updater) calls.
@@ -47,6 +54,7 @@ interface FakeTheme {
   contentMaxWidth: Theme["contentMaxWidth"];
   colors: {
     foreground: string;
+    surface2: string;
     signature: string;
     statusDotCommand?: string;
     statusDotWaiting?: string;
@@ -72,7 +80,7 @@ function makeFakeTheme(): FakeTheme {
     lineHeight: { diff: 22 },
     contentLineRatio: 1.4,
     contentMaxWidth: 820,
-    colors: { foreground: "#fff", signature: "#seed", syntax: {} },
+    colors: { foreground: "#fff", surface2: "#27272a", signature: "#seed", syntax: {} },
   };
 }
 
@@ -248,8 +256,11 @@ describe("applyAppearance", () => {
   it("swaps colors.syntax to the resolved palette for the named theme", () => {
     applyAppearance(makeInput({ syntaxTheme: "dracula" }));
 
-    const { colors } = runCapturedUpdater();
-    expect(colors.syntax).toEqual(resolveSyntaxColors("dracula", "dark"));
+    // Its comments are lifted to read on the code box, so they are not the palette's own.
+    const { comment, meta, ...syntax } = runCapturedUpdater().colors.syntax as SyntaxColors;
+    expect(resolveSyntaxColors("dracula", "dark")).toMatchObject(syntax);
+    expect(contrastRatio(comment, "#27272a")).toBeGreaterThanOrEqual(4.5);
+    expect(meta).toBe(comment);
   });
 
   it("resolves a syntax theme using the theme's own color scheme", () => {
@@ -259,4 +270,28 @@ describe("applyAppearance", () => {
     expect(runCapturedUpdater().colors.syntax).toEqual(darkHighlightColors);
     expect(runCapturedUpdater().colors.syntax).toEqual(resolveSyntaxColors("github", "dark"));
   });
+});
+
+const themeKeys = constantFrom(
+  ...(Object.keys(REGISTERED_THEMES) as (keyof typeof REGISTERED_THEMES)[]),
+);
+
+it("rule: a comment in a code box is easy to read, whatever theme and code colors he picks", () => {
+  assertProperty(
+    property(themeKeys, constantFrom(...SYNTAX_THEME_IDS), (key, syntaxTheme) => {
+      updateTheme.mockClear();
+      applyAppearance(makeInput({ syntaxTheme }));
+      const [, updater] = updateTheme.mock.calls.find(([name]) => name === key)!;
+      const { colors } = (updater as (theme: Theme) => Theme)(REGISTERED_THEMES[key]);
+      // WCAG's floor for text of this size.
+      expect(contrastRatio(colors.syntax.comment, colors.surface2)).toBeGreaterThanOrEqual(4.5);
+    }),
+  );
+});
+
+it("lifts One's comments on Ghostty's grey box", () => {
+  const { colors } = REGISTERED_THEMES.darkGhostty;
+  const { comment } = resolveThemeSyntax("one", { colorScheme: "dark", colors });
+  expect(contrastRatio("#5c6370", colors.surface2)).toBeLessThan(2.5);
+  expect(contrastRatio(comment, colors.surface2)).toBeGreaterThanOrEqual(4.5);
 });

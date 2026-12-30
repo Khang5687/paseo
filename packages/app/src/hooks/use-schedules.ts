@@ -1,17 +1,13 @@
 import { useMemo } from "react";
-import { useFetchQuery } from "@/data/query";
+import { useShallow } from "zustand/shallow";
+import { useHostQueries } from "@/data/host-query";
+import { useHostReaches, useHostReachesNow } from "@/hosts/use-host-reach";
+import { useHosts } from "@/runtime/host-runtime";
 import {
-  getHostRuntimeStore,
-  useHostRuntimeConnectionStatuses,
-  useHosts,
-} from "@/runtime/host-runtime";
-import {
-  fetchAggregatedSchedules,
-  schedulesQueryBaseKey,
-  type AggregateLoadState,
-  type AggregatedSchedule,
-  type ScheduleHostWarning,
-  type ScheduleHostInput,
+  aggregateSchedules,
+  hostSchedulesQueryKey,
+  readHostSchedules,
+  type AggregatedScheduleList,
 } from "@/schedules/aggregated-schedules";
 
 export type {
@@ -20,17 +16,8 @@ export type {
   ScheduleHostWarning,
 } from "@/schedules/aggregated-schedules";
 
-export function schedulesQueryKey(serverIds: readonly string[]) {
-  return [...schedulesQueryBaseKey, [...serverIds].sort().join("|")] as const;
-}
-
-export interface UseSchedulesResult {
-  loadState: AggregateLoadState<AggregatedSchedule>;
-  hostWarnings: ScheduleHostWarning[];
-  isError: boolean;
-  error: Error | null;
+export interface UseSchedulesResult extends AggregatedScheduleList {
   refetch: () => void;
-  isRefetching: boolean;
 }
 
 /** Every host's schedules, read again each time a screen opens. */
@@ -39,14 +26,18 @@ export function useSchedules(): UseSchedulesResult {
 }
 
 /**
- * One host's schedules, for a view beside each open agent. Heartbeat sync invalidates the list when
- * the host reports a change, so opening another agent reads the cache.
+ * One host's schedules, used as the fallback for hosts that do not advertise
+ * `features.liveHeartbeats`.
  */
-export function useHostSchedules(serverId: string): UseSchedulesResult {
+export function useHostSchedules(
+  serverId: string,
+  options: { enabled?: boolean } = {},
+): UseSchedulesResult {
+  const enabled = options.enabled ?? true;
   const hosts = useHosts();
   const host = useMemo(
-    () => hosts.filter((entry) => entry.serverId === serverId),
-    [hosts, serverId],
+    () => (enabled ? hosts.filter((entry) => entry.serverId === serverId) : []),
+    [enabled, hosts, serverId],
   );
   return useScheduleList(host, { staleTimeMs: 60_000, refetchOnMount: true });
 }
@@ -55,42 +46,48 @@ function useScheduleList(
   hosts: ReturnType<typeof useHosts>,
   freshness: { staleTimeMs: number; refetchOnMount: true | "always" },
 ): UseSchedulesResult {
-  const runtime = getHostRuntimeStore();
-  const hostInputs = useMemo<ScheduleHostInput[]>(
-    () => hosts.map((host) => ({ serverId: host.serverId, serverName: host.label })),
-    [hosts],
+  const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
+  const reachesNow = useHostReachesNow(serverIds);
+  const reaches = useHostReaches(serverIds);
+  const queries = useHostQueries(
+    serverIds.map((serverId) => ({
+      serverId,
+      queryKey: hostSchedulesQueryKey(serverId),
+      read: readHostSchedules,
+      dataShape: "value" as const,
+      retry: 1,
+      // A host that is away is shown by its last answer, however long ago a screen last read it.
+      gcTime: Infinity,
+      ...freshness,
+    })),
   );
-  const serverIds = useMemo(() => hostInputs.map((host) => host.serverId), [hostInputs]);
-  const connectionStatuses = useHostRuntimeConnectionStatuses(serverIds);
-  const connectionStatusKey = useMemo(
-    () => serverIds.map((serverId) => connectionStatuses.get(serverId) ?? "connecting").join("|"),
-    [connectionStatuses, serverIds],
+  // Compared entry by entry, so the merged list keeps its identity until a host's answer changes.
+  const answers = useShallow((values: (typeof queries)[number]["data"][]) => values)(
+    queries.map((query) => query.data),
   );
-
-  const query = useFetchQuery({
-    queryKey: [...schedulesQueryKey(serverIds), connectionStatusKey],
-    queryFn: () => fetchAggregatedSchedules({ hosts: hostInputs, runtime }),
-    dataShape: "list",
-    ...freshness,
-  });
-
-  let loadState: AggregateLoadState<AggregatedSchedule>;
-  if (query.data?.status === "connecting") {
-    loadState = { status: "connecting" };
-  } else if (query.data?.status === "loaded") {
-    loadState = { status: "loaded", data: query.data.data };
-  } else {
-    loadState = { status: "loading" };
-  }
+  const failures = useShallow((values: boolean[]) => values)(queries.map((query) => query.isError));
+  const list = useMemo(
+    () =>
+      aggregateSchedules(
+        hosts.map(({ serverId, label }, index) => ({
+          serverId,
+          serverName: label,
+          reach: reaches.get(serverId) ?? "opening",
+          schedules: answers[index],
+          // A read that ended because the connection dropped is not a refusal.
+          failed: failures[index] === true && reachesNow.get(serverId) === "here",
+        })),
+      ),
+    [answers, failures, hosts, reaches, reachesNow],
+  );
 
   return {
-    loadState,
-    hostWarnings: query.data?.status === "loaded" ? query.data.hostWarnings : [],
-    isError: query.isError,
-    error: query.error,
+    ...list,
     refetch: () => {
-      void query.refetch();
+      // `refetch()` asks even a host that is away.
+      for (const [index, query] of queries.entries()) {
+        if (reachesNow.get(serverIds[index]!) === "here") void query.refetch();
+      }
     },
-    isRefetching: query.isRefetching,
   };
 }

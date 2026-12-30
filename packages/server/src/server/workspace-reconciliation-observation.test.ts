@@ -3,6 +3,15 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ProjectCheckoutLitePayload } from "@getpaseo/protocol/messages";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+} from "fast-check";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { createTestLogger } from "../test-utils/test-logger.js";
@@ -16,7 +25,6 @@ import {
   createPersistedProjectRecord,
   createPersistedWorkspaceRecord,
   FileBackedProjectRegistry,
-  FileBackedWorkspaceRegistry,
   type PersistedWorkspaceRecord,
 } from "./workspace-registry.js";
 import {
@@ -26,6 +34,8 @@ import {
   type ReconciliationTimer,
   WorkspaceReconciliationService,
 } from "./workspace-reconciliation-service.js";
+import { SqliteWorkspaceRegistry } from "./sqlite-workspace-registry.js";
+import { openTestWorkspaceDatabase } from "./test-utils/workspace-registry.js";
 
 const TIMESTAMP = "2026-07-15T00:00:00.000Z";
 const DEBOUNCE_MS = 10;
@@ -73,7 +83,7 @@ class ObservedProjectRegistry extends FileBackedProjectRegistry {
   }
 }
 
-class ObservedWorkspaceRegistry extends FileBackedWorkspaceRegistry {
+class ObservedWorkspaceRegistry extends SqliteWorkspaceRegistry {
   private nextRead: ReturnType<typeof createGate> | null = null;
   private nextResult: ReturnType<typeof createGate> | null = null;
   private nextError: Error | null = null;
@@ -206,10 +216,11 @@ class ObservedPlacements {
       ? new WorkspaceGitServiceImpl({ logger, paseoHome: this.absolute("paseo-home") })
       : null;
     this.projects = new ObservedProjectRegistry(path.join(this.home, "projects.json"), logger);
-    this.workspaces = new ObservedWorkspaceRegistry(
-      path.join(this.home, "workspaces.json"),
+    this.workspaces = new ObservedWorkspaceRegistry({
+      database: openTestWorkspaceDatabase(),
+      paseoHome: this.home,
       logger,
-    );
+    });
     const watchProjectRoot: ProjectRootWatch = (rootPath, _options, onChange, onError) => {
       if (this.failedWatchRoots.delete(rootPath)) throw new Error("root unavailable");
       const watch = { rootPath, onChange, onError, closed: false };
@@ -226,6 +237,9 @@ class ObservedPlacements {
       clock: this.clock,
       debounceMs: DEBOUNCE_MS,
       rescanIntervalMs: RESCAN_INTERVAL_MS,
+      projectIconStore: {
+        invalidate: (projectId) => void this.lifecycleEvents.push(`icon dropped:${projectId}`),
+      },
       onProjectUpdate: (update) => {
         this.projectEvents.push(update);
         this.lifecycleEvents.push(
@@ -520,6 +534,52 @@ function threeProjects(worktreeCount: number): ProjectSpec[] {
     })),
   }));
 }
+
+test("rule: a new or changed icon file shows on every project of that folder, and nothing else does", async () => {
+  const size = integer({ min: 1, max: 1024 });
+  const icon = oneof(
+    constantFrom("favicon.ico", "favicon.svg", "icon.png", "app-icon.svg", "logo.png", "logo.svg"),
+    size.map((pixels) => `favicon-${pixels}x${pixels}.png`),
+    size.map((pixels) => `icon-${pixels}.png`),
+    size.map((pixels) => `apple-touch-icon-${pixels}x${pixels}.png`),
+  );
+  const other = constantFrom("README.md", "icon.txt", "my-logo.png", "logo.png~", "src", ".env");
+  const change = record({
+    folder: constantFrom("repo", "other"),
+    file: oneof(
+      icon.map((name) => ({ name, isIcon: true })),
+      other.map((name) => ({ name, isIcon: false })),
+    ),
+  });
+  const projectsOf = { repo: ["project-one", "project-two"], other: ["project-three"] };
+  const observed = new ObservedPlacements([
+    { id: "project-one", root: "repo" },
+    { id: "project-two", root: "repo" },
+    { id: "project-three", root: "other" },
+    { id: "project-archived", root: "repo", archived: true },
+  ]);
+  await observed.start();
+  await assertProperty(
+    asyncProperty(array(change, { maxLength: 8 }), async (changes) => {
+      const before = observed.projectUpdates.length;
+      const eventsBefore = observed.lifecycle.length;
+      for (const { folder, file } of changes) observed.change(folder, file.name);
+      await observed.advanceBy(DEBOUNCE_MS);
+      const shown = observed.projectUpdates
+        .slice(before)
+        .map((update) => (update.kind === "upsert" ? update.project.projectId : update));
+      const folders = new Set(
+        changes.filter(({ file }) => file.isIcon).map(({ folder }) => folder),
+      );
+      // The host drops the picture it kept before it tells the app, or the app reads the old one.
+      expect(observed.lifecycle.slice(eventsBefore)).toEqual(
+        shown.flatMap((id) => [`icon dropped:${id}`, `project published:upsert:${id}`]),
+      );
+      expect(shown.sort()).toEqual([...folders].flatMap((folder) => projectsOf[folder]).sort());
+    }),
+  );
+  observed.dispose();
+});
 
 describe("observed workspace placement", () => {
   test("installs and publishes a new project before add resolves without Git feedback", async () => {

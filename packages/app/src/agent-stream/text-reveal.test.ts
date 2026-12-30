@@ -8,8 +8,8 @@ import {
   computeRevealStep,
   nextTextRevealFrame,
   isTextRevealSettled,
+  msUntilNextTextRevealStep,
   retargetTextReveal,
-  TEXT_REVEAL_FRAME_INTERVAL_MS,
   TEXT_REVEAL_HORIZON_MS,
   visibleRevealedText,
   withholdPartialClosingFence,
@@ -149,16 +149,39 @@ describe("clampToSafeRevealBoundary", () => {
 });
 
 describe("nextTextRevealFrame", () => {
-  it("caps a high-refresh frame clock at 60Hz", () => {
-    expect(nextTextRevealFrame(null, 0)).toEqual({
-      elapsedMs: TEXT_REVEAL_FRAME_INTERVAL_MS,
-      frameAtMs: 0,
-    });
-    expect(nextTextRevealFrame(0, 8)).toBeNull();
-    expect(nextTextRevealFrame(0, 17)).toEqual({
-      elapsedMs: 17,
-      frameAtMs: expect.closeTo(TEXT_REVEAL_FRAME_INTERVAL_MS, 5),
-    });
+  it.each([60, 120])("reveals thirty times a second on a %d Hz display", (hz) => {
+    let step: number | null = null;
+    let reveals = 0;
+    let elapsedMs = 0;
+    for (let frame = 0; frame < hz; frame += 1) {
+      const next = nextTextRevealFrame(step, 1000 + (frame * 1000) / hz + 1);
+      if (!next) continue;
+      step = next.step;
+      reveals += 1;
+      elapsedMs += next.elapsedMs;
+    }
+    expect(reveals).toBe(30);
+    expect(elapsedMs).toBeCloseTo(1000, 5);
+  });
+
+  it("counts the time a late frame missed", () => {
+    const first = nextTextRevealFrame(null, 1000);
+    expect(first?.elapsedMs).toBeCloseTo(1000 / 30, 5);
+    expect(nextTextRevealFrame(first?.step ?? null, 1100)?.elapsedMs).toBeCloseTo(100, 5);
+  });
+
+  it("sleeps until the step after the one it is in", () => {
+    const wait = msUntilNextTextRevealStep(1010);
+    expect(wait).toBeCloseTo(1000 / 30 - 10, 1);
+    const current = nextTextRevealFrame(null, 1010);
+    expect(nextTextRevealFrame(current?.step ?? null, 1010 + wait - 0.1)).toBeNull();
+    expect(nextTextRevealFrame(current?.step ?? null, 1010 + wait + 0.1)).not.toBeNull();
+  });
+
+  it("sleeps to the next fifth of a second behind another app, the same for every text", () => {
+    for (const now of [1010, 1100, 1199]) {
+      expect(now + msUntilNextTextRevealStep(now, true)).toBeCloseTo(1200, 1);
+    }
   });
 });
 

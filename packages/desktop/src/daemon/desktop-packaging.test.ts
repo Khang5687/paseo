@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,10 +13,52 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  option,
+  property,
+  stringMatching,
+  tuple,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const requireFromTest = createRequire(import.meta.url);
+
+it("rule: a Mac app signed without an Apple team passes the signing check, and one with a team still needs Hardened Runtime", () => {
+  const smoke = requireFromTest(join(packageRoot, "e2e", "packaged-app-smoke.js")) as {
+    assertDarwinSigningAndLibraryValidation: (appPath: string, deps: object) => void;
+  };
+  const team = option(stringMatching(/^[A-Z0-9]{10}$/));
+  // How codesign writes the flags of a signature without Hardened Runtime.
+  const flags = constantFrom("0x0(none)", "0x2(adhoc)", "0x20002(adhoc,linker-signed)");
+  const kind = tuple(flags, constantFrom("stdout", "stderr"), integer({ min: 1, max: 9_999 }));
+  assertProperty(
+    property(team, kind, constantFrom("arm64", "x64"), (teamId, [flag, stream, size], arch) => {
+      const written = [
+        `CodeDirectory v=20500 size=${size} flags=${flag} hashes=${size}+7`,
+        "Signature=adhoc",
+        `TeamIdentifier=${teamId ?? "not set"}`,
+        "",
+      ].join("\n");
+      let said = "passed";
+      try {
+        smoke.assertDarwinSigningAndLibraryValidation("/Applications/Paseo.app", {
+          platform: "darwin",
+          arch,
+          log: () => {},
+          spawnSync: () => ({ status: 0, stdout: "", stderr: "", [stream]: written }),
+        });
+      } catch (error) {
+        said = error instanceof Error ? error.message : String(error);
+      }
+      if (teamId === null) expect(said).toBe("passed");
+      else expect(said).toContain("Expected Hardened Runtime flag on Paseo.app");
+    }),
+  );
+});
 
 function parseBooleanEntitlementKeys(plistPath: string): string[] {
   const xml = readFileSync(plistPath, "utf8");
@@ -619,4 +662,69 @@ it("installs the Linux helper as root-owned 4755 regardless of root's namespace 
   expect(installer).toContain("chown root:root '/opt/${sanitizedProductName}/chrome-sandbox'");
   expect(installer).toContain("chmod 4755 '/opt/${sanitizedProductName}/chrome-sandbox'");
   expect(installer).not.toContain("chmod 0755");
+});
+
+it("prunes bundled Claude Agent SDK binaries whether hoisted or nested under @getpaseo/server", async () => {
+  const afterPack = requireFromTest("../../scripts/after-pack.js").default as (context: {
+    appOutDir: string;
+    electronPlatformName: string;
+    arch: number;
+  }) => Promise<void>;
+
+  const root = mkdtempSync(join(tmpdir(), "paseo-after-pack-claude-sdk-"));
+  try {
+    const appOutDir = join(root, "dist");
+    const unpackedNodeModules = join(
+      appOutDir,
+      "Paseo.app",
+      "Contents",
+      "Resources",
+      "app.asar.unpacked",
+      "node_modules",
+    );
+    const roots = [
+      unpackedNodeModules,
+      join(unpackedNodeModules, "@getpaseo", "server", "node_modules"),
+    ];
+
+    const fixtures = roots.map((moduleRoot) => {
+      const bundledDir = join(moduleRoot, "@anthropic-ai", "claude-agent-sdk-darwin-arm64");
+      const bundledBinary = join(bundledDir, "claude");
+      const foreignRipgrepDir = join(
+        moduleRoot,
+        "@anthropic-ai",
+        "claude-agent-sdk",
+        "vendor",
+        "ripgrep",
+        "x64-linux",
+      );
+      const foreignRipgrep = join(foreignRipgrepDir, "rg");
+      const keptRipgrep = join(
+        moduleRoot,
+        "@anthropic-ai",
+        "claude-agent-sdk",
+        "vendor",
+        "ripgrep",
+        "arm64-darwin",
+        "rg",
+      );
+      mkdirSync(dirname(bundledBinary), { recursive: true });
+      mkdirSync(dirname(foreignRipgrep), { recursive: true });
+      mkdirSync(dirname(keptRipgrep), { recursive: true });
+      writeFileSync(bundledBinary, "fake-claude-binary");
+      writeFileSync(foreignRipgrep, "foreign-rg");
+      writeFileSync(keptRipgrep, "kept-rg");
+      return { bundledDir, foreignRipgrepDir, keptRipgrep };
+    });
+
+    await afterPack({ appOutDir, electronPlatformName: "darwin", arch: 3 });
+
+    for (const { bundledDir, foreignRipgrepDir, keptRipgrep } of fixtures) {
+      expect(existsSync(bundledDir)).toBe(false);
+      expect(existsSync(foreignRipgrepDir)).toBe(false);
+      expect(existsSync(keptRipgrep)).toBe(true);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

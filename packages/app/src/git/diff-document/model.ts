@@ -229,8 +229,12 @@ function appendNewFileRows(candidate: {
   bodyTop: number;
   gutterWidth: number;
 }): FileRowsResult {
-  if (candidate.file.status === "binary" || candidate.file.status === "too_large") {
-    const height = candidate.input.typography.lineHeight + 24;
+  const statusLabel = fileStatusLabel(candidate.file, candidate.input.labels);
+  if (statusLabel !== null) {
+    const height = Math.max(
+      candidate.input.typography.lineHeight + 24,
+      arrivingHeight(candidate.file, candidate.input),
+    );
     candidate.rows.push({
       kind: "status",
       index: candidate.rows.length,
@@ -238,10 +242,7 @@ function appendNewFileRows(candidate: {
       path: candidate.file.path,
       top: candidate.bodyTop,
       height,
-      label:
-        candidate.file.status === "binary"
-          ? candidate.input.labels.binary
-          : candidate.input.labels.tooLarge,
+      label: statusLabel,
     });
     return {
       bottom: candidate.bodyTop + height + DIFF_BODY_BORDER_HEIGHT,
@@ -302,6 +303,41 @@ function appendNewFileRows(candidate: {
     top += height;
   }
   return { bottom: top + DIFF_BODY_BORDER_HEIGHT, maximumHorizontalOverflow };
+}
+
+const PICTURE_PATH = /\.(?:avif|bmp|gif|heic|ico|jpe?g|png|webp)$/i;
+
+/** What stands in for the lines of a file that has none to show, or null when it has them. */
+export function fileStatusLabel(
+  file: BuildDiffDocumentModelInput["files"][number],
+  labels: BuildDiffDocumentModelInput["labels"],
+): string | null {
+  if (file.isArriving) return labels.arriving;
+  if (file.status === "binary") {
+    return PICTURE_PATH.test(file.path) && !file.isDeleted ? labels.picture : labels.binary;
+  }
+  if (file.status === "too_large") return labels.tooLarge;
+  if (file.hunks.length > 0) return null;
+  if (file.oldPath) return `${labels.movedFrom} ${file.oldPath}`;
+  if (file.isNew) return labels.emptyAdded;
+  if (file.isDeleted) return labels.emptyDeleted;
+  return labels.noLines;
+}
+
+/**
+ * About as high as the lines still to come. One line for each file would put every header of a long
+ * list on screen at once, and each of them costs a canvas on a phone.
+ */
+function arrivingHeight(
+  file: BuildDiffDocumentModelInput["files"][number],
+  input: BuildDiffDocumentModelInput,
+): number {
+  if (!file.isArriving) return 0;
+  const lines =
+    input.layout === "split"
+      ? Math.max(file.additions, file.deletions)
+      : file.additions + file.deletions;
+  return lines * input.typography.lineHeight;
 }
 
 function materializeCells(
@@ -764,18 +800,38 @@ function measureGraphemeSlice(
   };
 }
 
+function firstGraphemeAtOrAfter(fragment: DiffFragment, offset: number): number {
+  "worklet";
+  let low = 0;
+  let high = fragment.graphemes.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (fragment.graphemes[middle]!.start < offset) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 export function fragmentTextForRange(fragment: DiffFragment, start: number, end: number): string {
   "worklet";
-  return fragment.graphemes
-    .filter((grapheme) => grapheme.start >= start && grapheme.end <= end)
-    .map((grapheme) => grapheme.text)
-    .join("");
+  if (start <= fragment.start && end >= fragment.end) return fragment.text;
+  let text = "";
+  for (let i = firstGraphemeAtOrAfter(fragment, start); i < fragment.graphemes.length; i++) {
+    const grapheme = fragment.graphemes[i]!;
+    if (grapheme.end > end) break;
+    text += grapheme.text;
+  }
+  return text;
 }
 
 export function fragmentWidthForRange(fragment: DiffFragment, start: number, end: number): number {
-  return fragment.graphemes
-    .filter((grapheme) => grapheme.start >= start && grapheme.end <= end)
-    .reduce((width, grapheme) => width + grapheme.width, 0);
+  let width = 0;
+  for (let i = firstGraphemeAtOrAfter(fragment, start); i < fragment.graphemes.length; i++) {
+    const grapheme = fragment.graphemes[i]!;
+    if (grapheme.end > end) break;
+    width += grapheme.width;
+  }
+  return width;
 }
 
 export function graphemeBoundaries(text: string): number[] {
@@ -820,13 +876,10 @@ function maximumLineNumber(file: BuildDiffDocumentModelInput["files"][number]): 
   return maximum;
 }
 
-export function visibleRowRange(
-  rows: readonly DiffRow[],
-  viewportTop: number,
-  viewportHeight: number,
-): { start: number; end: number } {
+type VerticalSpan = Pick<DiffRow, "top" | "height">;
+
+function firstSpanEndingAfter(rows: readonly VerticalSpan[], viewportTop: number): number {
   "worklet";
-  const viewportBottom = viewportTop + viewportHeight;
   let low = 0;
   let high = rows.length;
   while (low < high) {
@@ -835,8 +888,19 @@ export function visibleRowRange(
     if (row && row.top + row.height <= viewportTop) low = middle + 1;
     else high = middle;
   }
-  const start = low;
-  high = rows.length;
+  return low;
+}
+
+export function visibleRowRange(
+  rows: readonly VerticalSpan[],
+  viewportTop: number,
+  viewportHeight: number,
+): { start: number; end: number } {
+  "worklet";
+  const viewportBottom = viewportTop + viewportHeight;
+  const start = firstSpanEndingAfter(rows, viewportTop);
+  let low = start;
+  let high = rows.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
     const row = rows[middle];
@@ -867,9 +931,8 @@ export function captureScrollAnchor(
 ): DiffScrollAnchor | null {
   const file = fileAtDocumentOffset(model.files, scrollTop);
   if (!file) return null;
-  const row = model.rows
-    .slice(file.rowStart, file.rowEnd)
-    .find((candidate) => candidate.top + candidate.height > scrollTop);
+  const rowIndex = Math.max(file.rowStart, firstSpanEndingAfter(model.rows, scrollTop));
+  const row = rowIndex < file.rowEnd ? model.rows[rowIndex] : undefined;
   if (!row || row.kind !== "line") {
     return { kind: "header", path: file.path, viewportDelta: file.top - scrollTop };
   }
@@ -932,23 +995,49 @@ export function resolveRelayoutScrollTop(
   next: DiffDocumentModel,
   scrollTop: number,
 ): number {
-  const changedFiles = previous.files.filter((file) => {
-    const nextFile = next.files.find((candidate) => candidate.path === file.path);
-    return nextFile && nextFile.isCollapsed !== file.isCollapsed;
-  });
-  if (changedFiles.length === 1) {
-    const previousFile = changedFiles[0]!;
-    const nextFile = next.files.find((candidate) => candidate.path === previousFile.path);
-    if (nextFile) {
-      const headerDelta =
-        previousFile.top <= scrollTop && scrollTop < previousFile.bottom
-          ? 0
-          : previousFile.top - scrollTop;
-      return Math.max(0, nextFile.top - headerDelta);
+  const byPath = new Map<string, DiffFileSection>();
+  for (const file of next.files) {
+    if (!byPath.has(file.path)) byPath.set(file.path, file);
+  }
+  let changed: { previous: DiffFileSection; next: DiffFileSection } | undefined;
+  for (const file of previous.files) {
+    const nextFile = byPath.get(file.path);
+    if (!nextFile || nextFile.isCollapsed === file.isCollapsed) continue;
+    if (changed) {
+      changed = undefined;
+      break;
     }
+    changed = { previous: file, next: nextFile };
+  }
+  if (changed) {
+    const headerDelta =
+      changed.previous.top <= scrollTop && scrollTop < changed.previous.bottom
+        ? 0
+        : changed.previous.top - scrollTop;
+    return Math.max(0, changed.next.top - headerDelta);
   }
   const anchor = captureScrollAnchor(previous, scrollTop);
   return anchor ? resolveScrollAnchor(next, anchor) : scrollTop;
+}
+
+/** A place to bring into view that files still arriving can push away. */
+export type DiffScrollTarget = { offset: number } | { path: string };
+
+/**
+ * Where `target` is now, and whether any arrival can still move it. Null while a file above a
+ * saved offset has yet to arrive, because the offset was measured with that file in place.
+ */
+export function resolveScrollTarget(
+  model: DiffDocumentModel,
+  target: DiffScrollTarget,
+): { scrollTop: number; isSettled: boolean } | null {
+  const arriving = model.files.filter((file) => file.file.isArriving && !file.isCollapsed);
+  if ("offset" in target) {
+    if (arriving.some((file) => file.top <= target.offset)) return null;
+    return { scrollTop: target.offset, isSettled: true };
+  }
+  const file = model.files.find((candidate) => candidate.path === target.path);
+  return file ? { scrollTop: file.top, isSettled: arriving.length === 0 } : null;
 }
 
 export function shouldApplyRelayoutScroll(

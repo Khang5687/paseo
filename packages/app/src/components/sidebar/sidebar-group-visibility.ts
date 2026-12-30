@@ -2,7 +2,12 @@ import type { SidebarStateBucket } from "@/hooks/sidebar-workspaces-view-model";
 
 export type SidebarGroupVisibilityPolicy<T> =
   | { kind: "pinned" }
-  | { kind: "workspaces"; getStatusBucket: (item: T) => SidebarStateBucket };
+  | {
+      kind: "workspaces";
+      getStatusBucket: (item: T) => SidebarStateBucket;
+      /** The chat last open in its project: it never folds away, so its tag has a row to sit on. */
+      isLastOpen?: (item: T) => boolean;
+    };
 
 export type SidebarRowVisibility<Row, Order = unknown> =
   | {
@@ -55,17 +60,28 @@ const EMPTY_RESOLVED_VISIBILITY: ResolvedSidebarRowVisibility<never, never> = {
 // no row, so it counts as Done and claims no slot past the limit.
 export function createWorkspaceVisibilityPolicy<T extends { workspaceKey: string }>(
   entriesByKey: ReadonlyMap<string, { statusBucket: SidebarStateBucket }>,
+  lastOpenKeys?: ReadonlySet<string>,
 ): SidebarGroupVisibilityPolicy<T> {
   return {
     kind: "workspaces",
     getStatusBucket: (item) => entriesByKey.get(item.workspaceKey)?.statusBucket ?? "done",
+    isLastOpen: (item) => lastOpenKeys?.has(item.workspaceKey) === true,
   };
 }
 
 /**
+ * A row past the limit that shows anyway: its chat has something for him, or it is the one he had
+ * open last in its project.
+ */
+function staysPastLimit<T>(policy: SidebarGroupVisibilityPolicy<T>, item: T): boolean {
+  if (policy.kind !== "workspaces") return false;
+  return policy.getStatusBucket(item) !== "done" || policy.isLastOpen?.(item) === true;
+}
+
+/**
  * Partitions a section's items once at projection time using the pinned (20) / workspace (7)
- * baseline cap and the non-`"done"` baseline exception, keeping selection independent so
- * highlight changes never force re-partitioning.
+ * baseline cap and the rows that stay past it, keeping selection independent so highlight changes
+ * never force re-partitioning.
  */
 export function partitionSidebarGroupRows<Item, Row, Order>(args: {
   items: readonly Item[];
@@ -110,8 +126,7 @@ export function partitionSidebarGroupRows<Item, Row, Order>(args: {
 
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index]!;
-    const inBaseline =
-      index < limit || (policy.kind === "workspaces" && policy.getStatusBucket(item) !== "done");
+    const inBaseline = index < limit || staysPastLimit(policy, item);
     const row = toRow(item);
     if (!row) continue;
     allItems.push(row);

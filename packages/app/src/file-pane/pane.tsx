@@ -1,25 +1,29 @@
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
-import Download from "lucide-react-native/icons/download";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { getFileNameFromPath } from "@/attachments/utils";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useFileHandle, useFileHandleSnapshot } from "@/file-panels/file";
 import { FilePanelLoading } from "@/file-panels/loading";
 import { FilePanelPicker, useFilePanelChoice } from "@/file-panels";
+import type { MediaMoment } from "@/file-panels/media-player/types";
 import { FilePanelView } from "@/file-panels/view";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
+import { FileCard } from "./file-card";
+import { canOpenWith } from "@/downloads/open-with";
 import { useFileDownload } from "@/hooks/use-file-download";
-import { SendToButton } from "@/send-to/send-to-button";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useHostCopy } from "@/offline-files/host-copy";
+import { fetchDeviceCopy } from "@/offline-files/device-copy";
+import { useDownloadSaved } from "@/offline-files/use-download-saved";
 import { useOfflineFiles, type OfflineFile } from "@/offline-files/store";
 import { useHostRuntimeConnectionStatus, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { getComponentMountKey } from "@/panels/panel-instance-attributes";
+import { saysNoSuchFile } from "@/utils/error-messages";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
-import { formatFileSize } from "@/utils/format-file-size";
 import { OfflineCopyBar } from "@/offline-files/copy-bar";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
 
@@ -58,7 +62,7 @@ export function FilePane({
   });
   const handleDownload = useCallback(() => {
     if (target) {
-      downloadFile({ fileName: path.split(/[\\/]/).pop() ?? path, path: target.path });
+      downloadFile({ fileName: fileNameOf(path), path: target.path });
     }
   }, [downloadFile, path, target]);
   const absolutePath = useMemo(
@@ -83,7 +87,13 @@ export function FilePane({
     offlineCopy,
   });
   const snapshot = useFileHandleSnapshot(handle);
+  const getDeviceCopy = useCallback(
+    async () => offlineCopy ?? (await fetchDeviceCopy(serverId, absolutePath)),
+    [absolutePath, offlineCopy, serverId],
+  );
+  const handleSavedDownload = useDownloadSaved(offlineCopy);
   const targetKey = target ? `${target.cwd}:${target.path}` : null;
+  const mediaMoment = useMediaMoment(targetKey);
   const { panel, oversized, choice } = useFilePanelChoice({
     serverId,
     targetKey,
@@ -102,9 +112,11 @@ export function FilePane({
     [location.lineEnd, location.lineStart, path],
   );
 
-  const offlineBar = <OfflineCopyBarFor entry={offlineCopy} />;
+  const handsOff = canOpenWith && snapshot.status === "ready" && !panel;
+  const offlineBar = <OfflineCopyBarFor entry={offlineCopy} actions={!handsOff} />;
   let body;
-  if (hostCopy === "tooLarge") {
+  // A file that is on the screen stays there while the host is away.
+  if (hostCopy === "tooLarge" && snapshot.status !== "ready") {
     body = (
       <Text style={styles.errorText}>
         {t("offlineFiles.tooLarge", { size: settings.offlineFilesMaxFileMb })}
@@ -118,7 +130,11 @@ export function FilePane({
     hostCopy !== "loading"
   ) {
     body = <Text style={styles.errorText}>{t("workspace.terminal.hostDisconnected")}</Text>;
-  } else if (!handle || snapshot.status === "loading" || hostCopy === "loading") {
+  } else if (
+    !handle ||
+    snapshot.status === "loading" ||
+    (hostCopy === "loading" && snapshot.status !== "ready")
+  ) {
     return (
       <View style={styles.container} testID="workspace-file-pane">
         <FilePanelLoading />
@@ -128,7 +144,9 @@ export function FilePane({
     body = (
       <>
         <Text style={styles.errorText}>
-          {snapshot.status === "error" ? snapshot.error : t("panels.file.notFound")}
+          {snapshot.status === "error" && !saysNoSuchFile(snapshot.error)
+            ? snapshot.error
+            : t("panels.file.notFound")}
         </Text>
         <Button variant="outline" onPress={handle.retry}>
           {t("common.actions.retry")}
@@ -137,18 +155,15 @@ export function FilePane({
     );
   } else if (!panel) {
     body = (
-      <>
-        <Text style={styles.mutedText}>
-          {oversized
-            ? t("panels.file.tooLargeToDisplay")
-            : t("panels.file.binaryPreviewUnavailable")}
-        </Text>
-        <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
-        <Button variant="outline" leftIcon={Download} onPress={handleDownload}>
-          {t("workspace.fileActions.download")}
-        </Button>
-        <SendToButton serverId={serverId} absolutePath={absolutePath} />
-      </>
+      <FileCard
+        serverId={serverId}
+        path={absolutePath}
+        fileName={fileNameOf(path)}
+        size={snapshot.size}
+        oversized={oversized}
+        getFile={getDeviceCopy}
+        onDownload={offlineCopy ? handleSavedDownload : handleDownload}
+      />
     );
   } else {
     const panelMountKey = panel.builtin
@@ -164,6 +179,8 @@ export function FilePane({
           file={handle.file}
           params={panelLocation}
           revision={navigationRevision}
+          media={handle.media}
+          mediaMoment={mediaMoment}
           suspendPendingSave={handle.holdWrites}
         />
       </View>
@@ -175,6 +192,15 @@ export function FilePane({
       <View style={styles.centerState}>{body}</View>
     </View>
   );
+}
+
+/** One per file and tab, so it outlives the panel, which goes when the file comes another way. */
+function useMediaMoment(file: string | null): MediaMoment {
+  return useMemo(() => ({ file, time: 0, playing: false }), [file]);
+}
+
+function fileNameOf(path: string): string {
+  return getFileNameFromPath(path) ?? path;
 }
 
 /**
@@ -208,15 +234,23 @@ function useOfflineStandIn(input: {
   return { offlineCopy, hostCopy };
 }
 
-function OfflineCopyBarFor({ entry }: { entry: OfflineFile | null }) {
-  return entry ? <OfflineCopyBar entry={entry} /> : null;
+function OfflineCopyBarFor({ entry, actions }: { entry: OfflineFile | null; actions: boolean }) {
+  return entry ? <OfflineCopyBar entry={entry} actions={actions} /> : null;
 }
 
 /**
  * A saved copy on its own, outside any workspace: the Saved screen's file view. It always reads
  * this device's copy, so it opens with every host asleep. The caller provides the pane context.
  */
-export function SavedFilePane({ entry }: { entry: OfflineFile }) {
+export function SavedFilePane({
+  entry,
+  lineStart,
+  lineEnd,
+}: {
+  entry: OfflineFile;
+  lineStart?: number;
+  lineEnd?: number;
+}) {
   const { t } = useTranslation();
   const target = useMemo(() => resolveFilePreviewReadTarget({ path: entry.path }), [entry.path]);
   const handle = useFileHandle({
@@ -228,16 +262,24 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
   });
   const snapshot = useFileHandleSnapshot(handle);
   const targetKey = target ? `${target.cwd}:${target.path}` : null;
+  const mediaMoment = useMediaMoment(targetKey);
   const { panel, choice } = useFilePanelChoice({
     serverId: entry.serverId,
     targetKey,
     path: entry.path,
     fileKind: snapshot.status === "ready" ? snapshot.kind : null,
     presentable: true,
-    lineNavigation: null,
+    // One screen shows one line; another link opens another screen.
+    lineNavigation: lineStart ? 0 : null,
   });
-  const params = useMemo(() => ({ path: entry.path }), [entry.path]);
+  const params = useMemo(
+    () => ({ path: entry.path, lineStart, lineEnd }),
+    [entry.path, lineEnd, lineStart],
+  );
+  const getEntry = useCallback(() => Promise.resolve(entry), [entry]);
+  const download = useDownloadSaved(entry);
 
+  const handsOff = canOpenWith && snapshot.status === "ready" && !panel;
   let body;
   if (!handle || snapshot.status === "loading") {
     body = <FilePanelLoading />;
@@ -245,15 +287,23 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
     body = (
       <View style={styles.centerState}>
         <Text style={styles.errorText}>
-          {snapshot.status === "error" ? snapshot.error : t("panels.file.notFound")}
+          {snapshot.status === "error" && !saysNoSuchFile(snapshot.error)
+            ? snapshot.error
+            : t("panels.file.notFound")}
         </Text>
       </View>
     );
   } else if (!panel) {
     body = (
       <View style={styles.centerState}>
-        <Text style={styles.mutedText}>{t("panels.file.binaryPreviewUnavailable")}</Text>
-        <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
+        <FileCard
+          serverId={entry.serverId}
+          path={entry.path}
+          fileName={fileNameOf(entry.path)}
+          size={snapshot.size}
+          getFile={getEntry}
+          onDownload={canOpenWith ? download : undefined}
+        />
       </View>
     );
   } else {
@@ -269,13 +319,15 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
           file={handle.file}
           params={params}
           revision={0}
+          media={handle.media}
+          mediaMoment={mediaMoment}
         />
       </>
     );
   }
   return (
     <View style={styles.container} testID="saved-file-pane">
-      <OfflineCopyBar entry={entry} />
+      <OfflineCopyBar entry={entry} actions={!handsOff} />
       {body}
     </View>
   );
@@ -294,7 +346,7 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[4],
   },
   errorText: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.base,
     textAlign: "center",
   },

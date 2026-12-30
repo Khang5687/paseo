@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { assert as assertProperty, constantFrom, property, subarray } from "fast-check";
 import { createInstance } from "i18next";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import type { SupportedLocale } from "./locales";
 import { ar } from "./resources/ar";
 import { en } from "./resources/en";
@@ -11,6 +12,7 @@ import { ja } from "./resources/ja";
 import { ko } from "./resources/ko";
 import { ptBR } from "./resources/pt-BR";
 import { ru } from "./resources/ru";
+import { stateNames } from "./resources/state-names";
 import { vi } from "./resources/vi";
 import { zhCN } from "./resources/zh-CN";
 
@@ -18,6 +20,28 @@ const locales = { ar, es, fr, ja, ko, "pt-BR": ptBR, ru, vi, "zh-CN": zhCN } sat
   Exclude<SupportedLocale, "en">,
   unknown
 >;
+
+test("rule: no two rows of Settings, About have the same name, in any language", () => {
+  const rowsIn = (texts: typeof en) => [
+    texts.settings.about.appVersion,
+    texts.changelog.title,
+    texts.settings.about.releaseChannel.label,
+    texts.settings.about.autoUpdate.label,
+    texts.settings.about.updates.label,
+    texts.forkUpdates.about.thisDevice,
+    texts.forkUpdates.about.newest,
+    texts.forkUpdates.about.update,
+    texts.forkUpdates.about.whatsNew,
+    texts.forkUpdates.about.autoDownload,
+  ];
+  const shown = subarray([...rowsIn(en).keys()], { minLength: 2 });
+  assertProperty(
+    property(constantFrom(en, ...Object.values(locales)), shown, (texts, rows) => {
+      const names = rowsIn(texts as typeof en).map((name) => name.trim().toLowerCase());
+      expect(new Set(rows.map((row) => names[row])).size).toBe(rows.length);
+    }),
+  );
+});
 
 function flattenKeys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -68,6 +92,103 @@ function flattenStrings(value: unknown, prefix = ""): Record<string, string> {
     ),
   );
 }
+
+const everyLanguage = constantFrom(
+  ...Object.entries({ ...locales, en }).map(([language, texts]) => ({
+    language,
+    texts: flattenStrings(texts),
+    names: stateNames[language.replace("-", "") as keyof typeof stateNames],
+  })),
+);
+
+/** Every label that says a chat, or a number of chats, needs the person. */
+const NEEDS_YOU_LABELS = [
+  "needsYou.title",
+  "needsYou.railLabel_other",
+  "sidebar.projectStrip.chatAsking",
+  "sidebar.projectStrip.statusAsking",
+  "sidebar.statusBucket.needsInput",
+  "settings.appearance.dotColors.asksYou",
+  "board.needYou",
+  "board.streetLabel",
+  "projectPage.waiting",
+  "subagents.pillLabelNeedsInputOne",
+  "subagents.pillLabelNeedsInputMany",
+];
+/** Every label for a chat whose turn ended and that nobody opened since. */
+const DONE_LABELS = [
+  "sidebar.projectStrip.chatDone",
+  "sidebar.projectStrip.statusDone",
+  "sidebar.statusBucket.readyToReview",
+  "settings.appearance.dotColors.done",
+  "subagents.pillLabelReadyToReview",
+  "board.wide.finishedUnread",
+];
+
+it("rule: a chat's state has one name, the same words on every page", () => {
+  assertProperty(
+    property(everyLanguage, ({ texts, names }) => {
+      for (const key of NEEDS_YOU_LABELS) expect(texts[key], key).toContain(names.needsYou);
+      for (const key of DONE_LABELS) expect(texts[key], key).toContain(names.doneNotOpened);
+    }),
+  );
+});
+
+it("rule: Waiting is what an agent does, never what you still have to do", () => {
+  assertProperty(
+    property(everyLanguage, ({ texts }) => {
+      const waiting = [
+        texts["sidebar.projectStrip.chatWaiting"],
+        texts["sidebar.statusBucket.waiting"],
+      ].map((word) => word.toLowerCase());
+      for (const key of [
+        "sidebar.projectStrip.nextWaiting",
+        "sidebar.projectStrip.chatCommand",
+        "sidebar.projectStrip.statusCommand",
+        "settings.appearance.dotColors.command",
+        "needsYou.railLabel_other",
+        "needsYou.peek.more_other",
+      ]) {
+        for (const word of waiting) expect(texts[key].toLowerCase(), key).not.toContain(word);
+      }
+    }),
+  );
+});
+
+/** Words from inside the program. A person cannot act on them. */
+const PROGRAM_WORDS =
+  /HTTP \{\{|\{\{bytes\}\}|\bpayload\b|requestPermission|\bElectron\b|composer state|Notification API|usage store\.$/i;
+
+it("rule: no message shows words from inside the program", () => {
+  assertProperty(
+    property(everyLanguage, ({ texts }) => {
+      const raw = Object.entries(texts).filter(([, text]) => PROGRAM_WORDS.test(text));
+      expect(raw).toEqual([]);
+    }),
+  );
+});
+
+const englishTexts = flattenStrings(en);
+const vietnameseTexts = flattenStrings(vi);
+/** The parts of the app with enough whole sentences to tell a translated page from a missed one. */
+const translatedPages = Object.keys(en).flatMap((page) => {
+  const sentences = Object.keys(englishTexts).filter(
+    (key) => key.startsWith(`${page}.`) && englishTexts[key].split(" ").length >= 4,
+  );
+  return sentences.length >= 5 ? [{ page, sentences }] : [];
+});
+
+it("rule: in Vietnamese every page is in Vietnamese, and an agent is always called agent", () => {
+  assertProperty(
+    property(subarray(translatedPages, { minLength: 10 }), (pages) => {
+      for (const { page, sentences } of pages) {
+        const english = sentences.filter((key) => vietnameseTexts[key] === englishTexts[key]);
+        expect(english.length, page).toBeLessThan(sentences.length / 5);
+      }
+    }),
+  );
+  expect(Object.entries(vietnameseTexts).filter(([, text]) => /tác tử/i.test(text))).toEqual([]);
+});
 
 function countMatchingEnglishStrings(resource: unknown): number {
   const englishStrings = flattenStrings(en);
@@ -284,6 +405,12 @@ describe("translation resources", () => {
       "sidebar.project.confirmations.runningAgentCount",
       "workspaceLabels.manage.deleteMessage",
       "onboarding.setup.steps.projects.suggestions.addSelected",
+      "workspace.tabs.confirmations.bulkUnsaved",
+      "workspace.tabs.confirmations.bulk.archiveAgents",
+      "workspace.tabs.confirmations.bulk.closeTerminals",
+      "workspace.tabs.confirmations.bulk.closeTabs",
+      "devices.relay.turnOff.deviceCount",
+      "devices.relay.server.deviceCount",
     ] as const;
 
     const arabic = i18n.getFixedT("ar");
@@ -371,7 +498,9 @@ describe("translation resources", () => {
         "panels.file.filePanels.builtin.pdf",
         "settings.appearance.background.blur.value",
         "settings.voice.elevenlabs.sttTitle",
+        "settings.voice.mistral.sttTitle",
         "settings.voice.providers.elevenlabs",
+        "settings.voice.providers.mistral",
         "devices.auth.hub",
         "devices.kind.hub",
         "devices.transport.hub",
@@ -384,6 +513,7 @@ describe("translation resources", () => {
         "onboarding.setup.steps.phone.appStore",
         "onboarding.setup.steps.phone.googlePlay",
         "onboarding.setup.title",
+        "pairing.direct.errors.noAdditionalDetails",
         "pairing.direct.modes.uri",
         "panels.file.filePanels.builtin.html",
         "panels.file.filePanels.builtin.markdown",
@@ -427,17 +557,11 @@ describe("translation resources", () => {
     }
   });
 
-  it("distinguishes Git stashing from staging in Chinese action and restore guidance", () => {
-    const unavailable = zhCN.workspace.git.actions.unavailable;
+  it("distinguishes Git stashing from staging in Chinese switch and restore guidance", () => {
     const branchSwitcher = zhCN.branchSwitcher;
     const stashGuidance = [
-      unavailable.pullDirty,
-      unavailable.pullAndPushDirty,
-      unavailable.mergeDirty,
-      unavailable.updateDirty,
       branchSwitcher.uncommittedMessage,
       branchSwitcher.stashAndSwitch,
-      branchSwitcher.failedToStash,
       branchSwitcher.restoreStashTitle,
       branchSwitcher.restoreStashMessage,
       branchSwitcher.stashRestored,
@@ -742,7 +866,7 @@ describe("translation resources", () => {
     expect(en.modelSelector.profiles).toBe("Profiles");
     expect(en.providerCatalog.title).toBe("Add provider");
     expect(en.providerCatalog.actions.installInstructions).toBe("Install instructions");
-    expect(en.pairing.link.title).toBe("Paste pairing link");
+    expect(en.pairing.link.title).toBe("Paste invite link");
     expect(en.pairing.connectionMethods.direct.title).toBe("Direct connection");
   });
 
@@ -758,7 +882,7 @@ describe("translation resources", () => {
   it("includes shared utility chrome keys for the Batch 4F migration", () => {
     expect(en.realtimeVoice.actions.mute).toBe("Mute realtime voice");
     expect(en.rewind.actions.conversation).toBe("Rewind conversation");
-    expect(en.rewind.warning).toBe("This action cannot be undone");
+    expect(en.consequences.rewind.cannotUndo).toBe("You cannot undo this.");
     expect(en.diffViewer.empty).toBe("No changes to display");
     expect(en.serviceUrl.title).toBe("Open service URL");
   });
@@ -775,7 +899,7 @@ describe("translation resources", () => {
   });
 
   it("includes agent list keys for the Batch 4H migration", () => {
-    expect(en.agentList.fallbackTitle).toBe("New session");
+    expect(en.agentList.fallbackTitle).toBe("New chat");
     expect(en.agentList.badges.archived).toBe("Archived");
   });
 
@@ -788,13 +912,12 @@ describe("translation resources", () => {
     expect(en.message.attachments.closeImage).toBe("Close image");
     expect(en.message.attachments.imageLoadFailed).toBe("Couldn't load image");
     expect(en.message.attachments.imageUnavailable).toBe("Image unavailable");
-    expect(en.message.dictation.start).toBe("Start voice dictation");
     expect(en.message.dictation.cancel).toBe("Cancel dictation");
     expect(en.message.dictation.retry).toBe("Retry dictation");
     expect(en.message.dictation.insert).toBe("Insert transcription");
     expect(en.message.dictation.insertAndSend).toBe("Insert transcription and send");
-    expect(en.message.dictation.failed).toBe("Dictation failed: {{error}}");
-    expect(en.message.dictation.failedRetry).toBe("Dictation failed. Tap retry.");
+    expect(en.message.dictation.discard).toBe("Discard recording");
+    expect(en.message.dictation.transcriptionFailedReason).toBe("Transcription failed: {{reason}}");
     expect(en.message.question.submit).toBe("Submit");
     expect(en.message.question.answerPlaceholder).toBe("Type your answer...");
     expect(en.message.question.otherPlaceholder).toBe("Other...");
@@ -843,7 +966,7 @@ describe("translation resources", () => {
       pending: "Pending: {{count}}",
     });
     expect(en.sidebar.project.empty.title).toBe("No projects yet");
-    expect(en.sidebar.project.empty.addProjectDescription).toBe("Open a folder or repo");
+    expect(en.sidebar.project.empty.addProjectDescription).toBe("Add a local project");
     expect(en.sidebar.project.empty.importSessionDescription).toBe("Continue a past agent session");
     expect(en.settings.projectList.hostLoadFailed).toBe(
       "Couldn't load projects from host {{hostName}}: {{message}}",
@@ -864,7 +987,7 @@ describe("translation resources", () => {
     expect(en.branchSwitcher.title).toBe("Switch branch");
     expect(en.panels.file.loading).toBe("Loading file...");
     expect(en.panels.file.noPreview).toBe("No preview available");
-    expect(en.panels.file.binaryPreviewUnavailable).toBe("Binary preview unavailable");
+    expect(en.panels.file.binaryPreviewUnavailable).toBe("Paseo can't show this kind of file");
     expect(en.panels.file.failedToLoad).toBe("Failed to load file");
     expect(en.toolCallDetails.error).toBe("Error");
     expect(en.toolCallDetails.empty).toBe("No additional details available");
@@ -876,7 +999,6 @@ describe("translation resources", () => {
     expect(en.imageAttachmentPicker.permissionMessage).toBe(
       "Please allow access to your photo library to attach images.",
     );
-    expect(en.imageAttachmentPicker.errorTitle).toBe("Error");
     expect(en.imageAttachmentPicker.failedToSelect).toBe("Failed to select image");
     expect(en.imageAttachmentPicker.dialogTitle).toBe("Attach images");
     expect(en.imageAttachmentPicker.dialogFilterName).toBe("Images");
@@ -885,12 +1007,9 @@ describe("translation resources", () => {
     expect(en.common.errors.unableToSave).toBe("Unable to save");
     expect(en.common.errors.nameRequired).toBe("Name is required");
     expect(en.common.errors.daemonUnavailable).toBe("Daemon unavailable");
-    expect(en.common.errors.daemonClientUnavailable).toBe("Daemon client unavailable");
-    expect(en.common.errors.daemonClientDisconnected).toBe("Daemon client is disconnected");
+    expect(en.common.errors.daemonClientUnavailable).toBe("Host connection unavailable");
+    expect(en.common.errors.daemonClientDisconnected).toBe("Host is disconnected");
     expect(en.common.errors.noFileFound).toBe("No file found for {{token}}");
-    expect(en.common.errors.unexpectedDictationError).toBe(
-      "An unexpected error occurred while handling dictation.",
-    );
     expect(en.common.connectionStatus.online).toBe("Online");
     expect(en.common.connectionStatus.connecting).toBe("Connecting");
     expect(en.common.connectionStatus.offline).toBe("Offline");
@@ -907,7 +1026,6 @@ describe("translation resources", () => {
       "You have uncommitted changes. Stash them before switching branches?",
     );
     expect(en.branchSwitcher.stashAndSwitch).toBe("Stash & Switch");
-    expect(en.branchSwitcher.failedToStash).toBe("Failed to stash changes");
     expect(en.branchSwitcher.failedToSwitch).toBe("Failed to switch branch");
     expect(en.workspaceSetup.errors.failedCreateWorktree).toBe("Failed to create worktree");
     expect(en.workspaceSetup.errors.failedOpenProject).toBe("Failed to open project");
@@ -915,7 +1033,7 @@ describe("translation resources", () => {
     expect(en.workspaceSetup.errors.hostDisconnected).toBe("Host is not connected");
     expect(en.workspaceSetup.errors.pendingRequired).toBe("No workspace setup is pending");
     expect(en.workspaceSetup.errors.composerStateRequired).toBe(
-      "Workspace setup composer state is required",
+      "Something went wrong. Close this and try again.",
     );
     expect(en.workspaceSetup.title).toBe("Create workspace");
     expect(en.workspace.git.pr.errors.statusLoadFailed).toBe("Unable to load pull request status");
@@ -957,9 +1075,6 @@ describe("translation resources", () => {
     expect(en.workspace.route.recovery.unarchiveAction).toBe("Unarchive");
     expect(en.workspace.route.recovery.unavailableTitle).toBe("Workspace unavailable");
     expect(en.message.compaction.loading).toBe("Compacting...");
-    expect(en.message.compaction.auto).toBe("Context automatically compacted");
-    expect(en.message.compaction.manual).toBe("Context manually compacted");
-    expect(en.message.compaction.withTokens).toBe("Context compacted ({{tokens}}K tokens)");
     expect(en.message.compaction.completed).toBe("Context compacted");
     expect(en.agentPanel.archived.callout).toBe("This agent is archived");
     expect(en.agentPanel.archived.unarchive).toBe("Unarchive");
@@ -1013,14 +1128,14 @@ describe("translation resources", () => {
     expect(en.desktop.updates.callout.installingTitle).toBe("Installing update");
     expect(en.desktop.updates.callout.failedTitle).toBe("Update failed");
     expect(en.desktop.updates.callout.availableTitle).toBe("Update available");
-    expect(en.desktop.updates.callout.genericError).toBe("Something went wrong.");
+    expect(en.desktop.updates.callout.genericError).toBe("Couldn't update Paseo. Try again.");
     expect(en.desktop.updates.callout.whatsNew).toBe("What's new");
     expect(en.desktop.updates.callout.installAndRestart).toBe("Install & restart");
     expect(en.desktop.updates.callout.installingDescription).toBe("Installing and restarting...");
     expect(en.desktop.updates.callout.versionReady).toBe("{{version}} is ready to install.");
     expect(en.desktop.updates.callout.newVersionReady).toBe("A new version is ready to install.");
     expect(en.desktop.updates.callout.restartWarning).toBe(
-      "Upgrading the app will stop running agents and close terminal sessions.",
+      "Updating stops running agents and closes open terminals.",
     );
     expect(en.desktop.rosetta.title).toBe("Download the Apple Silicon build");
     expect(en.desktop.rosetta.runningIntel).toBe(
@@ -1044,10 +1159,10 @@ describe("translation resources", () => {
     );
     expect(en.desktop.permissions.microphone.granted).toBe("Microphone access is granted.");
     expect(en.desktop.permissions.microphone.statusApiUnavailable).toBe(
-      "Microphone status API is unavailable in this runtime. Use Request to check access.",
+      "Can't check microphone status here. Use Request to check access.",
     );
     expect(en.desktop.permissions.microphone.requestDenied).toBe(
-      "Microphone permission was denied by the user or system.",
+      "Microphone access is blocked. Allow it in system settings.",
     );
     expect(en.desktop.permissions.empty.notifications).toBe(
       "Notification status has not been checked yet.",
@@ -1123,6 +1238,16 @@ describe("translation resources", () => {
     for (const resource of [ar, es, fr, ja, ko, ptBR, ru, zhCN]) {
       expect(resource.settings.project.dangerZone).not.toBe(en.settings.project.dangerZone);
       expect(resource.settings.project.removeHint).not.toBe(en.settings.project.removeHint);
+    }
+  });
+
+  it("localizes Load earlier and partial turn summary keys across all 9 locales without + suffixes", () => {
+    expect(en.loadOlderHistory.action).toBe("Load earlier");
+    expect(en.turnSummary.partial).toBe("Partial");
+    for (const resource of [ar, es, fr, ja, ko, ptBR, ru, zhCN]) {
+      expect(resource.loadOlderHistory.action).not.toBe(en.loadOlderHistory.action);
+      expect(resource.turnSummary.partial).not.toBe(en.turnSummary.partial);
+      expect(resource.turnSummary.partial).not.toContain("+");
     }
   });
 });

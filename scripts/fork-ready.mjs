@@ -10,6 +10,7 @@
 //   --draft               stop after the push: PR, feature file and handoff entry, no check
 //   --dry-run             say what is missing and what would be checked; change nothing
 //
+// 0. Refuses a branch that holds upstream commits fork main lacks, before anything is pushed.
 // 1. Pushes the branch, opens the draft PR when there is none, adds the handoff entry, and writes a
 //    feature file from the tests the branch touched when it has none.
 // 2. Names everything the PR still lacks, all at once, and stops there (exit 1).
@@ -22,6 +23,7 @@
 // it. Logs: ~/.paseo-fork-build/ready-<PR>-<time>/.
 import { spawn, spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -33,18 +35,21 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { acquireLock, gitRoot, paseoCli } from "./fork-build-lib.mjs";
+import { acquireLock, gitRoot, paseoCli, scriptMessage } from "./fork-build-lib.mjs";
+import { patientGh } from "./fork-check-github.mjs";
 import { FEATURES_DIR, validateFeatures } from "./fork-lib.mjs";
 import {
   checkVerdict,
   openEntries,
   planMerge,
+  prNumbers,
   proposeFeature,
   readyMessage,
   readyProblems,
   runUrl,
   setEntry,
   shipsIn,
+  strayUpstream,
 } from "./fork-ready-lib.mjs";
 import { REPO } from "./fork-release-lib.mjs";
 
@@ -118,6 +123,9 @@ function main() {
   const files = git("diff", "--name-only", "origin/main...HEAD").split("\n").filter(Boolean);
   if (files.length === 0) stop(`${branch} has no commits of its own yet. Commit first.`);
 
+  const stray = strayUpstream({ git, branch, stackedOn: stackedRefs(root, branch) });
+  if (stray) stop(stray);
+
   if (!dryRun) git("push", "--quiet", "--set-upstream", "origin", "HEAD");
   const pull = pullRequest(branch, dryRun);
   const stackedOn = args.stacked ?? "none";
@@ -148,6 +156,8 @@ function main() {
     } else {
       mkdirSync(path.dirname(featurePath), { recursive: true });
       writeFileSync(featurePath, `${JSON.stringify(proposed, null, 2)}\n`);
+      // The commit hook checks the formatter's layout, which puts a short list on one line.
+      must(path.join(root, "node_modules/.bin/oxfmt"), [featureFile], { cwd: root });
       process.stdout.write(`Wrote ${featureFile} from the tests this branch touched. Check it.\n`);
     }
   }
@@ -186,6 +196,27 @@ function main() {
     return;
   }
   startWorker(root, { pull, branch, prs, what, head: git("rev-parse", "HEAD") });
+}
+
+/** The branches this one is stacked on, by --stacked or else its handoff entry. */
+function stackedRefs(root, branch) {
+  const entries = openEntries(readFileSync(HANDOFF, "utf8"));
+  const prs =
+    args.stacked === undefined
+      ? (entries.find((entry) => entry.branch === branch)?.stackedOn ?? [])
+      : prNumbers(args.stacked);
+  return entries
+    .filter(({ pr }) => prs.includes(pr))
+    .map((entry) => {
+      const refspec = `+refs/heads/${entry.branch}:refs/remotes/origin/${entry.branch}`;
+      const fetched = run("git", ["fetch", "--quiet", "origin", refspec], { cwd: root });
+      if (!fetched.ok) {
+        stop(
+          `${branch} is stacked on #${entry.pr}, and git could not fetch that branch: ${fetched.err}\nPush ${entry.branch} first.`,
+        );
+      }
+      return `origin/${entry.branch}`;
+    });
 }
 
 /** This branch's PR: opened as a draft when there is none, its title and body brought up to date. */
@@ -346,6 +377,11 @@ async function runWorker(dir) {
   ]);
   const log = openSync(logPath, "w");
   const check = path.join(import.meta.dirname, "fork-check-github.mjs");
+  // systemd tells the check to stop as well, and what is still there once this process ends gets a
+  // second signal: it would end the check in the middle of cancelling its run.
+  let stopped = false;
+  const onStop = () => (stopped = true);
+  process.on("SIGTERM", onStop);
   const exitCode = await new Promise((resolve) => {
     const child = spawn("node", [check, ...job.prs.flatMap((pr) => ["--pr", String(pr)])], {
       stdio: ["ignore", log, log],
@@ -353,10 +389,21 @@ async function runWorker(dir) {
     child.on("error", () => resolve(127));
     child.on("close", (code) => resolve(code ?? 1));
   });
+  process.off("SIGTERM", onStop);
   closeSync(log);
+  if (stopped) return 1;
   const output = readFileSync(logPath, "utf8");
   const verdict = checkVerdict(exitCode, output);
-  const now = run("gh", ["pr", "view", String(job.pr), "-R", REPO, "--json", "headRefOid,isDraft"]);
+  const askGh = patientGh({ log: (line) => appendFileSync(logPath, `${line}\n`) });
+  const now = await askGh([
+    "pr",
+    "view",
+    String(job.pr),
+    "-R",
+    REPO,
+    "--json",
+    "headRefOid,isDraft",
+  ]);
   const pull = now.ok ? JSON.parse(now.out) : null;
   const moved = pull !== null && pull.headRefOid !== job.head;
   const notes = [];
@@ -374,7 +421,7 @@ async function runWorker(dir) {
     ];
     if (pull?.isDraft !== false) done.unshift(["pr", "ready", String(job.pr), "-R", REPO]);
     for (const step of done) {
-      const result = run("gh", step);
+      const result = await askGh(step);
       if (!result.ok)
         notes.push(`\`gh ${step.slice(0, 3).join(" ")}\` failed, do it by hand: ${result.err}`);
     }
@@ -400,12 +447,8 @@ async function runWorker(dir) {
   const rerun = `cd ${job.root} && node ~/git/paseo/scripts/fork-ready.mjs --notify ${job.notify}${job.alone ? " --alone" : ""}`;
   const messagePath = path.join(dir, "message.md");
   const included = job.prs.filter((pr) => pr !== job.pr);
-  writeFileSync(
-    messagePath,
-    [readyMessage({ verdict, pr: job.pr, included, output, moved, rerun, logPath }), ...notes].join(
-      "\n",
-    ),
-  );
+  const message = readyMessage({ verdict, pr: job.pr, included, output, moved, rerun, logPath });
+  writeFileSync(messagePath, scriptMessage([message, ...notes].join("\n")));
   const sent = run(paseoCli(), ["send", job.notify, "--prompt-file", messagePath, "--no-wait"]);
   writeFileSync(path.join(dir, "send.log"), `exit ${sent.code}\n${sent.out}\n${sent.err}\n`);
   return sent.ok ? 0 : 1;

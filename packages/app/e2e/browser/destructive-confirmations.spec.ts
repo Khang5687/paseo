@@ -3,7 +3,6 @@ import { expect, type Dialog, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { openAgentRoute, seedRunningMockAgentWorkspace } from "../support/helpers/mock-agent";
 import {
-  clickArchiveWorkspaceMenuItem,
   expectWorkspaceAbsentFromSidebar,
   openProjectContextMenu,
 } from "../support/helpers/sidebar";
@@ -25,37 +24,31 @@ function captureNextDialog(page: Page, action: "accept" | "dismiss"): () => stri
 test.describe("Destructive confirmations for running work", () => {
   test.describe.configure({ timeout: 90_000 });
 
-  test("confirms before archiving a local-directory workspace with a running agent", async ({
+  test("asks before a rewind stops a working agent, and changes nothing on a no", async ({
     page,
   }) => {
+    const prompt = "Keep working while I open the rewind menu";
     const workspace = await seedRunningMockAgentWorkspace({
-      repoPrefix: "confirm-archive-running-",
-      title: "Running turn during archive",
+      repoPrefix: "confirm-rewind-",
+      title: "Running turn during rewind",
       model: "five-minute-stream",
-      initialPrompt: "Keep working during archive confirmation",
+      initialPrompt: prompt,
     });
 
     try {
       await openAgentRoute(page, workspace);
-      await expect(workspaceRow(page, workspace.workspaceId)).toBeVisible({ timeout: 30_000 });
+      const message = page.getByTestId("user-message").filter({ hasText: prompt });
+      await message.getByRole("button", { name: "Rewind to this message" }).press("Enter");
 
-      const readCancelMessage = captureNextDialog(page, "dismiss");
-      await clickArchiveWorkspaceMenuItem(page, workspace.workspaceId);
-      await expect.poll(readCancelMessage).not.toBeNull();
-      expect(readCancelMessage()).toContain('Archive "');
-      expect(readCancelMessage()).toContain(
-        "1 running agent will be stopped (Undo cannot resume a stopped turn)",
-      );
+      const readQuestion = captureNextDialog(page, "dismiss");
+      await page.getByTestId("rewind-menu-conversation").click();
+      await expect.poll(readQuestion).not.toBeNull();
+      expect(readQuestion()).toContain("This stops the agent. It is working now.");
+      expect(readQuestion()).toContain("It removes this message and everything after it.");
 
-      await expect(workspaceRow(page, workspace.workspaceId)).toBeVisible();
-      const fetchedAfterCancel = await workspace.client.fetchAgent({ agentId: workspace.agentId });
-      expect(fetchedAfterCancel?.agent.status).toBe("running");
-
-      const readConfirmMessage = captureNextDialog(page, "accept");
-      await clickArchiveWorkspaceMenuItem(page, workspace.workspaceId);
-      await expect.poll(readConfirmMessage).not.toBeNull();
-
-      await expectWorkspaceAbsentFromSidebar(page, workspace.workspaceId);
+      await expect(message).toBeVisible();
+      const fetched = await workspace.client.fetchAgent({ agentId: workspace.agentId });
+      expect(fetched?.agent.status).toBe("running");
     } finally {
       await workspace.cleanup();
     }

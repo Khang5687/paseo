@@ -5,6 +5,11 @@ export interface JumpTarget {
   workspaceId: string;
 }
 
+export interface WaitingWorkspace extends JumpTarget {
+  /** It waits only for C-number commands to be run. */
+  commandsOnly: boolean;
+}
+
 function sameTarget(left: JumpTarget, right: JumpTarget): boolean {
   return left.serverId === right.serverId && left.workspaceId === right.workspaceId;
 }
@@ -14,17 +19,25 @@ export function resolveWaitingWorkspaces(
   entries: Iterable<
     Pick<
       SidebarStatusWorkspacePlacement,
-      "serverId" | "workspaceId" | "statusBucket" | "statusEnteredAt"
+      "serverId" | "workspaceId" | "statusBucket" | "statusEnteredAt" | "commandsOnly"
     >
   >,
-): JumpTarget[] {
+): WaitingWorkspace[] {
   const waiting = [...entries].filter((entry) => entry.statusBucket === "needs_input");
   waiting.sort(
     (left, right) =>
       (left.statusEnteredAt?.getTime() ?? Number.MAX_SAFE_INTEGER) -
       (right.statusEnteredAt?.getTime() ?? Number.MAX_SAFE_INTEGER),
   );
-  return waiting.map((entry) => ({ serverId: entry.serverId, workspaceId: entry.workspaceId }));
+  return waiting.map((entry) => ({
+    serverId: entry.serverId,
+    workspaceId: entry.workspaceId,
+    commandsOnly: entry.commandsOnly === true,
+  }));
+}
+
+export function isWaitingWorkspace(waiting: readonly JumpTarget[], target: JumpTarget): boolean {
+  return waiting.some((entry) => sameTarget(entry, target));
 }
 
 /** The waiting workspace after the open one, wrapping; the first one when the open one is not waiting. */
@@ -38,8 +51,15 @@ export function nextWaitingWorkspace(
   return waiting[(position + 1) % waiting.length] ?? null;
 }
 
-/** How many waiting workspaces "Next waiting" can still take you to. */
-export function countOtherWaiting(waiting: readonly JumpTarget[], current: JumpTarget | null) {
-  if (!current) return waiting.length;
-  return waiting.filter((entry) => !sameTarget(entry, current)).length;
+/**
+ * The waiting workspaces "Next waiting" can still take you to. The open one is among them while a
+ * chat there that is not on screen asks.
+ */
+export function listOtherWaiting<T extends JumpTarget>(
+  waiting: readonly T[],
+  current: JumpTarget | null,
+  asksOffScreen: boolean,
+): readonly T[] {
+  if (!current || asksOffScreen) return waiting;
+  return waiting.filter((entry) => !sameTarget(entry, current));
 }

@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type FileChooser, type Locator, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { createTempGitRepo } from "./workspace";
 import { connectSeedClient, type SeedDaemonClient } from "./seed-client";
@@ -7,7 +7,6 @@ import { connectWorkspaceSetupClient } from "./workspace-setup";
 import { selectWorkspaceInSidebar } from "./sidebar";
 import { getServerId } from "./server-id";
 import { waitForTabBar } from "./launcher";
-import { waitForSettledPosition } from "./sheet-layout";
 import { installDaemonWebSocketGate } from "./daemon-websocket-gate";
 import { installComposerTextReader } from "../composer-text.mjs";
 
@@ -25,6 +24,21 @@ function composerInput(page: Page) {
 }
 
 /** The agent composer's text box, found by its role and accessible name. */
+/** The error line above the composer in the visible pane; retained panes keep theirs hidden. */
+export function composerError(page: Page): Locator {
+  return page.getByTestId("composer-error").filter({ visible: true });
+}
+
+/** The close button of a send error; failed startup settings have their own. */
+export function composerErrorDismissButton(page: Page): Locator {
+  return page.getByTestId("composer-error-dismiss").filter({ visible: true });
+}
+
+export async function dismissComposerError(page: Page): Promise<void> {
+  await composerErrorDismissButton(page).click();
+  await expect(composerError(page)).toHaveCount(0);
+}
+
 export function composerLocator(page: Page): Locator {
   return composerInput(page);
 }
@@ -381,10 +395,8 @@ export async function holdSendButton(page: Page, label: string): Promise<void> {
   await page.mouse.up();
 }
 
-export async function expectQueuedMessageButton(page: Page): Promise<void> {
-  await expect(page.getByRole("button", { name: "Send queued message now" })).toBeVisible({
-    timeout: 10_000,
-  });
+export async function expectQueuePill(page: Page): Promise<void> {
+  await expect(page.getByTestId("composer-queue-pill")).toBeVisible({ timeout: 10_000 });
 }
 
 /** The composer's Stop button. Queued rows also have a Cancel button, so match the whole name. */
@@ -412,23 +424,6 @@ export async function openAttachmentMenu(page: Page): Promise<void> {
   ).toBeVisible({ timeout: 5_000 });
 }
 
-export async function expectAttachmentSheetRowsOnTitleRail(page: Page): Promise<void> {
-  const title = page.getByText("Add attachment", { exact: true });
-  const firstItemGlyph = page
-    .getByRole("menuitem", { name: "Add image", exact: true })
-    .locator("svg")
-    .first();
-  await waitForSettledPosition(title);
-  const [titleBox, glyphBox] = await Promise.all([
-    title.boundingBox(),
-    firstItemGlyph.boundingBox(),
-  ]);
-  if (!titleBox || !glyphBox) {
-    throw new Error("Attachment sheet geometry could not be measured");
-  }
-  expect(Math.abs(glyphBox.x - titleBox.x)).toBeLessThanOrEqual(1);
-}
-
 export async function expectAttachButtonDisabled(page: Page): Promise<void> {
   await expect(
     page.getByTestId("message-input-attach-button").filter({ visible: true }).first(),
@@ -439,11 +434,29 @@ export async function attachImageFromMenu(
   page: Page,
   file: { name: string; mimeType: string; buffer: Buffer },
 ): Promise<void> {
+  const chooser = await openImageChooserFromMenu(page);
+  await chooser.setFiles([file]);
+}
+
+/** Starts Add image and leaves the file chooser open, so the image is still pending. */
+export async function openImageChooserFromMenu(page: Page): Promise<FileChooser> {
   const chooserPromise = page.waitForEvent("filechooser", { timeout: 10_000 });
   await openAttachmentMenu(page);
   await page.getByTestId("message-input-attachment-menu-item-image").click();
-  const chooser = await chooserPromise;
-  await chooser.setFiles([file]);
+  return chooserPromise;
+}
+
+/** Makes every image save fail, as it does when the browser is out of storage. */
+export async function failImageSaves(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+      if (this.transaction.db.name === "paseo-attachment-bytes") {
+        throw new DOMException("No space left", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    };
+  });
 }
 
 export async function expectAttachmentPill(page: Page, testID: string): Promise<void> {
@@ -831,10 +844,10 @@ export async function switchComposerTabWithKeyboard(
   );
 }
 export async function expectWorkspaceHeaderHidden(page: Page): Promise<void> {
-  await expect(page.getByTestId("workspace-tab-switcher-trigger")).toHaveCount(0);
+  await expect(page.getByTestId("workspace-header-menu-trigger")).toHaveCount(0);
 }
 export async function expectWorkspaceHeaderVisible(page: Page): Promise<void> {
-  await expect(page.getByTestId("workspace-tab-switcher-trigger")).toBeVisible();
+  await expect(page.getByTestId("workspace-header-menu-trigger")).toBeVisible();
 }
 
 export async function activateRetainedComposerTab(page: Page, title: string): Promise<void> {
@@ -844,44 +857,6 @@ export async function activateRetainedComposerTab(page: Page, title: string): Pr
   const option = page.getByText(title, { exact: true }).filter({ visible: true }).last();
   await expect(option).toBeVisible();
   await option.evaluate((element) => (element as HTMLElement).click());
-}
-
-interface ComposerGeometryFrame {
-  input: number;
-  root: number;
-}
-
-export async function recordVisibleComposerGeometry(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const frames: ComposerGeometryFrame[] = [];
-    Reflect.set(window, "__composerGeometryFrames", frames);
-    let running = true;
-    const tick = () => {
-      if (!running) return;
-      for (const root of document.querySelectorAll('[data-testid="message-input-root"]')) {
-        if (root.getClientRects().length === 0) continue;
-        const input = root.querySelector("[data-prompt-editor]");
-        if (input)
-          frames.push({
-            input: input.getBoundingClientRect().height,
-            root: root.getBoundingClientRect().height,
-          });
-      }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-    Reflect.set(window, "__stopComposerGeometry", () => {
-      running = false;
-    });
-  });
-}
-export async function expectNoCollapsedVisibleComposer(page: Page): Promise<void> {
-  const frames = await page.evaluate((): ComposerGeometryFrame[] => {
-    Reflect.get(window, "__stopComposerGeometry")?.();
-    return Reflect.get(window, "__composerGeometryFrames");
-  });
-  expect(frames.length).toBeGreaterThan(0);
-  expect(frames.filter((frame) => frame.root < 42 || frame.input < 42)).toEqual([]);
 }
 
 /** Exercise the quick-return race before a hidden pane gets a rendering frame. */

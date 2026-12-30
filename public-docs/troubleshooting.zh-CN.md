@@ -31,7 +31,7 @@ Paseo 启动的是你机器上已安装的 Agent CLI，本身不附带这些 CLI
 
 ### 查看 Paseo 看到的内容 {#inspect-what-paseo-sees}
 
-打开 **设置 → 你的主机 → Providers**，选择该 Provider，然后打开 **诊断报告**。重点检查以下几项：
+打开 **设置 → 你的主机 → Providers**，选择该 Provider，然后在它的 ⋮ 菜单中选择 **诊断报告**。重点检查以下几项：
 
 - **Resolved path**：Paseo 找到二进制文件的位置，或 `not found`。
 - **Daemon PATH**：daemon 搜索的 `PATH`。将它与全新终端中 `echo $PATH` 的输出进行对比。
@@ -70,6 +70,12 @@ paseo --host <host:port> provider diagnostic <provider> --json
 
 更多关于自定义端点、别名、自定义二进制文件和 ACP Agent 的说明见[自定义 Provider](/docs/providers/custom)，各 Agent 的安装步骤见 [Provider](/docs/providers)。
 
+## 单独检查登录状态 {#check-sign-in-separately}
+
+即使 Provider 显示为 **Ready**（在 `paseo provider ls` 中显示为 **available**），发送提示词时仍可能出现登录错误。Paseo 会检查能否找到 Claude Code 和 Codex 的可执行文件。对于 Antigravity，Paseo 还会检查 `agy` 报告的版本。
+
+请在运行 daemon 的主机上，使用与 daemon 相同的用户和 Provider 环境检查登录状态。例如，使用 Claude Code 时，运行 `claude auth status`。只有当诊断程序从该命令获得结果时，报告中才会显示 **Auth** 行。
+
 ## Paseo 的环境为何可能与终端不同 {#why-the-paseo-environment-can-differ-from-your-terminal}
 
 当 Agent、终端或工作区脚本对你日常可用的命令报 `command not found` 时，通常是因为 `PATH` 不一致。
@@ -107,7 +113,7 @@ paseo reload
 
 `paseo reload` 会立即应用运行时安全的设置，并列出需要重启 daemon 的更改项（参见[应用配置更改](/docs/configuration#apply-changes)）。如果文件包含无效 JSON 或未通过 schema 校验，Paseo 不会应用任何更改并会输出错误信息，修复后再次运行 `paseo reload` 即可。如果某个设置被启动环境变量或 CLI 参数覆盖，重载输出也会单独说明。
 
-仅在 `paseo reload` 提示需要重启时才重启 daemon。运行 `paseo daemon restart`，或在应用中打开 **设置 → 主机 → 守护进程** 并选择 **重启守护进程**。正在运行的 Agent 会话会继续运行，客户端会自动重新连接。
+仅在 `paseo reload` 提示需要重启时才重启 daemon。运行 `paseo daemon restart`，或在应用中打开 **设置 → 主机 → 守护进程** 并选择 **重启守护进程**。重启会停止正在工作的 Agent。重启后它们会自动继续，除非在同一设置页面关闭了 **重启后恢复智能体**。终端保持打开，客户端会自动重新连接。
 
 ## 更多帮助 {#further-help}
 

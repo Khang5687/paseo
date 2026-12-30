@@ -108,7 +108,7 @@ export function AgentRouteResolutionView({
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.description}>
           {isConnecting
-            ? t("agentPanel.unavailable.showWhenOnline")
+            ? t("agentPanel.unavailable.showWhenOnline", { serverLabel: hostName })
             : t("workspace.route.hostStatus", {
                 status: formatConnectionStatus(resolution.connectionStatus),
               })}
@@ -155,7 +155,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   error: {
     fontSize: theme.fontSize.sm,
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     textAlign: "center",
   },
   actions: {

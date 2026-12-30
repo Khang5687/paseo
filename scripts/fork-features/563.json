@@ -1,0 +1,6 @@
+{
+  "pr": 563,
+  "title": "fix(app): keep every word on the board readable in a light app theme",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/control-board-wide.spec.ts"]
+}

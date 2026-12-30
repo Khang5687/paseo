@@ -1,16 +1,19 @@
 import { createHash } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { Logger } from "pino";
 import type { AgentMessagesCopyPut } from "@getpaseo/client/internal/daemon-client";
 import type {
   AgentMessagesSearchRequestMessageSchema,
   AgentMessagesSearchResponseMessageSchema,
 } from "@getpaseo/protocol/messages";
+import { findPattern } from "@getpaseo/protocol/search/find-text";
 import type { z } from "zod";
+import { SearchPageBuilder, type SearchPage } from "../timeline/index.js";
 import { openDaemonDatabase, type DaemonDatabase } from "../../database/index.js";
 import type { AgentManager } from "../agent-manager.js";
-import type { AgentStorage, StoredAgentRecord } from "../agent-storage.js";
+import type { AgentRow, AgentStorage } from "../agent-storage.js";
 import { readHistoryInBackground } from "../agent-loading.js";
 import {
   resolveProjectDisplayName,
@@ -28,6 +31,7 @@ import {
   type MessageCopyState,
   type MessageCopyTarget,
 } from "./internal/copies.js";
+import { ChatText, type HeldChat, type HeldMessage } from "./internal/chat-text.js";
 import { queryTerms } from "./internal/fold.js";
 import { MessageIndexer } from "./internal/indexer.js";
 import { buildSnippet, compileQuery, typoAlternatives, type Snippet } from "./internal/query.js";
@@ -55,6 +59,8 @@ const SEARCH_SYNC_BUDGET_MS = 100;
 /** One slice of background indexing; the event loop runs between slices. */
 const SLICE_BUDGET_MS = 20;
 const SLICE_GAP_MS = 5;
+/** Counting matches in one chat before the event loop runs. */
+const FIND_SLICE_MS = 8;
 const IDLE_POLL_MS = 3_000;
 /** Pause between old chats read in, so reading never crowds out the daemon. */
 const BACKFILL_GAP_MS = 2_000;
@@ -74,7 +80,9 @@ export interface MessageSearchDeps {
     | "listAgents"
     | "getAgent"
     | "closeAgent"
-    | "createAgentFromRecord"
+    | "ensureAgentInitialized"
+    | "isAgentInitializing"
+    | "loadAgentFromRecord"
     | "getRegisteredProviderIds"
     | "resumeAgentFromPersistence"
     | "hasStoredHistory"
@@ -115,7 +123,10 @@ export type MessageSearchPage = Omit<SearchPayload, "requestId" | "error" | "res
  */
 export class MessageSearch {
   private readonly indexer: MessageIndexer;
+  private readonly chatText: ChatText;
   private readonly backfill: HistoryBackfill;
+  /** The event loop turn the last waiting Find goes on in. */
+  private findTurn: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private copyTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
@@ -131,6 +142,7 @@ export class MessageSearch {
     private readonly store: MessageSearchStore,
   ) {
     this.indexer = new MessageIndexer(deps.timelineDatabase, store);
+    this.chatText = new ChatText(store);
     this.backfill = new HistoryBackfill({
       listRecords: () => deps.agentStorage.listAll(),
       attempted: () => store.backfilled(),
@@ -180,23 +192,28 @@ export class MessageSearch {
     clearTimeout(this.copyTimer);
     this.timer = undefined;
     this.copyTimer = undefined;
+    this.chatText.release();
     this.database.close();
   }
 
   /**
    * Searches this host's chats, or with `sourceServerId` the copy another host pushed here. A
-   * copied chat's fields are as its host last sent them.
+   * copied chat's fields are as its host last sent them. Each step reads the whole index once, and
+   * the event loop runs between them.
    */
   async search(request: SearchRequest): Promise<MessageSearchPage> {
     const host = request.sourceServerId ?? LOCAL_HOST;
     let indexing: SearchPayload["indexing"];
     let chatOf: (agentId: string) => SearchChat | null;
     if (host === LOCAL_HOST) {
-      this.indexer.sync(SEARCH_SYNC_BUDGET_MS);
+      const deadline = performance.now() + SEARCH_SYNC_BUDGET_MS;
+      while (!this.indexer.sync(SLICE_BUDGET_MS) && performance.now() < deadline) {
+        await this.nextTurn();
+      }
       indexing = this.indexingProgress();
       const context = await this.loadContext();
       chatOf = (agentId) => {
-        const record = context.records.get(agentId);
+        const record = context.chats.get(agentId);
         return record ? this.localChat(record, context) : null;
       };
     } else {
@@ -215,29 +232,40 @@ export class MessageSearch {
 
     const filter = request.filter ?? {};
     const docFilter = toDocFilter(filter);
-    const find = (query: CompiledQuery) =>
-      this.store.matchAgents(query, docFilter, host).flatMap((match) => {
+    const find = async (query: CompiledQuery) => {
+      await this.nextTurn();
+      return this.store.matchAgents(query, docFilter, host).flatMap((match) => {
         const chat = chatOf(match.agentId);
         return chat && matchesFilter(chat, filter) ? [{ ...match, chat }] : [];
       });
+    };
 
     let query = exact;
     let needles: string[] = terms;
-    let matches = find(query);
+    let matches = await find(query);
     if (matches.length === 0) {
       const alternatives = typoAlternatives(terms, (predicate) => this.store.words(predicate));
       if (alternatives.size > 0) {
         query = compileQuery(terms, alternatives)!;
         needles = [...terms, ...[...alternatives.values()].flat()];
-        matches = find(query);
+        matches = await find(query);
       }
     }
 
     const limit = Math.min(request.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
     const offset = request.cursor ?? 0;
+    const page = matches.slice(offset, offset + limit);
+    await this.nextTurn();
+    // Read in one step with the matches, so a hit's seq and its head are one state of the history.
     const scopes = this.store.scopes(host);
-    const results = matches.slice(offset, offset + limit).flatMap((match) => {
-      const best = this.store.bestMatch(match.agentId, query, docFilter, host);
+    const bestMatches = this.store.bestMatches(
+      page.map((match) => match.agentId),
+      query,
+      docFilter,
+      host,
+    );
+    const results = page.flatMap((match) => {
+      const best = bestMatches.get(match.agentId);
       const scope = scopes.get(match.agentId);
       if (!best || !scope) return [];
       return [
@@ -251,6 +279,104 @@ export class MessageSearch {
     });
     const next = offset + limit;
     return { results, nextCursor: next < matches.length ? next : null, indexing };
+  }
+
+  /**
+   * Find in one chat: every message that matches, in history order, as `searchTimeline` lists them
+   * but from the index, which holds the text of the chat's messages ready to search. A chat the
+   * index does not hold yet is indexed first. An empty query matches nothing and gets the chat
+   * ready. Null when the timeline has no history of it.
+   */
+  async findInChat(request: {
+    agentId: string;
+    query: string;
+    cursor?: number;
+    anyAccent?: boolean;
+  }): Promise<{ head: MessageSearchHead; page: SearchPage } | null> {
+    const { agentId, cursor = 0 } = request;
+    const pattern = findPattern(request.query, { anyAccent: request.anyAccent });
+    const counts = new Map<HeldMessage, number>();
+    let chat: HeldChat | undefined;
+    for (;;) {
+      const state = this.indexer.syncAgent(agentId, SLICE_BUDGET_MS);
+      if (state === "missing") return null;
+      if (state === "current") {
+        // No await from the sync to the answer, so the page and its head are one state of the
+        // history. After a turn of the event loop the page is made again, from the counts so far.
+        const scope = this.indexer.scope(agentId)!;
+        chat = this.chatText.read(scope, chat);
+        const page = pattern
+          ? this.countPage(chat, pattern, cursor, counts)
+          : new SearchPageBuilder(cursor).page(false);
+        if (page) {
+          return { head: { epoch: scope.epoch, retirementCount: scope.retirementCount }, page };
+        }
+      }
+      // One turn each, so searches that wait together hold the event loop no longer than one does.
+      this.findTurn = this.findTurn.then(() => nextTurn());
+      await this.findTurn;
+      this.assertOpen();
+    }
+  }
+
+  private async nextTurn(): Promise<void> {
+    await nextTurn();
+    this.assertOpen();
+  }
+
+  private assertOpen(): void {
+    if (this.closed) throw new Error("Search is not available on this host");
+  }
+
+  /**
+   * One page of a chat's matches, or null when a slice of time was not enough. `counts` keeps what
+   * was counted, and every call counts at least one message more, so a chat that is written to all
+   * the time gets its page too.
+   */
+  private countPage(
+    chat: HeldChat,
+    pattern: RegExp,
+    cursor: number,
+    counts: Map<HeldMessage, number>,
+  ): SearchPage | null {
+    const deadline = performance.now() + FIND_SLICE_MS;
+    const builder = new SearchPageBuilder(cursor);
+    let late = false;
+    for (const message of chat.messages.values()) {
+      let count = counts.get(message);
+      if (count === undefined) {
+        if (late) return null;
+        count = this.countInMessage(chat.scope.agentId, message, pattern);
+        counts.set(message, count);
+        late = performance.now() >= deadline;
+      }
+      if (!builder.add(message.seqEnd, message.role, count)) return builder.page(true);
+    }
+    return builder.page(false);
+  }
+
+  /** Matches in one message, never across two blocks of a reply. */
+  private countInMessage(agentId: string, message: HeldMessage, pattern: RegExp): number {
+    const { text } = message;
+    let count = 0;
+    let next = 0;
+    pattern.lastIndex = 0;
+    for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+      if (message.role === "assistant" && match[0].includes("\n")) {
+        const breaks = (message.blockBreaks ??= this.indexer.readBlockBreaks(
+          agentId,
+          message.seqStart,
+        ));
+        while (breaks[next] < match.index) next += 1;
+        if (breaks[next] < pattern.lastIndex) {
+          // Too few words are left in this block for another match, so go on in the next one.
+          pattern.lastIndex = breaks[next] + 1;
+          continue;
+        }
+      }
+      count += 1;
+    }
+    return count;
   }
 
   /** Target side: how far the copy `sourceServerId` pushed here goes. */
@@ -274,7 +400,7 @@ export class MessageSearch {
     const context = await this.loadContext();
     const local = this.store.scopes();
     const chats = [...local.keys()].flatMap((agentId) => {
-      const record = context.records.get(agentId);
+      const record = context.chats.get(agentId);
       const chat = record ? this.localChat(record, context) : null;
       return chat ? [withHash(chat)] : [];
     });
@@ -297,9 +423,8 @@ export class MessageSearch {
     this.lastCopy = { signature, at: Date.now(), full };
   }
 
-  /** The chat as search shows it; null for internal chats, which search never shows. */
-  private localChat(record: StoredAgentRecord, context: SearchContext): CopiedChatFields | null {
-    if (record.internal) return null;
+  /** The chat as search shows it. Internal chats never get here. */
+  private localChat(record: AgentRow, context: SearchContext): CopiedChatFields {
     const workspace = record.workspaceId ? context.workspaces.get(record.workspaceId) : undefined;
     const project = workspace?.projectId ? context.projects.get(workspace.projectId) : undefined;
     return {
@@ -327,13 +452,13 @@ export class MessageSearch {
   }
 
   private async loadContext(): Promise<SearchContext> {
-    const [records, workspaces, projects] = await Promise.all([
-      this.deps.agentStorage.listAll(),
+    const [chats, workspaces, projects] = await Promise.all([
+      this.deps.agentStorage.listRows({ includeArchived: true }),
       this.deps.listWorkspaces(),
       this.deps.listProjects(),
     ]);
     return {
-      records: new Map(records.map((record) => [record.id, record])),
+      chats: new Map(chats.filter((chat) => !chat.internal).map((chat) => [chat.id, chat])),
       workspaces: new Map(workspaces.map((workspace) => [workspace.workspaceId, workspace])),
       projects: new Map(projects.map((project) => [project.projectId, project])),
     };
@@ -403,7 +528,7 @@ export class MessageSearch {
 type SearchChat = CopiedChatFields;
 
 interface SearchContext {
-  records: Map<string, StoredAgentRecord>;
+  chats: Map<string, AgentRow>;
   workspaces: Map<string, PersistedWorkspaceRecord>;
   projects: Map<string, PersistedProjectRecord>;
 }

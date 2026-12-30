@@ -10,11 +10,11 @@ category: Features
 
 Paseo includes built-in voice support for dictating prompts into the composer and holding hands-free voice mode conversations with your coding environment.
 
-Voice is local-first. You can run speech recognition and synthesis completely on your own machine with local ONNX models, or configure OpenAI (or any OpenAI-compatible endpoint) per site, or ElevenLabs for the spoken voice and for listening. For voice mode reasoning and orchestration, Paseo reuses any agent provider already installed and authenticated on your host.
+Voice is local-first. You can run speech recognition and synthesis completely on your own machine with local ONNX models, or configure OpenAI (or any OpenAI-compatible endpoint) per site, or ElevenLabs or Mistral Voxtral for the spoken voice and for listening. For voice mode reasoning and orchestration, Paseo reuses any agent provider already installed and authenticated on your host.
 
 ## How voice works
 
-- **Speech I/O:** dictation speech-to-text (`features.dictation.stt`), voice mode listening (`features.voiceMode.stt`), and voice mode speaking (`features.voiceMode.tts`) each choose `local`, `openai`, or `elevenlabs` independently. Turn detection is always local.
+- **Speech I/O:** dictation speech-to-text (`features.dictation.stt`), voice mode listening (`features.voiceMode.stt`), and voice mode speaking (`features.voiceMode.tts`) each choose `local`, `openai`, `elevenlabs`, or `mistral` independently. Turn detection is always local.
 - **Local speech runtime:** ONNX models executed on CPU by default.
 - **Voice mode conversation:** the chat's own agent, reloaded with a voice prompt. It answers aloud by calling the [`speak`](/docs/reference/mcp#speak) tool.
 - **Tooling path:** `speak` is part of the [Paseo tools](/docs/reference/mcp). Providers with a native tool interface (OMP) receive it directly; the others receive it through the Paseo MCP server.
@@ -149,7 +149,7 @@ With ElevenLabs the speed is also applied from the next sentence; see [ElevenLab
 
 ## Dictation follows voice mode
 
-Dictation in the message box uses the same speech-to-text as voice mode's listening unless you give it its own. In **Settings > Voice > Dictation > Speech-to-text** this is **Same as voice mode**, the first choice and the default. It takes everything voice mode's listening has: provider, model, language, and with ElevenLabs Scribe the word list and the local model behind it. Change listening and dictation changes with it, also while voice mode is off. Only how the mic records stays separate.
+Dictation in the message box uses the same speech-to-text as voice mode's listening unless you give it its own. In **Settings > Voice > Dictation > Speech-to-text** this is **Same as voice mode**, the first choice and the default. It takes everything voice mode's listening has: provider, model, language, and with ElevenLabs Scribe or Mistral Voxtral the word list and the local model behind it. Change listening and dictation changes with it, also while voice mode is off. Only how the mic records stays separate.
 
 In config this is `features.dictation.stt` unset, or `{ "provider": "voice" }` (`PASEO_DICTATION_STT_PROVIDER=voice`). Any other provider there gives dictation its own speech-to-text, as before. While dictation follows, the dictation-only env vars `PASEO_DICTATION_LOCAL_STT_MODEL` and `PASEO_DICTATION_LANGUAGE` give way to their voice mode ones.
 
@@ -217,7 +217,7 @@ Set `provider` to `openai` and configure credentials inline at each site that us
       "stt": {
         "provider": "openai",
         "apiKey": "sk-...",
-        "model": "gpt-4o-mini-transcribe"
+        "model": "gpt-transcribe"
       }
     },
     "voiceMode": {
@@ -226,12 +226,12 @@ Set `provider` to `openai` and configure credentials inline at each site that us
         "provider": "openai",
         "apiKey": "sk-...",
         "baseUrl": "https://api.openai.com/v1",
-        "model": "gpt-4o-transcribe",
+        "model": "gpt-transcribe",
         "language": "en"
       },
       "tts": {
         "provider": "openai",
-        "apiKey": "sk-...",
+        "baseUrl": "https://your-server/v1",
         "model": "tts-1",
         "voice": "alloy"
       }
@@ -247,7 +247,11 @@ Set `provider` to `openai` and configure credentials inline at each site that us
 
 Fields other than `provider` are optional; omit `model` to use the provider's default. Local `numThreads` (1 to 32) sets how many CPU threads the local voice uses to speak. Without it Paseo uses half the CPU cores, at least 2 and at most 6. More threads make the first words start sooner; on a 12-core host, 6 threads instead of 2 cut the wait for the first sound from about 3.4 s to about 2 s. OpenAI `model` and `voice` fields accept custom IDs for OpenAI-compatible servers. Saved API keys are write-only in the app.
 
-A saved inline `apiKey` or `baseUrl` takes precedence over environment variables. Without saved inline values, speech-to-text checks `OPENAI_STT_API_KEY` and `OPENAI_STT_BASE_URL`, text-to-speech checks `OPENAI_TTS_API_KEY` and `OPENAI_TTS_BASE_URL`, and both fall back to `OPENAI_API_KEY` and `OPENAI_BASE_URL`. These credentials apply only to Paseo speech traffic.
+OpenAI discontinued hosted Text-to-Speech (`/v1/audio/speech` on `api.openai.com`) on January 6, 2027. For `features.voiceMode.tts` with `provider: "openai"`, Paseo requires a custom non-OpenAI `baseUrl` (either on the site or through `OPENAI_TTS_BASE_URL` / `OPENAI_BASE_URL`). Existing `config.json` files without a custom `baseUrl` remain readable, and Paseo reports text-to-speech as unavailable until you switch to `local` or set an OpenAI-compatible server URL.
+
+A saved inline `apiKey` or `baseUrl` takes precedence over environment variables. When a saved `baseUrl` points to a custom OpenAI-compatible server (any host other than `api.openai.com`), Paseo uses only that site's saved `apiKey` (never falling back to `OPENAI_STT_API_KEY`, `OPENAI_TTS_API_KEY`, or `OPENAI_API_KEY`), omits `OpenAI-Organization` and `OpenAI-Project`, and allows running without an API key. Without a saved `baseUrl`, speech-to-text checks `OPENAI_STT_BASE_URL`, text-to-speech checks `OPENAI_TTS_BASE_URL`, and both fall back to `OPENAI_BASE_URL`; an env-provided custom URL can use env keys or run without one. For `api.openai.com` speech-to-text, Paseo checks `OPENAI_STT_API_KEY` and falls back to `OPENAI_API_KEY`.
+
+On `api.openai.com`, speech-to-text defaults to `gpt-transcribe` and upgrades retiring model IDs (`whisper-1`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, and dated snapshots) to `gpt-transcribe` at runtime without changing `config.json`. On custom `baseUrl` servers, Paseo keeps the configured `model` unchanged (or defaults to `whisper-1` when omitted). These credentials apply only to Paseo speech traffic.
 
 Legacy `providers.openai` settings load automatically into OpenAI sites that lack inline values and migrate to the inline shape on the next save. A legacy key with no OpenAI site to receive it is dropped with a warning.
 
@@ -255,7 +259,7 @@ Under the configured OpenAI `baseUrl`, Paseo calls:
 
 - Dictation STT: `/v1/audio/transcriptions`
 - Voice mode STT: `/v1/audio/transcriptions`
-- Voice mode TTS: `/v1/audio/speech`
+- Voice mode TTS (custom OpenAI-compatible `baseUrl` required): `/v1/audio/speech`
 
 ## ElevenLabs voice option
 
@@ -299,6 +303,36 @@ Choose **ElevenLabs** under **Settings > Voice > Listening** (voice mode) or **S
 - **`keyterms`** are extra words Scribe should expect, such as names. Paseo already sends a short list (Paseo, Omen, Jarvis, subagent, worktree, fork, OMP, Claude, Opus, FitUp, Fretz, Codex, APK, daemon); yours are added to it, up to 100 words.
 - **`language`** sets one language, such as `"en"`. Leave it out to let Scribe detect it.
 - **The voice trace says who heard each turn.** `stt.final` has `provider`, and a turn the local model heard after Scribe failed has an `stt.fallback` line with the reason.
+
+## Mistral Voxtral option
+
+Mistral's Voxtral (realtime 3.1) can do the listening too: voice mode and dictation in the message box. It streams, so live text keeps working. It listens for English and Vietnamese. Mistral charges about $0.48 per hour of audio sent.
+
+Choose **Voxtral** under **Settings > Voice > Listening** (voice mode) or **Speech-to-text** (dictation), or set `features.voiceMode.stt.provider` or `features.dictation.stt.provider` to `"mistral"` (or `PASEO_VOICE_STT_PROVIDER=mistral`, `PASEO_DICTATION_STT_PROVIDER=mistral`). The option appears once the host runs a version that supports it.
+
+```json
+{
+  "features": {
+    "voiceMode": {
+      "stt": { "provider": "mistral", "keyterms": ["Throwback32"] }
+    }
+  }
+}
+```
+
+- **It needs `MISTRAL_VIBE_API_KEY`** in the host's environment, the same key **Clean up my words** uses. Settings shows "API key missing" when the daemon does not find it, and the local model listens until it does.
+- **The local model stands by.** If Voxtral fails (no network, a refused key, an error) or stays silent for 4 seconds, the local model hears that turn instead, from its first word. Paseo then uses the local model for 30 seconds before it tries Voxtral again. Choosing Voxtral downloads the local model so it is ready.
+- **`keyterms`** are extra words Voxtral should expect. They are added to the same built-in list as for Scribe.
+- **`language`** sets one language, such as `"en"`, in place of the English and Vietnamese pair.
+- **The voice trace says who heard each turn**, as with Scribe.
+
+Voxtral can also be the spoken voice (TTS 3.1). Choose **Voxtral** under **Settings > Voice > Speaking**, or set `features.voiceMode.tts.provider` to `"mistral"` (or `PASEO_VOICE_TTS_PROVIDER=mistral`). It needs the same `MISTRAL_VIBE_API_KEY`. Mistral charges about $13 per million characters.
+
+- **One voice for every language.** The default is Rob; Settings lists Mistral's preset voices. `voice` in `config.json` also takes a voice saved in your Mistral workspace.
+- **Short Vietnamese lines can come out garbled**, mostly very short ones or ones full of English words. Setting `"model": "voxtral-mini-tts-3-0"` next to `provider` read Vietnamese much better in our test.
+- **It starts later than ElevenLabs**, usually by half a second to a second and a half per sentence.
+- **The local voice stands by.** If Voxtral fails or gives no audio within 3 seconds, Paseo reads that sentence in the local voice and keeps using it for 30 seconds. The voice trace has a `tts.fallback` line with the reason.
+- **Speaking speed works**: Paseo speeds the audio up or slows it down without changing the pitch.
 
 ## What voice reads aloud
 

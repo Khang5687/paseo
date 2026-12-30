@@ -1,6 +1,5 @@
 export { ComposerDockBackground } from "./internal/background";
 export { ComposerFullscreenBody, ComposerFullscreenFooter } from "./internal/fullscreen";
-import { ScrollView } from "@/components/ui/scroll-view";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import {
   createContext,
@@ -11,10 +10,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { View } from "react-native";
+import { View, type ViewProps } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
-import { resolveInlineComposerCapacity } from "./internal/capacity";
+import { resolveInlineComposerCapacity, resolvePinnedCardCapacity } from "./internal/capacity";
 import { useFullscreenSlotFrame } from "./internal/fullscreen";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HEADER_INNER_HEIGHT } from "@/constants/layout";
@@ -26,6 +25,8 @@ interface ComposerDockProps {
   centered?: boolean;
   /** See the native dock: the same mounted composer fills the visible surface. */
   fullscreen?: boolean;
+  /** For the native dock only: here no page moves for a keyboard. */
+  coversForContent?: boolean;
 }
 
 export function ComposerDock({
@@ -61,40 +62,27 @@ export function ComposerDock({
     },
     [followsWidth],
   );
-  const body = centered ? (
-    <View ref={surfaceRef} style={styles.centered} onLayout={measureViewport}>
-      <View style={styles.form}>
-        <ScrollView style={styles.setup} keyboardShouldPersistTaps="handled">
-          {content}
-        </ScrollView>
-        <View
-          style={
-            fullscreen
-              ? [styles.fullscreenComposer, fullscreenFrame]
-              : [styles.centeredComposer, constraint]
-          }
-        >
-          {composer}
+  return (
+    <ViewportHeightContext.Provider value={surfaceSize?.height}>
+      <View
+        ref={surfaceRef}
+        style={centered ? styles.centered : styles.surface}
+        onLayout={measureViewport}
+      >
+        <View style={centered ? styles.form : styles.surface}>
+          <View style={centered ? styles.setup : styles.content}>{content}</View>
+          <View
+            style={
+              fullscreen
+                ? [styles.fullscreenComposer, fullscreenFrame]
+                : [centered ? styles.centeredComposer : styles.composer, constraint]
+            }
+          >
+            {composer}
+          </View>
         </View>
         {overlay}
       </View>
-    </View>
-  ) : (
-    <View ref={surfaceRef} style={styles.surface} onLayout={measureViewport}>
-      <View style={styles.content}>{content}</View>
-      <View
-        style={
-          fullscreen ? [styles.fullscreenComposer, fullscreenFrame] : [styles.composer, constraint]
-        }
-      >
-        {composer}
-      </View>
-      {overlay}
-    </View>
-  );
-  return (
-    <ViewportHeightContext.Provider value={surfaceSize?.height}>
-      {body}
     </ViewportHeightContext.Provider>
   );
 }
@@ -123,11 +111,35 @@ export function ComposerInputCap({
   );
 }
 
+const NO_PROPS = {};
+
+/** The browser moves no page for a keyboard and lays the card out itself, so nothing is measured here. */
+export function useBelowCardProps(): Pick<ViewProps, "onLayout" | "onFocus"> {
+  return NO_PROPS;
+}
+
+export function useKeepMessageBoxInView(_speaking: boolean): void {}
+
+/** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
+export function ComposerCardCap({ children }: { children: ReactNode }) {
+  const viewportHeight = useContext(ViewportHeightContext);
+  const cap = useMemo(
+    () =>
+      viewportHeight === undefined
+        ? undefined
+        : inlineUnistylesStyle({ maxHeight: resolvePinnedCardCapacity(viewportHeight) }),
+    [viewportHeight],
+  );
+  return <View style={[styles.cardCap, cap]}>{children}</View>;
+}
+
 const styles = StyleSheet.create((theme) => ({
   surface: { flex: 1, overflow: "hidden" },
   content: { flex: 1, justifyContent: "flex-end" },
   composer: { width: "100%", flexShrink: 1, paddingBottom: theme.spacing[4] },
   inputCap: { width: "100%", flexShrink: 1 },
+  // Gives way long before the message box does when both want more than the slot has.
+  cardCap: { width: "100%", flexShrink: 1000, minHeight: 0, overflow: "hidden" },
   fullscreenFill: { flex: 1, minHeight: 0, width: "100%" },
   // Fixed, not absolute: a touch pan that starts inside an overflow-hidden ancestor
   // never reaches the zoomed visual viewport, while a fixed box chains to the viewport

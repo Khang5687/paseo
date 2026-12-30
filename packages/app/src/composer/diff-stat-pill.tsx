@@ -2,7 +2,8 @@ import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
 import { Pressable } from "react-native";
 import { useTranslation } from "react-i18next";
 import { DiffStat } from "@/components/diff-stat";
-import { useComposerPillBody } from "@/composer/pill-styles";
+import { usePillRowPress } from "@/composer/pill-row-taps";
+import { useComposerPillLook } from "@/composer/pill-styles";
 import { pillStyles } from "@/components/ui/pill";
 import { useVisibleWorkspaceDiffStat } from "@/composer/workspace-diff-stat";
 
@@ -17,7 +18,8 @@ export function ComposerDiffStatPill({ additions, deletions, onPress }: Composer
   const [isHovered, setIsHovered] = useState(false);
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
-  const pillBody = useComposerPillBody();
+  const { body: pillBody, isOnPicture, touchSlop } = useComposerPillLook();
+  const handlePress = usePillRowPress("diff-stat", onPress);
   const bodyStyle = useMemo(
     () => [pillBody, isHovered && pillStyles.bodyActive],
     [isHovered, pillBody],
@@ -28,12 +30,14 @@ export function ComposerDiffStatPill({ additions, deletions, onPress }: Composer
       testID="composer-diff-stat-pill"
       accessibilityRole="button"
       accessibilityLabel={t("workspace.git.diff.openChangesTab")}
-      onPress={onPress}
+      onPress={handlePress}
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
       style={bodyStyle}
+      hitSlop={touchSlop.hitSlop}
     >
-      <DiffStat additions={additions} deletions={deletions} />
+      {touchSlop.area}
+      <DiffStat additions={additions} deletions={deletions} isPlain={isOnPicture} />
     </Pressable>
   );
 }

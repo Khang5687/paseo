@@ -12,7 +12,7 @@ export interface FileSendBundle {
 
 export interface FileSendSessionHost {
   emit(msg: SessionOutboundMessage, source?: object): void;
-  /** The client id this connection said hello with: the device's id. */
+  /** The client id this connection said hello with. */
   clientId(): string;
 }
 
@@ -28,12 +28,20 @@ type FileSendRequest = Extract<
 
 /** The `files.devices.*` and `files.send_to_device.*` requests of one client session. */
 export class FileSendSession {
+  private installId: string | null = null;
+
   constructor(
     private readonly host: FileSendSessionHost,
     private readonly service: FileSendService,
     private readonly registry: FileDeviceRegistry,
     private readonly logger: pino.Logger,
   ) {}
+
+  /** The registry entry this session's app belongs to. */
+  deviceId(): string {
+    // COMPAT(fileDeviceInstallId): apps before v0.22.4 send no installId; remove after 2027-06-24.
+    return this.installId ?? this.host.clientId();
+  }
 
   dispatch(msg: SessionInboundMessage, source?: object): Promise<void> | undefined {
     switch (msg.type) {
@@ -51,8 +59,9 @@ export class FileSendSession {
     try {
       switch (request.type) {
         case "files.devices.register.request":
+          this.installId = request.installId?.trim() || null;
           this.registry.register({
-            deviceId: this.host.clientId(),
+            deviceId: this.deviceId(),
             name: request.name,
             kind: request.kind,
             pushToken: request.pushToken,

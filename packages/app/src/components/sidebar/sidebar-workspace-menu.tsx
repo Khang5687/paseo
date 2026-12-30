@@ -262,7 +262,7 @@ export function SidebarWorkspaceMenu({
         hitSlop={KEBAB_HIT_SLOP}
         style={triggerStyle}
         accessibilityRole={isWeb ? undefined : "button"}
-        accessibilityLabel={t("sidebar.workspace.actions.menu")}
+        accessibilityLabel={`${t("sidebar.workspace.actions.menu")}: ${workspace.name}`}
         testID={`sidebar-workspace-kebab-${workspace.workspaceKey}`}
       >
         {renderTriggerIcon}
@@ -297,6 +297,7 @@ export function SidebarWorkspaceContextMenu({
   leadingProjectName,
   hostBadgeLabel,
   serviceSummary,
+  askerLabel,
   actions,
   openInFileManagerPath,
   accessibilityLabel,
@@ -312,6 +313,7 @@ export function SidebarWorkspaceContextMenu({
     leadingProjectName?: string | null;
     hostBadgeLabel?: string | null;
     serviceSummary?: WorkspaceServiceSummary | null;
+    askerLabel?: string | null;
     highlightStyle: ComponentProps<typeof ContextMenuTrigger>["highlightStyle"];
   }
 >) {
@@ -336,6 +338,7 @@ export function SidebarWorkspaceContextMenu({
     serviceLabel: serviceSummary
       ? t(workspaceServiceLabelKey(serviceSummary), { name: serviceSummary.name })
       : null,
+    askerLabel,
     hasUnsentDraft,
     noteLabels: chatNoteBadgeLabels(noteBadge, t),
     t,
@@ -434,8 +437,6 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 4,
-    // Center the touch box on the 20px title line it is anchored to.
-    marginTop: bySizing({ touch: -6, pointer: 0 }),
     // The padded hit box grows out from the dots, which sit on the trailing glyph rail.
     marginRight: trailingRailMargin(KEBAB_BOX),
   },

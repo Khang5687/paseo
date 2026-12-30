@@ -94,6 +94,31 @@ export function buildSpendView(
   return { totalUsd, unknownChats, projects: rows };
 }
 
+/** What each host said about its spend, by the host's name. */
+export interface SpendHostStates {
+  reports: readonly SpendHostReport[];
+  /** Asked, and still working on the answer. */
+  loading: boolean;
+  /** Not connected, so not asked. */
+  awayHosts: readonly string[];
+  /** Answered with an error. */
+  failedHosts: readonly string[];
+  /** Runs a daemon that does not count spend. */
+  unsupportedHosts: readonly string[];
+}
+
+/**
+ * Whether the amounts on screen are real. `none` is only true when a host counted and found
+ * nothing; without any answer the spend is not known, which is not the same as zero.
+ */
+export type SpendAnswer = "loading" | "unknown" | "none" | "some";
+
+export function describeSpendAnswer(hosts: SpendHostStates, view: SpendView): SpendAnswer {
+  if (view.projects.length > 0) return "some";
+  if (hosts.loading) return "loading";
+  return hosts.reports.length > 0 ? "none" : "unknown";
+}
+
 /** One chat's own spend, for its ⋯ menu. Null when the host has no record of it. */
 export function findChatSpend(
   report: SpendHostReport | undefined,
@@ -103,9 +128,21 @@ export function findChatSpend(
   return chat ? { todayUsd: chat.todayUsd, weekUsd: chat.weekUsd } : null;
 }
 
-/** Dollars typed by hand: "5", "2.50", "$7". Null when it is not a positive amount. */
+// "1,500" and "1,500.25"; "1.500,25" the other way round.
+const COMMA_GROUPS = /^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/;
+const DOT_GROUPS = /^[1-9]\d{0,2}(\.\d{3})+,\d*$/;
+const ONE_DECIMAL_MARK = /^\d*[.,]?\d*$/;
+
+/** A number typed with either decimal mark. NaN when it is not clear which number was meant. */
+function readTypedNumber(text: string): number {
+  if (COMMA_GROUPS.test(text)) return Number(text.replace(/,/g, ""));
+  if (DOT_GROUPS.test(text)) return Number(text.replace(/\./g, "").replace(",", "."));
+  return ONE_DECIMAL_MARK.test(text) ? Number(text.replace(",", ".")) : NaN;
+}
+
+/** Dollars typed by hand: "5", "2.50", "2,50", "$7". Null when it is not a positive amount. */
 export function parseSpendAmount(text: string): number | null {
-  const value = Number(text.replace(/[$,\s]/g, ""));
+  const value = readTypedNumber(text.replace(/[$\s]/g, ""));
   if (!Number.isFinite(value) || value <= 0) return null;
   return Math.round(value * 100) / 100;
 }

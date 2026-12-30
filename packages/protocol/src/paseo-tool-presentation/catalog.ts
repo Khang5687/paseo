@@ -404,6 +404,11 @@ export const PASEO_TOOL_CATALOG = {
     label: "Change request update",
     completedLabel: "Change request update",
   },
+  // A run the owner told the host to report (docs/run-tells.md): "Command  C6 ended, 41m 03s".
+  command_ended: {
+    label: "Command",
+    completedLabel: "Command",
+  },
 
   // Schedules and heartbeats
   create_schedule: {

@@ -69,12 +69,92 @@ export function validateFeatures(features, { exists, mergedPrs }) {
   return errors;
 }
 
+// Their own runners start these: Playwright, the GPUI app with its own install (ghostty-vt.yml), and
+// the repo a store screenshot shows.
+const OTHER_RUNNER = /^(packages\/[^/]+\/e2e|packages\/app\/gpui|assets)\//;
+// They need a provider's login or a local model, or a machine whose speed is known.
+const NEEDS_MORE = /\.((real|live|local)\.(e2e\.)?|perf\.e2e\.)test\.\w+$/;
+// The CLI's own tests are scripts, each with a daemon of its own. Its run-all.ts takes these, and
+// leaves out the folders beside them.
+const CLI_SCRIPT = /^packages\/cli\/tests\/(\d{2}-[^/]*\.test\.ts$)?/;
+// Asks OpenCode for its models, and on a GitHub machine it gives no answer within the minute.
+const NOT_ON_GITHUB = "packages/cli/tests/15-provider.test.ts";
+
+/**
+ * Every test among the repo's `files` that needs only the code: unit and browser tests, the ones
+ * that start a daemon, and the CLI's. Of those that need more, only the `named` ones.
+ */
+export function everyTestFile(files, named) {
+  const always = new Set(named);
+  return files.filter((file) => {
+    if (always.has(file)) return true;
+    const cliTest = CLI_SCRIPT.exec(file);
+    if (cliTest) return cliTest[1] !== undefined && file !== NOT_ON_GITHUB;
+    return /\.test\.(ts|tsx|mjs)$/.test(file) && !OTHER_RUNNER.test(file) && !NEEDS_MORE.test(file);
+  });
+}
+
+const APP_SPEC = /^packages\/app\/e2e\/browser\/.*\.spec\.ts$/;
+// They measure speed, and skip themselves unless an environment variable asks for them.
+const SPEED_SPEC =
+  /\/(agent-update-cost|(diff|replica-cache|terminal)-performance|terminal-keystroke-stress)\.spec\.ts$/;
+
+/**
+ * The app's browser specs among the repo's `files` that no fork PR lists. Every check runs the
+ * listed ones. `*.real.spec.ts` need a provider's or GitHub's login.
+ */
+export function unlistedSpecs(files, listed) {
+  const known = new Set(listed);
+  return files.filter(
+    (file) =>
+      APP_SPEC.test(file) &&
+      !file.endsWith(".real.spec.ts") &&
+      !SPEED_SPEC.test(file) &&
+      !known.has(file),
+  );
+}
+
+const OUR_ANDROID_CODE =
+  /^packages\/(app\/modules\/)?[^/]+\/android\/(?!src\/(test|androidTest)\/)/;
+
+/** Whether one of the `changed` files is Android code of ours. Its tests are not compiled here. */
+export const touchesAndroidCode = (changed) => changed.some((file) => OUR_ANDROID_CODE.test(file));
+
+/**
+ * The Gradle tasks that compile that code and pack nothing. The Java task of a project waits for its
+ * Kotlin one. Autolinking names a project after its package.
+ */
+export function androidCompileTasks(gradleFiles, packageNameOf) {
+  return gradleFiles.map((file) => {
+    const name = packageNameOf(path.posix.dirname(path.posix.dirname(file)));
+    return `:${name.replace("@", "").replace("/", "-")}:compileReleaseJavaWithJavac`;
+  });
+}
+
+/**
+ * What the Kotlin and Java compilers called an error, each as "File.kt:12:5 message". Without one,
+ * what Gradle says went wrong.
+ */
+export function androidCompileErrors(log) {
+  const errors = [
+    ...log.matchAll(/^(?:e: file:\/\/)?\/\S*\/([^/\s]+\.(?:kt|java):\d+\S*) (?:error: )?(.*)$/gm),
+  ]
+    .filter(([line]) => line.startsWith("e: ") || line.includes(": error: "))
+    .map(([, place, message]) => `${place.replace(/:$/, "")} ${message}`);
+  if (errors.length > 0) return errors;
+  return [...log.matchAll(/^\* What went wrong:\n(.+)(?:\n> (.+))?/gm)].map(
+    ([, step, reason]) => reason ?? step,
+  );
+}
+
 /**
  * Groups test files into the runs fork-check makes: one Vitest run per workspace package
  * (`packages/<name>`, and `plugins`, which is one package), app browser tests through the
- * browser project, root scripts through node --test.
+ * browser project, and the files `isNodeTest` names through node --test. Scripts written for Vitest,
+ * the website and the plugin examples have no Vitest config of their own; upstream's CI runs them
+ * with the one of the repo.
  */
-export function planTestRuns(files) {
+export function planTestRuns(files, isNodeTest = (file) => file.startsWith("scripts/")) {
   const runs = new Map();
   const add = (key, init, file) => {
     if (!runs.has(key)) runs.set(key, { ...init, files: [] });
@@ -82,8 +162,12 @@ export function planTestRuns(files) {
   };
   for (const file of [...new Set(files)].sort()) {
     const cwd = /^(packages\/[^/]+|plugins)\//.exec(file)?.[1];
-    if (cwd === undefined) {
+    if (isNodeTest(file)) {
       add("node-test", { kind: "node-test", cwd: "." }, file);
+    } else if (CLI_SCRIPT.test(file)) {
+      add("cli-script", { kind: "cli-script", cwd: "packages/cli" }, file);
+    } else if (cwd === undefined || cwd === "packages/website") {
+      add("root", { kind: "vitest", cwd: "." }, file);
     } else if (cwd === "packages/app" && /\.browser\.(test|spec)\.tsx?$/.test(file)) {
       add("app-browser", { kind: "vitest", cwd, project: "browser" }, file);
     } else {
@@ -123,6 +207,20 @@ export function vitestFileResults(report, root, files) {
     byFile.set(path.relative(root, result.name), ran && result.status === "passed");
   }
   return new Map(files.map((file) => [file, byFile.get(file) ?? false]));
+}
+
+/** What a file that failed in a Vitest run says first: its test's name and the first line of the error. */
+export function vitestFailure(report, root, file) {
+  const result = report?.testResults?.find(({ name }) => path.relative(root, name) === file);
+  const failed = result?.assertionResults?.find(({ status }) => status === "failed");
+  const message = failed?.failureMessages?.[0] ?? (result?.message || "no result");
+  // The JSON report has this in place of "Test timed out in 30000ms".
+  const error = message.startsWith("Error: STACK_TRACE_ERROR")
+    ? "ran into its time limit"
+    : stripVTControlCharacters(message).split("\n")[0];
+  return failed
+    ? `"${failed.title}" (${Math.round(failed.duration / 1000)} s, ${error})`
+    : `(${error})`;
 }
 
 // What a file costs beside its own tests: loading it and its imports.

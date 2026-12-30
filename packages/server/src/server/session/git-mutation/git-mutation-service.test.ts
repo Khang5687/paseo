@@ -10,6 +10,7 @@ import {
   type WorkspaceGitRuntimeSnapshot,
   type WorkspaceGitService,
 } from "../../workspace-git-service.js";
+import { resolveBranchCheckout } from "../../../utils/checkout-git.js";
 import { createGitMutationService } from "./git-mutation-service.js";
 
 // The production module reads only WorkspaceGitService.{validateBranchRef,getSnapshot,
@@ -89,6 +90,16 @@ function buildService(gitOptions: FakeGitOptions = {}) {
   return { service, snapshotCalls, invalidateCalls };
 }
 
+function buildCachedService(dir: string) {
+  const git = new WorkspaceGitServiceImpl({
+    logger,
+    paseoHome: join(dir, ".git", "paseo-home"),
+    // Keep every switch inside the lifetime of the first branch lookup.
+    deps: { now: () => new Date(0) },
+  });
+  return { git, service: createGitMutationService({ workspaceGitService: git, logger }) };
+}
+
 const tempRepos: string[] = [];
 
 function initRepo(extraBranch?: string): string {
@@ -158,13 +169,6 @@ afterEach(() => {
 });
 
 describe("checkoutExistingBranch", () => {
-  test("rejects an unsafe branch ref before touching git", async () => {
-    const { service } = buildService();
-    await expect(service.checkoutExistingBranch("/tmp/nope", "bad branch")).rejects.toThrow(
-      /Invalid branch/,
-    );
-  });
-
   test("rejects when the branch does not resolve", async () => {
     const { service } = buildService({ resolution: { kind: "not-found" } });
     await expect(service.checkoutExistingBranch("/tmp/nope", "missing")).rejects.toThrow(
@@ -189,14 +193,24 @@ describe("checkoutExistingBranch", () => {
     );
   });
 
-  test("checks out the branch and invalidates github (real repo)", async () => {
-    const dir = initRepo("feature");
-    const { service, snapshotCalls, invalidateCalls } = buildService({
-      resolution: { kind: "local", name: "feature" },
+  test.each([
+    "feature",
+    "fix/#123-login",
+    "feat/c++",
+    "user@host",
+    "исправление",
+    "fix/\u0080x",
+    "release,1",
+  ])("checks out %s and invalidates github", async (branch) => {
+    const dir = initRepo(branch);
+    const { git, snapshotCalls, invalidateCalls } = createFakeGit();
+    const service = createGitMutationService({
+      workspaceGitService: { ...git, validateBranchRef: resolveBranchCheckout },
+      logger,
     });
-    const result = await service.checkoutExistingBranch(dir, "feature");
+    const result = await service.checkoutExistingBranch(dir, branch);
     expect(result.source).toBe("local");
-    expect(headBranch(dir)).toBe("feature");
+    expect(headBranch(dir)).toBe(branch);
     expect(invalidateCalls).toEqual([{ cwd: dir }]);
     expect(snapshotCalls).toContainEqual({
       method: "getSnapshot",
@@ -205,6 +219,55 @@ describe("checkoutExistingBranch", () => {
       includeForge: true,
       reason: "switch-branch",
     });
+  });
+
+  test("switching back to a newly tracked branch reuses the local branch", async () => {
+    const dir = initClonedRepo();
+    execFileSync("git", ["push", "origin", "main:refs/heads/feature"], { cwd: dir });
+    const { git, service } = buildCachedService(dir);
+    try {
+      expect(await service.checkoutExistingBranch(dir, "feature")).toEqual({ source: "remote" });
+      await service.checkoutExistingBranch(dir, "main");
+      expect(await service.checkoutExistingBranch(dir, "feature")).toEqual({ source: "local" });
+      expect(headBranch(dir)).toBe("feature");
+      expect(upstreamOf(dir, "feature")).toBe("origin/feature");
+    } finally {
+      await git.dispose();
+    }
+  });
+
+  test("a deleted branch cannot turn a cached switch into a detached tag checkout", async () => {
+    const dir = initRepo("release");
+    execFileSync("git", ["tag", "release"], { cwd: dir });
+    const { git, service } = buildCachedService(dir);
+    try {
+      expect(await git.validateBranchRef(dir, "release")).toEqual({
+        kind: "local",
+        name: "release",
+      });
+      execFileSync("git", ["branch", "-d", "release"], { cwd: dir });
+
+      await expect(service.checkoutExistingBranch(dir, "release")).rejects.toThrow(
+        "Branch not found: release",
+      );
+      expect(headBranch(dir)).toBe("main");
+    } finally {
+      await git.dispose();
+    }
+  });
+
+  test("a cached branch cannot validate a padded name", async () => {
+    const dir = initRepo("feature");
+    const git = new WorkspaceGitServiceImpl({ logger });
+    try {
+      await expect(git.validateBranchRef(dir, "feature")).resolves.toEqual({
+        kind: "local",
+        name: "feature",
+      });
+      await expect(git.validateBranchRef(dir, " feature ")).rejects.toThrow(/Invalid branch/);
+    } finally {
+      git.dispose();
+    }
   });
 
   test("rejects branch switches inside a non-git managed workspace even when PASEO_HOME sits inside an enclosing git repo", async () => {
@@ -230,11 +293,11 @@ describe("checkoutExistingBranch", () => {
 });
 
 describe("createBranchFromBase", () => {
-  test("rejects an unsafe new-branch ref before touching git", async () => {
+  test("rejects an unsafe new-branch ref before checkout", async () => {
     const { service } = buildService({ resolution: { kind: "local", name: "main" } });
     await expect(
       service.createBranchFromBase({
-        cwd: "/tmp/nope",
+        cwd: initRepo(),
         baseBranch: "main",
         newBranchName: "bad x",
       }),
@@ -244,7 +307,7 @@ describe("createBranchFromBase", () => {
   test("rejects when the base branch does not resolve", async () => {
     const { service } = buildService({ resolution: { kind: "not-found" } });
     await expect(
-      service.createBranchFromBase({ cwd: "/tmp/nope", baseBranch: "main", newBranchName: "feat" }),
+      service.createBranchFromBase({ cwd: initRepo(), baseBranch: "main", newBranchName: "feat" }),
     ).rejects.toThrow(/Base branch not found: main/);
   });
 
@@ -254,7 +317,7 @@ describe("createBranchFromBase", () => {
       branchExists: true,
     });
     await expect(
-      service.createBranchFromBase({ cwd: "/tmp/nope", baseBranch: "main", newBranchName: "feat" }),
+      service.createBranchFromBase({ cwd: initRepo(), baseBranch: "main", newBranchName: "feat" }),
     ).rejects.toThrow(/Branch already exists: feat/);
   });
 
@@ -265,7 +328,7 @@ describe("createBranchFromBase", () => {
       isDirty: true,
     });
     await expect(
-      service.createBranchFromBase({ cwd: "/tmp/nope", baseBranch: "main", newBranchName: "feat" }),
+      service.createBranchFromBase({ cwd: initRepo(), baseBranch: "main", newBranchName: "feat" }),
     ).rejects.toThrow(/uncommitted changes/);
   });
 
@@ -355,6 +418,52 @@ describe("notifyGitMutation", () => {
   test("swallows a snapshot-refresh failure", async () => {
     const { service } = buildService({ getSnapshotThrows: true });
     await expect(service.notifyGitMutation("/tmp/repo", "pull")).resolves.toBeUndefined();
+  });
+
+  test("a change made while a forced refresh runs is read again", async () => {
+    const dir = initRepo();
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/repo.git"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    let releaseForge = () => {};
+    const forgeHeld = new Promise<void>((resolve) => {
+      releaseForge = resolve;
+    });
+    let forgeAsked = () => {};
+    const gitWasRead = new Promise<void>((resolve) => {
+      forgeAsked = resolve;
+    });
+    const gitService = new WorkspaceGitServiceImpl({
+      logger,
+      paseoHome: join(dir, ".paseo"),
+      deps: {
+        forgeOverrides: { github: { invalidate: () => {} } as never },
+        getPullRequestStatus: async () => {
+          forgeAsked();
+          await forgeHeld;
+          return {
+            status: null,
+            authState: "authenticated",
+            featuresEnabled: true,
+            githubFeaturesEnabled: true,
+          };
+        },
+      },
+    });
+    try {
+      const service = createGitMutationService({ workspaceGitService: gitService, logger });
+      const push = service.notifyGitMutation(dir, "push", { invalidateForge: true });
+      await gitWasRead;
+      execFileSync("git", ["checkout", "-b", "changed-later"], { cwd: dir, stdio: "pipe" });
+      const change = service.notifyGitMutation(dir, "create-branch");
+      releaseForge();
+      await Promise.all([push, change]);
+
+      expect((await gitService.getGitSnapshot(dir)).git.currentBranch).toBe("changed-later");
+    } finally {
+      await gitService.dispose();
+    }
   });
 
   test("local notifyGitMutation does not invoke forge on a real WorkspaceGitServiceImpl, while invalidateForge: true does", async () => {

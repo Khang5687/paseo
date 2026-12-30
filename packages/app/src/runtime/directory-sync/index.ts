@@ -5,7 +5,10 @@ import type {
   FetchAgentsOptions,
 } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload, SessionOutboundMessage } from "@getpaseo/protocol/messages";
-import { fetchAgentTimelineOnce } from "@/timeline/fetch-agent-timeline-once";
+import {
+  fetchAgentTimelineOnce,
+  type TimelineReadOptions,
+} from "@/timeline/fetch-agent-timeline-once";
 import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,
@@ -212,6 +215,11 @@ export class DirectorySync {
   private readonly abortSessionWaits = new Set<() => void>();
   private cacheLoad: Promise<void> | null = null;
   private cacheAccepted = false;
+  /**
+   * A cache read that ends after `dispose` writes nothing: the host can be back by then, with a
+   * session of its own under the same id.
+   */
+  private isDisposed = false;
   private revision = 0;
   private workspaceRevision = 0;
   private readonly routeDemandIds = new Set<string>();
@@ -322,6 +330,7 @@ export class DirectorySync {
   }
 
   dispose(): void {
+    this.isDisposed = true;
     this.stopObservingReplies?.();
     this.stopObservingReplies = null;
     this.cancelPendingWorkspaceDeltas();
@@ -431,7 +440,7 @@ export class DirectorySync {
         );
       }
     }
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations, this.cursors);
+    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations, this.savedCursors());
   }
 
   /**
@@ -554,7 +563,7 @@ export class DirectorySync {
     if (useSessionStore.getState().sessions[this.serverId]?.agents.has(agentId)) return;
     const token = this.agents.captureCache(agentId);
     const agent = await this.checkpoints.readAgent(this.serverId, agentId);
-    if (!agent) return;
+    if (!agent || this.isDisposed) return;
     const session = useSessionStore.getState().sessions[this.serverId];
     if (!session || session.agents.has(agentId)) return;
     this.agents.commitCachedAgent(token, agent);
@@ -575,7 +584,7 @@ export class DirectorySync {
     if (useSessionStore.getState().sessions[this.serverId]?.workspaces.has(workspaceId)) return;
     const revision = this.workspaceRevision;
     const cached = await this.checkpoints.readWorkspace(this.serverId, workspaceId);
-    if (!cached) return;
+    if (!cached || this.isDisposed) return;
     if (this.workspaceRevision !== revision) return;
     const session = useSessionStore.getState().sessions[this.serverId];
     if (!session) return;
@@ -591,7 +600,7 @@ export class DirectorySync {
     this.cacheLoad ??= (async () => {
       const revision = this.revision;
       const cached = await checkpoints.readDirectory(this.serverId);
-      if (this.cacheAccepted) return;
+      if (this.cacheAccepted || this.isDisposed) return;
       if (!useSessionStore.getState().sessions[this.serverId]) return;
       this.flushPendingWorkspaceDeltas();
       this.agents.commitCached(cached.agents);
@@ -600,11 +609,16 @@ export class DirectorySync {
         cached.projects.size > 0 ||
         (cached.checkpoint?.workspaces !== undefined && cached.checkpoint?.projects !== undefined);
       if (hasWorkspaceSnapshot) {
-        this.workspaces.commitCached(cached);
+        const gone = this.workspaces.commitCached(cached);
+        if (gone.length > 0) checkpoints.commitDirectoryMutations(this.serverId, gone);
       }
       if (this.revision === revision) this.cursors = cached.checkpoint ?? {};
       this.cacheAccepted = true;
-    })().finally(() => useSessionStore.getState().markCachedDirectoryRestored(this.serverId));
+      this.persistCheckpoint();
+    })().finally(() => {
+      if (this.isDisposed) return;
+      useSessionStore.getState().markCachedDirectoryRestored(this.serverId);
+    });
     return this.cacheLoad;
   }
 
@@ -630,10 +644,11 @@ export class DirectorySync {
   async fetchTimeline(
     agentId: string,
     request: Parameters<DaemonClient["fetchAgentTimeline"]>[1],
+    options?: TimelineReadOptions,
   ): Promise<Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>> {
     const { client } = this.requireOnline();
     const token = this.agents.captureTimeline(agentId);
-    const page = await fetchAgentTimelineOnce(client, agentId, request);
+    const page = await fetchAgentTimelineOnce(client, agentId, request, options);
     if (page.agent && this.agents.submitTimelineAgent(token, page.agent)) {
       this.revision += 1;
       this.persistCheckpoint();
@@ -1119,7 +1134,11 @@ export class DirectorySync {
   }
 
   private persistCheckpoint(): void {
-    this.checkpoints?.commitDirectoryMutations(this.serverId, [], this.cursors);
+    this.checkpoints?.commitDirectoryMutations(this.serverId, [], this.savedCursors());
+  }
+
+  private savedCursors(): DirectoryCheckpoint | undefined {
+    return this.cacheAccepted ? this.cursors : undefined;
   }
 
   private readWorkspaceState(): WorkspaceDirectorySnapshot {

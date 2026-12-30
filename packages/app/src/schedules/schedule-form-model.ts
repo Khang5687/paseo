@@ -1,3 +1,4 @@
+import equal from "fast-deep-equal";
 import type {
   AgentMode,
   AgentModelDefinition,
@@ -42,12 +43,22 @@ export interface ScheduleFormHost {
   supportsWorkspaceMultiplicity?: boolean;
 }
 
+/** What a new schedule starts with when he came from a chat (`schedule-start.ts`). */
+export interface ScheduleStart {
+  serverId: string;
+  cwd: string;
+  provider?: AgentProvider;
+  model?: string;
+  thinkingOptionId?: string;
+}
+
 export interface ScheduleFormSnapshot {
   mode: "create" | "edit";
   schedule?: ScheduleSummary & { serverId?: string; serverName?: string };
   hosts: readonly ScheduleFormHost[];
   defaults: {
     serverId?: string | null;
+    start?: ScheduleStart | null;
     projectTargets: readonly ScheduleProjectTarget[];
     preferences?: FormPreferences;
     timezone?: string;
@@ -128,6 +139,8 @@ export interface ScheduleFormState {
 
 export interface ScheduleFormModel {
   getState: () => ScheduleFormState;
+  /** Whether closing the form would lose words or a time he put in. */
+  hasTypedChanges: () => boolean;
   subscribe: (listener: () => void) => () => void;
   close: () => void;
   applyHosts: (hosts: readonly ScheduleFormHost[]) => void;
@@ -153,11 +166,24 @@ const DEFAULT_TIMEZONE = "UTC";
 
 type ThinkingOption = NonNullable<AgentModelDefinition["thinkingOptions"]>[number];
 
-function newAgentConfig(schedule: ScheduleFormSnapshot["schedule"]) {
+type NewAgentConfig = Extract<ScheduleSummary["target"], { type: "new-agent" }>["config"];
+
+function newAgentConfig(schedule: ScheduleFormSnapshot["schedule"]): NewAgentConfig | null {
   if (schedule?.target.type === "new-agent") {
     return schedule.target.config;
   }
   return null;
+}
+
+/** The project and model the form opens with: the edited schedule's, else those he came from. */
+function openingConfig(snapshot: ScheduleFormSnapshot): Partial<NewAgentConfig> | null {
+  return newAgentConfig(snapshot.schedule) ?? createStart(snapshot);
+}
+
+/** Null when its host is not one of the form's, so the form never opens on a host he cannot see. */
+function createStart(snapshot: ScheduleFormSnapshot): ScheduleStart | null {
+  const start = snapshot.mode === "create" ? snapshot.defaults.start : null;
+  return start && snapshot.hosts.some((host) => host.serverId === start.serverId) ? start : null;
 }
 
 function buildProjectOptionTestId(optionId: string): string {
@@ -377,7 +403,7 @@ function isSelectedModelValidForProviders(input: {
 function normalizeInitialValues(input: {
   snapshot: ScheduleFormSnapshot;
 }): FormInitialValues | undefined {
-  const config = newAgentConfig(input.snapshot.schedule);
+  const config = openingConfig(input.snapshot);
   if (!config) {
     return undefined;
   }
@@ -392,6 +418,10 @@ function normalizeInitialValues(input: {
 function resolveInitialServerId(snapshot: ScheduleFormSnapshot): string | null {
   if (snapshot.mode === "edit") {
     return snapshot.schedule?.serverId ?? snapshot.defaults.serverId ?? null;
+  }
+  const start = createStart(snapshot);
+  if (start) {
+    return start.serverId;
   }
   if (snapshot.defaults.serverId !== undefined) {
     return snapshot.defaults.serverId;
@@ -430,11 +460,11 @@ function buildProviderSnapshotRequest(input: {
 }
 
 function buildInitialProjectDisplay(input: {
-  config: ReturnType<typeof newAgentConfig>;
+  config: Partial<NewAgentConfig> | null;
   targets: readonly ScheduleProjectTarget[];
   selectedServerId: string | null;
 }): ScheduleFormDisplay | null {
-  if (!input.config) {
+  if (!input.config?.cwd) {
     return null;
   }
   return resolveProjectDisplay({
@@ -708,7 +738,7 @@ function updateDerivedState(input: {
 
 function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
   const selectedServerId = resolveInitialServerId(snapshot);
-  const config = newAgentConfig(snapshot.schedule);
+  const config = openingConfig(snapshot);
   const targetKind = resolveTargetKind(snapshot);
   const workingDir = config?.cwd ?? "";
   const selectedProjectTarget = resolveProjectTarget({
@@ -758,7 +788,10 @@ function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
     modeOptions: [],
     availableThinkingOptions: [],
     archiveOnFinish: config?.archiveOnFinish ?? true,
-    isolation: resolveInitialIsolation({ config, preferences: snapshot.defaults.preferences }),
+    isolation: resolveInitialIsolation({
+      config: newAgentConfig(snapshot.schedule),
+      preferences: snapshot.defaults.preferences,
+    }),
     effectiveIsolation: "local",
     submitArchiveOnFinish: undefined,
     submitIsolation: undefined,
@@ -915,18 +948,24 @@ function canonicalizeThinkingDrafts(
   }
 }
 
+/** What he puts in himself. The project and the model follow from defaults that load later. */
+function typedValues({ name, prompt, maxRuns, cadence }: ScheduleFormState) {
+  return { name, prompt, maxRuns, cadence };
+}
+
 export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormModel {
   const listeners = new Set<() => void>();
-  const initialValues = normalizeInitialValues({
+  const openingValues = normalizeInitialValues({
     snapshot,
   });
+  const start = createStart(snapshot);
   let closed = false;
   let hosts = snapshot.hosts;
   let projectTargets = snapshot.defaults.projectTargets;
   let preferences = snapshot.defaults.preferences ?? null;
   const thinkingDrafts = new Map<string, string>();
   seedThinkingDrafts(thinkingDrafts, preferences);
-  const initialAgentConfig = newAgentConfig(snapshot.schedule);
+  const initialAgentConfig = openingConfig(snapshot);
   if (
     initialAgentConfig?.provider &&
     initialAgentConfig.model &&
@@ -941,6 +980,12 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
   let userModified = { ...INITIAL_USER_MODIFIED, isolation: false };
   const timezone = snapshot.defaults.timezone ?? DEFAULT_TIMEZONE;
   let state = buildInitialState(snapshot);
+  const opened = typedValues(state);
+
+  /** A project on another computer may not have the model of the chat he came from. */
+  function initialValuesFor(serverId: string | null): FormInitialValues | undefined {
+    return start && start.serverId !== serverId ? undefined : openingValues;
+  }
 
   function publish(nextState: ScheduleFormState): void {
     if (closed) {
@@ -1009,7 +1054,7 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
     return resolveSnapshotSelection({
       state: resolved,
       snapshot,
-      initialValues,
+      initialValues: initialValuesFor(resolved.selectedServerId),
       preferences: preferencesForSnapshotResolution(snapshot, preferences),
       providerEntries,
       userModified,
@@ -1018,6 +1063,7 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
 
   return {
     getState: () => state,
+    hasTypedChanges: () => !equal(typedValues(state), opened),
     subscribe(listener) {
       if (closed) {
         return () => {};
@@ -1066,7 +1112,7 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
           ? resolveSnapshotSelection({
               state,
               snapshot,
-              initialValues,
+              initialValues: initialValuesFor(serverId),
               preferences: preferencesForSnapshotResolution(snapshot, preferences),
               providerEntries,
               userModified,

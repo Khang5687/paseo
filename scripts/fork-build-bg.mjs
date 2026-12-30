@@ -26,6 +26,7 @@ import {
   checkoutProblem,
   gitRoot,
   paseoCli,
+  scriptMessage,
 } from "./fork-build-lib.mjs";
 
 const argv = process.argv.slice(2);
@@ -187,10 +188,8 @@ async function runWorker() {
       ? readFileSync(summaryPath, "utf8")
       : readFileSync(stdoutPath, "utf8") || "(fork-build wrote no summary)";
   const messagePath = path.join(workerDir, "message.md");
-  writeFileSync(
-    messagePath,
-    buildMessage({ result, exitCode, summary, notifyId, prs, logDir: workerDir }),
-  );
+  const message = buildMessage({ result, exitCode, summary, notifyId, prs, logDir: workerDir });
+  writeFileSync(messagePath, scriptMessage(message));
   const sent = spawnSync(
     paseoCli(),
     ["send", notifyId, "--prompt-file", messagePath, "--no-wait"],

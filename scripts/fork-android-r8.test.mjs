@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
-import { jniClassNames, parseMapping, strippedJniClasses } from "./fork-android-r8.mjs";
+import {
+  jniClassNames,
+  JNI_LOOKUPS,
+  parseMapping,
+  strippedJniClasses,
+} from "./fork-android-r8.mjs";
+import {
+  assert as assertProperty,
+  constantFrom,
+  property,
+  record,
+  stringMatching,
+  uniqueArray,
+} from "./property-tests.mjs";
 
 // What libonnxruntime4j_jni.so holds: class names and JNI signatures among other strings.
 const library = Buffer.concat([
@@ -57,4 +72,45 @@ test("names each class R8 removed, renamed, or renamed members of", () => {
     "ai.onnxruntime.OrtException: renamed to Ae.k",
     "ai.onnxruntime.TensorInfo: removed",
   ]);
+});
+
+/** The packages whose classes the app's own R8 rules keep whole, under their own names. */
+function keptPackages() {
+  const module = path.join(import.meta.dirname, "..", "packages/expo-two-way-audio/android");
+  const [, rulesFile] = /consumerProguardFiles\s*\(?["']([^"']+)["']/.exec(
+    readFileSync(path.join(module, "build.gradle"), "utf8"),
+  ) ?? [null, null];
+  if (rulesFile === null) return [];
+  const rules = readFileSync(path.join(module, rulesFile), "utf8");
+  return [...rules.matchAll(/^-keep class ([\w.]+)\.\*\* \{ \*; \}$/gm)].map(([, name]) => name);
+}
+
+test("rule: every class the wake word's native code looks up by name keeps its name in the phone app", () => {
+  const name = stringMatching(/^([a-z]{1,5}\/){0,2}[A-Z][A-Za-z0-9]{0,8}(\$[A-Z][a-z]{0,5})?$/);
+  const kept = keptPackages();
+  const keepsClass = (className) => kept.some((folder) => className.startsWith(`${folder}.`));
+  // What R8 does to a class no rule keeps.
+  const lookedUp = record({ name, unkept: constantFrom("removed", "renamed", "members renamed") });
+  assertProperty(
+    property(
+      uniqueArray(lookedUp, { minLength: 1, maxLength: 6, selector: (c) => c.name }),
+      (all) => {
+        const [{ packagePath }] = JNI_LOOKUPS;
+        const strings = all.map((one, index) =>
+          index % 2 === 0 ? `${packagePath}${one.name}\0` : `(J)L${packagePath}${one.name};\0`,
+        );
+        const mapping = all.flatMap(({ name: file, unkept }) => {
+          const className = `${packagePath}${file}`.replaceAll("/", ".");
+          const isKept = keepsClass(className);
+          if (!isKept && unkept === "removed") return [];
+          const newName = !isKept && unkept === "renamed" ? "Ae.k" : className;
+          const newMember = !isKept && unkept === "members renamed" ? "c" : "nativeHandle";
+          return [`${className} -> ${newName}:`, `    long nativeHandle -> ${newMember}`];
+        });
+        const names = jniClassNames(Buffer.from(strings.join("")), packagePath);
+        assert.equal(names.length, all.length);
+        assert.deepEqual(strippedJniClasses(parseMapping(mapping.join("\n")), names), []);
+      },
+    ),
+  );
 });

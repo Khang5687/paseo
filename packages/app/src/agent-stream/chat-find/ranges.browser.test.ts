@@ -1,7 +1,14 @@
 import { afterEach, expect, it } from "vitest";
+import {
+  mountPromptRow,
+  pillsIn,
+  selectsExactly,
+  unmountPromptRows,
+} from "./prompt-row.browser-support";
 import { findMessageMatches, findRenderedMatches } from "./ranges.web";
 
 afterEach(() => {
+  unmountPromptRows();
   document.body.replaceChildren();
 });
 function content(html: string) {
@@ -48,6 +55,14 @@ it("finds each actual occurrence across inline formatting with original Unicode 
   expect(matches.map((range) => range.toString())).toEqual(["hello world", "hello world"]);
   expect(matches[0]!.startOffset).toBe(3);
   expect(matches[0]!.compareBoundaryPoints(Range.START_TO_START, matches[1]!)).toBe(-1);
+});
+it("marks accented words for a query typed without accents only when the host finds them too", () => {
+  const row = content('<div data-paseo-markdown-tag="p">Sửa <strong>đ</strong>ược lỗi</div>');
+  const marked = (query: string, anyAccent: boolean) =>
+    findRenderedMatches(row, query, { anyAccent }).map((range) => range.toString());
+  expect(marked("duoc loi", true)).toEqual(["được lỗi"]);
+  expect(marked("duoc loi", false)).toEqual([]);
+  expect(marked("được", true)).toEqual(["được"]);
 });
 it("ignores controls, keeps block boundaries, and preserves literal code punctuation", () => {
   const row = content(
@@ -144,4 +159,58 @@ it("ignores KaTeX MathML and annotations while keeping block math as a boundary"
   expect(findRenderedMatches(row, "after").map((range) => range.toString())).toEqual(["after"]);
   expect(findRenderedMatches(row, "fallbacknext")).toEqual([]);
   expect(findRenderedMatches(row, "after fallbacknext")).toEqual([]);
+});
+
+function promptRow(source: string, parent: HTMLElement = document.body) {
+  return mountPromptRow(parent, { messageId: "message-1", rowId: "message-1", source });
+}
+
+it.each(["docs/release", "release notes", "DOCS/RELEASE", '@"docs/'])(
+  "finds %s in the path a sent file pill abbreviates",
+  (query) => {
+    const { row } = promptRow('Read @"docs/release notes.md" today');
+
+    const matches = findRenderedMatches(row, query);
+
+    expect(matches).toHaveLength(1);
+    expect(selectsExactly(matches[0]!, pillsIn(row)[0]!)).toBe(true);
+  },
+);
+
+it("orders a sent prompt's matches among the rest of its message", () => {
+  const root = message("message-1", "needle before");
+  promptRow('@"needle/a.ts" then needle', root);
+  const after = root.appendChild(root.firstElementChild!.cloneNode(true) as HTMLElement);
+  after.querySelector('[data-message-text="true"]')!.textContent = "needle after";
+
+  const matches = findMessageMatches(root, "message-1", "needle");
+
+  expect(matches.map((range) => range.toString())).toEqual(["needle", "a.ts", "needle", "needle"]);
+  expect(selectsExactly(matches[1]!, pillsIn(root)[0]!)).toBe(true);
+});
+
+it("maps matches onto the elements a remounted row draws", () => {
+  const source = 'open @"docs/a.ts"';
+  const first = promptRow(source);
+  expect(findRenderedMatches(first.row, "docs")).toHaveLength(1);
+  first.unmount();
+  const second = promptRow(source);
+
+  const matches = findRenderedMatches(second.row, "docs");
+
+  expect(matches).toHaveLength(1);
+  expect(selectsExactly(matches[0]!, pillsIn(second.row)[0]!)).toBe(true);
+});
+
+it("counts matches that a collapsed preview clips away", () => {
+  const preview = document.body.appendChild(document.createElement("div"));
+  Object.assign(preview.style, { maxHeight: "20px", overflow: "hidden" });
+  const { row } = promptRow('first line\n\n\n\nlast @"docs/release/a.ts"', preview);
+
+  const matches = findRenderedMatches(row, "docs/release");
+
+  expect(matches).toHaveLength(1);
+  expect(matches[0]!.getBoundingClientRect().top).toBeGreaterThan(
+    preview.getBoundingClientRect().bottom,
+  );
 });

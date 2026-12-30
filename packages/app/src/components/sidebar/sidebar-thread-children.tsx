@@ -13,7 +13,7 @@ import { useCopyAgentId } from "@/hooks/use-copy-agent-id";
 import { SidebarThreadChildMenu } from "@/components/sidebar/sidebar-thread-child-menu";
 import type { SidebarWorkspaceMenuActions } from "@/components/sidebar/sidebar-workspace-menu";
 import { useChatRename } from "@/chat-menu/rename-chat";
-import { useOpenKebabMenuVisibility } from "@/components/sidebar/use-open-kebab-menu-visibility";
+import { useOpenKebabMenuVisibility } from "@/components/ui/use-open-kebab-menu-visibility";
 import { useArchiveSubagent } from "@/subagents/use-archive-subagent";
 import { SidebarWorkspaceIconButton } from "@/components/sidebar/sidebar-workspace-icon-button";
 import { renderCopyAgentIdIcon } from "@/components/sidebar/sidebar-workspace-copy-agent-id-button";
@@ -32,8 +32,14 @@ import { useArchiveFinishedThread } from "@/subagents/use-archive-finished";
 import { confirmArchive } from "@/utils/archive-confirm";
 import { SidebarThreadChildrenMenu } from "@/components/sidebar/sidebar-thread-children-menu";
 import { useSubagentRowPresentation } from "@/subagents/track";
-import { density } from "@/styles/density";
-import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
+import { bySizing } from "@/components/ui/control-geometry";
+import { sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
+import {
+  type SidebarSurfaceBackdrop,
+  type SidebarSurfaceBackdrops,
+  useSidebarSurfaceBackdrops,
+  useSidebarSurfaceStyles,
+} from "@/components/sidebar-surface";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { prepareWorkspaceTab } from "@/utils/workspace-navigation";
 import { useChatNoteBadge } from "@/notes/chat-badges-store";
@@ -211,6 +217,8 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
   const noteBadge = useChatNoteBadge(serverId, noteAgentIds);
   const copyAgentId = useCopyAgentId();
   const isTouch = useRevealsWithoutHover();
+  const surfaceBackdrops = useSidebarSurfaceBackdrops();
+  const surfaceStyles = useSidebarSurfaceStyles();
   const handleCopyAgentId = useCallback(() => {
     if (!noteAgentId) return;
     void copyAgentId(
@@ -247,10 +255,10 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
     ({ hovered = false, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.row,
       sidebarWorkspaceRowStyles.rowNested(indentLevel),
-      hovered && !pressed && styles.rowHovered,
+      hovered && !pressed && surfaceStyles.hover,
       pressed && styles.rowPressed,
     ],
-    [indentLevel],
+    [indentLevel, surfaceStyles.hover],
   );
 
   return (
@@ -269,7 +277,7 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
             <>
               <WorkspaceTabIcon
                 presentation={presentation}
-                backdrop={rowBackdrop(hovered, pressed)}
+                backdrop={rowBackdrop(surfaceBackdrops, hovered, pressed)}
               />
               <Text style={styles.label} numberOfLines={isTouch ? 2 : 1}>
                 {label}
@@ -306,40 +314,46 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
   );
 });
 
-function rowBackdrop(hovered = false, pressed: boolean): SidebarSurfaceBackdrop {
+function rowBackdrop(
+  sidebar: SidebarSurfaceBackdrops,
+  hovered = false,
+  pressed: boolean,
+): SidebarSurfaceBackdrop {
   if (pressed) return "surface2";
-  return hovered ? "surfaceSidebarHover" : "surfaceSidebar";
+  return hovered ? sidebar.hover : sidebar.base;
 }
 
-const styles = StyleSheet.create((theme) => ({
-  // Kept in step with the fold row in sidebar-group-toggle-row.tsx, which takes the workspace
-  // row's geometry; a child row is a shorter workspace row with an agent icon.
-  row: {
-    minHeight: density.rowHeight,
-    marginBottom: theme.spacing[0.5],
-    paddingVertical: theme.spacing[2],
-    paddingRight: theme.spacing[3],
-    borderRadius: theme.borderRadius.lg,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    userSelect: "none",
-  },
-  rowHovered: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
-  },
-  rowPressed: {
-    backgroundColor: theme.colors.surface2,
-  },
-  rowAction: {
-    marginLeft: "auto",
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  label: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    minWidth: 0,
-    flexShrink: 1,
-  },
-}));
+const styles = StyleSheet.create((theme) => {
+  const metrics = sidebarMetrics(theme.fontSize.base);
+  return {
+    // Kept in step with the fold row in sidebar-group-toggle-row.tsx, which takes the workspace
+    // row's geometry; a child row is a shorter workspace row with an agent icon.
+    row: {
+      minHeight: metrics.rowHeight,
+      marginBottom: metrics.itemGap,
+      paddingVertical: metrics.rowPadding,
+      paddingRight: theme.spacing[3],
+      borderRadius: theme.borderRadius.lg,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
+      userSelect: "none",
+    },
+    rowPressed: {
+      backgroundColor: theme.colors.surface2,
+    },
+    rowAction: {
+      marginLeft: "auto",
+      // The kebab's touch box is taller than the title line; without this it would grow the row.
+      marginVertical: bySizing({ touch: -6, pointer: 0 }),
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    label: {
+      color: theme.colors.foreground,
+      fontSize: theme.fontSize.base,
+      minWidth: 0,
+      flexShrink: 1,
+    },
+  };
+});

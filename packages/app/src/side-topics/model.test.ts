@@ -1,3 +1,13 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  nat,
+  oneof,
+  constant,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   applySideTopicChange,
@@ -24,6 +34,28 @@ function topic(overrides: Partial<SideTopic> & { id: string }): SideTopic {
     ...overrides,
   };
 }
+
+const entry = constantFrom(
+  { id: "e1", kind: "question", text: "q", at: "" } as const,
+  { id: "e2", kind: "answer", text: "a", at: "" } as const,
+);
+
+it("rule: a topic that is answering never says its copy is asleep", () => {
+  assertProperty(
+    property(
+      record({
+        copy: constantFrom("asleep" as const, "live" as const),
+        entries: array(entry, { maxLength: 5 }),
+        sourceTurnsSince: nat(9),
+        copyMadeAt: oneof(constant(null), constant("2026-12-11T10:00:00.000Z")),
+      }),
+      (fields) => {
+        const answering = topic({ id: "a", answering: true, ...fields });
+        expect(sideTopicAge(answering).kind).not.toBe("asleep");
+      },
+    ),
+  );
+});
 
 describe("applySideTopicChange", () => {
   it("never lets an older copy of a topic replace a newer one", () => {
@@ -73,27 +105,5 @@ describe("sideTopicAge", () => {
     expect(sideTopicAge(topic({ id: "a", entries, copy: "asleep", sourceTurnsSince: 3 }))).toEqual({
       kind: "asleep",
     });
-  });
-
-  it("rule: a topic that is answering never says its copy is asleep", () => {
-    const question = { id: "e1", kind: "question", text: "q", at: "" } as const;
-    const answer = { id: "e2", kind: "answer", text: "a", at: "" } as const;
-    for (const copy of ["asleep", "live"] as const) {
-      for (const entries of [[], [question], [question, answer, question]]) {
-        for (const sourceTurnsSince of [0, 1, 7]) {
-          for (const copyMadeAt of [null, "2026-12-11T10:00:00.000Z"]) {
-            const answering = topic({
-              id: "a",
-              answering: true,
-              copy,
-              entries,
-              sourceTurnsSince,
-              copyMadeAt,
-            });
-            expect(sideTopicAge(answering).kind).not.toBe("asleep");
-          }
-        }
-      }
-    }
   });
 });

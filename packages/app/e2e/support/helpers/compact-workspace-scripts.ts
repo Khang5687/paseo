@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { tapSettledRow } from "./sheet-layout";
 
 /** The compact ⋯ sheet. Its trigger shares "Workspace actions" with the sidebar row kebabs. */
 export function compactWorkspaceMenu(page: Page): Locator {
@@ -8,6 +9,16 @@ export function compactWorkspaceMenu(page: Page): Locator {
 export async function openCompactWorkspaceMenu(page: Page): Promise<void> {
   await page.getByTestId("workspace-header-menu-trigger").click();
   await expect(compactWorkspaceMenu(page)).toBeVisible({ timeout: 10_000 });
+}
+
+/** With one chat open the header has no tab switcher; its menu opens the next tab. */
+export async function openTabFromCompactMenu(
+  page: Page,
+  kind: "new-agent" | "new-terminal",
+): Promise<void> {
+  await openCompactWorkspaceMenu(page);
+  await tapSettledRow(page.getByTestId(`workspace-header-${kind}`));
+  await expect(compactWorkspaceMenu(page)).toHaveCount(0);
 }
 
 export function menuRow(page: Page, name: string | RegExp): Locator {

@@ -30,7 +30,8 @@ export interface PullRequestText {
  * commit/PR commands and asks this for the wording when the user left it blank.
  */
 export interface GitMetadataGenerator {
-  generateCommitMessage(cwd: string): Promise<string>;
+  /** `newFiles` names the only untracked files the commit takes. Omit it for all of them. */
+  generateCommitMessage(cwd: string, newFiles?: readonly string[]): Promise<string>;
   generatePullRequestText(cwd: string, baseRef?: string): Promise<PullRequestText>;
 }
 
@@ -148,10 +149,14 @@ export function createGitMetadataGenerator(deps: {
   }
 
   return {
-    async generateCommitMessage(cwd) {
+    async generateCommitMessage(cwd, newFiles) {
       const prompt = await buildPromptForDiff({
         cwd,
-        diffOptions: { mode: "uncommitted", includeStructured: true },
+        diffOptions: {
+          mode: "uncommitted",
+          includeStructured: true,
+          ...(newFiles ? { newFiles } : {}),
+        },
         maxPatchChars: MAX_COMMIT_PATCH_CHARS,
         contract: "Write a concise git commit message for the changes below.",
         styleConfigKey: "commitMessage",

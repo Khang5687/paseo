@@ -10,16 +10,25 @@ import type {
 } from "../../../speech-provider.js";
 import { Pcm16MonoResampler } from "../../../../agent/pcm16-resampler.js";
 import {
-  parsePcm16MonoWav,
-  parsePcmRateFromFormat,
+  DEFAULT_SILENCE_PEAK_THRESHOLD,
+  computePeakGain,
+  decodePcm16AudioInput,
   pcm16lePeakAbs,
   pcm16leToFloat32,
 } from "../../../audio.js";
+import { LIVE_STT_PIECE_MAX_SECONDS, LOCAL_STT_AUTO_COMMIT_SECONDS } from "../config.js";
 import { SherpaOfflineRecognizerEngine } from "./sherpa-offline-recognizer.js";
 
+export type SherpaParakeetEngine = Pick<
+  SherpaOfflineRecognizerEngine,
+  "sampleRate" | "createStream" | "acceptWaveform" | "recognizer"
+>;
+
 export interface SherpaParakeetSttConfig {
-  engine: SherpaOfflineRecognizerEngine;
+  engine: SherpaParakeetEngine;
   silencePeakThreshold?: number;
+  /** False decodes once per commit, with no text while the talk goes on. Default true. */
+  liveText?: boolean;
   /** One per live session; without it pieces are cut only by length. */
   createPauseDetector?: (params: { sampleRate: number; pauseSeconds: number }) => PauseDetector;
 }
@@ -52,7 +61,6 @@ const OPENING_PARTIAL_INTERVAL_MS = 300;
 const PAUSE_SECONDS = 0.3;
 const PAUSE_PIECE_MIN_SECONDS = 1;
 const PIECE_MIN_SECONDS = 15;
-const PIECE_MAX_SECONDS = 20;
 const QUIET_FRAME_SECONDS = 0.1;
 /**
  * A turn of 20 s or more is low confidence when the mean log probability of its words is under
@@ -63,7 +71,7 @@ const QUIET_FRAME_SECONDS = 0.1;
  * commands score lower (-0.06 to -0.47), so a shorter turn keeps the old rule: low confidence
  * only when there is no text.
  */
-const LONG_TURN_SECONDS = PIECE_MAX_SECONDS;
+const LONG_TURN_SECONDS = LIVE_STT_PIECE_MAX_SECONDS;
 const LONG_TURN_MIN_AVG_LOGPROB = -0.4;
 
 /** Byte offset of the quietest frame (lowest energy) between `fromSeconds` and `toSeconds`. */
@@ -191,15 +199,17 @@ function nextTurn(): Promise<void> {
 }
 
 export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
-  private readonly engine: SherpaOfflineRecognizerEngine;
+  private readonly engine: SherpaParakeetEngine;
   private readonly silencePeakThreshold: number;
+  private readonly liveText: boolean;
   private readonly createPauseDetector: SherpaParakeetSttConfig["createPauseDetector"];
   private readonly logger: pino.Logger;
   public readonly id = "local" as const;
 
   constructor(config: SherpaParakeetSttConfig, logger: pino.Logger) {
     this.engine = config.engine;
-    this.silencePeakThreshold = config.silencePeakThreshold ?? 300;
+    this.silencePeakThreshold = config.silencePeakThreshold ?? DEFAULT_SILENCE_PEAK_THRESHOLD;
+    this.liveText = config.liveText ?? true;
     this.createPauseDetector = config.createPauseDetector;
     this.logger = logger.child({ module: "speech", provider: "local", component: "parakeet-stt" });
   }
@@ -213,7 +223,7 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
     const logger = params.logger.child({ provider: "local", component: "parakeet-stt-session" });
     const requiredSampleRate = this.engine.sampleRate;
     const format = `audio/pcm;rate=${requiredSampleRate}`;
-    const pieceMaxBytes = PIECE_MAX_SECONDS * requiredSampleRate * 2;
+    const pieceMaxBytes = LIVE_STT_PIECE_MAX_SECONDS * requiredSampleRate * 2;
     const pausePieceMinBytes = PAUSE_PIECE_MIN_SECONDS * requiredSampleRate * 2;
     const longTurnBytes = LONG_TURN_SECONDS * requiredSampleRate * 2;
     const pauseDetector = this.openPauseDetector(requiredSampleRate, logger);
@@ -224,6 +234,11 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
     let decoding: Promise<void> = Promise.resolve();
 
     const queueDecode = (work: () => Promise<void>) => {
+      if (!this.liveText) {
+        // Decoded inside the commit request, whose time limit grows with the audio.
+        decoding = work();
+        return;
+      }
       decoding = decoding.then(nextTurn).then(work);
     };
 
@@ -253,7 +268,7 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
       const audio = takeAudio(current);
       const cut = atPause
         ? audio.length
-        : findQuietCut(audio, requiredSampleRate, PIECE_MIN_SECONDS, PIECE_MAX_SECONDS);
+        : findQuietCut(audio, requiredSampleRate, PIECE_MIN_SECONDS, LIVE_STT_PIECE_MAX_SECONDS);
       const rest = audio.subarray(cut);
       if (rest.length > 0) {
         current.chunks.push(rest);
@@ -292,17 +307,20 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
 
     return {
       requiredSampleRate,
+      preferredAutoCommitSeconds: LOCAL_STT_AUTO_COMMIT_SECONDS,
       async connect() {
         connected = true;
       },
-      appendPcm16(chunk: Buffer) {
+      appendPcm16: (chunk: Buffer) => {
         if (!connected) {
           emitter.emit("error", new Error("STT session not connected"));
           return;
         }
+        if (chunk.length === 0) return;
         segment.chunks.push(chunk);
         segment.bytes += chunk.length;
         segment.spokenBytes += chunk.length;
+        if (!this.liveText) return;
         const paused = pauseDetector?.accept(chunk) ?? false;
         if (segment.bytes >= pieceMaxBytes) {
           cutPiece(false);
@@ -335,6 +353,9 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
               tail.length > 0 || !hasPieces
                 ? await this.transcribeAudio(tail, format)
                 : { text: "", duration: 0 };
+            if (!connected) {
+              return;
+            }
             const transcript = joinPieces([...committed.pieceTexts, rt.text]);
             emitter.emit("transcript", {
               segmentId: committed.id,
@@ -355,6 +376,9 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
                   }),
             });
           } catch (err) {
+            if (!connected) {
+              return;
+            }
             emitter.emit("error", err);
           } finally {
             logger.debug(
@@ -393,19 +417,14 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
 
   public async transcribeAudio(audioBuffer: Buffer, format: string): Promise<TranscriptionResult> {
     const start = Date.now();
+    let { sampleRate: inputRate, pcm16 } = decodePcm16AudioInput(
+      audioBuffer,
+      format,
+      this.engine.sampleRate,
+    );
 
-    let inputRate: number;
-    let pcm16: Buffer;
-
-    if (format.toLowerCase().includes("audio/wav")) {
-      const parsed = parsePcm16MonoWav(audioBuffer);
-      inputRate = parsed.sampleRate;
-      pcm16 = parsed.pcm16;
-    } else if (format.toLowerCase().includes("audio/pcm")) {
-      inputRate = parsePcmRateFromFormat(format, this.engine.sampleRate) ?? this.engine.sampleRate;
-      pcm16 = audioBuffer;
-    } else {
-      throw new Error(`Unsupported audio format for sherpa Parakeet STT: ${format}`);
+    if (pcm16.length === 0) {
+      return { text: "", duration: Date.now() - start, isLowConfidence: true };
     }
 
     const peak = pcm16lePeakAbs(pcm16);
@@ -420,12 +439,9 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
       inputRate = this.engine.sampleRate;
     }
 
-    const peakForModel = pcm16lePeakAbs(pcmForModel);
-    const peakFloat = peakForModel / 32768.0;
-    const targetPeak = 0.6;
-    const maxGain = 50;
-    const gain =
-      peakFloat > 0 && peakFloat < targetPeak ? Math.min(maxGain, targetPeak / peakFloat) : 1;
+    const gain = computePeakGain(pcmForModel, {
+      silencePeakThreshold: this.silencePeakThreshold,
+    });
 
     const stream = this.engine.createStream();
     try {

@@ -2,7 +2,8 @@ import { useState, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode
 import { Text, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import EyeOff from "lucide-react-native/icons/eye-off";
+import type { AgentMessage, OwnerRelay } from "@getpaseo/protocol/agent-message";
 import { HostAccountAvatar } from "@/accounts";
 import { Button } from "@/components/ui/button";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
@@ -13,65 +14,151 @@ import type { ResolvedAuthor } from "@/types/stream";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { isNative } from "@/constants/platform";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
+import { readCurrentViewportSnapshot } from "@/shell-layout/viewport-context";
+import { applyOrDeferLayoutUpdate, useLayoutCommitDeferral } from "@/utils/layout-commit-deferral";
 import { useUserMessageExpanded } from "./expansion-context";
+import {
+  buildPreviewOverflowCacheKey,
+  rememberMessagePreviewOverflow,
+  resolveInitialMessagePreviewOverflow,
+  resolveUserMessageTextWidth,
+  USER_MESSAGE_COLLAPSED_HEIGHT,
+  USER_MESSAGE_PREVIEW_HEIGHT,
+} from "./preview-height";
 
-const PREVIEW_HEIGHT = 240;
-// Show more and show less sit under the text they open and close.
-const TRIGGER_BELOW_CONTENT = { triggerEdge: "bottom" } as const;
+// Show less is pressed at the end of the text: the rows below it stay put. Show more is pressed
+// while reading the start, so opening keeps the default, the top of the message.
+const CLOSE_AT_BOTTOM = { triggerEdge: "bottom" } as const;
 // Native View still clips with "scroll", but Yoga measures its children without
 // the height cap. "hidden" caps the measured body too, hiding the expand control.
 const previewStyle: ViewStyle = {
-  maxHeight: PREVIEW_HEIGHT,
+  maxHeight: USER_MESSAGE_COLLAPSED_HEIGHT,
   overflow: isNative ? "scroll" : "hidden",
 };
 
+function resolveMessagePreviewSeed(
+  itemId: string,
+  text: string | undefined,
+  hasAttachments: boolean,
+): { cacheKey: string | null; resetKey: string; initialOverflowing: boolean } {
+  if (text === undefined && !hasAttachments) {
+    return { cacheKey: null, resetKey: itemId, initialOverflowing: false };
+  }
+  const viewport = readCurrentViewportSnapshot();
+  const textWidth = resolveUserMessageTextWidth(viewport.width);
+  const resolvedText = text ?? "";
+  const cacheKey = buildPreviewOverflowCacheKey({
+    itemId,
+    textLength: resolvedText.length,
+    hasAttachments,
+    textWidth,
+    fontScale: viewport.fontScale,
+  });
+  const initialOverflowing = resolveInitialMessagePreviewOverflow({
+    cacheKey,
+    text: resolvedText,
+    hasAttachments,
+    textWidth,
+    fontScale: viewport.fontScale,
+  });
+  return { cacheKey, resetKey: cacheKey, initialOverflowing };
+}
+
 /** Caps a long message at the preview height, with a control to read the rest. */
-export function MessagePreview({ itemId, children }: { itemId: string; children: ReactNode }) {
+export function MessagePreview({
+  itemId,
+  text,
+  hasAttachments = false,
+  children,
+}: {
+  itemId: string;
+  /** Optional plain-text prompt content used to decide initial overflow before layout. */
+  text?: string;
+  /** Whether an attachment row renders above the text inside the preview body. */
+  hasAttachments?: boolean;
+  children: ReactNode;
+}) {
   const { t } = useTranslation();
   const { expanded, toggle: toggleExpanded } = useUserMessageExpanded(itemId);
   const bodyRef = useRef<View>(null);
-  const [overflowing, setOverflowing] = useState(false);
+  const { cacheKey, resetKey, initialOverflowing } = resolveMessagePreviewSeed(
+    itemId,
+    text,
+    hasAttachments,
+  );
+  const [overflowState, setOverflowState] = useState(() => ({
+    key: resetKey,
+    overflowing: initialOverflowing,
+  }));
+  if (overflowState.key !== resetKey) {
+    setOverflowState({ key: resetKey, overflowing: initialOverflowing });
+  }
+  const overflowing =
+    overflowState.key === resetKey ? overflowState.overflowing : initialOverflowing;
+  const overflowingRef = useRef(overflowing);
+  overflowingRef.current = overflowing;
+  const deferral = useLayoutCommitDeferral();
   // A hidden panel lays out at zero height, which says nothing about the message.
-  const applyBodyHeight = useCallback((height: number) => {
-    if (height > 0) setOverflowing(height > PREVIEW_HEIGHT);
-  }, []);
-  // Measure in the commit that mounts the body: an update from a layout effect paints with it, so
-  // the first frame already shows the fade and the control. `onLayout` only lands after paint.
+  const applyBodyHeight = useCallback(
+    (height: number, fromLayoutEffect = false): (() => void) | undefined => {
+      if (height <= 0) return undefined;
+      const nextOverflowing = height > USER_MESSAGE_PREVIEW_HEIGHT;
+      if (cacheKey) {
+        rememberMessagePreviewOverflow(cacheKey, nextOverflowing);
+      }
+      if (nextOverflowing === overflowingRef.current) return undefined;
+      if (fromLayoutEffect) {
+        return applyOrDeferLayoutUpdate(deferral, () => {
+          overflowingRef.current = nextOverflowing;
+          setOverflowState({ key: resetKey, overflowing: nextOverflowing });
+        });
+      }
+      overflowingRef.current = nextOverflowing;
+      setOverflowState({ key: resetKey, overflowing: nextOverflowing });
+      return undefined;
+    },
+    [cacheKey, deferral, resetKey],
+  );
+  // Measure in the commit that mounts the body: when the render-time estimate/cache already matches
+  // the real height, no state update fires (zero SyncLane split leak and zero flash). Otherwise
+  // `useLayoutEffect` corrects it synchronously outside split switches or defers borderline misses.
   useLayoutEffect(() => {
-    applyBodyHeight(bodyRef.current!.getBoundingClientRect().height);
+    return applyBodyHeight(bodyRef.current!.getBoundingClientRect().height, true);
   }, [applyBodyHeight]);
   const measure = useCallback(
-    (event: LayoutChangeEvent) => applyBodyHeight(event.nativeEvent.layout.height),
+    (event: LayoutChangeEvent) => {
+      applyBodyHeight(event.nativeEvent.layout.height, false);
+    },
     [applyBodyHeight],
   );
   const hold = useDisclosureHold();
   const toggle = useCallback(
-    () => hold(toggleExpanded, TRIGGER_BELOW_CONTENT),
-    [hold, toggleExpanded],
+    () => hold(toggleExpanded, expanded ? CLOSE_AT_BOTTOM : undefined),
+    [expanded, hold, toggleExpanded],
   );
   const accessibilityState = useMemo(() => ({ expanded }), [expanded]);
   return (
-    <>
-      <View style={!expanded && previewStyle}>
-        <View ref={bodyRef} style={styles.body} onLayout={measure}>
-          {children}
-        </View>
-        {overflowing && !expanded ? (
-          <EdgeFade edge="bottom" solidFraction={0} backdrop="surface3" style={styles.fade} />
-        ) : null}
+    <View style={!expanded && previewStyle}>
+      <View ref={bodyRef} style={styles.body} onLayout={measure}>
+        {children}
       </View>
       {overflowing ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          style={[styles.toggle, expanded && styles.expandedToggle]}
-          accessibilityState={accessibilityState}
-          onPress={toggle}
-        >
-          {t(expanded ? "turnSummary.showLess" : "turnSummary.showMore")}
-        </Button>
+        <View style={!expanded && styles.collapsedControl} testID="user-message-preview-control">
+          {!expanded ? (
+            <EdgeFade edge="bottom" solidFraction={0} backdrop="surface3" style={styles.fade} />
+          ) : null}
+          <Button
+            variant="ghost"
+            size="sm"
+            style={[styles.toggle, expanded && styles.expandedToggle]}
+            accessibilityState={accessibilityState}
+            onPress={toggle}
+          >
+            {t(expanded ? "turnSummary.showLess" : "turnSummary.showMore")}
+          </Button>
+        </View>
       ) : null}
-    </>
+    </View>
   );
 }
 
@@ -113,6 +200,43 @@ export function MessageSender({
       {senderName
         ? t("turnSummary.sentBy", { name: senderName })
         : t("turnSummary.sentByAnotherAgent")}
+    </Button>
+  );
+}
+
+const renderRelayIcon = (color: string) => <EyeOff size={14} color={color} />;
+
+/**
+ * The line under a message a hidden chat passed on for the owner (docs/hidden-chats.md). Only the
+ * owner's app gets the chat behind it; one that is gone, or on another host, has no name here.
+ */
+export function MessageRelay({ relay, serverId }: { relay: OwnerRelay; serverId?: string }) {
+  const { t } = useTranslation();
+  const { agentId } = relay;
+  const title = useSessionStore((state) => {
+    const session = serverId ? state.sessions[serverId] : undefined;
+    if (!session || !agentId) return null;
+    const chat = session.agents.get(agentId) ?? session.agentDetails.get(agentId);
+    return chat ? (chat.title ?? "") : null;
+  });
+  const openChat = useCallback(() => {
+    if (serverId && agentId) navigateToAgent({ serverId, agentId });
+  }, [agentId, serverId]);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      leftIcon={renderRelayIcon}
+      style={title === null ? styles.relayWithoutChat : styles.sender}
+      textStyle={styles.senderText}
+      numberOfLines={1}
+      disabled={title === null}
+      onPress={openChat}
+      testID="user-message-relay"
+    >
+      {title === null
+        ? t("hiddenChats.relayedByUnknown")
+        : t("hiddenChats.relayedBy", { name: title }).trim()}
     </Button>
   );
 }
@@ -165,7 +289,17 @@ const styles = StyleSheet.create((theme) => ({
   },
   sender: { paddingRight: 0, borderRightWidth: 0, maxWidth: "100%" },
   senderText: { flexShrink: 1 },
+  // Nothing to open, but still a line to read: a disabled button fades it too far.
+  relayWithoutChat: { paddingRight: 0, borderRightWidth: 0, maxWidth: "100%", opacity: 1 },
   toggle: { alignSelf: "flex-start", paddingHorizontal: 0, minHeight: 0, borderWidth: 0 },
   expandedToggle: { marginTop: theme.spacing[2] },
-  fade: { position: "absolute", bottom: 0, left: 0, right: 0, height: theme.spacing[12] },
+  // Let the body alone size the row. Measuring overflow only changes what paints at its foot.
+  collapsedControl: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: theme.colors.surface3,
+  },
+  fade: { position: "absolute", bottom: "100%", left: 0, right: 0, height: theme.spacing[12] },
 }));

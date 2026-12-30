@@ -148,6 +148,13 @@ function isUploadedImageAttachment(
   return attachment.type === "uploaded_file" && attachment.role === "image";
 }
 
+export function carriesPictures(input: {
+  images?: readonly unknown[];
+  attachments?: readonly AgentAttachment[];
+}): boolean {
+  return Boolean(input.images?.length || input.attachments?.some(isUploadedImageAttachment));
+}
+
 /**
  * The prompt for a request. Pasted base64 images are saved as uploaded files first (see
  * saveInlineImages), so history records name a file instead of its bytes. Every uploaded image

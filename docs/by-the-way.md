@@ -16,14 +16,17 @@ Fork-only: it needs the `sideTopics` host feature (`server_info.features.sideTop
   `✕` offers Undo for 6 seconds. The host deletes the topic only when that offer is gone
   (`side-topics/close-with-undo.ts`), so an app that dies in between keeps the topic, and another
   device still shows it until then.
-- **Chat menu.** `By the way`, under Pause in every [chat menu](menus.md#the-chat-menu), with the
+- **Chat menu.** `By the way`, under Pause in every [chat menu](design.md#the-chat-menu), with the
   number of topics and a dot while an answer is unread (`side-topics/menu-item.tsx`). It is there
   with no topics too, and opens the empty panel. From another chat's sidebar menu it goes to that
   chat first.
 - **Chip.** The panel's icon and `By the way · N topics` above the message box, with a dot while an
   answer is unread (`side-topics/chip.tsx`). It shows only when the chat has topics. While an answer
-  is unread it is the first pill of the row: on a phone one long questions pill fills the row, and
-  the chip after it is scrolled out of sight.
+  is unread only his queued messages stand before it: on a phone the pills that ask for him fill the
+  row, and the chip after them is scrolled out of sight. Read, it stands after the running work. On a
+  phone it says `By the way · N` while other pills share the row.
+- **The cursor.** With a mouse or trackpad every way in puts it in the reply box. On a phone the
+  keyboard would cover the topic, so there it waits for a tap.
 - **`/btw`.** `/btw <question>` starts a topic and opens the panel on it; `/btw` alone opens the
   panel. It is a client command (`client-slash-commands/index.ts`, `takesArgument`), so the agent
   never sees it.

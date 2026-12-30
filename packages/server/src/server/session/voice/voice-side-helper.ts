@@ -12,7 +12,6 @@ import type pino from "pino";
 import { curateAgentActivity } from "../../agent/activity-curator.js";
 import type { AgentManager } from "../../agent/agent-manager.js";
 import type { AgentRunResult, AgentTimelineItem, AgentUsage } from "../../agent/agent-sdk-types.js";
-import { selectItemsByProjectedLimit } from "../../agent/timeline-projection.js";
 import type { VoiceChat, VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { similarity, spokenNameScore, wordsOf } from "@getpaseo/protocol/voice/chat-match";
 import {
@@ -211,6 +210,8 @@ export interface SideHelperAgentState {
   status: string;
   requiresAttention?: boolean;
   attentionReason?: "finished" | "error" | "permission" | null;
+  /** On hold (docs/pause.md): the chat waits for nothing from the owner until it is resumed. */
+  pausedBy?: string;
   openQuestions?: Array<{ label: string | null; title: string; hold?: { reason: string } }>;
   pendingPermissions: Array<
     Pick<AgentPermissionRequest, "kind" | "name" | "title" | "input" | "detail">
@@ -233,6 +234,7 @@ function describeRequest(
 }
 
 function waitingReason(agent: SideHelperAgentState): string | null {
+  if (agent.pausedBy) return null;
   const reasons: string[] = [];
   for (const request of agent.pendingPermissions) {
     reasons.push(describeRequest(request));
@@ -250,6 +252,7 @@ function waitingReason(agent: SideHelperAgentState): string | null {
 // "3 questions: after the demo page". Voice says how many wait for later and why, so "anything
 // for me?" does not stay silent about questions that are coming back.
 function heldSummary(agent: SideHelperAgentState): string | null {
+  if (agent.pausedBy) return null;
   const held = (agent.openQuestions ?? []).filter(isQuestionHeld);
   if (held.length === 0) return null;
   const reasons = [...new Set(held.flatMap((question) => question.hold?.reason || []))];
@@ -292,12 +295,7 @@ export interface SideHelperTimeline {
 
 /** The last messages of a chat, oldest first, each entry cut to a few hundred characters. */
 export function curateSideHelperTimeline(timeline: readonly AgentTimelineItem[]): string {
-  const { items } = selectItemsByProjectedLimit({
-    items: timeline,
-    direction: "tail",
-    limit: TIMELINE_ITEMS,
-  });
-  return curateAgentActivity(items, {
+  return curateAgentActivity(timeline.slice(-TIMELINE_ITEMS), {
     labelAssistantMessages: true,
     includeKinds: ["user_message", "assistant_message", "tool_call", "error"],
   })
@@ -590,8 +588,8 @@ export interface VoiceSideHelperDeps {
     agents: HelperAgentState[];
     workspaces?: HelperWorkspace[];
   }>;
-  /** A chat's timeline; loads the chat's history when it is not loaded. */
-  loadTimeline(agentId: string): Promise<readonly AgentTimelineItem[]>;
+  /** The newest `limit` items of a chat, oldest first; loads the chat's history when it is not loaded. */
+  loadTimeline(agentId: string, limit: number): Promise<readonly AgentTimelineItem[]>;
   /** The configured model, read at every question so a settings change applies at once. */
   model(): string | undefined;
   /** An empty folder the hidden agent starts in. */
@@ -624,10 +622,12 @@ export function createVoiceSideHelper(deps: VoiceSideHelperDeps) {
     }
     const timelines = await Promise.all(
       targets.map(async ({ project, chat, isCurrent }) => {
-        const timeline = await deps.loadTimeline(chat.agentId).catch((error: unknown) => {
-          deps.logger.warn({ err: error, agentId: chat.agentId }, "Voice helper: no timeline");
-          return [];
-        });
+        const timeline = await deps
+          .loadTimeline(chat.agentId, TIMELINE_ITEMS)
+          .catch((error: unknown) => {
+            deps.logger.warn({ err: error, agentId: chat.agentId }, "Voice helper: no timeline");
+            return [];
+          });
         return {
           projectName: project.name,
           title: chat.title,

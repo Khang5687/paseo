@@ -34,11 +34,14 @@ export function AttachFilesButton({
   client,
   files,
   onAdd,
+  about,
   testID,
 }: {
   client: DaemonClient | null;
   files: readonly AnswerFile[];
   onAdd: (files: AnswerFile[]) => void;
+  /** What the files go with, for a screen reader: a list shows this button once per question. */
+  about?: string;
   testID: string;
 }): ReactElement {
   const { t } = useTranslation();
@@ -73,7 +76,7 @@ export function AttachFilesButton({
       loading={uploading}
       disabled={!client || files.length >= MAX_ANSWER_FILES}
       onPress={handlePress}
-      accessibilityLabel={t("questions.attach")}
+      accessibilityLabel={about ? `${t("questions.attach")}: ${about}` : t("questions.attach")}
       testID={testID}
     >
       {files.length > 0 ? String(files.length) : t("questions.attach")}

@@ -3,7 +3,7 @@ import type { NeedsYouChat } from "@/needs-you/model";
 import { useNeedsYouChats } from "@/needs-you/use-needs-you";
 import { saveQuestionAnswer } from "@/questions/answer-store";
 import { findClosedQuestion, isAskedAgain, keepClosedQuestions } from "./closed-question";
-import { hideSentQuestions, listBoardQuestions } from "./model";
+import { hideSentQuestions, isClosingSent, listBoardQuestions, type SentQuestions } from "./model";
 import {
   addClosedQuestion,
   dropClosedQuestion,
@@ -24,15 +24,17 @@ export function useBoardChats(): NeedsYouChat[] {
   return useKeepTypedQuestion(live, sent);
 }
 
-/** What a SEND left behind goes once the host closes the question, so neither set grows. */
-function useForgetClosed(waiting: readonly NeedsYouChat[], sent: ReadonlySet<string>): void {
+/** What a SEND left behind goes once the host is done with it, so neither list grows. */
+function useForgetClosed(waiting: readonly NeedsYouChat[], sent: SentQuestions): void {
   const failures = useBoardPlace((state) => state.sendFailures);
   useEffect(() => {
     const failed = Object.entries(failures);
     if (sent.size === 0 && failed.length === 0) return;
     const open = new Set(waiting.flatMap((chat) => listBoardQuestions(chat).map((q) => q.key)));
-    const stillOpen = [...sent].filter((key) => open.has(key));
-    if (stillOpen.length !== sent.size) setBoardSent(new Set(stillOpen));
+    const stillOpen = [...sent].filter(
+      ([key, to]) => open.has(key) || waiting.some((chat) => isClosingSent(chat, to)),
+    );
+    if (stillOpen.length !== sent.size) setBoardSent(new Map(stillOpen));
     const stillFailed = failed.filter(
       ([, { questions }]) => questions.length === 0 || questions.some((key) => open.has(key)),
     );
@@ -40,7 +42,7 @@ function useForgetClosed(waiting: readonly NeedsYouChat[], sent: ReadonlySet<str
   }, [failures, sent, waiting]);
 }
 
-function useKeepTypedQuestion(live: NeedsYouChat[], sent: ReadonlySet<string>): NeedsYouChat[] {
+function useKeepTypedQuestion(live: NeedsYouChat[], sent: SentQuestions): NeedsYouChat[] {
   const typedKey = useBoardPlace((state) => state.typedIn?.key ?? null);
   const kept = useBoardPlace((state) => state.closedQuestions);
   const shown = useRef<readonly NeedsYouChat[]>(live);

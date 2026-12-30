@@ -1,18 +1,19 @@
 import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { Buffer } from "buffer";
 import { AppState } from "react-native";
-import { isNative } from "@/constants/platform";
+import { getIsElectron, isNative } from "@/constants/platform";
 import { observeOpenWorkspaceAgentIds } from "@/stores/workspace-layout-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useClientActivity } from "@/hooks/use-client-activity";
 import { useAppVisible } from "@/hooks/use-app-visible";
+import { isGettingReady, isUnattended, useIsGettingReady } from "@/ready-at-push";
 import { startPushNotifications } from "@/push-notifications";
 import { startFileDeviceRegistration } from "@/send-to/register";
 import { useSendToStore } from "@/send-to/store";
 import {
   createSetAgentInitializing,
-  refreshAgentInitializationTimeout,
+  fetchWithAgentInitialization,
 } from "@/hooks/use-agent-initialization";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { requestTimelineReplacement } from "@/timeline/timeline-replacement";
@@ -33,21 +34,14 @@ import { useHostFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useVoiceAudioEngineOptional, useVoiceRuntimeOptional } from "@/contexts/voice-context";
 import type { AudioPlaybackSource } from "@/audio";
-import {
-  selectAgentTimelineState,
-  toDaemonServerInfo,
-  useSessionStore,
-} from "@/stores/session-store";
+import { runAfterActiveSwitch } from "@/mobile-panels/switch-activity";
+import { toDaemonServerInfo, useSessionStore } from "@/stores/session-store";
+import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
+import { answerScreenChecks } from "@/desktop/electron/screen-check";
 import { sendOsNotification } from "@/utils/os-notifications";
 import { noteNotificationData } from "@/notes/notification";
 import { getIsAppVisible } from "@/utils/app-visibility";
 import { isVoiceActiveElsewhereError } from "@/voice/voice-start-error";
-import {
-  getInitKey,
-  getInitDeferred,
-  createInitDeferred,
-  rejectInitDeferred,
-} from "@/utils/agent-initialization";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -186,6 +180,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const audioOutputBuffersRef = useRef<Map<string, BufferedAudioChunk[]>>(new Map());
   const activeAudioGroupsRef = useRef<Set<string>>(new Set());
   const isAppVisible = useAppVisible();
+  const isReadying = useIsGettingReady(serverId);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
@@ -198,14 +193,22 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   }, []);
 
   useEffect(() => {
-    viewedTimelineSyncRef.current?.setActive(isAppVisible);
-  }, [isAppVisible]);
+    viewedTimelineSyncRef.current?.setActive(isAppVisible || isReadying);
+  }, [isAppVisible, isReadying]);
+
+  // COMPAT(timelineStoredOnly): added after v0.22.4, remove gate after 2027-06-26.
+  const canReadAhead = useHostFeature(serverId, "timelineStoredOnly");
+  useEffect(() => {
+    if (!canReadAhead || !isConnected || !isAppVisible) return undefined;
+    return getHostRuntimeStore().readTimelinesAhead(serverId);
+  }, [canReadAhead, isAppVisible, isConnected, serverId]);
 
   // Client activity tracking (heartbeat, push token registration)
   useClientActivity({
     client,
     focusedAgentId,
     focusedTerminalId,
+    isUnattended,
   });
   useEffect(
     () => startPushNotifications({ client, serverId, queryClient }),
@@ -219,6 +222,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       timestamp: string;
       notification?: AgentAttentionNotificationPayload;
     }) => {
+      // An older host leaves the words of the notification to the chat's last reply here.
+      viewedTimelineSyncRef.current?.flushStreamAgent(params.agentId);
       deliverAgentAttentionOsNotification({
         serverId,
         params,
@@ -342,7 +347,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const setAgentInitializing = createSetAgentInitializing(serverId, setInitializingAgents);
     const onStream = (message: SessionOutboundMessage) => {
       if (message.type !== "agent_stream") return;
-      const { agentId, event, timestamp, seq, epoch } = message.payload;
+      const { agentId, event, timestamp, seq, seqStart, epoch } = message.payload;
       if (
         event.type === "turn_started" ||
         event.type === "turn_completed" ||
@@ -351,7 +356,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       ) {
         voiceRuntime?.onTurnEvent(serverId, agentId, event.type);
       }
-      sync.applyStreamEvent(agentId, { event, seq, epoch, timestamp: new Date(timestamp) });
+      sync.applyStreamEvent(agentId, {
+        event,
+        seq,
+        seqStart,
+        epoch,
+        timestamp: new Date(timestamp),
+      });
 
       // NOTE: We don't update lastActivityAt on every stream event to prevent
       // cascading rerenders. The agent_update handler updates agent.lastActivityAt
@@ -380,6 +391,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     };
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
+      afterPaint: afterPaintScheduler,
+      whenRevealed: runAfterActiveSwitch,
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
       observe: (agentIds, cursors) => {
@@ -394,50 +407,22 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         });
         return observation;
       },
-      readCursor: (agentId) => {
-        const timeline = selectAgentTimelineState(
-          useSessionStore.getState().sessions[serverId],
+      fetchPage: (agentId, request, options) =>
+        fetchWithAgentInitialization({
+          serverId,
           agentId,
-        );
-        return timeline.status === "synced" && timeline.range
-          ? { epoch: timeline.range.epoch, endSeq: timeline.range.endSeq }
-          : undefined;
-      },
-      fetchPage: async (agentId, request, options) => {
-        const session = useSessionStore.getState().sessions[serverId];
-        const initKey = getInitKey(serverId, agentId);
-        const shouldInitialize = selectAgentTimelineState(session, agentId).status !== "synced";
-        if (shouldInitialize) {
-          if (!getInitDeferred(initKey)) {
-            const deferred = createInitDeferred(initKey, request.direction ?? "tail");
-            void deferred.promise.catch(() => undefined);
-          }
-          refreshAgentInitializationTimeout({
-            key: initKey,
-            agentId,
-            setAgentInitializing,
-          });
-          setAgentInitializing(agentId, true);
-        }
-        try {
-          const { page, outcome } = await getHostRuntimeStore().fetchAgentTimelinePage(
-            serverId,
-            agentId,
-            request,
-            options,
-          );
-          if (shouldInitialize && getInitDeferred(initKey)) {
-            refreshAgentInitializationTimeout({ key: initKey, agentId, setAgentInitializing });
-          }
-          return { hasNewer: page.hasNewer, endCursor: page.endCursor, outcome };
-        } catch (error) {
-          if (shouldInitialize) {
-            setAgentInitializing(agentId, false);
-            rejectInitDeferred(initKey, error instanceof Error ? error : new Error(String(error)));
-          }
-          throw error;
-        }
-      },
+          direction: request.direction,
+          setAgentInitializing,
+          fetch: async () => {
+            const { page, outcome } = await getHostRuntimeStore().fetchAgentTimelinePage(
+              serverId,
+              agentId,
+              request,
+              options,
+            );
+            return { hasNewer: page.hasNewer, endCursor: page.endCursor, outcome };
+          },
+        }),
       fetchLatestTail: async (agentId) => {
         await getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelineTailFetch());
       },
@@ -447,7 +432,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     });
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
-    sync.setActive(getIsAppVisible(appStateRef.current));
+    sync.setActive(getIsAppVisible(appStateRef.current) || isGettingReady(serverId));
     // An online client replacement leaves isConnected unchanged, so seed each new owner.
     sync.setConnected(client.getConnectionState().status === "connected");
     const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>
@@ -464,9 +449,15 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
   }, [client, serverId, setInitializingAgents, setViewedTimelineSync, voiceRuntime]);
 
-  useEffect(() => {
-    viewedTimelineSyncRef.current?.setConnected(isConnected);
-  }, [isConnected]);
+  // Straight from the client: a sign-in draws the whole app again, and the question for the chat on
+  // screen would wait behind that.
+  useEffect(
+    () =>
+      client.subscribeConnectionStatus(({ status }) =>
+        viewedTimelineSyncRef.current?.setConnected(status === "connected"),
+      ),
+    [client],
+  );
 
   // Fired notes ride their own feed: hosts that predate notes reject the unknown event name,
   // which would break the main feed below.
@@ -524,6 +515,16 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         .catch((error) => console.warn("[Session] Failed to release send-to feed", error));
     };
   }, [client, serverId, supportsSendToDevice]);
+
+  // The host asks the desktop app whether the computer is locked. Hosts that predate it reject the
+  // unknown event name, so this feed is separate too.
+  const supportsScreenCheck = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.screenCheck === true,
+  );
+  useEffect(() => {
+    if (!supportsScreenCheck || !getIsElectron()) return;
+    return answerScreenChecks(client);
+  }, [client, supportsScreenCheck]);
 
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {

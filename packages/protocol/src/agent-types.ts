@@ -8,6 +8,7 @@ import type {
   UserMessageAuthorSchema,
 } from "./messages.js";
 import type { ProviderInstanceSettingsSnapshot } from "./provider-config.js";
+import type { CommandEnd } from "./run-tells/schemas.js";
 import type { z } from "zod";
 
 export type AgentProvider = string;
@@ -157,8 +158,13 @@ export interface ProviderSnapshotEntry {
   launchWrap?: boolean;
   /** User-picked model IDs, in display order. Pickers show these first and fold the rest. */
   shownModels?: string[];
-  /** Absent when the provider declares no instance settings. */
+  /**
+   * Settings schema, non-secret values and secret presence for provider instances.
+   * Absent when the provider declares no instance settings.
+   */
   instanceSettings?: ProviderInstanceSettingsSnapshot;
+  /** A line to paste into a terminal on the host to sign this instance in. Holds no secret. */
+  signInCommand?: string;
 }
 
 export interface AgentFeatureToggle {
@@ -223,7 +229,8 @@ export interface AgentPersistenceHandle {
 }
 
 export type AgentPromptContentBlock =
-  | { type: "text"; text: string }
+  // `placeholders` lists the `[Image #1]`-style tokens in `text` that name a labeled attachment.
+  | { type: "text"; text: string; placeholders?: string[] }
   | { type: "image"; data: string; mimeType: string }
   | AgentAttachment;
 
@@ -346,6 +353,8 @@ export type ToolCallDetail =
       subAgentType?: string;
       description?: string;
       childSessionId?: string;
+      // COMPAT(subagent-log): added in v0.14.1, remove after 2027-04-30. Apps before v0.14.1
+      // require `log`; every producer sends it empty and carries the same tag.
       log?: string;
       actions?: Array<{
         index: number;
@@ -358,6 +367,8 @@ export type ToolCallDetail =
       label?: string;
       text?: string;
       icon?: ToolCallIconName;
+      /** The parts of a `command_ended` notice (docs/run-tells.md). */
+      commandEnd?: CommandEnd;
     }
   | {
       type: "plan";
@@ -370,6 +381,7 @@ export type ToolCallDetail =
     };
 
 interface ToolCallBase {
+  /** Set when the row is a delivered agent message rather than a provider tool call. */
   agentMessage?: AgentMessage;
   [key: string]: unknown;
   type: "tool_call";
@@ -408,12 +420,25 @@ export type ToolCallTimelineItem =
   | ToolCallFailedTimelineItem
   | ToolCallCanceledTimelineItem;
 
+export interface ErrorTimelineItem {
+  type: "error";
+  message: string;
+  /** Repeats a failed compaction for clients that cannot read `outcome` on its marker. */
+  compaction?: boolean;
+}
+
 export interface CompactionTimelineItem {
   [key: string]: unknown;
   type: "compaction";
   status: "loading" | "completed";
   trigger?: "auto" | "manual";
   preTokens?: number;
+  /** Context size after the compaction, when the provider reports one. */
+  postTokens?: number;
+  /** Set on a "completed" marker when the compaction ended without compacting. */
+  outcome?: "failed" | "canceled";
+  /** Why a "failed" compaction ended, in the provider's words. */
+  reason?: string;
 }
 
 export interface PluginTimelineItem {
@@ -479,13 +504,16 @@ export type AgentTimelineItem =
       clientMessageId?: string;
       attachmentFiles?: UserMessageAttachmentFile[];
       images?: UploadedImage[];
+      /** The account that sent it, stamped by the daemon and never taken from a client. */
       author?: UserMessageAuthor;
+      /** No turn took it and its sender got it back to send again. */
+      returned?: boolean;
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
   | { type: "todo"; items: AgentTaskItem[] }
-  | { type: "error"; message: string }
+  | ErrorTimelineItem
   | {
       type: "notification";
       level: "info" | "warning" | "error";

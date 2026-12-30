@@ -5,17 +5,41 @@ import {
   useEffect,
   useMemo,
   useRef,
-  type ComponentProps,
+  useState,
+  type ComponentType,
   type ReactNode,
+  type Ref,
 } from "react";
-import { ScrollView, View, type CellRendererProps, type ViewStyle } from "react-native";
-import { NestableScrollContainer } from "react-native-draggable-flatlist";
+import {
+  ScrollView,
+  View,
+  type CellRendererProps,
+  type FlatList as RNFlatList,
+  type FlatListProps,
+  type ViewStyle,
+} from "react-native";
+import { FlatList as GHFlatList } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
+import { useSidebarSurfaceBackdrops } from "@/components/sidebar-surface";
+import { withContentDrag } from "@/components/ui/content-drag";
 import { EdgeFade } from "@/components/ui/edge-fade";
 import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
+import { useRevealInScroll } from "@/components/sidebar/use-reveal-in-scroll";
 import { isNative } from "@/constants/platform";
+import { useDragScrollContainer, type ScrollableRef } from "@/dnd";
 
 const RevealContext = createContext<((block: View) => Promise<void>) | null>(null);
+
+/**
+ * Brings the open chat's row on the screen, once per chat: a list he scrolled keeps its place when
+ * he closes and opens it. Null outside the sidebar's list.
+ */
+type ShowOpenRow = (key: string, row: View) => void;
+const ShowOpenRowContext = createContext<ShowOpenRow | null>(null);
+
+export function useShowOpenRow(): ShowOpenRow | null {
+  return useContext(ShowOpenRowContext);
+}
 
 /** The native container is a one-cell list, and that cell has to fill it like the content does. */
 function FillingCell({ children, style, onLayout }: CellRendererProps<number>) {
@@ -27,7 +51,11 @@ function FillingCell({ children, style, onLayout }: CellRendererProps<number>) {
 }
 
 const FILL = { flexGrow: 1 } as const;
-const NATIVE_FILL_PROPS = { CellRendererComponent: FillingCell } as object;
+const CONTENT_CELL: readonly number[] = [0];
+const contentCellKey = () => "content";
+const ContentDragFlatList = withContentDrag<FlatListProps<number>, RNFlatList<number>>(
+  GHFlatList as unknown as ComponentType<FlatListProps<number> & { ref?: Ref<RNFlatList<number>> }>,
+);
 // Web vertical ScrollViews default to touch-action: auto, which makes Chromium
 // fire pointercancel on horizontal swipes instead of letting closeGesture run.
 const WEB_VIEWPORT_TOUCH_STYLE = isNative
@@ -81,6 +109,9 @@ export function useSidebarListBottomInsets(): SidebarListBottomInsets {
   return useContext(BottomInsetsContext);
 }
 
+/** Saved settings reach the list within this long of its first paint. */
+const START_MS = 3000;
+
 /** The scrolling body of the sidebar list. */
 export function SidebarListScroll({
   leading,
@@ -97,70 +128,125 @@ export function SidebarListScroll({
 }) {
   const viewportRef = useRef<View>(null);
   const contentRef = useRef<View>(null);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollableRef | null>(null);
+  const { scrollProps, scrollTo, ScrollScope } = useDragScrollContainer({
+    scrollRef,
+    axis: "vertical",
+  });
+  const bottomInsets = useSidebarListBottomInsets();
+  const scrollToRow = useCallback((y: number) => void scrollTo(y, { animated: false }), [scrollTo]);
+  const { show, replaced, contentChanged, scrolledByApp, release, onTouchStart } =
+    useRevealInScroll({
+      viewportRef,
+      contentRef,
+      endInset: bottomInsets.list,
+      scrollTo: scrollToRow,
+    });
+  const [mountedAt] = useState(() => Date.now());
   const prevScrollResetKeyRef = useRef(scrollResetKey);
   useEffect(() => {
     if (scrollResetKey !== undefined && prevScrollResetKeyRef.current !== scrollResetKey) {
       prevScrollResetKeyRef.current = scrollResetKey;
-      scrollRef.current?.scrollTo({ y: 0, animated: false });
+      scrollTo(0, { animated: false });
+      // His saved grouping lands just after the list and is no wish to see the top.
+      if (Date.now() - mountedAt < START_MS) scrolledByApp(0);
+      else release();
     }
-  }, [scrollResetKey]);
-  const bottomInsets = useSidebarListBottomInsets();
+  }, [mountedAt, release, scrollResetKey, scrollTo, scrolledByApp]);
   const topScrimHeight = useContext(TopScrimHeightContext);
+  const sidebarBackdrop = useSidebarSurfaceBackdrops().base;
   const endClearanceStyle = useMemo(() => ({ height: bottomInsets.list }), [bottomInsets.list]);
   const topScrimStyle = useMemo(
     () => (topScrimHeight > 0 ? [styles.topScrim, { height: topScrimHeight }] : null),
     [topScrimHeight],
   );
 
-  const reveal = useCallback(async (block: View) => {
-    const [viewport, content, group] = await Promise.all([
-      measure(viewportRef.current),
-      measure(contentRef.current),
-      measure(block),
-    ]);
-    if (!viewport || !content || !group) return;
-    // Scroll until the group's end is in view, but never so far that its header leaves the top.
-    const hidden = group.y + group.height - (viewport.y + viewport.height);
-    const distance = Math.min(hidden, group.y - viewport.y);
-    if (distance <= 0) return;
-    const offset = viewport.y - content.y;
-    scrollRef.current?.scrollTo({ y: offset + distance, animated: true });
-  }, []);
-
-  const content = (
-    <View ref={contentRef} style={FILL} collapsable={false}>
-      {leading}
-      <View style={styles.rows}>
-        <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
-      </View>
-      <SidebarToastClearance />
-      {bottomInsets.list > 0 ? <View style={endClearanceStyle} /> : null}
-    </View>
+  const shownKey = useRef<string | null>(null);
+  const showOpenRow = useCallback<ShowOpenRow>(
+    (key, row) => {
+      if (shownKey.current === key) return replaced(row);
+      shownKey.current = key;
+      show(row);
+    },
+    [replaced, show],
   );
 
+  const reveal = useCallback(
+    async (block: View) => {
+      const [viewport, content, group] = await Promise.all([
+        measure(viewportRef.current),
+        measure(contentRef.current),
+        measure(block),
+      ]);
+      if (!viewport || !content || !group) return;
+      // Scroll until the group's end is in view, but never so far that its header leaves the top.
+      const hidden = group.y + group.height - (viewport.y + viewport.height);
+      const distance = Math.min(hidden, group.y - viewport.y);
+      if (distance <= 0) return;
+      const offset = viewport.y - content.y;
+      scrollTo(offset + distance, { animated: true });
+    },
+    [scrollTo],
+  );
+
+  const content = useMemo(
+    () => (
+      <ScrollScope>
+        <View ref={contentRef} style={FILL} collapsable={false} onLayout={contentChanged}>
+          {leading}
+          <View style={styles.rows}>
+            <RevealContext.Provider value={reveal}>
+              <ShowOpenRowContext.Provider value={showOpenRow}>
+                {children}
+              </ShowOpenRowContext.Provider>
+            </RevealContext.Provider>
+          </View>
+          <SidebarToastClearance />
+          {bottomInsets.list > 0 ? <View style={endClearanceStyle} /> : null}
+        </View>
+      </ScrollScope>
+    ),
+    [
+      ScrollScope,
+      bottomInsets.list,
+      children,
+      contentChanged,
+      endClearanceStyle,
+      leading,
+      reveal,
+      showOpenRow,
+    ],
+  );
+  const renderNativeContent = useCallback(() => content, [content]);
+
   return (
-    <View ref={viewportRef} style={styles.viewport} collapsable={false}>
+    <View ref={viewportRef} style={styles.viewport} collapsable={false} onTouchStart={onTouchStart}>
       {isNative ? (
-        <NestableScrollContainer
+        <ContentDragFlatList
           // Keep vertical scroll and the sidebar close pan mutually exclusive: whichever activates
           // first cancels the other so slow vertical drift during a close drag never scrolls the list.
-          {...NATIVE_FILL_PROPS}
-          // The container hands out the host scroll view, typed as gesture-handler's.
-          ref={scrollRef as unknown as ComponentProps<typeof NestableScrollContainer>["ref"]}
+          // A one-cell FlatList lets nested virtualized SortableLists window rows against this
+          // container's viewport so a closed sidebar does not mount every offscreen project.
+          ref={scrollRef as unknown as Ref<RNFlatList<number>>}
+          data={CONTENT_CELL}
+          keyExtractor={contentCellKey}
+          renderItem={renderNativeContent}
+          extraData={content}
+          CellRendererComponent={FillingCell}
           style={styles.viewport}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          {...scrollProps}
           testID={testID}
-        >
-          {content}
-        </NestableScrollContainer>
+        />
       ) : (
         <ScrollView
-          ref={scrollRef}
+          ref={scrollRef as unknown as Ref<ScrollView>}
           style={[styles.viewport, WEB_VIEWPORT_TOUCH_STYLE]}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          {...scrollProps}
           testID={testID}
         >
           {content}
@@ -170,9 +256,9 @@ export function SidebarListScroll({
         <EdgeFade
           edge="top"
           solidFraction={0}
-          // The desktop sidebar paints canvasSidebar, not surfaceSidebar: match it, or a skin
-          // shows the fade as a dark band under the nav rows.
-          backdrop="canvasSidebar"
+          // What the sidebar paints at rest, or a skin shows the fade as a dark band under the
+          // nav rows.
+          backdrop={sidebarBackdrop}
           style={topScrimStyle}
           testID="sidebar-top-scrim"
         />

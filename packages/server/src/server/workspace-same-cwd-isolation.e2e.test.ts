@@ -5,8 +5,7 @@ import path from "node:path";
 
 import { DaemonClient } from "./test-utils/index.js";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
-import { createTestLogger } from "../test-utils/test-logger.js";
-import { AgentStorage } from "./agent/agent-storage.js";
+import { withHomeAgentStorage } from "./test-utils/agent-storage.js";
 import { getAskModeConfig } from "./daemon-e2e/agent-configs.js";
 import { MockLoadTestAgentClient } from "./agent/providers/mock-load-test-agent.js";
 import type {
@@ -135,16 +134,20 @@ async function createSnapshotStormDaemon(clients: SnapshotStormProviderClient[])
 
 function collectProviderSnapshotUpdateBytes(client: DaemonClient): {
   sizes: number[];
+  /** Providers still loading in the last update; null before the first one. */
+  loadingInLast: () => number | null;
   unsubscribe: () => void;
 } {
   const sizes: number[] = [];
+  let loading: number | null = null;
   const unsubscribe = client.subscribeRawMessages((message) => {
     if (message.type !== "providers_snapshot_update") {
       return;
     }
     sizes.push(JSON.stringify({ type: "session", message }).length);
+    loading = message.payload.entries.filter((entry) => entry.status === "loading").length;
   });
-  return { sizes, unsubscribe };
+  return { sizes, loadingInLast: () => loading, unsubscribe };
 }
 
 // Seed two active workspaces that share one cwd, so we can prove agent
@@ -224,25 +227,25 @@ async function seedWorkspaceWithLegacyAgent(): Promise<{ paseoHomeRoot: string; 
   writeFileSync(path.join(projectsDir, "projects.json"), JSON.stringify([project]));
   writeFileSync(path.join(projectsDir, "workspaces.json"), JSON.stringify([workspace]));
 
-  const agentStorage = new AgentStorage(path.join(paseoHome, "agents"), createTestLogger());
-  await agentStorage.initialize();
-  await agentStorage.upsert({
-    id: "legacy-cwd-only-agent",
-    provider: "codex",
-    cwd,
-    createdAt: "2026-03-01T12:00:00.000Z",
-    updatedAt: "2026-03-01T12:00:00.000Z",
-    lastActivityAt: "2026-03-01T12:00:00.000Z",
-    lastUserMessageAt: null,
-    title: "Legacy cwd-only agent",
-    labels: {},
-    lastStatus: "running",
-    lastModeId: null,
-    config: null,
-    runtimeInfo: { provider: "codex", sessionId: null },
-    persistence: null,
-    archivedAt: null,
-  });
+  await withHomeAgentStorage(paseoHome, (agentStorage) =>
+    agentStorage.upsert({
+      id: "legacy-cwd-only-agent",
+      provider: "codex",
+      cwd,
+      createdAt: "2026-03-01T12:00:00.000Z",
+      updatedAt: "2026-03-01T12:00:00.000Z",
+      lastActivityAt: "2026-03-01T12:00:00.000Z",
+      lastUserMessageAt: null,
+      title: "Legacy cwd-only agent",
+      labels: {},
+      lastStatus: "running",
+      lastModeId: null,
+      config: null,
+      runtimeInfo: { provider: "codex", sessionId: null },
+      persistence: null,
+      archivedAt: null,
+    }),
+  );
 
   return { paseoHomeRoot, cwd };
 }
@@ -290,8 +293,9 @@ test("daemon bootstrap migrates cwd-only legacy agents before same-cwd workspace
   try {
     await client.connect();
     expect(await legacyAgentWorkspaceId(client)).toBe(LEGACY_OWNER_WORKSPACE);
+    // The start cut its turn off, and without a saved session nothing resumes it.
     expect(await statusByWorkspaceId(client)).toEqual(
-      new Map([[LEGACY_OWNER_WORKSPACE, "running"]]),
+      new Map([[LEGACY_OWNER_WORKSPACE, "failed"]]),
     );
 
     const created = await client.createWorkspace({
@@ -313,7 +317,7 @@ test("daemon bootstrap migrates cwd-only legacy agents before same-cwd workspace
     expect(await agentIdsOwnedByWorkspace(client, createdWorkspaceId)).toEqual([]);
     expect(await statusByWorkspaceId(client)).toEqual(
       new Map([
-        [LEGACY_OWNER_WORKSPACE, "running"],
+        [LEGACY_OWNER_WORKSPACE, "failed"],
         [createdWorkspaceId, "done"],
       ]),
     );
@@ -385,6 +389,8 @@ test("local workspace auto-title does not broadcast provider snapshot warm-up to
         { timeout: 10_000 },
       )
       .toBe(0);
+    // The update that says so can come after the answer that does.
+    await expect.poll(snapshotUpdates.loadingInLast, { timeout: 10_000 }).toBe(0);
     snapshotUpdates.sizes.length = 0;
 
     const created = await client.createWorkspace({
@@ -414,6 +420,7 @@ test("local workspace auto-title does not broadcast provider snapshot warm-up to
 test("create_agent_request with workspaceId does not retitle an existing workspace", async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), "paseo-agent-submit-title-"));
   const daemon = await createTestPaseoDaemon({
+    isDev: true,
     agentClients: { mock: new MockLoadTestAgentClient() },
   });
   const client = new DaemonClient({
@@ -457,6 +464,7 @@ test("create_agent_request with workspaceId does not retitle an existing workspa
 test("creating another same-cwd local workspace keeps running status on the owning workspace only", async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), "paseo-running-same-cwd-create-"));
   const daemon = await createTestPaseoDaemon({
+    isDev: true,
     agentClients: { mock: new MockLoadTestAgentClient() },
   });
   const client = new DaemonClient({

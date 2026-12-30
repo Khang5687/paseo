@@ -1,14 +1,16 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactElement,
   type ReactNode,
   type RefObject,
+  useContext,
 } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -31,23 +33,33 @@ import { StatusRing } from "@/components/status-ring";
 import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { bySizing, resolveLayoutValue } from "@/components/ui/control-geometry";
 import {
-  HorizontalScrollBoundaryShades,
+  HorizontalScrollFade,
   useHorizontalScrollBoundary,
 } from "@/components/ui/horizontal-scroll-boundary";
 import { STATUS_RING_HALO_INSET } from "@/components/status-ring/geometry";
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { usePanelAwareHorizontalScrollGesture } from "@/mobile-panels/gestures";
 import { getStatusDotColor, type StatusDotBucket } from "@/utils/status-dot-color";
 import {
   STATUS_INDICATOR_ALERT_SIZE,
   STATUS_INDICATOR_FILLED_DOT_SIZE,
 } from "@/utils/status-indicator-geometry";
-import type { Theme } from "@/styles/theme";
+import { SPACING, type Theme } from "@/styles/theme";
 import { pillStyles } from "@/components/ui/pill";
-import { COMPOSER_PILL_CLEARANCE, useComposerPillBody } from "./pill-styles";
-import { useComposerStatusLine } from "./status-line";
+import {
+  COMPOSER_PILL_CLEARANCE,
+  ComposerPillRowContext,
+  useComposerPillLook,
+  useSharesPillRow,
+  type ComposerPillRow,
+} from "./pill-styles";
+import { boundsOf } from "./bounds";
+import { usePillRowStart } from "./pill-row-start";
+import { PillRowTaps, usePillRowTap } from "./pill-row-taps";
+import { COMPOSER_STATUS_LINE_SLOP, useComposerStatusLine } from "./status-line";
 
 const ThemedClock = withUnistyles(Clock);
 const ThemedHourglass = withUnistyles(Hourglass);
@@ -73,9 +85,12 @@ const waitingIconMapping = (theme: Theme) => ({
 export function ComposerTrackBar({
   children,
   trackViewportRef,
+  trailing = null,
 }: {
   children: ReactNode;
   trackViewportRef?: RefObject<View | null>;
+  /** Stands at the far end. The pills end before it, so none lies under it. */
+  trailing?: ReactNode;
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
   const scrollGesture = usePanelAwareHorizontalScrollGesture();
@@ -83,15 +98,50 @@ export function ComposerTrackBar({
   // In the phone's status line the bar is part of the composer's layout, not an overlay, and it
   // tells the line whether it has any pill to show.
   const statusLine = useComposerStatusLine();
-  const { onContentSizeChange: onBoundaryContentSizeChange } = scrollBoundary;
-  const handleContentSizeChange = useCallback(
-    (width: number) => {
-      onBoundaryContentSizeChange(width);
-      statusLine?.reportStatusWidth(width);
-    },
-    [onBoundaryContentSizeChange, statusLine],
+  const [pillCount, setPillCount] = useState(0);
+  const hasPills = pillCount > 0;
+  useLayoutEffect(() => {
+    statusLine?.reportPills(hasPills);
+    return () => statusLine?.reportPills(false);
+  }, [hasPills, statusLine]);
+  const [rowWidth, setRowWidth] = useState<number | null>(null);
+  const [pillsWidth, setPillsWidth] = useState<number | null>(null);
+  const addPill = useCallback(() => {
+    setPillCount((count) => count + 1);
+    return () => setPillCount((count) => count - 1);
+  }, []);
+  const handleRowLayout = useCallback(
+    (event: LayoutChangeEvent) => setRowWidth(event.nativeEvent.layout.width),
+    [],
   );
-  useEffect(() => () => statusLine?.reportStatusWidth(0), [statusLine]);
+  const handlePillsLayout = useCallback(
+    (event: LayoutChangeEvent) => setPillsWidth(event.nativeEvent.layout.width),
+    [],
+  );
+  const hasOnePill = pillCount === 1;
+  const { showStart, scrollRef, touch } = usePillRowStart();
+  const [taps] = useState(() => new PillRowTaps());
+  const roomRef = useRef<View>(null);
+  const pillsRef = useRef<View>(null);
+  const placeAtStart = useCallback((pill: View) => {
+    const room = boundsOf(roomRef.current);
+    const pills = boundsOf(pillsRef.current);
+    const place = boundsOf(pill);
+    return room && pills && place && { ...place, x: room.x + place.x - pills.x };
+  }, []);
+  const pillRow = useMemo<ComposerPillRow>(
+    () => ({
+      addPill,
+      hasOnePill,
+      width: rowWidth,
+      pillsWidth,
+      showStart,
+      placeAtStart,
+      taps,
+    }),
+    [addPill, hasOnePill, pillsWidth, placeAtStart, rowWidth, showStart, taps],
+  );
+  const pills = <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>;
   return (
     <View
       style={
@@ -101,31 +151,43 @@ export function ComposerTrackBar({
       pointerEvents="box-none"
     >
       <View ref={trackViewportRef} style={styles.trackViewport} pointerEvents="box-none">
-        <GestureDetector gesture={scrollGesture}>
-          <Animated.ScrollView
-            testID="composer-track-scroll"
-            style={styles.trackScroller}
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            onLayout={scrollBoundary.onLayout}
-            onContentSizeChange={handleContentSizeChange}
-            onScroll={scrollBoundary.onScroll}
-            scrollEventThrottle={16}
-          >
-            <View style={styles.track} pointerEvents="box-none">
-              {children}
-            </View>
-          </Animated.ScrollView>
-        </GestureDetector>
-        <HorizontalScrollBoundaryShades
-          visible
-          backdrop="surface"
-          testIDPrefix="composer-track-scroll-shade"
-          bottomInset={0}
-          leftStyle={scrollBoundary.leftShadeStyle}
-          rightStyle={scrollBoundary.rightShadeStyle}
-        />
+        <View
+          ref={roomRef}
+          style={[styles.trackRoom, statusLine && styles.trackRoomLine]}
+          pointerEvents="box-none"
+          onLayout={handleRowLayout}
+        >
+          <HorizontalScrollFade hidden={scrollBoundary.hidden} style={styles.trackScroller}>
+            {(fade) => (
+              <GestureDetector gesture={scrollGesture}>
+                <Animated.ScrollView
+                  {...fade.props}
+                  {...touch}
+                  ref={scrollRef}
+                  testID="composer-track-scroll"
+                  style={[styles.trackScroller, fade.style]}
+                  horizontal
+                  keyboardShouldPersistTaps="handled"
+                  showsHorizontalScrollIndicator={false}
+                  onLayout={scrollBoundary.onLayout}
+                  onContentSizeChange={scrollBoundary.onContentSizeChange}
+                  onScroll={scrollBoundary.onScroll}
+                  scrollEventThrottle={16}
+                >
+                  <View
+                    ref={pillsRef}
+                    style={[styles.track, statusLine && styles.trackLine]}
+                    pointerEvents="box-none"
+                    onLayout={isCompact ? handlePillsLayout : undefined}
+                  >
+                    {pills}
+                  </View>
+                </Animated.ScrollView>
+              </GestureDetector>
+            )}
+          </HorizontalScrollFade>
+        </View>
+        {trailing}
       </View>
     </View>
   );
@@ -134,6 +196,8 @@ export function ComposerTrackBar({
 export interface ComposerTrackPillSegment {
   /** Leading mark — a dot, or the running ring. `null` draws the text on its own. */
   bucket: StatusDotBucket | null;
+  /** A glyph in place of the bucket's mark, for a pill that says what it holds, not a state. */
+  icon?: ReactElement;
   /** Short enough to stay on one line alongside its siblings: "1 failed", "2/7 tasks", "3". */
   text: string;
   /**
@@ -148,9 +212,21 @@ export interface ComposerTrackPillSegment {
   waiting?: boolean;
   /** A small bar after the text, for work that knows how far along it is (a script job). */
   progress?: ComposerTrackProgressProps;
+  /** Said after the text and never cut with it: "+2 more". */
+  suffix?: string;
+  /**
+   * What a phone says instead while other pills stand in the row, so that they fit beside this
+   * one. The panel has the rest.
+   */
+  shared?: { text: string; suffix?: string };
 }
 
 export interface ComposerTrackPillProps {
+  /**
+   * The agent or target the pill's panel belongs to. Changing it closes an open panel without
+   * unmounting the pill trigger.
+   */
+  targetKey?: string;
   /**
    * The whole pill, left to right, at most one segment per state. One segment is the common case;
    * a tracker whose children are in several states at once gives each state its own mark so none
@@ -171,13 +247,40 @@ export interface ComposerTrackPillProps {
    * null says the title alone (the panel body carries the status).
    */
   panelStatus?: string | null;
+  /** Controls for the whole panel, at the end of its title. They stay while the list scrolls. */
+  panelTrailing?: ReactNode;
+  /**
+   * The text is what he has to read, so the pill gets more of the line: on a phone, all that the
+   * other pills leave.
+   */
+  roomy?: boolean;
+  /**
+   * The body scrolls by itself: a `ComposerTrackScroll`, and after it what has to stay on the
+   * screen however long the list is, such as Send.
+   */
+  ownScroll?: boolean;
+  /** Controls the panel; left out, the pill opens and closes it alone. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** It opens with the cursor in a field of the panel. */
+  startsInField?: boolean;
+  /** It only says something: no button, and nothing opens. */
+  isStill?: boolean;
 }
 
 /**
  * The widest a pill gets. A long label (a held question's reason) ends in "…" instead of filling
- * the row and pushing the next pill out of view; the panel shows the full text.
+ * the row and pushing the next pill out of view; the panel shows the full text. On a phone a pill
+ * with no other beside it has nothing to push away, so it may fill the row.
  */
-const PILL_MAX_WIDTH = { compact: 200, wide: 320 } as const;
+const PILL_MAX_WIDTH = { compact: 200, wide: 320, roomyCompact: 320, roomyWide: 480 } as const;
+/**
+ * A roomy pill that the others leave less than this says nothing any more; the row scrolls then.
+ * One per row: two would size themselves by each other.
+ */
+const ROOMY_PILL_MIN_WIDTH = 120;
+/** On each side of the pills. On a phone narrower than the widest pill, the pill ends there too. */
+const BAR_INSET = SPACING[4];
 
 /**
  * Size of the panel, not the pill: the pill is capped at `PILL_MAX_WIDTH`, the panel is not. The
@@ -202,11 +305,13 @@ function ComposerTrackPanelTitle({
   title,
   segments,
   status,
+  trailing,
   testID,
 }: {
   title: string;
   segments: readonly ComposerTrackPillSegment[];
   status?: string | null;
+  trailing?: ReactNode;
   testID: string;
 }): ReactElement | null {
   const { presentation } = useMenuContext("ComposerTrackPill");
@@ -215,10 +320,18 @@ function ComposerTrackPanelTitle({
   }
   let after = segments.map((segment) => segment.text);
   if (status !== undefined) after = status === null ? [] : [status];
-  return <MenuLabel testID={testID}>{[title, ...after].join(" · ")}</MenuLabel>;
+  const label = <MenuLabel testID={testID}>{[title, ...after].join(" · ")}</MenuLabel>;
+  if (!trailing) return label;
+  return (
+    <View style={styles.panelTitle}>
+      <View style={styles.panelTitleLabel}>{label}</View>
+      {trailing}
+    </View>
+  );
 }
 
 export function ComposerTrackPill({
+  targetKey,
   segments,
   panelTitle,
   testID,
@@ -226,30 +339,55 @@ export function ComposerTrackPill({
   children,
   pages,
   panelStatus,
+  panelTrailing,
+  roomy = false,
+  ownScroll = false,
+  open: controlledOpen,
+  onOpenChange,
+  startsInField,
+  isStill = false,
 }: ComposerTrackPillProps): ReactElement {
+  const [targetOpen, setTargetOpen] = useKeyedState(targetKey ?? "", false);
+  const followsTarget = targetKey !== undefined && controlledOpen === undefined;
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      setTargetOpen(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange, setTargetOpen],
+  );
   return (
-    <MenuRoot compactMode="sheet">
+    <MenuRoot
+      compactMode="sheet"
+      open={followsTarget ? targetOpen : controlledOpen}
+      onOpenChange={followsTarget ? handleOpenChange : onOpenChange}
+      startsInField={startsInField}
+    >
       <ComposerTrackPillTrigger
         segments={segments}
         testID={testID}
         accessibilityLabel={accessibilityLabel ?? segments.map((segment) => segment.text).join(" ")}
+        roomy={roomy}
+        isStill={isStill}
       />
       <MenuSurface
         side="top"
         align="start"
         offset={PANEL_OFFSET}
         sheetTitle={panelTitle}
+        sheetTrailing={panelTrailing}
         pages={pages}
         minWidth={PANEL_MIN_WIDTH}
         maxWidth={PANEL_MAX_WIDTH}
         maxHeight={PANEL_MAX_HEIGHT}
-        scrollable
+        scrollable={!ownScroll}
         testID={`${testID}-panel`}
       >
         <ComposerTrackPanelTitle
           title={panelTitle}
           segments={segments}
           status={panelStatus}
+          trailing={panelTrailing}
           testID={`${testID}-panel-title`}
         />
         {children}
@@ -262,31 +400,98 @@ function ComposerTrackPillTrigger({
   segments,
   testID,
   accessibilityLabel,
+  roomy,
+  isStill,
 }: {
   segments: readonly ComposerTrackPillSegment[];
   testID: string;
   accessibilityLabel: string;
+  roomy: boolean;
+  isStill: boolean;
 }): ReactElement {
   const { open } = useMenuContext("ComposerTrackPill");
   const accessibilityState = useMemo(() => ({ expanded: open }), [open]);
   // React Native Web does not map `accessibilityState.expanded` to `aria-expanded`, so the web
   // attribute is set by hand — the same workaround header toggles use.
   const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
-  const pillBody = useComposerPillBody();
+  const { body: pillBody, label: pillLabel, touchSlop } = useComposerPillLook();
+  const allowsPress = usePillRowTap(testID);
   const isCompact = useIsCompactFormFactor();
+  const { width: windowWidth } = useWindowDimensions();
+  const row = useContext(ComposerPillRowContext);
+  const rowWidth = row?.width ?? windowWidth - 2 * BAR_INSET;
+  const isAlone = row?.hasOnePill ?? false;
+  const sharesRow = useSharesPillRow();
+  const [ownWidth, setOwnWidth] = useState<number | null>(null);
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => setOwnWidth(event.nativeEvent.layout.width),
+    [],
+  );
+  const pillsWidth = row?.pillsWidth ?? null;
+  // The others' width does not hang on this pill's, so this settles in one step.
+  const othersWidth = ownWidth === null || pillsWidth === null ? null : pillsWidth - ownWidth;
+  const compactWidth = useMemo(() => {
+    if (isAlone) return { maxWidth: rowWidth };
+    const widest = Math.min(
+      roomy ? PILL_MAX_WIDTH.roomyCompact : PILL_MAX_WIDTH.compact,
+      windowWidth - 2 * BAR_INSET,
+    );
+    if (!roomy || othersWidth === null) return { maxWidth: widest };
+    const left = Math.max(ROOMY_PILL_MIN_WIDTH, rowWidth - othersWidth);
+    return { maxWidth: Math.min(widest, left) };
+  }, [isAlone, othersWidth, roomy, rowWidth, windowWidth]);
+  const wideWidth = roomy ? styles.pillRoomyWide : styles.pillWide;
   const pillStyle = useCallback(
     ({ hovered, pressed, open: isOpen }: MenuTriggerState) => [
       pillBody,
-      isCompact ? styles.pillCompact : styles.pillWide,
+      isCompact ? compactWidth : wideWidth,
       (hovered || pressed || isOpen) && pillStyles.bodyActive,
     ],
-    [pillBody, isCompact],
+    [pillBody, isCompact, compactWidth, wideWidth],
   );
   const labelStyle = useMemo(
-    () => [pillStyles.label, styles.segmentLabel, open && pillStyles.labelActive],
-    [open],
+    () => [pillLabel, styles.segmentLabel, open && pillStyles.labelActive],
+    [open, pillLabel],
+  );
+  const suffixStyle = useMemo(
+    () => [pillLabel, styles.segmentSuffix, open && pillStyles.labelActive],
+    [open, pillLabel],
   );
 
+  const content = (
+    <View style={styles.segments}>
+      {segments.map((segment, index) => {
+        const { text, suffix } = (sharesRow && segment.shared) || segment;
+        return (
+          <View
+            key={segment.bucket ?? "plain"}
+            style={styles.segment}
+            testID={`${testID}-segment-${index}`}
+          >
+            {segment.icon ?? (
+              <ComposerTrackMark
+                bucket={segment.bucket}
+                scheduled={segment.scheduled}
+                waiting={segment.waiting}
+              />
+            )}
+            <Text style={labelStyle} numberOfLines={1}>
+              {text}
+            </Text>
+            {suffix ? <Text style={suffixStyle}>{suffix}</Text> : null}
+            {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+  if (isStill) {
+    return (
+      <View testID={testID} style={[pillBody, isCompact ? compactWidth : wideWidth]}>
+        {content}
+      </View>
+    );
+  }
   return (
     <MenuTrigger
       testID={testID}
@@ -295,26 +500,12 @@ function ComposerTrackPillTrigger({
       accessibilityState={accessibilityState}
       {...ariaExpandedProps}
       style={pillStyle}
+      allowsPress={allowsPress}
+      onLayout={isCompact && roomy ? handleLayout : undefined}
+      hitSlop={touchSlop.hitSlop}
     >
-      <View style={styles.segments}>
-        {segments.map((segment, index) => (
-          <View
-            key={segment.bucket ?? "plain"}
-            style={styles.segment}
-            testID={`${testID}-segment-${index}`}
-          >
-            <ComposerTrackMark
-              bucket={segment.bucket}
-              scheduled={segment.scheduled}
-              waiting={segment.waiting}
-            />
-            <Text style={labelStyle} numberOfLines={1}>
-              {segment.text}
-            </Text>
-            {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
-          </View>
-        ))}
-      </View>
+      {touchSlop.area}
+      {content}
     </MenuTrigger>
   );
 }
@@ -586,7 +777,7 @@ const styles = StyleSheet.create((theme) => {
       right: 0,
       bottom: 0,
       alignItems: "center",
-      paddingHorizontal: theme.spacing[4],
+      paddingHorizontal: BAR_INSET,
     },
     barCompact: {
       paddingBottom: COMPOSER_PILL_CLEARANCE.compact,
@@ -598,11 +789,25 @@ const styles = StyleSheet.create((theme) => {
       minWidth: 0,
     },
     trackViewport: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
       width: "100%",
       maxWidth: theme.contentMaxWidth,
       minWidth: 0,
       flexGrow: 0,
       flexShrink: 1,
+    },
+    trackRoom: { flex: 1, minWidth: 0 },
+    // A scroller cuts its pills' touch room off at its own edge, so it is as high as that room and
+    // the line stays as low as its pills.
+    trackRoomLine: {
+      marginTop: -COMPOSER_STATUS_LINE_SLOP.top,
+      marginBottom: -COMPOSER_STATUS_LINE_SLOP.bottom,
+    },
+    trackLine: {
+      paddingTop: COMPOSER_STATUS_LINE_SLOP.top,
+      paddingBottom: COMPOSER_STATUS_LINE_SLOP.bottom,
     },
     // Only as wide as its pills, so the rest of the row passes touches to the transcript. The
     // scroller can't use box-none for that: Android's horizontal ScrollView won't scroll with it.
@@ -616,6 +821,12 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       gap: theme.spacing[1],
     },
+    panelTitle: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingRight: theme.spacing[2],
+    },
+    panelTitleLabel: { flex: 1, minWidth: 0 },
     row: trackRow,
     rowActive: { ...trackRow, backgroundColor: theme.colors.surface2 },
     // Segments sit twice as far apart as a mark sits from its own text, so a count reads as
@@ -634,10 +845,11 @@ const styles = StyleSheet.create((theme) => {
       minWidth: 0,
       gap: theme.spacing[2],
     },
-    pillCompact: { maxWidth: PILL_MAX_WIDTH.compact },
+    pillRoomyWide: { maxWidth: PILL_MAX_WIDTH.roomyWide },
     pillWide: { maxWidth: PILL_MAX_WIDTH.wide },
     // The label gives up width before the mark and progress bar do, so it is what ends in "…".
     segmentLabel: { flexShrink: 1 },
+    segmentSuffix: { flexShrink: 0 },
     // Trims the ring's halo so the circle you can see is the box, like the dot's box is the dot.
     ringMark: {
       margin: -STATUS_RING_HALO_INSET,

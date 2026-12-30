@@ -27,6 +27,7 @@ import {
   type ForkUpdatePrefetch,
   type ForkUpdateSource,
 } from "./model";
+import { describeIosUpdate, fetchIosRelease, type IosBuild, type IosRelease } from "./ios-update";
 import { readOwnForkBuild } from "./own-build";
 import { apkDownloader } from "../../modules/paseo-apk-download";
 
@@ -38,16 +39,24 @@ interface ForkUpdatesState {
   /** True once loadOwnForkBuild answered, so `own: null` means "no fork build", not "not asked yet". */
   ownLoaded: boolean;
   source: ForkUpdateSource | null;
+  /** The last good answers `source` is made from on an iPhone or iPad. */
+  iosNews: IosNews;
   download: ForkUpdateDownload;
   install: ForkUpdateInstall;
   prefetch: ForkUpdatePrefetch;
   whatsNewOpen: boolean;
 }
 
+interface IosNews {
+  release: IosRelease | null;
+  hostBuilds: ForkUpdatesStatus["builds"];
+}
+
 export const useForkUpdatesStore = create<ForkUpdatesState>()(() => ({
   own: null,
   ownLoaded: false,
   source: null,
+  iosNews: { release: null, hostBuilds: [] },
   download: { kind: "none" },
   install: { kind: "idle" },
   prefetch: { kind: "none" },
@@ -76,39 +85,86 @@ export async function loadOwnForkBuild(): Promise<void> {
  * runs only once this app knows it is no fork build; fork builds update through this store.
  */
 export function useStockDesktopUpdaterAllowed(): boolean {
-  return useForkUpdatesStore((state) => state.ownLoaded && state.own === null);
+  return useForkUpdatesStore(stockDesktopUpdaterAllowed);
+}
+
+export function stockDesktopUpdaterAllowed(
+  state: Pick<ForkUpdatesState, "own" | "ownLoaded">,
+): boolean {
+  return state.ownLoaded && state.own === null;
 }
 
 /**
  * Asks every connected host with the fork feed; the first with a feed is the update's source. A
  * Mac that reaches no such host asks its desktop app, which reads the GitHub feed when its build
- * names one (any fork Mac but the owner's).
+ * names one (any fork Mac but the owner's). An iPhone or iPad asks GitHub.
  */
 export async function refreshForkUpdates(): Promise<void> {
   const own = get().own;
   if (!own) return;
+  if (own.platform === "ios") {
+    await refreshIosUpdate(own.build);
+    return;
+  }
+  let source = await askHosts(own.platform, own.build.sha);
+  if (!source && own.platform === "mac") source = await readGithubSource();
+  // While the build host is away, another host (a Mac without builds) still answers "no feed".
+  // That is no news: the last answer stands, and with it the card and Android's download.
+  if (!source && own.platform === "android") return;
+  set({ source });
+  if (own.platform === "android") await syncPhoneDownload({ asked: false });
+  if (own.platform === "mac") await syncMacPrefetch({ retry: false });
+}
+
+/** The first connected host with a feed, or null. */
+async function askHosts(
+  platform: ForkUpdatePlatform,
+  sha: string,
+): Promise<ForkUpdateSource | null> {
   const sessions = Object.entries(useSessionStore.getState().sessions).filter(
     ([, session]) => session.client?.isConnected && session.serverInfo?.features?.forkUpdates,
   );
   const answers = await Promise.all(
     sessions.map(async ([serverId, session]) => {
       const pushToken =
-        own.platform === "android" ? await getPushToken(serverId).catch(() => null) : null;
+        platform === "android" ? await getPushToken(serverId).catch(() => null) : null;
       const status = await session.client
         ?.getForkUpdateStatus({
-          platform: own.platform,
-          sha: own.build.sha,
+          // Hosts know only the other two. An iOS app reads just the builds, the same for both.
+          platform: platform === "ios" ? "android" : platform,
+          sha,
           ...(pushToken ? { pushToken } : {}),
         })
         .catch(() => null);
       return status ? { serverId, status } : null;
     }),
   );
-  let source = pickForkUpdateSource(answers.filter((answer) => answer !== null));
-  if (!source && own.platform === "mac") source = await readGithubSource();
-  set({ source });
-  if (own.platform === "android") await syncPhoneDownload({ asked: false });
-  if (own.platform === "mac") await syncMacPrefetch({ retry: false });
+  return pickForkUpdateSource(answers.filter((answer) => answer !== null));
+}
+
+/**
+ * GitHub says whether an update is out, because BariStore offers what is there: a host's feed has
+ * the build some minutes earlier. The host only adds the changes, and the card does not wait for it.
+ */
+async function refreshIosUpdate({ id, sha, builtAt }: ForkBuildIdentity): Promise<void> {
+  if (id === null || builtAt === null) return;
+  const own = { id, sha, builtAt };
+  const host = askHosts("ios", sha);
+  const release = await fetchIosRelease();
+  if (release) noteIosNews(own, { release });
+  const answer = await host;
+  if (answer) noteIosNews(own, { hostBuilds: answer.status.builds });
+}
+
+/** GitHub can serve the old source for some minutes after an upload, so an older one is no news. */
+function noteIosNews(own: IosBuild, news: Partial<IosNews>): void {
+  const heard = get().iosNews;
+  const outdated = news.release && heard.release && news.release.id < heard.release.id;
+  const iosNews = outdated ? heard : { ...heard, ...news };
+  const source = iosNews.release
+    ? describeIosUpdate(own, iosNews.release, iosNews.hostBuilds)
+    : null;
+  set({ iosNews, source });
 }
 
 /** What the desktop app's GitHub mode answers (packages/desktop fork-github-update.ts). */
@@ -146,9 +202,10 @@ async function readGithubSource(): Promise<ForkUpdateSource | null> {
 export async function syncPhoneDownload(input: { asked: boolean }): Promise<void> {
   // A tap on Download now undoes Cancel.
   if (input.asked) cancelledPath = null;
+  // Until a host names the newest build, any APK here may be the one it is about to name.
+  if (!get().source?.status.newest) return;
   const target = phoneDownloadTarget(get().source);
-  await removeStaleApks(target?.apkPath ?? null);
-  await apkDownloader?.removeExcept(target?.url ?? null, GITHUB_APK_URL_PART).catch(() => 0);
+  await keepOnlyApk(target);
   if (!target) {
     set({ download: { kind: "none" } });
     return;
@@ -190,7 +247,12 @@ export async function cancelForkDownload(): Promise<void> {
   if (!target?.url || !apkDownloader) return;
   cancelledPath = target.apkPath;
   set({ download: { kind: "waitingTap" } });
-  await apkDownloader.removeExcept(null, target.url).catch(() => 0);
+  await apkDownloader.removeExcept(null, target.url).catch(warnApkRemovalFailed);
+}
+
+/** A failed removal leaves installers on the phone; the console is the only place that says why. */
+function warnApkRemovalFailed(error: unknown): void {
+  console.warn("[fork-updates] Removing old APK downloads failed", error);
 }
 
 async function choosePhoneStep(target: PhoneDownloadTarget, asked: boolean, systemFailed: boolean) {
@@ -387,6 +449,14 @@ async function readAutoDownload(): Promise<boolean> {
   return getAppSettings()
     .then((settings) => settings.forkUpdatesAutoDownload)
     .catch(() => false);
+}
+
+/** Removes every update APK but `target`'s, in Saved and in Android's downloads. */
+async function keepOnlyApk(target: PhoneDownloadTarget | null): Promise<void> {
+  await removeStaleApks(target?.apkPath ?? null);
+  await apkDownloader
+    ?.removeExcept(target?.url ?? null, GITHUB_APK_URL_PART)
+    .catch(warnApkRemovalFailed);
 }
 
 async function removeStaleApks(keepPath: string | null): Promise<void> {

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
 import { ActivityIndicator, View, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -8,6 +9,7 @@ import Hourglass from "lucide-react-native/icons/hourglass";
 import PencilLine from "lucide-react-native/icons/pencil-line";
 import { archivedMarkStyles, archivedRowRecedes } from "@/components/archived-mark";
 import { projectIconInitial, ProjectIconView } from "@/components/project-icon-view";
+
 import { getStatusBucketLabel } from "@/hooks/sidebar-status-view-model";
 import { densityIconBox, densityIconProps } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
@@ -25,13 +27,11 @@ import {
 import { StatusRing } from "@/components/status-ring";
 import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { getStatusRingOffset } from "@/components/status-ring/geometry";
+import { useArtBehindSidebar } from "@/skins/apply-surfaces";
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 
 // Every surfaced status shares one badge shell, so the badge never changes size or position
 // between states. Only the thing inside it changes.
-// Matches the workspace title's lineHeight (sidebar-workspace-row-content's
-// workspaceBranchText) so the icon centers on the title rather than floating above it.
-const LEADING_SLOT_HEIGHT = 20;
 const STATUS_BADGE_SIZE = 12;
 // How far the badge overhangs the icon's bottom-right corner. Well short of half the badge:
 // centered on the corner it reads as hanging off the icon rather than sitting on it, and the
@@ -186,7 +186,7 @@ export function ProjectStatusIndicator({
           : "project-icon-only")
       }
     >
-      <View style={styles.projectIconBox}>
+      <View style={styles.projectIconBox} testID="sidebar-project-icon-box">
         <View style={archived && archivedRowRecedes(backdrop) && archivedMarkStyles.receded}>
           <ProjectIcon
             iconDataUri={iconDataUri}
@@ -214,6 +214,7 @@ function ProjectStatusBadge({
   commandsOnly: boolean;
 }) {
   const { t } = useTranslation();
+  const signBackdrop = useSignBackdrop(backdrop);
   const isRunning = content.kind === "dot" && content.bucket === "running";
   // Waiting does not move, so it sits in the shell like the other glyphs.
   if (isRunning && waiting) {
@@ -221,7 +222,7 @@ function ProjectStatusBadge({
       <View
         role="status"
         accessibilityLabel={getStatusBucketLabel(statusBucket, t)}
-        style={[styles.statusBadge, getStatusBadgeBackdropStyle(backdrop)]}
+        style={[styles.statusBadge, getStatusBadgeBackdropStyle(signBackdrop)]}
         testID="project-status-badge-waiting"
       >
         <ThemedHourglass size={WAITING_GLYPH_SIZE} uniProps={waitingColorMapping} />
@@ -280,11 +281,12 @@ function ProjectStatusBadgeMark({
 
 function ProjectDraftBadge({ backdrop }: { backdrop: SidebarSurfaceBackdrop }) {
   const { t } = useTranslation();
+  const signBackdrop = useSignBackdrop(backdrop);
   return (
     <View
       role="status"
       accessibilityLabel={t("sidebar.unsentDraft")}
-      style={[styles.statusBadge, getStatusBadgeBackdropStyle(backdrop)]}
+      style={[styles.statusBadge, getStatusBadgeBackdropStyle(signBackdrop)]}
       testID="project-draft-badge"
     >
       <ThemedPencilLine size={DRAFT_GLYPH_SIZE} uniProps={foregroundMutedColorMapping} />
@@ -292,8 +294,25 @@ function ProjectDraftBadge({ backdrop }: { backdrop: SidebarSurfaceBackdrop }) {
   );
 }
 
+/**
+ * A dot reads without its gap; a sign drawn in thin lines does not, straight on a project's icon.
+ * Where background art leaves nothing to fill the gap with, it gets a chip of its own.
+ */
+function useSignBackdrop(backdrop: SidebarSurfaceBackdrop): SidebarSurfaceBackdrop {
+  const hasArtBehind = useArtBehindSidebar();
+  return hasArtBehind && backdrop === "canvasSidebar" ? "surface2" : backdrop;
+}
+
 function getStatusBadgeBackdropStyle(backdrop: SidebarSurfaceBackdrop): ViewStyle {
   switch (backdrop) {
+    case "canvasSidebar":
+      return styles.statusBadgeOnCanvas;
+    case "surface0":
+      return styles.statusBadgeOnSurface0;
+    case "surfaceHover":
+      return styles.statusBadgeOnSurfaceHover;
+    case "surfaceSelected":
+      return styles.statusBadgeOnSurfaceSelected;
     case "surfaceSidebar":
       return styles.statusBadgeOnSidebar;
     case "surfaceSidebarHover":
@@ -337,6 +356,7 @@ function getStatusDotColorStyle(bucket: ProjectStatusBadgeDotBucket): ViewStyle 
 }
 
 const styles = StyleSheet.create((theme) => {
+  const metrics = sidebarMetrics(theme.fontSize.base);
   // Dot statuses sit *inside* the shell rather than replacing it, so they carry the same ring
   // the alert does. The geometry is shared here and baked into each colored variant so the
   // style prop stays a single stable object; the colors come from the one bucket-to-color map
@@ -353,10 +373,10 @@ const styles = StyleSheet.create((theme) => {
     // The slot is as tall as the title's line box, not as tall as the icon, and centers the
     // icon inside it. Rows lay their leading visual out with alignItems:flex-start, so a slot
     // only as tall as the icon puts it above the title and the kebab — which is why the
-    // workspace status indicator is as tall as `LEADING_SLOT_HEIGHT`.
+    // workspace status indicator is as tall as the title line.
     projectLeadingVisualSlot: {
       width: densityIconBox("md"),
-      height: LEADING_SLOT_HEIGHT,
+      height: metrics.titleLine,
       flexShrink: 0,
       alignItems: "center",
       justifyContent: "center",
@@ -391,6 +411,10 @@ const styles = StyleSheet.create((theme) => {
       right: getStatusRingOffset(STATUS_BADGE_OFFSET, STATUS_BADGE_SIZE),
       bottom: getStatusRingOffset(STATUS_BADGE_OFFSET, STATUS_BADGE_SIZE),
     },
+    statusBadgeOnCanvas: { backgroundColor: theme.colors.canvasSidebar },
+    statusBadgeOnSurface0: { backgroundColor: theme.colors.surface0 },
+    statusBadgeOnSurfaceHover: { backgroundColor: theme.colors.surfaceHover },
+    statusBadgeOnSurfaceSelected: { backgroundColor: theme.colors.surfaceSelected },
     statusBadgeOnSidebar: { backgroundColor: theme.colors.surfaceSidebar },
     statusBadgeOnSidebarHover: { backgroundColor: theme.colors.surfaceSidebarHover },
     statusBadgeOnSidebarSelected: { backgroundColor: theme.colors.surfaceSidebarSelected },

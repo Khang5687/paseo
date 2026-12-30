@@ -1,6 +1,8 @@
+import { assert as assertProperty, integer, property } from "fast-check";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
+import { FilePanelLoading } from "@/file-panels/loading";
 import { blendOver, contrastRatio, parseColor } from "@/skins/contrast";
 import { NoneCard } from "./skin-card";
 
@@ -23,6 +25,49 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+});
+
+function edges(element: Element) {
+  const { left, top, right, bottom } = element.getBoundingClientRect();
+  return { left, top, right, bottom };
+}
+
+function boxWith(child: React.ReactNode, testID: string, style: React.CSSProperties) {
+  return (
+    <div data-testid={testID} style={style}>
+      {child}
+    </div>
+  );
+}
+
+it("rule: what waits is covered whole, on a background card and in a file tab of any size", () => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  assertProperty(
+    property(integer({ min: 60, max: 900 }), integer({ min: 60, max: 900 }), (width, height) => {
+      const card = <NoneCard selected={false} pending onPress={noop} onPreviewCancel={noop} />;
+      act(() =>
+        root?.render(
+          <>
+            {boxWith(card, "card", { width })}
+            {boxWith(<FilePanelLoading />, "file", { position: "relative", width, height })}
+          </>,
+        ),
+      );
+      const dim = container?.querySelector(
+        '[data-testid="card"] [role="progressbar"]',
+      )?.parentElement;
+      const loading = container?.querySelector('[data-testid="file-preview-loading"]');
+      if (!dim?.parentElement || !loading?.parentElement) throw new Error("nothing is waiting");
+      expect(edges(loading)).toEqual(edges(loading.parentElement));
+      const preview = dim.parentElement;
+      expect(Math.abs(dim.clientWidth - preview.clientWidth)).toBeLessThanOrEqual(1);
+      expect(Math.abs(dim.clientHeight - preview.clientHeight)).toBeLessThanOrEqual(1);
+      expect(preview.clientHeight).toBeGreaterThan(20);
+    }),
+    { numRuns: 25 },
+  );
 });
 
 describe("a background card that is still being applied", () => {

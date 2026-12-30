@@ -11,27 +11,42 @@ import androidx.annotation.Nullable;
 import com.facebook.common.logging.FLog;
 import com.facebook.react.R;
 import com.facebook.react.common.ReactConstants;
+import com.facebook.react.uimanager.ReactOverflowView;
 import com.facebook.react.views.scroll.MaintainVisibleScrollPositionHelper;
 import com.facebook.react.views.scroll.ReactScrollView;
 import com.facebook.react.views.scroll.ReactScrollViewHelper;
 
 /**
- * React Native's vertical scroll view with five corrections. Java, because the content-position
+ * React Native's vertical scroll view with seven corrections. Java, because the content-position
  * config type is internal to React Native's Kotlin module.
  */
 final class PaseoScrollView extends ReactScrollView {
-  // The chat timeline's end pin, packages/app/src/agent-stream/native-end-pin.tsx.
+  // The chat timeline's end pins, packages/app/src/agent-stream/native-end-pin.tsx.
   private static final String END_PIN_NATIVE_ID = "paseo-end-pin";
+  private static final String INITIAL_END_PIN_NATIVE_ID = "paseo-initial-end-pin";
 
   private final ViewTreeObserver.OnPreDrawListener clampBeforeDraw =
       () -> {
         clampToContentEnd();
         return true;
       };
+  // Above its reader: Java allows no lambda in a field to read a field declared below it.
+  private int cutOffTop = 0;
+  private final ViewTreeObserver.OnPreDrawListener followCutOff =
+      () -> {
+        int top = measureCutOffTop();
+        if (top != cutOffTop) {
+          cutOffTop = top;
+          invalidate();
+        }
+        return true;
+      };
   private @Nullable MaintainVisibleScrollPositionHelper.Config visibleContentPosition = null;
+  private boolean isCutOffTracked = false;
   private boolean isClampPending = false;
   private boolean isUserDragging = false;
   private boolean isFocusRevealSkipped = false;
+  private boolean isFollowingEnd = false;
 
   PaseoScrollView(Context context) {
     super(context);
@@ -52,8 +67,24 @@ final class PaseoScrollView extends ReactScrollView {
   // MaintainVisibleScrollPositionHelper is the only caller: it moves the offset by its anchor's move.
   @Override
   public void scrollToPreservingMomentum(int x, int y) {
-    if (isUserDragging && isEndPinTheAnchor()) return;
-    super.scrollToPreservingMomentum(x, y);
+    boolean followsEnd = isEndPinTheAnchor();
+    if (isUserDragging && followsEnd) return;
+    isFollowingEnd = followsEnd;
+    try {
+      super.scrollToPreservingMomentum(x, y);
+    } finally {
+      isFollowingEnd = false;
+    }
+  }
+
+  // The scroll bar stays away while the timeline follows its end by itself. Android wakes it on
+  // every scroll and fades it out over a quarter of a second, and a reply being written scrolls at
+  // each new line, so the fade alone was a third of all frames drawn. Every other scroll, by the
+  // user or from JS, still shows it. Remove this override to have it back.
+  @Override
+  protected boolean awakenScrollBars(int startDelay, boolean invalidate) {
+    if (isFollowingEnd) return false;
+    return super.awakenScrollBars(startDelay, invalidate);
   }
 
   // Chat text is selectable (enriched-markdown's text views and <Text selectable>), and selectable
@@ -103,6 +134,9 @@ final class PaseoScrollView extends ReactScrollView {
     } finally {
       isFocusRevealSkipped = false;
     }
+    if (isInitialEndPinActive()) {
+      pinToContentEnd();
+    }
   }
 
   @Override
@@ -144,16 +178,81 @@ final class PaseoScrollView extends ReactScrollView {
     return handled;
   }
 
+  // Android draws the fading edge at the scroll view's own top edge. Over background art the chat
+  // runs on behind a see-through header and an ancestor with `overflow: hidden` cuts it off at the
+  // header's bottom edge, so the fade has to start there. View.draw places it by the padding
+  // offsets, which nothing else reads here.
+  // The keyboard moves the chat under that edge by moving a parent, which does not draw this view
+  // again, so the edge is looked up before every frame.
+  @Override
+  public void setVerticalFadingEdgeEnabled(boolean enabled) {
+    super.setVerticalFadingEdgeEnabled(enabled);
+    trackCutOff(enabled && isAttachedToWindow());
+  }
+
+  @Override
+  protected void onAttachedToWindow() {
+    super.onAttachedToWindow();
+    trackCutOff(isVerticalFadingEdgeEnabled());
+  }
+
+  @Override
+  protected boolean isPaddingOffsetRequired() {
+    return isVerticalFadingEdgeEnabled();
+  }
+
+  @Override
+  protected int getTopPaddingOffset() {
+    return cutOffTop;
+  }
+
+  private void trackCutOff(boolean track) {
+    if (track == isCutOffTracked) return;
+    isCutOffTracked = track;
+    if (track) {
+      getViewTreeObserver().addOnPreDrawListener(followCutOff);
+    } else {
+      getViewTreeObserver().removeOnPreDrawListener(followCutOff);
+    }
+  }
+
+  // How much of the top of this view its ancestors cut off.
+  private int measureCutOffTop() {
+    float top = 0;
+    float cutOff = 0;
+    View view = this;
+    while (view.getParent() instanceof ViewGroup) {
+      ViewGroup parent = (ViewGroup) view.getParent();
+      top += view.getY() - parent.getScrollY();
+      if (parent instanceof ReactOverflowView
+          && "hidden".equals(((ReactOverflowView) parent).getOverflow())) {
+        cutOff = Math.max(cutOff, -top);
+      }
+      view = parent;
+    }
+    return Math.round(cutOff);
+  }
+
+  @Nullable
+  private Object firstContentChildNativeId() {
+    View content = getChildAt(0);
+    if (!(content instanceof ViewGroup) || ((ViewGroup) content).getChildCount() == 0) {
+      return null;
+    }
+    return ((ViewGroup) content).getChildAt(0).getTag(R.id.view_tag_native_id);
+  }
+
   // The helper anchors on the first content child from minIndexForVisible that reaches into the
   // viewport. The pin is the first child and sits at the bottom of the content, so it always does.
   private boolean isEndPinTheAnchor() {
     if (visibleContentPosition == null || visibleContentPosition.getMinIndexForVisible() != 0) {
       return false;
     }
-    View content = getChildAt(0);
-    if (!(content instanceof ViewGroup) || ((ViewGroup) content).getChildCount() == 0) return false;
-    Object nativeId = ((ViewGroup) content).getChildAt(0).getTag(R.id.view_tag_native_id);
-    return END_PIN_NATIVE_ID.equals(nativeId);
+    return END_PIN_NATIVE_ID.equals(firstContentChildNativeId());
+  }
+
+  private boolean isInitialEndPinActive() {
+    return INITIAL_END_PIN_NATIVE_ID.equals(firstContentChildNativeId());
   }
 
   // With maintainVisibleContentPosition set, a mount that shrinks the content past the offset would
@@ -179,13 +278,15 @@ final class PaseoScrollView extends ReactScrollView {
       int oldTop,
       int oldRight,
       int oldBottom) {
+    if (isInitialEndPinActive()) {
+      pinToContentEnd();
+      scheduleClampBeforeDraw();
+    } else if (visibleContentPosition != null) {
+      scheduleClampBeforeDraw();
+    }
     if (visibleContentPosition == null) {
       super.onLayoutChange(v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom);
       return;
-    }
-    if (!isClampPending) {
-      isClampPending = true;
-      getViewTreeObserver().addOnPreDrawListener(clampBeforeDraw);
     }
     ReactScrollViewHelper.emitLayoutChangeEvent(this);
   }
@@ -193,21 +294,54 @@ final class PaseoScrollView extends ReactScrollView {
   @Override
   protected void onDetachedFromWindow() {
     cancelPendingClamp();
+    trackCutOff(false);
     isUserDragging = false;
     super.onDetachedFromWindow();
   }
 
+  private void scheduleClampBeforeDraw() {
+    if (!isClampPending) {
+      isClampPending = true;
+      getViewTreeObserver().addOnPreDrawListener(clampBeforeDraw);
+    }
+  }
+
   private void clampToContentEnd() {
     cancelPendingClamp();
+    if (isInitialEndPinActive()) {
+      pinToContentEnd();
+      return;
+    }
     View content = getChildAt(0);
     if (content == null || content.getWidth() == 0 || content.getHeight() == 0 || !isShown()) {
       return;
     }
-    int viewportHeight = getHeight() - getPaddingTop() - getPaddingBottom();
-    int maxScrollY = Math.max(0, content.getHeight() - viewportHeight);
+    int maxScrollY = contentMaxScrollY(content);
     if (getScrollY() > maxScrollY) {
       scrollTo(getScrollX(), maxScrollY);
     }
+  }
+
+  // Initial end-pinning places the scroll offset at maxScrollY in the same layout pass where
+  // content height updates, skipping the JS scrollTo round-trip before the first reveal.
+  private void pinToContentEnd() {
+    if (isUserDragging) return;
+    View content = getChildAt(0);
+    if (content == null || content.getWidth() == 0 || content.getHeight() == 0 || !isShown()) {
+      return;
+    }
+    if (getHeight() == 0) {
+      return;
+    }
+    int maxScrollY = contentMaxScrollY(content);
+    if (getScrollY() != maxScrollY) {
+      scrollTo(getScrollX(), maxScrollY);
+    }
+  }
+
+  private int contentMaxScrollY(View content) {
+    int viewportHeight = getHeight() - getPaddingTop() - getPaddingBottom();
+    return Math.max(0, content.getHeight() - viewportHeight);
   }
 
   private void cancelPendingClamp() {

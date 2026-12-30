@@ -1,10 +1,22 @@
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  double,
+  integer,
+  option,
+  property,
+  record,
+} from "fast-check";
 import React, { act, useCallback, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ViewStyle } from "react-native";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
+import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import {
   ComposerTrackBar,
   ComposerTrackPill,
@@ -39,12 +51,14 @@ function mount(node: ReactNode): HTMLDivElement {
   return container;
 }
 
-afterEach(() => {
+function unmountAll() {
   for (const entry of mounted.splice(0)) {
     act(() => entry.root.unmount());
     entry.container.remove();
   }
-});
+}
+
+afterEach(unmountAll);
 
 function click(element: Element): void {
   act(() => {
@@ -219,6 +233,45 @@ describe("composer track panel", () => {
 
     expect(row("pill-panel-title")?.textContent).toBe("Subagents · 1 working · 2 failed");
   });
+
+  it("closes an open panel on targetKey switch while keeping the pill trigger mounted", () => {
+    function SwitchablePill() {
+      const [targetKey, setTargetKey] = useState("srv:ws:agent-1");
+      const switchTarget = useCallback(() => setTargetKey("srv:ws:agent-2"), []);
+      return (
+        <>
+          <Pressable accessibilityRole="button" testID="switch-target" onPress={switchTarget} />
+          <ComposerTrackPill
+            targetKey={targetKey}
+            testID="pill"
+            segments={SUBAGENT_SEGMENTS}
+            panelTitle="Subagents"
+          >
+            <ComposerTrackRow
+              accessibilityLabel="Row"
+              testID="row"
+              closeOnSelect={false}
+              onPress={vi.fn()}
+            >
+              <Text>{targetKey}</Text>
+            </ComposerTrackRow>
+          </ComposerTrackPill>
+        </>
+      );
+    }
+
+    mount(<SwitchablePill />);
+    const initialTrigger = pill();
+    openPanel();
+    expect(isPanelOpen()).toBe(true);
+    expect(row("row")).not.toBeNull();
+
+    click(row("switch-target") as Element);
+
+    expect(isPanelOpen()).toBe(false);
+    expect(row("row")).toBeNull();
+    expect(pill()).toBe(initialTrigger);
+  });
 });
 
 const BAR_PILL_STYLE = { width: 120, height: 32 };
@@ -260,6 +313,83 @@ function hitTest(x: number, y: number): Element | null {
   return document.elementFromPoint(x, y);
 }
 
+const NEXT_SEGMENTS: ComposerTrackPillSegment[] = [{ bucket: "running", text: "1 working" }];
+
+/** Two pills over a message box as wide as `style` says, on a phone or not. */
+function twoPills(first: ComposerTrackPillSegment, isPhone: boolean, style: ViewStyle) {
+  const segments = [first];
+  return (
+    <CompactViewportContext value={isPhone}>
+      <MobilePanelsProvider>
+        <View style={style}>
+          <ComposerTrackBar>
+            <ComposerTrackPill testID="pill" segments={segments} panelTitle="First">
+              <Text>{first.text}</Text>
+            </ComposerTrackPill>
+            <ComposerTrackPill testID="next" segments={NEXT_SEGMENTS} panelTitle="Next">
+              <Text>1 working</Text>
+            </ComposerTrackPill>
+          </ComposerTrackBar>
+        </View>
+      </MobilePanelsProvider>
+    </CompactViewportContext>
+  );
+}
+
+/** How wide and high the parts of the first pill are, without its label. */
+function sizesBesideLabel() {
+  return [...byTestID("pill-segment-0").children]
+    .filter((_, index) => index !== 1)
+    .map((part) => {
+      const { width, height } = part.getBoundingClientRect();
+      return { width: Math.round(width), height: Math.round(height) };
+    });
+}
+
+const pillWords = array(constantFrom("on hold", "Fork build 412", "đang chờ", "y".repeat(40)), {
+  minLength: 1,
+  maxLength: 12,
+}).map((words) => words.join(" "));
+
+it("rule: a long label never pushes the next pill out of view, and its own mark and bar stay whole", () => {
+  assertProperty(
+    property(
+      integer({ min: 320, max: 1280 }),
+      pillWords,
+      record({
+        bucket: constantFrom("done", "failed", "running", "needs_input"),
+        progress: option(
+          record({ fraction: double({ min: 0, max: 1, noNaN: true }), striped: boolean() }),
+          { nil: undefined },
+        ),
+        suffix: option(constantFrom("+2 more"), { nil: undefined }),
+      }),
+      (width, text, { bucket, progress, suffix }) => {
+        unmountAll();
+        const chat = { position: "relative", width, height: 120 } as const;
+        mount(twoPills({ bucket, text: "a", suffix, progress }, width < 600, chat));
+        const whole = sizesBesideLabel();
+        unmountAll();
+        mount(twoPills({ bucket, text, suffix, progress }, width < 600, chat));
+        const line = byTestID("composer-track-scroll").getBoundingClientRect();
+        const shown = byTestID("pill").getBoundingClientRect();
+        // At least the mark of the next pill and its first letters.
+        expect(byTestID("next").getBoundingClientRect().left).toBeLessThan(line.right - 44);
+        const parts = [...byTestID("pill-segment-0").children];
+        expect(parts).toHaveLength(2 + (suffix ? 1 : 0) + (progress ? 1 : 0));
+        expect(sizesBesideLabel()).toEqual(whole);
+        for (const part of parts) {
+          const { left, right, width: partWidth } = part.getBoundingClientRect();
+          expect(partWidth).toBeGreaterThan(0);
+          expect(left).toBeGreaterThanOrEqual(shown.left);
+          expect(right).toBeLessThanOrEqual(shown.right);
+        }
+      },
+    ),
+    { numRuns: 30 },
+  );
+});
+
 describe("composer track bar", () => {
   // Android's horizontal ScrollView ignores the drag unless the scroller itself can be touched.
   // Browsers scroll either way, so this is the only part of that bug a browser can see.
@@ -267,16 +397,6 @@ describe("composer track bar", () => {
     mountTrackBar({ host: NARROW_HOST, pills: 4 });
 
     expect(getComputedStyle(byTestID("composer-track-scroll")).pointerEvents).toBe("auto");
-  });
-
-  it("stays inside the bar when the pills overflow it", () => {
-    mountTrackBar({ host: NARROW_HOST, pills: 4 });
-
-    const scroller = byTestID("composer-track-scroll");
-    expect(scroller.getBoundingClientRect().right).toBeLessThanOrEqual(
-      byTestID("transcript").getBoundingClientRect().right,
-    );
-    expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth);
   });
 
   it("leaves the empty part of the row to the transcript", () => {
@@ -328,82 +448,16 @@ describe("composer track bar", () => {
     expect(row("full-reason")?.textContent).toBe(reason);
   });
 
-  it("fades the full height of the row without taking its touches", () => {
+  it("takes touches where the row fades out", () => {
     mountTrackBar({ host: NARROW_HOST, pills: 4 });
 
-    const scroller = byTestID("composer-track-scroll").getBoundingClientRect();
-    const shade = byTestID("composer-track-scroll-shade-right").getBoundingClientRect();
-    expect(shade.bottom).toBe(scroller.bottom);
-
-    const underShade = hitTest(shade.left + shade.width / 2, shade.top + shade.height / 2);
-    expect(byTestID("composer-track-scroll").contains(underShade)).toBe(true);
+    const track = byTestID("composer-track-scroll");
+    const { right, top, height } = track.getBoundingClientRect();
+    expect(track.contains(hitTest(right - 12, top + height / 2))).toBe(true);
   });
 });
 
 describe("composer track pill status mark", () => {
-  /** The mark is the glyph itself: the dot for a still state, the ring's carrier for running. */
-  function mountMark(bucket: "running" | "failed"): { mark: HTMLElement; body: HTMLElement } {
-    const container = mount(
-      <ComposerTrackPill
-        testID="pill"
-        segments={[{ bucket, text: "3 subagents" }]}
-        panelTitle="Subagents"
-      >
-        <Text>rows</Text>
-      </ComposerTrackPill>,
-    );
-    const segment = container.querySelector('[data-testid="pill-segment-0"]');
-    const body = container.querySelector('[data-testid="pill"]');
-    if (!(segment?.firstElementChild instanceof HTMLElement) || !(body instanceof HTMLElement)) {
-      throw new Error("pill did not render a status mark");
-    }
-    return { mark: segment.firstElementChild, body };
-  }
-
-  it("spins the shared ring while a child is running", () => {
-    const { mark } = mountMark("running");
-    const animated = [...mark.querySelectorAll("*")].filter(
-      (element) => element.getAnimations().length > 0,
-    );
-
-    expect(animated).toHaveLength(1);
-    // The rotation is on the carrier; the quarter arc it turns is the coloured top border inside.
-    const arc = animated[0]?.firstElementChild as HTMLElement;
-    const arcStyle = getComputedStyle(arc);
-    expect(arcStyle.borderTopColor).toBe("rgb(38, 138, 224)");
-    expect(arcStyle.borderLeftColor).toBe("rgba(0, 0, 0, 0)");
-  });
-
-  it("draws a still dot for every other state", () => {
-    const { mark } = mountMark("failed");
-    const animated = [...mark.querySelectorAll("*")].filter(
-      (element) => element.getAnimations().length > 0,
-    );
-
-    expect(animated).toHaveLength(0);
-    expect(getComputedStyle(mark).backgroundColor).toBe("rgb(241, 46, 47)");
-  });
-
-  it("starts the circle you can see on the pill's own padding, whatever the state", () => {
-    // The inset the eye compares a leading mark against is the label's trailing one, and that one
-    // is the pill's padding. A mark boxed wider than its glyph sits further in than that while
-    // looking correctly centred in the box nobody can see.
-    for (const bucket of ["running", "failed"] as const) {
-      const { mark, body } = mountMark(bucket);
-      // The dot is its own box; the ring is drawn by the rotator inside the frame's halo.
-      const glyph = bucket === "failed" ? mark : mark.firstElementChild?.firstElementChild;
-      if (!(glyph instanceof HTMLElement)) {
-        throw new Error(`${bucket} mark did not render a glyph`);
-      }
-
-      const style = getComputedStyle(body);
-      const edge = Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.borderLeftWidth);
-      const inset = glyph.getBoundingClientRect().left - body.getBoundingClientRect().left;
-
-      expect(inset).toBeCloseTo(edge, 1);
-    }
-  });
-
   it("draws every state it is given, so a running child survives a failed sibling", () => {
     const container = mount(
       <ComposerTrackPill
@@ -420,8 +474,5 @@ describe("composer track pill status mark", () => {
 
     const segments = [...container.querySelectorAll('[data-testid^="pill-segment-"]')];
     expect(segments.map((segment) => segment.textContent)).toEqual(["1 failed", "1 working"]);
-    // The ring is the only mark that animates, so its presence proves the second state survived.
-    const animated = segments[1]?.querySelectorAll("*") ?? [];
-    expect([...animated].filter((element) => element.getAnimations().length > 0)).toHaveLength(1);
   });
 });

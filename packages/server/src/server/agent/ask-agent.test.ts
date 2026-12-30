@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, asyncProperty, boolean, record, uuid } from "fast-check";
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import type { AgentAskReplyInfo } from "@getpaseo/protocol/messages";
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
-import { AgentStorage } from "./agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { ForkHandleRefusedError } from "./fork-handle.js";
 import { AskAgentThreads, COPY_BLOCKED_MESSAGE, type AskThreadSettings } from "./ask-agent.js";
 import { paginate } from "./ask-reply-store.js";
@@ -390,6 +391,20 @@ test("the opening prompt names the asker by title and id, once; later rounds sen
   expect(copy.prompts[0]).toContain("asker-1");
   expect(copy.prompts[0]).toContain("What is the plan?");
   expect(copy.prompts[1]).toBe("And then?");
+});
+
+test("a hidden asker keeps its thread, and the copy reads neither its title nor its id", async () => {
+  const { client, threads, sourceId } = await scenario();
+  const asker = { askerId: "asker-1", askedBy: "Coach Marvin", hideAsker: true };
+
+  const first = await threads.ask({ ...asker, agentId: sourceId, question: "What is the plan?" });
+  const second = await threads.ask({ ...asker, agentId: sourceId, question: "And then?" });
+
+  expect(second.threadId).toBe(first.threadId);
+  const read = client.sessions.get(COPY)!.prompts.join("\n");
+  expect(read).toContain("another agent can ask you questions");
+  expect(read).not.toContain("Coach Marvin");
+  expect(read).not.toContain("asker-1");
 });
 
 test("each asker gets its own thread with the same agent, and only its owner can use it", async () => {
@@ -2073,6 +2088,7 @@ test("an archived asker's threads on other hosts are closed there, best effort",
   });
   const remote = (threadId: string) => ({
     askerId: "asker-1",
+    askerIdThere: "asker-1",
     serverId: "srv_b",
     agentId: "remote-agent",
     threadId,
@@ -2106,12 +2122,11 @@ test("the tool description carries this daemon's limits", async () => {
   expect(description).not.toContain(CONTINUE_FROM_CHARACTER);
 });
 
-test("asking a chat that has not started yet says so in plain words", async () => {
-  const { client, manager } = await scenario();
+/** From now on a new chat has no native session: nothing to persist, no session id. */
+function holdNativeSessions(client: ForkingClient): void {
   const createSession = client.createSession.bind(client);
   client.createSession = async (config) => {
     const session = await createSession(config);
-    // No native session yet: nothing to persist and no session id to fall back on.
     session.describePersistence = () => null;
     session.getRuntimeInfo = async () => ({
       provider: "codex",
@@ -2121,6 +2136,31 @@ test("asking a chat that has not started yet says so in plain words", async () =
     });
     return session;
   };
+}
+
+test("rule: asking a chat that has not started says so in words, never with an id", async () => {
+  const { client, manager } = await scenario();
+  holdNativeSessions(client);
+  const chat = record({ id: uuid({ version: 4 }), isOpen: boolean() });
+  await assertProperty(
+    asyncProperty(array(chat, { minLength: 1, maxLength: 3 }), async (chats) => {
+      for (const { id, isOpen } of chats) {
+        await manager.createAgent({ provider: "codex", cwd: tmpdir() }, id, {
+          workspaceId: undefined,
+        });
+        // A closed chat is read from its saved record.
+        if (!isOpen) await manager.closeAgent(id);
+        const refusal = await manager.forkAgentSession(id).catch((error: Error) => error.message);
+        await manager.closeAgent(id).catch(() => undefined);
+        expect(refusal).toBe("This chat has not started yet, so there is nothing to ask about.");
+      }
+    }),
+  );
+});
+
+test("asking a chat that has not started yet says so in plain words", async () => {
+  const { client, manager } = await scenario();
+  holdNativeSessions(client);
   const fresh = await manager.createAgent({ provider: "codex", cwd: tmpdir() }, undefined, {
     workspaceId: undefined,
   });

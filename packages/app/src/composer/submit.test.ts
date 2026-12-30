@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+  string,
+} from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
@@ -9,7 +18,8 @@ import {
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import { createTestAttachmentFileSystem } from "@/attachments/test-attachment-file-system";
 import type { UserComposerAttachment } from "@/attachments/types";
-import { submitAgentInput } from "./submit";
+import { submitAgentInput, SubmitErrorShownByCaller } from "./submit";
+import { i18n } from "@/i18n/i18next";
 
 function createDeferredPromise<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -24,6 +34,54 @@ function createDeferredPromise<T>() {
     reject,
   };
 }
+
+const lostConnections = record({
+  message: oneof(
+    integer({ min: 1000, max: 4999 }).map((code) => `Transport closed (code ${code})`),
+    constantFrom("Connection lost", "WebSocket is not connected", ""),
+    string(),
+  ),
+  left: constantFrom("no", "maybe"),
+});
+
+it("rule: a message a lost connection held up says so in plain words, and his words come back", async () => {
+  const words = {
+    no: "Not sent: the host is reconnecting. Try again in a moment.",
+    maybe: i18n.t("composer.errors.sendConnectionLost"),
+  };
+  await assertProperty(
+    asyncProperty(lostConnections, async ({ message, left }) => {
+      const says: (string | null)[] = [];
+      let box = "";
+      const error = new DaemonConnectionError(
+        message,
+        "DAEMON_CONNECTION_LOST",
+        left === "maybe" ? { outcome: "unknown" } : undefined,
+      );
+      const result = await submitAgentInput({
+        message: "Fix the login",
+        attachments: [],
+        isAgentRunning: false,
+        canSubmit: true,
+        queueMessage: vi.fn(),
+        submitMessage: () => Promise.reject(error),
+        getDraftRevision: () => 0,
+        clearDraft: vi.fn(),
+        clearInput: () => {
+          box = "";
+        },
+        returnToInput: (input) => {
+          box = input.message;
+        },
+        setSendError: (next) => says.push(next),
+        setIsProcessing: vi.fn(),
+      });
+      expect(result).toBe("failed");
+      expect(box).toBe("Fix the login");
+      expect(says.at(-1)).toBe(words[left as "no" | "maybe"]);
+    }),
+  );
+});
 
 describe("submitAgentInput", () => {
   it("explains an interrupted send and restores the draft", async () => {
@@ -46,10 +104,12 @@ describe("submitAgentInput", () => {
       clearDraft: () => {
         draft = "";
       },
-      setUserInput: (text) => {
-        draft = text;
+      clearInput: () => {
+        draft = "";
       },
-      setAttachments: () => {},
+      returnToInput: ({ message }) => {
+        draft = message;
+      },
       setSendError: (message) => {
         sendError = message;
       },
@@ -58,7 +118,38 @@ describe("submitAgentInput", () => {
 
     expect(result).toBe("failed");
     expect(draft).toBe("hello");
-    expect(sendError).toBe("Connection lost. Paseo could not confirm that your message was sent.");
+    expect(sendError).toBe("Connection lost. Reconnect to check if your message was sent.");
+  });
+
+  it("restores the draft without copying an error the caller already shows", async () => {
+    let draft = "hello";
+    let sendError: string | null = "Earlier send failure";
+    const result = await submitAgentInput({
+      message: draft,
+      attachments: [],
+      isAgentRunning: false,
+      canSubmit: true,
+      queueMessage: vi.fn(),
+      submitMessage: async () => {
+        throw new SubmitErrorShownByCaller("Select a model");
+      },
+      getDraftRevision: () => 0,
+      clearDraft: vi.fn(),
+      clearInput: () => {
+        draft = "";
+      },
+      returnToInput: ({ message }) => {
+        draft = message;
+      },
+      setSendError: (message) => {
+        sendError = message;
+      },
+      setIsProcessing: vi.fn(),
+    });
+
+    expect(result).toBe("failed");
+    expect(draft).toBe("hello");
+    expect(sendError).toBeNull();
   });
 
   it("clears the composer before an in-flight submit resolves", async () => {
@@ -68,8 +159,8 @@ describe("submitAgentInput", () => {
       await deferred.promise;
     });
     const clearDraft = vi.fn();
-    const setUserInput = vi.fn();
-    const setAttachments = vi.fn();
+    const clearInput = vi.fn();
+    const returnToInput = vi.fn();
     const setSendError = vi.fn();
     const setIsProcessing = vi.fn();
 
@@ -82,8 +173,8 @@ describe("submitAgentInput", () => {
       submitMessage,
       getDraftRevision: () => 0,
       clearDraft,
-      setUserInput,
-      setAttachments,
+      clearInput,
+      returnToInput,
       setSendError,
       setIsProcessing,
     });
@@ -92,9 +183,9 @@ describe("submitAgentInput", () => {
     expect(submitMessage).toHaveBeenCalledWith({
       message: "hello world",
       attachments: [],
+      letGo: expect.any(Function),
     });
-    expect(setUserInput).toHaveBeenCalledWith("");
-    expect(setAttachments).toHaveBeenCalledWith([]);
+    expect(clearInput).toHaveBeenCalledOnce();
     expect(setSendError).toHaveBeenCalledWith(null);
     expect(setIsProcessing).toHaveBeenCalledWith(true);
     expect(clearDraft).not.toHaveBeenCalled();
@@ -114,41 +205,40 @@ describe("submitAgentInput", () => {
     "preserves edits made while a $delivery is pending ($outcome)",
     async ({ delivery, outcome }) => {
       let revision = 0;
-      let text = "first message";
-      let attachments = ["first.txt"];
-      const setUserInput = (next: string) => {
-        text = next;
+      let box = { message: "first message", attachments: ["first.txt"] };
+      const edit = (next: typeof box) => {
+        box = next;
         revision++;
       };
-      const setAttachments = (next: string[]) => {
-        attachments = next;
-        revision++;
-      };
+      const clearInput = () => edit({ message: "", attachments: [] });
+      const returnToInput = vi.fn();
       const deferred = createDeferredPromise<void>();
       const result = submitAgentInput({
-        message: text,
-        attachments,
+        ...box,
         isAgentRunning: delivery === "queue",
         canSubmit: true,
         queueMessage: () => deferred.promise,
         submitMessage: () => deferred.promise,
-        clearDraft: () => {
-          setUserInput("");
-          setAttachments([]);
-        },
-        setUserInput,
-        setAttachments,
+        clearDraft: clearInput,
+        clearInput,
+        returnToInput,
         getDraftRevision: () => revision,
         setSendError: vi.fn(),
         setIsProcessing: vi.fn(),
       });
-      setUserInput("follow-up");
-      setAttachments(["second.txt"]);
+      const followUp = { message: "follow-up", attachments: ["second.txt"] };
+      edit(followUp);
       if (outcome === "failed") deferred.reject(new Error("offline"));
       else deferred.resolve();
       expect(await result).toBe(outcome);
-      expect(text).toBe("follow-up");
-      expect(attachments).toEqual(["second.txt"]);
+      expect(box).toEqual(followUp);
+      // The one that was not sent comes back too; the box decides how it joins the follow-up.
+      if (outcome === "failed")
+        expect(returnToInput).toHaveBeenCalledWith({
+          message: "first message",
+          attachments: ["first.txt"],
+        });
+      else expect(returnToInput).not.toHaveBeenCalled();
     },
   );
 
@@ -160,8 +250,8 @@ describe("submitAgentInput", () => {
       await deferred.promise;
     });
     const clearDraft = vi.fn();
-    const setUserInput = vi.fn();
-    const setAttachments = vi.fn();
+    const clearInput = vi.fn();
+    const returnToInput = vi.fn();
     const setSendError = vi.fn();
     const setIsProcessing = vi.fn();
 
@@ -175,8 +265,8 @@ describe("submitAgentInput", () => {
       submitMessage,
       getDraftRevision: () => 0,
       clearDraft,
-      setUserInput,
-      setAttachments,
+      clearInput,
+      returnToInput,
       setSendError,
       setIsProcessing,
     });
@@ -185,9 +275,9 @@ describe("submitAgentInput", () => {
     expect(submitMessage).toHaveBeenCalledWith({
       message: "keep me",
       attachments,
+      letGo: expect.any(Function),
     });
-    expect(setUserInput).not.toHaveBeenCalled();
-    expect(setAttachments).not.toHaveBeenCalled();
+    expect(clearInput).not.toHaveBeenCalled();
     expect(setSendError).toHaveBeenCalledWith(null);
     expect(setIsProcessing).toHaveBeenCalledWith(true);
     expect(clearDraft).not.toHaveBeenCalled();
@@ -198,7 +288,7 @@ describe("submitAgentInput", () => {
     expect(clearDraft).toHaveBeenCalledWith("sent");
   });
 
-  function queueingComposer(queueMessage: () => Promise<void>) {
+  function queueingComposer(queueMessage: (input: { letGo: () => void }) => Promise<void>) {
     const composer = {
       text: "  queued message  ",
       attachments: [{ id: "img-1" }],
@@ -221,10 +311,12 @@ describe("submitAgentInput", () => {
         clearDraft: (lifecycle) => {
           composer.draft = lifecycle;
         },
-        setUserInput: (text) => {
-          composer.text = text;
+        clearInput: () => {
+          composer.text = "";
+          composer.attachments = [];
         },
-        setAttachments: (attachments) => {
+        returnToInput: ({ message, attachments }) => {
+          composer.text = message;
           composer.attachments = attachments;
         },
         setSendError: (message) => {
@@ -248,6 +340,28 @@ describe("submitAgentInput", () => {
     await expect(result).resolves.toBe("queued");
     expect(composer).toMatchObject({ draft: "sent", isProcessing: false, error: null });
     expect(sent).toEqual([]);
+  });
+
+  it("a send that let go of the box does not free it again from a later one", async () => {
+    const ends = [createDeferredPromise<void>(), createDeferredPromise<void>()];
+    const letGo: Array<() => void> = [];
+    const { composer, submit } = queueingComposer((input) => {
+      letGo.push(input.letGo);
+      return ends[letGo.length - 1]!.promise;
+    });
+
+    const first = submit();
+    letGo[0]!();
+    expect(composer.isProcessing).toBe(false);
+    composer.text = "the next one";
+    const second = submit();
+    expect(composer.isProcessing).toBe(true);
+    ends[0]!.resolve();
+    await first;
+    expect(composer.isProcessing).toBe(true);
+    ends[1]!.resolve();
+    await second;
+    expect(composer.isProcessing).toBe(false);
   });
 
   it("restores the composer when the host does not accept a queued message", async () => {
@@ -288,9 +402,7 @@ describe("submitAgentInput", () => {
 
     await expect(submit()).resolves.toBe("failed");
 
-    expect(composer.error).toBe(
-      "Connection lost. Paseo could not confirm that your message was sent.",
-    );
+    expect(composer.error).toBe("Connection lost. Reconnect to check if your message was sent.");
   });
 
   it("says delivery is unconfirmed when the host itself cannot tell", async () => {
@@ -302,7 +414,7 @@ describe("submitAgentInput", () => {
 
     expect(composer).toMatchObject({
       text: "queued message",
-      error: "Connection lost. Paseo could not confirm that your message was sent.",
+      error: "Connection lost. Reconnect to check if your message was sent.",
     });
   });
 
@@ -313,8 +425,8 @@ describe("submitAgentInput", () => {
       throw submitError;
     });
     const clearDraft = vi.fn();
-    const setUserInput = vi.fn();
-    const setAttachments = vi.fn();
+    const clearInput = vi.fn();
+    const returnToInput = vi.fn();
     const setSendError = vi.fn();
     const setIsProcessing = vi.fn();
     const onSubmitError = vi.fn();
@@ -330,8 +442,8 @@ describe("submitAgentInput", () => {
         submitMessage,
         getDraftRevision: () => 0,
         clearDraft,
-        setUserInput,
-        setAttachments,
+        clearInput,
+        returnToInput,
         setSendError,
         setIsProcessing,
         onSubmitError,
@@ -339,10 +451,8 @@ describe("submitAgentInput", () => {
     ).resolves.toBe("failed");
 
     expect(onSubmitError).toHaveBeenCalledWith(submitError);
-    expect(setUserInput).toHaveBeenNthCalledWith(1, "");
-    expect(setUserInput).toHaveBeenNthCalledWith(2, "hello world");
-    expect(setAttachments).toHaveBeenNthCalledWith(1, []);
-    expect(setAttachments).toHaveBeenNthCalledWith(2, attachments);
+    expect(clearInput).toHaveBeenCalledOnce();
+    expect(returnToInput).toHaveBeenCalledWith({ message: "hello world", attachments });
     expect(setSendError).toHaveBeenNthCalledWith(1, null);
     expect(setSendError).toHaveBeenNthCalledWith(2, "No host selected");
     expect(setIsProcessing).toHaveBeenNthCalledWith(1, true);
@@ -352,8 +462,8 @@ describe("submitAgentInput", () => {
 
   it("restores a steered active-turn draft after an ambiguous immediate-send error", async () => {
     const error = new Error("connection lost after delivery");
-    const setUserInput = vi.fn();
-    const setAttachments = vi.fn();
+    const clearInput = vi.fn();
+    const returnToInput = vi.fn();
     const setSendError = vi.fn();
     const setIsProcessing = vi.fn();
 
@@ -370,17 +480,18 @@ describe("submitAgentInput", () => {
         },
         getDraftRevision: () => 0,
         clearDraft: vi.fn(),
-        setUserInput,
-        setAttachments,
+        clearInput,
+        returnToInput,
         setSendError,
         setIsProcessing,
       }),
     ).resolves.toBe("failed");
 
-    expect(setUserInput).toHaveBeenNthCalledWith(1, "");
-    expect(setUserInput).toHaveBeenNthCalledWith(2, "steer this turn");
-    expect(setAttachments).toHaveBeenNthCalledWith(1, []);
-    expect(setAttachments).toHaveBeenNthCalledWith(2, [{ id: "img-1" }]);
+    expect(clearInput).toHaveBeenCalledOnce();
+    expect(returnToInput).toHaveBeenCalledWith({
+      message: "steer this turn",
+      attachments: [{ id: "img-1" }],
+    });
     expect(setSendError).toHaveBeenLastCalledWith("connection lost after delivery");
   });
 
@@ -388,8 +499,8 @@ describe("submitAgentInput", () => {
     const queueMessage = vi.fn();
     const submitMessage = vi.fn(async () => {});
     const clearDraft = vi.fn();
-    const setUserInput = vi.fn();
-    const setAttachments = vi.fn();
+    const clearInput = vi.fn();
+    const returnToInput = vi.fn();
     const setSendError = vi.fn();
     const setIsProcessing = vi.fn();
 
@@ -404,8 +515,8 @@ describe("submitAgentInput", () => {
         submitMessage,
         getDraftRevision: () => 0,
         clearDraft,
-        setUserInput,
-        setAttachments,
+        clearInput,
+        returnToInput,
         setSendError,
         setIsProcessing,
       }),
@@ -415,6 +526,7 @@ describe("submitAgentInput", () => {
     expect(submitMessage).toHaveBeenCalledWith({
       message: "",
       attachments: [],
+      letGo: expect.any(Function),
     });
     expect(clearDraft).toHaveBeenCalledWith("sent");
   });
@@ -467,7 +579,7 @@ describe("submitAgentInput", () => {
         isAgentRunning: true,
         canSubmit: true,
         queueMessage: async ({ attachments }) => {
-          // Yield to let the microtask GC triggered by setAttachments([]) run before reads.
+          // Yield to let the microtask GC triggered by clearInput run before reads.
           await Promise.all(pendingGcs);
           for (const attachment of attachments) {
             if (attachment.kind === "image") {
@@ -479,9 +591,13 @@ describe("submitAgentInput", () => {
         submitMessage: vi.fn(),
         getDraftRevision: () => revision,
         clearDraft: vi.fn(),
-        setUserInput: vi.fn(),
-        setAttachments: (next) => {
-          draftAttachments = next;
+        clearInput: () => {
+          draftAttachments = [];
+          revision += 1;
+          scheduleGc();
+        },
+        returnToInput: (returned) => {
+          draftAttachments = returned.attachments;
           revision += 1;
           scheduleGc();
         },
@@ -531,11 +647,11 @@ describe("submitAgentInput", () => {
         submitMessage: vi.fn(),
         getDraftRevision: () => revision,
         clearDraft: vi.fn(),
-        setUserInput: vi.fn(),
-        setAttachments: (next) => {
-          draftAttachments = next;
+        clearInput: () => {
+          draftAttachments = [];
           revision += 1;
         },
+        returnToInput: vi.fn(),
         setSendError: vi.fn(),
         setIsProcessing: vi.fn(),
       });

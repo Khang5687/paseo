@@ -1,14 +1,16 @@
 import stripAnsi from "strip-ansi";
-import type { IBuffer } from "@xterm/headless";
 
 export interface CaptureTerminalLinesOptions {
   start?: number;
   end?: number;
   stripAnsi?: boolean;
+  /** Return the lines the program printed: rows the screen wrapped are joined again. */
+  joinWrapped?: boolean;
 }
 
 export interface CaptureTerminalLinesResult {
   lines: string[];
+  /** Rows of the terminal, also when `joinWrapped` makes `lines` shorter. */
   totalLines: number;
   /** The program reads a hidden line now (see `SecretInput`); absent when the pty cannot tell. */
   secretInput?: boolean;
@@ -39,17 +41,17 @@ function resolveCaptureLineIndex(
 }
 
 /**
- * Where capture reads its text from. Both VT engines present their rows this way, so one
- * policy decides which rows a capture returns.
+ * Where capture reads its text from, so one policy decides which rows a capture returns.
  */
 export interface TerminalRowSource {
   /** Rows in history plus the screen. */
   readonly totalRows: number;
   /**
    * Plain text of rows `startRow` to `endRow` (0-based, inclusive) with trailing spaces trimmed.
-   * May leave out trailing blank rows.
+   * May leave out trailing blank rows. `joinWrapped` appends each soft-wrapped row to the row it
+   * continues, with the spaces between them kept.
    */
-  readRows(startRow: number, endRow: number): string[];
+  readRows(startRow: number, endRow: number, joinWrapped: boolean): string[];
 }
 
 export function captureTerminalLines(
@@ -67,8 +69,10 @@ export function captureTerminalLines(
     };
   }
 
-  const lines = source.readRows(startIndex, endIndex);
-  while (lines.length < endIndex - startIndex + 1) {
+  const joinWrapped = options.joinWrapped ?? false;
+  const lines = source.readRows(startIndex, endIndex, joinWrapped);
+  const expectedRows = joinWrapped ? 0 : endIndex - startIndex + 1;
+  while (lines.length < expectedRows) {
     lines.push("");
   }
   return {
@@ -88,43 +92,4 @@ export function lastOutputLines(logicalLines: readonly string[], limit: number):
     last -= 1;
   }
   return logicalLines.slice(first, last).slice(-limit);
-}
-
-export function bufferRowSource(buffer: IBuffer): TerminalRowSource {
-  return {
-    totalRows: buffer.length,
-    readRows(startRow, endRow) {
-      const rows: string[] = [];
-      for (let row = startRow; row <= endRow; row++) {
-        rows.push(buffer.getLine(row)!.translateToString(true).trimEnd());
-      }
-      return rows;
-    },
-  };
-}
-
-/** Screen rows with each soft-wrapped continuation joined onto the row it continues. */
-export function bufferLogicalLines(buffer: IBuffer): string[] {
-  const logicalLines: string[] = [];
-  for (let row = 0; row < buffer.length; row++) {
-    const line = buffer.getLine(row);
-    if (!line) {
-      continue;
-    }
-
-    const text = line.translateToString(true);
-    if (line.isWrapped && logicalLines.length > 0) {
-      logicalLines[logicalLines.length - 1] += text;
-      continue;
-    }
-    logicalLines.push(text);
-  }
-  return logicalLines;
-}
-
-export function hasBufferOutput(buffer: IBuffer): boolean {
-  for (let row = 0; row < buffer.length; row++) {
-    if (buffer.getLine(row)?.translateToString(true).trim()) return true;
-  }
-  return false;
 }

@@ -71,12 +71,38 @@ function stripBold(text: string): string {
     .trim();
 }
 
+const FENCE = /^[ \t>]*(?:[-*][ \t]+)?(`{3,}|~{3,})/;
+/** `C91: <what it does>`, the line above a command to run. */
+const COMMAND_TITLE = /^[ \t>*_-]*C\d+[*_]*[ \t]*:/;
+
+/** The reply without its code blocks and the `C91:` lines that name them: they are not status. */
+function withoutCommands(text: string): string {
+  const kept: string[] = [];
+  let fence: string | null = null;
+  for (const line of text.split("\n")) {
+    const mark = FENCE.exec(line)?.[1] ?? null;
+    if (fence !== null) {
+      const closes = mark !== null && mark.startsWith(fence) && line.trim().endsWith(mark);
+      if (closes) fence = null;
+      continue;
+    }
+    if (mark !== null) {
+      fence = mark;
+      continue;
+    }
+    if (!COMMAND_TITLE.test(line)) kept.push(line);
+  }
+  return kept.join("\n");
+}
+
 /**
  * What a reply says about where its chat stands: its last `Goal:` line and the items of its last
- * `Left to do` section (the `openWork` rule), bold marks removed. Null when the reply has neither,
- * so a caller can look further back for the reply that does.
+ * `Left to do` section (the `openWork` rule), bold marks removed. A command to run is not an item:
+ * it has its own row under Your to-dos. Null when the reply has neither, so a caller can look
+ * further back for the reply that does.
  */
-export function replyNow(text: string): { goal: string | null; left: string[] } | null {
+export function replyNow(reply: string): { goal: string | null; left: string[] } | null {
+  const text = withoutCommands(reply);
   let goal: string | null = null;
   for (const match of text.matchAll(GOAL)) {
     const cleaned = stripBold(match[1] ?? "");

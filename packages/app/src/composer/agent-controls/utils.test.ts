@@ -288,6 +288,12 @@ describe("resolveAgentModelSelection", () => {
 });
 
 describe("shortModelLabel", () => {
+  it("drops the maker's name of a Claude model", () => {
+    expect(shortModelLabel("Claude Opus 5.6")).toBe("Opus 5.6");
+    expect(shortModelLabel("anthropic/Claude Haiku 4")).toBe("Haiku 4");
+    expect(shortModelLabel("Claude")).toBe("Claude");
+  });
+
   it("drops a provider namespace", () => {
     expect(shortModelLabel("openrouter/gpt-5.5")).toBe("gpt-5.5");
     expect(shortModelLabel("openrouter/google/gemini-2.5-flash")).toBe("gemini-2.5-flash");

@@ -1,13 +1,18 @@
 import type { Note } from "@/notes/model";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { PluginNotificationOpenTarget } from "@getpaseo/protocol/messages";
+import { announcedNews } from "@/timeline/news";
 import { buildHostRootRoute } from "@/utils/host-routes";
 import type { NotificationOpenSource, NotificationTap } from "./source";
 
 export const WEB_NOTIFICATION_CLICK_EVENT = "paseo:web-notification-click";
 
-/** The push category of the spend warning, and its Pause it button (docs/spend.md). */
+/**
+ * The push categories of the spend warning, and its Pause it button (docs/spend.md). A main agent's
+ * warning has its own, because a category fixes its buttons' words: there it reads Put on hold.
+ */
 export const SPEND_WARNING_CATEGORY = "spend_warning";
+export const SPEND_WARNING_MAIN_CATEGORY = "spend_warning_main";
 export const SPEND_WARNING_PAUSE_ACTION = "pause";
 
 /** Where a tap opens when it names no note, or when its note cannot be opened. */
@@ -129,6 +134,24 @@ interface NotificationOpenRouterDeps {
     target: Extract<NotificationOpenTarget, { kind: "plugin" }>,
   ) => void | Promise<void>;
   whenReadyToNavigate: () => Promise<void>;
+  /** Connects to the host now if its link is gone. */
+  callHost: (serverId: string) => void;
+  /** Before a tap that opens no page of its own. */
+  onNoPlace?: () => void;
+  /** The place of a tap was opened. */
+  onOpened?: () => void;
+}
+
+/** Before the app can navigate: the chat it restores at a start can be the one of the notification. */
+function announceNews(tap: NotificationTap): void {
+  const target = parseNotificationOpenTarget(tap.data);
+  if (target?.kind === "agent") announcedNews.add(target.serverId, target.agentId);
+}
+
+/** At the tap: drawing the chat holds up the news that the app is in front. */
+function callHostOf(tap: NotificationTap, deps: NotificationOpenRouterDeps): void {
+  const target = parseNotificationOpenTarget(tap.data);
+  if (target) deps.callHost(target.serverId);
 }
 
 export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
@@ -155,13 +178,17 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
   async function receive(tap: NotificationTap) {
     if (handledIds.has(tap.id)) return;
     handledIds.add(tap.id);
+    announceNews(tap);
+    callHostOf(tap, deps);
     await deps.whenReadyToNavigate();
     const target = parseNotificationOpenTarget(tap.data);
     if (target?.kind === "note") {
       await openNoteTarget(target);
     } else if (target?.kind === "file") {
+      deps.onNoPlace?.();
       await deps.openSentFile({ serverId: target.serverId, path: target.path }).catch(() => {});
     } else if (target?.kind === "forkUpdate") {
+      deps.onNoPlace?.();
       // The download can take minutes; the tap is handled once it starts.
       const update = { serverId: target.serverId, buildId: target.buildId };
       void deps.openForkUpdate?.(update).catch(() => {});
@@ -175,6 +202,7 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
       const opened = openPlace(target);
       if (opened) await opened;
     }
+    deps.onOpened?.();
     deps.source.acknowledge(tap);
   }
   return {

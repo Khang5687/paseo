@@ -1,4 +1,4 @@
-import type { AgentModelDefinition, ProviderSnapshotEntry } from "@getpaseo/protocol/agent-types";
+import type { AgentModelDefinition } from "@getpaseo/protocol/agent-types";
 import { i18n } from "@/i18n/i18next";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import {
@@ -35,10 +35,12 @@ export function normalizeModelId(modelId: string | null | undefined): string | n
   return normalized;
 }
 
-// Drops a provider namespace ("openrouter/gpt-5.5" -> "gpt-5.5") for the compact trigger.
+// Drops a provider namespace ("openrouter/gpt-5.5" -> "gpt-5.5") for the compact trigger, and the
+// maker's name of a Claude model ("Claude Opus 5" -> "Opus 5"): beside voice and Stop a phone has
+// room for one word and a number, and the number tells the models apart.
 // A namespace segment has no spaces, so slashes inside a display name ("52/56") survive.
 export function shortModelLabel(label: string): string {
-  return label.replace(/^(?:[^\s/]+\/)+(?=\S)/, "");
+  return label.replace(/^(?:[^\s/]+\/)+(?=\S)/, "").replace(/^Claude (?=\S)/, "");
 }
 
 export function getFeatureHighlightColor(featureId: string): FeatureHighlightColor {
@@ -55,14 +57,6 @@ export function getFeatureHighlightColor(featureId: string): FeatureHighlightCol
     default:
       return "default";
   }
-}
-
-export function resolveProviderSnapshotEntry(
-  entries: readonly ProviderSnapshotEntry[] | null | undefined,
-  provider: string | null | undefined,
-): ProviderSnapshotEntry | null {
-  if (!entries || !provider) return null;
-  return entries.find((entry) => entry.provider === provider) ?? null;
 }
 
 function findModelById(

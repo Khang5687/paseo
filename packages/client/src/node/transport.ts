@@ -146,7 +146,13 @@ function deferredTransport(
     get maxFrameBytes() {
       return transport?.maxFrameBytes;
     },
+    get relayed() {
+      return transport?.relayed;
+    },
     local,
+    assertCapacity(bytes) {
+      transport?.assertCapacity?.(bytes);
+    },
     send(data) {
       if (closed || !transport) throw new Error("Host transport is unavailable");
       return transport.send(data);
@@ -276,7 +282,9 @@ export function createHostTransportFactory(
         });
       }
       return {
-        transport: factory({ ...attemptOptions, url: socketTarget.url }),
+        transport: Object.assign(factory({ ...attemptOptions, url: socketTarget.url }), {
+          assertCapacity: (bytes: number) => assertOutboundCapacity(bytes),
+        }),
         describeError: (error) => {
           const detail = sshTunnel?.failureDetail() ?? "";
           let reason: string;

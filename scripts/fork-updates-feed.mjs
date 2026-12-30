@@ -45,6 +45,11 @@ const MAC_PATHS = [
   "packages/relay/",
   "plugins/",
 ];
+// The smoke launch travels in the Mac tarball, so a fix to it is an update a Mac needs.
+const MAC_SMOKE = new Set([
+  "scripts/fork-mac-smoke.mjs",
+  "packages/desktop/e2e/packaged-app-smoke.js",
+]);
 // Never shipped, wherever they sit: tests, test helpers, docs.
 const NOT_SHIPPED = [
   /\.(test|spec)\.[cm]?[jt]sx?$/,
@@ -54,12 +59,15 @@ const NOT_SHIPPED = [
   /(^|\/)docs\//,
 ];
 
-/** Which apps a set of changed files reaches. Scripts, tests and docs reach neither. */
+/** Which apps a set of changed files reaches. Other scripts, tests and docs reach neither. */
 export function shippedTo(files) {
   const shipped = files.filter((file) => !NOT_SHIPPED.some((pattern) => pattern.test(file)));
   const under = (prefixes) =>
     shipped.some((file) => prefixes.some((prefix) => file === prefix || file.startsWith(prefix)));
-  return { phone: under(PHONE_PATHS), mac: under(MAC_PATHS) };
+  return {
+    phone: under(PHONE_PATHS),
+    mac: under(MAC_PATHS) || files.some((file) => MAC_SMOKE.has(file)),
+  };
 }
 
 const UPSTREAM_MERGE = /^Merge .*upstream\/main/;

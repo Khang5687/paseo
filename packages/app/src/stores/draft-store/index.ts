@@ -2,7 +2,7 @@ import {
   collectSentMessageImageIds,
   waitForSentMessageImagesHydration,
 } from "@/stores/sent-message-images-store";
-import { collectOutboxAttachmentIds, waitForOutboxHydration } from "@/composer/outbox/store";
+import { readOutboxAttachmentIds } from "@/composer/outbox/store";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -20,10 +20,12 @@ import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
 import { useWorkspaceAttachmentsStore } from "@/attachments/workspace-attachments-store";
 import {
+  activeDraftText,
   applyClearDraftRecord,
   editDraftRecordText,
   collectReferencedAttachmentIdsFromState,
   DRAFT_STORE_VERSION,
+  FINALIZED_DRAFT_TTL_MS,
   DraftStoreStateSchema,
   isAttachmentMetadata,
   isCanonicalDraftInput,
@@ -49,6 +51,7 @@ import { createValidatedPersistStorage } from "@/storage/validated-persist-stora
 import { listOfflineFileAttachmentIds } from "@/offline-files/store";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
+import { joinDrafts } from "@/composer/draft/join-drafts";
 import { applyMetadataPatch } from "@/composer/draft/metadata";
 import { hasDraftContent } from "@/composer/draft/input-draft-core";
 
@@ -67,6 +70,8 @@ interface DraftStoreActions {
   }) => void;
   /** Records that `version` matches the daemon's copy, unless the draft moved on since. */
   markDraftSynced: (input: { draftKey: string; version: number }) => void;
+  /** Moves the words, attachments and metadata of one draft into another, above what it holds. */
+  moveDraftInput: (input: { from: string; to: string }) => void;
   restoreDraftInputIfEmpty: (input: { draftKey: string; draft: DraftInput }) => boolean;
   /** Saves what `update` makes of the current input; an emptied input abandons the draft. */
   updateDraftInput: (input: {
@@ -81,6 +86,8 @@ interface DraftStoreActions {
    * `editDraftText` for the input's own edits.
    */
   replaceDraftText: (input: { draftKey: string; text: string }) => void;
+  /** `replaceDraftText` with what `update` makes of the current text, empty when it was sent. */
+  updateDraftText: (input: { draftKey: string; update: (current: string) => string }) => void;
   markDraftLifecycle: (input: { draftKey: string; lifecycle: DraftLifecycleState }) => void;
   clearDraftInput: (input: {
     draftKey: string;
@@ -126,6 +133,12 @@ function cancelStagedDraftText(draftKey: string): void {
 
 const DRAFT_STORE_STORAGE_KEY = "paseo-drafts";
 
+/**
+ * When each draft was last marked sent or abandoned here. The mark is dated back to when the box was
+ * emptied, so the clean-up counts from this instead: other windows and the host hear of it first.
+ */
+const markedAt = new Map<string, number>();
+
 let gcScheduled = false;
 const draftPersistStorage = createDraftPersistStorage(
   createValidatedPersistStorage(AsyncStorage, PersistedDraftStoreSchema),
@@ -135,10 +148,56 @@ export function flushDraftPersistStorage(): Promise<void> {
   return draftPersistStorage?.flush() ?? Promise.resolve();
 }
 
+/** Words that left the box and no host has yet, by draft: on the device they are still the draft's. */
+const unsentDrafts = new Map<string, DraftInput>();
+
+/**
+ * Keeps a draft on the device while its box is empty and its chat is made: an app closed in that
+ * time opens with the words in the box. Returns what ends it. Words that go back to the box in the
+ * same step are saved with it.
+ */
+export function keepDraftOnDevice(draftKey: string): () => void {
+  const store = useDraftStore.getState();
+  store.flushDraftText(draftKey);
+  const draft = store.getDraftInput(draftKey);
+  if (!draft) return () => {};
+  // His last letters may still wait for their write.
+  saveDraftsNow();
+  unsentDrafts.set(draftKey, draft);
+  return () => {
+    if (unsentDrafts.get(draftKey) !== draft) return;
+    unsentDrafts.delete(draftKey);
+    queueMicrotask(saveDraftsNow);
+  };
+}
+
+function saveDraftsNow(): void {
+  // Every change of the store asks for a write.
+  useDraftStore.setState({});
+  void flushDraftPersistStorage();
+}
+
+function withUnsentDrafts(drafts: Record<string, DraftRecord>): Record<string, DraftRecord> {
+  if (unsentDrafts.size === 0) return drafts;
+  const saved = { ...drafts };
+  for (const [draftKey, unsent] of unsentDrafts) {
+    const record = drafts[draftKey];
+    if (!record) continue;
+    saved[draftKey] = {
+      input: joinDrafts(unsent, toDraftInputIfReady(record) ?? { text: "", attachments: [] }),
+      lifecycle: "active",
+      // Another window reads this too, and must take the real record over it later.
+      updatedAt: record.updatedAt - 1,
+      version: record.version,
+    };
+  }
+  return saved;
+}
+
 function createDraftRecord(input: {
   draft: DraftInput;
   lifecycle: DraftLifecycleState;
-  previousVersion?: number;
+  previous?: DraftRecord | null;
   updatedAt?: number;
 }): DraftRecord {
   return {
@@ -148,7 +207,8 @@ function createDraftRecord(input: {
     },
     lifecycle: input.lifecycle,
     updatedAt: input.updatedAt ?? Date.now(),
-    version: (input.previousVersion ?? 0) + 1,
+    version: (input.previous?.version ?? 0) + 1,
+    syncedVersion: input.previous?.syncedVersion,
   };
 }
 
@@ -196,7 +256,13 @@ async function runAttachmentGc(): Promise<void> {
   const nowMs = Date.now();
 
   useDraftStore.setState((state) => {
-    const prunedDrafts = pruneFinalizedDraftRecords({ drafts: state.drafts, nowMs });
+    const prunedDrafts = pruneFinalizedDraftRecords({
+      drafts: state.drafts,
+      nowMs,
+      isKept: (draftKey) =>
+        unsentDrafts.has(draftKey) ||
+        nowMs - (markedAt.get(draftKey) ?? 0) < FINALIZED_DRAFT_TTL_MS,
+    });
     if (prunedDrafts === state.drafts) {
       return state;
     }
@@ -207,10 +273,11 @@ async function runAttachmentGc(): Promise<void> {
   });
 
   await waitForSentMessageImagesHydration();
-  await waitForOutboxHydration();
+
+  const outboxAttachmentIds = await readOutboxAttachmentIds();
 
   const referencedIds = new Set<string>(collectSentMessageImageIds());
-  for (const id of collectOutboxAttachmentIds()) {
+  for (const id of outboxAttachmentIds) {
     referencedIds.add(id);
   }
   for (const id of useDraftStore.getState().collectActiveAttachmentIds()) {
@@ -360,7 +427,7 @@ export const useDraftStore = create<DraftStore>()(
               [draftKey]: createDraftRecord({
                 draft: migratedDraft,
                 lifecycle: existing.lifecycle,
-                previousVersion: existing.version,
+                previous: existing,
               }),
             },
           };
@@ -379,12 +446,32 @@ export const useDraftStore = create<DraftStore>()(
               [draftKey]: createDraftRecord({
                 draft,
                 lifecycle: "active",
-                previousVersion: existing?.version,
+                previous: existing,
               }),
             },
           };
         });
         scheduleAttachmentGc();
+      },
+
+      moveDraftInput: ({ from, to }) => {
+        if (from === to) return;
+        const { flushDraftText, getDraftInput } = get();
+        flushDraftText(from);
+        flushDraftText(to);
+        const moved = getDraftInput(from);
+        if (moved) {
+          get().saveDraftInput({
+            draftKey: to,
+            draft: joinDrafts(moved, getDraftInput(to) ?? { text: "", attachments: [] }),
+          });
+          get().clearDraftInput({ draftKey: from, lifecycle: "abandoned" });
+        }
+        const metadata = get().metadataByDraftKey[from];
+        if (metadata) {
+          get().patchDraftMetadata({ draftKey: to, patch: metadata });
+          get().clearDraftMetadata({ draftKey: from });
+        }
       },
 
       applySyncedDraftInput: ({ draftKey, draft, updatedAt }) => {
@@ -395,7 +482,7 @@ export const useDraftStore = create<DraftStore>()(
           const record = createDraftRecord({
             draft,
             lifecycle: isEmpty ? "abandoned" : "active",
-            previousVersion: existing?.version,
+            previous: existing,
             // A cleared record is pruned by age, so it keeps the local clock.
             updatedAt: isEmpty ? Date.now() : updatedAt,
           });
@@ -471,6 +558,14 @@ export const useDraftStore = create<DraftStore>()(
         }));
       },
 
+      updateDraftText: ({ draftKey, update }) => {
+        get().flushDraftText(draftKey);
+        get().replaceDraftText({
+          draftKey,
+          text: update(activeDraftText(get().drafts[draftKey])),
+        });
+      },
+
       markDraftLifecycle: ({ draftKey, lifecycle }) => {
         set((state) => {
           const existing = state.drafts[draftKey];
@@ -505,6 +600,7 @@ export const useDraftStore = create<DraftStore>()(
             nowMs: Date.now(),
           });
           if (cleared) {
+            markedAt.set(draftKey, Date.now());
             return {
               drafts: {
                 ...state.drafts,
@@ -582,7 +678,7 @@ export const useDraftStore = create<DraftStore>()(
                   attachments: appendWorkspaceFileAttachment(draft.attachments, attachment),
                 },
                 lifecycle: "active",
-                previousVersion: existing?.version,
+                previous: existing,
               }),
             },
             attachmentFocusRequestByDraftKey: {
@@ -608,7 +704,7 @@ export const useDraftStore = create<DraftStore>()(
             createModalDraft: createDraftRecord({
               draft,
               lifecycle: "active",
-              previousVersion: state.createModalDraft?.version,
+              previous: state.createModalDraft,
             }),
           };
         });
@@ -623,7 +719,10 @@ export const useDraftStore = create<DraftStore>()(
       name: DRAFT_STORE_STORAGE_KEY,
       version: DRAFT_STORE_VERSION,
       storage: draftPersistStorage,
-      partialize: ({ drafts, createModalDraft }) => ({ drafts, createModalDraft }),
+      partialize: ({ drafts, createModalDraft }) => ({
+        drafts: withUnsentDrafts(drafts),
+        createModalDraft,
+      }),
       migrate: (state) =>
         migratePersistedState(state, {
           migrateLegacyImages,
@@ -699,8 +798,8 @@ export function applyPersistedDraftStorageUpdate(rawValue: string | null): boole
     if (previousRecord === nextRecord) {
       continue;
     }
-    const previousText = previousRecord?.lifecycle === "active" ? previousRecord.input.text : "";
-    const nextText = nextRecord.lifecycle === "active" ? nextRecord.input.text : "";
+    const previousText = activeDraftText(previousRecord);
+    const nextText = activeDraftText(nextRecord);
     if (previousText !== nextText) {
       cancelStagedDraftText(draftKey);
       if (!textReplacementChanged) {

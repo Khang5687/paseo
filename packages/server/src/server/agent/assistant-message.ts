@@ -1,16 +1,19 @@
+import { continuesAssistantReply } from "@getpaseo/protocol/timeline-turn";
 import type { AgentTimelineItem } from "./agent-sdk-types.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 
 type MessageRow = Pick<AgentTimelineRow, "item" | "turnId">;
 type AssistantMessage = Extract<AgentTimelineItem, { type: "assistant_message" }>;
 
-/** A turn or message ID change starts a new reply, including in replayed history. */
+/** Applies to replayed history as well. */
 export function continuesAssistantMessage(previous: MessageRow, next: MessageRow): boolean {
   return (
     previous.item.type === "assistant_message" &&
     next.item.type === "assistant_message" &&
-    previous.turnId === next.turnId &&
-    (next.item.messageId === undefined || next.item.messageId === previous.item.messageId)
+    continuesAssistantReply(
+      { turnId: previous.turnId, messageId: previous.item.messageId },
+      { turnId: next.turnId, messageId: next.item.messageId },
+    )
   );
 }
 
@@ -69,15 +72,20 @@ export interface ChatMessage {
 
 /**
  * The replies and user messages of rows given oldest first. A reply's chunks join by the rule
- * `readLastAssistantMessage` reads them with; any other row ends the reply.
+ * `readLastAssistantMessage` reads them with; any other row ends the reply. `null` stands for a
+ * row that is no message and no notice, so a store need not load it.
  */
 export function readChatMessages<Row extends MessageRow & { timestamp: string }>(
-  oldestFirst: Iterable<Row>,
+  oldestFirst: Iterable<Row | null>,
   readText: (row: Row, item: AssistantMessage) => string = (_row, item) => item.text,
 ): ChatMessage[] {
   const messages: ChatMessage[] = [];
   let reply: { message: ChatMessage; last: Row; afterNotice: boolean } | null = null;
   for (const row of oldestFirst) {
+    if (row === null) {
+      reply = null;
+      continue;
+    }
     const { item } = row;
     if (item.type === "assistant_message") {
       // A notice can interrupt a stream. Only a matching message ID can join chunks across it.

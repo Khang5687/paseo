@@ -8,3 +8,10 @@ export function shortenPath(path: string | undefined | null): string {
   }
   return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
 }
+
+/** The last two names of a path, for a line that cannot show it whole: folders differ at the end. */
+export function pathEnd(path: string): string {
+  const short = shortenPath(path);
+  const names = short.split("/").filter(Boolean);
+  return names.length <= 3 ? short : `…/${names.slice(-2).join("/")}`;
+}

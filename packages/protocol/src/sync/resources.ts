@@ -5,14 +5,22 @@ import type {
   ArchiveHeadMeta,
   QueuedAgentMessagePayload,
 } from "../messages.js";
+import type { ScheduleSummary } from "../schedule/types.js";
 import { defineSyncCollection } from "./descriptor.js";
+
+export interface AgentQueueMeta {
+  /** The queue waits for the next prompt, for Send now or for Resume. */
+  held: boolean;
+  /** Why the host holds it, when starting its messages failed. Older hosts do not say. */
+  heldReason?: string;
+}
 
 /** One agent's message queue, in delivery order, plus whether it waits for the next prompt. */
 export const AgentQueueCollection = defineSyncCollection<
   "agent.queue",
   { agentId: string },
   QueuedAgentMessagePayload,
-  { held: boolean }
+  AgentQueueMeta
 >({
   prefix: "agent.queue",
   key: ({ agentId }) => agentId,
@@ -52,4 +60,17 @@ export const ArchivedAgentHead = defineSyncCollection<
   key: ({ workspaceId }) => workspaceId,
   itemId: (item) => item.id,
   compare: newestArchiveFirst((item) => item.id),
+});
+
+/** Live (`active` and `paused`) agent heartbeats on a host. */
+export const LiveHeartbeatCollection = defineSyncCollection<
+  "heartbeat.live",
+  Record<string, never>,
+  ScheduleSummary
+>({
+  prefix: "heartbeat.live",
+  key: () => "host",
+  itemId: (schedule) => schedule.id,
+  compare: (left, right) =>
+    left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
 });

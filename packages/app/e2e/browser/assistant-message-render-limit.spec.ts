@@ -1,5 +1,4 @@
 import { expect, test } from "../support/fixtures";
-import { getUtf8ByteLength } from "../../src/components/assistant-message-render-limit";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
 test("caps a newline-heavy assistant message on web before rendering markdown", async ({
@@ -24,9 +23,7 @@ test("caps a newline-heavy assistant message on web before rendering markdown", 
 
     const notice = assistantMessage.getByTestId("assistant-message-capped-notice");
     await expect(notice).toBeVisible();
-    await expect(notice).toHaveText(
-      `This message was capped (${getUtf8ByteLength(response)} bytes).`,
-    );
+    await expect(notice).toHaveText("This message is too long to show in full.");
     await expect(notice).toHaveCSS("font-style", "italic");
   } finally {
     await agent.cleanup();

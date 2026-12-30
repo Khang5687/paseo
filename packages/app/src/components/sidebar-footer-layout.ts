@@ -1,3 +1,45 @@
+import { TOOLBAR_CONTROL_SIZES, type ControlSizing } from "@/components/ui/control-geometry";
+import {
+  FLOATING_CAPSULE_PITCH,
+  FLOATING_CONTROL_SIZE,
+  FLOATING_GAP,
+  FLOATING_RAIL,
+} from "@/components/ui/floating-control";
+import type { ToolbarStyle } from "@/components/ui/toolbar-chrome-model";
+
+/**
+ * Extra horizontal chrome consumed by two wide-touch `48pt` footer capsules (`40pt` pitch):
+ * two `8pt` capsule end allowances plus the `12pt` minimum gap between clusters.
+ */
+export const WIDE_TOUCH_FOOTER_CLUSTER_OVERHEAD =
+  2 * (FLOATING_CONTROL_SIZE - FLOATING_CAPSULE_PITCH) + FLOATING_GAP;
+
+/**
+ * Derives the footer row's pitch, horizontal rail padding, and capsule overhead from the resolved
+ * toolbar style so `resolveSidebarFooterLayout` stays aligned with the rendered chrome.
+ */
+export function resolveSidebarFooterMetrics(input: {
+  toolbarStyle: ToolbarStyle;
+  sizing: ControlSizing;
+  bareRowPadding: number;
+}): { controlSize: number; rowPadding: number; clusterOverhead: number } {
+  if (input.toolbarStyle === "pill") {
+    return {
+      controlSize: FLOATING_CAPSULE_PITCH,
+      rowPadding: FLOATING_RAIL,
+      clusterOverhead: WIDE_TOUCH_FOOTER_CLUSTER_OVERHEAD,
+    };
+  }
+  return {
+    controlSize: TOOLBAR_CONTROL_SIZES[input.sizing],
+    rowPadding: input.bareRowPadding,
+    clusterOverhead: 0,
+  };
+}
+
+/** The one capsule left when a row is too narrow for two: the caret, Settings and Board. */
+const TRAILING_CAPSULE_WIDTH = FLOATING_CONTROL_SIZE + 2 * FLOATING_CAPSULE_PITCH;
+
 /** The sidebar footer's icon line, in row order. */
 export const SIDEBAR_FOOTER_ACTIONS = [
   "add-project",
@@ -5,6 +47,7 @@ export const SIDEBAR_FOOTER_ACTIONS = [
   "hosts",
   "schedules",
   "archived",
+  "plugins",
   "help",
   "settings",
 ] as const;
@@ -36,6 +79,7 @@ const KEEP_ORDER: readonly SidebarFooterAction[] = [
   "hosts",
   "schedules",
   "archived",
+  "plugins",
   "usage",
   "help",
 ];
@@ -48,6 +92,23 @@ export interface SidebarFooterLayout<Action extends string = SidebarFooterAction
   inline: Action[];
   /** Actions behind the overflow caret, in row order. Empty when everything fits. */
   overflow: Action[];
+}
+
+/**
+ * Computes the footer icon row's horizontal padding so its first and last glyphs sit on the
+ * sidebar's outer glyph rails regardless of button box size. `rowPadding` is the symmetric
+ * equivalent for `resolveSidebarFooterLayout`.
+ */
+export function resolveSidebarFooterPadding(input: {
+  leadingGlyphStart: number;
+  trailingGlyphCenterInset: number;
+  glyphSize: number;
+  buttonSize: number;
+}): { left: number; right: number; rowPadding: number } {
+  const halfButton = input.buttonSize / 2;
+  const left = input.leadingGlyphStart + input.glyphSize / 2 - halfButton;
+  const right = input.trailingGlyphCenterInset - halfButton;
+  return { left, right, rowPadding: (left + right) / 2 };
 }
 
 function buildRowOrder<PluginAction extends string>(
@@ -76,19 +137,20 @@ export function resolveSidebarFooterLayout<PluginAction extends string = never>(
   rowWidth: number;
   controlSize: number;
   rowPadding: number;
+  /** Extra horizontal chrome consumed by split pill capsules and their minimum gap (0 for bare icons). */
+  clusterOverhead?: number;
   actions: readonly SidebarFooterAction[];
   pluginActions?: readonly PluginAction[];
 }): SidebarFooterLayout<SidebarFooterAction | PluginAction> {
-  const { rowWidth, controlSize, rowPadding, pluginActions = [] } = input;
+  const { rowWidth, controlSize, rowPadding, clusterOverhead = 0, pluginActions = [] } = input;
   const actions = buildRowOrder(input.actions, pluginActions);
   // An unmeasured row stays empty: any guess would paint a clipped row for a frame on a narrow
   // sidebar before the real width arrives.
   if (rowWidth <= 0) {
     return { inline: [], overflow: [] };
   }
-  const slots = Math.floor(
-    (rowWidth - rowPadding * 2 + MEASUREMENT_TOLERANCE) / Math.max(controlSize, 1),
-  );
+  const availablePitchWidth = rowWidth - rowPadding * 2 - clusterOverhead + MEASUREMENT_TOLERANCE;
+  const slots = Math.max(0, Math.floor(availablePitchWidth / Math.max(controlSize, 1)));
   if (slots >= actions.length) {
     return { inline: actions, overflow: [] };
   }
@@ -101,5 +163,50 @@ export function resolveSidebarFooterLayout<PluginAction extends string = never>(
   return {
     inline: actions.filter((action) => kept.has(action)),
     overflow: actions.filter((action) => !kept.has(action)),
+  };
+}
+
+export interface SidebarFooterIconLine<
+  Action extends string = SidebarFooterAction,
+> extends SidebarFooterLayout<Action> {
+  /** Whether anything stands left of the trailing cluster (Help, the caret, Settings and Board). */
+  hasLeadingCluster: boolean;
+  /** The space kept at each end of the row. */
+  rowPadding: number;
+}
+
+/**
+ * Fork: the whole icon line, for a row `rowWidth` wide (beside the project rail, where there is
+ * one). Board ends the line at every width (owner Q579), so the other actions share one slot less.
+ * Settings and the caret keep their place too: a touch row too narrow for two capsules draws the
+ * trailing one alone, and that one gives up its side rails before it gives up a button.
+ */
+export function resolveSidebarFooterIconLine<PluginAction extends string = never>(input: {
+  rowWidth: number;
+  toolbarStyle: ToolbarStyle;
+  sizing: ControlSizing;
+  bareRowPadding: number;
+  actions: readonly SidebarFooterAction[];
+  pluginActions?: readonly PluginAction[];
+}): SidebarFooterIconLine<SidebarFooterAction | PluginAction> {
+  const { rowWidth, actions, pluginActions } = input;
+  const metrics = resolveSidebarFooterMetrics(input);
+  const placed = { rowWidth: rowWidth - metrics.controlSize, actions, pluginActions };
+  let rowPadding = metrics.rowPadding;
+  let layout = resolveSidebarFooterLayout({ ...metrics, ...placed });
+  if (input.toolbarStyle === "pill" && layout.inline.length === 0) {
+    const spareSide = Math.max(0, (rowWidth - TRAILING_CAPSULE_WIDTH) / 2);
+    rowPadding = Math.min(metrics.rowPadding, spareSide);
+    layout = resolveSidebarFooterLayout({
+      ...placed,
+      controlSize: metrics.controlSize,
+      rowPadding,
+      clusterOverhead: FLOATING_CONTROL_SIZE - FLOATING_CAPSULE_PITCH,
+    });
+  }
+  return {
+    ...layout,
+    rowPadding,
+    hasLeadingCluster: layout.inline.some((action) => action !== "help" && action !== "settings"),
   };
 }

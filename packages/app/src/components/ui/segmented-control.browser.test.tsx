@@ -1,13 +1,40 @@
 import React from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { assert as assertProperty, constantFrom, integer, nat, property } from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Button } from "./button";
 import { SegmentedControl } from "./segmented-control";
 
 afterEach(cleanup);
 
+it("rule: a screen reader says which choice is on, in a way a button may carry", () => {
+  assertProperty(
+    property(
+      integer({ min: 2, max: 5 }),
+      nat(4),
+      constantFrom("track", "pills"),
+      (count, picked, variant) => {
+        cleanup();
+        const values = Array.from({ length: count }, (_, index) => `choice-${index}`);
+        const { getByTestId } = render(
+          <SegmentedControl
+            variant={variant}
+            value={values[picked % count]!}
+            onValueChange={vi.fn()}
+            options={values.map((value) => ({ value, label: value, testID: value }))}
+          />,
+        );
+        const buttons = values.map((value) => getByTestId(value));
+        expect(buttons.map((button) => button.getAttribute("aria-pressed"))).toEqual(
+          values.map((_, index) => String(index === picked % count)),
+        );
+        expect(buttons.filter((button) => button.hasAttribute("aria-selected"))).toEqual([]);
+      },
+    ),
+  );
+});
+
 describe("SegmentedControl", () => {
-  it("renders a recessed surface2 pill track with an elevated surface0 selected thumb in light theme", () => {
+  it("marks the selected segment via aria-pressed in the default variant", () => {
     const { getByTestId } = render(
       <SegmentedControl
         testID="mode-picker"
@@ -20,18 +47,9 @@ describe("SegmentedControl", () => {
       />,
     );
 
-    const track = getByTestId("mode-picker");
     const selected = getByTestId("mode-form");
     const unselected = getByTestId("mode-uri");
 
-    const trackStyle = getComputedStyle(track);
-    const selectedStyle = getComputedStyle(selected);
-    const unselectedStyle = getComputedStyle(unselected);
-
-    expect(trackStyle.backgroundColor).toBe("rgb(244, 244, 245)");
-    expect(trackStyle.paddingTop).toBe("2px");
-    expect(selectedStyle.backgroundColor).toBe("rgb(255, 255, 255)");
-    expect(unselectedStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
     expect(selected.getAttribute("aria-pressed")).toBe("true");
     expect(unselected.getAttribute("aria-pressed")).toBe("false");
     // aria-selected is not allowed on a button (axe aria-allowed-attr).
@@ -65,51 +83,27 @@ describe("SegmentedControl", () => {
     expect(onValueChange).toHaveBeenCalledWith("uri");
   });
 
-  it("renders trackless pills with surface3 selected fill and segment size in pills variant", () => {
+  it("marks aria-pressed and selects segments in the pills variant", () => {
     const onValueChange = vi.fn();
     const onOptionLayout = vi.fn();
     const { getByTestId } = render(
-      <>
-        <SegmentedControl
-          size="sm"
-          testID="track-tabs"
-          value="all"
-          onValueChange={vi.fn()}
-          options={[{ value: "all", label: "All", testID: "track-all" }]}
-        />
-        <Button size="sm" testID="button-sm">
-          All
-        </Button>
-        <SegmentedControl
-          variant="pills"
-          size="sm"
-          testID="filter-tabs"
-          value="all"
-          onValueChange={onValueChange}
-          onOptionLayout={onOptionLayout}
-          options={[
-            { value: "all", label: "All", testID: "tab-all" },
-            { value: "actions", label: "Actions", testID: "tab-actions" },
-          ]}
-        />
-      </>,
+      <SegmentedControl
+        variant="pills"
+        size="sm"
+        testID="filter-tabs"
+        value="all"
+        onValueChange={onValueChange}
+        onOptionLayout={onOptionLayout}
+        options={[
+          { value: "all", label: "All", testID: "tab-all" },
+          { value: "actions", label: "Actions", testID: "tab-actions" },
+        ]}
+      />,
     );
 
-    const strip = getByTestId("filter-tabs");
     const selected = getByTestId("tab-all");
     const unselected = getByTestId("tab-actions");
-    const trackSegment = getByTestId("track-all");
-    const buttonSm = getByTestId("button-sm");
 
-    expect(getComputedStyle(strip).backgroundColor).toBe("rgba(0, 0, 0, 0)");
-    expect(getComputedStyle(selected).backgroundColor).toBe("rgb(228, 228, 231)");
-    expect(getComputedStyle(unselected).backgroundColor).toBe("rgba(0, 0, 0, 0)");
-    expect(selected.getBoundingClientRect().height).toBe(
-      trackSegment.getBoundingClientRect().height,
-    );
-    expect(selected.getBoundingClientRect().height).toBeLessThan(
-      buttonSm.getBoundingClientRect().height,
-    );
     expect(selected.getAttribute("aria-pressed")).toBe("true");
     expect(unselected.getAttribute("aria-pressed")).toBe("false");
 

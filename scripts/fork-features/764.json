@@ -1,0 +1,5 @@
+{
+  "pr": 764,
+  "title": "feat(fork): the weekly run takes the browser specs no PR lists",
+  "tests": ["scripts/fork-lib.test.mjs"]
+}

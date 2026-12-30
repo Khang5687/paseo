@@ -4,15 +4,20 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PermissionRequestCard } from "@/agent-stream/view";
+import { HostsAwayLine } from "@/components/hosts/hosts-away-line";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { buildAnswerMessage, buildCopyAnswersText } from "@/questions/answer-message";
-import { CopyAnswersButton } from "@/questions/copy-answers-button";
+import { hostReadsGoWithPick } from "@/questions/host-reads-go-with-pick";
+import { AllPicksButton } from "@/questions/all-picks-button";
+import { listPicksToTake } from "@/questions/take-picks";
+import { AnswersFooter } from "@/questions/answers-footer";
 import { QuestionCard } from "@/questions/question-card";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { usePageGutter } from "@/styles/page-gutter";
+import { firstAndMore } from "./command-steps";
 import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "./model";
+import { openChatFromCard } from "./open";
 import { useSendEveryChat } from "./send-every-chat";
 import { useChatListState } from "./use-needs-you";
 
@@ -30,11 +35,7 @@ export function ChatListNotice({ empty }: { empty: boolean }): ReactElement | nu
           {t("needsYou.loading")}
         </Text>
       ) : null}
-      {away.length > 0 ? (
-        <Text style={styles.notice} testID="needs-you-away">
-          {t("needsYou.hostsAway", { hosts: away.join(", ") })}
-        </Text>
-      ) : null}
+      <HostsAwayLine hosts={away} missing="chats" testID="needs-you-away" />
       {empty && whenEmpty === "nothingWaits" ? (
         <Text style={styles.notice} testID="needs-you-empty">
           {t("needsYou.empty")}
@@ -59,17 +60,21 @@ export function NeedsYouChatSection({
   inColumn?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(chat.serverId);
   const handleOpen = useCallback(() => {
-    navigateToWorkspace(openChatInput(chat));
+    openChatFromCard(openChatInput(chat));
   }, [chat]);
+  const questions = useMemo(
+    () => chat.questionGroups.flatMap((group) => group.questions),
+    [chat.questionGroups],
+  );
+  const picks = useMemo(() => listPicksToTake([chat], answerFor), [answerFor, chat]);
   const answerable =
     chat.questionGroups.length > 0 ||
     chat.permissions.length > 0 ||
     chat.waitingCommands.length > 0;
   const titles = (
     <>
-      <Text style={styles.sectionTitle} numberOfLines={1}>
+      <Text style={styles.sectionTitle} numberOfLines={2}>
         {chatHeading(chat)}
       </Text>
       {chat.waitingSince === null ? null : <WaitedLine since={chat.waitingSince} />}
@@ -92,16 +97,24 @@ export function NeedsYouChatSection({
         ) : (
           <View style={styles.sectionTitles}>{titles}</View>
         )}
-        {inColumn && answerable ? null : (
-          <Button
-            variant="ghost"
-            size="sm"
-            onPress={handleOpen}
-            testID={`needs-you-open-${chat.workspaceId}`}
-          >
-            {t("needsYou.openChat")}
-          </Button>
-        )}
+        <View style={styles.sectionActions}>
+          <AllPicksButton
+            questions={questions}
+            picks={picks}
+            testID={`needs-you-all-picks-${chat.workspaceId}`}
+          />
+          {inColumn && answerable ? null : (
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={handleOpen}
+              accessibilityLabel={`${t("needsYou.openChat")}: ${chatLabel(chat)}`}
+              testID={`needs-you-open-${chat.workspaceId}`}
+            >
+              {t("needsYou.openChat")}
+            </Button>
+          )}
+        </View>
       </View>
       {chat.questionGroups.flatMap((group) =>
         group.questions.map((question) => (
@@ -115,11 +128,15 @@ export function NeedsYouChatSection({
         )),
       )}
       {chat.permissions.map((permission) => (
-        <PermissionRequestCard key={permission.key} permission={permission} client={client} />
+        <PermissionRequestCard
+          key={permission.key}
+          permission={permission}
+          serverId={chat.serverId}
+        />
       ))}
-      {chat.waitingCommands.length > 0 ? (
+      {chat.waitingCommandNames ? (
         <Text style={styles.sectionMeta} testID={`needs-you-commands-${chat.workspaceId}`}>
-          {t("needsYou.commandsWaiting", { commands: chat.waitingCommands.join(", ") })}
+          {t("needsYou.commandsWaiting", { commands: firstAndMore(t, chat.waitingCommandNames) })}
         </Text>
       ) : null}
       {answerable ? null : <Text style={styles.sectionMeta}>{t("needsYou.answerInChat")}</Text>}
@@ -155,13 +172,14 @@ export function NeedsYouFooter({
   const { t } = useTranslation();
   const { sending, send } = useSendEveryChat(answerFor);
   const insets = useSafeAreaInsets();
+  const pageFooter = usePageGutter(styles.footer);
   const footerStyle = useMemo(
     () => [
-      styles.footer,
+      pageFooter,
       inColumn ? styles.footerInColumn : null,
       { paddingBottom: Math.max(insets.bottom, 12) },
     ],
-    [inColumn, insets.bottom],
+    [inColumn, insets.bottom, pageFooter],
   );
 
   const handleSend = useCallback(() => void send(chats), [chats, send]);
@@ -169,28 +187,16 @@ export function NeedsYouFooter({
   const getCopyText = useCallback(() => copyAnswersText(chats, answerFor), [answerFor, chats]);
 
   return (
-    <View style={footerStyle}>
-      <Text style={styles.footerText} testID="needs-you-summary">
-        {t("needsYou.summary", { answered, total })}
-      </Text>
-      <View style={styles.footerActions}>
-        <CopyAnswersButton
-          getText={getCopyText}
-          disabled={answered === 0}
-          testID="needs-you-copy"
-        />
-        <Button
-          variant="default"
-          size="sm"
-          disabled={answered === 0}
-          loading={sending}
-          onPress={handleSend}
-          testID="needs-you-send"
-        >
-          {t("needsYou.send", { count: answered })}
-        </Button>
-      </View>
-    </View>
+    <AnswersFooter
+      summary={t("needsYou.summary", { answered, total })}
+      sendLabel={t("needsYou.send", { count: answered })}
+      getCopyText={getCopyText}
+      answered={answered}
+      sending={sending}
+      onSend={handleSend}
+      style={footerStyle}
+      ids="needs-you"
+    />
   );
 }
 
@@ -205,8 +211,10 @@ function copyAnswersText(chats: readonly NeedsYouChat[], answerFor: AnswerFor): 
     chats.map((chat) => ({
       title: chatHeading(chat),
       messages: chat.questionGroups.map((group) =>
-        buildAnswerMessage(group.questions, (question) =>
-          answerFor(chat.serverId, group.agentId, question),
+        buildAnswerMessage(
+          group.questions,
+          (question) => answerFor(chat.serverId, group.agentId, question),
+          hostReadsGoWithPick(chat.serverId),
         ),
       ),
     })),
@@ -221,14 +229,26 @@ const styles = StyleSheet.create((theme) => ({
   section: {
     gap: theme.spacing[2],
   },
+  // The keys go under the title when it would get less than its basis beside them.
   sectionHead: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: theme.spacing[2],
+    columnGap: theme.spacing[2],
+    rowGap: theme.spacing[1],
   },
   sectionTitles: {
-    flex: 1,
-    minWidth: 0,
+    flexGrow: 9999,
+    flexShrink: 1,
+    flexBasis: 160,
+    minWidth: 160,
+  },
+  sectionActions: {
+    flexGrow: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: theme.spacing[1],
   },
   titlesPressed: {
     opacity: 0.6,
@@ -243,27 +263,12 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
   },
   footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: theme.spacing[2],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingVertical: theme.spacing[3],
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   footerInColumn: {
     paddingHorizontal: theme.spacing[3],
-  },
-  footerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  footerText: {
-    flexShrink: 1,
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
 }));

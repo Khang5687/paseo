@@ -1,5 +1,9 @@
 import { UnistylesRuntime } from "react-native-unistyles";
-import { resolveSyntaxColors, type SyntaxThemeId } from "@getpaseo/highlight/themes";
+import {
+  resolveSyntaxColors,
+  type SyntaxColors,
+  type SyntaxThemeId,
+} from "@getpaseo/highlight/themes";
 import {
   COMFORT_CONTENT_LINE_RATIO,
   CONTENT_LINE_RATIO,
@@ -9,9 +13,11 @@ import {
   DEFAULT_MONO_FONT_STACK,
   FONT_SIZE,
   REGISTERED_THEMES,
+  SIGNATURE_INK,
   themeContentMaxWidth,
   type Theme,
 } from "@/styles/theme";
+import { readableInk } from "@/utils/color";
 import { applyRootUiFont } from "./apply-root-font";
 
 const ALL_THEME_KEYS = Object.keys(REGISTERED_THEMES) as (keyof typeof REGISTERED_THEMES)[];
@@ -29,11 +35,17 @@ export interface AppearanceInput {
   biggerButtons: boolean; // the Comfort switch's 44pt targets on touch
 }
 
+/** The WCAG floor for text of normal size. */
+const TEXT_CONTRAST = 4.5;
+
 /** The dot tokens the Dot colours setting paints, for one scheme (see `DOT_COLOR_KINDS`). */
 export function resolveDotColorTokens(dotColors: DotColors, scheme: "light" | "dark") {
   const pick = (kind: keyof DotColors): string => DOT_COLOR_SWATCHES[dotColors[kind]][scheme];
+  const signature = pick("asksYou");
   return {
-    signature: pick("asksYou"),
+    signature,
+    // Worked out here: on web a stylesheet sees the name of a colour, not the colour.
+    signatureInk: readableInk(signature, SIGNATURE_INK, "#000000", TEXT_CONTRAST),
     statusDotCommand: pick("command"),
     statusDotRunning: pick("working"),
     statusDotWaiting: pick("waiting"),
@@ -41,6 +53,23 @@ export function resolveDotColorTokens(dotColors: DotColors, scheme: "light" | "d
     statusDotDanger: pick("failed"),
     statusDotNewChat: pick("newChat"),
   };
+}
+
+/**
+ * The chosen palette, with its comments lifted until they read on this theme's code box. Palettes
+ * grey their comments out against their own background, which is darker or lighter than ours.
+ */
+export function resolveThemeSyntax(
+  syntaxTheme: SyntaxThemeId,
+  theme: {
+    colorScheme: Theme["colorScheme"];
+    colors: Pick<Theme["colors"], "surface2" | "foreground">;
+  },
+): SyntaxColors {
+  const palette = resolveSyntaxColors(syntaxTheme, theme.colorScheme);
+  const { surface2, foreground } = theme.colors;
+  const lift = (ink: string) => readableInk(surface2, ink, foreground, TEXT_CONTRAST);
+  return { ...palette, comment: lift(palette.comment), meta: lift(palette.meta) };
 }
 
 /**
@@ -117,7 +146,7 @@ export function applyAppearance(input: AppearanceInput): void {
           colors: {
             ...t.colors,
             ...resolveDotColorTokens(input.dotColors, "light"),
-            syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
+            syntax: resolveThemeSyntax(input.syntaxTheme, t),
           },
         };
       }
@@ -132,7 +161,7 @@ export function applyAppearance(input: AppearanceInput): void {
         colors: {
           ...t.colors,
           ...resolveDotColorTokens(input.dotColors, "dark"),
-          syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
+          syntax: resolveThemeSyntax(input.syntaxTheme, t),
         },
       };
     });

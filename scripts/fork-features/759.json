@@ -1,0 +1,5 @@
+{
+  "pr": 759,
+  "title": "perf(app): React looks for a changed context only when one changed",
+  "tests": ["packages/app/src/react-context-walk.test.tsx"]
+}

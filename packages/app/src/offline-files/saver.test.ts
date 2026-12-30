@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileReadMeta, FileReadSink } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, AttachmentWriter } from "@/attachments/types";
-import { addSavedFile, autoSaveOfflineFile, PINNED_FILE_MAX_MB } from "./saver";
+import { addSavedFile, autoSaveOfflineFile, ASKED_FILE_MAX_MB } from "./saver";
 
 const MB = 1024 * 1024;
 
@@ -136,7 +136,7 @@ describe("saving a file to the device", () => {
       "/",
       "/home/k/clip.mp4",
       expect.anything(),
-      expect.objectContaining({ maxBytes: PINNED_FILE_MAX_MB * MB, timeout: 0 }),
+      expect.objectContaining({ maxBytes: ASKED_FILE_MAX_MB * MB, timeout: 0 }),
     );
   });
 
@@ -205,5 +205,21 @@ describe("saving a file to the device", () => {
     // The last report always arrives, however fast the chunks came.
     expect(first.at(-1)).toBe(20 * MB);
     expect(second.at(-1)).toBe(20 * MB);
+  });
+
+  it("does not hold a file someone opens to the cap of an automatic save of it", async () => {
+    hostSends(20 * MB);
+    const automatic = autoSaveOfflineFile({
+      serverId: "omen",
+      client: { readFileToSink: harness.readFileToSink } as never,
+      canStat: false,
+      workspaceRoot: "/home/k",
+      mention: "big.mp4",
+      resolvePath: async () => "big.mp4",
+    });
+    const opened = addSavedFile({ serverId: "omen", path: "/home/k/big.mp4", pinned: false });
+
+    await automatic;
+    await expect(opened).resolves.toMatchObject({ status: "saved" });
   });
 });

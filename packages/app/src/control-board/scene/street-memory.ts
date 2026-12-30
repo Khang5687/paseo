@@ -5,17 +5,17 @@ import { persist } from "zustand/middleware";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
 import type { StreetMemory } from "./street-model";
 
-const StreetMemorySchema = z.strictObject({
-  size: z.enum(["small", "half"]),
+// Not strict: what an older build kept here has a size too, and its spots still count.
+const StreetMemorySchema = z.object({
   spots: z.record(
     z.string(),
     z.strictObject({ spot: z.number().int().nonnegative(), sign: z.string(), seen: z.number() }),
   ),
 });
 
-/** What this device keeps of the street: how big he left it, and which project stands where. */
+/** What this device keeps of the street: which project stands where. */
 export const useStreetMemory = create<z.infer<typeof StreetMemorySchema>>()(
-  persist(() => ({ size: "half" as "small" | "half", spots: {} as StreetMemory }), {
+  persist(() => ({ spots: {} as StreetMemory }), {
     name: "control-board-street",
     version: 1,
     storage: createValidatedPersistStorage(AsyncStorage, StreetMemorySchema),

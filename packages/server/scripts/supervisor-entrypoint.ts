@@ -10,6 +10,8 @@ import {
 } from "../src/server/pid-lock.js";
 import { resolvePaseoHome } from "../src/server/paseo-home.js";
 import { daemonLogPath } from "../src/server/daemon-instance.js";
+import { withDefaultThreadpoolSize } from "../src/server/daemon-threadpool.js";
+import { takePrivateEnv } from "../src/server/private-env.js";
 import { PRIVATE_FILE_MODE } from "../src/server/private-files.js";
 import { loadPersistedConfig } from "../src/server/persisted-config.js";
 import { reapTerminalWorkers } from "../src/terminal/terminal-worker-reaper.js";
@@ -103,7 +105,9 @@ async function main(): Promise<void> {
   const config = parseConfig(process.argv.slice(2));
   const workerEntry = config.devMode ? resolveDevWorkerEntry() : resolveWorkerEntry();
   const workerExecArgv = resolveWorkerExecArgv(workerEntry, config.devMode);
-  const workerEnv: NodeJS.ProcessEnv = { ...process.env };
+  const workerEnv = withDefaultThreadpoolSize({ env: process.env });
+  // The worker gets the private variables. The helper commands this process runs do not.
+  takePrivateEnv(process.env);
   const packagedNodeEntrypointRunner =
     process.env.ELECTRON_RUN_AS_NODE === "1"
       ? resolvePackagedNodeEntrypointRunnerPath(fileURLToPath(import.meta.url))

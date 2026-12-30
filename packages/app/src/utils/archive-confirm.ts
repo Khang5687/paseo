@@ -1,5 +1,6 @@
 import { i18n } from "@/i18n/i18next";
 import { confirmDialog, type ConfirmDialogInput } from "@/utils/confirm-dialog";
+import type { StoppedWork } from "@/workspace/archive-impact";
 
 export type ArchiveConfirmSubject = "agent" | "workspace" | "finishedSubagents";
 
@@ -9,6 +10,32 @@ export interface ArchiveConfirmInput {
   name?: string | null;
   /** For `finishedSubagents`: how many will be archived, when the caller knows. */
   count?: number;
+  /** What the archive stops, subagents included. */
+  stops?: StoppedWork;
+}
+
+export function describeBackgroundJobs(count: number): string[] {
+  if (count === 0) return [];
+  return [
+    i18n.t(count === 1 ? "consequences.backgroundJob" : "consequences.backgroundJobs", { count }),
+  ];
+}
+
+/** One line for each kind of work an archive stops; none when nothing is under way. */
+export function describeStoppedWork(stops: StoppedWork): string[] {
+  const { runningAgentCount, backgroundJobCount } = stops;
+  const lines = describeBackgroundJobs(backgroundJobCount);
+  if (runningAgentCount > 0) {
+    lines.unshift(
+      i18n.t(
+        runningAgentCount === 1
+          ? "workspace.git.actions.archiveWarning.runningAgent"
+          : "workspace.git.actions.archiveWarning.runningAgents",
+        { count: runningAgentCount },
+      ),
+    );
+  }
+  return lines;
 }
 
 /**
@@ -40,7 +67,10 @@ export function buildArchiveConfirmDialog(input: ArchiveConfirmInput): ConfirmDi
   }
   return {
     title,
-    message: i18n.t("archiveConfirm.message"),
+    message: [
+      ...(input.stops ? describeStoppedWork(input.stops) : []),
+      i18n.t("archiveConfirm.message"),
+    ].join("\n"),
     confirmLabel: i18n.t("archiveConfirm.confirm"),
     cancelLabel: i18n.t("archiveConfirm.cancel"),
     destructive: true,
@@ -49,29 +79,4 @@ export function buildArchiveConfirmDialog(input: ArchiveConfirmInput): ConfirmDi
 
 export function confirmArchive(input: ArchiveConfirmInput): Promise<boolean> {
   return confirmDialog(buildArchiveConfirmDialog(input));
-}
-
-/**
- * Confirmation for archiving an agent by closing its tab. A running agent gets the stronger
- * warning because archiving stops it.
- */
-export function buildArchiveAgentTabDialog(
-  agent: { title?: string | null; status?: string | null } | null,
-): ConfirmDialogInput {
-  if (agent?.status === "running") {
-    return {
-      title: i18n.t("workspace.tabs.confirmations.archiveRunningAgentTitle"),
-      message: i18n.t("workspace.tabs.confirmations.archiveRunningAgentMessage"),
-      confirmLabel: i18n.t("workspace.tabs.confirmations.archive"),
-      cancelLabel: i18n.t("workspace.tabs.confirmations.cancel"),
-      destructive: true,
-    };
-  }
-  return buildArchiveConfirmDialog({ subject: "agent", name: agent?.title });
-}
-
-export function confirmArchiveAgentTab(
-  agent: { title?: string | null; status?: string | null } | null,
-): Promise<boolean> {
-  return confirmDialog(buildArchiveAgentTabDialog(agent));
 }

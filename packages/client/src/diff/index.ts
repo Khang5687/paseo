@@ -20,7 +20,8 @@ export type DiffEntry = Omit<WireEntry, "body">;
 export type ResolvedShas = Pick<DiffBegin, "baseSha" | "headSha" | "mergeBaseSha">;
 
 export type DiffState =
-  | { phase: "loading"; revision: number; entries: DiffEntry[] }
+  /** `entries` lists every file; `files` holds the ones that have arrived so far. */
+  | { phase: "loading"; revision: number; entries: DiffEntry[]; files: ParsedDiffFile[] }
   | {
       phase: "ready";
       revision: number;
@@ -86,6 +87,10 @@ export class DiffStreamRouter {
     const ready = new Promise<DiffState & { subscriptionId: string }>((accept) => {
       resolve = accept;
     });
+    let settleClosed!: () => void;
+    const closed = new Promise<void>((accept) => {
+      settleClosed = accept;
+    });
     const publish = (value: DiffState) => {
       if (released) return;
       state = { ...value, subscriptionId: backend?.subscriptionId ?? "" };
@@ -121,7 +126,7 @@ export class DiffStreamRouter {
         const failed = (error: unknown) => {
           if (current === generation) fail(error);
         };
-        stream = new DiffStream(publish);
+        stream = new DiffStream(publish, compare.firstScreenOnly);
         if (modern) {
           const observation = this.port.modern(compare);
           backend = observation;
@@ -212,8 +217,12 @@ export class DiffStreamRouter {
         generation++;
         detach();
         this.registrations.delete(registration);
-        await backend?.release();
-        observers.clear();
+        try {
+          await backend?.release();
+          observers.clear();
+        } finally {
+          settleClosed();
+        }
       },
     };
     this.registrations.add(registration);
@@ -223,6 +232,7 @@ export class DiffStreamRouter {
         return backend?.subscriptionId ?? null;
       },
       ready,
+      closed,
       subscribe: (observer) => {
         observers.add(observer);
         if (state) observer.snapshot(state);

@@ -116,6 +116,8 @@ test.describe("with a finger", () => {
       await expect(ask).toBeVisible();
       await expectComposerText(page, "half a thought");
     } finally {
+      // The app loads more of its code late, and a request still open at the end fails the test.
+      await page.unrouteAll({ behavior: "ignoreErrors" });
       await workspace.cleanup();
     }
   });

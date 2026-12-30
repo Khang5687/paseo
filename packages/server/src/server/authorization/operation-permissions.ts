@@ -3,6 +3,12 @@ import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.
 import type { DaemonPermission } from "./index.js";
 
 type InboundOperation = SessionInboundMessage["type"];
+
+/** What decides the permission an inbound message takes. */
+export interface InboundOperationMessage {
+  type: InboundOperation;
+  providerSwitch?: unknown;
+}
 type OutboundOperation = SessionOutboundMessage["type"];
 export type PermissionRequirement =
   | DaemonPermission
@@ -27,6 +33,9 @@ const INBOUND_PERMISSION = {
   "access.invitation.create.request": "access.manage",
   "access.invitation.list.request": "access.manage",
   "access.invitation.revoke.request": "access.manage",
+  "access.account.upsert_external.request": "access.manage",
+  "access.session.evict.request": "access.manage",
+  "access.session.set_scope.request": "access.manage",
   "hosts.list.request": "daemon.read",
   "hosts.add.request": "tunnel.manage",
   "hosts.update.request": "tunnel.manage",
@@ -63,7 +72,9 @@ const INBOUND_PERMISSION = {
   "agent.question.answer.set.request": "workspace.write",
   "agent.question.close.request": "workspace.write",
   "agent.todo.done.request": "workspace.write",
+  "agent.todo.skip.request": "workspace.write",
   "agent.todo.ran.request": "workspace.write",
+  "agent.run_result.add.request": "workspace.write",
   "agent.run_result.drop.request": "workspace.write",
   "agent.permission.draft.set.request": "workspace.write",
   "agent.fork_context.request": "workspace.read",
@@ -113,6 +124,7 @@ const INBOUND_PERMISSION = {
   "chat/post": "workspace.write",
   "chat/read": "workspace.read",
   "chat/wait": "workspace.read",
+  "checkout.commit.get_changes.request": "workspace.read",
   "checkout.commits.file_diff.request": "workspace.read",
   "checkout.commits.list.request": "workspace.read",
   "checkout.worktrees.list.request": "workspace.read",
@@ -135,6 +147,7 @@ const INBOUND_PERMISSION = {
   checkout_switch_branch_request: "workspace.write",
   clear_agent_attention: "workspace.write",
   client_heartbeat: "workspace.read",
+  "client.screen.check.response": "workspace.read",
   close_items_request: "workspace.manage",
   create_agent_request: ["workspace.write", "hub.execute"],
   "agent.create.request": ["workspace.write", "hub.execute"],
@@ -147,6 +160,7 @@ const INBOUND_PERMISSION = {
   "daemon.get_pairing_offer.request": "access.manage",
   "daemon.get_status.request": "daemon.read",
   "daemon.tailscale.set.request": "daemon.manage",
+  "daemon.relay.set.request": "daemon.manage",
   "daemon.update.request": "daemon.manage",
   delete_agent_request: "workspace.write",
   "diagnostics.request": "daemon.read",
@@ -167,6 +181,7 @@ const INBOUND_PERMISSION = {
   file_explorer_request: "workspace.read",
   "forge.search.request": "workspace.read",
   "fs.directory.subscribe.request": "workspace.read",
+  "fs.file.get_small_copy.request": "workspace.read",
   "fs.entry.create.request": "workspace.write",
   "fs.entry.delete.request": "workspace.write",
   "fs.entry.duplicate.request": "workspace.write",
@@ -177,6 +192,7 @@ const INBOUND_PERMISSION = {
   get_daemon_config_request: "daemon.read",
   get_providers_snapshot_request: ["daemon.read", "hub.execute"],
   github_search_request: "workspace.read",
+  "heartbeat.live.sync.request": "automation.manage",
   "hub.execution.agent.create.request": "hub.execute",
   "hub.execution.agent.validate.request": "hub.execute",
   "hub.execution.control.request": "hub.execute",
@@ -205,18 +221,18 @@ const INBOUND_PERMISSION = {
   paseo_worktree_archive_request: "workspace.manage",
   paseo_worktree_list_request: "workspace.read",
   ping: "daemon.read",
-  "plugin.catalog.get.request": "daemon.manage",
+  "plugin.catalog.get.request": ["daemon.read", "daemon.manage"],
   "plugin.directory.inspect.request": "daemon.manage",
   "plugin.directory.install.request": "daemon.manage",
   "plugin.disable.request": "daemon.manage",
   "plugin.enable.request": "daemon.manage",
-  "plugin.list.request": "daemon.manage",
+  "plugin.list.request": ["daemon.read", "daemon.manage"],
   "plugin.logs.get.request": "daemon.manage",
   "plugin.reload.request": "daemon.manage",
   "plugin.remove.request": "daemon.manage",
   "plugin.set_required.request": "daemon.manage",
-  "plugin.rpc.invoke.request": "daemon.manage",
-  "plugin.rpc.subscribe.request": "daemon.manage",
+  "plugin.rpc.invoke.request": NON_HUB_CLIENT_PERMISSIONS,
+  "plugin.rpc.subscribe.request": NON_HUB_CLIENT_PERMISSIONS,
   "plugin.source.install.request": "daemon.manage",
   "plugin.source.status.request": "daemon.manage",
   "plugin.registry.list.request": "daemon.manage",
@@ -327,6 +343,8 @@ const INBOUND_PERMISSION = {
   // Fork-only. Scripts register their long jobs on an agent (docs/script-jobs.md).
   "agent.script_job.start.request": "workspace.write",
   "agent.script_job.end.request": "workspace.write",
+  "agent.run_tell.set.request": "workspace.write",
+  "terminal.run.wait_end.request": "workspace.read",
   // Fork-only. Spend per chat and Pause (docs/spend.md).
   "spend.get_report.request": "workspace.read",
   "agent.pause.set.request": ["workspace.write", "hub.execute"],
@@ -336,6 +354,8 @@ const INBOUND_PERMISSION = {
   "usage_store.get_report.request": "workspace.read",
   // Fork-only. Writes the owner's taps into the usage store.
   "usage_store.record_taps.request": "workspace.write",
+  // Fork-only. Adds to the log of the chats a phone built at a push.
+  "ready_at_push.record.request": "workspace.write",
   "workspace.label.assignment.set.request": "workspace.manage",
   "workspace.label.delete.inspect.request": "workspace.read",
   "workspace.label.delete.request": "workspace.manage",
@@ -386,6 +406,9 @@ const OUTBOUND_PERMISSION = {
   "access.invitation.create.response": "access.manage",
   "access.invitation.list.response": "access.manage",
   "access.invitation.revoke.response": "access.manage",
+  "access.account.upsert_external.response": "access.manage",
+  "access.session.evict.response": "access.manage",
+  "access.session.set_scope.response": "access.manage",
   "hosts.list.response": "daemon.read",
   "hosts.changed": "daemon.read",
   "hosts.add.response": "tunnel.manage",
@@ -431,7 +454,9 @@ const OUTBOUND_PERMISSION = {
   "agent.question.answer.set.response": "workspace.write",
   "agent.question.close.response": "workspace.write",
   "agent.todo.done.response": "workspace.write",
+  "agent.todo.skip.response": "workspace.write",
   "agent.todo.ran.response": "workspace.write",
+  "agent.run_result.add.response": "workspace.write",
   "agent.run_result.drop.response": "workspace.write",
   "agent.permission.draft.set.response": "workspace.write",
   "agent.fork_context.response": "workspace.read",
@@ -486,6 +511,7 @@ const OUTBOUND_PERMISSION = {
   audio_output: "workspace.write",
   branch_suggestions_response: "workspace.read",
   "browser.automation.execute.request": "workspace.write",
+  "client.screen.check.request": "workspace.read",
   cancel_agent_response: ["workspace.write", "hub.execute"],
   capture_terminal_response: "workspace.read",
   "chat/create/response": "workspace.write",
@@ -495,6 +521,7 @@ const OUTBOUND_PERMISSION = {
   "chat/post/response": "workspace.write",
   "chat/read/response": "workspace.read",
   "chat/wait/response": "workspace.read",
+  "checkout.commit.get_changes.response": "workspace.read",
   "checkout.commits.file_diff.response": "workspace.read",
   "checkout.commits.list.response": "workspace.read",
   "checkout.worktrees.list.response": "workspace.read",
@@ -528,6 +555,7 @@ const OUTBOUND_PERMISSION = {
   "daemon.get_pairing_offer.response": "access.manage",
   "daemon.get_status.response": "daemon.read",
   "daemon.tailscale.set.response": "daemon.manage",
+  "daemon.relay.set.response": "daemon.manage",
   "daemon.update.progress": "daemon.manage",
   "daemon.update.response": "daemon.manage",
   "diagnostics.response": "daemon.read",
@@ -549,6 +577,7 @@ const OUTBOUND_PERMISSION = {
   file_explorer_response: "workspace.read",
   "forge.search.response": "workspace.read",
   "fs.directory.subscribe.response": "workspace.read",
+  "fs.file.get_small_copy.response": "workspace.read",
   "fs.directory.update": "workspace.read",
   "fs.entry.create.response": "workspace.write",
   "fs.entry.delete.response": "workspace.write",
@@ -589,21 +618,21 @@ const OUTBOUND_PERMISSION = {
   open_project_response: "workspace.manage",
   paseo_worktree_archive_response: "workspace.manage",
   paseo_worktree_list_response: "workspace.read",
-  "plugin.catalog.get.response": "daemon.manage",
+  "plugin.catalog.get.response": ["daemon.read", "daemon.manage"],
   "plugin.directory.inspect.response": "daemon.manage",
   "plugin.directory.install.response": "daemon.manage",
   "plugin.disable.response": "daemon.manage",
   "plugin.enable.response": "daemon.manage",
-  "plugin.list.response": "daemon.manage",
+  "plugin.list.response": ["daemon.read", "daemon.manage"],
   "plugin.logs.get.response": "daemon.manage",
   "plugin.reload.response": "daemon.manage",
   "plugin.remove.response": "daemon.manage",
   "plugin.set_required.response": "daemon.manage",
   "plugin.notification": "workspace.read",
-  "plugin.rpc.invoke.response": "daemon.manage",
-  "plugin.rpc.subscribe.response": "daemon.manage",
-  "plugin.rpc.event": "daemon.manage",
-  "plugin.rpc.closed": "daemon.manage",
+  "plugin.rpc.invoke.response": NON_HUB_CLIENT_PERMISSIONS,
+  "plugin.rpc.subscribe.response": NON_HUB_CLIENT_PERMISSIONS,
+  "plugin.rpc.event": NON_HUB_CLIENT_PERMISSIONS,
+  "plugin.rpc.closed": NON_HUB_CLIENT_PERMISSIONS,
   "plugin.source.install.response": "daemon.manage",
   "plugin.source.status.response": "daemon.manage",
   "plugin.registry.list.response": "daemon.manage",
@@ -650,6 +679,8 @@ const OUTBOUND_PERMISSION = {
   "schedule/resume/response": "automation.manage",
   "schedule/run-once/response": "automation.manage",
   "schedule/update/response": "automation.manage",
+  "heartbeat.live.sync.response": "automation.manage",
+  "heartbeat.live.update": "automation.manage",
   script_status_update: "workspace.read",
   send_agent_message_response: ["workspace.write", "hub.execute"],
   set_agent_feature_response: "workspace.write",
@@ -720,12 +751,15 @@ const OUTBOUND_PERMISSION = {
   "fork.updates.status.response": "workspace.write",
   "agent.script_job.start.response": "workspace.write",
   "agent.script_job.end.response": "workspace.write",
+  "agent.run_tell.set.response": "workspace.write",
+  "terminal.run.wait_end.response": "workspace.read",
   "spend.get_report.response": "workspace.read",
   "agent.pause.set.response": ["workspace.write", "hub.execute"],
   "agent.hidden.set.response": ["workspace.write", "hub.execute"],
   "agent.owner_drafts.take.response": ["workspace.write", "hub.execute"],
   "usage_store.get_report.response": "workspace.read",
   "usage_store.record_taps.response": "workspace.write",
+  "ready_at_push.record.response": "workspace.write",
   "workspace.label.assignment.set.response": "workspace.manage",
   "workspace.label.delete.inspect.response": "workspace.read",
   "workspace.label.delete.response": "workspace.manage",
@@ -770,8 +804,14 @@ const OUTBOUND_PERMISSION = {
   write_project_config_response: "workspace.write",
 } as const satisfies Record<OutboundOperation, PermissionRequirement>;
 
-export function requiredPermissionForInbound(operation: InboundOperation): PermissionRequirement {
-  return INBOUND_PERMISSION[operation];
+export function requiredPermissionForInbound(
+  message: InboundOperationMessage,
+): PermissionRequirement {
+  // It changes the agent's provider, which takes the permission a provider switch takes.
+  if (message.type === "send_agent_message_request" && message.providerSwitch) {
+    return INBOUND_PERMISSION["agent.provider.switch.request"];
+  }
+  return INBOUND_PERMISSION[message.type];
 }
 
 export function requiredPermissionForOutbound(
@@ -783,5 +823,8 @@ export function requiredPermissionForOutbound(
     (message.payload.status === "agent_created" || message.payload.status === "agent_create_failed")
   )
     return ["workspace.write", "hub.execute"];
+  // Answers import and resume, which need `workspace.write` to send.
+  if (message.type === "status" && message.payload.status === "agent_resumed")
+    return "workspace.write";
   return OUTBOUND_PERMISSION[message.type];
 }

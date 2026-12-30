@@ -131,3 +131,27 @@ index f3dc69ed0b1c5d3d8fe52baa96638307bde27a7a..02f825e7edaa8081901aff169fd72234
        return false;
      }
    }
+diff --git a/node_modules/react-native-reanimated/src/animation/timing.ts b/node_modules/react-native-reanimated/src/animation/timing.ts
+--- a/node_modules/react-native-reanimated/src/animation/timing.ts
++++ b/node_modules/react-native-reanimated/src/animation/timing.ts
+@@ -101,7 +101,7 @@
+     function timing(animation: InnerTimingAnimation, now: Timestamp): boolean {
+       // eslint-disable-next-line @typescript-eslint/no-shadow
+       const { toValue, startTime, startValue } = animation;
+-      const runtime = now - startTime;
++      const runtime = Math.max(0, now - startTime);
+ 
+       if (runtime >= config.duration) {
+         // reset startTime to avoid reusing finished animation config in `start` method
+diff --git a/node_modules/react-native-reanimated/lib/module/animation/timing.js b/node_modules/react-native-reanimated/lib/module/animation/timing.js
+--- a/node_modules/react-native-reanimated/lib/module/animation/timing.js
++++ b/node_modules/react-native-reanimated/lib/module/animation/timing.js
+@@ -56,7 +56,7 @@
+         startTime,
+         startValue
+       } = animation;
+-      const runtime = now - startTime;
++      const runtime = Math.max(0, now - startTime);
+       if (runtime >= config.duration) {
+         // reset startTime to avoid reusing finished animation config in `start` method
+         animation.startTime = 0;

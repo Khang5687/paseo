@@ -1,19 +1,27 @@
 import { create } from "zustand";
 import type { BoardChatTarget } from "./chat-side";
 import type { ClosedQuestion } from "./closed-question";
+import type { SentQuestions } from "./model";
+import type { BoardReply } from "./reply-store";
+import type { WideTab } from "./wide/model";
 
 // Where the owner is on the board (docs/control-board.md, "One way back"). The board screen
 // renders nothing while another screen sits on top of it, so everything it must keep across a
 // chat, a log, the project page or New chat lives here instead of in component state: the chat in
-// focus, what the big area shows, the scroll places, what a SEND just sent and the replies waiting
-// for SEND. Half answers live in the shared answer store already. Kept in memory only: a fresh
-// start of the app opens the board on the oldest waiting chat.
+// focus, what the big area shows, the scroll places and what a SEND just sent. Kept in memory only:
+// a fresh start of the app opens the board on the oldest waiting chat. His words outlive that: half
+// answers live in the shared answer store, replies in reply-store.ts.
 
 /** What the big area shows. */
 export type BoardView =
   | { kind: "round" }
   | { kind: "review" }
-  | { kind: "ready"; filter: ReadyFilter }
+  | {
+      kind: "ready";
+      filter: ReadyFilter;
+      /** A reply he changes whose agent has no row in the list; it gets one of its own. */
+      reply?: BoardReply;
+    }
   | { kind: "project"; viewKey: string }
   | { kind: "todo"; key: string; label: string }
   | { kind: "script"; key: string }
@@ -31,18 +39,6 @@ export interface BoardPad {
 
 export type ReadyFilter = "all" | "failed" | "finished";
 
-/** A reply typed on a READY row; it goes out with the next SEND. */
-export interface BoardReply {
-  /** The chat's key, `serverId:workspaceId`. */
-  key: string;
-  serverId: string;
-  workspaceId: string;
-  agentId: string;
-  projectName: string | null;
-  title: string;
-  text: string;
-}
-
 /** The last SEND did not reach a chat: what it would have sent, and why not. */
 export interface SendFailure {
   /** The answered questions (`questionKey`), still answered; none for a READY row's reply. */
@@ -55,6 +51,15 @@ export interface SendFailure {
 export interface TypedIn {
   key: string;
   words: string;
+}
+
+/** What the wide board's answer box shows of one chat; another chat starts at its first open ask. */
+export interface DockPlace {
+  chatKey: string;
+  /** The ask he picked; null for the first one open. */
+  ask: string | null;
+  /** `message`: the chat's own composer. `read`: one line, so the chat has the room. */
+  mode: "ask" | "message" | "read";
 }
 
 interface BoardPlaceState {
@@ -70,19 +75,23 @@ interface BoardPlaceState {
   questionUp: boolean;
   /** The chat (`serverId:workspaceId`) the board last left for: its header offers the way back. */
   leftFor: string | null;
-  /** Questions the last SEND answered, hidden until the host closes them. */
-  sent: ReadonlySet<string>;
+  /** Questions the last SEND answered, hidden until the host closes them and ends the waiting. */
+  sent: SentQuestions;
   /** Scroll offsets by scroll area ("page", "ready", "project:<viewKey>", ...). */
   scroll: Record<string, number>;
-  /** READY rows opened to their whole last reply, and rows with the reply box open. */
+  /** READY rows opened to their whole last reply. */
   expanded: ReadonlySet<string>;
-  replying: ReadonlySet<string>;
-  replies: Record<string, BoardReply>;
   /** Chats the last SEND did not reach, by chat key; the next SEND starts clean. */
   sendFailures: Record<string, SendFailure>;
   typedIn: TypedIn | null;
   /** Questions that closed while he typed in them; each stays until he closes its card. */
   closedQuestions: readonly ClosedQuestion[];
+  /** Wide board: the list he looks at, and the group of old asks he opened. */
+  tab: WideTab;
+  olderOpen: boolean;
+  /** Wide board: the street over the whole right side. */
+  bigStreet: boolean;
+  dock: DockPlace | null;
 }
 
 const ROUND: BoardView = { kind: "round" };
@@ -96,14 +105,16 @@ function initialPlace(): BoardPlaceState {
     chatReturn: ROUND,
     questionUp: false,
     leftFor: null,
-    sent: new Set(),
+    sent: new Map(),
     scroll: {},
     expanded: new Set(),
-    replying: new Set(),
-    replies: {},
     sendFailures: {},
     typedIn: null,
     closedQuestions: [],
+    tab: "need",
+    olderOpen: false,
+    bigStreet: false,
+    dock: null,
   };
 }
 
@@ -114,7 +125,7 @@ export function resetBoardPlace(): void {
 }
 
 export function setBoardView(view: BoardView): void {
-  useBoardPlace.setState({ view });
+  useBoardPlace.setState({ view, bigStreet: false });
 }
 
 export function showRound(): void {
@@ -123,7 +134,15 @@ export function showRound(): void {
 
 /** Brings a waiting chat into the big area; an open chat side goes along. */
 export function focusBoardChat(key: string | null): void {
-  useBoardPlace.setState({ focusKey: key, view: ROUND, chatShown: null, chatReturn: ROUND });
+  useBoardPlace.setState({
+    focusKey: key,
+    view: ROUND,
+    chatShown: null,
+    chatReturn: ROUND,
+    tab: "need",
+    bigStreet: false,
+    dock: null,
+  });
 }
 
 /** Opens the chat of the question in focus beside it. */
@@ -138,14 +157,23 @@ export function openFocusedChat(target: BoardChatTarget): void {
   });
 }
 
-/** Opens a chat from a list (READY). The pick in the round stays: Close goes back to the list. */
-export function openListedChat(target: BoardChatTarget): void {
+/**
+ * Opens a chat from a list (READY). The pick in the round stays: Close goes back to the list. `ask`
+ * is what the wide board's answer box starts on.
+ */
+export function openListedChat(
+  target: BoardChatTarget,
+  { tab, ask = null }: { tab?: WideTab; ask?: string | null } = {},
+): void {
   useBoardPlace.setState((state) => ({
     view: ROUND,
     chatOpen: true,
     chatShown: target,
     chatReturn: state.view,
     questionUp: false,
+    tab: tab ?? state.tab,
+    bigStreet: false,
+    dock: ask === null ? null : { chatKey: target.key, ask, mode: "ask" },
   }));
 }
 
@@ -169,6 +197,22 @@ export function releaseBoardChat(): void {
   useBoardPlace.setState({ focusKey: null, chatShown: null });
 }
 
+export function setWideTab(tab: WideTab): void {
+  useBoardPlace.setState({ tab });
+}
+
+export function setOlderOpen(olderOpen: boolean): void {
+  useBoardPlace.setState({ olderOpen });
+}
+
+export function setBigStreet(bigStreet: boolean): void {
+  useBoardPlace.setState({ bigStreet });
+}
+
+export function setDock(dock: DockPlace | null): void {
+  useBoardPlace.setState({ dock });
+}
+
 export function leaveBoardFor(chatKey: string | null): void {
   useBoardPlace.setState({ leftFor: chatKey });
 }
@@ -177,7 +221,7 @@ export function setQuestionUp(questionUp: boolean): void {
   useBoardPlace.setState({ questionUp });
 }
 
-export function setBoardSent(sent: ReadonlySet<string>): void {
+export function setBoardSent(sent: SentQuestions): void {
   useBoardPlace.setState({ sent });
 }
 
@@ -218,37 +262,11 @@ export function rememberBoardScroll(area: string, y: number): void {
   useBoardPlace.setState({ scroll: { ...scroll, [area]: y } });
 }
 
-function toggled(set: ReadonlySet<string>, key: string, on: boolean): ReadonlySet<string> {
-  if (set.has(key) === on) return set;
-  const next = new Set(set);
-  if (on) next.add(key);
-  else next.delete(key);
-  return next;
-}
-
 export function setReadyExpanded(key: string, on: boolean): void {
-  useBoardPlace.setState((state) => ({ expanded: toggled(state.expanded, key, on) }));
-}
-
-export function setReplying(key: string, on: boolean): void {
-  useBoardPlace.setState((state) => ({ replying: toggled(state.replying, key, on) }));
-}
-
-/** Saves a reply's words; blank words take the reply out. */
-export function saveBoardReply(reply: BoardReply): void {
   useBoardPlace.setState((state) => {
-    const replies = { ...state.replies };
-    if (reply.text.trim().length > 0) replies[reply.key] = reply;
-    else delete replies[reply.key];
-    return { replies };
-  });
-}
-
-export function takeOutBoardReply(key: string): void {
-  useBoardPlace.setState((state) => {
-    if (!state.replies[key]) return state;
-    const replies = { ...state.replies };
-    delete replies[key];
-    return { replies };
+    const expanded = new Set(state.expanded);
+    if (on) expanded.add(key);
+    else expanded.delete(key);
+    return { expanded };
   });
 }

@@ -66,9 +66,6 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const WORKSPACE_REF = workspaceRef("host", "workspace");
 const SHEET_PANE_HOST: SheetPaneHost = {
   isWorkspaceFocused: true,
-  buildContent: () => {
-    throw new Error("The environment probe builds no pane content");
-  },
 };
 let root: Root;
 let container: HTMLDivElement;
@@ -943,7 +940,8 @@ it("web keeps the hover card visible while a Suspense boundary temporarily hides
   }
 });
 
-const chatStyle = { width: 240 };
+// As wide as a real chat: a narrow box that moves is a toolbar's button, and its card stays.
+const chatStyle = { width: 600 };
 
 it("dismisses a hover card when a sidebar shifts its trigger without resizing the window", async () => {
   act(() =>

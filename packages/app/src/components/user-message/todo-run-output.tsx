@@ -6,6 +6,7 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import type { TodoRunMessage } from "@getpaseo/protocol/owner-todo-commands";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
+import { runFailed, runTitle } from "@/code-run/run-title";
 import { Button } from "@/components/ui/button";
 import { isWeb } from "@/constants/platform";
 import { useUserMessageExpanded } from "./expansion-context";
@@ -18,10 +19,10 @@ const OPEN_ICON = <OpenIcon size={14} />;
 const CLOSED_ICON = <ClosedIcon size={14} />;
 
 /**
- * One to-do Run's result in a sent message (`splitTodoRunResults`): `C41 · exit 0 · 4 lines`,
- * red when the run failed. The output and the log's place start folded; a tap opens them. Open
- * state lives in the per-agent message expansion store under `expansionId`, so it survives the
- * row remounting.
+ * One finished run in a sent message (`splitTodoRunResults`): `C41 · exit 0 · 4 lines`, red when
+ * the run failed. The command (when it has no C-number), the output and the log's place start
+ * folded; a tap opens them. Open state lives in the per-agent message expansion store under
+ * `expansionId`, so it survives the row remounting.
  */
 export function TodoRunOutput({ expansionId, run }: { expansionId: string; run: TodoRunMessage }) {
   const { t } = useTranslation();
@@ -30,9 +31,9 @@ export function TodoRunOutput({ expansionId, run }: { expansionId: string; run: 
   const handlePress = useCallback(() => hold(toggle), [hold, toggle]);
   const accessibilityState = useMemo(() => ({ expanded }), [expanded]);
   const output = useMemo(() => run.lines.join("\n"), [run.lines]);
-  const failed = run.exitCode !== 0;
-  const title = `${run.label} · exit ${run.exitCode}`;
-  if (run.lines.length === 0 && !run.log) {
+  const failed = runFailed(run);
+  const title = runTitle(run, t);
+  if (run.command === undefined && run.lines.length === 0 && !run.log) {
     return (
       <Text
         style={failed ? styles.failedHeaderText : styles.headerText}
@@ -58,6 +59,11 @@ export function TodoRunOutput({ expansionId, run }: { expansionId: string; run: 
       </Button>
       {expanded ? (
         <>
+          {run.command === undefined ? null : (
+            <Text selectable style={styles.command} testID="todo-run-command">
+              {run.command}
+            </Text>
+          )}
           {run.lines.length > 0 ? (
             <View style={styles.outputBox}>
               <Text selectable style={styles.output} testID="todo-run-output">
@@ -83,6 +89,13 @@ const styles = StyleSheet.create((theme) => {
     fontSize: theme.fontSize.content,
     fontWeight: theme.fontWeight.normal,
   } as const;
+  const code = {
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.code,
+    lineHeight: Math.round(theme.fontSize.code * 1.45),
+    color: theme.colors.foreground,
+    ...(isWeb ? { overflowWrap: "anywhere" as const, whiteSpace: "pre-wrap" as const } : {}),
+  };
   return {
     container: {
       gap: theme.spacing[2],
@@ -101,13 +114,10 @@ const styles = StyleSheet.create((theme) => {
       backgroundColor: theme.colors.surface2,
       borderRadius: theme.borderRadius.md,
     },
+    command: code,
     output: {
-      fontFamily: theme.fontFamily.mono,
-      fontSize: theme.fontSize.code,
-      lineHeight: Math.round(theme.fontSize.code * 1.45),
-      color: theme.colors.foreground,
+      ...code,
       padding: theme.spacing[2],
-      ...(isWeb ? { overflowWrap: "anywhere" as const, whiteSpace: "pre-wrap" as const } : {}),
     },
     log: {
       color: theme.colors.foregroundMuted,

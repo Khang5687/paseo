@@ -1,0 +1,9 @@
+{
+  "pr": 720,
+  "title": "feat(android): a push loads the chat's news while the app is open in the background",
+  "tests": [
+    "packages/app/src/hooks/use-client-activity.test.tsx",
+    "packages/app/src/ready-at-push/alive.test.ts",
+    "packages/app/src/runtime/host-runtime.test.ts"
+  ]
+}

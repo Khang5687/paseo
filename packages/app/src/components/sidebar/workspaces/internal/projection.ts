@@ -3,7 +3,6 @@ import {
   createWorkspaceVisibilityPolicy,
   partitionSidebarGroupRows,
   resolveSidebarGroupVisibility,
-  type SidebarGroupVisibilityPolicy,
 } from "@/components/sidebar/sidebar-group-visibility";
 import { resolveUngroupedSortForHosts } from "@/components/sidebar/sidebar-sort";
 import {
@@ -66,10 +65,6 @@ export const NO_PROJECT_GROUP_KEY = "no-project";
 export const PINNED_EXPAND_KEY = "pinned";
 
 const PINNED_VISIBILITY_POLICY = { kind: "pinned" } as const;
-const STATUS_GROUP_VISIBILITY_POLICY: SidebarGroupVisibilityPolicy<SidebarWorkspaceEntry> = {
-  kind: "workspaces",
-  getStatusBucket: (workspace) => workspace.statusBucket,
-};
 
 const EMPTY_BLOCKS: readonly Block[] = [];
 const EMPTY_SECTIONS: readonly SidebarSection[] = [];
@@ -143,7 +138,7 @@ function areMarksEqual(a: Mark | null, b: Mark | null): boolean {
     );
   }
   if (a.kind === "bucket" && b.kind === "bucket") {
-    return a.bucket === b.bucket;
+    return a.bucket === b.bucket && a.commandsOnly === b.commandsOnly;
   }
   return true;
 }
@@ -1145,6 +1140,7 @@ function buildProjectModeBody(args: {
   const blocks: Block[] = [];
   const workspacePolicy = createWorkspaceVisibilityPolicy<SidebarWorkspacePlacement>(
     input.workspaceEntriesByKey,
+    input.lastOpenKeys,
   );
 
   const supportsMultiplicityByServerId = new Map<string, boolean>();
@@ -1339,11 +1335,13 @@ function buildStatusGroupSection(args: {
   const sectionKey = `status:${group.bucket}`;
   const collapsed = input.collapsedWorkspaceGroupKeys.has(group.bucket);
   const groupExpanded = input.expanded.has(group.bucket);
+  // A subagent's workspace stays under its parent whatever its own status, so not every row asks.
+  const asking = group.rows.filter((entry) => entry.statusBucket === "needs_input");
   const sectionRows: SectionRowVisibility = partitionSidebarGroupRows({
     items: group.rows,
     collapsed,
     expanded: groupExpanded,
-    policy: STATUS_GROUP_VISIBILITY_POLICY,
+    policy: createWorkspaceVisibilityPolicy(input.workspaceEntriesByKey, input.lastOpenKeys),
     toRow: (entry) => makeRowFromEntry(sectionKey, entry),
     order: null,
     listTestID: `sidebar-status-group-rows-${group.bucket}`,
@@ -1360,7 +1358,12 @@ function buildStatusGroupSection(args: {
       level: "group",
       title: group.label,
       label: input.t("sidebar.statusGroupAccessibility", { label: group.label }),
-      mark: { kind: "bucket", bucket: group.bucket },
+      mark: {
+        kind: "bucket",
+        bucket: group.bucket,
+        commandsOnly:
+          group.bucket === "needs_input" && asking.every((entry) => entry.commandsOnly === true),
+      },
       fold: { kind: "group", key: group.bucket },
       collapsed,
       chevron: "trailing",
@@ -1388,7 +1391,7 @@ function buildFlatUngroupedSection(args: {
     items: rows,
     collapsed: false,
     expanded: groupExpanded,
-    policy: STATUS_GROUP_VISIBILITY_POLICY,
+    policy: createWorkspaceVisibilityPolicy(input.workspaceEntriesByKey, input.lastOpenKeys),
     toRow: (entry) => makeRowFromEntry(sectionKey, entry),
     order: null,
     listTestID: `sidebar-status-group-rows-${UNGROUPED_GROUP_KEY}`,

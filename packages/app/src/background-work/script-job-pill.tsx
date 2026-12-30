@@ -9,6 +9,7 @@ import {
   ComposerTrackRow,
   type ComposerTrackPillSegment,
 } from "@/composer/tracks";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 import { Button } from "@/components/ui/button";
 import { WAITING_SHORT_TITLE_CHARS } from "./presentation";
 import { scriptJobProgress, type ScriptJobItem, type ScriptJobProgress } from "./script-job";
@@ -62,7 +63,8 @@ export function ScriptJobPill({
   bucket: "running" | "waiting";
 }) {
   const running = item.job.status === "running";
-  const now = useNow(running);
+  const shown = useRetainedPanelActive();
+  const now = useNow(running && shown);
   const progress = scriptJobProgress(item, now);
   const title = item.description ?? "";
   const segment = jobSegment(title, progress, bucket);

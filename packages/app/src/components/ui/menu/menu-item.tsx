@@ -25,7 +25,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { isWeb } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
 import { MenuDepthProvider, useMenuContext } from "./menu-context";
-import { MENU_ITEM_HEIGHT } from "./menu-geometry";
+import { MENU_ITEM_HEIGHT, menuItemLineHeight } from "./menu-geometry";
 
 const ThemedCheck = withUnistyles(Check);
 const ThemedCheckCircle = withUnistyles(CheckCircle);
@@ -34,21 +34,6 @@ const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const foregroundMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const mutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const successMapping = (theme: Theme) => ({ color: theme.colors.palette.green[500] });
-
-/**
- * Height of the filled part of a row, which is also its hit target.
- *
- * A pointer aims; a thumb lands, so the row is sized by what is driving it. The split is on
- * breakpoint rather than on `presentation`, because the compact popover — what `compactMode`
- * defaults to — is worked with a thumb just as a sheet is, and would keep the desktop height if
- * the sheet were the thing being asked about. `md` is where `useIsCompactFormFactor` divides, so
- * this and the popover/sheet choice always turn over together.
- *
- * On desktop the number is exactly the content: 18 line + 8 padding + 2 border. Leave the text's
- * `lineHeight` to the platform and the content outgrows `minHeight`, which then does nothing and
- * the rows drift taller again. On compact, `minHeight` leads instead and the label centres in it.
- */
-const MENU_ITEM_LINE_HEIGHT = 18;
 
 /**
  * Space between two rows, owned by the page rather than the rows. Zero because only one row is
@@ -166,6 +151,18 @@ export function MenuHint({
  */
 export function menuRowContentInset(theme: Theme): number {
   return theme.spacing[1] + theme.borderWidth[1] + theme.spacing[2];
+}
+
+function rowPaddingVertical(theme: Theme): number {
+  return theme.spacing[1];
+}
+
+/**
+ * What a row adds above and below its content: its padding and its border. Taller content takes
+ * this back to be as tall as the same content outside a row.
+ */
+export function menuRowBlockInset(theme: Theme): number {
+  return rowPaddingVertical(theme) + theme.borderWidth[1];
 }
 
 /**
@@ -377,7 +374,7 @@ function MenuRow({
 }: PropsWithChildren<
   MenuItemProps & { accessibilityRole: "menuitem" | "checkbox" }
 >): ReactElement {
-  const { selectItem, presentation } = useMenuContext("MenuItem");
+  const { selectItem, presentation, labelLines } = useMenuContext("MenuItem");
   const isPending = status === "pending" || loading;
   const isSuccess = status === "success";
   const isDisabled = disabled || isPending || isSuccess;
@@ -465,7 +462,7 @@ function MenuRow({
         <View style={styles.customItemContent}>{label}</View>
       ) : (
         <View style={slotStyles.content}>
-          <Text numberOfLines={1} style={itemTextStyle}>
+          <Text numberOfLines={labelLines} style={itemTextStyle}>
             {label}
           </Text>
           {description && !isPending && !isSuccess ? (
@@ -514,8 +511,10 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minHeight: 0,
   },
+  // `flexShrink` for a phone's sheet, see `rawSheetFrameFilled`.
   rawFillPage: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawEndMarker: {
@@ -582,7 +581,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
     marginHorizontal: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
+    paddingVertical: rowPaddingVertical(theme),
     borderWidth: theme.borderWidth[1],
     borderColor: "transparent",
     borderRadius: theme.borderRadius.md,
@@ -597,7 +596,7 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: MENU_ITEM_HEIGHT,
     marginHorizontal: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
+    paddingVertical: rowPaddingVertical(theme),
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.borderAccent,
     borderRadius: theme.borderRadius.md,
@@ -610,7 +609,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     fontSize: theme.fontSize.sm,
-    lineHeight: MENU_ITEM_LINE_HEIGHT,
+    lineHeight: menuItemLineHeight(theme.fontSize.sm),
     paddingVertical: 0,
     paddingHorizontal: 0,
     outlineWidth: 0,
@@ -634,7 +633,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   itemText: {
     fontSize: theme.fontSize.base,
-    lineHeight: MENU_ITEM_LINE_HEIGHT,
+    lineHeight: menuItemLineHeight(theme.fontSize.base),
     color: theme.colors.foreground,
     fontWeight: theme.fontWeight.normal,
   },
@@ -642,7 +641,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
   },
   itemTextDestructive: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
   },
   itemTextSuccess: {
     color: theme.colors.palette.green[500],

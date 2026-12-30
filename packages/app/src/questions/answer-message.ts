@@ -5,6 +5,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { formatAnswerLine } from "@getpaseo/protocol/question-answer-line";
 import { answersThisWording } from "@getpaseo/protocol/question-version";
+import { wrapPartlySpokenAnswers, wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 
 /** Files one answer may carry (owner decision Q105). */
 export const MAX_ANSWER_FILES = 100;
@@ -29,6 +30,16 @@ export function togglePick(answer: AgentQuestionAnswer | undefined): AnswerDraft
   return { pick: !answer?.pick, text: "", files: answer?.files ?? [] };
 }
 
+/** His own words as the answer. Words he spoke stay marked as such until he deletes them all. */
+export function answerInWords(answer: AgentQuestionAnswer | undefined, text: string): AnswerDraft {
+  return {
+    pick: false,
+    text,
+    files: answer?.files ?? [],
+    ...(answer?.spoken && text !== "" ? { spoken: true } : {}),
+  };
+}
+
 /**
  * What "Change" on a folded card saves. A pick is taken back, so the card opens with nothing
  * lit and nothing is sent for it; typed words stay, to be edited. Null: nothing to save.
@@ -38,8 +49,19 @@ export function answerAfterChange(answer: AgentQuestionAnswer | undefined): Answ
   return togglePick(answer);
 }
 
+/** An answer's files as attachments of a message; they are on the host already. */
+export function answerFilesAsAttachments(files: readonly AgentQuestionAnswerFile[]) {
+  return files.map((file) => ({
+    kind: "file" as const,
+    attachment: { type: "uploaded_file" as const, ...file },
+  }));
+}
+
 export interface AnswerMessage {
+  /** The answers as he reads and copies them. */
   text: string;
+  /** What the agent gets: `text`, and which of the answers were spoken, so may be misheard. */
+  agentText: string;
   files: AgentQuestionAnswerFile[];
   /** Questions this message answers; the rest stay open. */
   questionIds: string[];
@@ -49,19 +71,32 @@ export interface AnswerMessage {
 export function buildAnswerMessage(
   questions: readonly AgentOpenQuestion[],
   answerFor: (question: AgentOpenQuestion) => AgentQuestionAnswer | undefined,
+  /** `features.questionGoWithPick` of the host that takes the message. */
+  goWithPick: boolean,
 ): AnswerMessage | null {
   const lines: string[] = [];
   const files: AgentQuestionAnswerFile[] = [];
   const questionIds: string[] = [];
+  const spoken: string[] = [];
   for (const question of questions) {
     const answer = answerFor(question);
     if (!answer || !isQuestionAnswered(answer)) continue;
-    lines.push(formatAnswerLine(question, answer));
+    lines.push(formatAnswerLine(question, answer, goWithPick));
     files.push(...(answer.files ?? []));
     questionIds.push(question.id);
+    // By place without a label: a title can name another question.
+    if (answer.spoken) spoken.push(question.label ?? `answer ${lines.length}`);
   }
   if (lines.length === 0) return null;
-  return { text: lines.join("\n"), files, questionIds };
+  const text = lines.join("\n");
+  return { text, agentText: taggedAsSpoken(text, spoken, lines.length), files, questionIds };
+}
+
+function taggedAsSpoken(text: string, spoken: readonly string[], answers: number): string {
+  if (spoken.length === 0) return text;
+  return spoken.length === answers
+    ? wrapSpokenInput(text, "dictation")
+    : wrapPartlySpokenAnswers(text, spoken);
 }
 
 /**
@@ -86,17 +121,21 @@ const PILL_LABEL_LIMIT = 3;
 /**
  * What the pill above the composer says: how many questions wait, and which. Once cards hold
  * answers or words that nobody sent, it leads with how many: a folded card looks done, but the
- * chat still waits.
+ * chat still waits. `withLabels: false` leaves out which, for a row with other pills in it.
  */
 export function openQuestionsPillText(
   questions: readonly AgentOpenQuestion[],
   answerFor: (question: AgentOpenQuestion) => AgentQuestionAnswer | undefined,
-  t: (key: "questions.pill" | "questions.pillNotSent", options: { count: number }) => string,
+  t: (
+    key: "questions.pill" | "questions.pillShort" | "questions.pillNotSent",
+    options: { count: number },
+  ) => string,
+  { isShort = false }: { isShort?: boolean } = {},
 ): string {
-  const open = t("questions.pill", { count: questions.length });
+  const open = t(isShort ? "questions.pillShort" : "questions.pill", { count: questions.length });
   const unsent = questions.filter((question) => hasUnsentAnswer(answerFor(question))).length;
   if (unsent > 0) return `${t("questions.pillNotSent", { count: unsent })} · ${open}`;
-  const labels = questions.flatMap((question) => question.label ?? []);
+  const labels = isShort ? [] : questions.flatMap((question) => question.label ?? []);
   const tail = labels.length > PILL_LABEL_LIMIT ? " · …" : "";
   return [open, ...labels.slice(0, PILL_LABEL_LIMIT)].join(" · ") + tail;
 }

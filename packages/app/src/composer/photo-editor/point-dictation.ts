@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { awaitsDictationDecision, useDictation } from "@/hooks/use-dictation";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  awaitsDictationDecision,
+  dictationStore,
+  selectDictation,
+  type DictationTarget,
+} from "@/dictation";
+import { useDictation } from "@/hooks/use-dictation";
+import { useAppSettings } from "@/hooks/use-settings";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import type { PhotoEditorDictation } from "./types";
 
 /** The pin whose note is being spoken: recording while held, then waiting for the words. */
@@ -28,13 +36,18 @@ export function usePointDictation(input: {
   /** Nothing came back: the pin keeps an empty note to type into. */
   onFailed: (index: number) => void;
 }): PointDictation {
-  const { client, agentId, ready } = input.dictation;
+  const { serverId, agentId, ready } = input.dictation;
+  const { settings } = useAppSettings();
+  const editorId = useId();
+  const targetKey = `photo-pins:${editorId}`;
+  const target = useMemo<DictationTarget>(
+    () => ({ key: targetKey, sendsTo: targetKey, open: null, agentId }),
+    [agentId, targetKey],
+  );
   const [listening, setListening] = useState<ListeningPin | null>(null);
-  // Gesture callbacks and the transcript callback read the pin without waiting for a render.
+  // Gesture callbacks and the transcript read the pin without waiting for a render.
   const listeningRef = useRef<ListeningPin | null>(null);
   const startingRef = useRef<Promise<void> | null>(null);
-  const callbacks = useRef({ onWords: input.onWords, onFailed: input.onFailed });
-  callbacks.current = { onWords: input.onWords, onFailed: input.onFailed };
 
   const finish = useCallback(() => {
     const pin = listeningRef.current;
@@ -43,47 +56,51 @@ export function usePointDictation(input: {
     return pin;
   }, []);
 
-  const handleTranscript = useCallback(
-    (text: string) => {
-      const pin = finish();
-      if (!pin) return;
-      if (text.trim().length > 0) {
-        callbacks.current.onWords(pin.index, text.trim());
-      } else {
-        callbacks.current.onFailed(pin.index);
-      }
-    },
-    [finish],
-  );
-
-  const handleError = useCallback(() => {
+  const handleFailed = useStableEvent(() => {
     const pin = finish();
-    if (pin) callbacks.current.onFailed(pin.index);
-  }, [finish]);
-
-  const canStart = useCallback(() => ready && (client?.isConnected ?? false), [client, ready]);
-
-  const voice = useDictation({
-    client,
-    agentId,
-    onTranscript: handleTranscript,
-    onError: handleError,
-    canStart,
+    if (pin) input.onFailed(pin.index);
   });
 
-  // A take that ended empty or failed waits for Retry or X in the composer; here the pin's note
-  // box takes its place.
-  const { status, discardFailedDictation } = voice;
-  useEffect(() => {
-    if (!awaitsDictationDecision(status)) return;
-    discardFailedDictation();
-    handleError();
-  }, [discardFailedDictation, handleError, status]);
+  const receiveTranscript = useStableEvent((text: string) => {
+    const words = text.trim();
+    if (words.length === 0) {
+      handleFailed();
+      return;
+    }
+    const pin = finish();
+    if (pin) input.onWords(pin.index, words);
+  });
 
-  const { startDictation, confirmDictation, isRecordingActive } = voice;
+  useLayoutEffect(() => {
+    const detach = dictationStore.attachComposer(target, { isOnScreen: true, receiveTranscript });
+    return () => {
+      detach();
+      // Closing the photo drops the words with the pins.
+      void dictationStore.cancel(target.key);
+    };
+  }, [receiveTranscript, target]);
+
+  const voice = useDictation({
+    target,
+    serverId,
+    muteAudioWhileDictating: settings.muteAudioWhileDictating,
+  });
+
+  // A take that ended empty or failed waits for Retry or X in the composer, and one whose host
+  // went away waits for the host; here the pin's note box takes its place.
+  const { status, canSaveRecording, cancelDictation } = voice;
+  const isStuck =
+    awaitsDictationDecision(status) || (status.kind === "uploading" && canSaveRecording);
+  useEffect(() => {
+    if (!isStuck) return;
+    void cancelDictation();
+    handleFailed();
+  }, [cancelDictation, handleFailed, isStuck]);
+
+  const { startDictation, confirmDictation } = voice;
   const start = useCallback(
     async (index: number) => {
-      if (!canStart() || listeningRef.current) return false;
+      if (!ready || listeningRef.current) return false;
       const pin: ListeningPin = { index, phase: "listening" };
       listeningRef.current = pin;
       setListening(pin);
@@ -91,11 +108,13 @@ export function usePointDictation(input: {
       startingRef.current = starting;
       await starting;
       startingRef.current = null;
-      if (isRecordingActive()) return true;
+      if (selectDictation(dictationStore.getState(), targetKey).status.kind === "recording") {
+        return true;
+      }
       finish();
       return false;
     },
-    [canStart, finish, isRecordingActive, startDictation],
+    [finish, ready, startDictation, targetKey],
   );
 
   const stop = useCallback(() => {

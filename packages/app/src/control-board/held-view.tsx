@@ -12,6 +12,7 @@ import { focusBoardChat } from "./place-store";
 import type { ReadyChat } from "./ready";
 import { useReadyActions } from "./ready-view";
 import { ProjectLink } from "./view-parts";
+import { boardText } from "./text-size";
 
 type HeldState = "working" | "finished" | "failed" | "quiet";
 
@@ -86,7 +87,6 @@ export function HeldView({
   const handleNext = useCallback(() => {
     if (nextKey) focusBoardChat(nextKey);
   }, [nextKey]);
-  const arrow = useMemo(() => <Text style={styles.arrow}>›</Text>, []);
   return (
     <View style={phone ? styles.phone : styles.view} testID={`board-held-${target.workspaceId}`}>
       <View style={styles.crumb}>
@@ -121,7 +121,7 @@ export function HeldView({
           lamp={nextKey ? "on" : "off"}
           disabled={!nextKey}
           onPress={handleNext}
-          trailing={arrow}
+          arrow
           style={phone ? styles.keyPhone : null}
           testID="board-next-chat"
         />
@@ -130,7 +130,7 @@ export function HeldView({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   view: {
     flex: 1,
     minHeight: 0,
@@ -148,12 +148,12 @@ const styles = StyleSheet.create({
   },
   project: {
     color: "#cfcfd7",
-    fontSize: 17,
+    fontSize: boardText(theme, 17),
   },
   title: {
     flexShrink: 1,
     color: "#ffffff",
-    fontSize: 17,
+    fontSize: boardText(theme, 17),
     fontWeight: "600",
   },
   line: {
@@ -165,13 +165,13 @@ const styles = StyleSheet.create({
   lineText: {
     flex: 1,
     color: "#c9c9d2",
-    fontSize: 17,
-    lineHeight: 25,
+    fontSize: boardText(theme, 17),
+    lineHeight: boardText(theme, 25),
   },
   error: {
     color: BOARD.red,
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 21),
     paddingLeft: 6,
   },
   space: {
@@ -186,11 +186,4 @@ const styles = StyleSheet.create({
   keyPhone: {
     flexGrow: 1,
   },
-  arrow: {
-    color: BOARD.keyInk,
-    fontSize: 22,
-    lineHeight: 22,
-    fontWeight: "500",
-    marginTop: -3,
-  },
-});
+}));

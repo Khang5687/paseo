@@ -7,9 +7,10 @@
   ],
   "e2e": [
     "packages/app/e2e/browser/sidebar-phone-icon-row.spec.ts",
-    "packages/app/e2e/browser/plugin-sidebar-items.spec.ts",
+    "packages/app/e2e/browser/plugin-workspace-surfaces.spec.ts",
+    "packages/app/e2e/browser/sidebar-chrome-navigation.spec.ts",
     "packages/app/e2e/browser/sidebar-project-strip.spec.ts",
     "packages/app/e2e/browser/sidebar-quiet-fold.spec.ts",
-    "packages/app/e2e/browser/usage-sidebar-item.spec.ts"
+    "packages/app/e2e/browser/usage.spec.ts"
   ]
 }

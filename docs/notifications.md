@@ -1,29 +1,51 @@
 # Notifications
 
-Use `notification-open` for OS notification taps. It owns delivery, parsing,
-process-local deduplication, startup readiness, and native acknowledgement.
-Keep agent and workspace navigation in their existing navigation modules.
-Import the pure API from `@/notification-open` and the app-shell component from
-`@/notification-open/react`; senders must not load the React routing runtime.
+Use `notification-open` for OS notification taps (module-scope router, process-local dedup, startup readiness, native acknowledgement).
 
-Agent payloads name a host and agent. Ignore their workspace hint when opening:
-the agent can move after a notification is sent. Use `navigateToAgent`, which
-uses the current store record or the agent route to resolve the workspace from
-the host. Terminal payloads name their workspace and use `navigateToWorkspace`.
-Plugin payloads carry `kind: "plugin"`, `serverId`, `pluginId`, `notificationId`,
-and optional `open` and `data`; `openPluginNotification` in
-`packages/app/src/plugins/notification-open.ts` waits up to 8 seconds for the
-target host's plugin catalog to settle on cold launch, runs registered
-`client.onNotificationOpen` handlers with caught error isolation, and falls back
-to declarative `open` (`agent`, `workspace`, `screen`) or the host root route.
+## Native Delivery Traps
 
-Note payloads add `noteId` to an agent or terminal payload (built by
-`noteNotificationData`). The router resolves the note from the notes store,
-else fetches it from its host (`findNote`), and opens it with `openNote`. A
-missing note or unreachable host falls back to the agent or terminal fields.
-Fired notes reach web and desktop on a separate `notes.fired` event feed,
-subscribed only on hosts advertising `features.notes`; older hosts reject the
-unknown event name. The daemon marks one recipient with `shouldNotify`.
+- **Android `singleTask` Activity:** Back can finish the Activity while JS stays alive. Keep router state and handled IDs at module scope, not in React refs.
+- **`expo-notifications` 57 Android replay:** `clearLastNotificationResponse()` does not drain the pending response list replayed to new native listeners. Dev JS reloads replay cold-launch responses; do not persist handled IDs to compensate.
+- **Foreground pushes:** remain in Notification Center without a banner or sound to handle stale presence.
+- **Native presence gap:** touches inside a native `Modal` open a separate window and do not reach the root `GestureHandlerRootView`.
+
+## Who Gets an Alert
+
+`agent-attention-policy.ts` picks one way for each alert: nothing when the user looks at the chat, else the client he touched last, else a push. Two things to know before changing it:
+
+- **A phone cannot show an alert that comes over its connection.** `sendOsNotification` does nothing on native. While the app is open that is wanted: he sees the chat in its lists. Once the app is away the phone is no recipient, also when its connection is still up (10 s after he left, longer while photos send, up to 45 s when the system froze the app).
+- **The daemon hears late that he left.** When an open phone is the reason not to push, `UnconfirmedAlerts` keeps the alert until the phone's next word. The app is away, the connection is gone, or the daemon stops: the push goes out then, unless he has read or answered exactly that alert.
+- **A computer that answers is not a computer someone sees.** With its lid closed a Mac wakes for a moment about every 20 minutes, and its apps answer the daemon then. So 2 s after an alert went to a desktop app, `ScreenChecks` asks that app once whether the screen is locked. Locked, or no answer within 5 s: push. The app asks macOS itself (`ioreg`), because Electron's lock events and `getSystemIdleState` can be late there. Nothing polls, and no lock state is kept. A browser cannot tell and is not asked.
+- **A phone has one state, however many connections.** After a change of network the old connection lingers for up to 45 s. Each heartbeat of the phone replaces what its other connections said.
+
+## QA Payload Shapes
+
+- **iOS simulator:** push data must live under `userInfo.body`:
+  `{ "aps": { "alert": { "title": "Agent finished", "body": "Open the agent" }, "sound": "default" }, "body": { "serverId": "host", "workspaceId": "workspace", "agentId": "agent", "reason": "finished" } }`
+- **Android FCM launch intent:** include `google.message_id` and a JSON `body` extra. Arbitrary data extras do not exercise Expo's FCM path.
+
+## GPUI Limits
+
+- Permission prompts on the first send (no `getDesktopHost()`).
+- `data` (the open target) is retained only in-process for the 128 most recent notifications; older or cross-run taps open nothing. Unbundled macOS AppleScript notifications report no taps.
+- No notification id is passed, so every send creates a separate notification.
+- Plugin notifications are excluded on GPUI (`session-context` subscribes only when `!isNative`).
+
+## In the fork
+
+### Notes
+
+Note payloads add `noteId` to an agent or terminal payload (built by `noteNotificationData`). The router resolves the note from the notes store, else fetches it from its host (`findNote`), and opens it with `openNote`. A missing note or unreachable host falls back to the agent or terminal fields. Fired notes reach web and desktop on a separate `notes.fired` event feed, subscribed only on hosts advertising `features.notes`; older hosts reject the unknown event name. The daemon marks one recipient with `shouldNotify`.
+
+A phone schedules its own time-note reminder, on the push Android channel and
+with the push payload shape, identified by `localReminderId`. Creating the note
+records `localReminder: {deviceId, at}`; while that claim matches `wait.at` the
+daemon resolves the note without pushing, so the owner gets one alert.
+`NoteRemindersHost` reschedules or cancels reminders from note snapshots while
+the app is in the foreground; a note missing from an online snapshot is
+cancelled. Web has no local reminders.
+
+### Files sent to a device
 
 Files sent from another device ("Send to…", or the `send_file_to_device` agent
 tool) add `sentFilePath` to the payload. The tap keeps the file in Saved
@@ -36,25 +58,19 @@ nothing. `sentFilePath` wins over every other field. The daemon keeps its own de
 (`file-devices.json`, built from `files.devices.register.request`) apart from
 the push token store: that store drops a token after 48 hours without
 activity, and a file sent to a phone that has not been opened for days must
-still arrive. Phones get a push; web and desktop apps get a `files.sent` event
+still arrive. An app registers under its `installId`, the id it keeps in its own
+storage, not under the client id of the connection: a connection
+[routed through another host](connected-hosts.md#ownership-and-authority) gets a
+new client id for every origin session, and each one used to add another "Mac app".
+Entries that share a name and kind count as one device when an agent picks by
+name: the connected one, else the last seen. Phones get a push; web and desktop apps get a `files.sent` event
 on their open connection and raise the OS notification themselves, so they
 receive nothing while closed. A phone with its app open also gets `files.sent`
 and shows an in-app toast, because a foreground push shows no banner.
 
-See [agent targets and deferred opens](expo-router.md#agent-targets) for route
-ownership and workspace recovery. Per-device notification preferences
-(`@getpaseo/protocol/notification-preferences`) sync with mobile push tokens via
-`register_push_token` (gated on `server_info.features.pushNotificationPreferences`)
-so the daemon filters Expo pushes per token, while desktop and web clients filter
-in-app OS notifications locally before calling `sendOsNotification`. Notification
-generation and presence remain daemon concerns.
+To check "Send to…" without a phone, run a dev daemon in a scratch `PASEO_HOME` and the web app at 390×844. Connect a second client (`DaemonClient`, `registerFileDevice({ name, kind: "desktop" })`, `observeEvents(["files.sent"], { notifications: true })`) as the target. Right-click a file in Files, pick Send to…, pick that device: the app toasts "Sent to …" and the client logs `files.sent`. Dispatch `paseo:web-notification-click` on `window` with `{ serverId, sentFilePath }` as `detail.data` to play the tap: the "<file> saved" note shows under the header, Open goes to `/saved/file`, and the file is in Saved. Never register a real push token on a dev daemon; sending to a phone calls Expo. `daemon-e2e/send-to-device.e2e.test.ts` covers the daemon side with a recording push sender.
 
-`hidePreviews` is one of those preferences. When it is on, the daemon strips
-previews and paths from that token's push at `packages/server/src/server/push/`
-and keeps only the routing IDs above. Older daemons ignore it, so the app warns
-when a connected host lacks `server_info.features.pushNotificationHidePreviews`.
-
-## Question alerts
+### Question alerts
 
 A finished reply that asks a `❓` question ([questions.md](questions.md#finding-questions)) is
 announced as one: "Sidebar chat asks: Strip icons", with the question's text as the body. The
@@ -65,7 +81,7 @@ is on Needs you but does not change the alert.
 To check it again: `npx vitest run src/server/websocket-server.notifications.test.ts -t "asks him"`
 from `packages/server`.
 
-## Agent error alerts
+### Agent error alerts
 
 An error alert names the chat and says why in a few words: "Wenan chat: ChatGPT
 usage limit, back at 18:00". The daemon builds it from the chat's title and the
@@ -87,89 +103,20 @@ src/agent-attention-notification.test.ts` from `packages/protocol`, and
 `npx vitest run src/server/websocket-server.notifications.test.ts -t "error
 notifications"` from `packages/server`.
 
-## Native delivery
+### An old tap on Android
 
-Keep the router instance at module scope. Android's `singleTask` Activity can
-finish on Back while its JS context remains alive. A React ref is lost when the
-root remounts; process-local handled IDs must survive that remount.
+When Android has ended the app, a tap makes the Activity again with the intent that first made it,
+and brings its own after that as `onNewIntent`. The first intent can be an older tap, and Expo keeps
+only the first of the two: he taps one chat and gets another. So `modules/paseo-seen-taps` remembers
+the ids of the taps and takes an old one out of the intent before Expo reads it.
 
-Clear `lastNotificationResponse` after dispatch. Reading a launch response does
-not acknowledge it. Without clearing it, a later Activity launch can reopen the
-old agent.
+### Spend warning
 
-With expo-notifications 57, Android also replays its pending response list to
-new native listeners. Clearing the last response does not drain that list.
-Deduplication covers listener registration within one JS context. A development
-JS reload creates another context and can replay a cold-launch response; do not
-add persisted handled IDs to compensate. Recheck this limitation when upgrading
-expo-notifications.
+The spend warning is the one push with action buttons: Open and Pause it under the `spend_warning`
+category, Open and Put on hold under `spend_warning_main`. The router pauses the chat, then opens
+it. See [spend.md](spend.md).
 
-iOS drains pending responses when its delegate first handles them. Push data
-read by Expo arrives under `userInfo.body`; simulator payloads must match:
+### Ready before the tap
 
-```json
-{
-  "aps": { "alert": { "title": "Agent finished", "body": "Open the agent" }, "sound": "default" },
-  "body": {
-    "serverId": "host",
-    "workspaceId": "workspace",
-    "agentId": "agent",
-    "reason": "finished"
-  }
-}
-```
-
-An Android FCM launch intent needs `google.message_id` and a JSON `body` extra.
-An arbitrary Activity launch with data extras does not exercise Expo's FCM path.
-
-Foreground pushes remain in Notification Center without a banner or sound.
-This preserves notifications sent with stale presence information.
-
-A phone schedules its own time-note reminder, on the push Android channel and
-with the push payload shape, identified by `localReminderId`. Creating the note
-records `localReminder: {deviceId, at}`; while that claim matches `wait.at` the
-daemon resolves the note without pushing, so the owner gets one alert.
-`NoteRemindersHost` reschedules or cancels reminders from note snapshots while
-the app is in the foreground; a note missing from an online snapshot is
-cancelled. Web has no local reminders.
-
-Native clients have no DOM events, so presence comes from `@/hooks/native-user-activity`: touches on the root `GestureHandlerRootView` and edits in the native `EditingTextInput` refresh `lastActivityAt`. Touches inside a native `Modal` open a separate window and do not reach the root.
-
-The spend warning is the one push with action buttons, Open and Pause it, under the
-`spend_warning` category; the router pauses the chat, then opens it. See [spend.md](spend.md).
-
-## GPUI delivery
-
-The GPUI desktop client has no Electron bridge, DOM, or Expo push. `gpui-notifications`
-owns its delivery through `@react-native-gpui/notifications`, and two `.gpui` seams bind it:
-`utils/os-notifications.gpui.ts` (send, permission) and `notification-open/source.gpui.ts` (taps).
-Tests bind `createGpuiNotifications` to a fake module; only `native.ts` requires the real one.
-
-- Permission is asked on the first send, not at startup: `AppShell` only requests it when
-  `getDesktopHost()` exists, which GPUI never has. Linux and Windows report `granted`; a bundled
-  macOS app prompts on its first notification.
-- The module hands `data` back only while the app that posted the notification is still running,
-  and remembers the 128 most recent notifications. The open target is stored in `data`, so a tap
-  on a notification from an earlier run, or one older than the 128 most recent, opens nothing. An unbundled macOS debug binary posts through AppleScript and reports no taps.
-- Paseo passes no notification id, so every send is its own notification.
-- Plugin notifications are not delivered on GPUI: `session-context` subscribes to them only when
-  `!isNative`, and GPUI counts as native.
-
-## Startup and verification
-
-Wait for the root navigator, host registry, remembered selection, and startup
-redirects before handing off a tap. A compact agent route must demand the host's
-directory itself; its sidebar can be closed for the entire cold launch.
-
-Verify warm and cold taps, stale and missing workspace hints, two distinct taps,
-and Android Back followed by launcher reopen or a different notification tap. Check the focused tab and every
-workspace's saved layout, since a foreign pinned tab survives navigation.
-Use the daemon's payload shape on both iOS and Android; a browser event alone
-does not test native replay or acknowledgement.
-
-To check "Send to…" without a phone, run a dev daemon in a scratch `PASEO_HOME` and the web app at 390×844. Connect a second client (`DaemonClient`, `registerFileDevice({ name, kind: "desktop" })`, `observeEvents(["files.sent"], { notifications: true })`) as the target. Right-click a file in Files, pick Send to…, pick that device: the app toasts "Sent to …" and the client logs `files.sent`. Dispatch `paseo:web-notification-click` on `window` with `{ serverId, sentFilePath }` as `detail.data` to play the tap: the "<file> saved" note shows under the header, Open goes to `/saved/file`, and the file is in Saved. Never register a real push token on a dev daemon; sending to a phone calls Expo. `daemon-e2e/send-to-device.e2e.test.ts` covers the daemon side with a recording push sender.
-
-Existing foreign pins belong to the reconciliation fix in
-[#6900](https://github.com/getpaseo/paseo/issues/6900). Desktop main-process window
-selection is tracked separately in
-[#6875](https://github.com/getpaseo/paseo/issues/6875).
+On Android a notification that needs the owner can have its chat built before the
+tap: [ready-at-push.md](ready-at-push.md).

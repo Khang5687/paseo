@@ -1,16 +1,17 @@
 import {
   AgentQueueCollection,
+  type AgentQueueMeta,
   type CollectionState,
   type PaseoAgentQueueItem,
   type SyncOptimisticHandle,
 } from "@getpaseo/client";
 import type { SyncClient } from "@/sync";
 
-type QueueCollectionState = CollectionState<PaseoAgentQueueItem, { held: boolean }>;
+type QueueCollectionState = CollectionState<PaseoAgentQueueItem, AgentQueueMeta>;
 
 function buildQueueState(
   byId: Map<string, PaseoAgentQueueItem>,
-  meta: { held: boolean },
+  meta: AgentQueueMeta,
 ): QueueCollectionState {
   const items = Array.from(byId.values());
   if (AgentQueueCollection.compare) items.sort(AgentQueueCollection.compare);
@@ -86,12 +87,12 @@ export function optimisticPromoteAgentQueueItem(
       if (!existing) {
         return state.meta.held === nextHeld
           ? state
-          : buildQueueState(new Map(state.byId), { held: nextHeld });
+          : buildQueueState(new Map(state.byId), { ...state.meta, held: nextHeld });
       }
       if (existing.state === "dispatching" && state.meta.held === nextHeld) return state;
       const byId = new Map(state.byId);
       byId.set(messageId, { ...existing, state: "dispatching" });
-      return buildQueueState(byId, { held: nextHeld });
+      return buildQueueState(byId, { ...state.meta, held: nextHeld });
     },
     settled: (authoritative) => {
       const item = authoritative.byId.get(messageId);
@@ -124,27 +125,6 @@ export function optimisticMoveAgentQueueItem(
       return buildQueueState(byId, state.meta);
     },
     settled: (authoritative) => !authoritative.byId.has(messageId) || landed(authoritative.items),
-  });
-}
-
-/** Fork: hides every row a dispatch does not have yet, until the host update removes them. */
-export function optimisticClearAgentQueue(
-  client: Pick<SyncClient, "sync">,
-  agentId: string,
-  messageIds: ReadonlySet<string>,
-): SyncOptimisticHandle {
-  return client.sync(AgentQueueCollection, { agentId }).optimistic({
-    apply: (state) => {
-      if (!state || !state.items.some((item) => messageIds.has(item.id))) return state;
-      const byId = new Map(state.byId);
-      for (const id of messageIds) byId.delete(id);
-      return {
-        items: state.items.filter((item) => !messageIds.has(item.id)),
-        byId,
-        meta: state.meta,
-      };
-    },
-    settled: (authoritative) => authoritative.items.every((item) => !messageIds.has(item.id)),
   });
 }
 

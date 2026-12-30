@@ -2,11 +2,13 @@ import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { useOpenAddHost } from "@/hosts/add-host";
 import { Modal } from "@/components/ui/modal";
 import { createElement, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { SearchField } from "@/components/ui/search-field";
 import { scrollActiveOptionIntoView } from "@/components/ui/scroll-active-option";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { create } from "zustand";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet } from "react-native-unistyles";
 import { HostStatusDot } from "@/components/host-status-dot";
 import { isWeb } from "@/constants/platform";
@@ -202,6 +204,7 @@ function HostChooserRow({
 }
 
 export function HostChooserModal() {
+  const { t } = useTranslation();
   const hosts = useHosts();
   const request = useHostChooserStore((state) => state.request);
   const close = useHostChooserStore((state) => state.close);
@@ -345,8 +348,8 @@ export function HostChooserModal() {
                   ref={inputRef}
                   value={query}
                   onChangeText={handleQueryChange}
-                  placeholder="Search hosts..."
-                  clearAccessibilityLabel="Clear search"
+                  placeholder={t("hostChooser.searchPlaceholder")}
+                  clearAccessibilityLabel={t("hostChooser.clearSearch")}
                   fullWidth
                   role={isWeb ? "combobox" : undefined}
                   aria-expanded={isWeb ? true : undefined}
@@ -364,7 +367,7 @@ export function HostChooserModal() {
               showsVerticalScrollIndicator={false}
             >
               {options.length === 0 ? (
-                <Text style={styles.emptyText}>No matching hosts</Text>
+                <Text style={styles.emptyText}>{t("hostChooser.empty")}</Text>
               ) : null}
               {renderedOptionRows}
             </ScrollView>
@@ -434,12 +437,12 @@ const styles = StyleSheet.create((theme) => ({
   rowTrailing: {
     flexDirection: "row",
     alignItems: "center",
-    height: 20,
+    height: textLine(theme, 20),
     flexShrink: 0,
   },
   rowIconSlot: {
     width: 16,
-    height: 20,
+    height: textLine(theme, 20),
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
@@ -463,7 +466,7 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
   },
   rowSubtitle: {
     color: theme.colors.foregroundMuted,

@@ -1,6 +1,7 @@
 import {
   array,
   assert as assertProperty,
+  boolean,
   constant,
   constantFrom,
   integer,
@@ -17,6 +18,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { formatAnswerLine } from "@getpaseo/protocol/question-answer-line";
 import { questionVersion } from "@getpaseo/protocol/question-version";
+import { wrapPartlySpokenAnswers, wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
   answerTextQuestions,
   applyReplyQuestions,
@@ -67,6 +69,41 @@ describe("parseTextQuestions", () => {
         askedAt: AT,
       },
     ]);
+  });
+
+  it("rule: a pick keeps its own words, and no label the apps would write a second time", () => {
+    const label = constantFrom(
+      "",
+      "My pick: ",
+      "**My pick:** ",
+      "**My pick**: ",
+      "Pick - ",
+      "my pick：",
+    );
+    // Words that only look like a label, or like his answer, are the pick's own.
+    const pick = constantFrom(
+      "I put it on the Omen",
+      "Yes: A, one quiet button",
+      "Yes, start now",
+      "**SQLite**, in one file",
+      "Pick-up on Friday",
+      'say "my pick: A"',
+    );
+    assertProperty(
+      property(label, pick, (written, words) => {
+        const [question] = parseTextQuestions(
+          `❓ **Q1** - **Where**: so?\n\n➡️ ${written}${words}`,
+          AT,
+        );
+        expect(question.pick).toBe(words);
+      }),
+    );
+    // One bold around the label and the pick's first words.
+    const [question] = parseTextQuestions(
+      "❓ **Q1** - **Where**: so?\n\n➡️ **My pick: A**, now",
+      AT,
+    );
+    expect(question.pick).toBe("**A**, now");
   });
 
   it("accepts looser variants: label inside the bold, no bold, no label, no pick", () => {
@@ -232,14 +269,37 @@ describe("answers a card sends", () => {
       "Q13",
       "Q14",
     ]);
+    for (const opening of ["yes:", "go with"]) {
+      for (const pick of ["ten minutes", "no, Q13 yes, or later?"]) {
+        expect(remaining(`Q12 (Snooze) ${opening} the agent's pick "${pick}"`)).toEqual([
+          "Q13",
+          "Q14",
+        ]);
+      }
+    }
     expect(remaining("Q14 (Same as Q13 (No ads)) yes: wait for the release")).toEqual([
       "Q12",
       "Q13",
     ]);
     const smiley = parseTextQuestions("❓ **Q12** - **Is it 5 :) or later?**: ok?", AT);
     expect(answerTextQuestions(smiley, "Q12 (Is it 5 :) or later?) yes: why not")).toEqual([]);
-    // By hand, "no" with a question of its own is still pushback.
+    // By hand, "no" with a question of its own is still pushback, and so is "go with" alone.
+    expect(remaining("Q12 (Snooze) go with what?")).toEqual(["Q12", "Q13", "Q14"]);
     expect(remaining("Q12 (Snooze) no: why?")).toEqual(["Q12", "Q13", "Q14"]);
+  });
+
+  it("reads an answer pasted right behind other words", () => {
+    const pasted = [
+      'see what we can doQ12 (Snooze) yes: the agent\'s pick "ask again later, like Q14?"',
+      "Q13 (Port) 6768",
+    ].join("\n");
+    expect(remaining(pasted)).toEqual(["Q14"]);
+    expect(remaining("Q13 (Port) 6768Q12 (Snooze) ten minutes")).toEqual(["Q14"]);
+    // Pushback stays pushback, and a label in a word without its own title names nothing.
+    expect(remaining("one moreQ12 (Snooze) why?")).toEqual(["Q12", "Q13", "Q14"]);
+    expect(remaining("faqQ12 yes")).toEqual(["Q12", "Q13", "Q14"]);
+    expect(remaining("doQ12 (Port) yes")).toEqual(["Q12", "Q13", "Q14"]);
+    expect(remaining("doQ12 (Snooze)")).toEqual(["Q12", "Q13", "Q14"]);
   });
 
   it("does not read an attached file's name as pushback", () => {
@@ -277,6 +337,7 @@ describe("answers a card sends", () => {
   const label = integer({ min: 1, max: 30 }).map((number) => `Q${number}`);
   const words = oneof(
     constantFrom("dark blue", "yes", "a", "Đổi màu", "square 🙂", "x".repeat(300), "[ok]"),
+    constantFrom('say "Q3 no" here', 'the "', "no"),
     label.map((other) => `the same rule as ${other} no`),
     label.map((other) => `${other} yes`),
     string({ unit: constantFrom(..."xz1đ ()[]*_-.,:🙂"), minLength: 1, maxLength: 30 }),
@@ -318,7 +379,13 @@ describe("answers a card sends", () => {
   const card = record({
     label: option(label, { freq: 6 }),
     title,
-    pick: option(oneof(words, pushback, constant("one\ntwo\n\nQ4 no"))),
+    pick: option(
+      oneof(
+        words,
+        pushback,
+        constantFrom("one\ntwo\n\nQ4 no", "Yes: A, or later?", 'the agent\'s pick "Q4 no"?'),
+      ),
+    ),
     // Picks point at each other: "same as Q3 (Theme), dark". Which card, and the words around it.
     quote: option(tuple(nat({ max: 5 }), constantFrom("", "same as ", "A, and leave "), words)),
     action,
@@ -337,7 +404,24 @@ describe("answers a card sends", () => {
   );
   const idOf = (entry: CardValue) => entry.label ?? `no label: ${entry.title}`;
 
-  function send(entries: readonly CardValue[]) {
+  /**
+   * Today's app writes "go with", or "yes:" for a host that does not take it, as apps before
+   * 2026-12-28 did. Before 2026-12-25 the apps sent a pick as if he had said it; phones that old
+   * still do.
+   */
+  type AppAge = "today" | "yes" | "old";
+  const appAge = constantFrom<AppAge[]>("today", "yes", "old");
+  function lineOf(
+    app: AppAge,
+    question: Parameters<typeof formatAnswerLine>[0],
+    answer: Parameters<typeof formatAnswerLine>[1],
+  ): string {
+    const line = formatAnswerLine(question, answer, app === "today");
+    if (app !== "old") return line;
+    return line.replace(/ yes: the agent's pick "(.*)"(?=$| \[files: )/u, " yes: $1");
+  }
+
+  function send(entries: readonly CardValue[], app: AppAge = "today") {
     const asked = entries.map((entry) => ({
       id: idOf(entry),
       label: entry.label,
@@ -357,24 +441,72 @@ describe("answers a card sends", () => {
         updatedAt: 1_000 + index,
       };
       held = setQuestionAnswer(held, asked[index].id, answer) ?? held;
-      lines.push(formatAnswerLine(asked[index], answer));
+      lines.push(lineOf(app, asked[index], answer));
     });
     if (lines.length === 0) return { before: held, after: held };
     return { before: held, after: answerTextQuestions(held, lines.join("\n"), new Date(500)) };
   }
+  /** As the app tags a message in which some or all answers were spoken. */
+  function sendSpoken(entries: readonly CardValue[], spoken: readonly boolean[]) {
+    const asked = entries.map((entry) => ({
+      id: idOf(entry),
+      label: entry.label,
+      title: entry.title,
+      body: "",
+      pick: entry.pick,
+      askedAt: AT,
+    }));
+    const answered = entries.flatMap(({ action: did }, index) =>
+      did.kind === "skip"
+        ? []
+        : [
+            {
+              name: entries[index].label ?? `answer ${index + 1}`,
+              spoken: spoken[index % spoken.length],
+              line: formatAnswerLine(
+                asked[index],
+                {
+                  pick: did.kind === "pick",
+                  text: did.kind === "pick" ? "" : did.text,
+                  files: did.files,
+                },
+                true,
+              ),
+            },
+          ],
+    );
+    const text = answered.map(({ line }) => line).join("\n");
+    const names = answered.flatMap((answer) => (answer.spoken ? answer.name : []));
+    const tagged =
+      names.length === answered.length
+        ? wrapSpokenInput(text, "dictation")
+        : wrapPartlySpokenAnswers(text, names);
+    const read = (message: string) =>
+      answerTextQuestions(asked, message, new Date(500)).map(({ id, reply }) => ({ id, reply }));
+    return { plain: read(text), tagged: read(tagged), any: names.length > 0 };
+  }
   type CardValue = typeof card extends Arbitrary<infer Value> ? Value : never;
 
   it("rule: Send closes every question he answered, whatever the words, and no other one", () => {
-    const closesWhatHeAnswered = (entries: readonly CardValue[]) => {
+    const closesWhatHeAnswered = (entries: readonly CardValue[], app: AppAge) => {
       const sentAny = entries.some((entry) => entry.action.kind !== "skip");
       const stayOpen = entries.filter(({ label: named, action: did }) => {
         // Nothing can name a question without a label later, so any message closes it.
         if (named === null && sentAny) return false;
         return did.kind === "skip" || did.kind === "pushback";
       });
-      expect(send(entries).after.map((question) => question.id)).toEqual(stayOpen.map(idOf));
+      expect(send(entries, app).after.map((question) => question.id)).toEqual(stayOpen.map(idOf));
     };
-    assertProperty(property(cards, closesWhatHeAnswered));
+    assertProperty(property(cards, appAge, closesWhatHeAnswered));
+  });
+
+  it("rule: the tag of spoken answers changes nothing about which questions they close", () => {
+    assertProperty(
+      property(cards, array(boolean(), { minLength: 1, maxLength: 4 }), (entries, spoken) => {
+        const { plain, tagged, any } = sendSpoken(entries, spoken);
+        if (any) expect(tagged).toEqual(plain);
+      }),
+    );
   });
 
   it("rule: words that leave a question open show as sent there, and are not ready to send again", () => {

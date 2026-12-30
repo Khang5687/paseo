@@ -1,3 +1,4 @@
+import { hasFinePointer } from "@/hooks/pointer-capabilities";
 import { i18n } from "@/i18n/i18next";
 import { useSessionStore } from "@/stores/session-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
@@ -31,6 +32,8 @@ export async function openSideTopics(input: {
     workspaceId: input.workspaceId,
   });
   if (!workspaceKey) return;
+  // On a phone the keyboard would cover the topic he came to read.
+  if (hasFinePointer()) useSideTopicSelectionStore.getState().requestCursor(serverId, agentId);
   openWorkspaceTargetBeside({
     workspaceKey,
     target: { kind: "btw", agentId },

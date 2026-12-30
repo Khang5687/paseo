@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
-import { SIDEBAR_RESIZE_ACTIVATION_OFFSET } from "@/components/sidebar-resize-handle-layout";
+import { RESIZE_ACTIVATION_OFFSET } from "@/components/resize-handle/geometry";
 import { isWeb } from "@/constants/platform";
 
 interface ComposerResizeGripProps {
@@ -26,8 +26,8 @@ function swapPageCursor(cursor: string): string {
 }
 
 /**
- * The grab bar on the composer's top border. Drag sets how tall the input may
- * grow; a double tap or double click goes back to the default.
+ * The grab bar on the composer's top border. Drag sets how tall the input is for this draft and
+ * how tall it may grow later; a double tap or double click goes back to the default.
  */
 export function ComposerResizeGrip(props: ComposerResizeGripProps) {
   const [hovered, setHovered] = useState(false);
@@ -41,7 +41,7 @@ export function ComposerResizeGrip(props: ComposerResizeGripProps) {
   const gesture = useMemo(() => {
     const drag = Gesture.Pan()
       .runOnJS(true)
-      .activeOffsetY([-SIDEBAR_RESIZE_ACTIVATION_OFFSET, SIDEBAR_RESIZE_ACTIVATION_OFFSET])
+      .activeOffsetY([-RESIZE_ACTIVATION_OFFSET, RESIZE_ACTIVATION_OFFSET])
       // Gesture Handler resets web translation when the pan activates. Measure from
       // the press so the activation distance is part of the drag on every platform.
       .onBegin((event) => {

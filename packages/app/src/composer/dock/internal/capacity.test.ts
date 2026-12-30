@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   resolveCenteredClearance,
   resolveComposerBottomPlacement,
+  resolveDockKeyboardTranslation,
   resolveInlineComposerCapacity,
+  resolveComposerSlotCapacity,
+  resolvePinnedCardCapacity,
   resolveComposerCapacity,
   updateComposerCapacity,
 } from "./capacity";
@@ -67,6 +70,22 @@ describe("composer viewport", () => {
     expect(resolveInlineComposerCapacity(open.capacity, false)).toBe(245);
     expect(resolveInlineComposerCapacity(undefined, true)).toBeUndefined();
   });
+  it("gives the room of a covered message box to the card, and leaves the box its own size", () => {
+    const open = {
+      height: 582,
+      bottomInset: 24,
+      safeAreaBottom: 0,
+      keyboardGap: 0,
+      centered: false,
+      keyboardShift: 308,
+    };
+    const beside = updateComposerCapacity(undefined, open);
+    const over = updateComposerCapacity(undefined, { ...open, covered: 120 });
+    expect(over.available).toBe(beside.available + 120);
+    expect(over.capacity).toBe(beside.capacity);
+    // A box taller than the keyboard cannot give more than the keyboard hides.
+    expect(updateComposerCapacity(undefined, { ...open, covered: 400 }).available).toBe(553);
+  });
   it("preserves the editing capacity when the keyboard closes", () => {
     const viewport = {
       height: 582,
@@ -80,6 +99,49 @@ describe("composer viewport", () => {
     expect(open.capacity).toBe(245);
     expect(closed.capacity).toBe(open.capacity);
     expect(updateComposerCapacity(closed, { ...viewport, keyboardShift: 250 }).capacity).toBe(303);
+  });
+
+  it("gives a pinned card its room back when the keyboard closes", () => {
+    const viewport = {
+      height: 700,
+      bottomInset: 0,
+      safeAreaBottom: 34,
+      keyboardGap: 16,
+      centered: false,
+    };
+    const before = updateComposerCapacity(undefined, { ...viewport, keyboardShift: 0 });
+    const open = updateComposerCapacity(before, { ...viewport, keyboardShift: 300 });
+    const closed = updateComposerCapacity(open, { ...viewport, keyboardShift: 0 });
+    expect(resolvePinnedCardCapacity(open.available)).toBeCloseTo((700 - 300 - 16 - 5) * 0.6);
+    expect(closed.available).toBe(before.available);
+    expect(closed.capacity).toBeLessThan(closed.available);
+    expect(resolvePinnedCardCapacity(undefined)).toBeUndefined();
+    expect(resolveComposerSlotCapacity(closed, true)).toBe(closed.available);
+    // Without a card the message box keeps the size it had with the keyboard open.
+    expect(resolveComposerSlotCapacity(closed, false)).toBe(open.capacity);
+  });
+
+  it("fits a card and a message box of any height into the slot", () => {
+    const viewport = {
+      height: 700,
+      bottomInset: 0,
+      safeAreaBottom: 34,
+      keyboardGap: 16,
+      centered: false,
+    };
+    const header = 104;
+    const open = updateComposerCapacity(undefined, { ...viewport, keyboardShift: 300 });
+    const closed = updateComposerCapacity(open, { ...viewport, keyboardShift: 0 });
+    for (const sizing of [open, closed]) {
+      const slot = resolveComposerSlotCapacity(sizing, true)!;
+      for (let below = 60; below < slot; below += 1) {
+        const card = resolvePinnedCardCapacity(sizing.available, header + below)!;
+        // Always something, or the slot would take the card for gone.
+        expect(card).toBeGreaterThanOrEqual(1);
+        expect(card + below).toBeLessThanOrEqual(slot);
+        if (card > 1) expect(card + below).toBeLessThanOrEqual(slot - header);
+      }
+    }
   });
 
   it("remeasures the viewport without forgetting the keyboard reservation", () => {
@@ -205,5 +267,117 @@ describe("composer viewport", () => {
         centered: false,
       }),
     ).toBe(95);
+  });
+
+  it("drops a stale closed-keyboard reservation when centered flips, and keeps an active keyboard shift", () => {
+    const portraitOpen = updateComposerCapacity(undefined, {
+      height: 850,
+      bottomInset: 0,
+      safeAreaBottom: 34,
+      keyboardGap: 16,
+      centered: false,
+      keyboardShift: 303,
+    });
+    expect(portraitOpen.keyboardReserve).toBe(303);
+
+    // Closing the keyboard in the same layout preserves the reservation.
+    const portraitClosed = updateComposerCapacity(portraitOpen, {
+      height: 850,
+      bottomInset: 0,
+      safeAreaBottom: 34,
+      keyboardGap: 16,
+      centered: false,
+      keyboardShift: 0,
+    });
+    expect(portraitClosed.keyboardReserve).toBe(303);
+
+    // Rotating to a shorter centered landscape viewport with the keyboard closed must not
+    // clamp the form with the stale 303pt portrait keyboard reservation.
+    const landscapeClosed = updateComposerCapacity(portraitClosed, {
+      height: 370,
+      bottomInset: 72,
+      safeAreaBottom: 21,
+      keyboardGap: 0,
+      centered: true,
+      keyboardShift: 0,
+    });
+    expect(landscapeClosed.keyboardReserve).toBe(0);
+    expect(landscapeClosed.capacity).toBe(293);
+
+    // Crossing centered while the keyboard is actively open uses the new orientation's shift.
+    const landscapeOpen = updateComposerCapacity(portraitOpen, {
+      height: 370,
+      bottomInset: 72,
+      safeAreaBottom: 21,
+      keyboardGap: 0,
+      centered: true,
+      keyboardShift: 180,
+    });
+    expect(landscapeOpen.keyboardReserve).toBe(180);
+    expect(landscapeOpen.capacity).toBe(164);
+  });
+});
+
+describe("dock keyboard translation", () => {
+  it("lifts content and composer together by centered clearance in centered mode", () => {
+    const translation = resolveDockKeyboardTranslation({
+      centered: true,
+      fullscreen: false,
+      centeredClearance: 140,
+      inlineKeyboardGap: 16,
+    });
+    expect(translation.content).toEqual(translation.composer);
+    expect(translation.composer).toEqual({
+      enabled: true,
+      bottomClearance: 140,
+      keyboardGap: 0,
+    });
+  });
+
+  it("disables both translate views for centered fullscreen", () => {
+    const translation = resolveDockKeyboardTranslation({
+      centered: true,
+      fullscreen: true,
+      centeredClearance: 140,
+      inlineKeyboardGap: 16,
+    });
+    expect(translation.content).toEqual({
+      enabled: false,
+      bottomClearance: 140,
+      keyboardGap: 0,
+    });
+    expect(translation.composer).toEqual({
+      enabled: false,
+      bottomClearance: 140,
+      keyboardGap: 0,
+    });
+  });
+
+  it("keeps the conversation lifted while disabling composer lift in inline fullscreen", () => {
+    const inline = resolveDockKeyboardTranslation({
+      centered: false,
+      fullscreen: false,
+      centeredClearance: 140,
+      inlineKeyboardGap: 16,
+    });
+    expect(inline.content).toEqual({ enabled: true, bottomClearance: 0, keyboardGap: 16 });
+    expect(inline.composer).toEqual({ enabled: true, bottomClearance: 0, keyboardGap: 16 });
+
+    const inlineFullscreen = resolveDockKeyboardTranslation({
+      centered: false,
+      fullscreen: true,
+      centeredClearance: 140,
+      inlineKeyboardGap: 16,
+    });
+    expect(inlineFullscreen.content).toEqual({
+      enabled: true,
+      bottomClearance: 0,
+      keyboardGap: 16,
+    });
+    expect(inlineFullscreen.composer).toEqual({
+      enabled: false,
+      bottomClearance: 0,
+      keyboardGap: 16,
+    });
   });
 });

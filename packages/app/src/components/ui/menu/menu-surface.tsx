@@ -31,7 +31,8 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useContentAreaFrameInsets } from "@/shell-layout";
 import { BottomSafeAreaInset } from "@/components/ui/bottom-safe-area-inset";
 import {
   BottomSheetScope,
@@ -42,6 +43,7 @@ import {
   getBottomSheetVisibleContentHeight,
   IsolatedBottomSheetModal,
   useIsolatedBottomSheetVisibility,
+  useOverlayDismissal,
   type ContextBridge,
 } from "@/components/ui/isolated-bottom-sheet-modal";
 import {
@@ -51,6 +53,8 @@ import {
 } from "@/components/adaptive-modal-sheet";
 import { SPACING, type Theme } from "@/styles/theme";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { isWeb } from "@/constants/platform";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useMenuContext, MenuContextProvider } from "./menu-context";
 import { MenuPage } from "./menu-item";
 import { currentPageId, isSubPageOpen } from "./menu-navigation";
@@ -159,6 +163,8 @@ export interface MenuSurfaceProps {
   testID?: string;
   /** Limits ordinary app shortcuts to the time this menu owns keyboard focus. */
   keyboardFocusScope?: KeyboardFocusScope;
+  /** Runs after the surface finishes dismissing (sheet dismissal or popover close). */
+  onDismissed?: () => void;
 }
 
 /**
@@ -179,20 +185,15 @@ export function MenuSurface(props: MenuSurfaceProps): ReactElement | null {
  */
 function UsedMenuSurface(props: MenuSurfaceProps): ReactElement | null {
   const { presentation, open, setOpen, path, prunePages } = useMenuContext("MenuSurface");
-  const active = useRetainedPanelActive();
+  // A closed menu has nothing to take down, so it doesn't follow its panel.
+  const active = useRetainedPanelActive({ subscribe: open });
   const isSheet = presentation === "sheet";
-  const [sheetMounted, setSheetMounted] = useState(active && isSheet && open);
-
-  if (active && isSheet && open && !sheetMounted) {
-    setSheetMounted(true);
-  }
-  if ((!active || !isSheet) && sheetMounted) {
-    setSheetMounted(false);
-  }
-
-  const handleSheetDismissed = useCallback(() => {
-    setSheetMounted(false);
-  }, []);
+  const { sheetMounted, handleSheetDismissed } = useOverlayDismissal({
+    open,
+    active,
+    isSheet,
+    onDismissed: props.onDismissed,
+  });
 
   // An open page whose definition went away (its row was removed) falls back to its parent, so
   // neither a render nor a later Back walks a path to a page that no longer exists.
@@ -207,15 +208,13 @@ function UsedMenuSurface(props: MenuSurfaceProps): ReactElement | null {
   useEffect(() => {
     if (!active && open) setOpen(false);
   }, [active, open, setOpen]);
+  // A sheet outlives `open` until it has dismissed; a popover has nothing to finish.
+  if (isSheet) {
+    return sheetMounted ? <MenuSheetSurface {...props} onDismissed={handleSheetDismissed} /> : null;
+  }
   // Portals escape the hidden panel. Remove the surface in its inactive commit,
   // before freezing can suspend an async menu action's closing update.
-  if (!active) return null;
-  if (isSheet) {
-    return sheetMounted || open ? (
-      <MenuSheetSurface {...props} onDismiss={handleSheetDismissed} />
-    ) : null;
-  }
-  return <MenuPopoverSurface {...props} />;
+  return open && active ? <MenuPopoverSurface {...props} /> : null;
 }
 
 function useSubAnchors(): {
@@ -225,7 +224,7 @@ function useSubAnchors(): {
   const anchors = useRef(new Map<string, React.RefObject<View | null>>());
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { open, openSub, closeSub } = useMenuContext("MenuSurface");
+  const { openSub, closeSub } = useMenuContext("MenuSurface");
 
   const clearTimers = useCallback(() => {
     if (openTimer.current) clearTimeout(openTimer.current);
@@ -234,12 +233,9 @@ function useSubAnchors(): {
     closeTimer.current = null;
   }, []);
 
+  // A popover leaves the tree when its menu closes. A hover timer left pending would open its page
+  // on the closed menu, and the next open would draw that flyout before its row exists to anchor it.
   useEffect(() => clearTimers, [clearTimers]);
-  // A hover timer still pending when the menu closes would open its page on the closed menu, and
-  // the next open would draw that flyout before its row exists to anchor it.
-  useEffect(() => {
-    if (!open) clearTimers();
-  }, [open, clearTimers]);
 
   const registerSubAnchor = useCallback((id: string, ref: React.RefObject<View | null>) => {
     anchors.current.set(id, ref);
@@ -452,9 +448,10 @@ function MenuSheetSurface({
   scrollable,
   testID,
   keyboardFocusScope,
-  onDismiss,
-}: MenuSurfaceProps & { onDismiss: () => void }): ReactElement | null {
+  onDismissed,
+}: MenuSurfaceProps & { onDismissed: () => void }): ReactElement | null {
   const { height: windowHeight } = useWindowDimensions();
+  const { top: topInset } = useSafeAreaInsets();
   const menu = useMenuContext("MenuSurface");
   const { value: surfaceValue } = useSubAnchors();
   const sheetDataSet = useMemo(
@@ -469,11 +466,8 @@ function MenuSheetSurface({
     onClose: handleClose,
     // Android Back steps back through the pages before it closes the sheet.
     onBack: menu.goBack,
+    onDismissed,
   });
-  const handleDismiss = useCallback(() => {
-    handleSheetDismiss();
-    onDismiss();
-  }, [handleSheetDismiss, onDismiss]);
 
   const openPageId = currentPageId(menu.path);
   const openPage = openPageId ? pages.find((page) => page.id === openPageId) : null;
@@ -507,9 +501,9 @@ function MenuSheetSurface({
 
     if (fillPage) {
       return (
-        <View style={styles.fillPage} testID={testID ? `${testID}-${fillPage.id}` : undefined}>
+        <MenuSheetFillFrame testID={testID ? `${testID}-${fillPage.id}` : undefined}>
           {fillPage.content}
-        </View>
+        </MenuSheetFillFrame>
       );
     }
 
@@ -554,7 +548,7 @@ function MenuSheetSurface({
       enableContentPanningGesture={!fillPage}
       maxDynamicContentSize={maxDynamicContentSize}
       onChange={handleSheetChange}
-      onDismiss={handleDismiss}
+      onDismiss={handleSheetDismiss}
       backdropOpacity={0.45}
       enablePanDownToClose
       // `interactive` rather than `extend`, which is what every other sheet in the app uses.
@@ -564,6 +558,9 @@ function MenuSheetSurface({
       // sheet up instead, which is the only thing a content-sized sheet can usefully do.
       keyboardBehavior="interactive"
       keyboardBlurBehavior="restore"
+      // The keyboard can push the sheet up as far as it goes. Stop it under the clock.
+      // A fill page never gets that far, and its height is a share of the whole window.
+      topInset={fillPage ? 0 : topInset}
     >
       {renderSheetBody()}
     </IsolatedBottomSheetModal>
@@ -603,7 +600,8 @@ function MenuSheetCanvasBody({
     enableDynamicSizing,
   } = useBottomSheetInternal();
   const attachContentDrag = useAttachSheetContentDrag();
-  const safeAreaInsets = useSafeAreaInsets();
+  const { paddingStyle: sideInsetStyle, contentInsets } = useContentAreaFrameInsets();
+  const safeAreaInsets = contentInsets;
   const [scrollCount, setScrollCount] = useState(0);
   const [intrinsicScrollMode, setIntrinsicScrollMode] = useState(false);
   const scrollCountRef = useRef(0);
@@ -686,7 +684,8 @@ function MenuSheetCanvasBody({
     );
   }, [commitContentHeight, maxHeight, safeAreaInsets.bottom]);
 
-  const tryCommitScroll = useCallback(() => {
+  const commitScroll = useStableEvent(() => {
+    if (scrollCountRef.current === 0) return;
     const {
       frameHeight,
       bodyHeight,
@@ -727,7 +726,30 @@ function MenuSheetCanvasBody({
     metricsRef.current.intrinsicScrollHeight = resolved.intrinsicScrollHeight;
     setIntrinsicScrollMode(resolved.intrinsicScrollHeight);
     commitContentHeight(resolved.height);
-  }, [commitContentHeight, tryCommitStatic]);
+  });
+
+  // React Native Web measures each part of one layout in a timeout of its own, against the page as
+  // it is by then. A height committed after the first part would resize the sheet before the next
+  // one is measured, and the mix of two layouts would never settle. So wait for all of them.
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tryCommitScroll = useCallback(() => {
+    if (!isWeb) {
+      commitScroll();
+      return;
+    }
+    if (commitTimerRef.current !== null) return;
+    commitTimerRef.current = setTimeout(() => {
+      commitTimerRef.current = null;
+      commitScroll();
+    }, 0);
+  }, [commitScroll]);
+  useEffect(
+    () => () => {
+      if (commitTimerRef.current !== null) clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    },
+    [],
+  );
 
   const measureEpochRef = useRef(0);
   const bodyRef = useRef<View | null>(null);
@@ -901,7 +923,10 @@ function MenuSheetCanvasBody({
     [hasScrollView, maxHeight, scrollFrameAnimatedStyle],
   );
   const useIntrinsicMeasure = !hasScrollView || intrinsicScrollMode;
-  const insetStyle = hasScrollView ? styles.rawSheetFrameFilled : styles.rawSheetFrameAuto;
+  const insetStyle = useMemo(
+    () => [hasScrollView ? styles.rawSheetFrameFilled : styles.rawSheetFrameAuto, sideInsetStyle],
+    [hasScrollView, sideInsetStyle],
+  );
   const bodyContainerStyle = hasScrollView ? styles.rawSheetBodyFilled : styles.rawSheetBodyClipped;
   const staticMeasureStyle = useIntrinsicMeasure
     ? styles.rawStaticMeasure
@@ -911,33 +936,46 @@ function MenuSheetCanvasBody({
   // revealing a ScrollView/FlatList inside an open popover never remounts plugin state.
   const content = (
     <Animated.View style={frameStyle}>
-      <BottomSafeAreaInset
-        dataSet={dataSet}
-        onLayout={handleFrameLayout}
-        style={insetStyle}
-        testID={testID ? `${testID}-content` : undefined}
-      >
-        {headerTitle ? (
-          <View onLayout={handleHeaderLayout}>
-            <MenuSheetHeader title={headerTitle} onBack={onHeaderBack} trailing={headerTrailing} />
-          </View>
-        ) : null}
-        <View ref={bodyRef} onLayout={handleBodyLayout} style={bodyContainerStyle}>
+      <SafeAreaInsetsContext.Provider value={contentInsets}>
+        <BottomSafeAreaInset
+          dataSet={dataSet}
+          onLayout={handleFrameLayout}
+          style={insetStyle}
+          testID={testID ? `${testID}-content` : undefined}
+        >
+          {headerTitle ? (
+            <View onLayout={handleHeaderLayout}>
+              <MenuSheetHeader
+                title={headerTitle}
+                onBack={onHeaderBack}
+                trailing={headerTrailing}
+              />
+            </View>
+          ) : null}
+          {/* The style changes when a plugin mounts a scroller. Unless the native view stays, that moves
+          a focused field to another parent, and the field loses its focus. */}
           <View
-            onLayout={useIntrinsicMeasure ? handleStaticLayout : undefined}
-            style={staticMeasureStyle}
+            ref={bodyRef}
+            collapsable={false}
+            onLayout={handleBodyLayout}
+            style={bodyContainerStyle}
           >
-            <MenuPage
-              depth={depth}
-              raw={useIntrinsicMeasure ? true : "fill"}
-              contentEndRef={contentEndRef}
-              onContentEndLayout={handleContentEndLayout}
+            <View
+              onLayout={useIntrinsicMeasure ? handleStaticLayout : undefined}
+              style={staticMeasureStyle}
             >
-              {children}
-            </MenuPage>
+              <MenuPage
+                depth={depth}
+                raw={useIntrinsicMeasure ? true : "fill"}
+                contentEndRef={contentEndRef}
+                onContentEndLayout={handleContentEndLayout}
+              >
+                {children}
+              </MenuPage>
+            </View>
           </View>
-        </View>
-      </BottomSafeAreaInset>
+        </BottomSafeAreaInset>
+      </SafeAreaInsetsContext.Provider>
     </Animated.View>
   );
 
@@ -953,9 +991,21 @@ function MenuSheetCanvasBody({
   );
 }
 
+function MenuSheetFillFrame({ testID, children }: { testID?: string; children: ReactNode }) {
+  const { paddingStyle, contentInsets } = useContentAreaFrameInsets();
+  const frameStyle = useMemo(() => [styles.fillPage, paddingStyle], [paddingStyle]);
+  return (
+    <View style={frameStyle} testID={testID}>
+      <SafeAreaInsetsContext.Provider value={contentInsets}>
+        {children}
+      </SafeAreaInsetsContext.Provider>
+    </View>
+  );
+}
+
 /**
- * Rendered on the far side of the sheet's portal so it clears the screen's bottom inset, not the
- * one left where the menu was opened: inside a sheet tab, none is.
+ * Rendered on the far side of the sheet's portal so it clears the screen's bottom inset and
+ * horizontal `contentArea`, not the ones left where the menu was opened: inside a sheet tab, none is.
  */
 function MenuSheetScrollView({
   dataSet,
@@ -966,15 +1016,17 @@ function MenuSheetScrollView({
   testID?: string;
   children: ReactNode;
 }) {
-  const safeAreaInsets = useSafeAreaInsets();
+  const { padding, contentInsets } = useContentAreaFrameInsets();
   const contentStyle = useMemo(
     () => ({
       paddingBottom: getMenuSheetBottomPadding({
-        safeAreaBottom: safeAreaInsets.bottom,
+        safeAreaBottom: contentInsets.bottom,
         breathingRoom: SPACING[1],
       }),
+      paddingLeft: padding.left,
+      paddingRight: padding.right,
     }),
-    [safeAreaInsets.bottom],
+    [contentInsets.bottom, padding.left, padding.right],
   );
   return (
     <BottomSheetScrollView
@@ -984,7 +1036,9 @@ function MenuSheetScrollView({
       showsVerticalScrollIndicator={false}
       testID={testID ? `${testID}-content` : undefined}
     >
-      {children}
+      <SafeAreaInsetsContext.Provider value={contentInsets}>
+        {children}
+      </SafeAreaInsetsContext.Provider>
     </BottomSheetScrollView>
   );
 }
@@ -1034,12 +1088,17 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 0,
     overflow: "hidden",
   },
+  // On a phone a box in a column keeps the height its content had before the sheet had one, and
+  // `flex: 1` there does not say it may shrink. So each box between the sheet and what scrolls
+  // says so; without it the foot of the page is under the end of the screen.
   rawSheetFrameFilled: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawSheetBodyFilled: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawSheetBodyClipped: {

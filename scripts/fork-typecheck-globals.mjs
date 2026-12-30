@@ -70,9 +70,9 @@ function hasTopLevelImport(tokens) {
   return false;
 }
 
-const packageOf = (specifier) => /^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0];
+export const packageOf = (specifier) => /^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0];
 /** The package a file belongs to; `@types/a__b` has the types of `@a/b`. */
-const packageAt = (file) =>
+export const packageAt = (file) =>
   packageOf(file.slice(file.lastIndexOf("node_modules/") + 13))
     .replace(/^@types\/(.+)__/, "@$1/")
     .replace(/^@types\//, "");
@@ -250,6 +250,13 @@ export class InstalledGlobals {
     const total = new Ask();
     for (const file of files) total.add(Ask.from(this.saved.asks[file] ?? "?"));
     return total;
+  }
+
+  /** Files that import one of these packages load all global types until the next full check. */
+  forget(packages) {
+    for (const file of Object.keys(this.saved.asks)) {
+      if (packages.has(packageAt(file))) this.saved.asks[file] = "?";
+    }
   }
 
   hasPackage(ask, specifier) {

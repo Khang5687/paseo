@@ -16,6 +16,11 @@ export const systemBackPress: BackPressSource = {
   },
 };
 
+/** What Android's Back does when nothing takes it: the app goes to the background. */
+export function leaveApp(): void {
+  BackHandler.exitApp();
+}
+
 /**
  * Takes Android's Back while mounted and `active`, for a view that covers part of a screen without
  * a modal. Of several, the one that became active last gets the press.

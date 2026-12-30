@@ -161,6 +161,21 @@ describe("resolveWorkspaceRouteState", () => {
     });
   });
 
+  it("takes only a workspace the host can bring back as an answer while it is asked for the archive", () => {
+    const unavailable = {
+      kind: "unavailable",
+      recovery: {
+        kind: "unavailable",
+        workspaceId: "workspace-1",
+        reason: "workspace_directory_missing",
+        message: "The workspace directory cannot be recreated.",
+      },
+    } as const satisfies WorkspaceRecoveryModel;
+    expect(resolve({ recovery: recoverable, isLookingUpArchive: true }).kind).toBe("archived");
+    expect(resolve({ recovery: unavailable, isLookingUpArchive: true }).kind).toBe("loading");
+    expect(resolve({ recovery: unavailable }).kind).toBe("recoveryUnavailable");
+  });
+
   it("keeps an ordinary missing route distinct from an explicit recovery request", () => {
     expect(resolve({ recovery: { kind: "idle" } })).toEqual({
       kind: "missing",
@@ -216,6 +231,7 @@ describe("resolveWorkspaceRouteState", () => {
     ).toEqual({
       kind: "recoveryUnavailable",
       hostName: "Laptop",
+      reason: "workspace_directory_missing",
       message: "The workspace directory cannot be recreated.",
     });
 
@@ -229,6 +245,7 @@ describe("resolveWorkspaceRouteState", () => {
     ).toEqual({
       kind: "recoveryUnavailable",
       hostName: "Laptop",
+      reason: "unsupported_action",
       message: "Update Paseo to unarchive this workspace.",
     });
   });
@@ -305,7 +322,6 @@ describe("post-unarchive handoff state machine", () => {
       visibleAgentsTimelineSynced: true,
       visibleAgentsVisibilityStatus: "ready",
       visibleAgentsLoadingOlder: false,
-      isRevealHeld: false,
       routeState: { kind: "ready" },
     });
     expect(waitingTabs.displayedRouteState).toBe(unarchivingState);
@@ -325,7 +341,6 @@ describe("post-unarchive handoff state machine", () => {
       visibleAgentsTimelineSynced: false,
       visibleAgentsVisibilityStatus: "checking",
       visibleAgentsLoadingOlder: false,
-      isRevealHeld: false,
       routeState: { kind: "ready" },
     });
     expect(waitingTimeline.displayedRouteState).toBe(unarchivingState);
@@ -344,7 +359,6 @@ describe("post-unarchive handoff state machine", () => {
       visibleAgentsTimelineSynced: true,
       visibleAgentsVisibilityStatus: "checking",
       visibleAgentsLoadingOlder: false,
-      isRevealHeld: false,
       routeState: { kind: "ready" },
     });
     expect(waitingCatchUp.displayedRouteState).toBe(unarchivingState);
@@ -363,7 +377,6 @@ describe("post-unarchive handoff state machine", () => {
       visibleAgentsTimelineSynced: true,
       visibleAgentsVisibilityStatus: "ready",
       visibleAgentsLoadingOlder: true,
-      isRevealHeld: false,
       routeState: { kind: "ready" },
     });
     expect(waitingOlderFill.isHandoffReadyToMount).toBe(true);
@@ -381,7 +394,6 @@ describe("post-unarchive handoff state machine", () => {
       visibleAgentsTimelineSynced: true,
       visibleAgentsVisibilityStatus: "ready",
       visibleAgentsLoadingOlder: false,
-      isRevealHeld: false,
       routeState: { kind: "ready" },
     });
     expect(revealed.displayedRouteState).toBe(unarchivingState);
@@ -401,7 +413,6 @@ describe("post-unarchive handoff state machine", () => {
       visibleAgentsTimelineSynced: true,
       visibleAgentsVisibilityStatus: "ready",
       visibleAgentsLoadingOlder: false,
-      isRevealHeld: false,
       routeState: { kind: "ready" },
     });
     expect(cleared.displayedRouteState).toEqual({ kind: "ready" });
@@ -419,40 +430,9 @@ describe("post-unarchive handoff state machine", () => {
       visibleAgentsTimelineSynced: false,
       visibleAgentsVisibilityStatus: "error",
       visibleAgentsLoadingOlder: false,
-      isRevealHeld: false,
       routeState: { kind: "ready" },
     });
     expect(errored.isHandoffReadyToRelease).toBe(true);
-  });
-
-  it("keeps Unarchiving up while on-screen workspace chrome holds the reveal", () => {
-    const handoff = nextPostUnarchiveHandoff({
-      current: null,
-      scopeKey,
-      routeState: unarchivingState,
-    });
-    const settled = {
-      handoff,
-      scopeKey,
-      hasActiveWorkspace: true,
-      hasHydratedWorkspaceLayoutStore: true,
-      hasHydratedAgents: true,
-      hasReconciledAutoOpenAgentTabs: true,
-      visibleAgentCount: 1,
-      visibleAgentsTimelineSynced: true,
-      visibleAgentsVisibilityStatus: "ready" as const,
-      visibleAgentsLoadingOlder: false,
-      routeState: { kind: "ready" as const },
-    };
-
-    // A tab row mounted behind the gate has not measured its tabs yet.
-    const held = resolvePostUnarchiveDisplayedRouteState({ ...settled, isRevealHeld: true });
-    expect(held.displayedRouteState).toBe(unarchivingState);
-    expect(held.isHandoffReadyToMount).toBe(true);
-    expect(held.isHandoffReadyToRelease).toBe(false);
-
-    const released = resolvePostUnarchiveDisplayedRouteState({ ...settled, isRevealHeld: false });
-    expect(released.isHandoffReadyToRelease).toBe(true);
   });
 
   it("marks handoff ready to release immediately when the workspace only has non-auto-open agents", () => {
@@ -472,7 +452,6 @@ describe("post-unarchive handoff state machine", () => {
       visibleAgentsTimelineSynced: false,
       visibleAgentsVisibilityStatus: "ready",
       visibleAgentsLoadingOlder: false,
-      isRevealHeld: false,
       routeState: { kind: "ready" },
     });
     expect(resolved.isHandoffReadyToRelease).toBe(true);
@@ -530,7 +509,7 @@ describe("post-unarchive handoff state machine", () => {
       },
       { kind: "loading", hostName: "Laptop", waitingFor: "workspace" },
       { kind: "missing", hostName: "Laptop" },
-      { kind: "recoveryUnavailable", hostName: "Laptop", message: "missing" },
+      { kind: "recoveryUnavailable", hostName: "Laptop", reason: "gone", message: "missing" },
       { kind: "recoveryInspectionFailed", hostName: "Laptop", error: "boom" },
       {
         kind: "archived",

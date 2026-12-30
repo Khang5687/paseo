@@ -1,0 +1,5 @@
+{
+  "pr": 745,
+  "title": "perf(server): read the best hit of every chat in one query, with pauses between a search's steps",
+  "tests": ["packages/server/src/server/agent/message-search/message-search.test.ts"]
+}

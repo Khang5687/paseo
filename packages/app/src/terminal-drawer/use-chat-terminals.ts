@@ -1,19 +1,21 @@
 import { useCallback, useMemo } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useHostQuery } from "@/data/host-query";
 import { workspaceTerminalsPushRoute } from "@/data/push-router";
-import { useReplicaQuery } from "@/data/query";
 import { queryClient } from "@/data/query-client";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
   buildTerminalsQueryKey,
   removeTerminalFromPayload,
+  setTerminalOwnerInPayload,
   upsertCreatedTerminalPayload,
   type ListTerminalsPayload,
 } from "@/screens/workspace/terminals/state";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
 import { selectChatTerminals, type DrawerTerminal } from "./model";
+import { useTerminalDrawerStore } from "./store";
 
 export interface ChatTerminals {
   /** The host knows which chat a terminal belongs to. Older hosts have no drawer. */
@@ -55,21 +57,24 @@ export function useChatTerminals(input: {
   const ready = Boolean(supported && client && isConnected && workspaceDirectory);
   const paneWorkspaceId = workspaceId || undefined;
   // The same key, push route and request as the workspace screen's list, so both share one entry.
-  const query = useReplicaQuery({
+  const query = useHostQuery({
+    serverId,
     queryKey,
     enabled: ready,
-    pushEvent: "terminals_changed",
+    dataShape: "value",
+    staleTimeMs: "untilInvalidated",
+    gcTime: Infinity,
     meta: workspaceTerminalsPushRoute({
       enabled: ready,
       serverId,
       cwd: workspaceDirectory ?? "",
       ...(paneWorkspaceId ? { workspaceId: paneWorkspaceId } : {}),
     }),
-    queryFn: async () => {
-      if (!client || !workspaceDirectory) {
+    read: async (hostClient) => {
+      if (!workspaceDirectory) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      return await client.listTerminals(
+      return await hostClient.listTerminals(
         workspaceDirectory,
         undefined,
         paneWorkspaceId ? { workspaceId: paneWorkspaceId } : {},
@@ -129,19 +134,14 @@ export function useChatTerminals(input: {
       if (!client) return false;
       const result = await client.setTerminalOwner({ terminalId, ownerAgentId: null });
       if (!result.success) return false;
-      queryClient.setQueryData<ListTerminalsPayload>(queryKey, (current) =>
-        current
-          ? {
-              ...current,
-              terminals: current.terminals.map((terminal) =>
-                terminal.id === terminalId ? { ...terminal, ownerAgentId: undefined } : terminal,
-              ),
-            }
-          : current,
+      queryClient.setQueryData<ListTerminalsPayload>(
+        queryKey,
+        setTerminalOwnerInPayload(terminalId, null),
       );
+      useTerminalDrawerStore.getState().rememberPopOut(terminalId, agentId);
       return true;
     },
-    [client, queryKey],
+    [agentId, client, queryKey],
   );
 
   const loaded = query.data !== undefined;

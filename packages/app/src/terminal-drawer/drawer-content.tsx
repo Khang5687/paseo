@@ -1,10 +1,10 @@
 import { useCallback } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import type { TerminalLocalFileLinkTarget } from "@/components/terminal-emulator-contract";
 import { TerminalPane } from "@/components/terminal-pane";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
-import type { TerminalLocalFileLinkTarget } from "@/terminal/local-links/terminal-local-link-provider";
 import { normalizeWorkspaceFileLocation, type OpenFileDisposition } from "@/workspace/file-open";
 import { showExplorerSidebar } from "@/workspace-tabs/explorer-sidebar";
 import { DrawerHeader } from "./drawer-header";
@@ -21,7 +21,8 @@ export function DrawerContent({
   onShowChat?: () => void;
 }) {
   const compact = useIsCompactFormFactor();
-  const { workspace, openTab, openFileInWorkspace } = usePaneContext();
+  const { workspace, commands } = usePaneContext();
+  const { openTab, openFileInWorkspace } = commands;
   const { isWorkspaceFocused, isInteractive } = usePaneFocus();
   const { activeTerminalId, chat, view, closeTerminal, popOut, setMaximized } = drawer;
 

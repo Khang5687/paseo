@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  androidCompileErrors,
+  androidCompileTasks,
   conflictBlocks,
+  everyTestFile,
   FEATURES_DIR,
   featureVerdicts,
   forkOwnersAt,
@@ -20,10 +24,26 @@ import {
   playwrightFileSeconds,
   playwrightRetried,
   riskReport,
+  touchesAndroidCode,
+  unlistedSpecs,
   validateFeatures,
+  vitestFailure,
   vitestFileResults,
   vitestFileSeconds,
 } from "./fork-lib.mjs";
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constant,
+  jsonValue,
+  oneof,
+  option,
+  property,
+  string,
+} from "./property-tests.mjs";
+
+const checkScript = path.join(import.meta.dirname, "fork-check.mjs");
 
 const queue = {
   pr: 58,
@@ -84,6 +104,68 @@ test("test runs split by package, with app browser tests in the browser project"
   );
 });
 
+test("a full run takes every test that needs only the code, and the named ones that need more", () => {
+  const unit = [
+    "packages/app/src/a.test.ts",
+    "packages/app/src/b.browser.test.tsx",
+    "packages/server/src/c.posix.test.ts",
+    "packages/website/src/d.test.tsx",
+    "plugins/muse-provider/test/provider.test.ts",
+    "packages/desktop/scripts/e.test.mjs",
+    "scripts/fork-lib.test.mjs",
+    "packages/server/src/server/makes-repos.e2e.test.ts",
+    "packages/cli/tests/01-foundation.test.ts",
+  ];
+  const named = ["packages/server/src/server/f.local.e2e.test.ts"];
+  const other = [
+    "packages/server/src/server/throughput.perf.e2e.test.ts",
+    "packages/server/src/server/login.real.e2e.test.ts",
+    "packages/server/src/server/model.local.e2e.test.ts",
+    "packages/app/src/page.live.test.tsx",
+    "packages/app/e2e/browser/composer.spec.ts",
+    "packages/cli/tests/15-provider.test.ts",
+    "packages/cli/tests/e2e/permissions.test.ts",
+    "packages/app/src/a.ts",
+    "packages/app/src/a.test.ts.snap",
+    "",
+  ];
+  assert.deepEqual(everyTestFile([...other, ...unit, ...named], named), [...unit, ...named]);
+});
+
+test("a full run takes the browser specs no PR lists, but none that needs a login or measures speed", () => {
+  const spec = (name) => `packages/app/e2e/browser/${name}.spec.ts`;
+  const files = [
+    spec("welcome"),
+    spec("composer"),
+    spec("rewind-flow.claude.real"),
+    spec("terminal-performance"),
+    "packages/app/e2e/support/global-setup.ts",
+    "packages/desktop/e2e/renderer.spec.ts",
+    "packages/app/src/a.test.ts",
+  ];
+  assert.deepEqual(unlistedSpecs(files, [spec("composer")]), [spec("welcome")]);
+});
+
+test("the website, and scripts written for Vitest, run at the root; node --test takes its own files", () => {
+  const runs = planTestRuns(
+    [
+      "packages/website/src/a.test.ts",
+      "packages/x/b.test.mjs",
+      "packages/x/c.test.ts",
+      "scripts/stamp-rollout.test.mjs",
+    ],
+    (file) => file === "packages/x/b.test.mjs",
+  );
+  assert.deepEqual(
+    runs.map((run) => [run.kind, run.cwd, run.files]),
+    [
+      ["vitest", ".", ["packages/website/src/a.test.ts", "scripts/stamp-rollout.test.mjs"]],
+      ["node-test", ".", ["packages/x/b.test.mjs"]],
+      ["vitest", "packages/x", ["packages/x/c.test.ts"]],
+    ],
+  );
+});
+
 test("a test file missing from the runner's report counts as failed", () => {
   const report = {
     testResults: [
@@ -117,6 +199,29 @@ test("a file Vitest calls passed without running a test in it counts as failed",
   };
   const file = "packages/app/src/a.browser.test.tsx";
   assert.equal(vitestFileResults(report, "/repo", [file]).get(file), false);
+});
+
+test("a file that failed says which test, how long it took and why", () => {
+  const failed = {
+    title: "slow one",
+    status: "failed",
+    duration: 32_661,
+    failureMessages: ["Error: STACK_TRACE_ERROR\n    at a.test.ts:3"],
+  };
+  const message = "\u001b[31mAssertionError: expected 1 to be 2\u001b[39m\n    at c.test.ts:3";
+  const wrong = { title: "sum", status: "failed", duration: 400, failureMessages: [message] };
+  const report = {
+    testResults: [
+      { name: "/repo/a.test.ts", assertionResults: [{ title: "fine", status: "passed" }, failed] },
+      { name: "/repo/c.test.ts", assertionResults: [wrong] },
+      { name: "/repo/b.test.ts", assertionResults: [], message: "Cannot find module 'x'\nstack" },
+    ],
+  };
+  const why = (file) => vitestFailure(report, "/repo", file);
+  assert.equal(why("a.test.ts"), '"slow one" (33 s, ran into its time limit)');
+  assert.equal(why("c.test.ts"), '"sum" (0 s, AssertionError: expected 1 to be 2)');
+  assert.equal(why("b.test.ts"), "(Cannot find module 'x')");
+  assert.equal(why("crashed.test.ts"), "(no result)");
 });
 
 test("the seconds of a Vitest run are shared out by test time and add up to the run", () => {
@@ -431,4 +536,141 @@ test("MemAvailable is read from /proc/meminfo text", () => {
   const meminfo = "MemTotal:       31457280 kB\nMemFree:  100 kB\nMemAvailable:   10485760 kB\n";
   assert.equal(memAvailableGb(meminfo), 10);
   assert.equal(memAvailableGb("MemTotal: 1 kB\n"), null);
+});
+
+const testsOf = (features) => features.flatMap((feature) => feature.tests);
+
+test("rule: a fork PR whose test list is written wrong is named, and the check goes on", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-features-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
+  const save = (feature) =>
+    writeFileSync(path.join(root, FEATURES_DIR, `${feature.pr}.json`), JSON.stringify(feature));
+  save(queue);
+  const list = array(string({ minLength: 1 }), { maxLength: 3 });
+  // Left out, a list as it should be, or whatever else JSON can hold.
+  const field = oneof(constant(undefined), list, jsonValue(), array(jsonValue(), { maxLength: 3 }));
+  assertProperty(
+    property(field, field, boolean(), (tests, e2e, untested) => {
+      save({ pr: 9, title: "new", tests, e2e, ...(untested && { untested: "docs only" }) });
+      const isList = (value) =>
+        Array.isArray(value) && value.every((file) => typeof file === "string");
+      const named = [];
+      if (!isList(tests)) named.push('scripts/fork-features/9.json: "tests" must be a list');
+      if (e2e !== undefined && !isList(e2e)) {
+        named.push('scripts/fork-features/9.json: "e2e" must be a list');
+      }
+      const listed = (tests?.length ?? 0) + (e2e?.length ?? 0);
+      if (named.length === 0 && listed === 0 && !untested) named.push("#9 lists no tests");
+
+      let runs;
+      let errors;
+      const check = () => {
+        const features = loadFeatures(root);
+        errors = validateFeatures(features, { exists: () => true, mergedPrs: [9, queue.pr] });
+        runs = planTestRuns(testsOf(features));
+      };
+      assert.doesNotThrow(check);
+      assert.deepEqual(
+        errors.map((error, index) => error.slice(0, named[index]?.length)),
+        named,
+      );
+      assert.equal(runs.flatMap((run) => run.files).includes(queue.tests[0]), true);
+    }),
+  );
+});
+
+test("rule: a list of routes an older app left behind never reaches the type check", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-check-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync("git", ["init", "--quiet", root]);
+  const git = (...words) => execFileSync("git", ["-C", root, ...words]);
+  const author = ["-c", "user.name=t", "-c", "user.email=t@t"];
+  git(...author, "commit", "--quiet", "--no-verify", "--allow-empty", "-m", "main");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
+  const types = path.join(root, "packages/app/.expo/types");
+  const seen = path.join(root, "seen");
+  mkdirSync(path.join(root, "bin"));
+  writeFileSync(
+    path.join(root, "bin/npm"),
+    `#!/bin/sh\n[ "$2" != typecheck ] || ls ${types} >${seen}\nexit 0\n`,
+    { mode: 0o755 },
+  );
+  assertProperty(
+    property(option(string(), { freq: 3 }), boolean(), (oldRoutes, wasOpened) => {
+      rmSync(path.join(root, "packages"), { recursive: true, force: true });
+      if (wasOpened || oldRoutes !== null) mkdirSync(types, { recursive: true });
+      if (oldRoutes !== null) writeFileSync(path.join(types, "router.d.ts"), oldRoutes);
+      const result = spawnSync("node", [checkScript, "--job", "static"], {
+        cwd: root,
+        encoding: "utf8",
+        // HEAVY_HELD: this check does not queue behind the big jobs of the machine.
+        env: {
+          ...process.env,
+          PATH: `${root}/bin:${process.env.PATH}`,
+          TMPDIR: root,
+          HEAVY_HELD: "1",
+        },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(seen, "utf8"), "");
+    }),
+    { interruptAfterTimeLimit: 60_000, numRuns: 12 },
+  );
+});
+
+test("our Android code is compiled when it changed, and only then", () => {
+  const scroll = "packages/app/modules/paseo-scroll";
+  const source = "src/main/java/sh/paseo/scroll/PaseoScrollView.java";
+  assert.equal(touchesAndroidCode(["docs/a.md", `${scroll}/android/${source}`]), true);
+  assert.equal(touchesAndroidCode(["packages/expo-two-way-audio/android/build.gradle"]), true);
+  assert.equal(
+    touchesAndroidCode([
+      `${scroll}/ios/PaseoScrollViewComponentView.mm`,
+      `${scroll}/android/src/androidTest/java/sh/paseo/scroll/SelectableTextTouchTest.kt`,
+      "packages/app/src/android/build.ts",
+      "docs/android/a.md",
+    ]),
+    false,
+  );
+});
+
+test("each Android project is compiled under the name autolinking gives it", () => {
+  const gradleFiles = [
+    "packages/app/modules/paseo-scroll/android/build.gradle",
+    "packages/expo-two-way-audio/android/build.gradle",
+  ];
+  const names = {
+    "packages/app/modules/paseo-scroll": "paseo-scroll",
+    "packages/expo-two-way-audio": "@getpaseo/expo-two-way-audio",
+  };
+  assert.deepEqual(
+    androidCompileTasks(gradleFiles, (folder) => names[folder]),
+    [
+      ":paseo-scroll:compileReleaseJavaWithJavac",
+      ":getpaseo-expo-two-way-audio:compileReleaseJavaWithJavac",
+    ],
+  );
+});
+
+test("a failed Android compile names the file, the line and the reason", () => {
+  const log = [
+    "> Task :paseo-scroll:compileReleaseKotlin FAILED",
+    "w: file:///r/scroll/PaseoScrollPackage.kt:7:3 'x' is deprecated.",
+    "e: file:///r/scroll/PaseoScrollPackage.kt:12:5 Unresolved reference 'nope'.",
+    "/r/scroll/PaseoScrollView.java:30: warning: [removal] y",
+    "/r/scroll/PaseoScrollView.java:36: error: illegal forward reference",
+    "FAILURE: Build failed with an exception.",
+  ].join("\n");
+  assert.deepEqual(androidCompileErrors(log), [
+    "PaseoScrollPackage.kt:12:5 Unresolved reference 'nope'.",
+    "PaseoScrollView.java:36 illegal forward reference",
+  ]);
+});
+
+test("an Android compile that failed before the compilers ran says what Gradle said", () => {
+  const log =
+    "FAILURE: Build failed with an exception.\n\n* What went wrong:\nA problem occurred evaluating project ':x'.\n> no libs\n";
+  assert.deepEqual(androidCompileErrors(log), ["no libs"]);
 });

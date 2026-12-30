@@ -4187,69 +4187,36 @@ describe("PiRpcAgentClient", () => {
     ]);
   });
 
-  test("executes Pi compact through RPC instead of prompt text", async () => {
-    const { pi, session } = await createSession();
+  test("/compact is a turn that runs Pi's compact request and says what it saved", async () => {
+    const { pi, session, events } = await createSession();
+    onTestFinished(() => session.close());
     const fakeSession = pi.latestSession();
-    const handler = (session as AgentSession).tryHandleOutOfBand?.("/compact focus on tests");
-    const events: AgentStreamEvent[] = [];
+    fakeSession.compactResult = { tokensBefore: 90_000, estimatedTokensAfter: 8_000 };
 
-    expect(handler).not.toBeNull();
-    await handler?.run({ emit: (event) => events.push(event) });
+    const { turnId } = await session.startTurn("/compact focus on tests");
 
+    expect(await events.nextTurnCompletion()).toMatchObject({ turnId });
     expect(fakeSession.compactRequests).toEqual([{ customInstructions: "focus on tests" }]);
     expect(fakeSession.prompts).toEqual([]);
-    expect(events).toEqual([
+    expect(events.timelineItems()).toEqual([
+      { type: "compaction", status: "loading", trigger: "manual" },
       {
-        type: "timeline",
-        provider: "pi",
-        item: { type: "compaction", status: "loading", trigger: "manual" },
-      },
-      {
-        type: "timeline",
-        provider: "pi",
-        item: { type: "compaction", status: "completed", trigger: "manual" },
+        type: "compaction",
+        status: "completed",
+        trigger: "manual",
+        preTokens: 90_000,
+        postTokens: 8_000,
       },
     ]);
   });
 
-  test.each([
-    { outcome: "successful", error: null },
-    { outcome: "failed", error: new Error("summarizer failed") },
-  ])("waits for $outcome manual compaction before sending a new prompt", async ({ error }) => {
-    const { pi, session, events } = await createSession();
-    onTestFinished(() => session.close());
-    const fakeSession = pi.latestSession();
-    fakeSession.compactError = error;
-    const compactionFinished = Promise.withResolvers<void>();
-    fakeSession.compactCompletion = compactionFinished.promise;
-    const handler = session.tryHandleOutOfBand("/compact");
-    const compaction = handler!.run({ emit: () => {} });
-
-    const { turnId } = await session.startTurn("continue after compaction");
-    await flushTurnScheduling();
-    expect(fakeSession.compactRequests).toEqual([{}]);
-    expect(fakeSession.prompts).toEqual([]);
-
-    compactionFinished.resolve();
-    await compaction;
-    await flushTurnScheduling();
-    expect(fakeSession.prompts).toEqual([{ message: "continue after compaction", imageCount: 0 }]);
-
-    fakeSession.finishTurn();
-    await events.nextTurnCompletion();
-    expect(events.turnLifecycleEvents()).toContainEqual({ type: "turn_completed", turnId });
-    expect(events.eventTypes()).not.toContain("turn_failed");
-  });
-
-  test("sends a prompt waiting on compaction when an extension adds context as compaction ends", async () => {
+  test("a message Pi adds as the compaction ends does not end the /compact turn early", async () => {
     const { pi, session, events } = await createSession();
     onTestFinished(() => session.close());
     const fakeSession = pi.latestSession();
     const compactionFinished = Promise.withResolvers<void>();
     fakeSession.compactCompletion = compactionFinished.promise;
-    const handler = session.tryHandleOutOfBand("/compact");
-    const compaction = handler!.run({ emit: () => {} });
-    const { turnId } = await session.startTurn("continue after compaction");
+    await session.startTurn("/compact");
     await flushTurnScheduling();
 
     // A session_compact handler calling pi.sendMessage() while Pi is idle appends the message
@@ -4258,94 +4225,62 @@ describe("PiRpcAgentClient", () => {
       type: "message_end",
       message: { role: "custom", display: false, content: [{ type: "text", text: "Context" }] },
     });
-    compactionFinished.resolve();
-    await compaction;
     await flushTurnScheduling();
-    expect(fakeSession.prompts).toEqual([{ message: "continue after compaction", imageCount: 0 }]);
     expect(events.turnLifecycleEvents()).toEqual([]);
 
-    fakeSession.finishTurn();
-    expect(await events.nextTurnCompletion()).toMatchObject({ type: "turn_completed", turnId });
+    compactionFinished.resolve();
+    await events.nextTurnCompletion();
   });
 
-  test.each(["interrupt", "close"] as const)(
-    "does not send a prompt waiting on compaction after %s",
-    async (action) => {
-      const { pi, session } = await createSession();
-      onTestFinished(() => session.close());
-      const fakeSession = pi.latestSession();
-      const compactionFinished = Promise.withResolvers<void>();
-      fakeSession.compactCompletion = compactionFinished.promise;
-      const handler = session.tryHandleOutOfBand("/compact");
-      const compaction = handler!.run({ emit: () => {} });
-
-      await session.startTurn("do not send this prompt");
-      await session[action]();
-      compactionFinished.resolve();
-      await compaction;
-      await flushTurnScheduling();
-
-      expect(fakeSession.prompts).toEqual([]);
-    },
-  );
-
-  test("does not send a prompt when compaction finishes during interruption", async () => {
+  test("Stop ends a running /compact as stopped", async () => {
     const { pi, session, events } = await createSession();
     onTestFinished(() => session.close());
     const fakeSession = pi.latestSession();
     const compactionFinished = Promise.withResolvers<void>();
     fakeSession.compactCompletion = compactionFinished.promise;
-    const clearQueueFinished = Promise.withResolvers<void>();
-    fakeSession.clearQueueCompletion = clearQueueFinished.promise;
-    const handler = session.tryHandleOutOfBand("/compact");
-    const compaction = handler!.run({ emit: () => {} });
-    const { turnId } = await session.startTurn("do not send this prompt");
+    const { turnId } = await session.startTurn("/compact");
+    await flushTurnScheduling();
 
     const interruption = session.interrupt();
+    await vi.waitFor(() => expect(fakeSession.controlRequests).toContain("abort"));
     compactionFinished.resolve();
-    await compaction;
-    await flushTurnScheduling();
-    expect(fakeSession.controlRequests).toEqual(["clear_queue"]);
-    expect(fakeSession.prompts).toEqual([]);
-
-    clearQueueFinished.resolve();
     await interruption;
+
+    expect(events.timelineItems().at(-1)).toEqual({
+      type: "compaction",
+      status: "completed",
+      trigger: "manual",
+      outcome: "canceled",
+    });
     expect(events.turnLifecycleEvents()).toEqual([{ type: "turn_canceled", turnId }]);
-    expect(fakeSession.prompts).toEqual([]);
   });
 
-  test("closes Pi compact loading marker when RPC rejects after compaction starts", async () => {
-    const { pi, session } = await createSession();
-    const fakeSession = pi.latestSession();
-    fakeSession.emitCompactEnd = false;
-    fakeSession.compactError = new Error("summarizer failed");
-    const handler = (session as AgentSession).tryHandleOutOfBand?.("/compact");
-    const events: AgentStreamEvent[] = [];
+  test.each([{ emitCompactEnd: true }, { emitCompactEnd: false }])(
+    "a refused /compact says why on its line (end event sent: $emitCompactEnd)",
+    async ({ emitCompactEnd }) => {
+      const { pi, session, events } = await createSession();
+      onTestFinished(() => session.close());
+      const fakeSession = pi.latestSession();
+      fakeSession.emitCompactEnd = emitCompactEnd;
+      fakeSession.compactError = new Error("summarizer failed");
 
-    expect(handler).not.toBeNull();
-    await handler?.run({ emit: (event) => events.push(event) });
+      await session.startTurn("/compact");
+      await events.nextTurnCompletion();
 
-    expect(events).toEqual([
-      {
-        type: "timeline",
-        provider: "pi",
-        item: { type: "compaction", status: "loading", trigger: "manual" },
-      },
-      {
-        type: "timeline",
-        provider: "pi",
-        item: { type: "compaction", status: "completed", trigger: "manual" },
-      },
-      {
-        type: "timeline",
-        provider: "pi",
-        item: {
-          type: "assistant_message",
-          text: "[Error] Failed to compact context: summarizer failed",
+      expect(events.timelineItems()).toEqual([
+        { type: "compaction", status: "loading", trigger: "manual" },
+        {
+          type: "compaction",
+          status: "completed",
+          trigger: "manual",
+          outcome: "failed",
+          reason: "summarizer failed",
         },
-      },
-    ]);
-  });
+        expect.objectContaining({ type: "error", compaction: true }),
+      ]);
+      expect(events.eventTypes()).not.toContain("turn_failed");
+    },
+  );
 
   test("executes Pi autocompact through RPC instead of prompt text", async () => {
     const { pi, session } = await createSession();

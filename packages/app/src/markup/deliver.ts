@@ -5,10 +5,12 @@ import {
   appendMarkedPhoto,
   appendNoteList,
   dispatchComposerAgentMessage,
+  type ComposerSendOutcome,
 } from "@/composer/actions";
 import { inlineRefLabels } from "@/composer/attachments/inline-refs";
 import { numberedListText } from "@/composer/photo-editor/model";
 import type { PhotoEditResult } from "@/composer/photo-editor/types";
+import { createComposerOutbox } from "@/composer/outbox";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
@@ -28,11 +30,9 @@ export async function sendMarkedPicture(
   chat: Chat,
   result: PhotoEditResult,
   activeTurnBehavior: ActiveTurnBehavior,
-): Promise<void> {
-  const client = getHostRuntimeStore().getClient(chat.serverId);
-  if (!client) throw new Error("The host is not connected");
-  await dispatchComposerAgentMessage({
-    client,
+): Promise<ComposerSendOutcome> {
+  return await dispatchComposerAgentMessage({
+    client: getHostRuntimeStore().getClient(chat.serverId),
     agentId: chat.agentId,
     text: numberedListText(result.numbered),
     attachments: [result.photo, ...result.closeUps].map((metadata) => ({
@@ -40,6 +40,7 @@ export async function sendMarkedPicture(
       metadata,
     })),
     submission: createMessageSubmissionWriter(chat.serverId),
+    outbox: createComposerOutbox(chat.serverId, chat.agentId),
     activeTurnBehavior,
   });
 }

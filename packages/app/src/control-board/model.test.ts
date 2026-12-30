@@ -1,9 +1,22 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  oneof,
+  option,
+  property,
+  record,
+  tuple,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
+import { scriptJobProgress } from "@/background-work/script-job";
 import {
   listNeedsYouChats,
   questionKey,
   type AnswerFor,
+  type NeedsYouChat,
   type NeedsYouSessionInput,
 } from "@/needs-you/model";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
@@ -13,11 +26,14 @@ import {
   buildBoardQueue,
   countReadyToSend,
   formatElapsed,
+  formatElapsedMinutes,
   hideSentQuestions,
+  holdSendingAnswers,
   isChatFullyAnswered,
-  listPicksToTake,
+  listBoardQuestions,
   listWorkingChats,
   nextChatKey,
+  type SentQuestions,
 } from "./model";
 
 function workspace(
@@ -114,6 +130,107 @@ function answers(entries: Record<string, Pick<AgentQuestionAnswer, "pick" | "tex
   };
 }
 
+/** What a SEND to these questions leaves behind. */
+function sentFrom(chats: readonly NeedsYouChat[], keys: readonly string[]): SentQuestions {
+  return new Map(
+    chats.flatMap((chat) =>
+      listBoardQuestions(chat)
+        .filter(({ key }) => keys.includes(key))
+        .map(({ key }) => [key, { chatKey: chat.key, waitingSince: chat.waitingSince }]),
+    ),
+  );
+}
+
+const MINUTE = 60_000;
+const START = Date.parse("2026-12-01T10:00:00Z");
+
+/** What a timer of the board says ("<1m", "1h 04m") in minutes. */
+function timerMinutes(timer: string): string {
+  if (timer === "<1m") return "<1";
+  const [, hours = "0", minutes = ""] = /^(?:(\d+)h )?(\d+)m$/.exec(timer) ?? [];
+  return String(Number(hours) * 60 + Number(minutes));
+}
+
+test("rule: the words of a job and the timer beside it say the same minutes", () => {
+  const aMinuteOrSo = integer({ min: 0, max: 5 }).chain((count) =>
+    constantFrom(-1, 0, 1, 29_999, 30_000, 59_999).map((ms) => Math.max(1, count * MINUTE + ms)),
+  );
+  // The timer changes to days and hours after a day.
+  const elapsed = oneof(aMinuteOrSo, integer({ min: 1, max: 24 * 60 * MINUTE - 1 }));
+  assertProperty(
+    property(elapsed, constantFrom("first run", "slow", "ok", "failed"), (ms, how) => {
+      const now = START + ms;
+      const job = {
+        logPath: "/x.log",
+        status: how === "ok" || how === "failed" ? how : "running",
+        ...(how === "slow" ? { estimateMs: 1 } : {}),
+        ...(how === "ok" || how === "failed" ? { endedAt: new Date(now).toISOString() } : {}),
+      } as const;
+      const { label } = scriptJobProgress({ startedAt: new Date(START).toISOString(), job }, now);
+      const words = /(<?\d+) min$/.exec(label)?.[1];
+      expect(words).toBe(timerMinutes(formatElapsedMinutes(ms)));
+    }),
+  );
+});
+
+const timeOf = (minute: number) => new Date(START + minute * MINUTE).toISOString();
+const anyMinute = integer({ min: 0, max: 24 * 60 });
+interface ChatAtWork {
+  host: "omen" | "mac";
+  turns: (number | undefined)[];
+}
+const chatAtWork = record({
+  host: constantFrom("omen", "mac"),
+  /** When each of its agents started its turn; an agent at rest has none. */
+  turns: array(option(anyMinute, { nil: undefined }), { maxLength: 3 }),
+});
+
+/** When a chat's oldest turn started; null when no agent in it has one of its own. */
+function workingSince({ turns }: ChatAtWork): number | null {
+  const started = turns.filter((minute) => minute !== undefined);
+  return started.length > 0 ? START + Math.min(...started) * MINUTE : null;
+}
+
+/** The working chats of a host, as it sends them on a new connection: each with a new time. */
+function hostAtWork(chats: ReadonlyMap<string, ChatAtWork>, connectedAt: number) {
+  const agents: Record<string, { workspaceId: string; turnStartedAt?: string }> = {};
+  for (const [id, { turns }] of chats) {
+    turns.forEach((minute, index) => {
+      const turnStartedAt = minute === undefined ? undefined : timeOf(minute);
+      agents[`${id}-${index}`] = { workspaceId: id, turnStartedAt };
+    });
+  }
+  const workspaces = [...chats.keys()].map((id) => workspace(id, "running", timeOf(connectedAt)));
+  return session({ workspaces, agents });
+}
+
+test("rule: a working chat's timer counts from the start of its turn, however often the app connects again", () => {
+  assertProperty(
+    property(
+      array(chatAtWork, { minLength: 1, maxLength: 5 }),
+      tuple(anyMinute, anyMinute),
+      (chats, connections) => {
+        const hosts = { omen: new Map<string, ChatAtWork>(), mac: new Map<string, ChatAtWork>() };
+        chats.forEach((chat, index) => hosts[chat.host].set(`chat${index}`, chat));
+        const starts = new Map(
+          chats.map((chat, index) => [`${chat.host}:chat${index}`, workingSince(chat)]),
+        );
+        for (const connectedAt of connections) {
+          const working = listWorkingChats({
+            omen: hostAtWork(hosts.omen, connectedAt),
+            mac: hostAtWork(hosts.mac, connectedAt),
+          });
+          const times = working.map(({ runningSince }) => runningSince);
+          expect(new Map(working.map((chat) => [chat.key, chat.runningSince]))).toEqual(starts);
+          // The longest at work first, the ones without a turn of their own last.
+          const known = times.filter((since) => since !== null);
+          expect(times.slice(0, known.length)).toEqual(known.toSorted((a, b) => a - b));
+        }
+      },
+    ),
+  );
+});
+
 describe("control board", () => {
   test("focuses the chat that waited longest; the rest wait in Next up, oldest first", () => {
     const chats = waitingChats();
@@ -191,19 +308,36 @@ describe("control board", () => {
     // alpha and beta are both in the project "Repo".
     expect(countReadyToSend(chats, answerFor)).toEqual({ answers: 3, chats: 2, projects: 1 });
     const replies = [
-      { key: "omen:done", projectName: "Site" },
-      { key: "mac:loose", projectName: null },
+      { serverId: "omen", workspaceId: "done", projectName: "Site" },
+      { serverId: "mac", workspaceId: "loose", projectName: null },
+      // Two agents of one chat, after a /clear.
+      { serverId: "mac", workspaceId: "loose", projectName: null },
     ];
     expect(countReadyToSend(chats, answerFor, replies)).toEqual({
-      answers: 5,
+      answers: 6,
       chats: 4,
       projects: 3,
     });
   });
 
+  test("while SEND runs, the answers it took still count and new ones win", () => {
+    const chats = waitingChats();
+    const taken = answers({
+      "omen:a1:Q1": { pick: true, text: "" },
+      "mac:b1:Q4": { pick: false, text: "grid" },
+    });
+    // Alpha's message went, so its answer is gone here; beta's still waits, with new words.
+    const live = answers({ "mac:b1:Q4": { pick: false, text: "list" } });
+    const shown = holdSendingAnswers(taken, live);
+    expect(countReadyToSend(chats, live).answers).toBe(1);
+    expect(countReadyToSend(chats, shown).answers).toBe(2);
+    expect(shown("mac", "b1", question("Q4"))?.text).toBe("list");
+    expect(shown("omen", "a1", question("Q2"))).toBeUndefined();
+  });
+
   test("after SEND a chat with skipped cards stays, showing only those; a fully sent one leaves", () => {
     const chats = waitingChats();
-    const sent = new Set([
+    const sent = sentFrom(chats, [
       questionKey("omen", "a1", "Q1"),
       questionKey("omen", "a1", "Q2"),
       questionKey("omen", "a2", "Q9"),
@@ -214,21 +348,22 @@ describe("control board", () => {
     const beta = left[0];
     const betaQuestions = beta?.questionGroups.flatMap((group) => group.questions) ?? [];
     expect(betaQuestions.map((entry) => entry.id)).toEqual(["Q4"]);
-    expect(hideSentQuestions(chats, new Set())).toEqual(chats);
+    expect(hideSentQuestions(chats, new Map())).toEqual(chats);
   });
 
-  test("ALL PICKS, ALL CHATS takes every unanswered pick and keeps the owner's own answers", () => {
+  test("a sent chat stays out while the host still has to end its waiting", () => {
     const chats = waitingChats();
-    const answerFor = answers({ "mac:b1:Q3": { pick: false, text: "no, the other one" } });
-    expect(listPicksToTake(chats, answerFor)).toEqual([
-      { serverId: "omen", agentId: "a1", questionId: "Q1", files: [] },
-      { serverId: "omen", agentId: "a1", questionId: "Q2", files: [] },
-      { serverId: "mac", agentId: "b1", questionId: "Q4", files: [] },
-      { serverId: "omen", agentId: "g1", questionId: "Q5", files: [] },
-    ]);
-    // ALL PICKS on one chat takes only that chat's.
     const [alpha] = chats;
-    expect(listPicksToTake(alpha ? [alpha] : [], answerFor)).toHaveLength(2);
+    if (!alpha) throw new Error("no alpha");
+    const sent = sentFrom(chats, [questionKey("omen", "a1", "Q1")]);
+    // Its questions closed; its status says waiting until the next update.
+    const closing = { ...alpha, questionGroups: [] };
+    expect(hideSentQuestions([closing], sent)).toEqual([]);
+    // It waits again for something else, so it is back.
+    const again = { ...closing, waitingSince: (alpha.waitingSince ?? 0) + 1 };
+    expect(hideSentQuestions([again], sent)).toEqual([again]);
+    const command = { ...closing, waitingCommands: ["C1"] };
+    expect(hideSentQuestions([command], sent)).toEqual([command]);
   });
 
   /** Working chats on two hosts, as the hosts send them when the chats were last active then. */
@@ -274,5 +409,13 @@ describe("control board", () => {
     expect(formatElapsed(247_000)).toBe("4:07");
     expect(formatElapsed(3_847_000)).toBe("1:04:07");
     expect(formatElapsed(2 * 86_400_000 + 3 * 3_600_000)).toBe("2d 03h");
+  });
+
+  test("speaks in minutes where the seconds do not count", () => {
+    expect(formatElapsedMinutes(-5000)).toBe("<1m");
+    expect(formatElapsedMinutes(59_999)).toBe("<1m");
+    expect(formatElapsedMinutes(60_000)).toBe("1m");
+    expect(formatElapsedMinutes(3_847_000)).toBe("1h 04m");
+    expect(formatElapsedMinutes(2 * 86_400_000 + 3 * 3_600_000)).toBe("2d 03h");
   });
 });

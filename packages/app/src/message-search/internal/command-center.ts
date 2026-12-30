@@ -5,6 +5,7 @@ import type {
   CommandCenterFootnote,
   CommandCenterMessageResult,
 } from "@/command-center/results";
+import { rememberListBehind } from "@/archived-chat/list-behind";
 import type { CommandCenterSublist } from "@/command-center/contributions";
 import type { CommandCenterMessageMatches } from "@/command-center/sections";
 import { COMMAND_CENTER_MESSAGES_SUBLIST_ID } from "@/command-center/sublist";
@@ -117,7 +118,7 @@ export function useMessageSearchCommandCenter(input: {
     () => messageSearchFacets(search.matches, listFilters),
     [listFilters, search.matches],
   );
-  const { query } = input;
+  const { query, tab } = input;
 
   const results = useMemo(
     () =>
@@ -128,6 +129,18 @@ export function useMessageSearchCommandCenter(input: {
           if (match.heldBy) {
             toast.show(t("messageSearch.opensWhenAwake", { host }));
             return;
+          }
+          if (match.workspaceId && match.archivedAt !== null) {
+            rememberListBehind(
+              { serverId: match.serverId, workspaceId: match.workspaceId },
+              {
+                tab,
+                query,
+                sublist: listing
+                  ? { id: COMMAND_CENTER_MESSAGES_SUBLIST_ID, openedDirectly: false }
+                  : null,
+              },
+            );
           }
           clearCommandCenterFocusRestoreElement();
           useKeyboardShortcutsStore.getState().setCommandCenterOpen(false);
@@ -153,7 +166,7 @@ export function useMessageSearchCommandCenter(input: {
           openAll: () => open(true),
         };
       }),
-    [hostLabels, query, search.matches, t, toast],
+    [hostLabels, listing, query, search.matches, t, tab, toast],
   );
 
   const seeAll = useMemo(

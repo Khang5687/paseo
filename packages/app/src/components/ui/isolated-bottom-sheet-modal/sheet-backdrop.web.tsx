@@ -1,31 +1,26 @@
-import {
-  BottomSheetBackdrop,
-  useBottomSheet,
-  useBottomSheetModal,
-  type BottomSheetBackdropProps,
-} from "@gorhom/bottom-sheet";
+import { BottomSheetBackdrop, useBottomSheet, useBottomSheetModal } from "@gorhom/bottom-sheet";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, StyleSheet, View } from "react-native";
-import type { SheetBackdropPress } from "./sheet-backdrop";
+import type { SheetBackdropPress, SheetBackdropProps } from "./sheet-backdrop";
 
-export type { SheetBackdropPress };
+export type { SheetBackdropPress, SheetBackdropProps };
 
-export function SheetBackdrop({
-  pressBehavior,
-  ...props
-}: BottomSheetBackdropProps & { opacity?: number; pressBehavior: SheetBackdropPress }) {
+export function SheetBackdrop({ pressBehavior, onPress, ...props }: SheetBackdropProps) {
   const { dismiss } = useBottomSheetModal();
   const { close } = useBottomSheet();
   const { t } = useTranslation();
   const handlePress = useCallback(() => {
+    if (pressBehavior === "none") {
+      onPress?.();
+      return;
+    }
     // A sheet that may veto its close slides itself down and lets its owner decide. The other
     // sheets ask the provider for the top modal, so a lower backdrop caught mid-transition still
     // dismisses the sheet the user sees.
-    if (pressBehavior === "none") return;
     if (pressBehavior === "close") close();
     else dismiss();
-  }, [close, dismiss, pressBehavior]);
+  }, [close, dismiss, onPress, pressBehavior]);
 
   return (
     <View style={StyleSheet.absoluteFill}>

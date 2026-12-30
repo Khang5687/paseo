@@ -1,0 +1,5 @@
+{
+  "pr": 594,
+  "title": "fix(scripts): the npm switch stops on a host with no npm Paseo",
+  "tests": ["scripts/fork-remote-daemon.test.mjs"]
+}

@@ -1,5 +1,5 @@
 import { SessionDelivery } from "../owned-subscriptions/index.js";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   mkdirSync,
@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as waitForImmediate } from "node:timers/promises";
+import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
 import { describe, expect, it } from "vitest";
 import pino from "pino";
 import {
@@ -45,6 +47,7 @@ import {
   createNoopWorkspaceGitService,
 } from "../../test-utils/workspace-git-service-stub.js";
 import { createGitFixture } from "../../../test-utils/git-fixture.js";
+import { createTempDirSync } from "../../../test-utils/temp-dir.js";
 import { createTestProjectConfigStore } from "../../../test-utils/project-config-store.js";
 import { createWorktree, deletePaseoWorktree } from "../../../utils/worktree.js";
 import { expandTilde } from "../../../utils/path.js";
@@ -245,6 +248,66 @@ function createGitSnapshot(
   };
 }
 
+test("rule: Refresh shows my files as they are now, also while an older look at them still runs", async () => {
+  const step = constantFrom("a file changes", "Git is read", "the read ends", "I press Refresh");
+  await assertProperty(
+    asyncProperty(array(step, { minLength: 1, maxLength: 12 }), async (steps) => {
+      let files = 0;
+      let shown = 0;
+      let running: { ended: Promise<void>; end: () => void } | null = null;
+      // The Git service reads a folder once at a time, and a read shows what it saw at its start.
+      const read = (): Promise<void> => {
+        const seen = files;
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const ended = promise.then(() => {
+          shown = seen;
+          running = null;
+          return undefined;
+        });
+        running = { ended, end: resolve };
+        return ended;
+      };
+      const { checkout } = makeCheckoutSession({
+        git: {
+          getSnapshot: async (cwd, options) => {
+            if (running && options?.afterInFlight) await running.ended;
+            await (running?.ended ?? read());
+            return createNoGitWorkspaceRuntimeSnapshot(cwd);
+          },
+        },
+      });
+      const refreshes: Array<Promise<{ pressedAt: number; showed: number }>> = [];
+      const refresh = async () => {
+        const pressedAt = files;
+        await checkout.handleRefreshRequest({
+          type: "checkout.refresh.request",
+          cwd: "/repo",
+          requestId: "refresh",
+        });
+        return { pressedAt, showed: shown };
+      };
+      const act = {
+        "a file changes": () => (files += 1),
+        "Git is read": () => running ?? read(),
+        "the read ends": () => running?.end(),
+        "I press Refresh": () => refreshes.push(refresh()),
+      };
+      for (const name of steps) {
+        act[name]();
+        await waitForImmediate();
+      }
+      // At most the read that runs now and the one a refresh waits for are left.
+      for (let left = 0; left < 3; left += 1) {
+        running?.end();
+        await waitForImmediate();
+      }
+      for (const { pressedAt, showed } of await Promise.all(refreshes)) {
+        expect(showed).toBeGreaterThanOrEqual(pressedAt);
+      }
+    }),
+  );
+});
+
 describe("CheckoutSession", () => {
   describe("status", () => {
     it("emits a checkout status response built from the git snapshot", async () => {
@@ -327,7 +390,10 @@ describe("CheckoutSession", () => {
       });
       expect(demandCalls).toEqual([{ cwd: "/repo", ensureObserved: true }]);
       expect(snapshotCalls).toEqual([
-        { cwd: "/repo", options: { force: true, reason: "checkout-status-catchup" } },
+        {
+          cwd: "/repo",
+          options: { force: true, joinRunning: true, reason: "checkout-status-catchup" },
+        },
       ]);
 
       await checkout.handleStatusRequest({
@@ -340,22 +406,25 @@ describe("CheckoutSession", () => {
         { cwd: "/repo", ensureObserved: false },
       ]);
       expect(snapshotCalls).toEqual([
-        { cwd: "/repo", options: { force: true, reason: "checkout-status-catchup" } },
+        {
+          cwd: "/repo",
+          options: { force: true, joinRunning: true, reason: "checkout-status-catchup" },
+        },
         { cwd: "/repo", options: undefined },
       ]);
     });
   });
 
   describe("validate branch", () => {
-    it("validates an existing local branch", async () => {
+    it.each(["feature", "fix/#123-login"])("validates local branch %s", async (name) => {
       const { checkout, emitted } = makeCheckoutSession({
-        git: { validateBranchRef: async () => ({ kind: "local", name: "feature" }) },
+        git: { validateBranchRef: async () => ({ kind: "local", name: name }) },
       });
 
       await checkout.handleValidateBranchRequest({
         type: "validate_branch_request",
         cwd: "/repo",
-        branchName: "feature",
+        branchName: name,
         requestId: "r3",
       });
 
@@ -364,7 +433,7 @@ describe("CheckoutSession", () => {
           type: "validate_branch_response",
           payload: {
             exists: true,
-            resolvedRef: "feature",
+            resolvedRef: name,
             isRemote: false,
             error: null,
             requestId: "r3",
@@ -399,13 +468,11 @@ describe("CheckoutSession", () => {
       ]);
     });
 
-    it("rejects an unsafe branch ref before touching git", async () => {
-      let validateCalls = 0;
+    it("reports an invalid branch from the Git service", async () => {
       const { checkout, emitted } = makeCheckoutSession({
         git: {
           validateBranchRef: async () => {
-            validateCalls += 1;
-            return { kind: "not-found" };
+            throw new Error("Invalid branch: bad ref!");
           },
         },
       });
@@ -417,7 +484,6 @@ describe("CheckoutSession", () => {
         requestId: "r5",
       });
 
-      expect(validateCalls).toBe(0);
       expect(emitted).toEqual([
         {
           type: "validate_branch_response",
@@ -978,6 +1044,85 @@ describe("CheckoutSession", () => {
           },
         },
       ]);
+    });
+  });
+
+  describe("commit with new files", () => {
+    function createRepo(): string {
+      const repo = createTempDirSync("checkout-session-commit-");
+      for (const args of [
+        ["init", "-b", "main"],
+        ["config", "user.email", "test@example.com"],
+        ["config", "user.name", "Test"],
+        ["config", "commit.gpgsign", "false"],
+        ["commit", "--allow-empty", "-m", "init"],
+      ]) {
+        execFileSync("git", args, { cwd: repo });
+      }
+      writeFileSync(join(repo, "mine.txt"), "mine\n");
+      writeFileSync(join(repo, "other.txt"), "other\n");
+      return repo;
+    }
+
+    function committedFiles(repo: string): string[] {
+      return execFileSync("git", ["ls-files"], { cwd: repo, encoding: "utf8" })
+        .split("\n")
+        .filter(Boolean);
+    }
+
+    it("names the new files, then commits and describes the picked one", async () => {
+      const repo = createRepo();
+      const described: unknown[] = [];
+      const { checkout, emitted } = makeCheckoutSession({
+        gitMetadataGenerator: {
+          generateCommitMessage: async (cwd, newFiles) => {
+            described.push({ cwd, newFiles });
+            return "Add mine";
+          },
+        },
+      });
+
+      await checkout.handleCommitChangesRequest({
+        type: "checkout.commit.get_changes.request",
+        cwd: repo,
+        requestId: "changes",
+      });
+      await checkout.handleCheckoutCommitRequest({
+        type: "checkout_commit_request",
+        cwd: repo,
+        addAll: true,
+        newFiles: ["mine.txt"],
+        requestId: "commit",
+      });
+
+      expect(emitted[0]).toEqual({
+        type: "checkout.commit.get_changes.response",
+        payload: {
+          cwd: repo,
+          changedFileCount: 0,
+          newFolders: [{ path: "", fileCount: 2, files: ["mine.txt", "other.txt"] }],
+          error: null,
+          requestId: "changes",
+        },
+      });
+      expect(emitted[1]).toMatchObject({ payload: { success: true, requestId: "commit" } });
+      expect(described).toEqual([{ cwd: repo, newFiles: ["mine.txt"] }]);
+      expect(committedFiles(repo)).toEqual(["mine.txt"]);
+    });
+
+    it("commits every new file for a client that does not name any", async () => {
+      const repo = createRepo();
+      const { checkout } = makeCheckoutSession();
+
+      await checkout.handleCheckoutCommitRequest({
+        type: "checkout_commit_request",
+        cwd: repo,
+        message: "All",
+        addAll: true,
+        requestId: "commit",
+      });
+
+      expect(committedFiles(repo)).toEqual(["mine.txt", "other.txt"]);
     });
   });
 
@@ -1550,6 +1695,110 @@ describe("CheckoutSession", () => {
           authState: "cli_missing",
         },
       });
+    });
+  });
+
+  describe("stash save", () => {
+    it("rule: leaves an open merge alone, and stashes when none is open", async () => {
+      const cwd = realpathSync(mkdtempSync(join(tmpdir(), "paseo-stash-merge-")));
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+      const save = (text: string) => {
+        writeFileSync(join(cwd, "file.txt"), text);
+        git("add", "file.txt");
+      };
+      try {
+        git("init", "-q", "-b", "main");
+        git("config", "user.email", "test@example.com");
+        git("config", "user.name", "Paseo Test");
+        git("config", "commit.gpgsign", "false");
+        save("base\n");
+        git("commit", "-qm", "base");
+        git("checkout", "-qb", "side");
+        save("side\n");
+        git("commit", "-qm", "side");
+        git("checkout", "-q", "main");
+        save("main\n");
+        git("commit", "-qm", "main");
+        expect(spawnSync("git", ["merge", "side"], { cwd }).status).toBe(1);
+        save("an hour of work\n");
+        const { checkout, emitted } = makeCheckoutSession();
+        const stash = (requestId: string) =>
+          checkout.handleStashSaveRequest({ type: "stash_save_request", cwd, requestId });
+
+        await stash("during");
+        expect(git("rev-parse", "MERGE_HEAD")).toBe(git("rev-parse", "side"));
+        expect(readFileSync(join(cwd, "file.txt"), "utf8")).toBe("an hour of work\n");
+        expect(git("stash", "list")).toBe("");
+
+        git("commit", "-qm", "merged");
+        save("later\n");
+        await stash("after");
+        expect(git("stash", "list")).toContain("paseo-auto-stash");
+        expect(emitted).toMatchObject([
+          {
+            payload: {
+              requestId: "during",
+              success: false,
+              error: { message: expect.stringContaining("a merge is still open") },
+            },
+          },
+          { payload: { requestId: "after", success: true, error: null } },
+        ]);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("stash pop", () => {
+    it("does not overwrite an ignored file, and keeps the stash", async () => {
+      const cwd = realpathSync(mkdtempSync(join(tmpdir(), "paseo-stash-ignored-")));
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+      const write = (file: string, text: string) => writeFileSync(join(cwd, file), text);
+      const read = (file: string) => readFileSync(join(cwd, file), "utf8");
+      try {
+        git("init", "-q", "-b", "main");
+        git("config", "user.email", "test@example.com");
+        git("config", "user.name", "Paseo Test");
+        git("config", "commit.gpgsign", "false");
+        write(".gitignore", ".env\n");
+        git("add", ".");
+        git("commit", "-qm", "base");
+        write(".env", "stashed\n");
+        git("add", "-f", ".env");
+        git("stash", "push", "-q");
+        write(".env", "the only copy\n");
+        const { checkout, emitted } = makeCheckoutSession();
+        const pop = (requestId: string) =>
+          checkout.handleStashPopRequest({
+            type: "stash_pop_request",
+            cwd,
+            stashIndex: 0,
+            requestId,
+          });
+
+        await pop("in the way");
+        expect(read(".env")).toBe("the only copy\n");
+        expect(git("stash", "list")).not.toBe("");
+
+        rmSync(join(cwd, ".env"));
+        await pop("moved");
+        expect(read(".env")).toBe("stashed\n");
+        expect(emitted).toMatchObject([
+          {
+            payload: {
+              requestId: "in the way",
+              success: false,
+              error: { message: expect.stringContaining("this would overwrite .env in") },
+            },
+          },
+          { payload: { requestId: "moved", success: true, error: null } },
+        ]);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
     });
   });
 

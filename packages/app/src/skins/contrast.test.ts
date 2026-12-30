@@ -1,4 +1,13 @@
-import { describe, expect, it } from "vitest";
+import {
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  double,
+  option,
+  property,
+  tuple,
+} from "fast-check";
+import { describe, expect, it, test } from "vitest";
 import {
   blendOver,
   computeArtLimit,
@@ -14,6 +23,50 @@ const DARK_MUTED = parseColor("#A1A5A4");
 const DARK_BASE = parseColor("#181B1A");
 const LIGHT_MUTED = parseColor("#71717a");
 const LIGHT_BASE = parseColor("#ffffff");
+
+const BUILT_IN_THEMES = THEME_OPTIONS.flatMap((choice) =>
+  "theme" in choice ? [{ name: choice.name, theme: choice.theme }] : [],
+);
+const share = double({ min: 0, max: 1, noNaN: true });
+
+test("rule: a skin's picture is clearly visible, and the words over it stay readable", () => {
+  assertProperty(
+    property(
+      constantFrom(...BUILT_IN_THEMES),
+      // What the app measured of the picture: its darkest and brightest place, or nothing.
+      option(tuple(share, share)),
+      share,
+      boolean(),
+      ({ theme }, measured, place, moreContrast) => {
+        const { surface0, foreground, foregroundMuted } = theme.colors;
+        const [low, high] = measured ? measured.toSorted((a, b) => a - b) : [0, 1];
+        const opacity = computeArtLimit({
+          surface: surface0,
+          foreground,
+          foregroundMuted,
+          colorScheme: theme.colorScheme,
+          luminance: measured ? { low, high } : null,
+          moreContrast,
+        });
+        if (!moreContrast) expect(opacity).toBeGreaterThan(0.15);
+
+        const page = parseColor(surface0);
+        const pixel = grayForLuminance(low + (high - low) * place);
+        const shown = blendOver(page, pixel, 1 - opacity);
+        const readable = moreContrast ? { words: 7, muted: 4.5 } : { words: 4.5, muted: 3 };
+        for (const [color, needed] of [
+          [foreground, readable.words],
+          [foregroundMuted, readable.muted],
+        ] as const) {
+          const text = parseColor(color);
+          // A theme whose words are fainter than that on its plain page shows no picture then.
+          const plain = contrastRatio(text, page);
+          expect(contrastRatio(text, shown)).toBeGreaterThanOrEqual(Math.min(needed, plain) - 1e-6);
+        }
+      },
+    ),
+  );
+});
 
 describe("parseColor", () => {
   it("parses hex forms", () => {
@@ -214,11 +267,7 @@ describe("computeArtLimit", () => {
 describe("built-in themes", () => {
   // The backdrop dims art to this limit over each theme's real tokens. Before the light-theme fix
   // the light theme showed ~3% art, which reads as no skin at all.
-  const themes = THEME_OPTIONS.flatMap((option) =>
-    "theme" in option ? [{ name: option.name, theme: option.theme }] : [],
-  );
-
-  it.each(themes)("$name leaves unmeasured skin art clearly visible", ({ theme }) => {
+  it.each(BUILT_IN_THEMES)("$name leaves unmeasured skin art clearly visible", ({ theme }) => {
     const limit = computeArtLimit({
       surface: theme.colors.surface0,
       foreground: theme.colors.foreground,

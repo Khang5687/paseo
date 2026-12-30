@@ -1,13 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import React, {
-  act,
-  useCallback,
-  useImperativeHandle,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import React, { act, useCallback, useState } from "react";
+import { array, assert as assertProperty, constantFrom, property } from "fast-check";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { Text } from "react-native";
@@ -16,147 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { RetainedPanelActivity } from "@/components/retained-panel";
+import { PortalProbe, sheetRecorder } from "@/test/recording-bottom-sheet";
 
-const sheetHarness = vi.hoisted(() => {
-  const listeners = new Set<() => void>();
-  let portalNode: React.ReactNode = null;
-  let mounts = 0;
-  let unmounts = 0;
-  const events: Array<"present" | "dismiss"> = [];
-  let latestOnChange: ((index: number) => void) | undefined;
-  let latestOnDismiss: (() => void) | undefined;
-
-  return {
-    putPortal(next: React.ReactNode) {
-      portalNode = next;
-      for (const listener of listeners) listener();
-    },
-    readPortal: () => portalNode,
-    subscribePortal(listener: () => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    recordMount() {
-      mounts += 1;
-    },
-    recordUnmount() {
-      unmounts += 1;
-    },
-    recordEvent(type: "present" | "dismiss") {
-      events.push(type);
-    },
-    setCallbacks(
-      onChange: ((index: number) => void) | undefined,
-      onDismiss: (() => void) | undefined,
-    ) {
-      latestOnChange = onChange;
-      latestOnDismiss = onDismiss;
-    },
-    emitChange(index: number) {
-      latestOnChange?.(index);
-    },
-    emitDismiss() {
-      portalNode = null;
-      for (const listener of listeners) listener();
-      latestOnDismiss?.();
-    },
-    get stats() {
-      return { mounts, unmounts, events: [...events] };
-    },
-    reset() {
-      portalNode = null;
-      listeners.clear();
-      mounts = 0;
-      unmounts = 0;
-      events.length = 0;
-      latestOnChange = undefined;
-      latestOnDismiss = undefined;
-    },
-  };
-});
-
-vi.mock("@gorhom/portal", () => ({
-  Portal: ({ children }: { children?: React.ReactNode }) => {
-    React.useEffect(() => {
-      sheetHarness.putPortal(children);
-    }, [children]);
-    return null;
-  },
-  PortalHost: () => null,
-  PortalProvider: ({ children }: { children?: React.ReactNode }) => children,
-}));
-
-vi.mock("@gorhom/bottom-sheet", async () => {
-  const { Portal } = await import("@gorhom/portal");
-  const noop = () => {};
-  const shared = (value: unknown) => ({ get: () => value, value, modify: noop });
-  return {
-    KEYBOARD_STATUS: { SHOWN: "SHOWN" },
-    BottomSheetModalProvider: ({ children }: { children?: React.ReactNode }) => children,
-    BottomSheetBackdrop: () => null,
-    BottomSheetHandle: () => null,
-    BottomSheetScrollView: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-    useBottomSheetGestureHandlers: () => ({
-      handlePanGestureHandler: {
-        handleOnStart: noop,
-        handleOnChange: noop,
-        handleOnEnd: noop,
-        handleOnFinalize: noop,
-      },
-    }),
-    BottomSheetModal: React.forwardRef(
-      (
-        {
-          children,
-          onChange,
-          onDismiss,
-        }: {
-          children?: React.ReactNode;
-          onChange?: (index: number) => void;
-          onDismiss?: () => void;
-        },
-        ref,
-      ) => {
-        const [presented, setPresented] = useState(false);
-        sheetHarness.setCallbacks(onChange, onDismiss);
-        React.useEffect(() => {
-          sheetHarness.recordMount();
-          return () => sheetHarness.recordUnmount();
-        }, []);
-        useImperativeHandle(
-          ref,
-          () => ({
-            present: () => {
-              sheetHarness.recordEvent("present");
-              setPresented(true);
-            },
-            dismiss: () => {
-              sheetHarness.recordEvent("dismiss");
-              setPresented(false);
-            },
-            snapToIndex: noop,
-            snapToPosition: noop,
-            expand: noop,
-            collapse: noop,
-            close: noop,
-            forceClose: noop,
-          }),
-          [],
-        );
-        return presented ? <Portal>{children}</Portal> : null;
-      },
-    ),
-    useBottomSheetInternal: () => ({
-      animatedDetentsState: shared({ detents: [0] }),
-      animatedKeyboardState: shared({ heightWithinContainer: 0, status: "HIDDEN" }),
-      animatedLayoutState: shared({ containerHeight: 844, handleHeight: 24 }),
-      animatedPosition: shared(0),
-      enableDynamicSizing: true,
-    }),
-    useBottomSheetModal: () => ({ dismiss: noop }),
-    useBottomSheet: () => ({ close: noop }),
-  };
-});
+vi.mock("@gorhom/portal", async () => (await import("@/test/recording-bottom-sheet")).portalModule);
+vi.mock(
+  "@gorhom/bottom-sheet",
+  async () => (await import("@/test/recording-bottom-sheet")).bottomSheetModule,
+);
 
 vi.mock("@/constants/layout", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/constants/layout")>();
@@ -167,15 +28,6 @@ vi.mock("@/constants/layout", async (importOriginal) => {
 });
 
 import { AdaptiveModalSheet } from "./adaptive-modal-sheet";
-
-function PortalProbe() {
-  const node = useSyncExternalStore(
-    sheetHarness.subscribePortal,
-    sheetHarness.readPortal,
-    sheetHarness.readPortal,
-  );
-  return <div data-portal-probe>{node}</div>;
-}
 
 const SAFE_AREA = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -192,7 +44,7 @@ describe("AdaptiveModalSheet lazy mount lifecycle", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
-    sheetHarness.reset();
+    sheetRecorder.reset();
   });
 
   afterEach(() => {
@@ -264,45 +116,206 @@ describe("AdaptiveModalSheet lazy mount lifecycle", () => {
     act(() => root.render(<Harness />));
 
     // Closed initially: BottomSheetModal must not mount.
-    expect(sheetHarness.stats).toEqual({ mounts: 0, unmounts: 0, events: [] });
+    expect(sheetRecorder.stats).toEqual({ mounts: 0, unmounts: 0, events: [] });
 
     // Open: mounts once and presents.
     act(() => setVisible(true));
-    expect(sheetHarness.stats).toEqual({ mounts: 1, unmounts: 0, events: ["present"] });
-    act(() => sheetHarness.emitChange(0));
+    expect(sheetRecorder.stats).toEqual({ mounts: 1, unmounts: 0, events: ["present"] });
+    expect(container.querySelector("[data-portal-probe]")?.textContent).toContain("Body");
+    act(() => sheetRecorder.emitChange(0));
 
     // Close: stays mounted while dismissing until onDismiss fires.
     act(() => setVisible(false));
-    expect(sheetHarness.stats).toEqual({
+    expect(sheetRecorder.stats).toEqual({
       mounts: 1,
       unmounts: 0,
       events: ["present", "dismiss"],
     });
     expect(onDismiss).not.toHaveBeenCalled();
 
-    act(() => sheetHarness.emitDismiss());
-    expect(sheetHarness.stats).toEqual({
+    act(() => sheetRecorder.emitDismiss());
+    expect(sheetRecorder.stats).toEqual({
       mounts: 1,
       unmounts: 1,
       events: ["present", "dismiss"],
     });
     expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("[data-portal-probe]")?.textContent).toBe("");
 
     // Reopen and dismiss via gesture/backdrop while visible=true.
     act(() => setVisible(true));
-    expect(sheetHarness.stats.mounts).toBe(2);
-    act(() => sheetHarness.emitChange(0));
-    act(() => sheetHarness.emitDismiss());
+    expect(sheetRecorder.stats.mounts).toBe(2);
+    act(() => sheetRecorder.emitChange(0));
+    act(() => sheetRecorder.emitDismiss());
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onDismiss).toHaveBeenCalledTimes(2);
-    expect(sheetHarness.stats.unmounts).toBe(2);
+    expect(sheetRecorder.stats.unmounts).toBe(2);
 
     // Reopen then deactivate retained panel: closes, completes dismissal, and unmounts.
     act(() => setVisible(true));
-    expect(sheetHarness.stats.mounts).toBe(3);
+    expect(sheetRecorder.stats.mounts).toBe(3);
     act(() => setActive(false));
     expect(onClose).toHaveBeenCalledTimes(2);
     expect(onDismiss).toHaveBeenCalledTimes(3);
-    expect(sheetHarness.stats.unmounts).toBe(3);
+    expect(sheetRecorder.stats.unmounts).toBe(3);
+    expect(container.querySelector("[data-portal-probe]")?.textContent).toBe("");
   });
+
+  it("invokes onClose without auto-dismissing on Back when preventAutoDismiss is true", async () => {
+    const { systemBackPress } = await import("@/components/ui/isolated-bottom-sheet-modal");
+    const listeners: (() => boolean)[] = [];
+    const spy = vi.spyOn(systemBackPress, "subscribe").mockImplementation((fn) => {
+      listeners.push(fn);
+      return () => void listeners.splice(listeners.indexOf(fn), 1);
+    });
+    const onClose = vi.fn();
+    let allow = false;
+    function Guarded() {
+      const [visible, setVisible] = useState(true);
+      const close = useCallback(() => {
+        onClose();
+        if (allow) setVisible(false);
+      }, []);
+      return (
+        <I18nextProvider i18n={i18n}>
+          <SafeAreaProvider initialMetrics={SAFE_AREA}>
+            <CoreRegistriesProvider>
+              <AdaptiveModalSheet
+                visible={visible}
+                onClose={close}
+                preventAutoDismiss
+                contextBridge={null}
+              >
+                <Text>Dirty body</Text>
+              </AdaptiveModalSheet>
+              <PortalProbe />
+            </CoreRegistriesProvider>
+          </SafeAreaProvider>
+        </I18nextProvider>
+      );
+    }
+    try {
+      act(() => root.render(<Guarded />));
+      act(() => sheetRecorder.emitChange(0));
+      act(() => expect(listeners.at(-1)?.()).toBe(true));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(sheetRecorder.stats.events).toEqual(["present"]);
+      expect(container.querySelector("[data-portal-probe]")?.textContent).toContain("Dirty body");
+      allow = true;
+      act(() => expect(listeners.at(-1)?.()).toBe(true));
+      expect(onClose).toHaveBeenCalledTimes(2);
+      expect(sheetRecorder.stats.events).toEqual(["present", "dismiss"]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("stays up while closing it has to be asked for first", () => {
+    const onClose = vi.fn();
+    const render = (preventAutoDismiss: boolean) =>
+      act(() =>
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SafeAreaProvider initialMetrics={SAFE_AREA}>
+              <CoreRegistriesProvider>
+                <AdaptiveModalSheet
+                  visible
+                  onClose={onClose}
+                  preventAutoDismiss={preventAutoDismiss}
+                  contextBridge={null}
+                >
+                  <Text>Body</Text>
+                </AdaptiveModalSheet>
+                <PortalProbe />
+              </CoreRegistriesProvider>
+            </SafeAreaProvider>
+          </I18nextProvider>,
+        ),
+      );
+    const pressBackdrop = () =>
+      act(() =>
+        container
+          .querySelector<HTMLElement>(`[aria-label="${i18n.t("common.bottomSheetBackdrop")}"]`)
+          ?.click(),
+      );
+
+    render(true);
+    act(() => sheetRecorder.emitChange(0));
+    pressBackdrop();
+    expect(sheetRecorder.canDragAway).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(sheetRecorder.stats.events).toEqual(["present"]);
+
+    render(false);
+    pressBackdrop();
+    expect(sheetRecorder.canDragAway).toBe(true);
+    expect(sheetRecorder.stats.events).toEqual(["present", "dismiss"]);
+  });
+});
+
+const SHEET_HEADER = { title: "System prompt" };
+
+it("rule: a phone sheet with unsaved words stays up and only asks, however often the page redraws under it", () => {
+  vi.stubGlobal("React", React);
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  assertProperty(
+    property(
+      array(constantFrom("taps beside it", "taps the X", "page redraws"), {
+        minLength: 1,
+        maxLength: 12,
+      }),
+      (steps) => {
+        sheetRecorder.reset();
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        let asked = 0;
+        // A new function each time, as an owner that does not keep its own hands it over.
+        const redraw = (onClose = () => (asked += 1)) =>
+          act(() =>
+            root.render(
+              <I18nextProvider i18n={i18n}>
+                <SafeAreaProvider initialMetrics={SAFE_AREA}>
+                  <CoreRegistriesProvider>
+                    <AdaptiveModalSheet
+                      visible
+                      onClose={onClose}
+                      preventAutoDismiss
+                      header={SHEET_HEADER}
+                      contextBridge={null}
+                    >
+                      <Text>Body</Text>
+                    </AdaptiveModalSheet>
+                    <PortalProbe />
+                  </CoreRegistriesProvider>
+                </SafeAreaProvider>
+              </I18nextProvider>,
+            ),
+          );
+        const labelled = (key: string) =>
+          container.querySelector<HTMLElement>(`[aria-label="${i18n.t(key)}"]`);
+        try {
+          redraw();
+          act(() => sheetRecorder.emitChange(0));
+          const backdrop = labelled("common.bottomSheetBackdrop");
+          expect(backdrop).not.toBeNull();
+          expect(labelled("common.actions.close")).not.toBeNull();
+
+          for (const step of steps) {
+            if (step === "taps beside it") act(() => backdrop?.click());
+            if (step === "taps the X") act(() => labelled("common.actions.close")?.click());
+            if (step === "page redraws") redraw();
+          }
+
+          expect(labelled("common.bottomSheetBackdrop") === backdrop).toBe(true);
+          expect(asked).toBe(steps.filter((step) => step !== "page redraws").length);
+          expect(sheetRecorder.stats.events).toEqual(["present"]);
+          expect(sheetRecorder.canDragAway).toBe(false);
+        } finally {
+          act(() => root.unmount());
+          container.remove();
+        }
+      },
+    ),
+  );
 });

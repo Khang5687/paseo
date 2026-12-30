@@ -16,8 +16,8 @@ user reads sits above it. Bottom to top:
    the art, so there is no separate scrim layer and the dimming is applied once. Catalog skins
    ship route intensities (home, workspace, utility) that were designed as the only dimming;
    multiplying them by a scrim hid workspace art almost completely.
-3. The app. Page backgrounds use **canvas tokens** (`canvas`, `canvasSidebar`, `canvasWorkspace`).
-   They equal `surface0`, `surfaceSidebar`, and `surfaceWorkspace` until a skin is drawn, then
+3. The app. Page backgrounds use **canvas tokens** (`canvas`, `canvasSidebar`).
+   They equal `surface0` and `surfaceSidebar` until a skin is drawn, then
    turn `transparent` for every area the user shows art behind.
 
 Page backgrounds nest: stack screen, screen root, pane, panel. Translucent page tokens would
@@ -26,15 +26,36 @@ contrast. `ThemedStack` also gives React Navigation a transparent `colors.backgr
 navigator paints its own container under every screen.
 
 - Use a canvas token only for a page background: a screen, pane, sidebar, or header root that art
-  may show through.
+  may show through. The page while it loads and a bar at its end count too: solid, they make the
+  art blink on every open. A plugin panel paints what the plugin draws.
+- A cover drawn in a canvas token hides nothing over art. Make what is under it invisible as well
+  (`WorkspaceSwitchDeck`, the history covers in `panels/agent-panel.tsx`).
 - Keep `surface0` and the other surface tokens on everything that must stay opaque: menus,
-  popovers, sheets, toasts, the composer box, cards, terminals, editors, diff canvases, status
-  rings, overlays that cover other content, and fades. Several call sites append alpha hex to
+  popovers, sheets, toasts, the composer box, cards, terminals, editors, diff canvases, and
+  overlays that cover other content. Several call sites append alpha hex to
   surface tokens or use them as text colors, so those tokens never carry alpha.
-- A fade that dissolves a page's own content into that page's background (the desktop sidebar's
-  top scroll edge) uses the page's canvas token, not its surface token. The surface color is
-  opaque, so over art it draws a dark band; the canvas color is transparent then, and the fade
-  draws nothing.
+- Never dissolve content into a page by painting the page's color over it. Over art that paint is
+  a patch with a hard edge. Let the content itself turn transparent: `ContentFade`
+  (`components/ui/content-fade/`) wraps a small horizontal scroller and fades its ends, with a
+  mask on web and iOS and the scroll view's own `fadingEdgeLength` on Android. A mask is redrawn
+  with the content, so do not put one over the chat or another long list; there, a fade painted
+  in the canvas token draws nothing over art (the desktop sidebar's top scroll edge).
+- The phone's header and the find bar over a chat cut the chat off at their edge while art is
+  behind it (`useArtBehindContent()`), instead of covering it. The chat keeps its size and insets,
+  so nothing jumps when the art loads after the chat. The box that cuts is a native view from the
+  start (`collapsable={false}`): one that becomes a view takes its children out of the window and
+  back, and a text box in it loses its focus. On Android the chat's own scroll view also
+  fades its top edge below the header: `fadingEdgeLength` on the list, placed by
+  `isPaddingOffsetRequired` in `modules/paseo-scroll`.
+- A ring or badge that cuts itself out of an icon names the surface it stands on
+  (`styles/surface-backdrop.ts`). Straight on a page or the sidebar that is `canvas` or
+  `canvasSidebar`, so the cut-out is empty over art. A dot's ring comes from `knockoutRing`: a
+  transparent border alone would show the dot's fill and make the dot bigger. Do not compare a
+  theme color with `"transparent"` to find out whether art is on: on the web it is a CSS variable.
+  In the sidebar, take the surface at rest from `useSidebarSurface()`: the phone's sheet stays
+  solid, and marks on it keep their gap.
+- `EdgeFade` paints, so it belongs only on a box that stays solid with art on, in that box's own
+  color: a message bubble, a fullscreen sheet.
 
 Skin parameters such as the image, blur, and visibility live in the skins store, not in the
 Unistyles theme. `AppearanceStyleBoundary` remounts screens when its key tokens change, so a value
@@ -56,6 +77,11 @@ Paseo caps the art's opacity, so a skin cannot make text unreadable. `computeArt
 the darkest 1% on light themes; pure white or pure black is assumed when the image was not
 measured. Blending is gamma-encoded sRGB, which is how Chromium composites; a linear-light model
 would let too much art through.
+
+Words that stand straight on the art and that he has to read take `foreground`, which has 4.5:1
+in every theme. The pills in the phone's status line do (`useComposerPillLook`); their icons and
+state dots stay at 3:1. Status colors have no floor, so a number in green or red drops its color
+there (`DiffStat` `isPlain`).
 
 Muted text sits at the 3:1 tier on purpose. Paseo's light muted grey is only 4.83:1 on plain
 white, so holding it at 4.5:1 over art left 3–5% of any image visible in light themes. Users who
@@ -125,6 +151,10 @@ capture or press Escape: the art comes back. Without CleanShot, the toast shows 
 at once.
 
 ## QA
+
+`skins/over-picture.browser.test.tsx` draws parts of the app over a flat color and measures the
+pixels: a fade must show the content, the color behind it, or a mix of the two. Add a case there
+for each new fade or cut-out.
 
 Check home, a workspace, settings, sessions, and schedules under a light and a dark theme, at
 desktop and 390 px widths, with a bright skin and with Reduce transparency on. Cold start with the

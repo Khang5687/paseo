@@ -30,7 +30,7 @@ import {
   type SelectFieldOption,
 } from "@/components/ui/select-field";
 import { useToast } from "@/contexts/toast-context";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { queryClient } from "@/data/query-client";
 import { useNoteComposerStore, type NoteDraft } from "@/notes/composer-store";
 import {
@@ -41,6 +41,7 @@ import {
 import type { Note, NoteAnchor, NoteCommandCondition } from "@/notes/model";
 import { reminderDay } from "@/notes/screen/note-row-model";
 import { createNote, deleteNote, editNote, useHostNotes, useNotesStore } from "@/notes/store";
+import { terminalTabLabel } from "@/panels/tab-labels";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -164,18 +165,13 @@ function useAgentOptions(
 
 /** Every terminal on the host, the note's own workspace first. */
 function useTerminalOptions(serverId: string, anchorWorkspaceId: string | undefined) {
-  const { t } = useTranslation();
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
-  const query = useFetchQuery(
+  const query = useHostQuery(
     {
+      serverId,
       queryKey: ["notes-composer-terminals", serverId],
-      enabled: client !== null,
       dataShape: "list",
       staleTimeMs: TERMINALS_STALE_MS,
-      queryFn: async () => {
-        if (!client) throw new Error(t("notes.offline"));
-        return client.listTerminals();
-      },
+      read: (client) => client.listTerminals(),
     },
     queryClient,
   );
@@ -188,11 +184,11 @@ function useTerminalOptions(serverId: string, anchorWorkspaceId: string | undefi
     return list.map((terminal) => ({
       id: terminal.id,
       value: terminal.id,
-      label: terminal.title?.trim() || terminal.name,
+      label: terminalTabLabel(terminal, terminal.id),
       description: terminal.cwd ? shortenPath(terminal.cwd) : undefined,
     }));
   }, [anchorWorkspaceId, query.data]);
-  return { options, loading: client !== null && query.isPending };
+  return { options, loading: query.isLoading };
 }
 
 interface NoteComposerSheetProps {

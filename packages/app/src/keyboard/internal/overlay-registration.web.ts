@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { returnFocusToMessageBox } from "@/keyboard/focus-return";
 import { overlays, type OverlayEntry, type KeyboardInputEvent } from "./overlays";
 import type { ResolvedOverlayRegistration } from "./overlay-contract";
 type WebOverlayKeyHandler = (event: KeyboardInputEvent) => boolean;
@@ -47,6 +48,8 @@ interface WebOverlayEntry {
   getScope: () => HTMLElement | null;
   getKeyHandler: () => WebOverlayKeyHandler;
   restoreFocus: FocusTarget | null;
+  /** No place of its own to go back to: whatever had focus when it opened. */
+  returnsToOpener: boolean;
   openerElement: Element | null;
   manageFocus: boolean;
   initialFocus: "first-control" | "container";
@@ -69,8 +72,17 @@ const activeWebEntries = new Set<WebOverlayEntry>();
 let webOverlayListenersAttached = false;
 let webOverlayFocusCheckQueued = false;
 let isEnforcingWebOverlayFocus = false;
+let isRestoringWebOverlayFocus = false;
 let yieldedExternalModal: ExternalFocusModal | null = null;
 let focusTrapBurst: FocusTrapBurst | null = null;
+
+/**
+ * True while a closing overlay is returning focus to its opener, so hover surfaces can tell
+ * restored focus apart from the user moving onto them.
+ */
+export function isRestoringOverlayFocus(): boolean {
+  return isRestoringWebOverlayFocus;
+}
 
 interface RemoveWebOverlayOptions {
   restoreFocus?: boolean;
@@ -180,11 +192,32 @@ function recordFocusTrapAttempt(entry: WebOverlayEntry): void {
   }, 0);
 }
 
-function enforceFocusWithinOverlay(entry: WebOverlayEntry, scope: HTMLElement): void {
+/**
+ * Puts focus back on the tab stop that lost it, or else where the overlay opens it. Only a tab
+ * stop goes back: the dialog card takes focus from a click on its text, and returning focus to it
+ * would undo every Shift+Tab out of it.
+ */
+function focusWithinScope(
+  entry: WebOverlayEntry,
+  scope: HTMLElement,
+  lostFrom: EventTarget | null,
+): void {
+  if (lostFrom instanceof HTMLElement && getTabStops(scope).includes(lostFrom)) {
+    lostFrom.focus();
+    if (document.activeElement === lostFrom) return;
+  }
+  if (entry.initialFocus === "container") scope.focus();
+  else focusFirstElement(scope);
+}
+
+function enforceFocusWithinOverlay(
+  entry: WebOverlayEntry,
+  scope: HTMLElement,
+  lostFrom: EventTarget | null = null,
+): void {
   isEnforcingWebOverlayFocus = true;
   try {
-    if (entry.initialFocus === "container") scope.focus();
-    else focusFirstElement(scope);
+    focusWithinScope(entry, scope, lostFrom);
   } finally {
     isEnforcingWebOverlayFocus = false;
   }
@@ -213,6 +246,7 @@ function handleWebOverlayFocus(event: FocusEvent): void {
   }
   if (shouldYieldWebOverlayFocus(top, event.target) || webOverlayFocusCheckQueued) return;
 
+  const lostFrom = event.relatedTarget;
   // React can autofocus a child before its parent scope ref attaches. Defer
   // enforcement until the commit finishes so a newly mounted higher overlay
   // can register without the previous scope stealing the requested focus.
@@ -230,7 +264,7 @@ function handleWebOverlayFocus(event: FocusEvent): void {
       }
       if (shouldYieldWebOverlayFocus(currentTop, document.activeElement)) return;
       recordFocusTrapAttempt(currentTop);
-      enforceFocusWithinOverlay(currentTop, currentScope);
+      enforceFocusWithinOverlay(currentTop, currentScope, lostFrom);
     } finally {
       webOverlayFocusCheckQueued = false;
     }
@@ -334,24 +368,31 @@ function addWebOverlay(entry: WebOverlayEntry): (options?: RemoveWebOverlayOptio
       topAfterRemove = overlays.getTop();
       detachWebOverlayListeners();
     }
-    if (
-      !entry.manageFocus ||
-      options?.restoreFocus === false ||
-      !entry.restoreFocus ||
-      !canRestoreFocusTo(entry.restoreFocus)
-    ) {
-      return;
-    }
+    if (!entry.manageFocus || options?.restoreFocus === false || !entry.restoreFocus) return;
 
     const target = entry.restoreFocus;
     const restore = () => {
       if (
-        overlays.getTop() === topAfterRemove &&
-        shouldRestoreFocusAfterRemoval(removedScope, entry.openerElement, activeAtRemove) &&
-        canRestoreFocusTo(target)
+        overlays.getTop() !== topAfterRemove ||
+        !shouldRestoreFocusAfterRemoval(removedScope, entry.openerElement, activeAtRemove)
       ) {
-        target.focus();
+        return;
       }
+      if (canRestoreFocusTo(target)) {
+        isRestoringWebOverlayFocus = true;
+        try {
+          target.focus();
+        } finally {
+          isRestoringWebOverlayFocus = false;
+        }
+      }
+      // An overlay that names its own place, such as a menu and its trigger, goes nowhere else.
+      if (!entry.returnsToOpener) return;
+      // The opener may be gone, such as the menu row that opened a dialog. The closing overlay can
+      // stay for its animation, so the keyboard has to leave it now.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && removedScope?.contains(active)) active.blur();
+      returnFocusToMessageBox(() => !overlays.hasActive());
     };
 
     if (options?.deferFocusRestore) {
@@ -383,6 +424,7 @@ export function useOverlayKeys({
   const keysRef = useRef(keys);
   keysRef.current = keys;
   const layerRef = useRef(layer);
+  const returnsToOpener = preferredRestoreFocusRef === undefined;
   const keyHandlerRef = useRef(onKeyDown);
   const capturedFocusRef = useRef<Pick<WebOverlayEntry, "restoreFocus" | "openerElement"> | null>(
     null,
@@ -440,12 +482,13 @@ export function useOverlayKeys({
       getKeyHandler: () => keyHandlerRef.current,
       restoreFocus: capturedFocusRef.current?.restoreFocus ?? null,
       openerElement: capturedFocusRef.current?.openerElement ?? null,
+      returnsToOpener,
       manageFocus,
       initialFocus,
     };
     removeEntryRef.current = addWebOverlay(entry);
     registeredRef.current = true;
-  }, [initialFocus, manageFocus]);
+  }, [initialFocus, manageFocus, returnsToOpener]);
 
   const setScope = useCallback(
     (node: unknown) => {

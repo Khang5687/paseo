@@ -117,6 +117,25 @@ export function signArgs(app, identity, requirements = []) {
   return args;
 }
 
+/**
+ * electron-builder's arguments for the Mac app made on Linux. Signing off: it cannot sign there.
+ * The mac icon is an Icon Composer document that only Xcode's actool compiles, so this build uses
+ * the .icns made from it.
+ */
+export function macBundleArgs(configFile) {
+  return [
+    "--config",
+    configFile,
+    "--mac",
+    "--dir",
+    "--arm64",
+    "-c.mac.identity=null",
+    "-c.mac.hardenedRuntime=false",
+    "-c.mac.notarize=false",
+    "-c.mac.icon=assets/icon.icns",
+  ];
+}
+
 /** A string value from an XML Info.plist; electron-builder writes them as XML. */
 export function bundleString(plistXml, key) {
   const match = new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`).exec(plistXml);

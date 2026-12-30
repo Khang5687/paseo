@@ -21,12 +21,16 @@ export function waitingChatTarget(chat: NeedsYouChat): BoardChatTarget | null {
 }
 
 /** The round's two sides as the board shows them, and the bookkeeping that keeps the chat side on the chat in focus. */
-export function useBoardRound(chats: readonly NeedsYouChat[]): BoardRound & {
+export function useBoardRound(
+  chats: readonly NeedsYouChat[],
+  /** The wide board always shows a chat, and runs its commands beside it. */
+  wide: boolean,
+): BoardRound & {
   /** Nothing waits and no chat is open: the big area shows its clock. */
   idle: boolean;
 } {
   const focusKey = useBoardPlace((state) => state.focusKey);
-  const open = useBoardPlace((state) => state.chatOpen);
+  const open = useBoardPlace((state) => state.chatOpen) || wide;
   const shown = useBoardPlace((state) => state.chatShown);
   // `chats` is rebuilt on every session change, so a chat's agents are read fresh each time.
   const resolved = useMemo(
@@ -35,7 +39,9 @@ export function useBoardRound(chats: readonly NeedsYouChat[]): BoardRound & {
   );
   const { side, held } = resolved;
   // The lists, logs and runs take the whole big area; Close brings the chat side back.
-  const showsRound = useBoardPlace((state) => state.view.kind === "round");
+  const showsRound = useBoardPlace(
+    ({ view }) => view.kind === "round" || (wide && view.kind === "todo"),
+  );
   useEffect(() => {
     if (side && !held && !sameChatTarget(side, useBoardPlace.getState().chatShown)) {
       followBoardChat(side);

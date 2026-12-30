@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, renderHook } from "@testing-library/react";
+import { array, assert as assertProperty, constantFrom, property } from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBoxKeyboard } from "./use-box-keyboard";
 
@@ -49,6 +50,52 @@ beforeEach(() => {
   phone.hidden.clear();
 });
 afterEach(() => vi.useRealTimers());
+
+const taps = array(constantFrom("pin", "photo", "answer"), { minLength: 1, maxLength: 8 });
+
+it("rule: the keyboard is up while he types, and goes when the note box closes", () => {
+  assertProperty(
+    property(taps, (steps) => {
+      phone.focus = null;
+      phone.keyboard = false;
+      phone.hidden.clear();
+      const editor = openEditor();
+      act(() => vi.runAllTimers());
+      let pins = 0;
+      let open = false;
+      let typesIn: string | null = null;
+      for (const step of steps) {
+        if (step === "pin") {
+          pins += 1;
+          open = true;
+          typesIn = `note ${pins}`;
+          type(typesIn);
+          editor.rerender(`note-${pins}`);
+        } else if (step === "answer") {
+          // The answer beside the editor takes the focus itself, and the note closes for it.
+          typesIn = "answer";
+          type(typesIn);
+          if (open) act(() => editor.result.current.onGaveUpFocus());
+          open = false;
+          editor.rerender(null);
+        } else if (open) {
+          open = false;
+          typesIn = null;
+          editor.rerender(null);
+          // Android hands the focus of the closed box to the message box underneath.
+          act(() => vi.advanceTimersByTime(60));
+          type("message box");
+        }
+        act(() => vi.runAllTimers());
+        expect({ keyboard: phone.keyboard, focus: phone.focus }).toEqual({
+          keyboard: typesIn !== null,
+          focus: typesIn,
+        });
+      }
+      editor.unmount();
+    }),
+  );
+});
 
 describe("useBoxKeyboard", () => {
   it("takes the keyboard from the message box it opens over", () => {

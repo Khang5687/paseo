@@ -1,0 +1,43 @@
+{
+  "pr": 755,
+  "title": "test: bring the tests nobody ran back in line with the app",
+  "tests": [
+    "packages/server/src/server/agent/agent-mcp.e2e.test.ts",
+    "packages/server/src/server/agent/archive-discovery.e2e.test.ts",
+    "packages/server/src/server/agent/mcp-parity.e2e.test.ts",
+    "packages/server/src/server/agent/mcp-token-auth.e2e.test.ts",
+    "packages/server/src/server/daemon-client.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/agent-basics.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/agent-operations.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/terminal.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/wait-for-idle.e2e.test.ts",
+    "packages/server/src/server/owned-subscriptions-client.e2e.test.ts",
+    "packages/server/src/server/plugins/connection-demand.e2e.test.ts",
+    "packages/server/src/server/workspace-archive/workspace-archive-safety.e2e.test.ts",
+    "packages/server/src/server/workspace-same-cwd-isolation.e2e.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/add-changed-file-to-chat.spec.ts",
+    "packages/app/e2e/browser/appearance-theme-picker.spec.ts",
+    "packages/app/e2e/browser/archive-finished-subagents.spec.ts",
+    "packages/app/e2e/browser/archive-tab.spec.ts",
+    "packages/app/e2e/browser/assistant-file-link-tooltip.spec.ts",
+    "packages/app/e2e/browser/assistant-selection-copy.spec.ts",
+    "packages/app/e2e/browser/compact-workspace-sheet.spec.ts",
+    "packages/app/e2e/browser/dictation-save-recording.spec.ts",
+    "packages/app/e2e/browser/diff-syntax-highlight.spec.ts",
+    "packages/app/e2e/browser/plan-card-markdown.spec.ts",
+    "packages/app/e2e/browser/plugin-file-panel-examples.spec.ts",
+    "packages/app/e2e/browser/plugin-file-panels.spec.ts",
+    "packages/app/e2e/browser/plugin-management-and-hosts.spec.ts",
+    "packages/app/e2e/browser/project-status-badge.spec.ts",
+    "packages/app/e2e/browser/question-prompt-pagination.spec.ts",
+    "packages/app/e2e/browser/routed-host-frame-compression.spec.ts",
+    "packages/app/e2e/browser/save-before-archive.spec.ts",
+    "packages/app/e2e/browser/subagent-origin-pane.spec.ts",
+    "packages/app/e2e/browser/terminal-protocol-query.spec.ts",
+    "packages/app/e2e/browser/turn-collapse.spec.ts",
+    "packages/app/e2e/browser/user-message-preview.spec.ts",
+    "packages/app/e2e/browser/workspace-models-and-navigation.spec.ts"
+  ]
+}

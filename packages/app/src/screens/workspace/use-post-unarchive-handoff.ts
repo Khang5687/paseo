@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
-  createPostUnarchiveRevealHolds,
-  type PostUnarchiveRevealHolds,
-  usePostUnarchiveRevealHeld,
-} from "@/screens/workspace/post-unarchive-reveal-holds";
-import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
+  selectAgentTimelineState,
+  useSessionStore,
+  useSessionStreamStore,
+} from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { WorkspaceRef } from "@/workspace/ref";
 import type { WorkspaceRouteState } from "@/screens/workspace/workspace-route-state";
@@ -107,7 +106,6 @@ export function resolvePostUnarchiveDisplayedRouteState(input: {
   visibleAgentsTimelineSynced: boolean;
   visibleAgentsVisibilityStatus: ViewedTimelineStatus;
   visibleAgentsLoadingOlder: boolean;
-  isRevealHeld: boolean;
   routeState: WorkspaceRouteState;
 }): {
   displayedRouteState: WorkspaceRouteState;
@@ -126,7 +124,6 @@ export function resolvePostUnarchiveDisplayedRouteState(input: {
     visibleAgentsTimelineSynced,
     visibleAgentsVisibilityStatus,
     visibleAgentsLoadingOlder,
-    isRevealHeld,
     routeState,
   } = input;
   const isUnarchivingNow =
@@ -146,7 +143,6 @@ export function resolvePostUnarchiveDisplayedRouteState(input: {
   const isHandoffReadyToMount = hasReconciledTabs && areVisibleAgentsReadyToMount;
   const isHandoffReadyToRelease =
     isHandoffReadyToMount &&
-    !isRevealHeld &&
     (visibleAgentsVisibilityStatus === "error" || !visibleAgentsLoadingOlder);
   return {
     displayedRouteState: isWaitingForHandoffReveal ? handoff.archivedState : routeState,
@@ -158,8 +154,8 @@ export function resolvePostUnarchiveDisplayedRouteState(input: {
 
 /**
  * Holds the `Unarchiving...` recovery gate across the brief handoff after the daemon marks
- * a workspace active while tabs reconcile, tab labels measure, and visible agent panes'
- * timelines catch up, so the UI cuts in one frame from `Unarchiving...` to the settled workspace.
+ * a workspace active while tabs reconcile and visible agent panes' timelines catch up,
+ * so the UI cuts in one frame from `Unarchiving...` to the settled workspace.
  */
 export function usePostUnarchiveWorkspaceRouteState(input: {
   workspace: WorkspaceRef;
@@ -175,7 +171,6 @@ export function usePostUnarchiveWorkspaceRouteState(input: {
   paneFocusSuspended: boolean;
 }): {
   displayedRouteState: WorkspaceRouteState;
-  revealHolds: PostUnarchiveRevealHolds;
   isHoldingHandoff: boolean;
   isPaneRouteFocused: boolean;
   effectivePaneFocusSuspended: boolean;
@@ -197,8 +192,6 @@ export function usePostUnarchiveWorkspaceRouteState(input: {
   const { serverId, key: workspaceKey } = workspace;
   const [handoff, setHandoff] = useState<PostUnarchiveHandoffState | null>(null);
   const [mountedHandoff, setMountedHandoff] = useState<PostUnarchiveHandoffState | null>(null);
-  const [revealHolds] = useState(createPostUnarchiveRevealHolds);
-  const isRevealHeld = usePostUnarchiveRevealHeld(revealHolds);
 
   const reconciledHandoff = nextPostUnarchiveHandoff({
     current: handoff,
@@ -235,7 +228,7 @@ export function usePostUnarchiveWorkspaceRouteState(input: {
   const viewedTimelineSync = useSessionStore(
     (state) => state.sessions[serverId]?.viewedTimelineSync ?? null,
   );
-  const visibleAgentsTimelineSynced = useSessionStore((state) => {
+  const visibleAgentsTimelineSynced = useSessionStreamStore((state) => {
     if (visibleAgentIds.length === 0) return true;
     const session = state.sessions[serverId];
     return visibleAgentIds.every(
@@ -283,7 +276,6 @@ export function usePostUnarchiveWorkspaceRouteState(input: {
     visibleAgentsTimelineSynced,
     visibleAgentsVisibilityStatus,
     visibleAgentsLoadingOlder,
-    isRevealHeld,
     routeState,
   });
 
@@ -299,8 +291,7 @@ export function usePostUnarchiveWorkspaceRouteState(input: {
   useEffect(() => {
     if (!isWaitingForHandoffReveal) return;
     if (isHandoffReadyToRelease) {
-      // Chrome that waits on its own layout (tab label measurement) holds the reveal explicitly.
-      // The frames let stream row ResizeObservers commit and any underfilled history fetch start.
+      // Let stream row ResizeObservers commit and any underfilled history fetch start before reveal.
       return scheduleAnimationFrames(POST_UNARCHIVE_LAYOUT_SETTLE_FRAMES, () => {
         setHandoff(null);
       });
@@ -313,7 +304,6 @@ export function usePostUnarchiveWorkspaceRouteState(input: {
 
   return {
     displayedRouteState,
-    revealHolds,
     isHoldingHandoff: isMountedBehindOverlay,
     isPaneRouteFocused: isRouteFocused && !isMountedBehindOverlay,
     effectivePaneFocusSuspended: paneFocusSuspended || isMountedBehindOverlay,

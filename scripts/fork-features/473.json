@@ -1,0 +1,5 @@
+{
+  "pr": 473,
+  "title": "fix(app): a board timer's seconds wait for its new minute",
+  "tests": ["packages/app/src/control-board/ticks.browser.test.tsx"]
+}

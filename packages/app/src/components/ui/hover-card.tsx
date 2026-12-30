@@ -1,4 +1,8 @@
-import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
+import {
+  isRestoringOverlayFocus,
+  useOverlayRegistration,
+  type KeyboardInputEvent,
+} from "@/keyboard";
 import {
   createContext,
   useCallback,
@@ -240,6 +244,9 @@ function PointerHoverCard({
     const trigger = triggerRef.current as unknown as HTMLElement | null;
     if (!trigger) return;
     const focusEntered = (event: FocusEvent) => {
+      // Closing an unmounted overlay restores focus on a microtask, after passive effects have
+      // re-attached this listener. Restored focus is not the user moving onto the trigger.
+      if (isRestoringOverlayFocus()) return;
       const target = event.target as Element;
       keyboardFocusedRef.current = target.matches(":focus-visible");
       if (trigger.contains(target)) {
@@ -301,7 +308,9 @@ function PointerHoverCard({
       const { left, right } = trigger.getBoundingClientRect();
       const panes = wideAncestorLefts(trigger);
       observer = new IntersectionObserver(
-        ([entry]) => {
+        (entries) => {
+          // A busy page hands over every place it saw at once; only the last one counts.
+          const entry = entries.at(-1);
           if (!entry || Math.abs(entry.boundingClientRect.left - left) <= 1) return;
           const paneMoved = panes.some(
             (pane) => Math.abs(pane.node.getBoundingClientRect().left - pane.left) > 1,

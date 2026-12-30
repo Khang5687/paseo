@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  lorem,
+  option,
+  record,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { StateStorage } from "zustand/middleware";
 import type { ComposerAttachment, UserComposerAttachment } from "@/attachments/types";
@@ -115,6 +124,35 @@ function workspaceReviewAttachment(): Extract<ComposerAttachment, { kind: "revie
     },
   };
 }
+
+const newChatForms = uniqueArray(
+  record({
+    serverId: constantFrom("omen", "mac"),
+    sourceDirectory: option(constantFrom("/repo/paseo", "/repo/fretz", "/repo/paseo/app"), {
+      nil: undefined,
+    }),
+    words: lorem({ maxCount: 5 }),
+  }),
+  // Without a project the form is the same one on every host.
+  { selector: (form) => (form.sourceDirectory ? `${form.serverId} ${form.sourceDirectory}` : "") },
+);
+
+it("rule: each project keeps its own unsent words in New chat, also after an update of the app", async () => {
+  await assertProperty(
+    asyncProperty(newChatForms, async (forms) => {
+      const drafts: Record<string, DraftRecord> = {};
+      for (const form of forms)
+        drafts[buildNewWorkspaceDraftKey(form)] = activeDraft(form.words, 1);
+      const migrated = await migratePersistedState(
+        { drafts, createModalDraft: null },
+        { migrateLegacyImages: passThroughMigrateLegacyImages, nowMs: 2 },
+      );
+      for (const form of forms) {
+        expect(migrated.drafts[buildNewWorkspaceDraftKey(form)]?.input.text).toBe(form.words);
+      }
+    }),
+  );
+});
 
 describe("draft-store migration", () => {
   it("keeps a supported legacy draft for migration", async () => {

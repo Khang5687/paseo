@@ -128,7 +128,7 @@ function run() {
   return 0;
 }
 
-/** Tomorrow's new worktrees start from tonight's code. */
+/** The spares also follow their base by day, when the build host has that unit installed. */
 function refreshSpares() {
   const made = spawnSync("nice", ["-n", "19", "node", "scripts/fork-worktree.mjs", "spare"], {
     cwd: mainCheckout,

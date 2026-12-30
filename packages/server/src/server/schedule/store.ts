@@ -4,11 +4,14 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Logger } from "pino";
 import {
   StoredScheduleSchema,
+  type ScheduleSummary,
   type ScheduleTarget,
   type StoredSchedule,
 } from "@getpaseo/protocol/schedule/types";
+
 import { isPathInsideRoot } from "../../utils/path.js";
 import { writeJsonFileAtomic } from "../atomic-file.js";
+import { summarizeSchedule } from "./summary.js";
 
 const SCHEDULE_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
@@ -260,6 +263,18 @@ export class ScheduleStore {
       }
     }
     return schedules.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  }
+
+  /** Lists live (`active` and `paused`) agent heartbeats without cloning completed history or runs. */
+  async listLiveAgentHeartbeats(): Promise<ScheduleSummary[]> {
+    await this.ensureLoaded();
+    const heartbeats: ScheduleSummary[] = [];
+    for (const schedule of this.schedules.values()) {
+      if (schedule.target.type === "agent" && schedule.status !== "completed") {
+        heartbeats.push(structuredClone(summarizeSchedule(schedule)));
+      }
+    }
+    return heartbeats;
   }
 
   async get(id: string): Promise<StoredSchedule | null> {

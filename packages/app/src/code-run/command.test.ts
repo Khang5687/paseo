@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { formatRunDuration } from "@getpaseo/protocol/command-run";
+import { array, assert as assertProperty, constantFrom, nat, option, property } from "fast-check";
+import { describe, expect, it, test } from "vitest";
 import {
   buildRunInput,
   commandRisk,
-  formatRunDuration,
   formatRunReport,
   readRunOutput,
   readRunPrompt,
@@ -11,6 +12,50 @@ import {
 } from "./command";
 
 const NONCE = "paseo-run-abc123";
+
+const screenRow = constantFrom(
+  "",
+  "",
+  "   ",
+  "CPU[|||  12%]",
+  "  1 top",
+  "~",
+  "Bảng điều khiển",
+  "$ npm test",
+);
+const askedRow = constantFrom(
+  { row: "[sudo] password for k:", asks: "password" },
+  { row: "Enter passphrase for key '/home/k/.ssh/id':", asks: "password" },
+  { row: "Continue? [y/N]", asks: "confirm" },
+);
+
+test("rule: a program that fills the terminal shows its screen in the Run card, and what it asks", () => {
+  assertProperty(
+    property(
+      array(screenRow, { minLength: 1, maxLength: 20 }),
+      option(askedRow),
+      option(constantFrom('[chain] 0:sudo*  "omen" 06:12', "F1Help  F10Quit")),
+      nat(20),
+      (rows, asked, bar, gap) => {
+        // tmux keeps its bar on the last row, far under the words.
+        const drawn = [...rows, ...(asked ? [asked.row] : []), ...Array<string>(gap).fill("")];
+        const lines = bar ? [...drawn, bar] : drawn;
+        const seen = lines.filter((line) => line.trim() !== "");
+        const run = readRunOutput({ lines, nonce: NONCE, complete: true, settled: true });
+
+        expect(run.exitCode).toBeNull();
+        expect(run.lines.filter((line) => line.trim() !== "")).toEqual(seen);
+        expect(run.screen).toBe(seen.length > 0);
+        // The card shows its last lines, so a long gap would push the words out of it.
+        const gaps = run.lines.filter(
+          (line, index) => line.trim() === "" && !run.lines[index + 1]?.trim(),
+        );
+        expect(gaps).toEqual([]);
+        if (asked) expect(readRunPrompt(run.lines, run.screen)?.kind).toBe(asked.asks);
+      },
+    ),
+  );
+});
 
 describe("shellFenceCommand", () => {
   it("runs only shell fence languages", () => {
@@ -42,20 +87,26 @@ describe("shellFenceCommand", () => {
 
 describe("buildRunInput", () => {
   it("groups the block so stdin readers cannot consume the status line", () => {
-    expect(buildRunInput("sudo true\necho ok", NONCE)).toBe(
-      [
-        `: ${NONCE}; setopt interactive_comments 2>/dev/null`,
-        `{ printf '[start %s] %s\\n' "$(date +%s)" ${NONCE}`,
-        "sudo true",
-        "echo ok",
-        `}; printf '\\n[exit %s %s] %s\\n' "$?" "$(date +%s)" ${NONCE}`,
-        "",
-      ].join("\r"),
-    );
+    const typed = buildRunInput("sudo true\necho ok", NONCE, "sudo true").split("\r");
+    expect(typed.map((line) => line.split(" ")[0])).toEqual([":", "{", "sudo", "echo", "};", ""]);
+    expect(typed.at(-2)).toBe(`}; _paseo_precmd_run ${NONCE}`);
   });
 });
 
 describe("readRunOutput", () => {
+  it("shows nothing while the shell still echoes the typed wrapper", () => {
+    const lines = [
+      `$ : ${NONCE}; setopt interactive_comments 2>/dev/null`,
+      `$ { _paseo_precmd_run() { printf '[exit]' ${NONCE}; }`,
+      "> npm test",
+    ];
+    expect(readRunOutput({ lines, nonce: NONCE, complete: true, settled: true })).toEqual({
+      lines: [],
+      exitCode: null,
+      durationSeconds: null,
+      screen: false,
+    });
+  });
   const screen = [
     `me@host app % : ${NONCE}; setopt interactive_comments 2>/dev/null`,
     `me@host app % { printf '[start %s] %s\\n' "$(date +%s)" ${NONCE}`,
@@ -204,7 +255,32 @@ describe("resolveRunPrompt", () => {
       sudo: true,
       named: true,
     });
-    expect(resolve(["2FA key:"], undefined)).toBeNull();
+    expect(resolve(["What is your name?"], undefined)).toBeNull();
+  });
+
+  it("masks a question that says its answer is hidden or names a secret when the pty cannot tell", () => {
+    const masked = { kind: "password", sudo: false, named: false };
+    for (const line of [
+      "Paste that password (hidden):",
+      "Google client secret (hidden):",
+      "Paste the address (hidden): ",
+      "Copy it from Bitwarden again and paste it once more (hidden):",
+      "ElevenLabs API key:",
+      "2FA key:",
+      "Paste your token (it will not be shown) >",
+    ])
+      expect(resolve([line], undefined), line).toEqual(masked);
+  });
+
+  it("keeps ordinary lines that mention a secret visible", () => {
+    for (const line of [
+      "password saved root-only in /etc/offsite-backup/restic-password; both pastes match",
+      "Google client ID (ends .apps.googleusercontent.com):",
+      "Address of the SECOND Google account (the one with the 5 TB plan):",
+      "3 hidden files skipped",
+    ])
+      expect(resolve([line], undefined), line).toBeNull();
+    expect(resolve(["Overwrite the token? [y/N]:"], undefined)).toEqual({ kind: "confirm" });
   });
 });
 

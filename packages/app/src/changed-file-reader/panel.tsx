@@ -44,12 +44,10 @@ export function ChangedFileReader({ workspace, path }: { workspace: WorkspaceRef
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
+const styles = StyleSheet.create({
   container: {
     flex: 1,
     minWidth: 0,
     minHeight: 0,
-    borderLeftWidth: theme.borderWidth[1],
-    borderLeftColor: theme.colors.border,
   },
-}));
+});

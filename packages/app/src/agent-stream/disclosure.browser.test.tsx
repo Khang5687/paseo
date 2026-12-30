@@ -98,8 +98,8 @@ describe("timeline disclosures hold their row", () => {
     expect(view().getByRole("button", { name: "Show more" })).toBeTruthy();
 
     expect(holds).toEqual([
-      // Show more sits under the text it opens.
-      { rowId: "message-1", triggerEdge: "bottom", appliedBefore: false },
+      // He reads on from the lines above Show more, and closes the message from its end.
+      { rowId: "message-1", triggerEdge: "top", appliedBefore: false },
       { rowId: "message-1", triggerEdge: "bottom", appliedBefore: true },
     ]);
   });
@@ -141,6 +141,57 @@ describe("timeline disclosures hold their row", () => {
 
     act(() => header().click());
     expect(isExpanded()).toBe(true);
+  });
+});
+
+function ignoreToggle() {}
+
+// A scale or rotate transform stops GPUI compositing the timeline's scroll layer, so a disclosure
+// chevron takes its size and direction from the icon.
+describe("disclosure chevrons", () => {
+  const chevrons = () =>
+    Array.from(container.querySelectorAll('[data-icon^="Chevron"]'), (icon) => ({
+      icon: icon.getAttribute("data-icon"),
+      size: Number(icon.getAttribute("size")),
+    }));
+  const transformed = () =>
+    Array.from(container.querySelectorAll("*")).filter(
+      (element) => getComputedStyle(element).transform !== "none",
+    );
+  it("points a tool badge chevron right on hover and down when expanded", async () => {
+    const renderBadge = (isExpanded: boolean) =>
+      act(() =>
+        root.render(
+          <ExpandableBadge label="Read" isExpanded={isExpanded} onToggle={ignoreToggle} />,
+        ),
+      );
+
+    renderBadge(false);
+    expect(chevrons()).toEqual([]);
+
+    await page.getByRole("button", { name: "Read", exact: true }).hover();
+    expect(chevrons()).toEqual([{ icon: "ChevronRight", size: 15.6 }]);
+    expect(transformed()).toEqual([]);
+
+    renderBadge(true);
+    expect(chevrons()).toEqual([{ icon: "ChevronDown", size: 15.6 }]);
+    expect(transformed()).toEqual([]);
+  });
+
+  it("points a plan card chevron down while expanded and right once collapsed", () => {
+    act(() =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <PlanCard title="Plan" text="Step one" outcome="pending" />
+        </QueryClientProvider>,
+      ),
+    );
+    expect(chevrons()).toEqual([{ icon: "ChevronDown", size: 16 }]);
+    expect(transformed()).toEqual([]);
+
+    act(() => view().getByRole("button", { name: "Plan" }).click());
+    expect(chevrons()).toEqual([{ icon: "ChevronRight", size: 16 }]);
+    expect(transformed()).toEqual([]);
   });
 });
 

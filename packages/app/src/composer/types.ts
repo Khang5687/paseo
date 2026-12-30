@@ -15,6 +15,11 @@ export interface MessagePayload {
    * chat, wrap it in the spoken-input tag so the agent knows words may be misheard.
    */
   spoken?: boolean;
+  /**
+   * The text once the phone's keyboard has handed over its last letter. The message shows at once;
+   * what goes to the host waits for this.
+   */
+  finalText?: Promise<string>;
 }
 
 /**
@@ -25,5 +30,9 @@ export interface MessagePayload {
 export interface TextReplacement {
   kind: "initial" | "hydrated" | "replace" | "remote";
   key: string;
+  /** The draft the text belongs to. The editor never carries one draft's input into another. */
+  documentKey: string;
   text: string;
+  /** The text came in above his own, so the caret stays where it was in his words. */
+  isAboveCaret?: boolean;
 }

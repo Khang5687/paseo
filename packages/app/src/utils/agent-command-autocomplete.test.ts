@@ -1,3 +1,12 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  nat,
+  property,
+  record,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -10,8 +19,23 @@ import {
   filterInlineSkillCommandEntries,
   filterSlashArgumentChoices,
   findActiveSlashArgument,
-  findActiveSlashCommand,
 } from "./agent-command-autocomplete";
+
+it("rule: the start of a command's name or of any alias finds it in the / menu", () => {
+  const word = constantFrom("compact", "goal", "c", "skill:đọc", "quit", "new-chat", "⚡", "x2");
+  const command = record({ name: word, aliases: array(word, { maxLength: 3 }) });
+  const commands = uniqueArray(command, { selector: ({ name }) => name, minLength: 1 });
+  assertProperty(
+    property(commands, nat(), nat(), nat(), (offered, whichCommand, whichWord, length) => {
+      const { name, aliases } = offered[whichCommand % offered.length];
+      const letters = [...[name, ...aliases][whichWord % (aliases.length + 1)]];
+      const typed = letters.slice(0, 1 + (length % letters.length)).join("");
+      const entries = offered.map((entry) => ({ source: "provider" as const, command: entry }));
+      const listed = filterAndRankCommandAutocompleteEntries(entries, typed);
+      expect(listed.map((entry) => entry.command.name)).toContain(name);
+    }),
+  );
+});
 
 describe("filterAndRankCommandAutocompleteEntries", () => {
   const entries = [
@@ -83,56 +107,6 @@ describe("filterAndRankCommandAutocompleteEntries on an empty query", () => {
     expect(
       filterAndRankCommandAutocompleteEntries(clientOnly, "ex").map((entry) => entry.command.name),
     ).toEqual(["exit"]);
-  });
-});
-
-describe("findActiveSlashCommand", () => {
-  it("detects a slash command token in the middle of the prompt", () => {
-    const text = "use /tas before implementation";
-
-    expect(
-      findActiveSlashCommand({
-        text,
-        cursorIndex: "use /tas".length,
-      }),
-    ).toEqual({
-      start: 4,
-      end: "use /tas".length,
-      query: "tas",
-      position: "inline",
-    });
-  });
-
-  it("classifies a slash command token at the prompt start", () => {
-    expect(
-      findActiveSlashCommand({
-        text: "/rew",
-        cursorIndex: "/rew".length,
-      }),
-    ).toEqual({
-      start: 0,
-      end: "/rew".length,
-      query: "rew",
-      position: "start",
-    });
-  });
-
-  it("returns null when the cursor is outside the slash token", () => {
-    expect(
-      findActiveSlashCommand({
-        text: "use /taste now",
-        cursorIndex: "use /taste now".length,
-      }),
-    ).toBeNull();
-  });
-
-  it("returns null for slash-delimited paths", () => {
-    expect(
-      findActiveSlashCommand({
-        text: "read /tmp/project",
-        cursorIndex: "read /tmp/project".length,
-      }),
-    ).toBeNull();
   });
 });
 

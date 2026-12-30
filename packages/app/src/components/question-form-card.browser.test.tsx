@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { within } from "@testing-library/dom";
 import type { AgentPermissionDraft, AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { i18n as testI18n } from "@/i18n/i18next";
 import type { PendingPermission } from "@/types/shared";
 import { QuestionFormCard } from "./question-form-card";
@@ -87,8 +88,10 @@ function mountCard(
         <QuestionFormCard
           permission={permission}
           onRespond={onRespond}
-          isResponding={false}
-          responseError={null}
+          isLocked={false}
+          isSending={false}
+          given={null}
+          notice={null}
           onDraftChange={onDraftChange}
         />,
       ),
@@ -284,14 +287,43 @@ describe("QuestionFormCard one-tap answers", () => {
 
     act(() => card.view.getByRole("button", { name: "Dismiss" }).click());
 
-    expect(card.onRespond).toHaveBeenCalledWith({
-      behavior: "deny",
-      message: "Dismissed by user",
-    });
+    expect(card.onRespond).toHaveBeenCalledWith(
+      { behavior: "deny", message: "Dismissed by user" },
+      expect.objectContaining({ action: "dismiss" }),
+    );
   });
 });
 
 describe("QuestionFormCard explicit navigation", () => {
+  it("selects radio and checkbox answers with Enter without submitting", async () => {
+    const card = mountCard(singleSelectQuestion, [multiSelectQuestion]);
+    act(() => card.view.getByRole<HTMLElement>("radio", { name: "Codex" }).focus());
+    await userEvent.keyboard("{Enter}");
+    expect(card.view.getByRole("radio", { name: "Codex" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(card.onRespond).not.toHaveBeenCalled();
+    act(() => card.view.getByRole("button", { name: "Next" }).click());
+    act(() => card.view.getByRole<HTMLElement>("checkbox", { name: "Apple" }).focus());
+    await userEvent.keyboard("{Enter}");
+    act(() => card.view.getByRole<HTMLElement>("checkbox", { name: "Cherry" }).focus());
+    await userEvent.keyboard("{Enter}");
+    expect(card.view.getByRole("checkbox", { name: "Apple" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(card.view.getByRole("checkbox", { name: "Cherry" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(card.onRespond).not.toHaveBeenCalled();
+    card.submit();
+    expect(card.submittedAnswers()).toEqual({
+      Provider: "Codex",
+      "Which provider?": "Codex",
+      Fruits: "Apple, Cherry",
+      "Which fruits do you like?": "Apple, Cherry",
+    });
+  });
+
   it("keeps a picked option visible until Next and submits only on Submit", () => {
     const card = mountCard(singleSelectQuestion, [multiSelectQuestion]);
     card.check("Codex");

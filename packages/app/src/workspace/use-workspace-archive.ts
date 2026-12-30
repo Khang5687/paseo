@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { WorkspaceArchiveWarning } from "@getpaseo/protocol/messages";
 import type { ToastApi } from "@/components/toast-host";
+import { hostAwayText } from "@/hosts/use-say-host-away";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useToast } from "@/contexts/toast-context";
 import {
@@ -121,8 +122,8 @@ async function inspectAndConfirm(
   context: WorkspaceArchiveConfirmContext,
 ): Promise<WarningCheck> {
   const client = getHostRuntimeStore().getClient(request.serverId);
-  if (!client) {
-    request.toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
+  if (!client?.isConnected) {
+    request.toast.error(hostAwayText(i18n.t, request.serverId));
     return null;
   }
   let warnings: WorkspaceArchiveWarning[];
@@ -160,8 +161,8 @@ async function confirmWithClientChecks(
     return confirmed ? { force: false } : null;
   }
   const client = getHostRuntimeStore().getClient(request.serverId);
-  if (!client) {
-    request.toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
+  if (!client?.isConnected) {
+    request.toast.error(hostAwayText(i18n.t, request.serverId));
     return null;
   }
   const risk = await readWorktreeArchiveRisk(client, request.workspaceDirectory).catch(
@@ -199,8 +200,8 @@ async function confirmEveryArchive(
   checkWarnings: CheckArchiveWarnings,
 ): Promise<{ force: boolean } | null> {
   const client = getHostRuntimeStore().getClient(request.serverId);
-  if (!client) {
-    request.toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
+  if (!client?.isConnected) {
+    request.toast.error(hostAwayText(i18n.t, request.serverId));
     return null;
   }
   const step = await checkSaveBeforeArchive({
@@ -235,8 +236,8 @@ async function archiveWorkspaceRecord(
 ): Promise<void> {
   const { serverId, workspaceId, toast } = request;
   const client = getHostRuntimeStore().getClient(serverId);
-  if (!client) {
-    toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
+  if (!client?.isConnected) {
+    toast.error(hostAwayText(i18n.t, serverId));
     return;
   }
   const workspace = { serverId, workspaceId };
@@ -277,6 +278,26 @@ async function archiveWorkspaceRecord(
   } finally {
     request.onSetHiding?.(false);
   }
+}
+
+/** Starts an archive workflow for a workspace outside a per-row hook subscription. */
+export function launchWorkspaceArchive(input: ArchiveWorkspaceInput & { toast: ToastApi }): void {
+  const request: WorkspaceArchiveRequest = {
+    serverId: input.serverId,
+    workspaceId: input.workspaceId,
+    workspaceKind: input.workspaceKind,
+    workspaceDirectory: input.workspaceDirectory,
+    name: input.name,
+    diffStat: input.diffStat,
+    warningLabels: input.warningLabels ?? createWorktreeArchiveWarningLabels(i18n.t),
+    toast: input.toast,
+    onArchiveStarted: input.onArchiveStarted,
+    onSetHiding: input.onSetHiding,
+  };
+  const checkWarnings: CheckArchiveWarnings = supportsWorkspaceArchiveWarnings(input.serverId)
+    ? inspectAndConfirm
+    : confirmWithClientChecks;
+  startWorkspaceArchive(request, (context) => confirmEveryArchive(request, context, checkWarnings));
 }
 
 export function useWorkspaceArchive(
@@ -333,7 +354,7 @@ export function useWorkspaceArchive(
     ) {
       return;
     }
-    const request: WorkspaceArchiveRequest = {
+    launchWorkspaceArchive({
       serverId,
       workspaceId,
       workspaceKind,
@@ -344,13 +365,7 @@ export function useWorkspaceArchive(
       toast,
       onArchiveStarted: (workspace) => onArchiveStartedRef.current?.(workspace),
       onSetHiding,
-    };
-    const checkWarnings: CheckArchiveWarnings = supportsWorkspaceArchiveWarnings(serverId)
-      ? inspectAndConfirm
-      : confirmWithClientChecks;
-    startWorkspaceArchive(request, (context) =>
-      confirmEveryArchive(request, context, checkWarnings),
-    );
+    });
   }, [
     diffStat,
     name,

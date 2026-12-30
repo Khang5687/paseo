@@ -31,7 +31,7 @@ describe("OpenAITTS", () => {
     speechCreateMock.mockReset();
   });
 
-  test("passes configured baseUrl to the OpenAI client", () => {
+  test("passes configured custom baseUrl with org and project isolation", () => {
     const provider = new OpenAITTS(
       { apiKey: "sk-test", baseUrl: "https://speech.example.com/v1" },
       pino({ level: "silent" }),
@@ -41,6 +41,8 @@ describe("OpenAITTS", () => {
     expect(openAiConstructorOptionsMock).toHaveBeenCalledWith({
       apiKey: "sk-test",
       baseURL: "https://speech.example.com/v1",
+      organization: null,
+      project: null,
     });
   });
 
@@ -62,7 +64,10 @@ describe("OpenAITTS", () => {
   test("preserves PCM sample rate from response Content-Type header", async () => {
     const response = createMockSpeechResponse("audio/pcm;rate=44100;channels=1");
     speechCreateMock.mockResolvedValue(response);
-    const provider = new OpenAITTS({ apiKey: "sk-test" }, pino({ level: "silent" }));
+    const provider = new OpenAITTS(
+      { apiKey: "sk-test", baseUrl: "https://speech.example.com/v1" },
+      pino({ level: "silent" }),
+    );
 
     const result = await provider.synthesizeSpeech("hello");
 
@@ -72,7 +77,10 @@ describe("OpenAITTS", () => {
   test("returns plain pcm format when Content-Type has no sample rate", async () => {
     const response = createMockSpeechResponse("audio/pcm");
     speechCreateMock.mockResolvedValue(response);
-    const provider = new OpenAITTS({ apiKey: "sk-test" }, pino({ level: "silent" }));
+    const provider = new OpenAITTS(
+      { apiKey: "sk-test", baseUrl: "https://speech.example.com/v1" },
+      pino({ level: "silent" }),
+    );
 
     const result = await provider.synthesizeSpeech("hello");
 
@@ -83,7 +91,7 @@ describe("OpenAITTS", () => {
     const response = createMockSpeechResponse("audio/mpeg;rate=44100");
     speechCreateMock.mockResolvedValue(response);
     const provider = new OpenAITTS(
-      { apiKey: "sk-test", responseFormat: "mp3" },
+      { apiKey: "sk-test", baseUrl: "https://speech.example.com/v1", responseFormat: "mp3" },
       pino({ level: "silent" }),
     );
 

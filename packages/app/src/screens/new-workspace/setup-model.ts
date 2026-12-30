@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { CheckoutWorktree } from "@getpaseo/protocol/messages";
+import type { FormPreferences } from "@/create-agent-preferences/preferences";
 import { applyMetadataPatch } from "@/composer/draft/metadata";
 import {
   branchNameFromRef,
@@ -75,7 +76,7 @@ export function setupTargetOf(input: Pick<SetupInputs, "serverId" | "placement">
 }
 
 /**
- * What a branch and metadata are chosen for: a project, or No project, on one host. A project id
+ * What an isolation, a branch and metadata are chosen for: a project, or No project, on one host. A project id
  * can repeat across hosts (a remote repository keeps its key everywhere), so the host is part of
  * it. Null while the screen is still resolving, which is not a switch.
  */
@@ -88,6 +89,27 @@ function choiceScopeOf(input: Pick<SetupInputs, "serverId" | "placement">): stri
     case "unset":
       return null;
   }
+}
+
+/** The isolation picked last for this project on this host; Project directory before the first pick. */
+export function rememberedIsolation(
+  preferences: FormPreferences,
+  target: Pick<SetupInputs, "serverId" | "placement">,
+): Isolation {
+  const scope = choiceScopeOf(target);
+  return (scope && preferences.isolationByProject?.[scope]) || "local";
+}
+
+/** The preferences once `isolation` is picked in `target`. */
+export function withRememberedIsolation(
+  preferences: FormPreferences,
+  target: Pick<SetupInputs, "serverId" | "placement">,
+  isolation: Isolation,
+): FormPreferences {
+  const scope = choiceScopeOf(target);
+  if (!scope) return { ...preferences, isolation };
+  const isolationByProject = { ...preferences.isolationByProject, [scope]: isolation };
+  return { ...preferences, isolation, isolationByProject };
 }
 
 export interface SetupCommands {
@@ -127,8 +149,8 @@ export interface NewWorkspaceSetup {
 
 /** What a pick does beyond changing the model, the same for the picker and for a command. */
 export interface SetupEffects {
-  /** Remembers the isolation as the default for the next New workspace screen. */
-  persistIsolation(isolation: Isolation): void;
+  /** Remembers the isolation for the next New workspace screen on the same project and host. */
+  persistIsolation(isolation: Isolation, target: Pick<SetupInputs, "serverId" | "placement">): void;
   /** Keeps the picker's change-request attachment in step with the chosen base. */
   syncBaseAttachment(item: PickerItem): void;
 }
@@ -141,6 +163,37 @@ export function refActionOf(input: {
 }): RefAction {
   const chosen = input.supportsRefActions ? input.refActions[input.kind] : undefined;
   return chosen ?? DEFAULT_REF_ACTION[input.kind];
+}
+
+/**
+ * Where the workspace would be created, as a value that changes whenever a choice moves it. What a
+ * new worktree starts from counts only when one is created.
+ */
+export function placementKeyOf(
+  { refActions, branch }: Pick<SetupState, "refActions" | "branch">,
+  screen: {
+    createsWorktree: boolean;
+    workingDirectory: string | null;
+    /** What a new worktree starts from: the user's pick, else the default. */
+    baseItem: PickerItem | null;
+    supportsRefActions: boolean;
+  },
+): string {
+  if (!screen.createsWorktree) {
+    return JSON.stringify({ directory: screen.workingDirectory });
+  }
+  const { baseItem } = screen;
+  const base =
+    baseItem &&
+    pickerItemToCheckoutRequest(
+      baseItem,
+      refActionOf({
+        refActions,
+        supportsRefActions: screen.supportsRefActions,
+        kind: baseItem.kind,
+      }),
+    );
+  return JSON.stringify({ newWorktreeOf: screen.workingDirectory, base, branch });
 }
 
 /** The worktree that has `branchName` checked out. Git keeps a branch in one worktree at a time. */
@@ -206,7 +259,7 @@ export function createNewWorkspaceSetup(
   };
   const chooseIsolation = (isolation: Isolation) => {
     update({ manualIsolation: isolation, existingWorktreePath: null });
-    effects.persistIsolation(isolation);
+    effects.persistIsolation(isolation, inputs);
   };
   const refActionFor = (kind: RefKind): RefAction =>
     refActionOf({
@@ -234,6 +287,7 @@ export function createNewWorkspaceSetup(
   };
   const commandsFor = (target: SetupTarget): SetupCommands => {
     const unlocked = (): SetupInputs => {
+      // A command from useLayoutEffect on mount after a project or host switch rejects as "moved".
       if (!sameTarget(target)) throw new Error(MOVED_MESSAGE);
       if (inputs.locked) throw new Error(LOCKED_MESSAGE);
       return inputs;
@@ -300,7 +354,12 @@ export function createNewWorkspaceSetup(
       const nextScope = choiceScopeOf(next);
       if (!nextScope) return;
       if (choiceScope && choiceScope !== nextScope) {
-        update({ branch: null, metadata: {}, existingWorktreePath: null });
+        update({
+          manualIsolation: null,
+          branch: null,
+          metadata: {},
+          existingWorktreePath: null,
+        });
       }
       choiceScope = nextScope;
     },

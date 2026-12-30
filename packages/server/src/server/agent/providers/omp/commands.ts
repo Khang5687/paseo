@@ -82,25 +82,27 @@ export type OmpCompactRequest =
   | { kind: "invalid"; error: string };
 
 /**
- * OMP's `compact` RPC takes no mode, so `/compact <mode> [focus]` goes through
- * OMP's own `/compact` handler as a prompt. `modes` are the subcommands OMP
- * advertises for `compact`. Like OMP's parser, a first token that is not a mode
- * makes the whole argument focus text. OMP advertises a mode that takes no focus
- * text (snapcompact) without `usage`, and its handler rejects focus for it.
+ * Goes through OMP's own `/compact` handler as a prompt. OMP's `compact` RPC takes
+ * no mode and holds the command queue until it is done, so an `abort` cannot stop it;
+ * it is only for an OMP that advertises no modes, whose handler Paseo does not know.
+ * `modes` are the subcommands OMP advertises for `compact`. Like OMP's parser, a first
+ * token that is not a mode makes the whole argument focus text. OMP advertises a mode
+ * that takes no focus text (snapcompact) without `usage`, and its handler rejects focus
+ * for it.
  */
 export function resolveOmpCompactRequest(
   args: string | undefined,
   modes: readonly AgentSlashCommandSubcommand[],
 ): OmpCompactRequest {
   const trimmed = args?.trim() ?? "";
-  if (!trimmed) {
-    return { kind: "rpc" };
+  if (modes.length === 0) {
+    return trimmed ? { kind: "rpc", customInstructions: trimmed } : { kind: "rpc" };
   }
   const spaceIndex = trimmed.search(/\s/);
   const firstToken = (spaceIndex === -1 ? trimmed : trimmed.slice(0, spaceIndex)).toLowerCase();
   const mode = modes.find((candidate) => candidate.name.toLowerCase() === firstToken);
   if (!mode) {
-    return { kind: "rpc", customInstructions: trimmed };
+    return { kind: "prompt", message: `/compact ${trimmed}`.trim() };
   }
   const focus = spaceIndex === -1 ? "" : trimmed.slice(spaceIndex + 1).trim();
   if (focus && !mode.usage) {

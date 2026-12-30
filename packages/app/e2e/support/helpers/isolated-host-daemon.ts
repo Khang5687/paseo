@@ -14,31 +14,55 @@ import {
 } from "../../../../server/src/server/test-utils/owner-request";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "@playwright/test";
 import { WebSocket } from "ws";
+import { createIsolatedTestDaemonEnv } from "../../../../server/src/test-utils/isolated-daemon-env.mjs";
 import { withDisabledE2ESpeechEnv } from "./speech-env";
 import { killProcessTree, spawnTsx } from "./spawn-node";
 
 const execFileAsync = promisify(execFile);
 
+/** Runs the built CLI. Its ESM graph stays out of Playwright's transforming loader. */
+export async function runBuiltCli(args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    [path.resolve(__dirname, "../../../../cli/dist/index.js"), ...args],
+    { timeout: 30_000 },
+  );
+  return stdout;
+}
+
 export interface IsolatedHostDaemon {
   serverId: string;
   port: number;
   paseoHome: string;
+  home: string;
   getPid(): number | undefined;
-  restart(): Promise<void>;
+  /** `whileStopped` runs between the stop and the start, to change the files in `paseoHome`. */
+  restart(whileStopped?: () => void | Promise<void>): Promise<void>;
   close(): Promise<void>;
+}
+
+/** Who can get into this host, as `paseo access ls` reports it. */
+export async function readAccessList(daemon: IsolatedHostDaemon): Promise<{
+  accounts: { label: string; devices: { id: string }[] }[];
+  invitations: { id: string; target: string }[];
+}> {
+  return JSON.parse(await runBuiltCli(["access", "ls", "--home", daemon.paseoHome, "--json"]));
 }
 
 export interface IsolatedHostDaemonOptions {
   /** Written to the daemon's config.json; `mutableRelay` adds `daemon.relay` to it. */
   config?: { daemon?: Record<string, unknown>; [key: string]: unknown };
-  environment?: NodeJS.ProcessEnv;
+  environment?: Record<string, string | undefined>;
+  /** Give the daemon a throwaway HOME and blank provider logins (default true). */
+  isolateHome?: boolean;
   mutableRelay?: {
     enabled: boolean;
-    endpoint?: string;
+    /** Null leaves the relay Paseo hosts, for a test that keeps Relay off until it picks another. */
+    endpoint?: string | null;
   };
   paseoHome?: string;
   preserveHome?: boolean;
@@ -60,11 +84,27 @@ async function getAvailablePort(): Promise<number> {
   });
 }
 
-export async function getAvailableHostDaemonPort(): Promise<number> {
+async function getAvailableHostDaemonPort(): Promise<number> {
   const primaryPort = Number(process.env.E2E_DAEMON_PORT ?? 0);
   let port = await getAvailablePort();
   while (port === 6767 || port === 6768 || port === primaryPort) port = await getAvailablePort();
   return port;
+}
+
+/**
+ * Starts a daemon on a free port. The port is released before the daemon binds it, so another
+ * process can take it in between: `start` then fails with EADDRINUSE, and gets a new port.
+ */
+export async function startOnFreePort<T>(start: (port: number) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await getAvailableHostDaemonPort();
+    try {
+      return await start(port);
+    } catch (error) {
+      const lostPort = error instanceof Error && error.message.includes("EADDRINUSE");
+      if (!lostPort || attempt === 3) throw error;
+    }
+  }
 }
 
 /**
@@ -138,6 +178,9 @@ function withMutableRelay(
   config: NonNullable<IsolatedHostDaemonOptions["config"]>,
   relay: NonNullable<IsolatedHostDaemonOptions["mutableRelay"]>,
 ): NonNullable<IsolatedHostDaemonOptions["config"]> {
+  if (relay.endpoint === null) {
+    return { ...config, daemon: { ...config.daemon, relay: { enabled: relay.enabled } } };
+  }
   const endpoint =
     relay.endpoint ??
     (process.env.E2E_RELAY_PORT ? `127.0.0.1:${process.env.E2E_RELAY_PORT}` : "127.0.0.1:9");
@@ -160,14 +203,30 @@ export async function startIsolatedHostDaemon(
   serverId: string,
   options: IsolatedHostDaemonOptions = {},
 ): Promise<IsolatedHostDaemon> {
-  let port = await getAvailableHostDaemonPort();
-
   const metroPort = process.env.E2E_METRO_PORT;
   if (!metroPort) throw new Error("E2E_METRO_PORT is required to start an isolated host daemon");
 
   const paseoHome =
     options.paseoHome ?? (await mkdtemp(path.join(tmpdir(), "paseo-e2e-secondary-host-")));
+  const isolateHome = options.isolateHome !== false;
+  const callerSuppliedHome = options.environment?.HOME?.trim() || undefined;
+  const ownedHome =
+    isolateHome && !callerSuppliedHome
+      ? await mkdtemp(path.join(tmpdir(), "paseo-e2e-daemon-home-"))
+      : null;
+  const home = ownedHome ?? callerSuppliedHome ?? homedir();
   let publishedPackageRoot: string | null = null;
+  const cleanupOwnedDirectories = async (): Promise<void> => {
+    if (!options.preserveHome) {
+      await rm(paseoHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+    if (ownedHome && !options.preserveHome) {
+      await rm(ownedHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+    if (publishedPackageRoot) {
+      await rm(publishedPackageRoot, { recursive: true, force: true });
+    }
+  };
   if (options.publishedVersion) {
     publishedPackageRoot = await mkdtemp(path.join(tmpdir(), "paseo-e2e-published-server-"));
     await writeFile(
@@ -199,10 +258,7 @@ export async function startIsolatedHostDaemon(
       const testInfo = test.info();
       testInfo.setTimeout(testInfo.timeout + (Date.now() - installStartedAt));
     } catch (error) {
-      if (!options.preserveHome) {
-        await rm(paseoHome, { recursive: true, force: true });
-      }
-      await rm(publishedPackageRoot, { recursive: true, force: true });
+      await cleanupOwnedDirectories();
       throw error;
     }
   }
@@ -218,29 +274,20 @@ export async function startIsolatedHostDaemon(
   const serverDir = publishedPackageRoot
     ? path.join(publishedPackageRoot, "node_modules", "@getpaseo", "server")
     : path.resolve(__dirname, "../../../../server");
+  let port = 0;
   let child: ChildProcess | null = null;
   const stopDaemon = async (): Promise<void> => {
-    // The CLI owns graceful shutdown, forced cleanup and detached terminal
-    // reaping. Keep its ESM graph out of Playwright's transforming loader.
-    await execFileAsync(
-      process.execPath,
-      [
-        path.resolve(__dirname, "../../../../cli/dist/index.js"),
-        "daemon",
-        "stop",
-        "--home",
-        paseoHome,
-        "--force",
-      ],
-      { timeout: 30_000 },
-    );
+    // The CLI owns graceful shutdown, forced cleanup and detached terminal reaping.
+    await runBuiltCli(["daemon", "stop", "--home", paseoHome, "--force"]);
     await killProcessTree(child);
   };
   const spawnDaemon = async (): Promise<ChildProcess> => {
+    const baseEnv = withDisabledE2ESpeechEnv(process.env);
+    const daemonBaseEnv = isolateHome ? createIsolatedTestDaemonEnv(baseEnv, home) : baseEnv;
     const spawnOptions: SpawnOptions = {
       cwd: serverDir,
       env: {
-        ...withDisabledE2ESpeechEnv(process.env),
+        ...daemonBaseEnv,
         // Fork: without this the daemon reads the build host's real feed
         // (~/.paseo-fork-build/updates.json) and the sidebar grows an "Update available" card.
         PASEO_FORK_UPDATES_FEED: path.join(paseoHome, "fork-updates-feed.json"),
@@ -287,33 +334,19 @@ export async function startIsolatedHostDaemon(
     }
   };
 
-  // The reserved port is released before the daemon binds it, so another
-  // process can take it in between. Only the first start picks a new port:
-  // restart() keeps the endpoint the app already knows.
-  const startOnFreePort = async (): Promise<void> => {
-    for (let attempt = 1; ; attempt += 1) {
+  try {
+    // Only the first start picks the port: restart() keeps the endpoint the app already knows.
+    await startOnFreePort(async (freePort) => {
+      port = freePort;
       try {
         await spawnDaemon();
-        return;
       } catch (error) {
-        const lostPort = error instanceof Error && error.message.includes("EADDRINUSE");
-        if (!lostPort || attempt === 3) throw error;
         await stopDaemon();
-        port = await getAvailableHostDaemonPort();
+        throw error;
       }
-    }
-  };
-
-  try {
-    await startOnFreePort();
+    });
   } catch (error) {
-    await stopDaemon();
-    if (!options.preserveHome) {
-      await rm(paseoHome, { recursive: true, force: true });
-    }
-    if (publishedPackageRoot) {
-      await rm(publishedPackageRoot, { recursive: true, force: true });
-    }
+    await cleanupOwnedDirectories();
     throw error;
   }
   let closed = false;
@@ -322,21 +355,18 @@ export async function startIsolatedHostDaemon(
     serverId,
     port,
     paseoHome,
+    home,
     getPid: () => child?.pid,
-    restart: async () => {
+    restart: async (whileStopped) => {
       if (closed) throw new Error(`Cannot restart closed isolated daemon ${serverId}`);
       await stopDaemon();
+      await whileStopped?.();
       await spawnDaemon();
     },
     close: async () => {
       if (closed) return;
       await stopDaemon();
-      if (!options.preserveHome) {
-        await rm(paseoHome, { recursive: true, force: true });
-      }
-      if (publishedPackageRoot) {
-        await rm(publishedPackageRoot, { recursive: true, force: true });
-      }
+      await cleanupOwnedDirectories();
       closed = true;
     },
   };

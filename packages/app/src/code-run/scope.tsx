@@ -19,7 +19,7 @@ export interface CodeRunScope {
 }
 
 const ScopeContext = createContext<CodeRunScope | null>(null);
-const ComposerInsertContext = createContext<((text: string) => void) | null>(null);
+const ComposerContext = createContext<ComposerEditingSession | null>(null);
 
 /** Shell fences under this provider get a Run button. Without it they render as plain code. */
 export function CodeRunScopeProvider({
@@ -42,7 +42,7 @@ export function useCodeRunScope(): CodeRunScope | null {
   return useContext(ScopeContext);
 }
 
-/** Lets a finished run hand its output to the chat's composer. */
+/** Lets a finished run hand its output to the chat's next message. Null: the chat has no composer. */
 export function CodeRunComposerProvider({
   editingSession,
   children,
@@ -50,22 +50,9 @@ export function CodeRunComposerProvider({
   editingSession: ComposerEditingSession | null;
   children: ReactNode;
 }) {
-  const insert = useMemo(
-    () => (editingSession ? (text: string) => editingSession.insertText(text) : null),
-    [editingSession],
-  );
-  return <ComposerInsertContext.Provider value={insert}>{children}</ComposerInsertContext.Provider>;
+  return <ComposerContext.Provider value={editingSession}>{children}</ComposerContext.Provider>;
 }
 
-export function useCodeRunComposerInsert(): ((text: string) => void) | null {
-  return useContext(ComposerInsertContext);
-}
-
-/** `serverId` is the host the run lives on, which a fence's `host=` can make another host. */
-export function codeRunKey(
-  serverId: string,
-  scope: Pick<CodeRunScope, "agentId" | "messageKey">,
-  codeHash: string,
-): string {
-  return [serverId, scope.agentId, scope.messageKey, codeHash].join("\u0000");
+export function useCodeRunComposer(): ComposerEditingSession | null {
+  return useContext(ComposerContext);
 }

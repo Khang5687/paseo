@@ -1,0 +1,12 @@
+{
+  "pr": 495,
+  "title": "fix(app): say each thing once on a waiting command",
+  "tests": [
+    "packages/app/src/needs-you/command-steps.test.ts",
+    "packages/app/src/needs-you/skip-todo.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/control-board-commands.spec.ts",
+    "packages/app/e2e/browser/owner-todos.spec.ts"
+  ]
+}

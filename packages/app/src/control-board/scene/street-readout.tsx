@@ -8,6 +8,7 @@ import { Key } from "../keycap";
 import { describeSceneDevice } from "./device";
 import { sceneCopyLine } from "./readout";
 import { useSceneStore } from "./scene-store";
+import { boardText } from "../text-size";
 
 const COPIED_MS = 1500;
 
@@ -55,7 +56,7 @@ export function StreetReadout({ onRun }: { onRun: () => void }): ReactElement {
       <Key
         label={copied ? t("board.streetCopied") : t("board.streetCopy")}
         small
-        tone="dark"
+        tone="quiet"
         onPress={handleCopy}
         testID="board-street-copy"
       />
@@ -63,7 +64,7 @@ export function StreetReadout({ onRun }: { onRun: () => void }): ReactElement {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   readout: {
     flexDirection: "row",
     alignItems: "center",
@@ -77,12 +78,12 @@ const styles = StyleSheet.create({
   },
   line: {
     color: BOARD.text,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
     fontVariant: ["tabular-nums"],
   },
   note: {
     color: BOARD.muted,
-    fontSize: 11,
+    fontSize: boardText(theme, 11),
     fontVariant: ["tabular-nums"],
   },
-});
+}));

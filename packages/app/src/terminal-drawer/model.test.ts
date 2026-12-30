@@ -1,8 +1,22 @@
-import { describe, expect, it } from "vitest";
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constant,
+  constantFrom,
+  double,
+  integer,
+  oneof,
+  property,
+  record,
+  string,
+} from "fast-check";
+import { describe, expect, it, test } from "vitest";
 import {
   clampDesktopDrawerHeight,
   DESKTOP_CHAT_MIN_HEIGHT,
   DESKTOP_DRAWER_MIN_HEIGHT,
+  drawerTabLabels,
   lastPrintedLine,
   neighborDrawerTerminalId,
   PHONE_DRAWER_BAR_HEIGHT,
@@ -13,11 +27,125 @@ import {
   selectChatTerminals,
   settlePhoneDrawerDrag,
   type DrawerTerminal,
+  type PhoneDrawerSnap,
 } from "./model";
+
+const touch = oneof(
+  record({ kind: constant("keyboard" as const), up: boolean() }),
+  record({ kind: constant("focus" as const), terminal: boolean() }),
+  // Where the finger lets the sheet go, from the bottom of its room to the top, and how fast.
+  record({
+    kind: constant("drag" as const),
+    share: double({ min: 0, max: 1, noNaN: true }),
+    velocityY: constantFrom(0, 0, 0, -1500, 1500),
+  }),
+);
+
+test("rule: with the keyboard up the phone's terminal is a bar or the whole room, and the split comes back after it", () => {
+  assertProperty(
+    property(
+      integer({ min: 300, max: 1000 }),
+      integer({ min: 0, max: 90 }),
+      array(touch, { minLength: 1, maxLength: 12 }),
+      (containerHeight, topInset, touches) => {
+        const space = { containerHeight, topInset };
+        const room = containerHeight - topInset;
+        let snap: PhoneDrawerSnap = "half";
+        let keyboardOpen = false;
+        let drawerFocused = false;
+        const shown = () => resolveShownPhoneDrawerSnap({ snap, keyboardOpen, drawerFocused });
+
+        for (const step of touches) {
+          if (step.kind === "keyboard") keyboardOpen = step.up;
+          else if (step.kind === "focus") drawerFocused = step.terminal;
+          else {
+            const from = shown();
+            if (from === "chat") continue;
+            const lowest = PHONE_DRAWER_BAR_HEIGHT;
+            const height = lowest + (room - lowest) * step.share;
+            const { velocityY } = step;
+            snap = settlePhoneDrawerDrag({ from, height, velocityY, space, keyboardOpen });
+            if (velocityY === 0) {
+              // It stays about where the finger left it.
+              const half = keyboardOpen ? room - lowest : room / 2;
+              const moved = Math.abs(phoneDrawerSnapHeight(snap, space) - height);
+              expect(moved).toBeLessThanOrEqual(half / 2 + lowest);
+            } else if (velocityY < 0) {
+              expect(phoneDrawerSnapHeight(snap, space)).toBeGreaterThanOrEqual(
+                phoneDrawerSnapHeight(from, space),
+              );
+            }
+          }
+          const height = phoneDrawerSnapHeight(shown(), space);
+          expect(height).toBeLessThanOrEqual(room);
+          if (keyboardOpen) expect([PHONE_DRAWER_BAR_HEIGHT, room]).toContain(height);
+          // The side he types in is the one he sees.
+          if (keyboardOpen && snap === "half") expect(height === room).toBe(drawerFocused);
+          if (!keyboardOpen) expect(shown()).toBe(snap);
+        }
+      },
+    ),
+  );
+});
 
 function terminal(id: string, ownerAgentId: string | null, createdAt: string | null) {
   return { id, name: id, title: id, ownerAgentId, createdAt } as DrawerTerminal;
 }
+
+const fallback = (index: number) => `Terminal ${index + 1}`;
+const named = (name: string, title?: string) => ({ id: name, name, title }) as DrawerTerminal;
+
+function expectNamesApart(terminals: readonly { name: string; title: string | undefined }[]) {
+  const labels = drawerTabLabels(
+    terminals.map(({ name, title }) => named(name, title)),
+    fallback,
+  );
+  expect(new Set(labels).size).toBe(terminals.length);
+  expect(labels.filter((label) => label.includes("[run ") || label === "")).toEqual([]);
+}
+
+describe("drawer tab names", () => {
+  it("rule: no two terminals of a chat have the same tab name, and none shows its run's id", () => {
+    const run = " [run 0123456789abcdef-x1y2]";
+    assertProperty(
+      property(
+        array(
+          record({
+            name: oneof(
+              constantFrom("Terminal 1", `npm test${run}`, `npm test 2${run}`, ""),
+              string(),
+            ),
+            title: oneof(
+              constant(undefined),
+              constantFrom("~/git/app", "/home/me/git/app", "me@host: ~/git/app", "~", "npm test"),
+              string(),
+            ),
+          }),
+          { maxLength: 8 },
+        ),
+        expectNamesApart,
+      ),
+    );
+  });
+
+  it("calls an idle terminal by its command, else its folder, and a running one by its program", () => {
+    const run = "npm test [run 0123456789abcdef-x1y2]";
+    expect(
+      drawerTabLabels(
+        [
+          named(run, "~/git/app"),
+          named(run, "me@host: ~/git/app"),
+          named("Terminal 3", "~/git/app"),
+          named("Terminal 4", "~/git/app"),
+          named("Terminal 5", "vim notes.md"),
+          named("My build", "~/git/app"),
+          named("Terminal 7"),
+        ],
+        fallback,
+      ),
+    ).toEqual(["npm test", "npm test 2", "app", "app 2", "vim notes.md", "My build", "Terminal 7"]);
+  });
+});
 
 describe("chat terminal drawer model", () => {
   it("shows only the chat's own terminals, oldest first, so tabs keep their places", () => {

@@ -1,21 +1,39 @@
-import { memo, useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
-import { Button } from "@/components/ui/button";
-import { isTransientSendError } from "@/composer/outbox/model";
+import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { resolveSendNowBehavior } from "@/composer/input/state";
+import { MovedPressGuard } from "@/components/ui/moved-press-guard";
 import { useToast } from "@/contexts/toast-context";
+import { hasFinePointer } from "@/hooks/pointer-capabilities";
 import { useAppSettings } from "@/hooks/use-settings";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useEnclosingPaneFocus } from "@/panels/pane-context";
 import { recordTap } from "@/usage-store/taps";
+import { useWaitingBox } from "@/waiting-focus";
 import { buildAnswerMessage, isQuestionAnswered, openQuestionsPillText } from "./answer-message";
-import { CopyAnswersButton } from "./copy-answers-button";
-import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
+import { AllPicksButton } from "./all-picks-button";
+import { AnswersFooter } from "./answers-footer";
+import { focusFirstOpenAnswer } from "./move-on";
+import { QuestionCard, questionHeading, useOpenQuestionAnswers } from "./question-card";
+import { hostReadsGoWithPick } from "./host-reads-go-with-pick";
 import { sendQuestionAnswers } from "./send-answers";
+import { restoreSpokenAnswers, useQuestionsGoneWhileSpeaking } from "./spoken-answer";
+import { GoneQuestionCard } from "./spoken-answer-bar";
+import { listAgentPicks } from "./take-picks";
 
 /** The newest hold's reason: what the held questions wait on now. */
 function latestHoldReason(held: readonly AgentOpenQuestion[]): string {
@@ -42,6 +60,10 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
 }): ReactElement | null {
   const { t } = useTranslation();
   const { questions, answers } = useOpenQuestionAnswers(serverId, agentId);
+  const gone = useQuestionsGoneWhileSpeaking(serverId, agentId);
+  // Also in a chat with no open question: what he said may belong to one that closed meanwhile.
+  useEffect(() => void restoreSpokenAnswers(), []);
+  const panel = usePanelForKeyboard({ serverId, agentId });
   const { open, held } = useMemo(
     () => ({
       open: questions.filter((question) => !isQuestionHeld(question)),
@@ -49,25 +71,46 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
     }),
     [questions],
   );
-  const openText = openQuestionsPillText(open, (question) => answers.get(question.id), t);
+  const answerFor = (question: AgentOpenQuestion) => answers.get(question.id);
+  // One he still speaks to waits for him like an open one.
+  const waiting = gone.length > 0 ? [...open, ...gone] : open;
+  const hasWaiting = waiting.length > 0;
+  const openText = openQuestionsPillText(waiting, answerFor, t);
+  const sharedText = openQuestionsPillText(waiting, answerFor, t, { isShort: true });
   const segments = useMemo((): ComposerTrackPillSegment[] => {
-    if (open.length === 0) {
+    if (!hasWaiting) {
       const reason = latestHoldReason(held);
       const count = t("questions.heldPill", { count: held.length });
       return [{ bucket: "done", text: reason ? `${count} · ${reason}` : count }];
     }
-    return [{ bucket: "needs_input", text: openText }];
-  }, [held, open.length, openText, t]);
+    return [{ bucket: "needs_input", text: openText, shared: { text: sharedText } }];
+  }, [hasWaiting, held, openText, sharedText, t]);
 
-  if (questions.length === 0) return null;
+  if (questions.length === 0 && gone.length === 0) return null;
+  const notAnswerable = (
+    <>
+      {gone.map((question) => (
+        <GoneQuestionCard
+          key={question.id}
+          serverId={serverId}
+          agentId={agentId}
+          question={question}
+          heading={questionHeading(question)}
+        />
+      ))}
+      <HeldQuestionsList questions={held} />
+    </>
+  );
   return (
     <ComposerTrackPill
       segments={segments}
-      panelTitle={open.length > 0 ? t("questions.panelTitle") : t("questions.heldPanelTitle")}
+      panelTitle={hasWaiting ? t("questions.panelTitle") : t("questions.heldPanelTitle")}
       testID="open-questions-pill"
-      accessibilityLabel={
-        open.length > 0 ? openText : t("questions.heldPill", { count: held.length })
-      }
+      accessibilityLabel={hasWaiting ? openText : t("questions.heldPill", { count: held.length })}
+      ownScroll
+      open={panel.open}
+      onOpenChange={panel.setOpen}
+      startsInField={panel.startsInAnswer}
     >
       {open.length > 0 ? (
         <OpenQuestionsPanel
@@ -75,17 +118,56 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
           agentId={agentId}
           questions={open}
           answers={answers}
+          startsInAnswer={panel.startsInAnswer}
         >
-          <HeldQuestionsList questions={held} />
+          {notAnswerable}
         </OpenQuestionsPanel>
       ) : (
-        <View style={styles.panel} testID="open-questions-panel">
-          <HeldQuestionsList questions={held} />
-        </View>
+        <ComposerTrackScroll contentStyle={styles.panel} testID="open-questions-panel">
+          {notAnswerable}
+        </ComposerTrackScroll>
       )}
     </ComposerTrackPill>
   );
 });
+
+/** The panel, which "Go to what waits for me" opens with the cursor in the first open answer. */
+function usePanelForKeyboard({ serverId, agentId }: { serverId: string; agentId: string }) {
+  const [open, setOpenState] = useState(false);
+  const [startsInAnswer, setStartsInAnswer] = useState(false);
+  const setOpen = useCallback((next: boolean) => {
+    setStartsInAnswer(false);
+    setOpenState(next);
+  }, []);
+  const openRef = useRef(open);
+  useLayoutEffect(() => {
+    openRef.current = open;
+  }, [open]);
+  const isInteractive = useEnclosingPaneFocus()?.isInteractive ?? false;
+  // The next press leaves for another chat, and the panel is drawn over every chat.
+  useEffect(() => {
+    if (!isInteractive) setOpen(false);
+  }, [isInteractive, setOpen]);
+  const box = useMemo(
+    () =>
+      isInteractive
+        ? {
+            serverId,
+            agentId,
+            kind: "questions" as const,
+            focus: () => {
+              // By touch the on-screen keyboard would cover the cards.
+              setStartsInAnswer(hasFinePointer());
+              setOpenState(true);
+            },
+            hasFocus: () => openRef.current,
+          }
+        : null,
+    [agentId, isInteractive, serverId],
+  );
+  useWaitingBox(box);
+  return { open, setOpen, startsInAnswer };
+}
 
 /** Held questions in gray: not answerable here until the agent asks them again. */
 function HeldQuestionsList({
@@ -119,112 +201,114 @@ function OpenQuestionsPanel({
   agentId,
   questions,
   answers,
+  startsInAnswer,
   children,
 }: {
   serverId: string;
   agentId: string;
   questions: readonly AgentOpenQuestion[];
   answers: ReadonlyMap<string, AgentQuestionAnswer>;
-  /** Shown under the cards, above Send: the held questions. */
+  /** Opened by the keyboard: the cursor goes to the first question he has not answered. */
+  startsInAnswer: boolean;
+  /** Shown under the cards, and scrolls with them: questions no card answers. */
   children?: ReactNode;
 }): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
-  const client = useHostRuntimeClient(serverId);
   const { settings } = useAppSettings();
   const [sending, setSending] = useState(false);
+  const footerRef = useRef<View>(null);
+  useEffect(() => {
+    if (startsInAnswer) focusFirstOpenAnswer(footerRef.current);
+  }, [startsInAnswer]);
   const answeredCount = questions.filter((question) =>
     isQuestionAnswered(answers.get(question.id)),
   ).length;
 
+  const picks = useMemo(
+    () => listAgentPicks({ serverId, agentId }, questions, (question) => answers.get(question.id)),
+    [agentId, answers, questions, serverId],
+  );
+
   const handleSend = useCallback(() => {
-    if (!client) return;
     recordTap("questions_send");
     setSending(true);
     sendQuestionAnswers({
-      client,
       serverId,
       agentId,
       questions,
       answerFor: (question) => answers.get(question.id),
       activeTurnBehavior: resolveSendNowBehavior(settings),
     })
-      .catch((error: unknown) => {
-        if (isTransientSendError(error)) toast.error(t("questions.notConnected"));
-        else toast.error(error instanceof Error ? error.message : t("questions.sendFailed"));
-      })
+      .catch((error: unknown) =>
+        toast.error(error instanceof Error ? error.message : t("questions.sendFailed")),
+      )
       .finally(() => setSending(false));
-  }, [agentId, answers, client, questions, serverId, settings, t, toast]);
+  }, [agentId, answers, questions, serverId, settings, t, toast]);
 
   const getCopyText = useCallback(
-    () => buildAnswerMessage(questions, (question) => answers.get(question.id))?.text ?? null,
-    [answers, questions],
+    () =>
+      buildAnswerMessage(
+        questions,
+        (question) => answers.get(question.id),
+        hostReadsGoWithPick(serverId),
+      )?.text ?? null,
+    [answers, questions, serverId],
   );
 
   return (
-    <View style={styles.panel} testID="open-questions-panel">
-      {questions.map((question) => (
-        <QuestionCard
-          key={question.id}
-          serverId={serverId}
-          agentId={agentId}
-          question={question}
-          answer={answers.get(question.id)}
-        />
-      ))}
-      {children}
-      <View style={styles.footer}>
-        <Text style={styles.footerText} testID="open-questions-summary">
-          {t("questions.summary", {
-            answered: answeredCount,
-            total: questions.length,
-            open: questions.length - answeredCount,
-          })}
-        </Text>
-        <View style={styles.footerActions}>
-          <CopyAnswersButton
-            getText={getCopyText}
-            disabled={answeredCount === 0}
-            testID="open-questions-copy"
+    <MovedPressGuard style={styles.body}>
+      <ComposerTrackScroll contentStyle={styles.panel} testID="open-questions-panel">
+        {questions.map((question) => (
+          <QuestionCard
+            key={question.id}
+            serverId={serverId}
+            agentId={agentId}
+            question={question}
+            answer={answers.get(question.id)}
           />
-          <Button
-            variant="default"
-            size="sm"
-            disabled={answeredCount === 0 || !client}
-            loading={sending}
-            onPress={handleSend}
-            testID="open-questions-send"
-          >
-            {t("questions.send", { count: answeredCount })}
-          </Button>
-        </View>
-      </View>
-    </View>
+        ))}
+        {children}
+      </ComposerTrackScroll>
+      <AnswersFooter
+        summary={t("questions.summary", {
+          answered: answeredCount,
+          total: questions.length,
+          open: questions.length - answeredCount,
+        })}
+        sendLabel={t("questions.send", { count: answeredCount })}
+        getCopyText={getCopyText}
+        answered={answeredCount}
+        sending={sending}
+        onSend={handleSend}
+        style={styles.footer}
+        ids="open-questions"
+        rowRef={footerRef}
+      >
+        <AllPicksButton questions={questions} picks={picks} testID="open-questions-all-picks" />
+      </AnswersFooter>
+    </MovedPressGuard>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
+  // As the scroll view in it: a sheet reads a body that stops short as one with its own height.
+  body: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 0,
+  },
   panel: {
     gap: theme.spacing[2],
     paddingHorizontal: theme.spacing[2],
     paddingVertical: theme.spacing[2],
   },
   footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: theme.spacing[2],
-    paddingTop: theme.spacing[1],
-  },
-  footerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  footerText: {
-    flexShrink: 1,
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
+    flexShrink: 0,
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: theme.spacing[2],
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
   },
   heldList: {
     gap: theme.spacing[1],

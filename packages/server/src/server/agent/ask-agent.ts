@@ -74,6 +74,8 @@ export interface AskRoundInput {
   askerId?: string;
   /** Title of the asking agent, shown to the copy so it knows who is asking. */
   askedBy?: string;
+  /** Fork (docs/hidden-chats.md): keep the asker's title and id out of what the copy reads. */
+  hideAsker?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Stored page to return, from an earlier reply's cursor. Needs no thread and runs no model. */
@@ -121,6 +123,8 @@ export interface AskThreadClosedEvent {
 /** A thread an agent on this daemon opened on another host; closed there when the agent goes. */
 export interface RemoteThreadRef {
   askerId: string;
+  /** What that host calls the asker; not its id when the owner hid it (docs/hidden-chats.md). */
+  askerIdThere: string;
   serverId: string;
   agentId: string;
   threadId: string;
@@ -145,6 +149,7 @@ interface Thread {
   askerKey: string;
   askerId: string | undefined;
   askerTitle: string | undefined;
+  hideAsker: boolean;
   targetId: string;
   oneShot: boolean;
   copyId: string | null;
@@ -463,6 +468,7 @@ export class AskAgentThreads {
       askerKey,
       askerId: input.askerId,
       askerTitle: input.askedBy,
+      hideAsker: input.hideAsker === true,
       targetId: input.agentId,
       oneShot,
       copyId: null,
@@ -569,8 +575,8 @@ export class AskAgentThreads {
       thread.rounds === 0
         ? this.openingPrompt({
             question: input.question,
-            askerTitle: thread.askerTitle,
-            askerId: thread.askerId,
+            askerTitle: thread.hideAsker ? undefined : thread.askerTitle,
+            askerId: thread.hideAsker ? undefined : thread.askerId,
             handover: input.handover,
           })
         : input.question;

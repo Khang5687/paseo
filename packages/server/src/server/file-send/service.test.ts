@@ -1,5 +1,15 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  nat,
+  property,
+  record,
+  uniqueArray,
+} from "fast-check";
 import type pino from "pino";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
@@ -26,6 +36,12 @@ function createLogger(): pino.Logger {
   return logger as unknown as pino.Logger;
 }
 
+/** How often a device's name is in the list, and how many of those entries are open. */
+function entriesNamed(listed: FileSendDevice[], name: string) {
+  const named = listed.filter((device) => device.name === name);
+  return { all: named.length, open: named.filter((device) => device.reachable).length };
+}
+
 describe("send to device", () => {
   let home: string;
   let clip: string;
@@ -35,6 +51,7 @@ describe("send to device", () => {
   let live: Map<string, FileSendLiveTarget[]>;
   let service: FileSendService;
 
+  const clock = () => now;
   const reopen = () =>
     FileDeviceRegistry.open(createLogger(), path.join(home, "devices.json"), () => now);
 
@@ -46,16 +63,18 @@ describe("send to device", () => {
     registry = await reopen();
     pushes = [];
     live = new Map();
-    service = new FileSendService({
-      registry,
-      serverId: "omen-server",
-      hostName: () => "Omen",
-      sendPush: async (tokens, payload) => {
-        pushes.push({ tokens, payload });
-      },
-      liveTargets: (deviceId) => live.get(deviceId) ?? [],
-      logger: createLogger(),
-    });
+    service = new FileSendService(deps());
+  });
+
+  const deps = () => ({
+    registry,
+    serverId: "omen-server",
+    hostName: () => "Omen",
+    sendPush: async (tokens: string[], payload: PushPayload) => {
+      pushes.push({ tokens, payload });
+    },
+    liveTargets: (deviceId: string) => live.get(deviceId) ?? [],
+    logger: createLogger(),
   });
 
   afterEach(() => {
@@ -162,6 +181,70 @@ describe("send to device", () => {
     expect((await reopen()).list()).toEqual([]);
   });
 
+  test("old registrations of one Mac give one match: the connected one, else the last seen", async () => {
+    for (const deviceId of ["d1", "d2", "d3"]) {
+      registry.register({ deviceId, name: "Mac app", kind: "desktop" });
+      now += 60_000;
+    }
+    expect(service.listDevices().map((device) => device.deviceId)).toEqual(["d3"]);
+    expect(pickSendTarget(service.listDevices(), "Mac").deviceId).toBe("d3");
+
+    live.set("d1", [target(true).liveTarget]);
+    expect(service.listDevices().map((device) => device.deviceId)).toEqual(["d1"]);
+    expect(pickSendTarget(service.listDevices(), "Mac").deviceId).toBe("d1");
+
+    // Two that can both be reached stay in the list; an agent gets the one seen last.
+    live.set("d2", [target(true).liveTarget]);
+    expect(service.listDevices().map((device) => device.deviceId)).toEqual(["d2", "d1"]);
+    expect(pickSendTarget(service.listDevices(), "Mac").deviceId).toBe("d2");
+
+    // Hidden is not deleted: every entry is still there after a restart.
+    expect((await reopen()).list()).toHaveLength(3);
+  });
+
+  test("rule: a device I name is one device, however often it registered: the open one, else the last seen", () => {
+    const names = ["Mac app", "Studio Mac", "iPad", "Pixel (Paseo Debug)", "Máy của Ken"];
+    const ownName = uniqueArray(constantFrom(...names), { minLength: 1, maxLength: 4 });
+    const entry = record({ device: nat(3), open: boolean() });
+    const run = property(
+      ownName,
+      array(entry, { minLength: 1, maxLength: 10 }),
+      boolean(),
+      (owned, entries, shout) => {
+        registry = FileDeviceRegistry.inMemory(clock);
+        service = new FileSendService({ ...deps(), registry });
+        live.clear();
+        const best = new Map<string, { id: string; open: number }>();
+        for (const [index, { device, open }] of entries.entries()) {
+          const name = owned[device % owned.length];
+          const id = `route-${index}`;
+          now += 60_000;
+          registry.register({ deviceId: id, name, kind: name.includes("Mac") ? "desktop" : "web" });
+          if (open) live.set(id, [target(true).liveTarget]);
+          const opened = best.get(name)?.open ?? 0;
+          if (open || opened === 0) best.set(name, { id, open: opened + Number(open) });
+        }
+        const listed = service.listDevices();
+        for (const [name, { id, open }] of best) {
+          expect(entriesNamed(listed, name)).toEqual({ all: Math.max(1, open), open });
+          const wanted = shout ? name.toUpperCase() : name;
+          expect(pickSendTarget(listed, wanted).deviceId).toBe(id);
+        }
+      },
+    );
+    assertProperty(run);
+  });
+
+  test("an open phone wins over a later registration with the same name", () => {
+    registry.register({ deviceId: "p1", name: "iPad", kind: "phone", pushToken: "tok-1" });
+    now += 60_000;
+    registry.register({ deviceId: "p2", name: "iPad", kind: "phone", pushToken: "tok-2" });
+    expect(pickSendTarget(service.listDevices()).deviceId).toBe("p2");
+    live.set("p1", [target(true).liveTarget]);
+    expect(pickSendTarget(service.listDevices()).deviceId).toBe("p1");
+    expect(service.listDevices()).toHaveLength(2);
+  });
+
   test("forgets a device that has not connected for 90 days", async () => {
     registry.register({ deviceId: "p1", name: "Old phone", kind: "phone", pushToken: "tok" });
     now += 91 * 24 * 60 * 60 * 1000;
@@ -188,7 +271,7 @@ describe("the device an agent means", () => {
 
   test("no name with two phones, or none: an error that names them so the agent can ask", () => {
     expect(() => pickSendTarget([pixel, ipad, mac])).toThrow(
-      /Ask the user which: "Pixel \(Paseo Debug\)", "iPad"/,
+      'Ask the user which: "Pixel (Paseo Debug)" (last seen 2026-11-26 00:00 UTC), "iPad" (last seen 2026-11-26 00:00 UTC).',
     );
     expect(() => pickSendTarget([mac])).toThrow(/No phone can be reached.*"Mac app"/);
     expect(() => pickSendTarget([])).toThrow("No device has registered");
@@ -200,5 +283,20 @@ describe("the device an agent means", () => {
     expect(pickSendTarget([pixel, mac], "desktop")).toBe(mac);
     expect(() => pickSendTarget([pixel, ipad], "phone")).toThrow(/matches several devices/);
     expect(() => pickSendTarget([pixel], "watch")).toThrow(/No device matches "watch"/);
+  });
+
+  test("two Macs with their own names: an error that lists each name once, with last seen", () => {
+    const old = (id: string, name: string): FileSendDevice => ({
+      ...device(name, "desktop", false),
+      deviceId: id,
+      lastSeenAt: "2026-11-20T08:30:00.000Z",
+    });
+    const studio = device("Studio Mac", "desktop");
+    const laptop = device("Laptop Mac", "desktop");
+    const devices = [studio, laptop, old("s0", "Studio Mac"), old("l0", "Laptop Mac")];
+    expect(() => pickSendTarget(devices, "mac")).toThrow(
+      '"mac" matches several devices: "Studio Mac" (last seen 2026-11-26 00:00 UTC), "Laptop Mac" (last seen 2026-11-26 00:00 UTC). Use a full name.',
+    );
+    expect(pickSendTarget(devices, "studio mac")).toBe(studio);
   });
 });

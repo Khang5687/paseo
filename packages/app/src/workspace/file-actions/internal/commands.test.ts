@@ -7,6 +7,7 @@ class FakeHost implements WorkspaceFileCommandsHost {
   readonly failures: string[] = [];
   readonly revealedInFileManager: string[] = [];
   readonly openedInDefaultApp: string[] = [];
+  readonly openedWith: string[] = [];
   readonly downloads: { cwd: string; path: string; fileName: string }[] = [];
   readonly revealedInFiles: string[] = [];
   readonly existingEntries = new Set<string>(["src/data/report.csv", "src/data"]);
@@ -21,6 +22,8 @@ class FakeHost implements WorkspaceFileCommandsHost {
   defaultApp: WorkspaceFileCommandsHost["defaultApp"] = async (path) => {
     this.openedInDefaultApp.push(path);
   };
+
+  openWith: WorkspaceFileCommandsHost["openWith"] = null;
 
   writeClipboard = async (text: string) => {
     this.clipboard.push(text);
@@ -87,6 +90,29 @@ describe("workspace file actions", () => {
     ]);
   });
 
+  it("offers Open with on a device that lists apps, for files only", () => {
+    const host = new FakeHost();
+    host.fileManager = null;
+    host.defaultApp = null;
+    host.openWith = async (path) => {
+      host.openedWith.push(path);
+    };
+
+    expect(actionIds(host, "src/data/report.csv")).toEqual([
+      "reveal-in-files",
+      "open-with",
+      "download",
+      "copy-path",
+      "copy-relative-path",
+    ]);
+    expect(actionIds(host, "src/data", "directory")).not.toContain("open-with");
+    createWorkspaceFileCommands(host)
+      .actionsFor("src/data/report.csv", "file")
+      .find((action) => action.id === "open-with")
+      ?.run();
+    expect(host.openedWith).toEqual(["/repo/src/data/report.csv"]);
+  });
+
   it("does not offer to open or download a directory", () => {
     expect(actionIds(new FakeHost(), "src/data", "directory")).toEqual([
       "reveal-in-files",
@@ -110,6 +136,16 @@ describe("workspace file actions", () => {
       "~/Downloads/report.csv",
     ]);
     expect(host.copied).toEqual(["path", "relativePath", "path"]);
+  });
+
+  it("preserves leading and trailing spaces in filenames when copying paths", async () => {
+    const host = new FakeHost();
+    const commands = createWorkspaceFileCommands(host);
+
+    await commands.copyPath(" report.txt ");
+    await commands.copyRelativePath("/repo/ report.txt ");
+
+    expect(host.clipboard).toEqual(["/repo/ report.txt ", " report.txt "]);
   });
 
   it("keeps Windows separators in a copied absolute path", async () => {

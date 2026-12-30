@@ -7,6 +7,7 @@ export const PRESENCE_THRESHOLD_MS = 180_000;
 export const ERROR_ALERT_USER_MESSAGE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface ClientPresenceState {
+  deviceType: "web" | "mobile";
   appVisible: boolean;
   lastActivityAtMs: number | null;
   focusedAgentId: string | null;
@@ -18,8 +19,11 @@ export type AttentionFocusTarget = { kind: "agent"; id: string } | { kind: "term
 export interface NotificationPlan {
   inAppRecipientIndex: number | null;
   shouldPush: boolean;
-  // The user is looking at the target. Having nobody to notify is not suppression.
-  suppressedByFocus: boolean;
+  // The client on which the user is looking at the target, so nothing alerts him. Having nobody to
+  // notify is not suppression. A computer comes before a phone, which he may just have put away.
+  watchedOnIndex: number | null;
+  // A phone on which he looks at it too, in case that computer turns out to be locked.
+  alsoWatchedOnPhoneIndex?: number;
 }
 
 interface ComputeNotificationPlanInput {
@@ -32,6 +36,14 @@ interface ComputeNotificationPlanInput {
   // No push and no in-app alert at all; the attention itself still reaches every client.
   quiet?: boolean;
   nowMs: number;
+}
+
+/**
+ * Browsers and the desktop app raise a system notification, hidden or not. A phone shows alerts
+ * only as pushes, and it stays connected for a while after the user leaves its app.
+ */
+export function canReachUser(state: ClientPresenceState): boolean {
+  return state.deviceType !== "mobile" || state.appVisible;
 }
 
 function isFocusedOnTarget(
@@ -55,10 +67,12 @@ export function computeNotificationPlan({
   quiet = false,
 }: ComputeNotificationPlanInput): NotificationPlan {
   if (quiet) {
-    return { inAppRecipientIndex: null, shouldPush: false, suppressedByFocus: false };
+    return { inAppRecipientIndex: null, shouldPush: false, watchedOnIndex: null };
   }
   let mostRecentPresentIndex: number | null = null;
   let mostRecentPresentAtMs = Number.NEGATIVE_INFINITY;
+  let watchedOnComputer: number | null = null;
+  let watchedOnPhone: number | null = null;
 
   for (const [clientIndex, state] of allStates.entries()) {
     const clampedActivityAtMs =
@@ -66,12 +80,13 @@ export function computeNotificationPlan({
     const isPresent =
       clampedActivityAtMs !== null && nowMs - clampedActivityAtMs <= PRESENCE_THRESHOLD_MS;
 
-    if (!isPresent) {
+    if (!isPresent || !canReachUser(state)) {
       continue;
     }
 
     if (state.appVisible && isFocusedOnTarget(state, focusTarget)) {
-      return { inAppRecipientIndex: null, shouldPush: false, suppressedByFocus: true };
+      if (state.deviceType === "mobile") watchedOnPhone ??= clientIndex;
+      else watchedOnComputer = clientIndex;
     }
 
     if (clampedActivityAtMs > mostRecentPresentAtMs) {
@@ -80,15 +95,27 @@ export function computeNotificationPlan({
     }
   }
 
+  const watchedOnIndex = watchedOnComputer ?? watchedOnPhone;
+  if (watchedOnIndex !== null) {
+    return {
+      inAppRecipientIndex: null,
+      shouldPush: false,
+      watchedOnIndex,
+      ...(watchedOnComputer !== null && watchedOnPhone !== null
+        ? { alsoWatchedOnPhoneIndex: watchedOnPhone }
+        : {}),
+    };
+  }
+
   if (mostRecentPresentIndex !== null) {
     return {
       inAppRecipientIndex: mostRecentPresentIndex,
       shouldPush: false,
-      suppressedByFocus: false,
+      watchedOnIndex: null,
     };
   }
 
-  return { inAppRecipientIndex: null, shouldPush: pushEligible, suppressedByFocus: false };
+  return { inAppRecipientIndex: null, shouldPush: pushEligible, watchedOnIndex: null };
 }
 
 export function isPushEligibleAttentionReason(_reason: AgentAttentionReason): boolean {

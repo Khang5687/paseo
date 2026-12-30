@@ -8,6 +8,8 @@ import { createRootLogger } from "./logger.js";
 import type { DaemonLifecycleIntent } from "./bootstrap.js";
 import { getProcessDiagnostics } from "./process-diagnostics.js";
 import { publishWorkerOwnerEndpoint } from "./worker-owner-endpoint.js";
+import { startThreadpoolAndDropDefaultSize } from "./daemon-threadpool.js";
+import { daemonEnv, holdPrivateEnv } from "./private-env.js";
 
 process.title = "Paseo Daemon";
 
@@ -80,7 +82,7 @@ function writeWorkerLifecycleLog(
 function bootstrapFromEnvironment(): BootstrapResult {
   try {
     const paseoHome = resolvePaseoHome();
-    const config = loadConfig(paseoHome);
+    const config = loadConfig(paseoHome, { env: daemonEnv() });
     const logger = createRootLogger({ log: config.log }, { paseoHome, file: false });
     return { paseoHome, logger, config };
   } catch (err) {
@@ -101,13 +103,11 @@ function applyCliFlagOverrides(config: ReturnType<typeof loadConfig>): void {
   };
   if (process.argv.includes("--relay")) {
     config.relayEnabled = true;
-    config.relayEnabledMutable = false;
     cli.relayEnabled = true;
     override("daemon.relay.enabled");
   }
   if (process.argv.includes("--no-relay")) {
     config.relayEnabled = false;
-    config.relayEnabledMutable = false;
     cli.relayEnabled = false;
     override("daemon.relay.enabled");
   }
@@ -141,7 +141,19 @@ function applyCliFlagOverrides(config: ReturnType<typeof loadConfig>): void {
 }
 
 async function main() {
+  // First, so nothing spawns or copies process.env while the private variables or Paseo's
+  // threadpool size are still in it.
+  const unmatched = holdPrivateEnv();
+  await startThreadpoolAndDropDefaultSize();
   const { paseoHome, logger, config } = bootstrapFromEnvironment();
+  if (unmatched.length > 0) {
+    // A key pasted into the list must not reach the log, so only a plain capital name is shown.
+    const names = unmatched.filter((entry) => /^[A-Z][A-Z_]*$/.test(entry));
+    writeWorkerLifecycleLog(paseoHome, "PASEO_PRIVATE_ENV lists variables that are not set", {
+      names,
+      unreadableEntries: unmatched.length - names.length,
+    });
+  }
   for (const variable of initializeEnvironmentProxy()) {
     writeWorkerLifecycleLog(paseoHome, "Ignoring invalid or unsupported HTTP proxy variable", {
       variable,

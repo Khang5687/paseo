@@ -102,15 +102,52 @@ function createFakeViewport(input?: {
   };
 }
 
-function createController(viewport: FakeViewport, frames: FakeFrameScheduler) {
+function createController(
+  viewport: FakeViewport,
+  frames: FakeFrameScheduler,
+  settled: string[] = [],
+) {
   return createPromptJumpSettleController({
     viewport,
     requestFrame: frames.requestFrame,
     cancelFrame: frames.cancelFrame,
+    onSettled: (messageId) => settled.push(messageId),
   });
 }
 
 describe("prompt jump settle", () => {
+  it("says where the chat landed, at the top or as near as the end of the chat allows", () => {
+    for (const viewport of [
+      createFakeViewport(),
+      createFakeViewport({ scrollTop: 900, scrollHeight: 1_000 }),
+    ]) {
+      const frames = createFakeFrameScheduler();
+      const settled: string[] = [];
+      const controller = createController(viewport, frames, settled);
+      viewport.setTargetTop("target", 60);
+
+      controller.start("target");
+      while (frames.pendingFrames() > 0) frames.runNextFrame();
+
+      expect(settled).toEqual(["target"]);
+    }
+  });
+
+  it("does not say it landed when the reader scrolled away", () => {
+    const frames = createFakeFrameScheduler();
+    const viewport = createFakeViewport();
+    const settled: string[] = [];
+    const controller = createController(viewport, frames, settled);
+    viewport.setTargetTop("target", 60);
+
+    controller.start("target");
+    frames.runNextFrame();
+    viewport.emitUserIntent();
+
+    expect(controller.isActive()).toBe(false);
+    expect(settled).toEqual([]);
+  });
+
   it("re-pins the target when geometry shifts between frames", () => {
     const frames = createFakeFrameScheduler();
     const viewport = createFakeViewport();

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, type ReactElement, type ReactNode } from "react";
 import { StyleSheet } from "react-native-unistyles";
 import { createControlGeometry } from "@/components/ui/control-geometry";
 import { FormTextInput } from "@/components/ui/form-field";
+import type { EditingTextInputHandle } from "@/components/ui/text-input";
+import { focusedTextInput } from "@/components/ui/text-input/focused-input";
 import { setCardFocus } from "./answer-store";
 
 /** Lines the box shows before it scrolls. */
@@ -16,8 +18,11 @@ export function AnswerField({
   text,
   resetKey,
   placeholder,
+  about,
   onChangeText,
   onSubmit,
+  trailing,
+  startsFocused = false,
   testID,
 }: {
   /** `answerKey` of the card, so its chat stays put while the cursor is here. */
@@ -26,16 +31,32 @@ export function AnswerField({
   /** A new value puts `text` in the field; the field owns its words otherwise. */
   resetKey: string;
   placeholder: string;
+  /** The question, for a screen reader: the placeholder is the same in every card. */
+  about: string;
   onChangeText: (text: string) => void;
   onSubmit: () => void;
+  /** Stands at the end of the field, inside it. */
+  trailing?: ReactNode;
+  /** The cursor stands behind the words as soon as the field is there, unless he types elsewhere. */
+  startsFocused?: boolean;
   testID: string;
 }): ReactElement {
   const handleFocus = useCallback(() => setCardFocus(cardKey, true), [cardKey]);
   const handleBlur = useCallback(() => setCardFocus(cardKey, false), [cardKey]);
   // A field that goes away while it has the cursor sends no blur.
   useEffect(() => handleBlur, [handleBlur]);
+  const inputRef = useRef<EditingTextInputHandle>(null);
+  const startsFocusedRef = useRef(startsFocused);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!startsFocusedRef.current || !input || focusedTextInput()) return;
+    const end = input.getText().length;
+    input.focus();
+    input.setSelection({ start: end, end });
+  }, []);
   return (
     <FormTextInput
+      ref={inputRef}
       size="sm"
       multiline
       initialValue={text}
@@ -49,9 +70,10 @@ export function AnswerField({
       submitBehavior="blurAndSubmit"
       returnKeyType="done"
       placeholder={placeholder}
-      accessibilityLabel={placeholder}
+      accessibilityLabel={`${placeholder}: ${about}`}
       frameStyle={styles.frame}
       inputStyle={styles.input}
+      trailing={trailing}
       testID={testID}
     />
   );

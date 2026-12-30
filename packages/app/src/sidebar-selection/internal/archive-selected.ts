@@ -7,6 +7,7 @@ import {
 } from "@/git/worktree-archive-warning";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { i18n } from "@/i18n/i18next";
+import { hostAwayText } from "@/hosts/use-say-host-away";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
@@ -50,6 +51,7 @@ export interface BulkArchiveClient
     SaveBeforeArchiveClient {}
 
 export interface BulkArchiveWorkspacesDeps {
+  /** The host's client, or null while the host is away. */
   getClient: (serverId: string) => BulkArchiveClient | null;
   supportsUndo: (serverId: string) => boolean;
   supportsArchiveWarnings: (serverId: string) => boolean;
@@ -75,7 +77,10 @@ export function createDefaultBulkArchiveDeps(
   getActiveWorkspaceSelection: () => ActiveWorkspaceSelection | null,
 ): BulkArchiveWorkspacesDeps {
   return {
-    getClient: (serverId) => getHostRuntimeStore().getClient(serverId),
+    getClient: (serverId) => {
+      const client = getHostRuntimeStore().getClient(serverId);
+      return client?.isConnected ? client : null;
+    },
     supportsUndo: supportsWorkspaceArchiveUndo,
     supportsArchiveWarnings: supportsWorkspaceArchiveWarnings,
     readWorktreeRisk: readWorktreeArchiveRisk,
@@ -138,7 +143,8 @@ function groupByHost(
 
 /**
  * The workspaces the bulk archive goes on with, or null to stop. A failed save is archived without
- * asking again; a workspace you chose to save is its host's to archive from here on.
+ * asking again, a failed handover is not; a workspace you chose to save is its host's to archive
+ * from here on.
  */
 async function askSaveBeforeArchiveForSelection(input: {
   resolved: readonly ResolvedWorkspaceTarget[];
@@ -147,7 +153,9 @@ async function askSaveBeforeArchiveForSelection(input: {
 }): Promise<ResolvedWorkspaceTarget[] | null> {
   const { resolved, toast, deps } = input;
   const askable = resolved.filter(
-    ({ entry }) => !entry.archiveSaveStatus && deps.supportsSaveBeforeArchive(entry.serverId),
+    ({ entry }) =>
+      (!entry.archiveSaveStatus || entry.archiveHandoverDone != null) &&
+      deps.supportsSaveBeforeArchive(entry.serverId),
   );
   const open = new Map<ResolvedWorkspaceTarget, WorkspaceOpenWorkChat[]>();
   try {
@@ -171,17 +179,29 @@ async function askSaveBeforeArchiveForSelection(input: {
   if (open.size === 0) return [...resolved];
 
   const choice = await deps.askSaveBeforeArchive({
-    workspaces: [...open].map(([item, chats]) => ({ name: item.entry.name, chats })),
-    totalCount: resolved.length,
+    workspaces: [...open].map(([{ entry }, chats]) => ({
+      serverId: entry.serverId,
+      workspaceId: entry.workspaceId,
+      name: entry.name,
+      chats,
+    })),
+    archiving: resolved.map(({ entry }) => ({
+      serverId: entry.serverId,
+      workspaceId: entry.workspaceId,
+    })),
   });
   if (choice === null) return null;
   if (choice === "now") return [...resolved];
 
   try {
     await Promise.all(
-      [...groupByHost([...open.keys()]).values()].map((items) =>
-        items[0]!.client.saveAndArchiveWorkspaces(items.map(({ entry }) => entry.workspaceId)),
-      ),
+      [...groupByHost([...open.keys()]).values()].map((items) => {
+        const agentIds = new Set(items.flatMap((item) => open.get(item)!.map((c) => c.agentId)));
+        return items[0]!.client.saveAndArchiveWorkspaces(
+          items.map(({ entry }) => entry.workspaceId),
+          choice.handovers.filter(({ agentId }) => agentIds.has(agentId)),
+        );
+      }),
     );
   } catch (error) {
     toast.error(
@@ -408,7 +428,7 @@ export async function archiveSelectedWorkspaces(input: {
   for (const entry of workspaces) {
     const client = deps.getClient(entry.serverId);
     if (!client) {
-      toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
+      toast.error(hostAwayText(i18n.t, entry.serverId));
       return false;
     }
     selected.push({ entry, client });

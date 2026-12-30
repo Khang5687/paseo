@@ -5,28 +5,28 @@ import {
   constantFrom,
   record as recordOf,
 } from "fast-check";
-import { buildStoredAgentPayload } from "./agent/agent-projections.js";
+import { projectTestStoredAgent } from "./agent/test-utils/agent-projector.js";
 import type { ManagedAgent } from "./agent/agent-manager.js";
 import { Session as InspectorSession } from "node:inspector/promises";
 import type { HeapProfiler } from "node:inspector";
 import {
-  FileBackedWorkspaceRegistry,
   createPersistedWorkspaceRecord,
   resolveWorkspaceDisplayName,
 } from "./workspace-registry.js";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgentStorage } from "./agent/agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "./test-utils/agent-storage.js";
 import { AgentDirectory } from "./agent/directory.js";
 import { describe, expect, test } from "vitest";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { createTestLogger } from "../test-utils/test-logger.js";
 import type { AgentSnapshotPayload, WorkspaceDescriptorPayload } from "./messages.js";
-import { WorkspaceDirectory } from "./workspace-directory.js";
+import { createWorkspaceRootResolver, WorkspaceDirectory } from "./workspace-directory.js";
 import type { PersistedProjectRecord, PersistedWorkspaceRecord } from "./workspace-registry.js";
 import type { TerminalActivity } from "@getpaseo/protocol/terminal-activity";
 import type { ProviderSubagentWorkspaceActivity } from "./workspace-directory.js";
+import { createTestWorkspaceRegistry } from "./test-utils/workspace-registry.js";
 
 const NOW = "2026-03-01T12:00:00.000Z";
 
@@ -243,6 +243,14 @@ class WorkspaceStatus {
     return Object.fromEntries(entries.entries.map((entry) => [entry.id, entry.status]));
   }
 
+  async askedBy(): Promise<WorkspaceDescriptorPayload["askedBy"]> {
+    const entries = await this.directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "workspace-asked-by",
+    });
+    return entries.entries[0]?.askedBy;
+  }
+
   async commandsOnly(): Promise<boolean | undefined> {
     const entries = await this.directory.listFetchEntries({
       type: "fetch_workspaces_request",
@@ -295,6 +303,14 @@ class WorkspaceStatus {
       cwd: this.workspace.cwd,
       workspaceId: this.workspace.workspaceId,
       activity: { state: "idle", changedAt },
+    });
+  }
+
+  hasAskingTerminal(changedAt: number): void {
+    this.terminals.push({
+      cwd: this.workspace.cwd,
+      workspaceId: this.workspace.workspaceId,
+      activity: { state: "attention", attentionReason: "needs_input", changedAt },
     });
   }
 
@@ -902,6 +918,14 @@ describe("WorkspaceDirectory", () => {
     waiting.hasRootAgent({ id: "parent-agent", status: "idle", ownerTodos: [plain, command] });
     await expect(waiting.workspaceStatus()).resolves.toBe("needs_input");
 
+    const old = new WorkspaceStatus();
+    old.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      ownerTodos: [{ ...command, old: true }],
+    });
+    await expect(old.workspaceStatus()).resolves.toBe("done");
+
     const working = new WorkspaceStatus();
     working.hasRootAgent({ id: "parent-agent", status: "running", ownerTodos: [command] });
     await expect(working.workspaceStatus()).resolves.toBe("running");
@@ -1124,6 +1148,33 @@ describe("WorkspaceDirectory", () => {
     workspace.hasWorkingTerminal(changedAt);
 
     await expect(workspace.workspaceStatus()).resolves.toBe("needs_input");
+  });
+
+  test("names the chats that ask, and says whether a terminal does", async () => {
+    const chat = new WorkspaceStatus();
+    chat.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
+    chat.hasRootAgentWithUnavailableParent({
+      id: "agent-also",
+      status: "idle",
+      pendingPermissionCount: 1,
+    });
+    chat.hasRootAgent({ id: "agent-works", status: "running" });
+    await expect(chat.askedBy()).resolves.toEqual({
+      agentIds: ["agent-also", "agent-asks"],
+      terminal: false,
+    });
+
+    const both = new WorkspaceStatus();
+    both.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
+    both.hasAskingTerminal(new Date(NOW).getTime());
+    await expect(both.askedBy()).resolves.toEqual({
+      agentIds: ["agent-asks"],
+      terminal: true,
+    });
+
+    const quiet = new WorkspaceStatus();
+    quiet.hasRootAgent({ id: "agent-works", status: "running" });
+    await expect(quiet.askedBy()).resolves.toBeUndefined();
   });
 
   test("working terminal statusEnteredAt uses terminal changedAt", async () => {
@@ -1743,7 +1794,7 @@ test("prompt recency reads archived records without projecting agents or exposin
       projectLive: unexpectedProjection,
       projectStored: unexpectedProjection,
       isProviderVisible: () => false,
-      isStoredProviderAvailable: () => false,
+      registeredProviders: () => [],
     });
     expect(await directory.workspaceLastUserMessageTimes()).toEqual(
       new Map([["w", "2026-03-04T00:00:00.000Z"]]),
@@ -1771,7 +1822,8 @@ test("scoped descriptor builds allocate independently of archived history", asyn
         archivedAt: i ? NOW : null,
       }),
     );
-    await writeFile(join(home, "workspaces.json"), JSON.stringify(records));
+    await mkdir(join(home, "projects"));
+    await writeFile(join(home, "projects", "workspaces.json"), JSON.stringify(records));
     for (let offset = 0; offset < 10000; offset += 100)
       await Promise.all(
         Array.from({ length: 100 }, (_, i) => {
@@ -1793,7 +1845,7 @@ test("scoped descriptor builds allocate independently of archived history", asyn
         }),
       );
     const storage = new AgentStorage(agentsPath, logger);
-    const registry = new FileBackedWorkspaceRegistry(join(home, "workspaces.json"), logger);
+    const registry = createTestWorkspaceRegistry({ paseoHome: home, logger });
     await storage.initialize();
     await storage.upsert({
       id: "parent",
@@ -1821,10 +1873,9 @@ test("scoped descriptor builds allocate independently of archived history", asyn
       projectLive: async () => {
         throw new Error("Unexpected live projection");
       },
-      projectStored: (record) =>
-        buildStoredAgentPayload(record, ["codex"], (_provider, own) => own ?? {}),
+      projectStored: (record) => projectTestStoredAgent(record, { validProviders: ["codex"] }),
       isProviderVisible: () => true,
-      isStoredProviderAvailable: () => true,
+      registeredProviders: () => ["codex"],
     });
     const directory = new WorkspaceDirectory({
       getArchivingAt: () => null,
@@ -2425,4 +2476,53 @@ describe("WorkspaceDirectory.queryWorkspaces and getWorkspace", () => {
     expect(page2.pageInfo).toMatchObject({ hasMore: true, totalCount: 3 });
     expect(builtIds).toEqual(["wks_running"]);
   });
+});
+
+function ancestryAgent(id: string, parent?: string) {
+  return createAgent({
+    id,
+    cwd: "/repo",
+    workspaceId: "workspace",
+    status: "idle",
+    labels: parent ? { [PARENT_AGENT_ID_LABEL]: parent } : {},
+  });
+}
+
+test("memoized workspace ancestry keeps cycles unresolved", () => {
+  const first = ancestryAgent("first", "second");
+  const second = ancestryAgent("second", "first");
+  const descendant = ancestryAgent("descendant", "second");
+  const agents = new Map([first, second, descendant].map((agent) => [agent.id, agent]));
+  const resolve = createWorkspaceRootResolver((id) => agents.get(id));
+  expect(resolve(first)).toBeNull();
+  expect(resolve(second)).toBeNull();
+  expect(resolve(descendant)).toBeNull();
+});
+
+test("resolving a deep workspace chain reads each parent once", () => {
+  const agents = Array.from({ length: 64 }, (_, index) =>
+    ancestryAgent(String(index), index ? String(index - 1) : undefined),
+  );
+  const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  let reads = 0;
+  const resolve = createWorkspaceRootResolver((id) => {
+    reads++;
+    return byId.get(id);
+  });
+  for (const agent of agents.toReversed()) {
+    expect(resolve(agent)).toBe(agents[0]);
+  }
+  expect(reads).toBe(agents.length - 1);
+});
+
+test("a new snapshot follows a changed parent", () => {
+  const a = ancestryAgent("a");
+  const b = ancestryAgent("b");
+  function resolveChild(parent: string) {
+    const child = ancestryAgent("child", parent);
+    const agents = new Map([a, b, child].map((agent) => [agent.id, agent]));
+    return createWorkspaceRootResolver((id) => agents.get(id))(child);
+  }
+  expect(resolveChild("a")).toBe(a);
+  expect(resolveChild("b")).toBe(b);
 });

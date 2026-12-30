@@ -1,0 +1,9 @@
+{
+  "pr": 731,
+  "title": "fix(app): a queued message no longer shows twice right after a reload",
+  "tests": [
+    "packages/app/src/runtime/replica-cache/sync-persistence.test.ts",
+    "packages/client/src/sync/sync.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/composer-controls-and-diff.spec.ts"]
+}

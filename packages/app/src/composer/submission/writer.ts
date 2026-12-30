@@ -1,12 +1,12 @@
 import type { AttachmentMetadata } from "@/attachments/types";
-import type { MessageSubmissionWriter } from "@/composer/actions";
+import type { MessageSubmissionWriter, SubmissionOptions } from "@/composer/actions";
 import { useSessionStore } from "@/stores/session-store";
 import { useSentMessageImagesStore } from "@/stores/sent-message-images-store";
 import { useMarkupStore } from "@/markup/store";
 import {
   appendSubmittedUserMessage,
+  changeSubmittedUserMessageText,
   removeSubmittedUserMessage,
-  type ProviderSwitchItem,
   type UserMessageItem,
 } from "@/types/stream";
 
@@ -31,6 +31,11 @@ function recordSentMessageImages(serverId: string, agentId: string, message: Use
   });
 }
 
+/** Words of a chat that is not on screen wait to be committed. A message sent now comes after them. */
+function commitWaitingRows(serverId: string, agentId: string) {
+  useSessionStore.getState().sessions[serverId]?.viewedTimelineSync?.flushStreamAgent(agentId);
+}
+
 function forgetSentMessageImages(serverId: string, agentId: string, clientMessageId: string) {
   useSentMessageImagesStore.getState().remove({ serverId, agentId, messageId: clientMessageId });
 }
@@ -39,7 +44,7 @@ function appendUntrackedSubmission(
   serverId: string,
   agentId: string,
   message: UserMessageItem,
-  options?: { providerSwitch?: ProviderSwitchItem },
+  options?: SubmissionOptions,
 ) {
   const session = useSessionStore.getState().sessions[serverId];
   if (!session) return;
@@ -75,12 +80,34 @@ function removeUntrackedSubmission(
     );
 }
 
+function changeText(
+  serverId: string,
+  agentId: string,
+  clientMessageId: string,
+  text: string,
+): void {
+  const session = useSessionStore.getState().sessions[serverId];
+  if (!session) return;
+  const tail = session.agentStreamTail.get(agentId) ?? [];
+  const head = session.agentStreamHead.get(agentId) ?? [];
+  useSessionStore
+    .getState()
+    .setAgentStreamState(
+      serverId,
+      agentId,
+      changeSubmittedUserMessageText({ tail, head, clientMessageId, text }),
+    );
+}
+
 function createUntrackedMessageSubmissionWriter(serverId: string): MessageSubmissionWriter {
   return {
     begin: (agentId, message, options) => {
+      commitWaitingRows(serverId, agentId);
       recordSentMessageImages(serverId, agentId, message);
       appendUntrackedSubmission(serverId, agentId, message, options);
     },
+    changeText: (agentId, clientMessageId, text) =>
+      changeText(serverId, agentId, clientMessageId, text),
     accept: () => undefined,
     reject: (agentId, clientMessageId) => {
       forgetSentMessageImages(serverId, agentId, clientMessageId);
@@ -91,18 +118,20 @@ function createUntrackedMessageSubmissionWriter(serverId: string): MessageSubmis
 }
 
 export function createMessageSubmissionWriter(serverId: string): MessageSubmissionWriter {
-  const supportsTrackedMessageSubmissions =
-    useSessionStore.getState().sessions[serverId]?.serverInfo?.features
-      ?.canonicalSubmittedPrompts === true;
-  if (!supportsTrackedMessageSubmissions) {
+  // Null until the host answers for the first time: he may send with the host away.
+  const serverInfo = useSessionStore.getState().sessions[serverId]?.serverInfo;
+  if (serverInfo && serverInfo.features?.canonicalSubmittedPrompts !== true) {
     // COMPAT(canonicalSubmittedPrompts): added in v0.2.6; remove the gate after 2027-01-31 once daemon floor >= v0.2.6.
     return createUntrackedMessageSubmissionWriter(serverId);
   }
   return {
     begin: (agentId, message, options) => {
+      commitWaitingRows(serverId, agentId);
       recordSentMessageImages(serverId, agentId, message);
       useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message, options);
     },
+    changeText: (agentId, clientMessageId, text) =>
+      changeText(serverId, agentId, clientMessageId, text),
     accept: (agentId, clientMessageId) =>
       useSessionStore.getState().acceptAgentMessageSubmission(serverId, agentId, clientMessageId),
     reject: (agentId, clientMessageId) => {

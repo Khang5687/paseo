@@ -122,6 +122,17 @@ class AudioEngineTest {
         assertFalse(engine.isRecording)
     }
 
+    @Test fun stoppingAsyncWhileBackgroundedDoesNotRestartOnResume() {
+        startDictation()
+        main {
+            engine.pauseRecordingAndPlayer()
+            assertFalse(engine.stopRecordingAsync {})
+            engine.releaseAudioSession()
+            engine.resumeRecordingAndPlayer()
+        }
+        assertFalse(engine.isRecording)
+    }
+
     @Test fun dictationKeepsItsCaptureModeAfterBackgroundResume() {
         startDictation()
         main { engine.pauseRecordingAndPlayer(); engine.resumeRecordingAndPlayer() }

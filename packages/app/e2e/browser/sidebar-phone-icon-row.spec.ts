@@ -190,7 +190,7 @@ test("the phone sidebar shows plugin items as one icon row and the project chips
       // marks whole.
       for (const name of ["agent", "bible"]) {
         const chip = chips.filter({ hasText: name });
-        await expect(chip).toHaveAttribute("aria-label", /Asking you|Working/, { timeout: 30_000 });
+        await expect(chip).toHaveAttribute("aria-label", /Needs you|Working/, { timeout: 30_000 });
         await expectInside(chip, scroll);
       }
       await page.screenshot({ path: info.outputPath("phone-sidebar-icon-row-chips.png") });

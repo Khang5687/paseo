@@ -1,0 +1,25 @@
+{
+  "pr": 536,
+  "title": "fix(app): settings, spend and pairing say what is true",
+  "tests": [
+    "packages/app/src/components/adaptive-modal-sheet-lifecycle.test.tsx",
+    "packages/app/src/components/direct-connection-host.test.ts",
+    "packages/app/src/hosts/add-host/internal/add-host.browser.test.tsx",
+    "packages/app/src/hosts/add-host/internal/direct-connection.test.ts",
+    "packages/app/src/hosts/add-host/internal/model.test.ts",
+    "packages/app/src/navigation/settings-presentation/back.browser.test.tsx",
+    "packages/app/src/navigation/settings-presentation/content-presentation.test.ts",
+    "packages/app/src/screens/project-settings-screen.browser.test.tsx",
+    "packages/app/src/screens/settings-loading.browser.test.tsx",
+    "packages/app/src/screens/settings-screen.browser.test.tsx",
+    "packages/app/src/screens/settings/saved-settings.browser.test.tsx",
+    "packages/app/src/settings-edits/model.test.ts",
+    "packages/app/src/settings-edits/text-sheet.browser.test.tsx",
+    "packages/app/src/spend/model.test.ts",
+    "packages/app/src/spend/spend-screen.browser.test.tsx",
+    "packages/app/src/usage-store/usage-store-screen.browser.test.tsx",
+    "packages/app/src/components/settings/saved-text-input.browser.test.tsx",
+    "packages/app/src/spend/spend-warning-settings.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/projects-settings.spec.ts"]
+}

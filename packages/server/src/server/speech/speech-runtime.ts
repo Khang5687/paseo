@@ -6,6 +6,7 @@ import {
   initializeElevenLabsStt,
   initializeElevenLabsVoiceTts,
 } from "./providers/elevenlabs/runtime.js";
+import { initializeMistralStt, initializeMistralVoiceTts } from "./providers/mistral/runtime.js";
 import {
   LocalSpeechModelLibrary,
   type LocalSpeechModelEntry,
@@ -14,6 +15,7 @@ import { initializeLocalSpeechServices } from "./providers/local/runtime.js";
 import {
   getOpenAiSpeechAvailability,
   initializeOpenAiSpeechServices,
+  OPENAI_TTS_DISCONTINUED_MESSAGE,
   validateOpenAiCredentialRequirements,
 } from "./providers/openai/runtime.js";
 import type { SpeechToTextProvider, TextToSpeechProvider } from "./speech-provider.js";
@@ -125,11 +127,14 @@ function buildRealtimeVoiceReadiness(params: {
     };
   }
   if (voiceTtsEnabled && !params.ttsService) {
+    const isDiscontinuedOpenAiTts = params.providers.voiceTts.provider === "openai";
     return {
       enabled: true,
       available: false,
       reasonCode: "tts_unavailable",
-      message: "Realtime voice is unavailable: text-to-speech service is not ready.",
+      message: isDiscontinuedOpenAiTts
+        ? `Realtime voice is unavailable: ${OPENAI_TTS_DISCONTINUED_MESSAGE}`
+        : "Realtime voice is unavailable: text-to-speech service is not ready.",
       retryable: false,
       missingModelIds: [],
     };
@@ -270,14 +275,19 @@ function describeRequestedProviders(providers: RequestedSpeechProviders): {
   };
 }
 
-function resolveVoiceTtsLabel(
-  ttsService: TextToSpeechProvider | null,
-  localVoiceTtsProvider: TextToSpeechProvider | null,
-  requested: RequestedSpeechProviders["voiceTts"]["provider"],
-): "unavailable" | "local" | "openai" | "elevenlabs" {
-  if (!ttsService) return "unavailable";
-  if (ttsService === localVoiceTtsProvider) return "local";
-  return requested === "elevenlabs" ? "elevenlabs" : "openai";
+/** The cloud speech-to-text the site asks for, or null when it asks for none. */
+function initializeCloudStt(params: {
+  requested: RequestedSpeechProviders["voiceStt"];
+  site: "voice" | "dictation";
+  speechConfig: PaseoSpeechConfig | null;
+  localSttProvider: SpeechToTextProvider | null;
+  logger: Logger;
+}): SpeechToTextProvider | null {
+  const { speechConfig, ...common } = params;
+  return (
+    initializeElevenLabsStt({ ...common, config: speechConfig?.elevenlabsStt?.[params.site] }) ??
+    initializeMistralStt({ ...common, config: speechConfig?.mistralStt?.[params.site] })
+  );
 }
 
 function resolveEffectiveProviderIds(params: {
@@ -285,8 +295,6 @@ function resolveEffectiveProviderIds(params: {
   sttService: SpeechToTextProvider | null;
   ttsService: TextToSpeechProvider | null;
   dictationSttService: SpeechToTextProvider | null;
-  localVoiceTtsProvider: TextToSpeechProvider | null;
-  requestedVoiceTts: RequestedSpeechProviders["voiceTts"]["provider"];
 }): {
   dictationStt: string;
   voiceTurnDetection: string;
@@ -297,11 +305,7 @@ function resolveEffectiveProviderIds(params: {
     dictationStt: params.dictationSttService?.id ?? "unavailable",
     voiceTurnDetection: params.turnDetectionService?.id ?? "unavailable",
     voiceStt: params.sttService?.id ?? "unavailable",
-    voiceTts: resolveVoiceTtsLabel(
-      params.ttsService,
-      params.localVoiceTtsProvider,
-      params.requestedVoiceTts,
-    ),
+    voiceTts: params.ttsService?.id ?? "unavailable",
   };
 }
 
@@ -369,6 +373,7 @@ export function createSpeechService(
         availability: {
           openai: getOpenAiSpeechAvailability(openaiConfig),
           elevenlabs: Boolean(speechConfig?.elevenlabs),
+          mistral: Boolean(speechConfig?.mistralStt ?? speechConfig?.mistralTts),
         },
       },
       "Speech provider reconciliation started",
@@ -385,7 +390,6 @@ export function createSpeechService(
     defaultModelIds: LocalSpeechModelId[];
   } | null = null;
   let localCleanup = () => {};
-  let localVoiceTtsProvider: TextToSpeechProvider | null = null;
 
   let missingLocalModelIds: LocalSpeechModelId[] = [];
   let backgroundDownloadInProgress = false;
@@ -514,10 +518,10 @@ export function createSpeechService(
     const previousLocalCleanup = localCleanup;
     turnDetectionService = nextOpenAiSpeech.turnDetectionService;
     sttService =
-      initializeElevenLabsStt({
+      initializeCloudStt({
         requested: providers.voiceStt,
         site: "voice",
-        config: speechConfig?.elevenlabsStt?.voice,
+        speechConfig,
         localSttProvider: nextLocalSpeech.localVoiceSttProvider,
         logger,
       }) ?? nextOpenAiSpeech.sttService;
@@ -527,17 +531,23 @@ export function createSpeechService(
         config: speechConfig?.elevenlabs,
         localVoiceTtsProvider: nextLocalSpeech.localVoiceTtsProvider,
         logger,
-      }) ?? nextOpenAiSpeech.ttsService;
+      }) ??
+      initializeMistralVoiceTts({
+        providers,
+        config: speechConfig?.mistralTts,
+        localVoiceTtsProvider: nextLocalSpeech.localVoiceTtsProvider,
+        logger,
+      }) ??
+      nextOpenAiSpeech.ttsService;
     dictationSttService =
-      initializeElevenLabsStt({
+      initializeCloudStt({
         requested: providers.dictationStt,
         site: "dictation",
-        config: speechConfig?.elevenlabsStt?.dictation,
+        speechConfig,
         localSttProvider: nextLocalSpeech.localDictationSttProvider,
         logger,
       }) ?? nextOpenAiSpeech.dictationSttService;
     localModelConfig = nextLocalSpeech.localModelConfig;
-    localVoiceTtsProvider = nextLocalSpeech.localVoiceTtsProvider;
     localCleanup = nextLocalSpeech.cleanup;
     previousLocalCleanup();
 
@@ -548,8 +558,6 @@ export function createSpeechService(
       sttService,
       ttsService,
       dictationSttService,
-      localVoiceTtsProvider,
-      requestedVoiceTts: providers.voiceTts.provider,
     });
     const unavailableFeatures = [
       providers.dictationStt.enabled !== false && !dictationSttService ? "dictation.stt" : null,

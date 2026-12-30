@@ -37,8 +37,8 @@ export interface InitializedLocalSpeech {
   sttService: SpeechToTextProvider | null;
   ttsService: TextToSpeechProvider | null;
   dictationSttService: SpeechToTextProvider | null;
+  // The local models behind a cloud provider, or serving directly when local is selected.
   localVoiceTtsProvider: TextToSpeechProvider | null;
-  // The local models behind ElevenLabs Scribe, or serving directly when local is selected.
   localVoiceSttProvider: SpeechToTextProvider | null;
   localDictationSttProvider: SpeechToTextProvider | null;
   localModelConfig: {
@@ -130,8 +130,8 @@ function initializeLocalVoiceTts(params: {
 }
 
 /**
- * The local model of one speech-to-text site. With ElevenLabs selected it only stands behind it
- * (see the ElevenLabs runtime), so it is not the site's service.
+ * The local model of one speech-to-text site. With a cloud provider selected it only stands behind
+ * it (see that provider's runtime), so it is not the site's service.
  */
 function initializeLocalSttSite(params: {
   requested: RequestedSpeechProviders["voiceStt"];
@@ -159,9 +159,8 @@ export async function initializeLocalSpeechServices(params: {
   const localConfig = speechConfig?.local ?? null;
   const localModels = resolveConfiguredLocalModels(speechConfig);
 
-  let ttsService: TextToSpeechProvider | null = null;
-  let turnDetectionService: TurnDetectionProvider | null = null;
   let localVoiceTtsProvider: TextToSpeechProvider | null = null;
+  let turnDetectionService: TurnDetectionProvider | null = null;
 
   const requiredLocalModelIds = computeRequiredLocalModelIds({
     providers,
@@ -211,10 +210,6 @@ export async function initializeLocalSpeechServices(params: {
     } else {
       warnLocalConfigMissing(logger, "voice TTS");
     }
-    // With ElevenLabs selected the local voice only stands behind it (see the ElevenLabs runtime).
-    if (localVoiceTtsProvider && providers.voiceTts.provider === "local") {
-      ttsService = localVoiceTtsProvider;
-    }
   }
 
   const cleanup = () => {
@@ -224,7 +219,8 @@ export async function initializeLocalSpeechServices(params: {
   return {
     turnDetectionService,
     sttService: voiceStt.service,
-    ttsService,
+    // With a cloud voice selected the local voice only stands behind it (see its runtime).
+    ttsService: providers.voiceTts.provider === "local" ? localVoiceTtsProvider : null,
     dictationSttService: dictationStt.service,
     localVoiceTtsProvider,
     localVoiceSttProvider: voiceStt.local,

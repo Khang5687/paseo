@@ -28,6 +28,8 @@ export interface FileDeviceRecord {
 /**
  * The devices that told this host what they are called: a phone with its push token, a desktop
  * or browser app by name. Apps register on every connect, so `lastSeenAt` is the last connect.
+ * An app from before install ids that connects through another host leaves a new entry each time;
+ * `FileSendService.listDevices` and `pickSendTarget` see past those until they are forgotten.
  * The push token store keeps its own lease for broadcast pushes; this registry does not, because
  * a file sent to a phone must reach it even after days away.
  */

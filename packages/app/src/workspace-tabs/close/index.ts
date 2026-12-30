@@ -4,15 +4,54 @@ import type { ToastApi } from "@/components/toast-host";
 import { useToast } from "@/contexts/toast-api-context";
 import { queryClient } from "@/data/query-client";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { recordTap } from "@/usage-store/taps";
 import { showAgentArchivedToast } from "./internal/agent-archived-toast";
-import { createWorkspaceTabClose, type BulkCloseScope } from "./internal/command";
+import {
+  createWorkspaceTabClose,
+  doesTabCloseArchiveChat,
+  type BulkCloseScope,
+} from "./internal/command";
 
 export type { BulkCloseScope };
 
+export interface WorkspacePendingTerminals {
+  has(terminalId: string): boolean;
+  cancel(terminalId: string): void;
+}
+
+export interface PendingTerminalsRegistry {
+  register(workspaceKey: string, handler: WorkspacePendingTerminals): () => void;
+  has(workspaceKey: string, terminalId: string): boolean;
+  cancel(workspaceKey: string, terminalId: string): void;
+}
+
+export function createPendingTerminalsRegistry(): PendingTerminalsRegistry {
+  const byWorkspace = new Map<string, WorkspacePendingTerminals>();
+  return {
+    register(workspaceKey, handler) {
+      byWorkspace.set(workspaceKey, handler);
+      return () => {
+        if (byWorkspace.get(workspaceKey) === handler) {
+          byWorkspace.delete(workspaceKey);
+        }
+      };
+    },
+    has: (workspaceKey, terminalId) => byWorkspace.get(workspaceKey)?.has(terminalId) ?? false,
+    cancel(workspaceKey, terminalId) {
+      byWorkspace.get(workspaceKey)?.cancel(terminalId);
+    },
+  };
+}
+
 const NO_CLOSING_TAB_IDS: ReadonlySet<string> = new Set();
+const pendingTerminalsRegistry = createPendingTerminalsRegistry();
 let appToast: ToastApi | null = null;
+
+/** Registers a workspace's pending terminal creations so every tab/pane close cancels them. */
+export const registerWorkspacePendingTerminals = pendingTerminalsRegistry.register;
 
 const workspaceTabClose = createWorkspaceTabClose({
   confirm: confirmDialog,
@@ -37,6 +76,7 @@ const workspaceTabClose = createWorkspaceTabClose({
     getHostRuntimeStore().isAgentArchiving(serverId, agentId),
   showAgentArchivedToast: (input) =>
     appToast ? showAgentArchivedToast(appToast, input) : () => {},
+  pendingTerminals: pendingTerminalsRegistry,
   queryClient,
 });
 
@@ -48,6 +88,11 @@ export const closeWorkspaceTab = workspaceTabClose.closeTab;
 export const closeWorkspaceTabs = workspaceTabClose.closeTabs;
 export const closeWorkspacePane = workspaceTabClose.closePane;
 export const reopenClosedWorkspaceTab = workspaceTabClose.reopenClosedTab;
+
+/** Whether closing this tab archives its chat, for the menu that offers it. */
+export function useTabCloseArchivesChat(serverId: string, target: WorkspaceTabTarget): boolean {
+  return useSessionStore((state) => doesTabCloseArchiveChat(state.sessions, serverId, target));
+}
 
 /** Tabs whose close is waiting on the user or the daemon. */
 export function useClosingWorkspaceTabIds(workspaceKey: string | null): ReadonlySet<string> {

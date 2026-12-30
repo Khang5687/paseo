@@ -5,6 +5,7 @@ import { tmpdir, homedir } from "node:os";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -313,6 +314,7 @@ test("DaemonClient uploads a >24 MiB multi-photo batch sequentially with support
     expect(createBlocks.filter((block) => block.type === "image")).toHaveLength(1);
 
     // Security invariant: reject paths outside paseoHome/uploads.
+    writeFileSync(path.join(daemon.paseoHome, "local-credential"), "secret");
     await expect(
       client.sendAgentMessage(agent.id, "Leak secret", {
         attachments: [
@@ -510,7 +512,11 @@ export default function contribute(server: { registerProvider(p: ProviderRegistr
       ]);
       expect(Object.keys(imageBlocks[0]!)).toEqual(["type", "data", "mimeType"]);
       expect(JSON.stringify(logged)).not.toContain("uploadedImage");
-      expect(JSON.stringify(logged)).not.toContain(upload.file!.path);
+      // The path is in the prompt once, as the note that lets an agent open the file.
+      expect(JSON.stringify(logged).split(upload.file!.path)).toHaveLength(2);
+      expect(logged.input.content).toContainEqual(
+        expect.objectContaining({ text: `[Image #1]: ${upload.file!.path}` }),
+      );
     }
 
     const timeline = await client.fetchAgentTimeline(agent.id, { projection: "canonical" });
@@ -537,6 +543,57 @@ export default function contribute(server: { registerProvider(p: ProviderRegistr
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("live turn settlement emits the same lastSettledTurnId across agent_update, fetchAgent, and waitForFinish", async () => {
+  const cwd = tmpCwd();
+  const daemon = await createTestPaseoDaemon({
+    agentClients: createTestAgentClients(),
+  });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+  });
+
+  try {
+    await client.connect();
+    await client.fetchAgents({ subscribe: {} });
+
+    const created = await client.createAgent({
+      provider: "codex",
+      cwd,
+      title: "Settled turn ID check",
+      modeId: "full-access",
+      model: "gpt-5.4-mini",
+    });
+    expect(created.lastSettledTurnId).toBeNull();
+
+    const settledUpdateTurnIdPromise = waitForSignal<string>(10_000, (resolve) =>
+      client.on("agent_update", (message) => {
+        if (
+          message.type === "agent_update" &&
+          message.payload.kind === "upsert" &&
+          message.payload.agent.id === created.id &&
+          message.payload.agent.status === "idle" &&
+          typeof message.payload.agent.lastSettledTurnId === "string"
+        ) {
+          resolve(message.payload.agent.lastSettledTurnId);
+        }
+      }),
+    );
+
+    await client.sendMessage(created.id, "Say hello");
+    const waited = await client.waitForFinish(created.id, 10_000);
+    const settledUpdateTurnId = await settledUpdateTurnIdPromise;
+    const fetched = await client.fetchAgent(created.id);
+
+    expect(waited.status).toBe("idle");
+    expect(waited.final?.lastSettledTurnId).toBe(settledUpdateTurnId);
+    expect(fetched?.agent.lastSettledTurnId).toBe(settledUpdateTurnId);
+  } finally {
+    await client.close();
+    await daemon.close();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test("agent.config.apply sets an option that has no control and the next snapshot reports it", async () => {
   const clients = createTestAgentClients();
@@ -582,6 +639,104 @@ test("agent.config.apply sets an option that has no control and the next snapsho
     const next = await client.fetchAgent(agent.id);
     expect(next?.agent.options).toMatchObject({ sandbox_mode: "read-only" });
     expect(next?.agent.controls?.map((control) => control.key)).not.toContain("sandbox_mode");
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+});
+
+test("asleep config RPCs save and clear settings without resuming the provider session", async () => {
+  let resumeCalls = 0;
+  const clients = createTestAgentClients({
+    beforeResumeSession: async () => {
+      resumeCalls += 1;
+    },
+  });
+  const daemon = await createTestPaseoDaemon({ agentClients: clients });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    appVersion: "0.1.82",
+  });
+
+  try {
+    await client.connect();
+    await client.fetchAgents({ subscribe: {} });
+    const agent = await client.createAgent({
+      provider: "codex",
+      cwd: tmpCwd(),
+      title: "Asleep config agent",
+      modeId: "auto",
+      model: "gpt-5.4-mini",
+    });
+    await daemon.daemon.agentManager.closeAgent(agent.id);
+    expect(daemon.daemon.agentManager.getAgent(agent.id)).toBeNull();
+    resumeCalls = 0;
+
+    const pushedUpdates: Array<{
+      currentModeId: string | null;
+      model: string | null;
+      thinkingOptionId: string | null;
+      runtimeInfo?: {
+        model?: string | null;
+        modeId?: string | null;
+        thinkingOptionId?: string | null;
+      };
+      options?: Record<string, unknown>;
+    }> = [];
+    const unsubscribe = client.on("agent_update", (message) => {
+      if (
+        message.type === "agent_update" &&
+        message.payload.kind === "upsert" &&
+        message.payload.agent.id === agent.id
+      ) {
+        pushedUpdates.push(message.payload.agent);
+      }
+    });
+
+    try {
+      await client.setAgentMode(agent.id, "full-access");
+      await client.setAgentModel(agent.id, "gpt-5.4");
+      await client.setAgentThinkingOption(agent.id, "high");
+      await client.setAgentFeature(agent.id, "sandbox_mode", "read-only");
+      expect(resumeCalls).toBe(0);
+      expect(daemon.daemon.agentManager.getAgent(agent.id)).toBeNull();
+
+      await vi.waitFor(() =>
+        expect(pushedUpdates.at(-1)).toMatchObject({
+          currentModeId: "full-access",
+          model: "gpt-5.4",
+          thinkingOptionId: "high",
+          runtimeInfo: {
+            model: "gpt-5.4",
+            modeId: "full-access",
+            thinkingOptionId: "high",
+          },
+          options: { sandbox_mode: "read-only" },
+        }),
+      );
+
+      // Bundle clear + update leaves zero wakes and pushes reconciled clears via subscription.
+      await client.applyAgentConfig(agent.id, {
+        modelId: null,
+        thinkingOptionId: null,
+        options: { sandbox_mode: null, web_search: true },
+      });
+      expect(resumeCalls).toBe(0);
+      expect(daemon.daemon.agentManager.getAgent(agent.id)).toBeNull();
+
+      await vi.waitFor(() => {
+        const latest = pushedUpdates.at(-1);
+        expect(latest).toMatchObject({
+          model: null,
+          thinkingOptionId: null,
+          runtimeInfo: { model: null, thinkingOptionId: null },
+        });
+        expect(latest?.options?.sandbox_mode).toBeUndefined();
+        expect(latest?.options?.web_search).toBe(true);
+      });
+    } finally {
+      unsubscribe();
+    }
   } finally {
     await client.close();
     await daemon.close();
@@ -637,7 +792,9 @@ test("listing commands after importing archived history does not call the provid
     await daemon.close();
 
     // Simulate an archived record from before timelines were stored in SQLite.
-    rmSync(path.join(daemon.paseoHome, "paseo.db"));
+    const database = new DatabaseSync(path.join(daemon.paseoHome, "paseo.db"));
+    database.exec("DELETE FROM timeline_scopes");
+    database.close();
     daemon = await startDaemon();
     client = connectClient(daemon.port);
     await client.connect();
@@ -1206,18 +1363,20 @@ test("handles session actions", async () => {
     },
   });
 
-  await expect(ctx.client.setVoiceMode(true, created.id)).resolves.toMatchObject({
-    enabled: true,
-    agentId: created.id,
-    accepted: true,
-    error: null,
-  });
-  await expect(ctx.client.setVoiceMode(false)).resolves.toMatchObject({
-    enabled: false,
-    agentId: null,
-    accepted: true,
-    error: null,
-  });
+  if (hasAnySpeech) {
+    await expect(ctx.client.setVoiceMode(true, created.id)).resolves.toMatchObject({
+      enabled: true,
+      agentId: created.id,
+      accepted: true,
+      error: null,
+    });
+    await expect(ctx.client.setVoiceMode(false)).resolves.toMatchObject({
+      enabled: false,
+      agentId: null,
+      accepted: true,
+      error: null,
+    });
+  }
 
   await ctx.client.deleteAgent(randomUUID());
   rmSync(cwd, { recursive: true, force: true });

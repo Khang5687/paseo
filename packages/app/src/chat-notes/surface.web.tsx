@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +20,12 @@ import { useStableEvent } from "@/hooks/use-stable-event";
 import { getOverlayRoot, useOverlayLayer } from "@/lib/overlay-root";
 import { useNoteFocusStore } from "@/notes/focus-store";
 import { noteHighlightKind, type Note, type NoteHighlightKind } from "@/notes/model";
+import {
+  createHighlightMark,
+  installHighlightRules,
+  supportsHighlights,
+  type HighlightMark,
+} from "@/styles/highlight-marks.web";
 import { noteFindQuery } from "./anchor";
 import {
   openChatNoteComposer,
@@ -45,13 +52,14 @@ const PILL_EDGE_PX = 64;
 const PILL_HEIGHT_PX = 36;
 const CHAT_SCROLL_SELECTOR = '[data-testid="agent-chat-scroll"]';
 
-let nextSurfaceId = 0;
-
-type HighlightNames = Record<NoteHighlightKind | "flash", string>;
-
-function supportsHighlights(): boolean {
-  return typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
-}
+const HIGHLIGHT_RULES_ID = "paseo-chat-note-highlights";
+const HIGHLIGHT_NAMES: Record<NoteHighlightKind | "flash", string> = {
+  open: "paseo-chat-note-open",
+  waiting: "paseo-chat-note-waiting",
+  fired: "paseo-chat-note-fired",
+  resolved: "paseo-chat-note-resolved",
+  flash: "paseo-chat-note-flash",
+};
 
 function preventSelectionLoss(event: MouseEvent) {
   event.preventDefault();
@@ -69,24 +77,14 @@ export function ChatNotesSurface({
 }: ChatNotesSurfaceProps) {
   const target = useChatNotesTarget();
   const rootRef = useRef<HTMLDivElement>(null);
-  const [names] = useState<HighlightNames>(() => {
-    const id = ++nextSurfaceId;
-    return {
-      open: `paseo-chat-note-open-${id}`,
-      waiting: `paseo-chat-note-waiting-${id}`,
-      fired: `paseo-chat-note-fired-${id}`,
-      resolved: `paseo-chat-note-resolved-${id}`,
-      flash: `paseo-chat-note-flash-${id}`,
-    };
-  });
+  useInsertionEffect(() => installHighlightRules(HIGHLIGHT_RULES_ID, highlightCss()), []);
   const bindings = useRef({ viewportRef, revealLoadedMessage, visibleMessageIds });
   bindings.current = { viewportRef, revealLoadedMessage, visibleMessageIds };
   const notes = useChatNotes();
-  useNoteHighlights(rootRef, notes, names);
-  useNoteJump(rootRef, bindings, names.flash);
+  useNoteHighlights(rootRef, notes);
+  useNoteJump(rootRef, bindings);
   return (
     <div ref={rootRef} style={DISPLAY_CONTENTS}>
-      {target && supportsHighlights() ? <style>{highlightCss(names)}</style> : null}
       {children}
       {target ? <SelectionAddNote target={target} rootRef={rootRef} /> : null}
     </div>
@@ -98,8 +96,9 @@ export function ChatNotesSurface({
  * underlined, since it still blocks something; a fired one turns green; one resolved by hand keeps
  * only a dotted underline.
  */
-function highlightCss(names: HighlightNames): string {
+function highlightCss(): string {
   const { open, waiting, fired, resolved, flash } = styles;
+  const names = HIGHLIGHT_NAMES;
   return [
     `::highlight(${names.open}) { background-color: color-mix(in srgb, ${open.color} 22%, transparent); }`,
     `::highlight(${names.waiting}) { background-color: color-mix(in srgb, ${waiting.color} 28%, transparent); text-decoration: underline ${waiting.color}; }`,
@@ -114,21 +113,17 @@ function highlightCss(names: HighlightNames): string {
  * which hold live ranges into text nodes that React may replace, so any DOM change in the chat
  * repaints once on the next frame.
  */
-function useNoteHighlights(
-  rootRef: RefObject<HTMLDivElement | null>,
-  notes: readonly Note[],
-  names: HighlightNames,
-) {
+function useNoteHighlights(rootRef: RefObject<HTMLDivElement | null>, notes: readonly Note[]) {
+  const [marks] = useState<Record<NoteHighlightKind, HighlightMark>>(() => ({
+    open: createHighlightMark(HIGHLIGHT_NAMES.open),
+    waiting: createHighlightMark(HIGHLIGHT_NAMES.waiting),
+    fired: createHighlightMark(HIGHLIGHT_NAMES.fired),
+    resolved: createHighlightMark(HIGHLIGHT_NAMES.resolved),
+  }));
   useEffect(() => {
     const root = rootRef.current;
     if (!root || !supportsHighlights()) return;
-    const clear = () => {
-      for (const kind of HIGHLIGHT_KINDS) CSS.highlights.delete(names[kind]);
-    };
-    if (notes.length === 0) {
-      clear();
-      return;
-    }
+    if (notes.length === 0) return;
     let frame = 0;
     const paint = () => {
       frame = 0;
@@ -143,11 +138,7 @@ function useNoteHighlights(
         const range = findNoteRange(index, note);
         if (range) ranges[noteHighlightKind(note)].push(range);
       }
-      for (const kind of HIGHLIGHT_KINDS) {
-        if (ranges[kind].length > 0)
-          CSS.highlights.set(names[kind], new Highlight(...ranges[kind]));
-        else CSS.highlights.delete(names[kind]);
-      }
+      for (const kind of HIGHLIGHT_KINDS) marks[kind].set(ranges[kind]);
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(paint);
@@ -158,9 +149,9 @@ function useNoteHighlights(
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
-      clear();
+      for (const kind of HIGHLIGHT_KINDS) marks[kind].clear();
     };
-  }, [rootRef, notes, names]);
+  }, [rootRef, notes, marks]);
 }
 
 type SurfaceBindings = RefObject<Omit<ChatNotesSurfaceProps, "children">>;
@@ -170,11 +161,9 @@ type SurfaceBindings = RefObject<Omit<ChatNotesSurfaceProps, "children">>;
  * turn or earlier loaded history first), scrolls its passage into view and flashes it. A message
  * that is not loaded at all is found through chat find's host search instead.
  */
-function useNoteJump(
-  rootRef: RefObject<HTMLDivElement | null>,
-  bindings: SurfaceBindings,
-  flashName: string,
-) {
+function useNoteJump(rootRef: RefObject<HTMLDivElement | null>, bindings: SurfaceBindings) {
+  // Over the quieter mark the noted passage already has.
+  const [flashMark] = useState(() => createHighlightMark(HIGHLIGHT_NAMES.flash, 1));
   const focus = useChatNoteFocusTarget();
   const active = useRetainedPanelActive();
   const search = useChatFindSearch();
@@ -189,9 +178,9 @@ function useNoteJump(
     () => () => {
       scrollRef.current?.abort();
       clearTimeout(flashTimer.current);
-      if (supportsHighlights()) CSS.highlights.delete(flashName);
+      flashMark.clear();
     },
-    [flashName],
+    [flashMark],
   );
 
   useEffect(() => {
@@ -218,10 +207,7 @@ function useNoteJump(
       scrollRef.current = controller;
       const flashUntil = performance.now() + FLASH_MS;
       const flash = (passage: Range) => {
-        if (!supportsHighlights() || performance.now() >= flashUntil) return;
-        const highlight = new Highlight(passage);
-        highlight.priority = 1;
-        CSS.highlights.set(flashName, highlight);
+        if (performance.now() < flashUntil) flashMark.set([passage]);
       };
       bindings.current?.viewportRef.current?.scrollToMessage?.(landingMessageId, {
         signal: controller.signal,
@@ -234,9 +220,7 @@ function useNoteJump(
       });
       flash(range);
       clearTimeout(flashTimer.current);
-      flashTimer.current = setTimeout(() => {
-        if (supportsHighlights()) CSS.highlights.delete(flashName);
-      }, FLASH_MS);
+      flashTimer.current = setTimeout(flashMark.clear, FLASH_MS);
     };
     const poll = () => {
       frame = 0;
@@ -279,7 +263,7 @@ function useNoteJump(
     };
     frame = requestAnimationFrame(poll);
     return () => cancelAnimationFrame(frame);
-  }, [active, bindings, flashName, focus, rootRef]);
+  }, [active, bindings, flashMark, focus, rootRef]);
 }
 
 interface PillState {

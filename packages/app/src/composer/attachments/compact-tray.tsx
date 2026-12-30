@@ -269,7 +269,7 @@ function describeComposerAttachment(input: DescribeComposerAttachmentInput): Att
     const wire = attachment.attachment;
     if (restoredUploadedImage(attachment)) {
       const upload = wire as UploadedImageWire;
-      return imageEntry({
+      const entry = imageEntry({
         key: `restored:${upload.id}`,
         metadata: downloadedImage,
         fileName: upload.fileName,
@@ -281,6 +281,7 @@ function describeComposerAttachment(input: DescribeComposerAttachmentInput): Att
         removeLabel: labels.removeImage,
         testID: "composer-image-attachment-pill",
       });
+      return { ...entry, type: withRefNumber(entry.type, refLabel) };
     }
     const content = getAgentAttachmentPillContent(wire, t);
     return contentEntry({

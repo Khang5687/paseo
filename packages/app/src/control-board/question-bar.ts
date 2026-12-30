@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { isChatFullyAnswered, listBoardQuestions } from "./model";
@@ -8,7 +9,9 @@ export function describeAsk(chat: NeedsYouChat, t: TFunction): string {
   const questionCount = listBoardQuestions(chat).length;
   if (questionCount > 0) return t("board.questions", { count: questionCount });
   if (chat.permissions.length > 0) return t("board.permissionShort");
-  if (chat.waitingCommands.length > 0) return chat.waitingCommands.join(", ");
+  if (chat.waitingCommands.length > 0) {
+    return (chat.waitingCommandNames ?? chat.waitingCommands).join(", ");
+  }
   return t("board.inReply");
 }
 
@@ -49,7 +52,7 @@ export function describeQuestionBar({
   if (!open) return { waiting: true, barTitle: ask, barText: pullUp };
   return {
     waiting: true,
-    barTitle: open.question.title || ask,
+    barTitle: stripMarkdownToText(open.question.title) || ask,
     barText: `${ask}  ·  ${pullUp}`,
   };
 }

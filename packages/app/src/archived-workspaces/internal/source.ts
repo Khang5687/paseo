@@ -256,10 +256,8 @@ export function createArchivedWorkspaceSource(
 
     onGone(listener) {
       const reported = new Set<string>();
-      let sessions = useSessionStore.getState().sessions;
-      return useSessionStore.subscribe((state) => {
-        if (state.sessions === sessions) return;
-        sessions = state.sessions;
+      return useSessionStore.subscribe((state, previous) => {
+        if (state.sessions === previous.sessions) return;
         for (const [key, workspace] of emitted) {
           const active = isWorkspaceActive(workspace.serverId, workspace.workspaceId);
           if (active && !reported.has(key)) {

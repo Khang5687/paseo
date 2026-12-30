@@ -17,6 +17,7 @@ import {
   switchWorkspaceViaSidebar,
   workspaceDeckEntryLocator,
 } from "./workspace-ui";
+import { expectRememberedModel } from "./model-memory";
 import { getServerId } from "./server-id";
 import { revealSidebarProjectWorkspaces } from "./sidebar";
 import { WORKSPACE_DECK_MAX_MOUNTED_WORKSPACES } from "@/screens/workspace/workspace-deck-retention";
@@ -139,6 +140,12 @@ export async function retryNextAgentCreation(page: Page) {
   };
 }
 
+/** Send rejects the prompt until model defaults load; the picker then names the seeded model. */
+async function openReadyAgentDraft(page: Page) {
+  await createAgentTabFromMenu(page);
+  await expectRememberedModel(page, "Ten second stream");
+}
+
 export async function createCreationScenario(page: Page) {
   const requests = await observeCreationRequests(page);
   const project = await seedWorkspace({ repoPrefix: "creation-idempotency-" });
@@ -161,10 +168,10 @@ export async function createCreationScenario(page: Page) {
     },
     async openAgentDraft() {
       await gotoWorkspace(page, project.workspaceId);
-      await createAgentTabFromMenu(page);
+      await openReadyAgentDraft(page);
     },
     async startAnotherDraft() {
-      await createAgentTabFromMenu(page);
+      await openReadyAgentDraft(page);
     },
     async submitPrompt(prompt: string, button = "Send message") {
       await fillComposerDraft(page, prompt);
@@ -196,8 +203,8 @@ export async function createCreationScenario(page: Page) {
       await requests.settled();
       await expect(
         page
-          .getByTestId("assistant-message")
-          .filter({ hasText: "[System Error] Requested mock prompt rejection", visible: true }),
+          .getByTestId("turn-failure")
+          .filter({ hasText: "Requested mock prompt rejection", visible: true }),
       ).toBeVisible();
       await expect(
         page
@@ -214,10 +221,11 @@ export async function createCreationScenario(page: Page) {
       const messages = page
         .getByTestId("user-message")
         .or(page.getByTestId("assistant-message"))
+        .or(page.getByTestId("turn-failure"))
         .filter({ visible: true });
       await expect(messages).toHaveCount(2);
       await expect(messages.nth(0)).toContainText(prompt);
-      await expect(messages.nth(1)).toContainText("[System Error]");
+      await expect(messages.nth(1)).toContainText("The agent stopped:");
       await expect(messages.nth(1)).toBeInViewport();
     },
     async reloadAgent() {
@@ -227,10 +235,7 @@ export async function createCreationScenario(page: Page) {
     },
     async expectAssistantReply() {
       await expect(
-        page
-          .getByTestId("assistant-message")
-          .filter({ visible: true, hasNotText: "[System Error]" })
-          .first(),
+        page.getByTestId("assistant-message").filter({ visible: true }).first(),
       ).toBeVisible();
     },
     async expectStartupFailure() {

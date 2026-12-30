@@ -1,0 +1,10 @@
+{
+  "pr": 515,
+  "title": "feat(app): ask who takes over before archiving a main agent",
+  "tests": [
+    "packages/app/src/sidebar-selection/internal/archive-selected.test.ts",
+    "packages/server/src/server/save-before-archive/handover.test.ts",
+    "packages/server/src/server/save-before-archive/service.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/save-before-archive.spec.ts"]
+}

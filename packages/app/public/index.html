@@ -109,8 +109,8 @@
       /* Suppress the browser's default focus outline — it appears on mouse
          clicks and looks out of place against our themed surfaces. Keep a
          themed ring for keyboard users via native :focus-visible scoped to
-         interactive controls (never containers, backdrops, menus, or
-         listboxes). Wrapping target selectors in :where() keeps specificity at
+         interactive controls and to a chat's waiting box (never other
+         containers, backdrops, menus, or listboxes). Wrapping target selectors in :where() keeps specificity at
          (0, 1, 0) so component-level Unistyles overrides (e.g. outlineWidth: 0
          on custom-ringed inputs or outlineOffset: -2 on inset header buttons)
          win by source order. */
@@ -134,7 +134,8 @@
         [role="checkbox"]:not([aria-disabled="true"]),
         [role="radio"]:not([aria-disabled="true"]),
         [role="combobox"]:not([aria-disabled="true"]),
-        [role="slider"]:not([aria-disabled="true"])
+        [role="slider"]:not([aria-disabled="true"]),
+        [data-waiting-box]
       ):focus-visible {
         outline: 2px solid var(--colors-ring, #20744a);
         outline-offset: var(--focus-outline-offset, 2px);

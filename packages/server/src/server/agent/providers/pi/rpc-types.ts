@@ -191,12 +191,15 @@ export type PiAgentSessionEvent =
       type: "tool_execution_start";
       toolCallId: string;
       toolName: string;
+      /** Set when another tool made this call. Pi never saves such calls as messages. */
+      parentToolCallId?: string;
       args: unknown;
     }
   | {
       type: "tool_execution_update";
       toolCallId: string;
       toolName: string;
+      parentToolCallId?: string;
       args?: unknown;
       partialResult: unknown;
     }
@@ -204,11 +207,18 @@ export type PiAgentSessionEvent =
       type: "tool_execution_end";
       toolCallId: string;
       toolName: string;
+      parentToolCallId?: string;
       result: unknown;
       isError?: boolean;
     }
   | { type: "compaction_start"; reason?: "manual" | "threshold" | "overflow" | string }
-  | { type: "compaction_end"; reason?: string; errorMessage?: string; aborted?: boolean }
+  | {
+      type: "compaction_end";
+      reason?: string;
+      errorMessage?: string;
+      aborted?: boolean;
+      result?: unknown;
+    }
   | { type: "agent_end"; messages?: PiAgentMessage[]; willRetry?: boolean }
   | { type: "agent_settled" }
   | {

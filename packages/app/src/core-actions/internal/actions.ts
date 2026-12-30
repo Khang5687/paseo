@@ -27,7 +27,7 @@ export const CORE_ACTIONS: readonly CoreActionDefinition[] = [
   { id: "paseo/sidebar.toggle.both", title: "Toggle both sidebars" },
   { id: "paseo/sidebar.project.navigate.index", title: "Show project" },
   { id: "paseo/workspace.navigate.index", title: "Jump to workspace" },
-  { id: "paseo/workspace.waiting.next", title: "Next workspace waiting on you" },
+  { id: "paseo/workspace.waiting.next", title: "Go to what waits for me" },
   { id: "paseo/workspace.previous", title: "Previous workspace" },
   { id: "paseo/workspace.next", title: "Next workspace" },
   { id: "paseo/workspace.switcher.next", title: "Switch to recent workspace" },
@@ -97,10 +97,16 @@ export const CORE_ACTIONS: readonly CoreActionDefinition[] = [
   { id: "paseo/workspace.pane.move-tab.right", title: "Move tab right", context: "workspace" },
   { id: "paseo/workspace.pane.move-tab.up", title: "Move tab up", context: "workspace" },
   { id: "paseo/workspace.pane.move-tab.down", title: "Move tab down", context: "workspace" },
+  {
+    id: "paseo/workspace.pane.maximize.toggle",
+    title: "Toggle maximize pane",
+    context: "workspace",
+  },
   { id: "paseo/workspace.pane.close", title: "Close pane", context: "workspace" },
 
   // Composer
   { id: "paseo/agent.interrupt", title: "Interrupt agent", context: "agent" },
+  { id: "paseo/agent.find", title: "Find in this chat", context: "agent" },
   { id: "paseo/message-input.focus", title: "Focus message input", context: "agent" },
   { id: "paseo/message-input.model-toggle", title: "Toggle model picker", context: "agent" },
   { id: "paseo/message-input.effort-cycle", title: "Cycle effort", context: "agent" },

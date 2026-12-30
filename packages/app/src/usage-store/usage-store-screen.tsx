@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
+import { router } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -20,6 +21,8 @@ import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { useAppSettings } from "@/hooks/use-settings";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { usePageGutter } from "@/styles/page-gutter";
 import {
   barPercent,
   buildAccountCards,
@@ -31,10 +34,13 @@ import {
   summarizeTaps,
   tapScreenKey,
   type UsageAccountCard,
+  type UsageStoreStatus,
   type UsageStoreTab,
 } from "./model";
-import { useUsageStoreReport } from "./use-usage-store-report";
+import { LimitValueCard } from "./limit-value-card";
+import { useUsageStoreReport, useUsageStoreStatus } from "./use-usage-store-report";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { buildSpendRoute } from "@/utils/host-routes";
 
 const ThemedChevronRight = withUnistyles(ChevronRight);
 const ThemedChevronDown = withUnistyles(ChevronDown);
@@ -47,6 +53,26 @@ const SPLITS: readonly UsageStoreSplit[] = ["tool", "project", "agent", "model",
 const CHART_HEIGHT = 120;
 const HOUR_CHART_HEIGHT = 72;
 const HOUR_TICKS = [0, 6, 12, 18] as const;
+
+function openSpend(): void {
+  router.push(buildSpendRoute());
+}
+
+/** The way on from a page without numbers: Spend works on every computer. */
+function OpenSpend(): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onPress={openSpend}
+      style={styles.openSpend}
+      testID="usage-store-open-spend"
+    >
+      {t("settingsHelp.openSpend")}
+    </Button>
+  );
+}
 
 /**
  * Agent usage (owner decisions Q857, Q859, Q875): what agents cost on every machine, split five
@@ -62,8 +88,11 @@ export function UsageStoreScreen(): ReactElement {
 
 function UsageStoreScreenContent(): ReactElement {
   const { t, i18n } = useTranslation();
+  const contentStyle = usePageGutter(styles.scrollContent);
   const [tab, setTab] = useState<UsageStoreTab>("agents");
-  const { host, report, loading, failed } = useUsageStoreReport();
+  const reportState = useUsageStoreReport();
+  const { host, report } = reportState;
+  const status = useUsageStoreStatus(reportState);
   const tabs = useMemo<SegmentedControlOption<UsageStoreTab>[]>(
     () => [
       { value: "agents", label: t("usageStore.tabs.agents"), testID: "usage-store-tab-agents" },
@@ -74,32 +103,27 @@ function UsageStoreScreenContent(): ReactElement {
   );
   const collected = report ? newestCollected(report) : null;
 
-  let status: string | null = null;
-  if (!host || (!loading && !failed && !report)) status = t("usageStore.noStore");
-  else if (failed) status = t("usageStore.hostFailed", { host: host.label });
-  else if (loading) status = t("usageStore.loading");
-
   return (
     <View style={styles.container} testID="usage-store-screen">
       <MenuHeader title={t("usageStore.title")} />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView style={styles.scroll} contentContainerStyle={contentStyle}>
         <SegmentedControl
           options={tabs}
           value={tab}
           onValueChange={setTab}
           size="sm"
           testID="usage-store-tabs"
+          style={styles.tabs}
         />
-        {report && tab === "agents" ? <AgentsTab report={report} /> : null}
+        {report && host && tab === "agents" ? (
+          <AgentsTab report={report} hostLabel={host.label} />
+        ) : null}
         {report && tab === "runs" ? <RunsTab report={report} /> : null}
         {report && host && tab === "taps" ? (
           <TapsTabOrUpdate taps={report.taps} hostLabel={host.label} />
         ) : null}
-        {status ? (
-          <Text style={styles.empty} testID="usage-store-status">
-            {status}
-          </Text>
-        ) : null}
+        {status ? <UsageStoreStatusText status={status} hostLabel={host?.label ?? ""} /> : null}
+        {status && status.kind !== "loading" && !report ? <OpenSpend /> : null}
         {report && host ? (
           <Text style={styles.note} testID="usage-store-updated">
             {collected
@@ -114,6 +138,42 @@ function UsageStoreScreenContent(): ReactElement {
           </Text>
         ) : null}
       </ScrollView>
+    </View>
+  );
+}
+
+/** Fills the usage store; run it on the computer the daemon runs on (docs/usage-page.md). */
+const FILL_COMMAND = "agent-home usage store";
+
+function UsageStoreStatusText({
+  status,
+  hostLabel,
+}: {
+  status: UsageStoreStatus;
+  hostLabel: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  let text: string;
+  switch (status.kind) {
+    case "loading":
+      text = t("usageStore.loading");
+      break;
+    case "failed":
+      text = t("usageStore.hostFailed", { host: hostLabel });
+      break;
+    case "away":
+      text = t("usageStore.away", { hosts: status.hosts.join(", ") });
+      break;
+    case "none":
+      text = t("usageStore.noStore");
+      break;
+  }
+  return (
+    <View testID="usage-store-status">
+      <Text style={styles.empty}>{text}</Text>
+      {status.kind === "none" ? (
+        <Text style={styles.empty}>{t("usageStore.howToFill", { command: FILL_COMMAND })}</Text>
+      ) : null}
     </View>
   );
 }
@@ -140,7 +200,13 @@ function Bar({
   );
 }
 
-function AgentsTab({ report }: { report: UsageStoreReport }): ReactElement {
+function AgentsTab({
+  report,
+  hostLabel,
+}: {
+  report: UsageStoreReport;
+  hostLabel: string;
+}): ReactElement {
   const { t } = useTranslation();
   const [period, setPeriod] = useState<UsageStorePeriod>("week");
   const [split, setSplit] = useState<UsageStoreSplit>("project");
@@ -180,6 +246,7 @@ function AgentsTab({ report }: { report: UsageStoreReport }): ReactElement {
         onValueChange={setSplit}
         size="sm"
         testID="usage-store-splits"
+        style={styles.tabs}
       />
       {empty ? (
         <Text style={styles.empty} testID="usage-store-empty">
@@ -199,6 +266,7 @@ function AgentsTab({ report }: { report: UsageStoreReport }): ReactElement {
           ))}
         </View>
       )}
+      <LimitValueCard limitValue={report.limitValue} hostLabel={hostLabel} />
     </>
   );
 }
@@ -215,9 +283,7 @@ function CostRow({
   const { t } = useTranslation();
   return (
     <View style={styles.row} testID={`usage-store-row-${split}-${row.key || "unknown"}`}>
-      <Text style={styles.name} numberOfLines={1}>
-        {row.key || t("usageStore.unknown")}
-      </Text>
+      <RowName>{row.key || t("usageStore.unknown")}</RowName>
       <Bar percent={barPercent(row.costUsd, maxUsd)} />
       <Text style={styles.amount}>{formatDollars(row.costUsd)}</Text>
     </View>
@@ -421,10 +487,10 @@ function RunDayDetail({ day, onBack }: { day: UsageStoreRunDay; onBack: () => vo
           <View style={styles.rows}>
             {day.failedRuns.map((run) => (
               <View key={run.id} style={styles.row} testID={`usage-store-failed-${run.id}`}>
-                <Text style={styles.name} numberOfLines={1}>
+                <RowName>
                   {run.agent || t("usageStore.unknown")}
                   {run.job ? <Text style={styles.muted}>{` ${run.job}`}</Text> : null}
-                </Text>
+                </RowName>
                 <Bar percent={barPercent(run.durationS, longest)} tone="failed" />
                 <Text style={styles.amount}>{formatDuration(run.durationS)}</Text>
               </View>
@@ -460,6 +526,7 @@ function PeriodPicker({
       onValueChange={onChange}
       size="sm"
       testID="usage-store-periods"
+      style={styles.tabs}
     />
   );
 }
@@ -509,11 +576,11 @@ function TapsTab({ taps }: { taps: UsageStoreTaps }): ReactElement {
               style={styles.row}
               testID={`usage-store-screen-${screen.event}`}
             >
-              <Text style={styles.name} numberOfLines={1}>
+              <RowName>
                 {t(`usageStore.taps.screens.${tapScreenKey(screen.event)}`, {
                   defaultValue: tapScreenKey(screen.event),
                 })}
-              </Text>
+              </RowName>
               <Bar percent={barPercent(screen.count, summary.maxScreen)} tone="limit" />
               <Text style={styles.amount}>{screen.count.toLocaleString(i18n.language)}</Text>
             </View>
@@ -604,10 +671,10 @@ function WaitList({ report }: { report: UsageStoreReport }): ReactElement {
       <Text style={styles.sectionLabel}>{t("usageStore.waits.longest")}</Text>
       {longest.map((wait) => (
         <View key={`${wait.project}:${wait.question}`} style={styles.row}>
-          <Text style={styles.name} numberOfLines={1}>
+          <RowName>
             {wait.question}
             <Text style={styles.muted}>{` ${wait.project}`}</Text>
-          </Text>
+          </RowName>
           <View style={styles.spacer} />
           {wait.answered === "" ? (
             <Text style={styles.openTag}>{t("usageStore.waits.open")}</Text>
@@ -616,6 +683,16 @@ function WaitList({ report }: { report: UsageStoreReport }): ReactElement {
         </View>
       ))}
     </View>
+  );
+}
+
+/** A row's name, as wide in every row, so that the bars start on one line. */
+function RowName({ children }: { children: ReactNode }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
+  return (
+    <Text style={[styles.name, isCompact ? styles.nameCompact : styles.nameWide]} numberOfLines={1}>
+      {children}
+    </Text>
   );
 }
 
@@ -628,12 +705,15 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minHeight: 0,
   },
+  // As wide as the tabs, like every other tab switch.
+  tabs: {
+    alignSelf: "flex-start",
+  },
   scrollContent: {
     width: "100%",
     maxWidth: 760,
     alignSelf: "center",
     gap: theme.spacing[3],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },
@@ -692,9 +772,14 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
   },
   name: {
-    width: { xs: 128, md: 200 },
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
+  },
+  nameCompact: {
+    width: 128,
+  },
+  nameWide: {
+    width: 200,
   },
   bar: {
     flex: 1,
@@ -838,6 +923,9 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     textAlign: "center",
     paddingTop: theme.spacing[4],
+  },
+  openSpend: {
+    alignSelf: "center",
   },
   note: {
     color: theme.colors.foregroundMuted,

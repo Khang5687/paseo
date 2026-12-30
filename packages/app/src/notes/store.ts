@@ -11,6 +11,7 @@ import {
   useHostRuntimeConnectionStatuses,
   useHosts,
 } from "@/runtime/host-runtime";
+import { useHostReaches } from "@/hosts/use-host-reach";
 import { i18n } from "@/i18n/i18next";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -272,7 +273,7 @@ export interface AllNotesResult {
   hostErrors: NotesHostError[];
   /** Hosts that are online but predate notes. */
   unsupportedHosts: { serverId: string; serverName: string }[];
-  /** True until every online, supported host returned its first list. */
+  /** True until every host that is not away returned its first list. */
   loading: boolean;
 }
 
@@ -282,6 +283,7 @@ export function useAllNotes(): AllNotesResult {
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
   useNotesDemand(serverIds);
   const snapshots = useNotesStore((state) => state.hosts);
+  const reaches = useHostReaches(serverIds);
   return useMemo(() => {
     const loaded: { serverId: string; serverName: string; notes: Note[] }[] = [];
     const hostErrors: NotesHostError[] = [];
@@ -297,7 +299,8 @@ export function useAllNotes(): AllNotesResult {
         unsupportedHosts.push({ serverId: host.serverId, serverName: host.label });
         continue;
       }
-      if (snapshot.status === "loading") loading = true;
+      const isOpening = reaches.get(host.serverId) === "opening";
+      if (snapshot.status === "loading" || isOpening) loading = true;
       if (snapshot.error) {
         hostErrors.push({
           serverId: host.serverId,
@@ -309,5 +312,5 @@ export function useAllNotes(): AllNotesResult {
       loaded.push({ serverId: host.serverId, serverName: host.label, notes: snapshot.notes });
     }
     return { notes: mergeHostNotes(loaded), hostErrors, unsupportedHosts, loading };
-  }, [hosts, snapshots]);
+  }, [hosts, reaches, snapshots]);
 }

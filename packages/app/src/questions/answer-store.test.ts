@@ -104,10 +104,12 @@ describe("question answers on this device", () => {
     const again = { ...question("Q5"), pick: "keep the backups" };
     startWith([first]);
     saveQuestionAnswer({ serverId, agentId, questionId: "Q5", answer: { pick: true, text: "" } });
-    expect(buildAnswerMessage([first], onCard)?.text).toBe("Q5 (Q5) yes: delete the backups");
+    expect(buildAnswerMessage([first], onCard, true)?.text).toBe(
+      'Q5 (Q5) go with the agent\'s pick "delete the backups"',
+    );
 
     ask([again]);
-    expect(buildAnswerMessage([again], onCard)).toBeNull();
+    expect(buildAnswerMessage([again], onCard, true)).toBeNull();
   });
 
   it("rule: an answer counts only for the question he read, and asking anew keeps his words", () => {
@@ -132,10 +134,10 @@ describe("question answers on this device", () => {
             again.title === read.title && again.body === read.body && again.pick === read.pick;
           startWith([read]);
           saveQuestionAnswer({ serverId, agentId, questionId: "Q5", answer, typing });
-          expect(buildAnswerMessage([read], onCard)?.questionIds).toEqual(["Q5"]);
+          expect(buildAnswerMessage([read], onCard, true)?.questionIds).toEqual(["Q5"]);
 
           ask([again]);
-          const sent = buildAnswerMessage([again], onCard)?.questionIds ?? [];
+          const sent = buildAnswerMessage([again], onCard, true)?.questionIds ?? [];
           expect(sent).toEqual(sameQuestion ? ["Q5"] : []);
           expect(onCard(again)?.text).toBe(answer.text);
         },
@@ -147,10 +149,10 @@ describe("question answers on this device", () => {
     startWith([question("Q1")]);
     const typed = { pick: false, text: "wait, let me ch" };
     saveQuestionAnswer({ serverId, agentId, questionId: "Q1", answer: typed, typing: true });
-    expect(buildAnswerMessage([question("Q1")], onCard)?.questionIds).toEqual(["Q1"]);
+    expect(buildAnswerMessage([question("Q1")], onCard, true)?.questionIds).toEqual(["Q1"]);
 
     stopTypingAnswer(answerKey(serverId, agentId, "Q1"));
-    expect(buildAnswerMessage([question("Q1")], onCard)).toBeNull();
+    expect(buildAnswerMessage([question("Q1")], onCard, true)).toBeNull();
     expect(onCard(question("Q1"))?.text).toBe("wait, let me ch");
   });
 
@@ -198,7 +200,7 @@ describe("question answers on this device", () => {
         const ready = Object.entries(cards).filter(
           ([, { state }]) => state !== "empty" && state !== "left",
         );
-        const message = buildAnswerMessage(asked, onCard);
+        const message = buildAnswerMessage(asked, onCard, true);
         expect(message?.questionIds ?? []).toEqual(ready.map(([entry]) => entry));
         // Words he left are still on the card.
         for (const [entry, { text }] of Object.entries(cards)) {

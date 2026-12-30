@@ -6,6 +6,8 @@ import { buildAgentForkContextAttachment, resolveForkCutPoint } from "./activity
 import { ensureAgentLoaded } from "./agent-loading.js";
 import { sendPreparedPromptToAgent } from "./agent-prompt.js";
 import { buildAgentPrompt } from "./prompt-attachments.js";
+import type { ProjectedTimelineRow } from "./timeline-projection.js";
+import type { TimelineWalkBackOptions } from "./timeline/index.js";
 
 export type AgentForkMethod = "native" | "native_with_summary" | "summary";
 
@@ -38,10 +40,14 @@ const SUMMARY_FORK_PROMPT =
 export function buildForkTaskPrompt(prompt: string): string {
   return `You are a fork of another agent, started to work on a separate task. Your conversation so far is the context you inherited. Do not continue the task the original agent was working on; the original keeps working on it. Your task:\n\n${prompt}`;
 }
-function hasConversation(rows: readonly { item: { type: string } }[]): boolean {
-  return rows.some(
-    (row) => row.item.type === "user_message" || row.item.type === "assistant_message",
-  );
+
+type TimelineWalk = (options?: TimelineWalkBackOptions) => AsyncIterable<ProjectedTimelineRow>;
+
+async function hasConversation(walkBack: TimelineWalk): Promise<boolean> {
+  for await (const { item } of walkBack()) {
+    if (item.type === "user_message" || item.type === "assistant_message") return true;
+  }
+  return false;
 }
 
 async function sendContextMessage(
@@ -75,18 +81,17 @@ export async function forkAgent(input: ForkAgentInput): Promise<ForkAgentResult>
     agentStorage: input.agentStorage,
     logger: input.logger,
   });
-  const timeline = await input.agentManager.fetchTimeline(input.agentId, {
-    direction: "tail",
-    limit: 0,
-  });
+  const head = await input.agentManager.describeTimeline(input.agentId);
+  const walkBack: TimelineWalk = (options) =>
+    input.agentManager.walkTimelineBack(input.agentId, options);
   const cursorBoundary = input.boundaryCursor
-    ? { timelineEpoch: timeline.epoch, cursor: input.boundaryCursor }
+    ? { timelineEpoch: head.epoch, head, cursor: input.boundaryCursor }
     : null;
   const title = input.agentTitle ? `${input.agentTitle} (fork)` : null;
 
   if (!input.agentManager.supportsNativeFork(snapshot.provider)) {
-    const context = buildAgentForkContextAttachment({
-      rows: timeline.rows,
+    const context = await buildAgentForkContextAttachment({
+      walkBack,
       cursorBoundary,
       boundaryMessageId: input.boundaryMessageId,
       agentTitle: input.agentTitle,
@@ -97,8 +102,8 @@ export async function forkAgent(input: ForkAgentInput): Promise<ForkAgentResult>
     return { agent, method: "summary" };
   }
 
-  const cut = resolveForkCutPoint({
-    rows: timeline.rows,
+  const cut = await resolveForkCutPoint({
+    walkBack,
     cursorBoundary,
     boundaryMessageId: input.boundaryMessageId,
   });
@@ -111,11 +116,17 @@ export async function forkAgent(input: ForkAgentInput): Promise<ForkAgentResult>
     forked.contextWindowUsedTokens !== undefined &&
     forked.contextWindowMaxTokens !== undefined &&
     forked.contextWindowUsedTokens > forked.contextWindowMaxTokens;
-  if (!wontFit || !hasConversation(cut.compactedRows)) {
+  const { compactedBeforeSeq } = cut;
+  if (!wontFit || compactedBeforeSeq === null) {
     return { agent: forked.agent, method: "native" };
   }
-  const compacted = buildAgentForkContextAttachment({
-    rows: cut.compactedRows,
+  const walkCompacted: TimelineWalk = (options) =>
+    walkBack({ ...options, beforeSeq: compactedBeforeSeq });
+  if (!(await hasConversation(walkCompacted))) {
+    return { agent: forked.agent, method: "native" };
+  }
+  const compacted = await buildAgentForkContextAttachment({
+    walkBack: walkCompacted,
     agentTitle: input.agentTitle,
     cwd: snapshot.cwd,
   });

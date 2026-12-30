@@ -38,31 +38,53 @@ export async function seedAgentWithOpenTurn(input: {
   };
 }
 
+/** What stands above the message box: his messages, or the notes of others when he has none. */
+export function queuePill(page: Page): Locator {
+  return page.getByTestId(/^composer-queue-(notes-)?pill$/);
+}
+
+const queuePanel = (page: Page): Locator => page.getByTestId("composer-queue-panel");
+
+/** The rows stand behind the pill, in a sheet on a phone and a popover on a wide window. */
+export async function openQueue(page: Page): Promise<void> {
+  if (await queuePanel(page).isVisible()) return;
+  await queuePill(page).click();
+  await expect(queuePanel(page)).toBeVisible();
+}
+
+export async function closeQueue(page: Page): Promise<void> {
+  if (!(await queuePanel(page).isVisible())) return;
+  await page.mouse.click(1, 1);
+  await expect(queuePanel(page)).toBeHidden();
+}
+
+/** Rows of the open queue: his messages, then the notes for the agent. */
 export function queuedRows(page: Page): Locator {
-  return page.getByRole("list", { name: "Queued messages" }).getByRole("listitem");
+  return queuePanel(page).getByRole("listitem");
 }
 
 export function queuedRow(page: Page, text: string): Locator {
   return queuedRows(page).filter({ hasText: text });
 }
 
-/**
- * A track longer than three rows starts collapsed; this shows every row. The open state is the
- * track's own, so a layout switch that remounts the track collapses it again.
- */
-export async function showAllQueuedRows(page: Page): Promise<void> {
-  const toggle = page.getByTestId("composer-queue-collapse-toggle");
-  await expect(toggle).toHaveText(/^Show (\d+ more|less)$/);
-  if ((await toggle.textContent()) === "Show less") return;
-  await toggle.click();
-  await expect(toggle).toHaveText("Show less");
+/** Looks a message up in the queue and leaves the queue closed. */
+export async function expectQueued(page: Page, text: string, contains = text): Promise<void> {
+  await expect(queuePill(page)).toBeVisible({ timeout: 30_000 });
+  await openQueue(page);
+  await expect(queuedRow(page, text)).toContainText(contains);
+  await closeQueue(page);
+}
+
+export async function expectQueueEmpty(page: Page): Promise<void> {
+  await expect(queuePill(page)).toHaveCount(0);
 }
 
 export async function queueMessage(page: Page, text: string): Promise<void> {
+  await closeQueue(page);
   await fillComposerDraft(page, text);
   await sendDraftToQueue(page);
-  await expect(queuedRow(page, text)).toBeVisible();
   await expectComposerText(page, "");
+  await expectQueued(page, text);
 }
 
 /**
@@ -70,37 +92,62 @@ export async function queueMessage(page: Page, text: string): Promise<void> {
  * before another client queues, or that client's messages can land ahead of this one.
  */
 export async function expectHostHasQueued(page: Page, text: string): Promise<void> {
-  await expect(
-    queuedRow(page, text).getByRole("button", { name: "Edit queued message", exact: true }),
-  ).toBeEnabled();
+  await openQueue(page);
+  await expect(editQueuedMessageButton(page, text)).toBeEnabled();
+  await closeQueue(page);
+}
+
+/** On a phone the message itself is the edit button, and Cancel is in the row's menu. */
+const isPhone = (page: Page): boolean => page.viewportSize()!.width < 600;
+
+export function editQueuedMessageButton(page: Page, text: string): Locator {
+  const row = queuedRow(page, text);
+  return isPhone(page)
+    ? row.getByTestId(/^composer-queue-edit-/)
+    : row.getByRole("button", { name: "Edit queued message", exact: true });
 }
 
 export async function editQueuedMessage(page: Page, text: string): Promise<void> {
-  await queuedRow(page, text)
-    .getByRole("button", { name: "Edit queued message", exact: true })
-    .click();
+  await openQueue(page);
+  await editQueuedMessageButton(page, text).click();
 }
 
 export async function cancelQueuedMessage(page: Page, text: string): Promise<void> {
-  await queuedRow(page, text)
-    .getByRole("button", { name: "Cancel queued message", exact: true })
-    .click();
+  await openQueue(page);
+  const row = queuedRow(page, text);
+  const name = "Cancel queued message";
+  if (!isPhone(page)) {
+    await row.getByRole("button", { name, exact: true }).click();
+    return;
+  }
+  await row.getByTestId(/^composer-queue-menu-/).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
 export async function sendQueuedMessageNow(page: Page, text: string): Promise<void> {
+  await openQueue(page);
   await queuedRow(page, text)
     .getByRole("button", { name: "Send queued message now", exact: true })
     .click();
 }
 
+/** The pill says so itself. */
 export function queuePausedNotice(page: Page): Locator {
-  return page.getByText("Queue paused until you send a message", { exact: true });
+  return queuePill(page).filter({ hasText: /^Paused/ });
 }
 
 /** Queues through the host, for tests that need more rows than are worth typing. */
 export async function queueThroughHost(agent: AgentWithOpenTurn, texts: string[]): Promise<void> {
   for (const text of texts) {
     await agent.client.sendAgentMessage(agent.agentId, text, { activeTurnBehavior: "queue" });
+  }
+}
+
+/** Withdraws every currently queued message directly through the host. */
+export async function withdrawQueuedMessagesOnHost(agent: AgentWithOpenTurn): Promise<void> {
+  const { items } = await agent.client.listAgentQueue(agent.agentId);
+  for (const item of items) {
+    await agent.client.withdrawAgentQueueItem(agent.agentId, item.id);
   }
 }
 
@@ -116,11 +163,11 @@ export async function scrollQueueFrom(page: Page, text: string, deltaY: number):
   await page.mouse.wheel(0, deltaY);
 }
 
-/** The icon leading a row's "Sent by" line is drawn at its full width. */
-export async function expectSenderIconUnsquashed(row: Locator): Promise<void> {
-  const icon = await row.locator("svg").first().boundingBox();
-  if (!icon) throw new Error("The row has no visible sender icon");
-  expect(icon.width).toBeGreaterThanOrEqual(icon.height);
+/** The message is in no row, with the queue open or gone altogether. */
+export async function expectNotQueued(page: Page, text: string): Promise<void> {
+  if (await queuePill(page).isVisible()) await openQueue(page);
+  await expect(queuedRow(page, text)).toHaveCount(0);
+  await closeQueue(page);
 }
 
 /** The queued prompt reached the transcript exactly once and left the queue. */
@@ -128,7 +175,7 @@ export async function expectDeliveredOnce(page: Page, text: string): Promise<voi
   await expect(page.getByTestId("user-message").filter({ hasText: text })).toHaveCount(1, {
     timeout: 30_000,
   });
-  await expect(queuedRow(page, text)).toHaveCount(0);
+  await expectNotQueued(page, text);
 }
 
 export async function expectDeliveredImage(page: Page, text: string): Promise<void> {
@@ -160,162 +207,4 @@ export async function openSecondClient(
   await hideDeveloperToasts(second);
   await openAgentRoute(second, agent);
   return { page: second, close: () => context.close() };
-}
-
-export interface QueuedHandoffSample {
-  inQueue: boolean;
-  inTimeline: boolean;
-  /** Some of the delivered message is inside the transcript's visible area. */
-  onScreen: boolean;
-  pausedVisible: boolean;
-  workingVisible: boolean;
-  rowCount: number;
-  anchorTop: number | null;
-  distanceFromBottom: number | null;
-}
-
-/**
- * Watches every animation frame while a queued prompt moves into the transcript and checks that
- * no painted frame loses the message, duplicates it across queue and timeline, drops the paused
- * notice ahead of the row, starts a working indicator before the prompt is on screen, or shifts
- * the transcript downward during the handoff.
- */
-export async function startQueuedHandoffRecorder(
-  page: Page,
-  promptText: string,
-): Promise<{ finish: () => Promise<QueuedHandoffSample[]> }> {
-  await page.evaluate((text) => {
-    const isVisible = (el: Element | null | undefined) => Boolean(el?.checkVisibility());
-    const samples: QueuedHandoffSample[] = [];
-    const controller = { active: true, samples };
-    (window as unknown as Record<string, unknown>).__paseoQueueHandoffRec = controller;
-
-    const tick = () => {
-      if (!controller.active) return;
-      const scroller = Array.from(
-        document.querySelectorAll('[data-testid="agent-chat-scroll"]'),
-      ).find((el) => isVisible(el));
-      const queueList = document.querySelector('[role="list"][aria-label="Queued messages"]');
-      const rows =
-        queueList && isVisible(queueList)
-          ? Array.from(queueList.querySelectorAll('[role="listitem"]')).filter((el) =>
-              isVisible(el),
-            )
-          : [];
-      const inQueue = rows.some((row) => row.textContent?.includes(text));
-      const userMessages = Array.from(
-        scroller?.querySelectorAll('[data-testid="user-message"]') ?? [],
-      ).filter((el) => isVisible(el));
-      const delivered = userMessages.find((el) => el.textContent?.includes(text));
-      const inTimeline = delivered !== undefined;
-      const view = scroller?.getBoundingClientRect();
-      const box = delivered?.getBoundingClientRect();
-      const onScreen = Boolean(view && box && box.bottom > view.top && box.top < view.bottom);
-      const anchor = userMessages.toReversed().find((el) => !el.textContent?.includes(text));
-      const anchorTop = anchor ? Math.round(anchor.getBoundingClientRect().top) : null;
-      const distanceFromBottom = scroller
-        ? Math.max(
-            0,
-            Math.round(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight),
-          )
-        : null;
-      const pausedVisible = Boolean(
-        Array.from(document.querySelectorAll("div,span")).find(
-          (el) =>
-            el.childElementCount === 0 &&
-            el.textContent?.trim() === "Queue paused until you send a message" &&
-            isVisible(el),
-        ),
-      );
-      const workingVisible = Boolean(
-        scroller?.querySelector('[data-testid="turn-working-indicator"]'),
-      );
-      samples.push({
-        inQueue,
-        inTimeline,
-        onScreen,
-        pausedVisible,
-        workingVisible,
-        rowCount: rows.length,
-        anchorTop,
-        distanceFromBottom,
-      });
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }, promptText);
-
-  return {
-    finish: async () => {
-      try {
-        await expectDeliveredOnce(page, promptText);
-        await page.waitForTimeout(150);
-      } finally {
-        await page.evaluate(() => {
-          const controller = (window as unknown as Record<string, { active?: boolean } | undefined>)
-            .__paseoQueueHandoffRec;
-          if (controller) controller.active = false;
-        });
-      }
-      return page.evaluate(() => {
-        const controller = (
-          window as unknown as Record<string, { samples?: QueuedHandoffSample[] } | undefined>
-        ).__paseoQueueHandoffRec;
-        return controller?.samples ?? [];
-      });
-    },
-  };
-}
-
-export function expectAtomicQueuedHandoff(
-  samples: readonly QueuedHandoffSample[],
-  options: {
-    startedPaused?: boolean;
-    expectMonotonicUp?: boolean;
-    expectPinnedOnLanding?: boolean;
-    expectContinuousWorking?: boolean;
-  } = {},
-): void {
-  expect(samples.length).toBeGreaterThan(0);
-  const vanishedFrames = samples.filter((frame) => !frame.inQueue && !frame.inTimeline);
-  const duplicateFrames = samples.filter((frame) => frame.inQueue && frame.inTimeline);
-  expect(vanishedFrames, "queued message vanished between tray and timeline").toEqual([]);
-  expect(duplicateFrames, "queued message duplicated in tray and timeline").toEqual([]);
-  if (options.startedPaused) {
-    const prematureUnpause = samples.filter((frame) => frame.inQueue && !frame.pausedVisible);
-    const spinnerWithoutPrompt = samples.filter(
-      (frame) => frame.workingVisible && !frame.inTimeline,
-    );
-    expect(prematureUnpause, "paused notice vanished before the row left the tray").toEqual([]);
-    expect(
-      spinnerWithoutPrompt,
-      "running indicator appeared before the promoted prompt entered the timeline",
-    ).toEqual([]);
-  }
-  if (options.expectContinuousWorking) {
-    const idleFlashFrames = samples.filter((frame) => !frame.workingVisible);
-    expect(idleFlashFrames, "working indicator flashed off between turns").toEqual([]);
-  }
-  if (options.expectMonotonicUp) {
-    const downwardDrops: Array<{ from: number; to: number }> = [];
-    let prevTop: number | null = null;
-    for (const frame of samples) {
-      if (frame.anchorTop === null) continue;
-      if (prevTop !== null && frame.anchorTop - prevTop > 2) {
-        downwardDrops.push({ from: prevTop, to: frame.anchorTop });
-      }
-      prevTop = frame.anchorTop;
-    }
-    expect(downwardDrops, "transcript shifted downward during queued handoff").toEqual([]);
-  }
-  if (options.expectPinnedOnLanding) {
-    const landedFrame = samples.find((frame) => frame.inTimeline);
-    expect(landedFrame, "promoted prompt never landed in timeline").toBeDefined();
-    expect(
-      landedFrame?.distanceFromBottom ?? Number.POSITIVE_INFINITY,
-      "scrolled-up Send now did not pin to bottom on the landing frame",
-    ).toBeLessThanOrEqual(2);
-    // The reply pushes the message up as it streams, so only the landing frame can tell.
-    expect(landedFrame?.onScreen, "the sent message landed out of view").toBe(true);
-  }
 }

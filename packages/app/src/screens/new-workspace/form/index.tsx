@@ -414,7 +414,7 @@ function useProjectTrigger(project: NewWorkspaceFormProps["project"]): {
   const value = {
     project: selectedProject?.projectName ?? "",
     "no-project": t("newWorkspace.fields.noProject"),
-    unset: "Choose project",
+    unset: t("newWorkspace.fields.chooseProject"),
   }[choice.kind];
   return { icon, value };
 }
@@ -670,8 +670,9 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
       {baseField ? <View style={styles.desktopControl}>{baseField}</View> : null}
       {pluginItems}
       {hiddenField ? <View style={styles.desktopControl}>{hiddenField}</View> : null}
-      <View style={styles.launchSpacer} pointerEvents="none" />
-      {launchField}
+      <View style={styles.launchSlot} pointerEvents="box-none">
+        {launchField}
+      </View>
       {pickers}
     </View>
   );
@@ -688,6 +689,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   desktopRow: {
     flexDirection: "row",
+    // A field that does not fit goes to the next line whole: a cut "Project direc..." says nothing.
+    flexWrap: "wrap",
     alignItems: "center",
     minHeight: FIELD_BADGE_HEIGHT,
     // Matches the gap between the composer and the Import session pill below it.
@@ -697,14 +700,16 @@ const styles = StyleSheet.create((theme) => ({
     // inset mirrors it so the launch chip stops on the composer's inner content
     // rather than running out to the composer's border.
     paddingHorizontal: theme.spacing[4],
-    gap: theme.spacing[2],
+    columnGap: theme.spacing[2],
+    rowGap: theme.spacing[1],
   },
   desktopControl: {
-    minWidth: 0,
-    flexShrink: 1,
+    maxWidth: "100%",
   },
-  // Pushes the launch control to the trailing edge of the desktop meta row.
-  launchSpacer: {
-    flex: 1,
+  // Takes the rest of the line, so the launch control sits on its trailing edge.
+  launchSlot: {
+    flexGrow: 1,
+    flexDirection: "row",
+    justifyContent: "flex-end",
   },
 }));

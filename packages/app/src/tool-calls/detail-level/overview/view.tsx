@@ -2,7 +2,6 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } 
 import { ScrollView } from "react-native";
 import Wrench from "lucide-react-native/icons/wrench";
 import { StyleSheet } from "react-native-unistyles";
-import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { IndentRail } from "@/components/indent-rail";
 import { ExpandableBadge } from "@/components/message";
@@ -12,11 +11,12 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { FilePathMenu, type FilePathMenuPoint, useFilePathMenuPaths } from "@/file-path-menu/menu";
 import { useRevealedText } from "@/hooks/use-revealed-text";
 import { useToolCallExpanded, useToolCallExpansion } from "@/tool-calls/expansion-context";
-import { buildToolCallPresentation } from "@/tool-calls/presentation";
-import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
-import type { StreamItem, ThoughtItem, ToolCallItem } from "@/types/stream";
-import { resolveToolCallIcon } from "@/utils/tool-call-icon";
-import { describeToolCall } from "../grouping";
+import { type CallDescription, describeCallItem } from "@/tool-calls/open-call";
+import {
+  useToolCallPresentation,
+  type ToolCallRowPresentation,
+} from "@/tool-calls/use-tool-call-presentation";
+import type { StreamItem } from "@/types/stream";
 import { useOverviewSummaryLabel } from "./label";
 import type { OverviewSummary, OverviewToolCallGroup } from "./model";
 import { OverviewToolCallGroupSheet } from "./sheet";
@@ -47,44 +47,19 @@ export interface ToolCallRunRowProps {
   children?: ReactNode;
 }
 
-function getLoneItemDescriptor(item: ToolCallItem | ThoughtItem, revealedThoughtText: string) {
-  if (item.kind === "thought") {
-    const detail: ToolCallDetail = {
-      type: "unknown",
-      input: revealedThoughtText.trimEnd(),
-      output: null,
-    };
-    return {
-      toolName: "thinking",
-      mcp: undefined,
-      status: item.status === "ready" ? ("completed" as const) : ("executing" as const),
-      error: null as unknown,
-      detail,
-      metadata: undefined,
-    };
-  }
-  const descriptor = describeToolCall(item);
-  return {
-    toolName: descriptor.name,
-    mcp: descriptor.mcp,
-    status: descriptor.status,
-    error: descriptor.error,
-    detail: descriptor.detail,
-    metadata: descriptor.metadata,
-  };
-}
-
 function resolveBadgeDisplay(input: {
   group: OverviewToolCallGroup | undefined;
   aggregateSummary: string;
-  loneDescriptor: ReturnType<typeof getLoneItemDescriptor>;
-  lonePresentation: ReturnType<typeof buildToolCallPresentation>;
+  loneDescriptor: CallDescription;
+  lonePresentation: ToolCallRowPresentation;
+  isCompact: boolean;
 }) {
   if (input.group) {
     return {
       testID: "tool-call-group",
       label: input.aggregateSummary,
       secondaryLabel: undefined,
+      renderQualifier: undefined,
       icon: Wrench,
       isLoading: input.group.isLoading,
       isError: false,
@@ -94,7 +69,10 @@ function resolveBadgeDisplay(input: {
   return {
     testID: "tool-call-badge",
     label: input.lonePresentation.displayName,
-    secondaryLabel: input.lonePresentation.summary,
+    secondaryLabel: input.isCompact
+      ? input.lonePresentation.narrowSummary
+      : input.lonePresentation.summary,
+    renderQualifier: input.lonePresentation.renderQualifier,
     icon: input.lonePresentation.icon,
     isLoading:
       input.loneDescriptor.status === "running" || input.loneDescriptor.status === "executing",
@@ -115,30 +93,19 @@ function useToolCallRunPresentation(input: {
     item.kind === "thought" && item.status !== "ready" ? "streaming" : "complete",
   );
   const loneDescriptor = useMemo(
-    () => getLoneItemDescriptor(item, revealedThoughtText),
+    () => describeCallItem(item, revealedThoughtText),
     [item, revealedThoughtText],
   );
-  const targetAgentTitle = useTargetAgentTitle({
+  const lonePresentation = useToolCallPresentation({
     serverId,
     toolName: loneDescriptor.toolName,
     mcp: loneDescriptor.mcp,
+    status: loneDescriptor.status,
+    error: loneDescriptor.error ?? null,
     detail: loneDescriptor.detail,
+    metadata: loneDescriptor.metadata,
+    cwd,
   });
-  const lonePresentation = useMemo(
-    () =>
-      buildToolCallPresentation({
-        toolName: loneDescriptor.toolName,
-        mcp: loneDescriptor.mcp,
-        status: loneDescriptor.status,
-        error: loneDescriptor.error ?? null,
-        detail: loneDescriptor.detail,
-        metadata: loneDescriptor.metadata,
-        cwd,
-        targetAgentTitle,
-        resolveIcon: resolveToolCallIcon,
-      }),
-    [cwd, loneDescriptor, targetAgentTitle],
-  );
   const aggregateSummary = useOverviewSummaryLabel(group?.summary ?? EMPTY_SUMMARY);
   return {
     loneDescriptor,
@@ -238,35 +205,22 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
       return;
     }
     if (!shouldRenderInline) {
-      openToolCall({
-        toolName: loneDescriptor.toolName,
-        mcp: loneDescriptor.mcp,
-        displayName: lonePresentation.displayName,
-        summary: lonePresentation.summary,
-        detail: lonePresentation.detail,
-        errorText: lonePresentation.errorText,
-        icon: lonePresentation.icon,
-        showLoadingSkeleton: lonePresentation.isLoadingDetails,
-      });
+      openToolCall({ itemId: item.id, cwd, serverId, call: loneDescriptor });
     } else {
       hold(toggleLoneExpanded);
     }
   }, [
+    cwd,
     groupId,
     hold,
     isCompact,
     isGroupExpanded,
     isGrouped,
-    loneDescriptor.mcp,
-    loneDescriptor.toolName,
-    lonePresentation.detail,
-    lonePresentation.displayName,
-    lonePresentation.errorText,
-    lonePresentation.icon,
-    lonePresentation.isLoadingDetails,
-    lonePresentation.summary,
+    item.id,
+    loneDescriptor,
     onGroupExpandedChange,
     openToolCall,
+    serverId,
     shouldRenderInline,
     toggleLoneExpanded,
   ]);
@@ -321,6 +275,7 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
     aggregateSummary,
     loneDescriptor,
     lonePresentation,
+    isCompact,
   });
 
   const renderBadge = (onFileContextMenu?: (point: FilePathMenuPoint) => void) => (
@@ -328,6 +283,7 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
       testID={badge.testID}
       label={badge.label}
       secondaryLabel={badge.secondaryLabel}
+      renderQualifier={badge.renderQualifier}
       icon={badge.icon}
       isLoading={badge.isLoading}
       isError={badge.isError}

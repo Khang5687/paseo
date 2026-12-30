@@ -1,3 +1,4 @@
+import { assert as assertProperty, oneof, property, string } from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   buildHostAgentDetailRoute,
@@ -16,8 +17,10 @@ import {
   isSettingsSectionSlug,
   normalizeHostSectionSlug,
   normalizeSettingsSectionSlug,
+  readWorkspaceLink,
   normalizeProjectSettingsRouteId,
   buildProviderSettingsRoute,
+  buildAgentProfileSettingsRoute,
   parseHostAgentRouteFromPathname,
   parseHostWorkspaceOpenIntentFromPathname,
   parseHostWorkspaceRouteFromPathname,
@@ -31,6 +34,30 @@ describe("parseHostAgentRouteFromPathname", () => {
       serverId: "local",
       agentId: "abc123",
     });
+  });
+});
+
+const linkEnds = oneof(
+  string({ minLength: 1, maxLength: 24 }),
+  string({ maxLength: 12 }).map((rest) => `b64_${rest}`),
+).filter((segment) => segment.trim().length > 0);
+
+it("rule: a broken chat link says so, and never leaves the page empty", () => {
+  assertProperty(
+    property(linkEnds, (segment) => {
+      const link = readWorkspaceLink(segment);
+      expect(link.kind).not.toBe("pending");
+      if (link.kind === "workspace") expect(link.workspaceId).not.toBe("");
+    }),
+  );
+});
+
+it("tells a broken workspace link from one that has not landed yet", () => {
+  expect(readWorkspaceLink("b64_!!!")).toEqual({ kind: "broken" });
+  expect(readWorkspaceLink("")).toEqual({ kind: "pending" });
+  expect(readWorkspaceLink("b64_L3RtcC9yZXBv")).toEqual({
+    kind: "workspace",
+    workspaceId: "/tmp/repo",
   });
 });
 
@@ -208,6 +235,23 @@ describe("provider settings routes", () => {
   });
 });
 
+describe("agent profile settings routes", () => {
+  it("encodes a migrated profile id so that one decode returns it", () => {
+    expect(
+      buildAgentProfileSettingsRoute("host a", "legacy_favorite:pi:anthropic%2Fopus-5.5"),
+    ).toBe("/settings/hosts/host%20a/agent-profiles/legacy_favorite%3Api%3Aanthropic%252Fopus-5.5");
+  });
+
+  it("addresses the profile that has not been saved yet", () => {
+    expect(buildAgentProfileSettingsRoute("host a", null)).toBe(
+      "/settings/hosts/host%20a/new-agent-profile",
+    );
+    expect(buildAgentProfileSettingsRoute("host a", "new")).toBe(
+      "/settings/hosts/host%20a/agent-profiles/new",
+    );
+  });
+});
+
 describe("global routes", () => {
   it("buildNewWorkspaceRoute returns the all-host New Workspace route", () => {
     expect(buildNewWorkspaceRoute()).toBe("/new");
@@ -236,6 +280,24 @@ describe("global routes", () => {
         draftId: "draft-1",
       }),
     ).toBe("/new?serverId=local&dir=%2Frepo%2Fproject&draftId=draft-1");
+  });
+
+  it("buildNewWorkspaceRoute carries the draft the form shows", () => {
+    expect(buildNewWorkspaceRoute({ serverId: "local", draftKey: "new-workspace" })).toBe(
+      "/new?serverId=local&draftKey=new-workspace",
+    );
+  });
+
+  it("buildNewWorkspaceRoute carries the project picked in the form", () => {
+    expect(buildNewWorkspaceRoute({ projectId: "first", picked: '{"projectId":"second"}' })).toBe(
+      "/new?projectId=first&picked=%7B%22projectId%22%3A%22second%22%7D",
+    );
+  });
+
+  it("buildNewWorkspaceRoute carries what to launch", () => {
+    expect(buildNewWorkspaceRoute({ serverId: "local", launch: "terminal:claude code" })).toBe(
+      "/new?serverId=local&launch=terminal%3Aclaude+code",
+    );
   });
 
   it("buildNewWorkspaceRoute starts with no project", () => {

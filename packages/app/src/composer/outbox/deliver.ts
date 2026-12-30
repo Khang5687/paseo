@@ -8,10 +8,12 @@ import { agentMessageText } from "@/composer/spoken-text";
 import {
   findMessageDelivery,
   isQueuedDeliveryResult,
+  isUnknownDeliveryOutcome,
   type DeliveryCheckClient,
   type MessageDelivery,
 } from "@/composer/submission/delivery";
-import { isTransientSendError, OutboxOfflineError, type OutboxEntry } from "./model";
+import { isTransientSendError, type OutboxEntry } from "./model";
+import type { SendPlace } from "./order";
 
 /** The part of a host client a to-send list delivery uses. */
 export type OutboxClient = DeliveryCheckClient &
@@ -22,38 +24,37 @@ export type OutboxClient = DeliveryCheckClient &
   };
 
 export interface OutboxDeliveryPorts {
-  /**
-   * Resolves with a connected client, or null once the host has been away for `timeoutMs` while
-   * the app was open. Time with the app in the background does not count.
-   */
-  waitForClient: (timeoutMs: number) => Promise<OutboxClient | null>;
+  /** Resolves with a client once the host is connected, or with null once he took it back. */
+  waitForClient: () => Promise<OutboxClient | null>;
+  place: Pick<SendPlace, "setLeft"> & {
+    /** Resolves with true at its turn in the chat, or with false when the host went away first. */
+    myTurn: () => Promise<boolean>;
+  };
+  /** Runs right before the message goes, on every try. */
+  beforeSend?: (entry: OutboxEntry) => Promise<void>;
   readBytes: (image: AttachmentMetadata) => Promise<Uint8Array>;
   uploadLimitBytes: () => Promise<number>;
   /** Saves the entry's progress so a restart resumes it. */
   save: (entry: OutboxEntry) => void;
-  offlineMessage: string;
 }
 
-/**
- * How long the host may stay away, with the app open, before the send counts as failed. The same
- * wait as a send whose answer was lost (DELIVERY_CHECK_TIMEOUT_MS).
- */
-export const OUTBOX_OFFLINE_LIMIT_MS = 5 * 60_000;
+/** Where a message of the to-send list ended; `cancelled`: he took it back before it left. */
+export type OutboxDelivery = Exclude<MessageDelivery, "missing"> | "cancelled";
 
 // A host that keeps dropping the connection in the middle of the send is not going to take it.
 const MAX_ATTEMPTS = 20;
 
 /**
- * Uploads the entry's photos and sends the message, picking up after a lost connection: photos
- * already on the host are not uploaded again, and once the message went out the host is asked
- * whether it took it before it is sent again. Resolves when the host ran it (`delivered`) or
- * queued it; throws a real failure, or `OutboxOfflineError` when the host stays away.
+ * Uploads the entry's photos and sends the message, however long the host is away, and behind the
+ * chat's earlier messages. It picks up after a lost connection: photos already on the host are
+ * not uploaded again, and once the message went out the host is asked whether it took it before
+ * it is sent again. Resolves when the host ran it (`delivered`) or queued it, or when he took it
+ * back; throws a real failure.
  */
 export async function deliverOutboxEntry(
   initial: OutboxEntry,
   ports: OutboxDeliveryPorts,
-  offlineLimitMs = OUTBOX_OFFLINE_LIMIT_MS,
-): Promise<Exclude<MessageDelivery, "missing">> {
+): Promise<OutboxDelivery> {
   let entry = initial;
   // Progress made before a drop is kept for the next try, not only saved for a restart.
   const save = (next: OutboxEntry) => {
@@ -61,9 +62,13 @@ export async function deliverOutboxEntry(
     ports.save(next);
   };
   let lastError: unknown = null;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const client = await ports.waitForClient(offlineLimitMs);
-    if (!client) throw new OutboxOfflineError(ports.offlineMessage);
+  let attempt = 0;
+  while (attempt < MAX_ATTEMPTS) {
+    const client = await ports.waitForClient();
+    if (!client) return "cancelled";
+    if (!(await ports.place.myTurn())) continue;
+    attempt += 1;
+    const mayHaveArrived = entry.sendStarted;
     try {
       if (entry.sendStarted) {
         const delivery = await findMessageDelivery(client, {
@@ -74,12 +79,18 @@ export async function deliverOutboxEntry(
         if (delivery !== "missing") return delivery;
       }
       await uploadRemainingPhotos(client, entry, ports, save);
+      await ports.beforeSend?.(entry);
       if (!entry.sendStarted) save({ ...entry, sendStarted: true });
-      return isQueuedDeliveryResult(await sendOutboxMessage(client, entry))
-        ? "queued"
-        : "delivered";
+      const answer = sendOutboxMessage(client, entry);
+      ports.place.setLeft(true);
+      return isQueuedDeliveryResult(await answer) ? "queued" : "delivered";
     } catch (error) {
+      ports.place.setLeft(false);
       if (!isTransientSendError(error)) throw error;
+      // It never left the device, so he can still take it back.
+      if (!mayHaveArrived && entry.sendStarted && !isUnknownDeliveryOutcome(error)) {
+        save({ ...entry, sendStarted: false });
+      }
       lastError = error;
     }
   }

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type {
   AgentOpenQuestion,
@@ -11,19 +13,31 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { Button } from "@/components/ui/button";
+import { dictationStore, selectDictation } from "@/dictation";
+import { useQuestionsOnTheWay } from "./on-the-way";
 import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
-import { AnswerField } from "./answer-field";
+import { AnswerBox } from "./answer-box";
 import { AnswerFileList, AttachFilesButton } from "./answer-files";
 import {
   answerAfterChange,
+  answerInWords,
   isQuestionAnswered,
   togglePick,
   type AnswerDraft,
 } from "./answer-message";
-import { answerKey, changeAnswerFiles, saveQuestionAnswer, stopTypingAnswer } from "./answer-store";
+import { ANSWERED_CARD_DATASET, OPEN_CARD_DATASET } from "./card-marks";
+import { moveOnFromAnswer } from "./move-on";
+import {
+  answerKey,
+  changeAnswerFiles,
+  saveQuestionAnswer,
+  stopTypingAnswer,
+  useQuestionAnswerStore,
+} from "./answer-store";
+import { spokenAnswerKey } from "./spoken-answer";
 
 const ThemedCheck = withUnistyles(Check);
 const successIconMapping = (theme: Theme) => ({ color: theme.colors.statusSuccess });
@@ -33,11 +47,16 @@ const EMPTY_FILES: AgentQuestionAnswerFile[] = [];
 
 /** An agent's open ❓ questions, with the answer each card shows: this device's or the host's. */
 export function useOpenQuestionAnswers(serverId: string, agentId: string) {
-  const questions = useSessionStore((state) => {
+  const open = useSessionStore((state) => {
     const session = state.sessions[serverId];
     const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
     return agent?.openQuestions ?? EMPTY_QUESTIONS;
   });
+  const onTheWay = useQuestionsOnTheWay();
+  const questions = useMemo(
+    () => open.filter((question) => !onTheWay.has(answerKey(serverId, agentId, question.id))),
+    [agentId, onTheWay, open, serverId],
+  );
   const answerFor = useAnswerFor();
   const answers = useMemo(() => {
     const result = new Map<string, AgentQuestionAnswer>();
@@ -59,10 +78,11 @@ export function questionHeading(question: Pick<AgentOpenQuestion, "label" | "tit
 function foldedAnswerText(
   question: AgentOpenQuestion,
   answer: AgentQuestionAnswer | undefined,
-  yes: string,
+  t: TFunction,
 ): string {
   if (!answer?.pick) return answer?.text ?? "";
-  return question.pick ? stripMarkdownToText(question.pick).trim() : yes;
+  if (!question.pick) return t("questions.yes");
+  return t("questions.agentPick", { pick: stripMarkdownToText(question.pick).trim() });
 }
 
 /**
@@ -85,10 +105,22 @@ export function QuestionCard({
   const client = useHostRuntimeClient(serverId);
   const answered = isQuestionAnswered(answer);
   // A card opens folded when it is answered. One that is open stays open when the answer comes
-  // from another device (its pick lights up); Enter or "Go with pick" here folds it.
+  // from another device (its pick lights up); Enter, "Go with pick" or All picks here folds it.
   const [editing, setEditing] = useState(!answered);
+  // He sees his recording on the card, whatever the answer became meanwhile.
+  const spokenKey = spokenAnswerKey({ serverId, agentId, questionId: question.id });
+  const isSpeaking = useStore(
+    dictationStore,
+    (state) => selectDictation(state, spokenKey).status.kind !== "idle",
+  );
   const files = answer?.files ?? EMPTY_FILES;
   const cardKey = answerKey(serverId, agentId, question.id);
+  const fold = useQuestionAnswerStore((state) => state.folds[cardKey]);
+  const [seenFold, setSeenFold] = useState(fold);
+  if (fold !== seenFold) {
+    setSeenFold(fold);
+    setEditing(false);
+  }
   const save = useCallback(
     (next: AnswerDraft, typing = false) =>
       saveQuestionAnswer({
@@ -118,10 +150,12 @@ export function QuestionCard({
     typedRef.current = fieldText;
     setFieldKey((key) => key + 1);
   }, [fieldText]);
+  const cardRef = useRef<View>(null);
   // A lit pick tapped again is taken back and the card stays open.
   const handleGoWithPick = useCallback(() => {
     const next = togglePick(answer);
     save(next);
+    if (next.pick) moveOnFromAnswer(cardRef.current);
     setEditing(!next.pick);
   }, [answer, save]);
   const handleChangeText = useCallback(
@@ -129,17 +163,24 @@ export function QuestionCard({
       typedRef.current = text;
       typedHereRef.current = true;
       setEditing(true);
-      save({ pick: false, text, files }, true);
+      save(answerInWords(answer, text), true);
     },
-    [files, save],
+    [answer, save],
   );
+  // They count now, as words he types here do. In a sheet the field can come back a render before
+  // `answer` has them, so `typedRef` keeps its value and the effect above fills the field in.
+  const handleSpoken = useCallback(() => {
+    typedHereRef.current = true;
+    setEditing(true);
+  }, []);
   // Enter, or "Use it" on a draft: the words are the answer now, on every device.
   const handleFinishText = useCallback(() => {
     const text = answer?.pick ? "" : (answer?.text ?? "");
     if (!text.trim()) return;
-    save({ pick: false, text, files });
+    save(answerInWords(answer, text));
+    moveOnFromAnswer(cardRef.current);
     setEditing(false);
-  }, [answer?.pick, answer?.text, files, save]);
+  }, [answer, save]);
   // Change takes a pick back (the card opens fresh); typed words stay to be edited.
   const handleChange = useCallback(() => {
     const next = answerAfterChange(answer);
@@ -161,17 +202,18 @@ export function QuestionCard({
   );
   const heading = questionHeading(question);
 
-  if (answered && !editing) {
+  if (answered && !editing && !isSpeaking) {
     return (
       <View style={styles.folded} testID={`open-question-${question.id}-answered`}>
         <ThemedCheck size={14} uniProps={successIconMapping} />
         <Text style={styles.foldedText} numberOfLines={3}>
-          {`${heading} · ${foldedAnswerText(question, answer, t("questions.yes"))}`}
+          {`${heading} · ${foldedAnswerText(question, answer, t)}`}
         </Text>
         <Button
           variant="ghost"
           size="sm"
           onPress={handleChange}
+          accessibilityLabel={`${t("questions.change")}: ${heading}`}
           testID={`open-question-${question.id}-change`}
         >
           {t("questions.change")}
@@ -181,10 +223,17 @@ export function QuestionCard({
   }
 
   return (
-    <View style={styles.card} testID={`open-question-${question.id}`}>
+    <View
+      ref={cardRef}
+      style={styles.card}
+      dataSet={answered ? ANSWERED_CARD_DATASET : OPEN_CARD_DATASET}
+      testID={`open-question-${question.id}`}
+    >
       <Text style={styles.title}>{heading}</Text>
       {question.body ? <MarkdownRenderer text={question.body} compact muted /> : null}
-      {question.pick ? <MarkdownRenderer text={`➡️ ${question.pick}`} compact /> : null}
+      {question.pick ? (
+        <MarkdownRenderer text={`➡️ **${t("questions.myPick")}** ${question.pick}`} compact />
+      ) : null}
       {question.reply ? (
         <Text style={styles.note} testID={`open-question-${question.id}-sent`}>
           {t("questions.sentWaiting", { text: question.reply.text })}
@@ -196,6 +245,7 @@ export function QuestionCard({
             variant={answer?.pick ? "default" : "secondary"}
             size="sm"
             onPress={handleGoWithPick}
+            accessibilityLabel={`${t("questions.goWithPick")}: ${heading}`}
             testID={`open-question-${question.id}-pick`}
           >
             {t("questions.goWithPick")}
@@ -205,16 +255,23 @@ export function QuestionCard({
           client={client}
           files={files}
           onAdd={handleAddFiles}
+          about={heading}
           testID={`open-question-${question.id}-attach`}
         />
       </View>
-      <AnswerField
+      <AnswerBox
+        serverId={serverId}
+        agentId={agentId}
+        question={question}
+        isSpeaking={isSpeaking}
+        onSpoken={handleSpoken}
         cardKey={cardKey}
         text={fieldText}
         resetKey={String(fieldKey)}
         onChangeText={handleChangeText}
         onSubmit={handleFinishText}
         placeholder={t("questions.ownPlaceholder")}
+        about={heading}
         testID={`open-question-${question.id}-text`}
       />
       {answer?.draft && fieldText.trim() ? (
@@ -226,6 +283,7 @@ export function QuestionCard({
             variant="ghost"
             size="sm"
             onPress={handleFinishText}
+            accessibilityLabel={`${t("questions.useDraft")}: ${heading}`}
             testID={`open-question-${question.id}-use-draft`}
           >
             {t("questions.useDraft")}

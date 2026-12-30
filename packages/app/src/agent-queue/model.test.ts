@@ -31,7 +31,13 @@ async function observeQueue(
 test("shows the queue the host holds and follows its changes", async () => {
   const held = { held: true, items: [queuedItem("a", { held: true })] };
   const { daemon, model, rowIds } = await observeQueue(held);
-  expect(model.getSnapshot()).toEqual({ status: "ready", ...held, busy: new Set() });
+  expect(model.getSnapshot()).toEqual({
+    status: "ready",
+    ...held,
+    heldReason: null,
+    busy: new Set(),
+    takingBack: new Set(),
+  });
   expect(model.getSnapshot()).toBe(model.getSnapshot());
 
   await daemon.publish("agent", queueOf("b"));
@@ -58,7 +64,7 @@ test("releases the host subscription while inactive and catches up on its change
   expect(rowIds()).toEqual(["b", "c"]);
 });
 
-test("offers a retry when the queue cannot be read", async () => {
+test("reads the queue again on a retry after a failed read", async () => {
   const daemon = await startAgentQueueDaemon();
   daemons.push(daemon);
   await daemon.publish("agent", queueOf("a"));
@@ -66,12 +72,13 @@ test("offers a retry when the queue cannot be read", async () => {
   const model = createAgentQueueModel({ serverId: "host", agentId: "agent", host: daemon.host });
   model.subscribe(() => {});
   await daemon.settle();
-  expect(model.getSnapshot().status).toBe("error");
+  expect(model.getSnapshot().status).toBe("retrying");
+  expect(daemon.syncAnswers()).toEqual(["error"]);
 
   model.retry();
-  expect(model.getSnapshot().status).toBe("retrying");
   await daemon.settle();
 
+  expect(daemon.syncAnswers()).toEqual(["error", "snapshot"]);
   expect(model.getSnapshot()).toMatchObject({ status: "ready", items: [queuedItem("a")] });
 });
 
@@ -227,24 +234,21 @@ test("a refused move puts the row back", async () => {
   expect(rowIds()).toEqual(["a"]);
 });
 
-// Fork: clear the queue.
-test("clear hides every queued row at once and keeps the one already sending", async () => {
-  const dispatching = queuedItem("a", { seq: 1, state: "dispatching" });
-  const { daemon, model, rowIds } = await observeQueue({
-    held: false,
-    items: [dispatching, queuedItem("b", { seq: 2 }), queuedItem("c", { seq: 3 })],
+// Fork: pause and resume.
+test("keeps the host's reason for a failed start until he resumes the queue", async () => {
+  const { daemon, model } = await observeQueue({
+    held: true,
+    heldReason: "usage limit reached",
+    items: [queuedItem("a", { held: true })],
   });
-
+  expect(model.getSnapshot().heldReason).toBe("usage limit reached");
   daemon.holdCommands();
-  const pending = model.clear();
-  expect(rowIds()).toEqual(["a"]);
+  const resuming = model.setPaused(false);
+  expect(model.getSnapshot()).toMatchObject({ held: false, heldReason: null });
   daemon.releaseCommands();
-  expect(await pending).toBe(2);
-  await daemon.settle();
-  expect(rowIds()).toEqual(["a"]);
+  await resuming;
 });
 
-// Fork: pause and resume.
 test("pause shows the queue held at once, and resume releases it", async () => {
   const { daemon, model } = await observeQueue();
 

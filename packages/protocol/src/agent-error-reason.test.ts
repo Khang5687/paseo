@@ -1,9 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { describeAgentError } from "./agent-error-reason.js";
+import { describeAgentError, isUsageUsedUp } from "./agent-error-reason.js";
 
 // Local clock times, so the expected "back at" text does not depend on the machine's time zone.
 const NOW_MS = new Date(2026, 11, 10, 17, 15).getTime();
 const SIX_PM_SECONDS = Math.floor(new Date(2026, 11, 10, 18, 0).getTime() / 1000);
+
+it.each([
+  ["You've hit your usage limit. Try again at 6:04 PM.", true],
+  ["You've hit your session limit · resets 3pm", true],
+  ["You've hit your weekly limit · resets Oct 9 at 9am", true],
+  ["You've hit your monthly spend limit", true],
+  ["Claude AI usage limit reached|1766833200", true],
+  ["Your credit balance is too low to access the Anthropic API.", true],
+  ["429 Too Many Requests", false],
+  ["API Error: Server is temporarily limiting requests (not your usage limit)", false],
+  ["Rate limit reached for gpt-5 in organization org-1 on tokens per min (TPM)", false],
+  ["Context limit reached", false],
+  ["refusal: this message breaks the usage policy limit reached", false],
+  ["Login expired", false],
+])("knows whether the next turn would hit the same limit: %s", (error, usedUp) => {
+  expect(isUsageUsedUp(error)).toBe(usedUp);
+});
 
 describe("describeAgentError", () => {
   it.each([

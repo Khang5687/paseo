@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { planTimelineCatchUpAfter, planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import {
   checkMessageDelivery,
   findMessageDelivery,
@@ -64,9 +65,20 @@ describe("findMessageDelivery", () => {
 
     await expect(findMessageDelivery({ fetchAgentTimeline }, input)).resolves.toBe("delivered");
     expect(fetchAgentTimeline.mock.calls.map(([, options]) => options)).toEqual([
-      { direction: "after", cursor: { epoch: "e1", seq: 10 }, limit: 0 },
-      { direction: "after", cursor: { epoch: "e1", seq: 12 }, limit: 0 },
+      planTimelineCatchUpAfter({ epoch: "e1", seq: 10 }),
+      planTimelineCatchUpAfter({ epoch: "e1", seq: 12 }),
     ]);
+  });
+
+  it("says missing when no turn took the message in the history", async () => {
+    const row = userRow("msg-1", 11);
+    const fetchAgentTimeline = vi
+      .fn<DeliveryCheckClient["fetchAgentTimeline"]>()
+      .mockResolvedValue(
+        page([{ ...row, item: { ...row.item, returned: true } as Entry["item"] }]),
+      );
+
+    await expect(findMessageDelivery({ fetchAgentTimeline }, input)).resolves.toBe("missing");
   });
 
   it("says missing when the host's history has no such message", async () => {
@@ -94,7 +106,7 @@ describe("findMessageDelivery", () => {
     await expect(
       findMessageDelivery({ fetchAgentTimeline }, { ...input, since: null }),
     ).resolves.toBe("delivered");
-    expect(fetchAgentTimeline).toHaveBeenCalledWith("agent", { direction: "tail" });
+    expect(fetchAgentTimeline).toHaveBeenCalledWith("agent", planTimelineTailFetch());
   });
 });
 

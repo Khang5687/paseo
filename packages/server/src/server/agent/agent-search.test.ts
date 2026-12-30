@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentSnapshotPayload } from "../messages.js";
 import type { ManagedAgent } from "./agent-manager.js";
 import { parseStoredAgentRecord, type StoredAgentRecord } from "./agent-storage.js";
+import { asAgentStorage } from "../test-utils/session-stubs.js";
 import { searchAgents, type AgentSearchOptions, type AgentSearchSource } from "./agent-search.js";
 
 const NOW = Date.parse("2026-11-02T12:00:00.000Z");
@@ -26,19 +27,23 @@ function record(
 
 function source(
   records: StoredAgentRecord[],
-  live: { agent: ManagedAgent; messages?: { firstUserMessage: string | null } }[] = [],
+  live: {
+    agent: ManagedAgent;
+    messages?: { firstUserMessage: string | null; lastAssistantMessage?: string | null };
+  }[] = [],
 ): AgentSearchSource {
   return {
     manager: {
       listAgents: () => live.map((entry) => entry.agent),
       getSearchableMessages: async (agentId) => {
         const entry = live.find((candidate) => candidate.agent.id === agentId);
-        return entry?.messages
-          ? { firstUserMessage: entry.messages.firstUserMessage, lastAssistantMessage: null }
-          : null;
+        return entry?.messages ? { lastAssistantMessage: null, ...entry.messages } : null;
       },
     },
-    storage: { listAll: async () => records },
+    storage: asAgentStorage({
+      listAll: async () => records,
+      get: async (id: string) => records.find((stored) => stored.id === id) ?? null,
+    }),
     projectLive: async (agent) => ({ id: agent.id, title: "live" }) as AgentSnapshotPayload,
     projectStored: (stored) => ({ id: stored.id, title: stored.title }) as AgentSnapshotPayload,
   };
@@ -176,6 +181,48 @@ describe("searchAgents", () => {
       field: "firstUserMessage",
       text: "Migrate the billing cron",
     });
+  });
+
+  it("reads no stored messages for a loaded agent whose timeline has both", async () => {
+    const agent = (id: string) =>
+      ({
+        id,
+        provider: "codex",
+        cwd: "/repo",
+        workspaceId: "wks_repo",
+        updatedAt: new Date(NOW),
+        labels: {},
+        config: {},
+      }) as unknown as ManagedAgent;
+    const searched = source(
+      [
+        record("both", 1),
+        record("no-reply", 1, { lastAssistantMessage: "The cron is stored" }),
+        record("asleep", 1, { firstUserMessage: "Check the cron" }),
+      ],
+      [
+        {
+          agent: agent("both"),
+          messages: { firstUserMessage: "Move the cron", lastAssistantMessage: "Moved" },
+        },
+        { agent: agent("no-reply"), messages: { firstUserMessage: "Hello" } },
+      ],
+    );
+    const read: string[] = [];
+    const { readSearchableMessages } = searched.storage;
+    searched.storage.readSearchableMessages = (agentIds) => {
+      read.push(...agentIds);
+      return readSearchableMessages(agentIds);
+    };
+
+    const result = await search(searched, { query: "cron" });
+
+    expect(result.matches.map((match) => match.agent.id).sort()).toEqual([
+      "asleep",
+      "both",
+      "no-reply",
+    ]);
+    expect(read.sort()).toEqual(["asleep", "no-reply"]);
   });
 
   it("cuts long fields to a snippet around the match", async () => {

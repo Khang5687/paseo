@@ -164,6 +164,35 @@ export const useWorkspaceAttachmentsStore = create<WorkspaceAttachmentsStore>()(
   },
 }));
 
+/** Moves attachments to another workspace's message boxes. Returns what puts them back. */
+export function moveWorkspaceAttachments(input: {
+  attachments: readonly WorkspaceComposerAttachment[];
+  fromScopeKey: string;
+  toScopeKey: string;
+}): () => void {
+  const { attachments, fromScopeKey, toScopeKey } = input;
+  const store = useWorkspaceAttachmentsStore;
+  const heldByOther = store.getState().attachmentsByScope[toScopeKey] ?? [];
+  const add = (scopeKey: string) => {
+    for (const attachment of attachments) {
+      store.getState().addWorkspaceAttachment({ scopeKey, attachment });
+    }
+  };
+  const remove = (scopeKey: string, kept: readonly WorkspaceComposerAttachment[]) => {
+    const current = store.getState().attachmentsByScope[scopeKey] ?? [];
+    store.getState().setWorkspaceAttachments({
+      scopeKey,
+      attachments: current.filter((each) => kept.includes(each) || !attachments.includes(each)),
+    });
+  };
+  add(toScopeKey);
+  remove(fromScopeKey, []);
+  return () => {
+    remove(toScopeKey, heldByOther);
+    add(fromScopeKey);
+  };
+}
+
 export function useWorkspaceAttachmentScopeKey(input: WorkspaceAttachmentScope): string {
   const isDraftScope = input.kind === "draft";
   const draftId = isDraftScope ? input.draftId : "";

@@ -1,8 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -33,6 +34,10 @@ function recordingProvider(native: boolean, callbacks: TestAgentClientOptions = 
   const inner = createTestAgentClient("codex", {
     ...callbacks,
     supportsMcpServers: callbacks.supportsMcpServers ?? true,
+    supportsLaunchWrap: true,
+    onLaunch: ({ config, context }) => {
+      launches.push({ config, context });
+    },
     onStartTurn: (prompt, config) => {
       turns.push({ prompt, launchCount: launches.length });
       callbacks.onStartTurn?.(prompt, config);
@@ -49,15 +54,9 @@ function recordingProvider(native: boolean, callbacks: TestAgentClientOptions = 
   const provider: AgentClient = {
     provider: inner.provider,
     capabilities: { ...inner.capabilities, supportsNativePaseoTools: native },
-    supportsLaunchWrap: true,
-    createSession: async (config, context, options) => {
-      launches.push({ config, context });
-      return inner.createSession(config, context, options);
-    },
-    resumeSession: async (handle, config, context, options) => {
-      launches.push({ config: config as AgentSessionConfig, context });
-      return inner.resumeSession(handle, config, context, options);
-    },
+    supportsLaunchWrap: inner.supportsLaunchWrap,
+    createSession: inner.createSession.bind(inner),
+    resumeSession: inner.resumeSession.bind(inner),
     importSession: (input, context) =>
       importSessionFromPersistence({
         provider: "codex",
@@ -1513,12 +1512,14 @@ test.each([
       expect(h.launches.at(-1)!.context!.env!.OPEN_REASON).toBe("create");
       expect(Object.keys(h.launches.at(-1)!.config.mcpServers!)).toEqual(serverNames);
       await h.daemon.daemon.agentManager.closeAgent(a.id);
-      const agentFiles = await readdir(path.join(h.daemon.paseoHome, "agents"), {
-        recursive: true,
-      });
-      const recordFile = agentFiles.find((file) => file.endsWith(a.id + ".json"))!;
-      const record = await readFile(path.join(h.daemon.paseoHome, "agents", recordFile), "utf8");
-      expect(record).not.toContain("tools.example.com");
+      const db = new DatabaseSync(path.join(h.daemon.paseoHome, "paseo.db"), { readOnly: true });
+      try {
+        const saved = db.prepare("SELECT * FROM agents WHERE id = ?").all(a.id);
+        expect(saved).toHaveLength(1);
+        expect(JSON.stringify(saved)).not.toContain("tools.example.com");
+      } finally {
+        db.close();
+      }
     } finally {
       await h.close();
     }
@@ -1549,6 +1550,7 @@ test("session-open MCP servers are rederived on resume, SDK reload, and provider
       providerHandleId: "imported-session",
       cwd: h.directory,
       workspaceId: "import-workspace",
+      assertWorkspaceActive: async () => {},
       labels: { x: "y" },
     });
     expect(h.launches.at(-1)!.config.mcpServers?.company).toEqual(companyServer);
@@ -1691,6 +1693,7 @@ test("session-open MCP servers fail on unsupported providers and leave saved con
       providerHandleId: "unsupported-import",
       cwd: h.directory,
       workspaceId: "import-workspace",
+      assertWorkspaceActive: async () => {},
     });
     await expect(imported).rejects.toThrow(/does not support MCP servers.*plugin tools-test/);
   } finally {

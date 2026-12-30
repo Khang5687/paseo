@@ -13,5 +13,5 @@
     "packages/server/src/server/authorization/index.test.ts",
     "packages/server/src/server/session/account-routing-session.test.ts"
   ],
-  "e2e": ["packages/app/e2e/browser/settings-host-page.spec.ts"]
+  "e2e": ["packages/app/e2e/browser/settings.spec.ts"]
 }

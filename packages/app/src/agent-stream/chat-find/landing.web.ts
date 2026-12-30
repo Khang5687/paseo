@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { subscribeMessageJumps, takeMessageJump } from "@/message-search";
+import { setHighlightStrength } from "@/styles/highlight-marks.web";
 import type { ChatFindModel } from "./model";
 
 /** How long a landed match stays marked before it fades. */
@@ -18,13 +19,10 @@ export function useLandedMatch(input: {
   state: ReturnType<ChatFindModel["getSnapshot"]>;
   agentId: string;
   active: boolean;
-  highlightName: string;
-  /** The mark's color, faded toward transparent. */
-  color: string;
-  /** An empty style element this hook writes the fading mark into. */
-  fadeStyle: RefObject<HTMLStyleElement | null>;
+  /** The element around this chat's words, where the mark fades. */
+  root: RefObject<HTMLElement | null>;
 }): void {
-  const { model, state, serverId, agentId, active, highlightName, color, fadeStyle } = input;
+  const { model, state, serverId, agentId, active, root } = input;
   const [landed, setLanded] = useState(false);
   const reducedMotion = useReducedMotion();
 
@@ -59,7 +57,7 @@ export function useLandedMatch(input: {
       return;
     }
     if (phase !== "ready") return;
-    const fade = fadeStyle.current;
+    const marked = root.current;
     let frame = 0;
     const finish = () => {
       setLanded(false);
@@ -73,9 +71,7 @@ export function useLandedMatch(input: {
       const start = performance.now();
       const step = (now: number) => {
         const left = Math.max(0, 1 - (now - start) / LANDED_FADE_MS);
-        if (fade) {
-          fade.textContent = `::highlight(${highlightName}) { background-color: color-mix(in srgb, ${color} ${Math.round(left * 100)}%, transparent); color: inherit; }`;
-        }
+        if (marked) setHighlightStrength(marked, left);
         if (left > 0) frame = requestAnimationFrame(step);
         else finish();
       };
@@ -84,7 +80,7 @@ export function useLandedMatch(input: {
     return () => {
       clearTimeout(hold);
       cancelAnimationFrame(frame);
-      if (fade) fade.textContent = "";
+      if (marked) setHighlightStrength(marked, null);
     };
-  }, [color, fadeStyle, highlightName, landed, model, open, phase, reducedMotion, selectedItemId]);
+  }, [root, landed, model, open, phase, reducedMotion, selectedItemId]);
 }

@@ -4,16 +4,13 @@ import { useShallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { listWorkingChats, type WorkingChat } from "@/control-board/model";
+import { useHostReaches } from "@/hosts/use-host-reach";
 import { usePluginNeedsYouCount } from "@/plugins/needs-you-items";
 import { hasUnsentAnswer } from "@/questions/answer-message";
 import { answerKey, useQuestionAnswerStore } from "@/questions/answer-store";
-import {
-  useHostRegistryLoaded,
-  useHostRuntimeConnectionStatuses,
-  useHosts,
-  useHostsOnFirstConnection,
-} from "@/runtime/host-runtime";
-import { useSessionStore, type SessionState } from "@/stores/session-store";
+import { useQuestionsOnTheWay } from "@/questions/on-the-way";
+import { useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
+import { useSessionStore, type SessionStateWithoutStream } from "@/stores/session-store";
 import {
   chatListState,
   countNeedsYouChats,
@@ -21,6 +18,7 @@ import {
   listHeldQuestionChats,
   listNeedsYouChats,
   listOwnerTodos,
+  withoutAnswersOnTheWay,
   type ChatPlaces,
   type HeldQuestionsChat,
   type NeedsYouChat,
@@ -29,17 +27,21 @@ import {
 import { useAnswerFor } from "./send-every-chat";
 
 interface HostSessions {
-  sessions: Record<string, SessionState>;
+  sessions: Record<string, SessionStateWithoutStream>;
 }
 
-const selectNeedsYouChats = ({ sessions }: HostSessions) => listNeedsYouChats(sessions);
 const selectHeldQuestionChats = ({ sessions }: HostSessions) => listHeldQuestionChats(sessions);
 const selectOwnerTodos = ({ sessions }: HostSessions) => listOwnerTodos(sessions);
 const selectWorkingChats = ({ sessions }: HostSessions) => listWorkingChats(sessions);
 
 /** The rail's Needs you number: waiting chats on every host, plus what plugins count. */
 export function useNeedsYouCount(): number {
-  const chats = useSessionStore((state) => countNeedsYouChats(state.sessions));
+  const onTheWay = useQuestionsOnTheWay();
+  const chats = useSessionStore((state) =>
+    onTheWay.size === 0
+      ? countNeedsYouChats(state.sessions)
+      : withoutAnswersOnTheWay(listNeedsYouChats(state.sessions), onTheWay).length,
+  );
   return chats + usePluginNeedsYouCount();
 }
 
@@ -48,7 +50,12 @@ export function useNeedsYouCount(): number {
  * a chat streaming beside the Watch column does not render it.
  */
 export function useNeedsYouChats(): NeedsYouChat[] {
-  return useStoreWithEqualityFn(useSessionStore, selectNeedsYouChats, equal);
+  const onTheWay = useQuestionsOnTheWay();
+  const select = useCallback(
+    ({ sessions }: HostSessions) => withoutAnswersOnTheWay(listNeedsYouChats(sessions), onTheWay),
+    [onTheWay],
+  );
+  return useStoreWithEqualityFn(useSessionStore, select, equal);
 }
 
 /**
@@ -64,9 +71,11 @@ export function useAnswerableChats(): NeedsYouChat[] {
       hasUnsentAnswer(answerFor(serverId, agentId, question)),
     [answerFor, focusedCard],
   );
+  const onTheWay = useQuestionsOnTheWay();
   const select = useCallback(
-    ({ sessions }: HostSessions) => listNeedsYouChats(sessions, isInHand),
-    [isInHand],
+    ({ sessions }: HostSessions) =>
+      withoutAnswersOnTheWay(listNeedsYouChats(sessions, isInHand), onTheWay),
+    [isInHand, onTheWay],
   );
   const chats = useStoreWithEqualityFn(useSessionStore, select, equal);
   const [keepPlaces] = useState(createPlaceKeeper);
@@ -87,8 +96,7 @@ export function useChatListState() {
   const hosts = useHosts();
   const hostListLoaded = useHostRegistryLoaded();
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
-  const statuses = useHostRuntimeConnectionStatuses(serverIds);
-  const connectingFirst = useHostsOnFirstConnection(serverIds);
+  const reaches = useHostReaches(serverIds);
   const listed = useSessionStore(
     useShallow((state) =>
       serverIds.filter((serverId) => state.sessions[serverId]?.hasHydratedWorkspaces),
@@ -99,13 +107,12 @@ export function useChatListState() {
       chatListState(
         hosts.map(({ serverId, label }) => ({
           label,
-          status: statuses.get(serverId) ?? "connecting",
-          connectingFirst: connectingFirst.has(serverId),
+          reach: reaches.get(serverId) ?? "opening",
           listed: listed.includes(serverId),
         })),
         hostListLoaded,
       ),
-    [connectingFirst, hostListLoaded, hosts, listed, statuses],
+    [hostListLoaded, hosts, listed, reaches],
   );
 }
 

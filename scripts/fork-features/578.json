@@ -1,0 +1,5 @@
+{
+  "pr": 578,
+  "title": "fix(app): keep a running phone update when you come back to the app",
+  "tests": ["packages/app/src/fork-updates/store.test.ts"]
+}

@@ -14,7 +14,8 @@ import { i18n } from "@/i18n/i18next";
 import type { TurnTiming } from "@/timeline/turn-time";
 import type { StreamItem } from "@/types/stream";
 import { createNativeStreamStrategy } from "./strategy-native";
-import { CompletedTurnFooterRow, type AssistantTurnForkHandler } from "./turn-footer";
+import { SLOW_MESSAGES_DELAY_MS } from "@/timeline/use-slow-messages";
+import { CompletedTurnFooterRow, TurnFooter, type AssistantTurnForkHandler } from "./turn-footer";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -99,6 +100,56 @@ it.each([
   expect(paintedLinesByLabel(host)).toEqual({
     [input.duration]: 1,
     "Friday 11:11 PM": 1,
+  });
+});
+
+describe("a finished turn whose messages are still on their way", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: NOW });
+  });
+
+  function renderFooter(isAwaitingMessages: boolean): void {
+    act(() =>
+      root.render(
+        <TurnFooter
+          isRunning
+          isAwaitingMessages={isAwaitingMessages}
+          inFlightTurnStartedAt={FRIDAY_NIGHT}
+          host={null}
+          strategy={createNativeStreamStrategy()}
+          supportsTimelineCursor={false}
+        />,
+      ),
+    );
+  }
+  const working = () => host.querySelector('[data-testid="turn-working-indicator"]') !== null;
+  const line = () => host.querySelector('[data-testid="turn-awaiting-messages"]')?.textContent;
+
+  it("says the reply is loading once the wait is long, and stops looking busy", () => {
+    renderFooter(true);
+    act(() => vi.advanceTimersByTime(SLOW_MESSAGES_DELAY_MS - 1));
+    expect({ working: working(), line: line() }).toEqual({ working: true, line: undefined });
+
+    act(() => vi.advanceTimersByTime(1));
+    expect({ working: working(), line: line() }).toEqual({
+      working: false,
+      line: "Loading the reply. Slow connection.",
+    });
+  });
+
+  it("never says so while the agent works, however long that takes", () => {
+    renderFooter(false);
+    act(() => vi.advanceTimersByTime(SLOW_MESSAGES_DELAY_MS * 10));
+    expect({ working: working(), line: line() }).toEqual({ working: true, line: undefined });
+  });
+
+  it("starts a new wait when the agent went back to work in between", () => {
+    renderFooter(true);
+    act(() => vi.advanceTimersByTime(SLOW_MESSAGES_DELAY_MS));
+    renderFooter(false);
+    expect(working()).toBe(true);
+    renderFooter(true);
+    expect({ working: working(), line: line() }).toEqual({ working: true, line: undefined });
   });
 });
 

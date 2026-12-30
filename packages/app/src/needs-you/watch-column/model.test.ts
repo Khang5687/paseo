@@ -110,8 +110,15 @@ describe("Watch column", () => {
 
   test("lists only the to-dos that make a listed chat wait", () => {
     const rows = [todo("a", "run", ["C1"]), todo("a", "plain"), todo("b", "run", ["C2"])];
-    expect(listWaitingTodos(rows, [chat("a", ["C1"])])).toEqual([rows[0]]);
+    expect(listWaitingTodos(rows, [chat("a", ["C1"])], null)).toEqual([rows[0]]);
     // A host that does not count commands leaves its chat asking for something else.
-    expect(listWaitingTodos(rows, [chat("a")])).toEqual([]);
+    expect(listWaitingTodos(rows, [chat("a")], null)).toEqual([]);
+  });
+
+  test("keeps another chat's old command, which makes no chat wait", () => {
+    const aged = (row: OwnerTodoRow) => ({ ...row, todo: { ...row.todo, old: true } });
+    const rows = [aged(todo("a", "run", ["C1"])), aged(todo("a", "plain")), todo("b", "x", ["C2"])];
+    expect(listWaitingTodos(rows, [], null)).toEqual([rows[0]]);
+    expect(listWaitingTodos(rows, [], chat("a").key)).toEqual([]);
   });
 });

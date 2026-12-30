@@ -7,6 +7,7 @@ import {
 } from "@getpaseo/protocol/notification-preferences";
 import type { QueryClient } from "@tanstack/react-query";
 import { DEFAULT_COMFORT_SETTINGS, type ComfortSettings } from "@/appearance/comfort/settings";
+import { canSaveToSystemDownloads } from "@/downloads/system-downloads";
 import type { DesktopSettings } from "@/desktop/settings/desktop-settings";
 import type { AppLanguage } from "@/i18n/locales";
 import type { SidebarNavPreference } from "@/sidebar-nav";
@@ -39,6 +40,7 @@ import {
 import {
   DEFAULT_CONTENT_MAX_WIDTH,
   DEFAULT_DOT_COLORS,
+  DEFAULT_THEME_PREFERENCE,
   DOT_COLOR_NAMES,
   FONT_SIZE,
   PLUGIN_THEME_PREFERENCE,
@@ -66,12 +68,14 @@ export type SidebarWorkspaceTrailing = "diff" | "timestamp" | "none";
 /** How much of an agent's work the chat shows between the user's message and the reply. */
 export type ChatDisplay = "full" | "collapseToolCalls" | "collapseTurns";
 
+/** Settings saved without a usable theme predate `system`, so they keep the look they had. */
+const EXISTING_INSTALL_THEME = "auto" satisfies ThemePreference;
+
 const ThemePreferenceSchema = z.enum([
   ...THEME_OPTIONS.map((option) => option.name),
+  EXISTING_INSTALL_THEME,
   PLUGIN_THEME_PREFERENCE,
 ]);
-/** Where the theme picker lands when the persisted preference cannot be honoured. */
-export const DEFAULT_THEME_PREFERENCE = "auto" satisfies ThemePreference;
 export const DEFAULT_TERMINAL_SCROLLBACK_LINES = 10_000;
 export const MIN_TERMINAL_SCROLLBACK_LINES = 0;
 export const MAX_TERMINAL_SCROLLBACK_LINES = 1_000_000;
@@ -79,7 +83,7 @@ export const MAX_TERMINAL_SCROLLBACK_LINES = 1_000_000;
 export const OFFLINE_FILE_LIMITS = {
   retentionDays: { default: 30, min: 1, max: 365 },
   maxTotalMb: { default: 2048, min: 10, max: 10_000 },
-  // Only for files saved automatically. A file saved on purpose may be PINNED_FILE_MAX_MB.
+  // Only for files saved automatically. A file the owner asked for may be ASKED_FILE_MAX_MB.
   maxFileMb: { default: 10, min: 1, max: 64 },
 } as const;
 export function defaultUiBaseFontSize(native: boolean): number {
@@ -154,6 +158,7 @@ export interface AppSettings {
   chatOutlineEnabled: boolean;
   vimKeybindings: boolean;
   sendShortcut: SendShortcut;
+  muteAudioWhileDictating: boolean;
   filePanelAssociations: Record<string, string>;
   /** Desktop-only preferences for implicit opens into the ordinary side pane. */
   openInSidePane: OpenInSidePanePreferences;
@@ -173,10 +178,11 @@ export interface AppSettings {
   /**
    * Download asks where to save each file (native Save dialog on desktop, share sheet on iOS,
    * folder picker on Android). Off saves to Downloads › Paseo, the app's folder in Files, or the
-   * Android folder below. A browser decides for itself and ignores this.
+   * Android folder below. On by default, except on Android. A browser decides for itself and
+   * ignores this.
    */
   downloadAskWhere: boolean;
-  /** Android: the folder picked the first time a download needs one while asking is off. */
+  /** Android: the folder the owner picked for when asking is off; `null` is Downloads/Paseo. */
   downloadFolderUri: string | null;
   notifications: NotificationPreferences;
   /** Largest file this device uploads to a host; one of `FILE_UPLOAD_LIMIT_CHOICES`. */
@@ -191,6 +197,8 @@ export interface AppSettings {
    * names, in the usage store the Agent usage page reads. Never any text.
    */
   recordTaps: boolean;
+  /** Android: build the chat of a notification that needs him before he taps (docs/ready-at-push.md). */
+  readyAtPush: boolean;
   /**
    * Fork builds (docs/control-board.md): this device opens on the control board and keeps its
    * screen awake while the board is open. For an iPad that stays on the desk.
@@ -289,6 +297,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   chatOutlineEnabled: true,
   vimKeybindings: false,
   sendShortcut: "enter",
+  muteAudioWhileDictating: true,
   filePanelAssociations: {},
   openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
   pullRequestOpenLocation: "explorer",
@@ -298,12 +307,13 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   offlineFilesMaxTotalMb: OFFLINE_FILE_LIMITS.maxTotalMb.default,
   offlineFilesMaxFileMb: OFFLINE_FILE_LIMITS.maxFileMb.default,
   forkUpdatesAutoDownload: false,
-  downloadAskWhere: true,
+  downloadAskWhere: !canSaveToSystemDownloads,
   downloadFolderUri: null,
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
   fileUploadLimitBytes: DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
   sendPhotosInBackground: true,
   recordTaps: true,
+  readyAtPush: true,
   startInBoard: false,
   controlBoard: DEFAULT_CONTROL_BOARD_SETTINGS,
   comfort: DEFAULT_COMFORT_SETTINGS,
@@ -377,7 +387,7 @@ const DotColorsSchema = z.object({
 
 const StoredAppSettingsSchema = z
   .looseObject({
-    theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
+    theme: ThemePreferenceSchema.catch(EXISTING_INSTALL_THEME),
     pluginThemeId: z.string().nullable().catch(null),
     pluginThemeSnapshot: pluginThemeSnapshotSchema.nullable().catch(null),
     language: z
@@ -440,6 +450,7 @@ const StoredAppSettingsSchema = z
     chatOutlineEnabled: z.boolean().catch(true),
     vimKeybindings: z.boolean().catch(false),
     sendShortcut: z.enum(["enter", "mod-enter"]).catch("enter"),
+    muteAudioWhileDictating: z.boolean().catch(DEFAULT_CLIENT_SETTINGS.muteAudioWhileDictating),
     filePanelAssociations: z.record(z.string(), z.string()).catch({}),
     openInSidePane: z
       .object({
@@ -470,7 +481,7 @@ const StoredAppSettingsSchema = z
     offlineFilesMaxTotalMb: offlineFileLimit("maxTotalMb"),
     offlineFilesMaxFileMb: offlineFileLimit("maxFileMb"),
     forkUpdatesAutoDownload: z.boolean().catch(false),
-    downloadAskWhere: z.boolean().catch(true),
+    downloadAskWhere: z.boolean().catch(!canSaveToSystemDownloads),
     downloadFolderUri: z.string().nullable().catch(null),
     notifications: z
       .unknown()
@@ -482,6 +493,7 @@ const StoredAppSettingsSchema = z
       .catch(DEFAULT_FILE_UPLOAD_LIMIT_BYTES),
     sendPhotosInBackground: z.boolean().catch(true),
     recordTaps: z.boolean().catch(true),
+    readyAtPush: z.boolean().catch(true),
     startInBoard: z.boolean().catch(false),
     controlBoard: z
       .object({
@@ -621,6 +633,7 @@ export async function loadAppSettingsFromStorage(deps: SettingsDeps): Promise<Ap
     return await migrateAppSettings(read.settings, deps.storage, stored, {
       native: usesMobileContentFontMigration,
       macDesktop: getIsElectronMac(),
+      systemDownloads: canSaveToSystemDownloads,
     });
   } catch (error) {
     console.error("[AppSettings] Failed to load settings:", error);

@@ -1,6 +1,7 @@
 import { ChangedFileReaderHeader } from "@/changed-file-reader/header";
 import { useChangedFileBeside } from "@/changed-file-reader/store";
-import type { DiffFileHeader } from "@/git/diff-snapshot";
+import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
+import type { ChangedFile, DiffFileHeader } from "@/git/diff-snapshot";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { floatingActionsClearance } from "@/components/ui/floating-action-button";
 import { useState, useCallback, useMemo, type ReactElement, type ReactNode } from "react";
@@ -38,7 +39,12 @@ import { defaultChangesState } from "@/panels/changes/state";
 import { ReviewCommentSheet, ReviewFeedbackAction } from "@/review";
 import { CodeNoteSheet } from "@/code-note/sheet";
 import { useCodeNote } from "@/code-note/use-code-note";
-import { DiffDocument, useDiffScrollStateRef, type WorkingDiffMode } from "@/git/diff-document";
+import {
+  DiffDocument,
+  diffFocusRequestKey,
+  useDiffScrollStateRef,
+  type WorkingDiffMode,
+} from "@/git/diff-document";
 import { ChangedFilesTree } from "@/git/changed-files-tree";
 import { JUMP_TO_FILE_CLEARANCE, JumpToFile } from "@/git/jump-to-file";
 import {
@@ -102,7 +108,7 @@ import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { openForgeUrl } from "@/git/open-forge-url";
 import { openWorkspacePullRequest } from "@/workspace-tabs/open-supporting-view";
 import type { WorkspaceRef } from "@/workspace/ref";
-import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useRetainedPanelActive, useRetainedPanelOpensNext } from "@/components/retained-panel";
 import type { PullRequestOpenLocation } from "@/hooks/use-settings";
 
 export type { GitActionId, GitAction, GitActions } from "@/git/policy";
@@ -178,7 +184,7 @@ function useDiscardChangesAction({
     },
     [discardPath],
   );
-  return discardSupported && diffMode === "uncommitted" ? handleDiscardPath : undefined;
+  return discardSupported && diffMode !== "base" ? handleDiscardPath : undefined;
 }
 
 /** The way through the changed files, for the "file" presentation. */
@@ -632,13 +638,14 @@ function ChangesToolbarRow({
   /** What the row's last control paints, so it can pad to the shared trailing rail. */
   trailing: ToolbarTrailingControl;
 }) {
+  const surfaceStyles = useSidebarSurfaceStyles();
   const toolbarStyle = useMemo(
     () => [
       styles.changesToolbar,
       { paddingRight: paneContentToolbarTrailingPadding(compact, trailing) },
-      sidebarSurface ? styles.changesToolbarSidebar : null,
+      sidebarSurface ? surfaceStyles.base : null,
     ],
-    [compact, sidebarSurface, trailing],
+    [compact, sidebarSurface, surfaceStyles.base, trailing],
   );
   return (
     <PaneContentToolbar style={toolbarStyle} testID={testID}>
@@ -1545,7 +1552,8 @@ function useDiffDocumentFocusState(input: {
       : externalFocusRequest;
   const pendingFocusRequest =
     documentFocusRequest &&
-    `${documentFocusRequest.revision}:${documentFocusRequest.path}` !== consumedFocusKey
+    diffFocusRequestKey(documentFocusRequest.path, documentFocusRequest.revision) !==
+      consumedFocusKey
       ? documentFocusRequest
       : null;
   const handleSelectTreeFile = useCallback(
@@ -1572,8 +1580,8 @@ function useDiffDocumentFocusState(input: {
 function useDocumentFiles(input: {
   presentation: ChangesPresentation;
   focusPath?: string;
-  files: ParsedDiffFile[];
-}): { files: ParsedDiffFile[]; onlyPath: string | undefined } {
+  files: ChangedFile[];
+}): { files: ChangedFile[]; onlyPath: string | undefined } {
   const { files } = input;
   const onlyPath = input.presentation === "file" ? input.focusPath : undefined;
   return useMemo(
@@ -1749,6 +1757,8 @@ export function ChangesSurface({
   const { settings: appSettings } = useAppSettings();
   const { preferences, updatePreferences } = useChangesPreferences();
   const isActive = resolveSurfaceActive(useRetainedPanelActive(), enabled);
+  // In a closed drawer the document stays drawn, so the drawer slides in with code on it.
+  const opensNext = useRetainedPanelOpensNext();
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
   const canUseSplitLayout = isWeb && !isMobile;
@@ -1843,7 +1853,7 @@ export function ChangesSurface({
     workspace,
     cwd,
     ignoreWhitespace: preferences.hideWhitespace,
-    enabled: isActive,
+    enabled: isActive || opensNext,
   });
   const { files, onlyPath } = useDocumentFiles({ presentation, focusPath, files: changedFiles });
   const fileBeside = useChangedFileBeside(workspace.key);
@@ -1928,16 +1938,18 @@ export function ChangesSurface({
 
   const { bottom: bottomInset } = useSafeAreaInsets();
   const hasChanges = files.length > 0;
+  // The list comes ahead of the files. Once it is in, each file shows as it arrives.
+  const isListLoading = isDiffLoading && !hasChanges;
   const jumpToFileInset = jumpToFileClearance({
     isCompact: isMobile,
     presentation,
     hasChanges,
-    isDiffLoading,
+    isDiffLoading: isListLoading,
   });
   const showJumpToFile = jumpToFileInset > 0;
   const selectedDiffStat = useMemo(
-    () => computeSelectedDiffStat(files, isDiffLoading),
-    [files, isDiffLoading],
+    () => computeSelectedDiffStat(files, isListLoading),
+    [files, isListLoading],
   );
   const allFilesCollapsed =
     hasChanges && files.every((file) => collapsedFilePaths.includes(file.path));
@@ -1979,11 +1991,11 @@ export function ChangesSurface({
   const diffContent: ReactElement = (
     <View style={styles.diffContainer}>
       <DiffBodyContent
-        active={isActive}
+        active={isActive || opensNext}
         isStatusLoading={isStatusLoading}
         statusErrorMessage={statusErrorMessage}
         notGit={notGit}
-        isDiffLoading={isDiffLoading}
+        isDiffLoading={isListLoading}
         diffErrorMessage={diffErrorMessage}
         diffTooLarge={diffTooLarge}
         hasChanges={hasChanges}
@@ -2173,6 +2185,7 @@ export function ChangesSurface({
         editor={reviewActions.sheetEditor}
         reviewActions={reviewActions}
         onChangeBody={reviewActions.onChangeEditorBody}
+        onDismiss={reviewActions.onDismissEditor}
       />
       <CodeNoteSheet flow={codeNoteFlow} />
 
@@ -2199,9 +2212,6 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
     paddingLeft: theme.spacing[2],
   },
-  changesToolbarSidebar: {
-    backgroundColor: theme.colors.canvasSidebar,
-  },
   changesToolbarIdentity: {
     flex: 1,
     minWidth: 0,
@@ -2222,7 +2232,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[3],
     paddingBottom: theme.spacing[1],
     fontSize: theme.fontSize.sm,
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
   },
   forgeSetupCallout: {
     marginHorizontal: theme.spacing[3],
@@ -2268,7 +2278,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   errorText: {
     fontSize: theme.fontSize.base,
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     textAlign: "center",
   },
   emptyContainer: {

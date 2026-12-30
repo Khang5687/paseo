@@ -22,7 +22,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
-import { usePaneContext } from "@/panels/pane-context";
+import { usePaneContext, usePaneTarget } from "@/panels/pane-context";
 import { definePanel, type PanelPresentation } from "@/panels/panel-registry";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -118,7 +118,7 @@ function EntryRow({ entry }: { entry: SideTopicEntry }) {
 function PanelHeader({ chatTitle }: { chatTitle: string }) {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
-  const { host, closeCurrentTab } = usePaneContext();
+  const { host, commands } = usePaneContext();
   // A sheet has its own title and Close, so the panel's would repeat them.
   if (host === "sheet") return null;
   const HideIcon = isCompact ? ThemedHideCompact : ThemedHideWide;
@@ -129,7 +129,7 @@ function PanelHeader({ chatTitle }: { chatTitle: string }) {
       </Text>
       <ToolbarButton
         label={t("btw.hide")}
-        onPress={closeCurrentTab}
+        onPress={commands.closeCurrentTab}
         compact={isCompact}
         testID="btw-hide"
       >
@@ -139,9 +139,13 @@ function PanelHeader({ chatTitle }: { chatTitle: string }) {
   );
 }
 
+/**
+ * The panel is opened from its chat and has the chat's name in its own title, so its help says
+ * "this chat": a long name twice over would fill a phone's sheet.
+ */
 function MetaLine({ topic, chatTitle }: { topic: SideTopic | null; chatTitle: string }) {
   const { t } = useTranslation();
-  if (!topic) return <Text style={styles.meta}>{t("btw.meta.new", { chat: chatTitle })}</Text>;
+  if (!topic) return <Text style={styles.meta}>{t("btw.meta.new")}</Text>;
   const age = sideTopicAge(topic);
   if (age.kind === "behind") {
     return (
@@ -151,10 +155,7 @@ function MetaLine({ topic, chatTitle }: { topic: SideTopic | null; chatTitle: st
     );
   }
   const questions = topic.entries.filter((entry) => entry.kind === "question").length;
-  const parts = [
-    t("btw.meta.copyOf", { chat: chatTitle }),
-    t("btw.meta.questions", { count: questions }),
-  ];
+  const parts = [t("btw.meta.copyOf"), t("btw.meta.questions", { count: questions })];
   if (age.kind === "asleep") parts.push(t("btw.meta.asleep"));
   if (age.kind === "fresh" && topic.copyMadeAt) {
     parts.push(t("btw.meta.fresh", { ago: formatTimeAgo(new Date(topic.copyMadeAt)) }));
@@ -170,7 +171,9 @@ function BtwPanel() {
   const { t } = useTranslation();
   const toast = useToast();
   const isCompact = useIsCompactFormFactor();
-  const { workspace, target, closeCurrentTab } = usePaneContext();
+  const { workspace, commands } = usePaneContext();
+  const { closeCurrentTab } = commands;
+  const target = usePaneTarget();
   const { serverId } = workspace;
   invariant(target.kind === "btw", "BtwPanel requires a btw target");
   const { agentId } = target;
@@ -191,6 +194,13 @@ function BtwPanel() {
   const [pending, setPending] = useState<null | "ask" | "summary" | "chat">(null);
   const input = useRef<EditingTextInputHandle>(null);
   const talkRef = useRef<ScrollView>(null);
+
+  const wantsCursor = useSideTopicSelectionStore((state) => state.wantsCursor === selectionKey);
+  useEffect(() => {
+    if (!wantsCursor) return;
+    useSideTopicSelectionStore.getState().cursorTaken();
+    input.current?.focus();
+  }, [wantsCursor]);
 
   // Opening a topic is reading it: clear its dot on every device.
   const topicId = topic?.id ?? null;
@@ -298,33 +308,35 @@ function BtwPanel() {
   return (
     <View style={styles.container} testID="btw-panel">
       <PanelHeader chatTitle={chatTitle} />
-      <View style={styles.tabRow}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.tabs}
-          contentContainerStyle={styles.tabsContent}
-        >
-          {topics.map((entry) => (
-            <TopicTab
-              key={entry.id}
-              topic={entry}
-              active={entry.id === topic?.id}
-              onSelect={selectTopic}
-              onClose={closeTopic}
-            />
-          ))}
-          <ToolbarButton
-            label={t("btw.newTopic")}
-            onPress={newTopic}
-            selected={topic === null}
-            compact={isCompact}
-            testID="btw-new-topic"
+      {topics.length > 0 ? (
+        <View style={styles.tabRow}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.tabs}
+            contentContainerStyle={styles.tabsContent}
           >
-            <ThemedPlus size={iconSize} uniProps={mutedIconColorMapping} />
-          </ToolbarButton>
-        </ScrollView>
-      </View>
+            {topics.map((entry) => (
+              <TopicTab
+                key={entry.id}
+                topic={entry}
+                active={entry.id === topic?.id}
+                onSelect={selectTopic}
+                onClose={closeTopic}
+              />
+            ))}
+            <ToolbarButton
+              label={t("btw.newTopic")}
+              onPress={newTopic}
+              selected={topic === null}
+              compact={isCompact}
+              testID="btw-new-topic"
+            >
+              <ThemedPlus size={iconSize} uniProps={mutedIconColorMapping} />
+            </ToolbarButton>
+          </ScrollView>
+        </View>
+      ) : null}
       <MetaLine topic={topic} chatTitle={chatTitle} />
       <ScrollView
         ref={talkRef}
@@ -336,7 +348,7 @@ function BtwPanel() {
         {topic ? (
           topic.entries.map((entry) => <EntryRow key={entry.id} entry={entry} />)
         ) : (
-          <Text style={styles.empty}>{t("btw.empty", { chat: chatTitle })}</Text>
+          <Text style={styles.empty}>{t("btw.empty", { chat: t("btw.thisChat") })}</Text>
         )}
         {topic?.answering ? (
           <Text style={styles.notice} testID="btw-answering">
@@ -421,7 +433,7 @@ export const btwPanelRegistration = definePanel("btw", {
 });
 
 const styles = StyleSheet.create((theme) => ({
-  container: { flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0 },
+  container: { flex: 1, minHeight: 0, backgroundColor: theme.colors.canvas },
   header: {
     flexDirection: "row",
     alignItems: "center",

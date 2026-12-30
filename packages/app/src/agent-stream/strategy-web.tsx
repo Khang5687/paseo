@@ -16,24 +16,23 @@ import {
   type Virtualizer,
 } from "@tanstack/react-virtual";
 import { flushSync } from "react-dom";
-import { withUnistyles } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useStableEvent } from "@/hooks/use-stable-event";
-import { useTranslation } from "react-i18next";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
-import type { Theme } from "@/styles/theme";
 import { WEB_SCROLLBAR_SIZE_PX } from "@/styles/web-scrollbar";
 import { DomOverlayScrollbar } from "@/components/ui/overlay-scrollbar/dom-overlay-scrollbar";
 import { estimateStreamItemHeight } from "./web-virtualization";
+import { drawLateRowsOnScreen, findLateRows, useLateDraw } from "./late-rows";
+import { PROMPT_JUMP_TOP_INSET_PX } from "./prompt-jump-settle";
 import { createReadingAnchor } from "./reading-anchor";
 import type { StreamRenderInput, StreamStrategy, StreamViewportHandle } from "./strategy";
 import { useRevisedHistoryRows } from "./history-row-revision";
 import { createStreamStrategy } from "./strategy";
 import {
-  isHistoryStartLoadingOperation,
+  canManuallyLoadOlderHistory,
   type HistoryStartPaginationInput,
 } from "./history-start-pagination";
+import { HISTORY_START_SLOT_HEIGHT_PX, HistoryStartSlot } from "./history-start-slot";
 import { useHistoryStartPagination } from "./use-history-start-pagination";
 import { useInitialHistoryVisibilityReport } from "./use-initial-history-visibility-report";
 import {
@@ -55,27 +54,16 @@ const USER_SCROLL_DELTA_EPSILON = 1;
 const BOTTOM_OVERSCROLL_TOLERANCE_PX = 2;
 const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 64;
 const AUTO_SCROLL_RESUME_THRESHOLD_PX = 1;
+const LANDING_SETTLES_MS = 5000;
 const HISTORY_START_SETTLE_FRAMES = 2;
 const HISTORY_START_SETTLE_MAX_PASSES = 24;
-const HISTORY_START_SLOT_HEIGHT_PX = 32;
 const CONTENT_PADDING_TOP_PX = 16;
 const CONTENT_PADDING_BOTTOM_PX = 16;
 const UPWARD_INPUT_EVIDENCE_TIMEOUT_MS = 100;
+/** What Chromium scrolls for Page Up and Page Down. */
+const SCROLL_PAGE_RATIO = 0.875;
 const VIRTUALIZER_SCROLL_MARGIN_PX = HISTORY_START_SLOT_HEIGHT_PX + CONTENT_PADDING_TOP_PX;
 const MAX_SYNC_LAYOUT_PASSES = 16;
-
-const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
-const foregroundMutedColorMapping = (theme: Theme) => ({
-  color: theme.colors.foregroundMuted,
-});
-
-const historyStartSlotStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  height: HISTORY_START_SLOT_HEIGHT_PX,
-  flexShrink: 0,
-};
 
 const streamRowsHostStyle: CSSProperties = { position: "relative", width: "100%" };
 
@@ -369,6 +357,7 @@ interface ActiveFollowOutputLayout {
   isActivationReady: boolean;
   renderLiveAuxiliary: StreamRenderInput["renderers"]["renderLiveAuxiliary"];
   pluginFooters: StreamRenderInput["pluginFooters"];
+  bottomOverlayInset: number;
   historyMounted: StreamRenderInput["segments"]["historyMounted"];
   historyVirtualized: StreamRenderInput["segments"]["historyVirtualized"];
   liveHead: StreamRenderInput["segments"]["liveHead"];
@@ -386,6 +375,7 @@ function activeFollowOutputLayoutsEqual(
     previous.activationKey === next.activationKey &&
     previous.isActivationReady === next.isActivationReady &&
     previous.renderLiveAuxiliary === next.renderLiveAuxiliary &&
+    previous.bottomOverlayInset === next.bottomOverlayInset &&
     previous.pluginFooters === next.pluginFooters &&
     previous.historyMounted === next.historyMounted &&
     previous.historyVirtualized === next.historyVirtualized &&
@@ -441,15 +431,28 @@ const StreamRowContent = React.memo(function StreamRowContent({
   index,
   items,
   render,
+  lateHeight,
 }: {
+  /** Set when the row mounts late: the height it holds until it is drawn. */
+  lateHeight?: number;
   revision?: StreamRenderInput["liveHeadRowRevision"];
   item: StreamItem;
   index: number;
   items: StreamItem[];
   render: StreamRenderInput["renderers"]["renderHistoryVirtualizedRow"];
 }) {
+  const { isDrawn, height, placeholderRef } = useLateDraw(lateHeight);
+  const placeholderStyle = useMemo(() => ({ height }), [height]);
+  // Busy, so chat find waits before it counts here.
+  if (!isDrawn) return <div ref={placeholderRef} aria-busy="true" style={placeholderStyle} />;
   return render(item, index, items);
 });
+
+/** Sits in the measured footer, so following output keeps the tail clear of bottom overlays. */
+function BottomOverlaySpacer({ height }: { height: number }) {
+  const style = useMemo(() => ({ height, flexShrink: 0 }), [height]);
+  return height > 0 ? <div style={style} /> : null;
+}
 
 function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: boolean }) {
   const {
@@ -467,15 +470,21 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     revealInitialHistory,
     onInitialHistoryVisibilityChange,
     onNearBottomChange,
+    onFollowingEndChange,
     onReadingPositionChange,
+    onScrollOffset,
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
+    isLocalHistoryReveal,
+    canAutoLoadOlderHistory,
     olderHistoryProgressKey,
     scrollEnabled,
     contentMaxWidth,
     outlineInset = 0,
+    bottomOverlayInset = 0,
     isMobileBreakpoint,
+    revealedHistory,
   } = props;
   const historyVirtualized = useRevisedHistoryRows(
     inputSegments.historyVirtualized,
@@ -487,7 +496,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     [historyMounted, historyVirtualized, inputSegments],
   );
   const isActive = useRetainedPanelActive();
-  const { t } = useTranslation();
   const rowsHostRef = useRef<HTMLDivElement | null>(null);
   const virtualSpacerRef = useRef<HTMLDivElement | null>(null);
   const auxiliaryRef = useRef<HTMLDivElement | null>(null);
@@ -503,11 +511,15 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   const [followOutput, setFollowOutputr] = useState(true);
   const [rangeProjectionEpoch, setRangeProjectionEpoch] = useState(0);
   const followOutputRef = useRef(followOutput);
-  const setFollowOutput = (value: boolean) => {
+  // The row a jump put the chat at, and where the chat stands since, until something else moves it.
+  const landingRef = useRef<{ rowId: string; at: number; scrollTop: number } | null>(null);
+  const setFollowOutput = useStableEvent((value: boolean) => {
+    landingRef.current = null;
     followOutputRef.current = value;
     setFollowOutputr(value);
+    onFollowingEndChange?.(value);
     return value;
-  };
+  });
   const lastKnownScrollTopRef = useRef(0);
   const lastClampedBaselineScrollTopRef = useRef(0);
   const pendingReadingResumeRef = useRef(false);
@@ -565,6 +577,10 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
 
   isActiveRef.current = isActive;
   followOutputRef.current = followOutput;
+  // A new agent brings a new listener, which starts out following.
+  useLayoutEffect(() => {
+    onFollowingEndChange?.(followOutputRef.current);
+  }, [onFollowingEndChange]);
 
   const hasRouteBottomAnchorRequest = routeBottomAnchorRequest !== null;
   const activationKey = routeBottomAnchorRequest?.requestKey ?? props.agentId;
@@ -664,6 +680,22 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   // The scroll viewport keeps its width when the reading column changes.
   // Track the effective column width for cached measurements and estimates.
   const contentWidth = readContentWidth();
+  // Only the commit that opens the window has late rows, not a turn opened between them later.
+  const committedRevealRef = useRef(revealedHistory);
+  useLayoutEffect(() => {
+    committedRevealRef.current = revealedHistory;
+  }, [revealedHistory]);
+  const lateRows = useMemo(
+    () =>
+      findLateRows({
+        rows: segments.historyMounted,
+        revealed: committedRevealRef.current === revealedHistory ? null : revealedHistory,
+        viewportHeight: scrollContainerRef.current?.clientHeight ?? 0,
+        estimateHeight: (item) =>
+          estimateStreamItemHeight({ item, contentMaxWidth: readContentWidth() ?? 0 }),
+      }),
+    [readContentWidth, revealedHistory, segments.historyMounted],
+  );
   const rowVirtualizer = useVirtualizer({
     count: segments.historyVirtualized.length,
     enabled: shouldUseVirtualizer,
@@ -714,6 +746,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       isUnderfilled,
       hasOlderHistory,
       isLoadingOlderHistory,
+      isLocalHistoryReveal,
+      canAutoLoadOlder: canAutoLoadOlderHistory,
       // An explicit jump owns the landing position. Revealing another local
       // page here changes the virtual index before the target has mounted.
       // Reveal an already-filled viewport during initial layout before paint;
@@ -739,12 +773,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     () => historyStartPagination.state.status === "settling",
   );
   const finishInitialFill = useStableEvent(() => historyStartPagination.reveal());
-  useInitialHistoryVisibilityReport(
-    historyStartPaginationState.visible,
-    onInitialHistoryVisibilityChange,
-    props.agentId,
-  );
   const rearmHistoryStartFromUserIntent = useStableEvent(() => historyStartPagination.rearm());
+  const loadEarlierHistoryStart = useStableEvent(() => historyStartPagination.loadManual());
   const scheduleHistoryStartPrependSettle = useStableEvent(() => {
     let scheduler = historyStartSettleSchedulerRef.current;
     if (!scheduler) {
@@ -931,6 +961,16 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     scheduleStickToBottom();
   }, [cancelPendingStickToBottom, scheduleStickToBottom, scrollMessagesToBottom]);
 
+  // Compares where the chat stands: a slow scroll moves less in a frame than a scroll event counts,
+  // and the scroll event of a dragged scrollbar can come after the next layout.
+  const readLanding = (container: HTMLElement) => {
+    const landing = landingRef.current;
+    if (!landing) return null;
+    const moved = getUnclampedScrollTop(container, landing.scrollTop) - landing.scrollTop;
+    if (Math.abs(moved) > USER_SCROLL_DELTA_EPSILON) landingRef.current = null;
+    return landingRef.current;
+  };
+
   // Rows are laid out in DOM order, virtualized block first, so the first row whose bottom
   // clears the reading line is the one the reader is looking at.
   const reportReadingPosition = useStableEvent(() => {
@@ -949,7 +989,11 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     if (!hasLayoutBox(scrollContainer)) {
       return;
     }
-    onReadingPositionChange(readingAnchor.getReadingRowId(scrollContainer.scrollTop));
+    // Near the end of the chat, another row can be at the top of the screen than the one he went to.
+    onReadingPositionChange(
+      readLanding(scrollContainer)?.rowId ??
+        readingAnchor.getReadingRowId(scrollContainer.scrollTop),
+    );
   });
 
   const updateScrollMetrics = useCallback(() => {
@@ -965,7 +1009,22 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     reportReadingPosition();
   }, [onNearBottomChange, reportReadingPosition]);
 
-  const { isJumpSettling, scrollToMessage } = useScrollToMessage({
+  // Diagrams, math and pictures get their height after the jump, so its row is held from here on.
+  const holdLanding = useStableEvent((messageId: string | null) => {
+    const container = scrollContainerRef.current;
+    const row =
+      messageId === null
+        ? null
+        : container?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+    const rowId = row?.dataset.historyRowId;
+    landingRef.current =
+      container && rowId !== undefined
+        ? { rowId, at: Date.now(), scrollTop: container.scrollTop }
+        : null;
+    reconcileReadingPosition();
+    updateScrollMetrics();
+  });
+  const { isJumpSettling, stopJumpSettling, scrollToMessage } = useScrollToMessage({
     active: isActive,
     scrollContainerRef,
     rowVirtualizer,
@@ -973,6 +1032,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     cancelPendingStickToBottom,
     setFollowOutput,
     onNearBottomChange,
+    onLanded: holdLanding,
   });
   isJumpSettlingRef.current = isJumpSettling;
 
@@ -1084,6 +1144,25 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     return true;
   });
 
+  const noteLandingScrollTop = (container: HTMLElement) => {
+    if (landingRef.current) landingRef.current.scrollTop = container.scrollTop;
+  };
+
+  // Rows below can be too short yet for the row to reach the top, so it is aimed at again. Not for
+  // long: a reply that is being written would keep pulling the chat along.
+  const readLandedTop = (
+    container: HTMLElement,
+    rows: readonly { id: string; top: number }[],
+  ): number | null => {
+    const landing = readLanding(container);
+    if (!landing) return null;
+    const row = rows.find(({ id }) => id === landing.rowId);
+    // The row can be folded away with its turn.
+    if (!row) landingRef.current = null;
+    if (!row || Date.now() - landing.at >= LANDING_SETTLES_MS) return null;
+    return row.top - PROMPT_JUMP_TOP_INSET_PX;
+  };
+
   const reconcileReadingPosition = useStableEvent(() => {
     const container = scrollContainerRef.current;
     if (!isActiveRef.current || !container) return;
@@ -1099,7 +1178,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     // before it is measurable. The final offset no longer looks clamped.
     const resumeReading = shouldAnchor && pendingReadingResumeRef.current;
     pendingReadingResumeRef.current = false;
-    const correctedTop = readingAnchor.reconcile(
+    const anchoredTop = readingAnchor.reconcile(
       resumeReading ? lastClampedBaselineScrollTopRef.current : anchorScrollTop,
       rows,
       false,
@@ -1110,10 +1189,14 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       readingAnchor.reset();
       return;
     }
+    const landedTop = readLandedTop(container, rows);
+    const correctedTop = landedTop ?? anchoredTop;
     if (Math.abs(correctedTop - container.scrollTop) > 0.5) {
       container.scrollTop = correctedTop;
       lastKnownScrollTopRef.current = container.scrollTop;
     }
+    if (landedTop !== null) readingAnchor.scroll(container.scrollTop);
+    noteLandingScrollTop(container);
     lastClampedBaselineScrollTopRef.current = container.scrollTop;
     const virtualizerOffset = rowVirtualizer.scrollOffset ?? 0;
     if (virtualOffsetListener.current && Math.abs(container.scrollTop - virtualizerOffset) > 0.5) {
@@ -1187,6 +1270,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   }, [finishInitialFill, revealInitialHistory]);
 
   const handleDomScroll = useCallback(() => {
+    drawLateRowsOnScreen();
     const scrollContainer = scrollContainerRef.current;
     if (!isActiveRef.current || !scrollContainer || !isScrollContainerMeasurable(scrollContainer)) {
       return;
@@ -1215,13 +1299,16 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       readingAnchor.scroll(currentScrollTop);
     }
     updateScrollMetrics();
+    onScrollOffset?.(currentScrollTop);
     evaluateHistoryStart();
   }, [
     evaluateHistoryStart,
     hasUpwardInputEvidence,
+    onScrollOffset,
     isJumpSettling,
     readingAnchor,
     rearmHistoryStartFromUserIntent,
+    setFollowOutput,
     stopFollowingOutputFromUserIntent,
     updateScrollMetrics,
   ]);
@@ -1271,6 +1358,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     hasRouteBottomAnchorRequest,
     isActivationReady,
     scheduleStickToBottom,
+    setFollowOutput,
   ]);
 
   // Following output is a layout invariant: rows, footer, and bottom offset must
@@ -1284,6 +1372,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       isActivationReady,
       renderLiveAuxiliary,
       pluginFooters,
+      bottomOverlayInset,
       historyMounted: segments.historyMounted,
       historyVirtualized: segments.historyVirtualized,
       liveHead: segments.liveHead,
@@ -1310,6 +1399,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     }
   }, [
     activationKey,
+    bottomOverlayInset,
     cancelPendingStickToBottom,
     isActive,
     isActivationReady,
@@ -1339,6 +1429,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   }, [
     evaluateHistoryStart,
     hasOlderHistory,
+    isLocalHistoryReveal,
+    canAutoLoadOlderHistory,
     isActive,
     isAuthoritativeHistoryReady,
     isLoadingOlderHistory,
@@ -1366,6 +1458,12 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       updateScrollMetrics();
       evaluateHistoryStart();
     }
+    // Whatever moves the bottom again reports here again, so no frame is asked for to look once
+    // more: while a reply is written, that draws the window an extra time for every change.
+    const followContent = () => {
+      cancelPendingStickToBottom();
+      scrollMessagesToBottom("auto");
+    };
     const observer = new ResizeObserver(() => {
       flushSync(() => {
         measureVirtualizedRows();
@@ -1404,7 +1502,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       }
       // ResizeObserver runs before paint. Following in the next frame exposes
       // the newly grown row at the old offset for one painted frame.
-      forceStickToBottom();
+      followContent();
     });
     observer.observe(scrollContainer);
     if (contentNode) {
@@ -1414,7 +1512,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     // Observe those commits too, so the next frame sees the grown content at the
     // bottom instead of waiting for the resize notification after animation frames.
     const contentChanges = new MutationObserver(() => {
-      if (isActiveRef.current && followOutputRef.current) forceStickToBottom();
+      if (isActiveRef.current && followOutputRef.current) followContent();
     });
     if (contentNode)
       contentChanges.observe(contentNode, { childList: true, characterData: true, subtree: true });
@@ -1429,10 +1527,19 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     reportReadingPosition,
     scheduleHistoryStartPrependSettle,
     isHistoryStartSettling,
-    forceStickToBottom,
+    cancelPendingStickToBottom,
+    scrollMessagesToBottom,
     updateScrollMetrics,
     measureVirtualizedRows,
   ]);
+
+  const markUpwardViewportInput = useCallback(() => {
+    markUpwardInputEvidence();
+    const scrollTop = scrollContainerRef.current?.scrollTop;
+    if (scrollTop !== undefined && scrollTop <= USER_SCROLL_DELTA_EPSILON) {
+      rearmHistoryStartFromUserIntent();
+    }
+  }, [markUpwardInputEvidence, rearmHistoryStartFromUserIntent]);
 
   useLayoutEffect(() => {
     if (!isActive) {
@@ -1443,12 +1550,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       return;
     }
 
-    const markUpwardViewportInput = () => {
-      markUpwardInputEvidence();
-      if (scrollContainer.scrollTop <= USER_SCROLL_DELTA_EPSILON) {
-        rearmHistoryStartFromUserIntent();
-      }
-    };
     const handleWheel = (event: WheelEvent) => {
       if (
         !event.ctrlKey &&
@@ -1581,17 +1682,31 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     clearUpwardInputEvidence,
     handleDomScroll,
     isActive,
-    markUpwardInputEvidence,
-    rearmHistoryStartFromUserIntent,
+    markUpwardViewportInput,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handle: StreamViewportHandle = {
       focus: () => scrollContainerRef.current?.focus({ preventScroll: true }),
       scrollToBottom: () => {
+        stopJumpSettling();
         setFollowOutput(true);
         cancelPendingStickToBottom();
         forceStickToBottom();
+      },
+      scrollByPage: (direction) => {
+        const scrollContainer = scrollContainerRef.current;
+        if (!isActiveRef.current || !scrollContainer) return;
+        const before = scrollContainer.scrollTop;
+        // At once, not smooth, so a held key adds up.
+        scrollContainer.scrollBy({
+          top: direction * scrollContainer.clientHeight * SCROLL_PAGE_RATIO,
+          behavior: "auto",
+        });
+        if (direction === 1) return;
+        markUpwardViewportInput();
+        // Not left to the scroll event: output that comes first would pull the chat back down.
+        if (scrollContainer.scrollTop < before) stopFollowingOutputFromUserIntent();
       },
       prepareForViewportChange: () => {
         if (!followOutputRef.current) {
@@ -1623,12 +1738,22 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   }, [
     cancelPendingStickToBottom,
     forceStickToBottom,
+    markUpwardViewportInput,
     measureRows,
     readingAnchor,
     scheduleStickToBottom,
     scrollToMessage,
+    setFollowOutput,
+    stopFollowingOutputFromUserIntent,
+    stopJumpSettling,
     viewportRef,
   ]);
+  // After the handle is there and the list stands at its end: the listener may move the chat.
+  useInitialHistoryVisibilityReport(
+    historyStartPaginationState.visible,
+    onInitialHistoryVisibilityChange,
+    props.agentId,
+  );
 
   const contentContainerStyle = useMemo((): CSSProperties => {
     const gutter = isMobileBreakpoint ? 8 : CHAT_COLUMN_BASE_GUTTER;
@@ -1655,6 +1780,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       height: "100%",
       overflowX: "hidden",
       overflowY: scrollEnabled ? "auto" : "hidden",
+      // Nothing scrolls sideways here, so a long path or hash breaks instead of leaving the screen.
+      overflowWrap: "anywhere",
       overscrollBehaviorY: "contain",
       // The browser still anchors delayed image growth while following output.
       // Detached reading has one owner: reconcileReadingPosition.
@@ -1705,10 +1832,11 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
           index={index}
           items={segments.historyMounted}
           render={renderHistoryMountedRow}
+          lateHeight={lateRows.get(item.id)}
         />
       </div>
     ));
-  }, [renderHistoryMountedRow, segments.historyMounted]);
+  }, [lateRows, renderHistoryMountedRow, segments.historyMounted]);
   const liveHeadRows = useMemo(() => {
     return segments.liveHead.map((item, index) => (
       <div
@@ -1735,30 +1863,27 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   const liveAuxiliary = useMemo(() => {
     return renderLiveAuxiliary();
   }, [renderLiveAuxiliary]);
-  const historyStartSlot = useMemo(() => {
-    const isLoadingOperation = isHistoryStartLoadingOperation(historyStartPaginationState);
-    return (
-      <div style={historyStartSlotStyle} data-testid="older-history-slot">
-        {isLoadingOperation && (
-          <div data-testid="load-older-history-spinner">
-            <ThemedLoadingSpinner size="small" uniProps={foregroundMutedColorMapping} />
-          </div>
-        )}
-        {!isLoadingOperation &&
-          historyStartPaginationState.status === "failed" &&
-          hasOlderHistory && (
-            <button type="button" onClick={rearmHistoryStartFromUserIntent}>
-              {t("paneFind.retry")}
-            </button>
-          )}
-      </div>
-    );
-  }, [historyStartPaginationState, hasOlderHistory, rearmHistoryStartFromUserIntent, t]);
+  const canLoadEarlier = canManuallyLoadOlderHistory({
+    isAuthoritativeHistoryReady,
+    progressKey: olderHistoryProgressKey,
+  });
+  const historyStartSlot = useMemo(
+    () => (
+      <HistoryStartSlot
+        paginationState={historyStartPaginationState}
+        hasOlderHistory={hasOlderHistory}
+        canLoadEarlier={canLoadEarlier}
+        onLoadEarlier={loadEarlierHistoryStart}
+      />
+    ),
+    [historyStartPaginationState, hasOlderHistory, canLoadEarlier, loadEarlierHistoryStart],
+  );
   const shouldRenderEmpty =
     !boundary.hasMountedHistory &&
     !boundary.hasVirtualizedHistory &&
     !boundary.hasLiveHead &&
-    !liveAuxiliary;
+    !liveAuxiliary &&
+    bottomOverlayInset === 0;
 
   return (
     <div style={viewportStyle}>
@@ -1805,6 +1930,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
           <div ref={auxiliaryRef} style={streamRowStyle}>
             {pluginFooters}
             {liveAuxiliary}
+            <BottomOverlaySpacer height={bottomOverlayInset} />
           </div>
         </div>
       </div>

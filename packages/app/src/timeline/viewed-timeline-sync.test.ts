@@ -1,4 +1,6 @@
-import { expect, test, vi } from "vitest";
+import { array, assert as assertProperty, boolean, constantFrom, property } from "fast-check";
+import { describe, expect, test, vi } from "vitest";
+import { createManualAfterPaintScheduler } from "@/test/after-paint";
 import { DaemonClient, type DaemonTransport } from "@getpaseo/client/internal/daemon-client";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import {
@@ -6,15 +8,13 @@ import {
   type ProjectedTimelineForwardFetchPlan,
 } from "./timeline-sync-plan";
 import {
-  consumeForcedTimelineTailReplacement,
   createViewedTimelineSync,
   FRESHNESS_CHECK_QUIET_MS,
   resolveLiveTimelineAgentIds,
+  type TimelineFetchOptions,
   type TimelineLiveScope,
-  type TimelineResponsePayload,
   type TimelineSettledOutcome,
   type ViewedTimelineStatus,
-  type ViewedTimelineSync,
   type ViewedTimelineSyncPorts,
 } from "./viewed-timeline-sync";
 
@@ -51,6 +51,7 @@ interface TimelineFetch {
   request: ProjectedTimelineForwardFetchPlan;
   respond(input: { hasNewer: boolean; seq?: number; outcome?: TimelineSettledOutcome }): void;
   fail(message: string): void;
+  options?: TimelineFetchOptions;
 }
 
 test("split panes catch up together before hidden open chats start fetching", async () => {
@@ -146,6 +147,22 @@ test("switching chats promotes the newly visible catch-up while another visible 
   (await world.nextFetch("a-hidden")).respond({ hasNewer: false });
   previous.respond({ hasNewer: false });
   world.sync.dispose();
+});
+
+test("rule: a phone keeps only the chats on its screen live, and none while it is put away", () => {
+  const chats = array(constantFrom("a", "b", "c", "d", "e"), { maxLength: 8 });
+  assertProperty(
+    property(chats, chats, boolean(), (openedAgentIds, visibleAgentIds, active) => {
+      const live = resolveLiveTimelineAgentIds({
+        scope: "visible",
+        active,
+        openedAgentIds,
+        visibleAgentIds,
+      });
+      expect(new Set(live)).toEqual(new Set(active ? visibleAgentIds : []));
+      expect(live).toHaveLength(new Set(live).size);
+    }),
+  );
 });
 
 test("live subscriptions follow the platform scope", () => {
@@ -299,102 +316,124 @@ test("focusing a queued chat starts it while both hidden catch-ups are running",
 });
 
 class TimelineWorld {
-  readonly sync: ViewedTimelineSync;
-
   constructor(
     private readonly observeMembership?: ViewedTimelineSyncPorts["observe"],
     private readonly checksFreshness = false,
-    // Field initializers run before parameter properties are assigned, so the sync is built here.
     liveScope: TimelineLiveScope = "opened",
   ) {
-    this.sync = this.createSync(liveScope);
+    this.ports.liveScope = liveScope;
   }
-
   readonly errors: string[] = [];
   readonly appliedCurrent: string[] = [];
   readonly releasedMemberships: string[][] = [];
+  readonly answeredGaps: string[] = [];
   readonly cursors = new Map<string, { epoch: string; endSeq: number }>();
   readonly cacheRequests: string[] = [];
-  readonly forcedTimelineTailReplacements = new Set<string>();
   readonly reportedCurrent: TimelineCurrentReport[] = [];
   cacheGate: Deferred<void> | null = null;
-  private createSync(liveScope: TimelineLiveScope): ViewedTimelineSync {
-    return createViewedTimelineSync(
-      {
-        replaceDemandedAgentIds: () => undefined,
-        onCatchUpEnded: (agentId) => {
-          this.reportedCurrent.push({
-            agentId,
-            status: this.sync.getAgentTimelineStatus(agentId),
-          });
+  /** While a chat is being opened: what waits for it to be on screen. */
+  opening: Set<() => void> | null = null;
+  readonly paint = createManualAfterPaintScheduler();
+  /** Chats whose own row says the daemon has rows after the cursor held here. */
+  readonly withNews = new Set<string>();
+  /** Chats a synchronous cache read proved to have no history. */
+  readonly withoutHistory = new Set<string>();
+  hasWaitingEvents = false;
+  private readonly ports: ViewedTimelineSyncPorts = {
+    liveScope: "opened",
+    afterPaint: this.paint,
+    whenRevealed: (work) => {
+      if (!this.opening) work();
+      else this.opening.add(work);
+      return () => void this.opening?.delete(work);
+    },
+    replaceDemandedAgentIds: () => undefined,
+    onCatchUpEnded: (agentId) => {
+      this.reportedCurrent.push({
+        agentId,
+        status: this.sync.getAgentTimelineStatus(agentId),
+      });
+    },
+    onCatchUpOwed: () => undefined,
+    onCatchUpSettled: () => undefined,
+    flushStreamAgent: () => this.hasWaitingEvents,
+    gapAnswered: (agentId) => {
+      this.answeredGaps.push(agentId);
+    },
+    isArchived: () => false,
+    isInUse: () => false,
+    hiddenTimelineLimit: Number.POSITIVE_INFINITY,
+    residentAgentIds: [],
+    onMembershipPublished: () => undefined,
+    prepare: (agentId) => {
+      this.cacheRequests.push(agentId);
+      this.cacheRequestWaiters.shift()?.(agentId);
+      return {
+        withoutHistory: this.withoutHistory.has(agentId),
+        done: Promise.resolve(this.cacheGate?.promise),
+      };
+    },
+    canCheckFreshness: () => this.checksFreshness,
+    applyCurrentTimeline: (agentId) => {
+      this.appliedCurrent.push(agentId);
+    },
+    observe: (agentIds, cursors) => {
+      if (this.observeMembership) return this.observeMembership(agentIds, cursors);
+      const result = deferred<{ timelines?: Record<string, "current" | "behind"> }>();
+      this.memberships.push({
+        agentIds,
+        cursors,
+        succeed: (timelines) => result.resolve({ timelines }),
+        fail: (message) => result.reject(new Error(message)),
+      });
+      this.releaseMembershipWaiter();
+      return {
+        ready: result.promise,
+        release: async () => {
+          this.releasedMemberships.push(agentIds);
+          result.reject(new Error("Subscription released"));
         },
-        onCatchUpOwed: () => undefined,
-        onCatchUpSettled: () => undefined,
-        isArchived: () => false,
-        prepare: async (agentId) => {
-          this.cacheRequests.push(agentId);
-          this.cacheRequestWaiters.shift()?.(agentId);
-          await this.cacheGate?.promise;
-        },
-        canCheckFreshness: () => this.checksFreshness,
-        applyCurrentTimeline: (agentId) => {
-          this.appliedCurrent.push(agentId);
-        },
-        observe: (agentIds, cursors) => {
-          if (this.observeMembership) return this.observeMembership(agentIds, cursors);
-          const result = deferred<{ timelines?: Record<string, "current" | "behind"> }>();
-          this.memberships.push({
-            agentIds,
-            cursors,
-            succeed: (timelines) => result.resolve({ timelines }),
-            fail: (message) => result.reject(new Error(message)),
-          });
-          this.releaseMembershipWaiter();
-          return {
-            ready: result.promise,
-            release: async () => {
-              this.releasedMemberships.push(agentIds);
-              result.reject(new Error("Subscription released"));
-            },
-          };
-        },
-        readCursor: (agentId) => this.cursors.get(agentId),
-        fetchPage: async (agentId, request) => {
-          const result = deferred<{
-            hasNewer: boolean;
-            endCursor: { epoch: string; seq: number } | null;
-            outcome: TimelineSettledOutcome;
-          }>();
-          this.fetches.push({
-            agentId,
-            request,
-            respond: ({ hasNewer, seq = 1, outcome = "applied" }) =>
-              result.resolve({
-                hasNewer,
-                endCursor: { epoch: `epoch-${agentId}`, seq },
-                outcome,
-              }),
-            fail: (message) => result.reject(new Error(message)),
-          });
-          this.releaseFetchWaiters();
-          return result.promise;
-        },
-        fetchLatestTail: async (agentId) => {
-          this.forcedTimelineTailReplacements.add(agentId);
-          try {
-            await this.fetchTimeline(agentId, planTimelineTailFetch());
-          } finally {
-            this.forcedTimelineTailReplacements.delete(agentId);
-          }
-        },
-        reportError: (error) => {
-          this.errors.push(error instanceof Error ? error.message : String(error));
-          const waiter = this.errorWaiters.shift();
-          if (waiter) waiter(this.errors.at(-1) ?? "");
-        },
-      },
-      { liveScope },
-    );
+      };
+    },
+    readCursor: (agentId) => this.cursors.get(agentId),
+    expectsNews: (agentId) => this.withNews.has(agentId),
+    fetchPage: async (agentId, request, options) => {
+      const result = deferred<{
+        hasNewer: boolean;
+        endCursor: { epoch: string; seq: number } | null;
+        outcome: TimelineSettledOutcome;
+      }>();
+      this.fetches.push({
+        agentId,
+        request,
+        options,
+        respond: ({ hasNewer, seq = 1, outcome = "applied" }) =>
+          result.resolve({
+            hasNewer,
+            endCursor: { epoch: `epoch-${agentId}`, seq },
+            outcome,
+          }),
+        fail: (message) => result.reject(new Error(message)),
+      });
+      this.releaseFetchWaiters();
+      return result.promise;
+    },
+    fetchLatestTail: async (agentId) => {
+      await this.fetchTimeline(agentId, planTimelineTailFetch());
+    },
+    reportError: (error) => {
+      this.errors.push(error instanceof Error ? error.message : String(error));
+      const waiter = this.errorWaiters.shift();
+      if (waiter) waiter(this.errors.at(-1) ?? "");
+    },
+  };
+  readonly sync = createViewedTimelineSync(this.ports);
+
+  /** The chat being opened is on screen now. */
+  revealed(): void {
+    const waiting = this.opening ?? [];
+    this.opening = null;
+    for (const work of waiting) work();
   }
 
   show(sourceId: string, agentIds: string[]): void {
@@ -418,10 +457,6 @@ class TimelineWorld {
   private readonly cacheRequestWaiters: Array<(agentId: string) => void> = [];
   get pendingFetchCount(): number {
     return this.fetches.length;
-  }
-
-  applyTimelineResponse(payload: TimelineResponsePayload): TimelineResponsePayload {
-    return consumeForcedTimelineTailReplacement(payload, this.forcedTimelineTailReplacements);
   }
 
   nextCacheRequest(): Promise<string> {
@@ -574,26 +609,6 @@ test("falls back to the latest tail when a restored cursor has more than one cat
     projection: "projected",
     wholeTurns: true,
   });
-  expect(
-    world.applyTimelineResponse({
-      requestId: "fallback-tail",
-      agentId: "agent-a",
-      agent: null,
-      direction: "tail",
-      projection: "projected",
-      epoch: "epoch-agent-a",
-      reset: false,
-      staleCursor: false,
-      gap: false,
-      window: { minSeq: 43, maxSeq: 82, nextSeq: 83 },
-      startCursor: { epoch: "epoch-agent-a", seq: 43 },
-      endCursor: { epoch: "epoch-agent-a", seq: 82 },
-      hasOlder: true,
-      hasNewer: false,
-      entries: [],
-      error: null,
-    }).reset,
-  ).toBe(true);
   fallback.respond({ hasNewer: false });
 });
 
@@ -1277,6 +1292,27 @@ test("repeated recovery for the same running gap reuses the in-flight fetch", as
   gapPage.respond({ hasNewer: false });
 });
 
+test("only a gap read counts as answered, and it never shares an earlier read's answer", async () => {
+  const world = new TimelineWorld();
+  world.cursors.set("agent-a", { epoch: "epoch-agent-a", endSeq: 9 });
+  world.sync.setConnected(true);
+  world.show("pane", ["agent-a"]);
+  (await world.nextMembership()).succeed();
+  const resume = await world.nextFetch("agent-a");
+  expect(resume.options?.fresh).toBeUndefined();
+  resume.respond({ hasNewer: false, seq: 9 });
+  await vi.waitFor(() => expect(world.sync.isCaughtUp("agent-a")).toBe(true));
+  expect(world.answeredGaps).toEqual([]);
+
+  world.sync.recoverGap("agent-a", { epoch: "epoch-agent-a", endSeq: 9 });
+  const gap = await world.nextFetch("agent-a");
+  expect(gap.request).toEqual(resume.request);
+  expect(gap.options?.fresh).toBe(true);
+  gap.respond({ hasNewer: false, seq: 9 });
+  await vi.waitFor(() => expect(world.answeredGaps).toEqual(["agent-a"]));
+  world.sync.dispose();
+});
+
 test("failed membership does not schedule a retry", async () => {
   vi.useFakeTimers();
   const world = new TimelineWorld();
@@ -1498,6 +1534,79 @@ test("reopening a cached chat while its previous subscription is pending recheck
   }
 });
 
+test("a chat whose messages are here asks the daemon without waiting for the rest of the cache", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cacheGate = deferred<void>();
+  world.cursors.set("agent-a", { epoch: "cached", endSeq: 9 });
+  world.sync.setConnected(true);
+  world.show("workspace", ["agent-a"]);
+
+  try {
+    const membership = await world.nextMembership();
+    expect(membership.cursors).toEqual({ "agent-a": { epoch: "cached", seq: 9 } });
+    membership.succeed({ "agent-a": "behind" });
+    const catchUp = await world.nextFetch("agent-a");
+    expect(catchUp.request.direction).toBe("after");
+  } finally {
+    world.cacheGate.resolve();
+    world.sync.dispose();
+  }
+});
+
+test("an answer about the opened chat counts after the chat it replaced has left", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("agent-a", { epoch: "cached", endSeq: 9 });
+  world.cursors.set("agent-b", { epoch: "cached", endSeq: 4 });
+  world.sync.setConnected(true);
+  world.show("old", ["agent-a"]);
+  (await world.nextMembership()).succeed({ "agent-a": "current" });
+
+  try {
+    world.show("new", ["agent-b"]);
+    const both = await world.nextMembership();
+    world.show("old", []);
+    world.sync.replaceOpenTabAgentIds(["agent-b"]);
+    const onlyNew = await world.nextMembership();
+    expect(onlyNew.agentIds).toEqual(["agent-b"]);
+
+    both.succeed({ "agent-b": "behind" });
+    const catchUp = await world.nextFetch("agent-b");
+    expect(catchUp.request).toMatchObject({ direction: "after", cursor: { seq: 4 } });
+    onlyNew.succeed({ "agent-b": "behind" });
+    await vi.waitFor(() => expect(world.releasedMemberships).toHaveLength(2));
+    await Promise.resolve();
+    catchUp.respond({ hasNewer: false });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-b")).toBe("ready"));
+    world.expectNoPendingFetch();
+  } finally {
+    world.sync.dispose();
+  }
+});
+
+test("a newer answer that a chat is behind wins over an earlier one that it is current", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("agent-b", { epoch: "cached", endSeq: 4 });
+  world.sync.setConnected(true);
+  world.show("old", ["agent-a"]);
+  (await world.nextMembership()).succeed();
+  (await world.nextFetch("agent-a")).respond({ hasNewer: false });
+
+  try {
+    world.show("new", ["agent-b"]);
+    const both = await world.nextMembership();
+    world.show("old", []);
+    world.sync.replaceOpenTabAgentIds(["agent-b"]);
+    const onlyNew = await world.nextMembership();
+
+    both.succeed({ "agent-b": "current" });
+    await vi.waitFor(() => expect(world.appliedCurrent).toEqual(["agent-b"]));
+    onlyNew.succeed({ "agent-b": "behind" });
+    (await world.nextFetch("agent-b")).respond({ hasNewer: false });
+  } finally {
+    world.sync.dispose();
+  }
+});
+
 test("returning to an open hidden agent stays live after inactivity", async () => {
   const world = new TimelineWorld();
   world.sync.setConnected(true);
@@ -1608,23 +1717,60 @@ test("a chat the daemon reports current finishes catching up without a fetch", a
   world.sync.dispose();
 });
 
-test("a chat the daemon reports behind fetches from its cursor and reports pending", async () => {
-  const world = freshnessWorld();
-  world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });
-  world.show("pane", ["agent-a"]);
-  world.sync.setConnected(true);
+test("a chat the daemon reports behind stays quiet for the rest of the open window", async () => {
+  vi.useFakeTimers();
+  try {
+    const world = freshnessWorld();
+    world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });
+    world.sync.setConnected(true);
+    world.show("pane", ["agent-a"]);
+    const membership = await world.nextMembership();
 
-  (await world.nextMembership()).succeed({ "agent-a": "behind" });
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_QUIET_MS / 2);
+    membership.succeed({ "agent-a": "behind" });
+    const fetch = await world.nextFetch("agent-a");
+    expect(fetch.request).toMatchObject({
+      direction: "after",
+      cursor: { epoch: "epoch-a", seq: 42 },
+    });
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
+    expect(world.appliedCurrent).toEqual([]);
 
-  const fetch = await world.nextFetch("agent-a");
-  expect(fetch.request).toMatchObject({
-    direction: "after",
-    cursor: { epoch: "epoch-a", seq: 42 },
-  });
-  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
-  expect(world.appliedCurrent).toEqual([]);
-  fetch.respond({ hasNewer: false });
-  world.sync.dispose();
+    // The window runs from the question, not from the answer.
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_QUIET_MS / 2 - 1);
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
+
+    fetch.respond({ hasNewer: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
+    world.sync.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a behind chat whose catch-up lands inside the open window never reports pending", async () => {
+  vi.useFakeTimers();
+  try {
+    const world = freshnessWorld();
+    world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });
+    world.sync.setConnected(true);
+    const statuses: string[] = [];
+    world.sync.subscribe(() => statuses.push(world.sync.getAgentTimelineStatus("agent-a")));
+    world.show("pane", ["agent-a"]);
+    (await world.nextMembership()).succeed({ "agent-a": "behind" });
+
+    (await world.nextFetch("agent-a")).respond({ hasNewer: false });
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_QUIET_MS);
+
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
+    expect(statuses).not.toContain("pending");
+    world.sync.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a chat with no cached cursor is not checked and fetches its tail", async () => {
@@ -1633,7 +1779,7 @@ test("a chat with no cached cursor is not checked and fetches its tail", async (
   world.sync.setConnected(true);
 
   const membership = await world.nextMembership();
-  expect(membership.cursors).toEqual({});
+  expect(membership.cursors).toBeUndefined();
   expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
   membership.succeed();
 
@@ -1821,6 +1967,91 @@ test("the old subscription keeps delivering until the daemon accepts its replace
   world.sync.dispose();
 });
 
+test("an answer that waits for the opened chat still ends the subscription it replaced", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("a", { epoch: "epoch", endSeq: 1 });
+  world.cursors.set("b", { epoch: "epoch", endSeq: 1 });
+  world.show("a", ["a"]);
+  world.sync.setConnected(true);
+  (await world.nextMembership()).succeed({ a: "current" });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a")).toBe("ready"));
+
+  world.opening = new Set();
+  world.show("b", ["b"]);
+  (await world.nextMembership()).succeed({ b: "current" });
+  await vi.waitFor(() => expect(world.releasedMemberships).toEqual([["a"]]));
+  // The chat he came from leaves, so the daemon is asked again and this answer waits as well.
+  world.show("a", []);
+  world.show("b", ["b", "c"]);
+  world.show("b", ["b"]);
+  expect(world.sync.getAgentTimelineStatus("b")).toBe("checking");
+
+  world.revealed();
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("b")).toBe("ready"));
+  expect(world.appliedCurrent).toEqual(["a", "b"]);
+  world.expectNoPendingFetch();
+  world.sync.dispose();
+});
+
+test("an answer waits also when the chat he came from left before it came", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("a", { epoch: "epoch", endSeq: 1 });
+  world.cursors.set("b", { epoch: "epoch", endSeq: 1 });
+  world.show("a", ["a"]);
+  world.sync.setConnected(true);
+  (await world.nextMembership()).succeed({ a: "current" });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a")).toBe("ready"));
+
+  world.opening = new Set();
+  world.show("b", ["b"]);
+  const both = await world.nextMembership();
+  world.show("a", []);
+  world.sync.replaceOpenTabAgentIds(["b"]);
+  const only = await world.nextMembership();
+  both.succeed({ b: "current" });
+  only.succeed({ b: "current" });
+  await vi.waitFor(() => expect(world.releasedMemberships).toHaveLength(2));
+  expect(world.appliedCurrent).toEqual(["a"]);
+
+  world.revealed();
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("b")).toBe("ready"));
+  expect(world.appliedCurrent).toEqual(["a", "b"]);
+  world.expectNoPendingFetch();
+  world.sync.dispose();
+});
+
+test("an answer does not wait when another chat of the request still needs its page", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("saved", { epoch: "epoch", endSeq: 1 });
+  world.opening = new Set();
+  world.show("pane", ["saved", "never-saved"]);
+  world.sync.setConnected(true);
+  (await world.nextMembership()).succeed({ saved: "current" });
+
+  (await world.nextFetch("never-saved")).respond({ hasNewer: false });
+  expect(world.sync.getAgentTimelineStatus("saved")).toBe("ready");
+  world.sync.dispose();
+});
+
+test("an answer that waits is dropped with the connection it came on", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("a", { epoch: "epoch", endSeq: 1 });
+  world.opening = new Set();
+  world.show("pane", ["a"]);
+  world.sync.setConnected(true);
+  (await world.nextMembership()).succeed({ a: "current" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  world.sync.setConnected(false);
+  world.sync.setConnected(true);
+  const again = await world.nextMembership();
+
+  world.revealed();
+  expect(world.appliedCurrent).toEqual([]);
+  again.succeed({ a: "current" });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a")).toBe("ready"));
+  world.sync.dispose();
+});
+
 test("losing the connection during a check releases both the check and what it replaced", async () => {
   const world = freshnessWorld();
   world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 1 });
@@ -1951,7 +2182,7 @@ test("an opened chat without a cursor stays quiet for FRESHNESS_CHECK_QUIET_MS a
     world.show("pane", ["agent-a"]);
 
     const membership = await world.nextMembership();
-    expect(membership.cursors).toEqual({});
+    expect(membership.cursors).toBeUndefined();
     expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
 
     membership.succeed();
@@ -2030,5 +2261,257 @@ test("discarded outcome stops without replacing the tail and clears the running 
   });
   retryFetch.respond({ hasNewer: false, seq: 160, outcome: "applied" });
   await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+  world.sync.dispose();
+});
+
+/** Every port here settles through promises, so one macrotask turn runs all queued continuations. */
+function runQueuedContinuations(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+describe.each([false, true])("a chat with no history (checks freshness: %s)", (checksFreshness) => {
+  function coldWorld(): TimelineWorld {
+    const world = new TimelineWorld(undefined, checksFreshness);
+    world.withoutHistory.add("agent-a");
+    world.cacheGate = deferred<void>();
+    world.sync.setConnected(true);
+    return world;
+  }
+
+  test("fetches its tail while the attach and the cache preparation are unanswered", async () => {
+    const world = coldWorld();
+    world.show("pane", ["agent-a"]);
+    const membership = await world.nextMembership();
+
+    expect(world.pendingFetchCount).toBe(1);
+    const fetch = await world.nextFetch("agent-a");
+    expect(fetch.request.direction).toBe("tail");
+
+    membership.succeed();
+    world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 1 });
+    fetch.respond({ hasNewer: false });
+    await runQueuedContinuations();
+    world.expectNoPendingFetch();
+    world.paint.run();
+    // The tail may have been read before the attach, even though it answered after it.
+    const afterAttach = await world.nextFetch("agent-a");
+    expect(afterAttach.request).toMatchObject({
+      direction: "after",
+      cursor: { epoch: "epoch-a", seq: 1 },
+    });
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
+    afterAttach.respond({ hasNewer: false });
+    world.cacheGate?.resolve();
+    await runQueuedContinuations();
+    world.expectNoPendingFetch();
+    world.sync.dispose();
+  });
+
+  test("reads again once attached when the tail answered first", async () => {
+    const world = coldWorld();
+    world.show("pane", ["agent-a"]);
+    const membership = await world.nextMembership();
+    const tail = await world.nextFetch("agent-a");
+
+    world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 1 });
+    tail.respond({ hasNewer: false });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+    await runQueuedContinuations();
+    world.expectNoPendingFetch();
+
+    membership.succeed();
+    await runQueuedContinuations();
+    world.expectNoPendingFetch();
+    world.paint.run();
+    const afterAttach = await world.nextFetch("agent-a");
+    expect(afterAttach.request).toMatchObject({
+      direction: "after",
+      cursor: { epoch: "epoch-a", seq: 1 },
+    });
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
+    afterAttach.respond({ hasNewer: false });
+    await runQueuedContinuations();
+    world.expectNoPendingFetch();
+    world.sync.dispose();
+  });
+
+  async function awaitingPaint() {
+    const world = coldWorld();
+    world.show("pane", ["agent-a"]);
+    const membership = await world.nextMembership();
+    const tail = await world.nextFetch("agent-a");
+    membership.succeed();
+    world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 1 });
+    tail.respond({ hasNewer: false });
+    await runQueuedContinuations();
+    return world;
+  }
+
+  test("holds a live gap's read until paint as well", async () => {
+    const world = await awaitingPaint();
+
+    world.sync.recoverGap("agent-a", { epoch: "epoch-a", endSeq: 1 });
+    await runQueuedContinuations();
+    world.expectNoPendingFetch();
+
+    world.paint.run();
+    const gap = await world.nextFetch("agent-a");
+    expect(gap.request).toMatchObject({ direction: "after", cursor: { seq: 1 } });
+    // Unlike the resume it replaced, a gap read never gives way to the latest tail.
+    expect(gap.options).toEqual({ fresh: true });
+    world.expectNoPendingFetch();
+
+    gap.respond({ hasNewer: true, seq: 9 });
+    expect((await world.nextFetch("agent-a")).request).toMatchObject({
+      direction: "after",
+      cursor: { seq: 9 },
+    });
+    world.sync.dispose();
+  });
+
+  test("cancels the scheduled read on switch-away and takes it on return", async () => {
+    const world = await awaitingPaint();
+    expect(world.paint.scheduledCount()).toBe(1);
+
+    world.show("pane", []);
+    expect(world.paint.scheduledCount()).toBe(0);
+    await runQueuedContinuations();
+    world.expectNoPendingFetch();
+
+    world.show("pane", ["agent-a"]);
+    world.expectNoPendingFetch();
+    world.paint.run();
+    expect((await world.nextFetch("agent-a")).request.direction).toBe("after");
+    world.sync.dispose();
+  });
+
+  test.each([
+    ["the sync is disposed", (world: TimelineWorld) => world.sync.dispose()],
+    ["the host disconnects", (world: TimelineWorld) => world.sync.setConnected(false)],
+  ])("cancels the scheduled read when %s", async (_name, leave) => {
+    const world = await awaitingPaint();
+
+    leave(world);
+
+    expect(world.paint.scheduledCount()).toBe(0);
+    world.sync.dispose();
+  });
+
+  test("ignores the tail answer once the chat is closed", async () => {
+    const world = coldWorld();
+    world.show("pane", ["agent-a"]);
+    await world.nextMembership();
+    const fetch = await world.nextFetch("agent-a");
+
+    world.show("pane", []);
+    world.sync.replaceOpenTabAgentIds([]);
+    fetch.respond({ hasNewer: true });
+    await runQueuedContinuations();
+
+    world.expectNoPendingFetch();
+    expect(world.sync.getAgentTimelineStatus("agent-a")).not.toBe("ready");
+    world.sync.dispose();
+  });
+
+  test("reports a failed attach and fetches again on retry", async () => {
+    const world = coldWorld();
+    world.show("pane", ["agent-a"]);
+    const membership = await world.nextMembership();
+    const first = await world.nextFetch("agent-a");
+
+    membership.fail("attach refused");
+    expect(await world.nextError()).toBe("attach refused");
+    first.respond({ hasNewer: false });
+    await runQueuedContinuations();
+    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("error");
+
+    world.sync.retryVisibleAgentTimeline("agent-a");
+    await world.nextMembership();
+    expect((await world.nextFetch("agent-a")).request.direction).toBe("tail");
+    world.sync.dispose();
+  });
+
+  test("a chat whose cache is unknown waits for it and for the attach", async () => {
+    const world = coldWorld();
+    world.withoutHistory.clear();
+    world.show("pane", ["agent-a"]);
+    await world.nextCacheRequest();
+    if (checksFreshness) world.expectNoPendingMembership();
+    world.expectNoPendingFetch();
+
+    world.cacheGate?.resolve();
+    const membership = await world.nextMembership();
+    world.expectNoPendingFetch();
+    membership.succeed();
+    expect((await world.nextFetch("agent-a")).request.direction).toBe("tail");
+    world.sync.dispose();
+  });
+});
+
+test("a chat with news fetches what is new while the attach is unanswered", async () => {
+  const world = freshnessWorld();
+  world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });
+  world.cursors.set("agent-b", { epoch: "epoch-b", endSeq: 7 });
+  world.openedEarlier(["agent-b"]);
+  world.withNews.add("agent-a").add("agent-b");
+  world.show("pane", ["agent-a"]);
+  world.sync.setConnected(true);
+
+  // Only the chat on screen skips the question. The hidden one may wait for its answer.
+  const membership = await world.nextMembership();
+  expect(membership.agentIds).toEqual(["agent-a", "agent-b"]);
+  expect(membership.cursors).toEqual({ "agent-b": { epoch: "epoch-b", seq: 7 } });
+  const news = await world.nextFetch("agent-a");
+  expect(news.request).toMatchObject({
+    direction: "after",
+    cursor: { epoch: "epoch-a", seq: 42 },
+  });
+
+  world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 50 });
+  news.respond({ hasNewer: false, seq: 50 });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+  world.expectNoPendingFetch();
+
+  // A row appended between that read and the attach reached neither.
+  membership.succeed({ "agent-b": "current" });
+  await runQueuedContinuations();
+  world.paint.run();
+  expect((await world.nextFetch("agent-a")).request).toMatchObject({
+    direction: "after",
+    cursor: { epoch: "epoch-a", seq: 50 },
+  });
+  world.sync.dispose();
+});
+
+test("a tail fetch does not run ahead of an attach that compares cursors", async () => {
+  const world = freshnessWorld();
+  world.withoutHistory.add("agent-b");
+  world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });
+  world.show("pane", ["agent-a", "agent-b"]);
+  world.sync.setConnected(true);
+
+  const membership = await world.nextMembership();
+  world.expectNoPendingFetch();
+  membership.succeed({ "agent-a": "current" });
+  expect((await world.nextFetch("agent-b")).request.direction).toBe("tail");
+  world.sync.dispose();
+});
+
+test("after a reconnect the chat on screen asks in the same turn, before the app draws again", async () => {
+  const asked: string[][] = [];
+  const world = new TimelineWorld((agentIds) => {
+    asked.push(agentIds);
+    return { ready: new Promise(() => {}), release: async () => {} };
+  }, true);
+  world.cursors.set("chat", { epoch: "epoch-chat", endSeq: 4 });
+  world.withNews.add("chat");
+  world.sync.setConnected(true);
+  world.sync.replaceVisibleAgentIds("pane", ["chat"]);
+  await vi.waitFor(() => expect(asked).toEqual([["chat"]]));
+  world.sync.setConnected(false);
+
+  world.sync.setConnected(true);
+
+  expect(asked).toEqual([["chat"], ["chat"]]);
   world.sync.dispose();
 });

@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  nat,
+  record,
+} from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
@@ -15,12 +24,13 @@ import { queuedItem, startAgentQueueDaemon } from "@/test/agent-queue-daemon";
 import { garbageCollectAttachments, persistAttachmentFromBytes } from "@/attachments/service";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import { createTestAttachmentFileSystem } from "@/attachments/test-attachment-file-system";
-import type { OutboxEntry } from "@/composer/outbox/model";
+import type { OutboxEntry, OutboxSendResult } from "@/composer/outbox/model";
 import type {
   AgentAttachment,
   ForgeSearchItem,
   UploadedFileAttachment,
 } from "@getpaseo/protocol/messages";
+import type { StagedProviderSwitch } from "@/composer/provider-switch";
 import type {
   AttachmentMetadata,
   ComposerAttachment,
@@ -29,6 +39,7 @@ import type {
 } from "@/attachments/types";
 import {
   appendSubmittedUserMessage,
+  changeSubmittedUserMessageText,
   removeSubmittedUserMessage,
   type StreamItem,
 } from "@/types/stream";
@@ -58,6 +69,7 @@ import {
   type ComposerCancelClient,
   type ComposerSendClient,
 } from "./actions";
+import { findMessageDelivery, type DeliveryCheckClient } from "@/composer/submission/delivery";
 
 const imageMetadata: AttachmentMetadata = {
   id: "img-1",
@@ -201,6 +213,7 @@ interface FakeSendCall {
   options: {
     messageId: string;
     activeTurnBehavior?: "interrupt" | "steer" | "queue";
+    providerSwitch?: StagedProviderSwitch;
     images?: Array<{ data: string; mimeType: string }>;
     attachments: AgentAttachment[];
   };
@@ -224,6 +237,9 @@ function createFakeSendClient(
     getLastServerInfoMessage: () => ({
       features: { uploadedImageAttachments: options.uploadedImageAttachments ?? true },
     }),
+    switchAgentProvider: () => Promise.reject(new Error("Unexpected provider switch")),
+    switchAgentProviderAndSendLegacy: () => Promise.reject(new Error("Unexpected provider switch")),
+    listAgentQueue: async () => ({ items: [] }),
     sendAgentMessage: async (agentId, text, opts) => {
       const call = { agentId, text, options: opts };
       calls.push(call);
@@ -272,6 +288,11 @@ function createFakeStream(initialHead: Map<string, StreamItem[]> = new Map()): F
           clientMessageId: message.clientMessageId!,
         }),
       });
+    },
+    changeText: (agentId, clientMessageId, text) => {
+      const { tail, head, submissions } = readSubmission(fake, agentId);
+      const stream = changeSubmittedUserMessageText({ tail, head, clientMessageId, text });
+      writeSubmission(fake, agentId, { ...stream, submissions });
     },
     accept: (agentId, clientMessageId) => {
       const current = readSubmission(fake, agentId);
@@ -334,6 +355,95 @@ const passthroughUploadImages = async (
     path: `/home/user/.paseo/uploads/upload_${image.id}/${image.fileName ?? `${image.id}.png`}`,
     role: "image",
   }));
+
+/** What a host does with a message, and how much of the chat is around it by the time it is asked. */
+const lostSends = record({
+  how: constantFrom("ran it", "queued it", "never got it"),
+  givesItsOwnId: boolean(),
+  earlier: nat(12),
+  /** Rows the chat added after the app last read it and before the message arrived. */
+  between: nat(12),
+  later: nat(12),
+  pageSize: integer({ min: 1, max: 6 }),
+  whileWorking: boolean(),
+});
+
+it("rule: a message whose answer was lost comes back to him only when the host never got it", async () => {
+  let runs = 0;
+  await assertProperty(
+    asyncProperty(lostSends, async (lost) => {
+      const { how, givesItsOwnId, earlier, between, later, pageSize, whileWorking } = lost;
+      runs += 1;
+      const agentId = `agent-${runs}`;
+      const history: { messageId: string; clientMessageId?: string }[] = [];
+      const addRows = (name: string, count: number) => {
+        for (let index = 0; index < count; index += 1)
+          history.push({ messageId: `${name}-${index}` });
+      };
+      addRows("before", earlier);
+      const queued = new Set<string>();
+      const host: DeliveryCheckClient = {
+        queueHolds: async (_agentId, messageId) => queued.has(messageId),
+        fetchAgentTimeline: async (_agentId, options) => {
+          const from = options.cursor?.seq ?? 0;
+          const rows = history.slice(from, from + pageSize);
+          const end = from + rows.length;
+          return {
+            entries: rows.map((ids, index) => ({
+              provider: "claude",
+              item: Object.assign({ type: "user_message" as const, text: ids.messageId }, ids),
+              timestamp: "2026-12-12T00:00:00.000Z",
+              seqStart: from + index + 1,
+              seqEnd: from + index + 1,
+              sourceSeqRanges: [],
+              collapsed: [],
+            })),
+            hasNewer: end < history.length,
+            endCursor: { epoch: "e1", seq: end },
+          };
+        },
+      };
+      const client = createFakeSendClient({
+        rejection: Object.assign(new Error("Transport closed"), { outcome: "unknown" as const }),
+        beforeRejection: ({ options }) => {
+          const id = options.messageId!;
+          addRows("between", between);
+          if (how === "ran it")
+            history.push(
+              givesItsOwnId ? { messageId: "host-1", clientMessageId: id } : { messageId: id },
+            );
+          if (how === "queued it") queued.add(id);
+          addRows("after", later);
+        },
+      });
+      const message = {
+        client,
+        agentId,
+        text: "Fix the login",
+        attachments: [],
+        checkDelivery: (clientMessageId: string) =>
+          findMessageDelivery(host, {
+            agentId,
+            clientMessageId,
+            since: { epoch: "e1", seq: earlier },
+          }),
+      };
+      const sent = whileWorking
+        ? enqueueComposerAgentMessage(message)
+        : dispatchComposerAgentMessage({
+            ...message,
+            uploadImages: passthroughUploadImages,
+            submission: createFakeStream(),
+          });
+      const outcome = await sent.then(
+        () => "sent",
+        () => "comes back",
+      );
+      expect(outcome).toBe(how === "never got it" ? "comes back" : "sent");
+      expect(client.calls).toHaveLength(1);
+    }),
+  );
+});
 
 describe("cancelComposerAgent", () => {
   function baseInput(): {
@@ -530,6 +640,24 @@ describe("dispatchComposerAgentMessage", () => {
     expect(client.calls[0]?.text).toBe(wrapSpokenInput("fix the login bug", "dictation"));
   });
 
+  it("shows a message with no words as the run results the host will add to it", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+    const runResults = [{ label: "C7", exitCode: 0, lines: ["ok"] }];
+    const send = { client, agentId: "agent", attachments: [], runResults };
+
+    await dispatchComposerAgentMessage({ ...send, text: "", submission: stream });
+    await enqueueComposerAgentMessage({ ...send, text: "" });
+    await dispatchComposerAgentMessage({ ...send, text: "see this", submission: stream });
+
+    expect(client.calls.map((call) => call.text)).toEqual(["", "", "see this"]);
+    const shown = [...(stream.tail.get("agent") ?? []), ...(stream.head.get("agent") ?? [])];
+    expect(shown.flatMap((row) => (row.kind === "user_message" ? [row.text] : []))).toEqual([
+      "ran C7, exit 0, last 1 line:\n```text\nok\n```",
+      "see this",
+    ]);
+  });
+
   it("never stamps a client-guessed turnId on optimistic user messages", async () => {
     const steerClient = createFakeSendClient();
     const steerStream = createFakeStream();
@@ -632,6 +760,7 @@ describe("dispatchComposerAgentMessage", () => {
     const client = createFakeSendClient({ rejection: transportError });
     const submission: MessageSubmissionWriter = {
       begin: () => {},
+      changeText: () => {},
       accept: () => {},
       reject: () => "unknown",
     };
@@ -653,6 +782,7 @@ describe("dispatchComposerAgentMessage", () => {
     const client = createFakeSendClient({ rejection: transportError });
     const submission: MessageSubmissionWriter = {
       begin: () => {},
+      changeText: () => {},
       accept: () => {},
       reject: () => "accepted",
     };
@@ -882,7 +1012,7 @@ describe("dispatchComposerAgentMessage", () => {
           attachments: [],
           checkDelivery: async () => "queued",
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toEqual(expect.any(String));
     });
 
     it("fails a queued message the host never got", async () => {
@@ -960,8 +1090,36 @@ describe("dispatchComposerAgentMessage", () => {
     expect(userMessage.messageId).toBeUndefined();
   });
 
+  it("shows the words at once and sends them with the keyboard's last letter", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+    let hear!: (text: string) => void;
+    const shown = () =>
+      stream.tail.get("agent")?.map((item) => (item.kind === "user_message" ? item.text : item));
+
+    const sent = dispatchComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "Châ",
+      finalText: new Promise((resolve) => {
+        hear = resolve;
+      }),
+      attachments: [],
+      uploadImages: passthroughUploadImages,
+      submission: stream,
+    });
+    await Promise.resolve();
+    expect(shown()).toEqual(["Châ"]);
+    expect(client.calls).toEqual([]);
+
+    hear("Chậm");
+    await sent;
+    expect(shown()).toEqual(["Chậm"]);
+    expect(client.calls.map((call) => call.text)).toEqual(["Chậm"]);
+  });
+
   describe("with the phone's to-send list", () => {
-    function outbox(delivery: "delivered" | "queued" = "delivered") {
+    function outbox(delivery: OutboxSendResult = "delivered") {
       const entries: OutboxEntry[] = [];
       return {
         entries,
@@ -971,6 +1129,7 @@ describe("dispatchComposerAgentMessage", () => {
           entries.push(entry);
           return delivery;
         },
+        whenEarlierSendsEnd: async () => true,
       };
     }
 
@@ -1018,20 +1177,53 @@ describe("dispatchComposerAgentMessage", () => {
       expect(stream.tail.get("agent")).toHaveLength(1);
     });
 
-    it("sends a message without photos directly", async () => {
+    it("hands a message without photos to the list too, also with no client yet", async () => {
+      const list = outbox();
+      const stream = createFakeStream();
+
+      const sent = await dispatchComposerAgentMessage({
+        client: null,
+        agentId: "agent",
+        text: "no photos",
+        attachments: [],
+        submission: stream,
+        outbox: list,
+      });
+
+      expect(sent).toBe("sent");
+      expect(list.entries[0]).toMatchObject({ text: "no photos", attachments: [] });
+      expect(stream.tail.get("agent")).toHaveLength(1);
+    });
+
+    it("sends what the list cannot store directly", async () => {
       const list = outbox();
       const client = createFakeSendClient();
       await dispatchComposerAgentMessage({
         client,
         agentId: "agent",
-        text: "no photos",
-        attachments: [],
+        text: "this button",
+        attachments: [browserElementWorkspaceAttachment()],
         submission: createFakeStream(),
         outbox: list,
       });
 
       expect(list.entries).toHaveLength(0);
       expect(client.calls).toHaveLength(1);
+    });
+
+    it("has the message on the list within the tap, while the chat still settles", async () => {
+      const list = outbox();
+      const sending = dispatchComposerAgentMessage({
+        client: createFakeSendClient(),
+        agentId: "agent",
+        text: "right after Send the app closes",
+        attachments: [],
+        submission: createFakeStream(),
+        outbox: list,
+        waitForAgentArchiveSettled: async () => {},
+      });
+      expect(list.entries).toHaveLength(1);
+      await sending;
     });
 
     it("queues a message with photos through the list with the queue behavior", async () => {
@@ -1312,57 +1504,57 @@ describe("enqueueComposerAgentMessage", () => {
   it("sends nothing for an empty message with no attachments", async () => {
     const client = createFakeSendClient();
 
-    await enqueueComposerAgentMessage({ client, agentId: "agent", text: "  ", attachments: [] });
+    await enqueueComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "  ",
+      attachments: [],
+    });
 
     expect(client.calls).toEqual([]);
   });
 
   it("queues a staged provider switch with the message so the host runs it on that provider", async () => {
     const client = createFakeSendClient();
-    const switches: unknown[] = [];
     let queuedSwitches = 0;
+    const stagedProviderSwitch = {
+      provider: "codex",
+      model: "gpt-5.4",
+      modeId: "auto",
+      thinkingOptionId: null,
+      providerOptions: { fast_mode: true },
+    };
 
     const input: Parameters<typeof enqueueComposerAgentMessage>[0] = {
-      client: {
-        ...client,
-        switchAgentProvider: async (agentId, options) => {
-          switches.push({ agentId, options });
-          return {};
-        },
-      },
+      client,
       agentId: "agent",
       text: "do Z",
-      attachments: [],
-      stagedProviderSwitch: {
-        provider: "codex",
-        model: "gpt-5.4",
-        modeId: "auto",
-        thinkingOptionId: null,
-        providerOptions: { fast_mode: true },
-      },
+      attachments: [{ kind: "image", metadata: imageWithId("img-switch") }],
+      uploadImages: passthroughUploadImages,
+      stagedProviderSwitch,
       onProviderSwitchQueued: () => {
         queuedSwitches += 1;
       },
     };
     await enqueueComposerAgentMessage(input);
     // Nothing to send leaves the switch with the composer.
-    await enqueueComposerAgentMessage({ ...input, text: " " });
+    await enqueueComposerAgentMessage({
+      ...input,
+      text: " ",
+      attachments: [],
+    });
 
     expect(queuedSwitches).toBe(1);
-    expect(client.calls).toEqual([]);
-    expect(switches).toEqual([
+    expect(client.calls).toEqual([
       {
         agentId: "agent",
+        text: "do Z",
         options: {
-          provider: "codex",
-          model: "gpt-5.4",
-          modeId: "auto",
-          thinkingOptionId: null,
-          providerOptions: { fast_mode: true },
-          text: "do Z",
           messageId: expect.any(String),
           activeTurnBehavior: "queue",
-          attachments: [],
+          providerSwitch: stagedProviderSwitch,
+          attachments: [expect.objectContaining({ id: "upload_img-switch", role: "image" })],
+          attachmentRefs: [{ attachmentIndex: 0, label: "Image #1" }],
         },
       },
     ]);
@@ -1373,7 +1565,12 @@ describe("enqueueComposerAgentMessage", () => {
     const client = createFakeSendClient({ rejection });
 
     await expect(
-      enqueueComposerAgentMessage({ client, agentId: "agent", text: "hello", attachments: [] }),
+      enqueueComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "hello",
+        attachments: [],
+      }),
     ).rejects.toBe(rejection);
   });
 
@@ -1397,6 +1594,7 @@ describe("enqueueComposerAgentMessage", () => {
       const uploadGate = new Promise<void>((resolve) => {
         releaseUpload = resolve;
       });
+      let hear!: (text: string) => void;
       let sentMessageId = "";
       let sendFailure: Error | null = null;
       const sendClient: Parameters<typeof enqueueComposerAgentMessage>[0]["client"] = {
@@ -1420,6 +1618,9 @@ describe("enqueueComposerAgentMessage", () => {
         client: sendClient,
         agentId: "agent",
         text: "follow up",
+        finalText: new Promise((resolve) => {
+          hear = resolve;
+        }),
         attachments: [{ kind: "image", metadata: imageWithId("img-1") }],
         uploadImages: async (images) => {
           await uploadGate;
@@ -1436,6 +1637,13 @@ describe("enqueueComposerAgentMessage", () => {
         attachments: [expect.objectContaining({ id: "img-1", role: "image" })],
       });
       expect(duringUpload.busy.has(duringUpload.items[1]!.id)).toBe(true);
+
+      hear("follow up!");
+      await daemon.settle();
+      expect(model.getSnapshot().items.map((item) => item.text)).toEqual([
+        "message existing",
+        "follow up!",
+      ]);
 
       releaseUpload();
       await pending;
@@ -1554,10 +1762,7 @@ describe("attachments restored from a queued message", () => {
 
   it("clears the optimistic timeline bubble and settles staged switch via queued callback when a direct provider switch is queued", async () => {
     const client = createFakeSendClient();
-    client.switchAgentProvider = async () => ({
-      deliveryStatus: "queued",
-      agent: undefined,
-    });
+    client.switchAgentProviderAndSendLegacy = async () => ({ deliveryStatus: "queued" });
     const stream = createFakeStream();
     let committed = 0;
     let queued = 0;
@@ -1952,7 +2157,7 @@ describe("file upload preparation", () => {
       size: 2,
       path: "/uploads/sample.bin",
     };
-    acknowledge({ requestId: "req-1", file, error: null });
+    acknowledge({ file, error: null });
     await expect(upload).resolves.toEqual([{ kind: "file", attachment: file }]);
   });
 

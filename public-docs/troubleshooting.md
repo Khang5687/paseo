@@ -33,7 +33,7 @@ Paseo launches the agent CLIs installed on your machine rather than bundling the
 
 ### Inspect what Paseo sees
 
-Open **Settings → your host → Providers**, select the provider, and open **Diagnostic report**. Check these rows:
+Open **Settings → your host → Providers**, select the provider, and choose **Diagnostic report** from its ⋮ menu. Check these rows:
 
 - **Resolved path**: where Paseo found the binary, or `not found`.
 - **Daemon PATH**: the `PATH` the daemon searches. Compare it with `echo $PATH` in a fresh terminal.
@@ -72,6 +72,12 @@ To pin a binary path directly instead, set `command` in `~/.paseo/config.json`:
 
 See [Custom providers](/docs/providers/custom) for alternative endpoints, profiles, custom binaries, and ACP agents, and [Providers](/docs/providers) for per-agent install steps.
 
+## Check sign-in separately
+
+A provider can show **Ready** (**available** in `paseo provider ls`) and still return a sign-in error when you send a prompt. Paseo checks whether it can find the Claude Code and Codex executables. For Antigravity, Paseo also checks the version reported by `agy`.
+
+Check sign-in on the daemon host using the same user and provider environment as the daemon. For example, run `claude auth status` for Claude Code. The diagnostic report includes an **Auth** row only when the diagnostic gets a result from that command.
+
 ## Why the Paseo environment can differ from your terminal
 
 When an agent, terminal, or workspace script reports `command not found` for a tool that works in your terminal, the cause is usually a `PATH` mismatch.
@@ -109,7 +115,7 @@ paseo reload
 
 `paseo reload` applies runtime-safe settings immediately and lists any changed keys that require a daemon restart (see [Apply configuration changes](/docs/configuration#apply-changes)). If the file contains invalid JSON or fails schema validation, Paseo applies nothing and prints the error so you can fix it and run `paseo reload` again. If a launch environment variable or CLI flag overrides a setting, reload reports that separately.
 
-Restart the daemon only when `paseo reload` asks for it. Run `paseo daemon restart`, or open **Settings → Host → Daemon** in the app and select **Restart daemon**. Running agent sessions keep running and clients reconnect automatically.
+Restart the daemon only when `paseo reload` asks for it. Run `paseo daemon restart`, or open **Settings → Host → Daemon** in the app and select **Restart daemon**. A restart stops agents that are working. They continue by themselves afterwards, unless **Resume agents after restart** is off in the same settings. Terminals stay open and clients reconnect automatically.
 
 ## Further help
 

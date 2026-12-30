@@ -5,6 +5,8 @@ import { getIsElectron } from "@/constants/platform";
 import { createWorkspaceBrowser, getBrowserRecord } from "@/desktop/browser/store";
 import { queryClient } from "@/data/query-client";
 import { i18n } from "@/i18n/i18next";
+import { terminalTabLabel } from "@/panels/tab-labels";
+import { selectHostFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import {
   buildTerminalsQueryKey,
@@ -13,16 +15,21 @@ import {
 } from "@/screens/workspace/terminals/state";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { killTerminal } from "@/terminal/kill-terminal";
+import { isDaemonConnectionLostError } from "@/utils/daemon-connection-error";
+import { toErrorMessage } from "@/utils/error-messages";
 import { getActiveTerminalDefaultColors } from "@/utils/terminal-default-colors";
 import {
   closeWorkspacePane,
   closeWorkspaceTab,
   closeWorkspaceTabs,
+  registerWorkspacePendingTerminals,
   reopenClosedWorkspaceTab,
 } from "@/workspace-tabs/close";
 import { openExplorerSidebarView, toggleExplorerSidebar } from "@/workspace-tabs/explorer-sidebar";
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import {
+  openPreferredWorkspacePreview,
   openPreferredWorkspaceTarget,
   openWorkspaceTargetBeside,
 } from "@/workspace-tabs/open-beside";
@@ -33,6 +40,7 @@ const PRODUCTION_TAB_CLOSE_HOST = {
   closeTabs: closeWorkspaceTabs,
   closePane: closeWorkspacePane,
   reopenClosedTab: reopenClosedWorkspaceTab,
+  bindPendingTerminals: registerWorkspacePendingTerminals,
 };
 
 function scheduleAnimationFrame(callback: () => void): () => void {
@@ -116,31 +124,50 @@ const PRODUCTION_SCRIPTS: Omit<WorkspaceHostPort["scripts"], "notifyFailure"> = 
       throw new Error(result.error);
     }
   },
-  refreshTerminals: refreshTerminalList,
 };
 
 const PRODUCTION_TERMINALS: Omit<WorkspaceHostPort["terminals"], "notify"> = {
-  async create({ serverId, workspaceId, directory, profile }) {
-    const client = requireClient(serverId, "workspace.terminal.hostDisconnected");
+  // COMPAT(terminalCreateWithId): added in v0.23.0, remove after 2027-06-26 once all hosts support it.
+  supportsClientId(serverId) {
+    return selectHostFeature(useSessionStore.getState(), serverId, "terminalCreateWithId");
+  },
+  async create({ serverId, workspaceId, directory, terminalId, profile }) {
+    const client = getHostRuntimeStore().getClient(serverId);
+    if (!client) {
+      return { kind: "connectionLost" };
+    }
     const launch = profile ? resolveTerminalProfileLaunch(profile, "") : undefined;
     const defaultColors = getActiveTerminalDefaultColors();
-    const payload = launch
-      ? await client.createTerminal(directory, launch.name, undefined, {
-          command: launch.command,
-          args: launch.args,
-          workspaceId,
-          defaultColors,
-        })
-      : await client.createTerminal(directory, undefined, undefined, {
-          workspaceId,
-          defaultColors,
-        });
-    // The daemon reports a failed spawn (e.g. a profile command that isn't installed) via
-    // payload.error with a null terminal. Surface it instead of treating the create as a no-op.
-    if (!payload.terminal && payload.error) {
-      throw new Error(payload.error);
+    try {
+      const payload = launch
+        ? await client.createTerminal(directory, launch.name, undefined, {
+            ...(terminalId ? { terminalId } : {}),
+            command: launch.command,
+            args: launch.args,
+            workspaceId,
+            defaultColors,
+          })
+        : await client.createTerminal(directory, undefined, undefined, {
+            ...(terminalId ? { terminalId } : {}),
+            workspaceId,
+            defaultColors,
+          });
+      if (payload.terminal) {
+        return { kind: "created", terminal: payload.terminal };
+      }
+      if (payload.error === "terminal_id_in_use") {
+        return { kind: "inUse" };
+      }
+      if (payload.error) {
+        return { kind: "failed", reason: payload.error };
+      }
+      return { kind: "empty" };
+    } catch (error) {
+      if (isDaemonConnectionLostError(error)) {
+        return { kind: "connectionLost" };
+      }
+      return { kind: "failed", reason: toErrorMessage(error) };
     }
-    return payload.terminal;
   },
   cacheCreated({ serverId, workspaceId, directory, terminal }) {
     const queryKey = buildTerminalsQueryKey(serverId, directory, workspaceId);
@@ -148,6 +175,11 @@ const PRODUCTION_TERMINALS: Omit<WorkspaceHostPort["terminals"], "notify"> = {
       upsertCreatedTerminalPayload({ current, terminal, workspaceDirectory: directory }),
     );
     void queryClient.invalidateQueries({ queryKey });
+  },
+  refreshTerminals: refreshTerminalList,
+  async kill({ serverId, terminalId }) {
+    const client = requireClient(serverId, "workspace.terminal.hostDisconnected");
+    await killTerminal(client, terminalId);
   },
 };
 
@@ -158,7 +190,7 @@ const PRODUCTION_RENAMES: WorkspaceHostPort["renames"] = {
         buildTerminalsQueryKey(serverId, directory, workspaceId),
       );
       const terminal = payload?.terminals.find((entry) => entry.id === subject.terminalId);
-      return terminal?.title ?? terminal?.name ?? "";
+      return terminalTabLabel(terminal, "");
     }
     const agent = useSessionStore.getState().sessions[serverId]?.agents?.get(subject.agentId);
     return agent?.title ?? "";
@@ -203,6 +235,10 @@ export function createWorkspaceHostPort(input: {
     renames: PRODUCTION_RENAMES,
     browsers: { isSupported: getIsElectron, create: createBrowser },
     explorer: { toggle: toggleExplorerSidebar, openView: openExplorerSidebarView },
-    openTarget: { preferred: openPreferredWorkspaceTarget, beside: openWorkspaceTargetBeside },
+    openTarget: {
+      preferred: openPreferredWorkspaceTarget,
+      beside: openWorkspaceTargetBeside,
+      preview: openPreferredWorkspacePreview,
+    },
   };
 }

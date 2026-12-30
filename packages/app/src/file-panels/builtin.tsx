@@ -1,17 +1,20 @@
-import { useWorkspace, useFileUrl, type PluginFile } from "@getpaseo/plugin/client";
+import { useWorkspace, useFileUrl } from "@getpaseo/plugin/client";
 import type { BuiltinFilePanelProps } from "./panels";
 import { useCallback, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { ZoomableImage } from "@/components/zoomable-viewport/image";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
-import { DocumentFrame } from "./document-frame";
 import { FileHtmlPreview } from "./html-preview";
 import { FilePanelLoading } from "./loading";
 import { LIVE_MARKDOWN_EDITOR_SUPPORTED, MarkdownLiveEditor } from "./markdown-editor";
 import { FileMarkdownPreview } from "./markdown-preview";
 import { MediaPlayer } from "./media-player";
+import { QualityBar } from "./media-player/quality-bar";
+import { useMediaUrl } from "./media-player/use-media-url";
+import { PdfPages } from "./pdf";
 import { TextFilePanel, type TextFilePreviewProps } from "./source/panel";
 import type { RenderingFilePanel, SourceFilePanel } from "./catalog";
 
@@ -79,31 +82,47 @@ function ImagePanel({ file }: BuiltinFilePanelProps) {
   return <ZoomableImage uri={url.url} testID="image-file-preview" />;
 }
 
-function VideoPanel({ file }: BuiltinFilePanelProps) {
-  return <MediaPanel file={file} kind="video" />;
+function VideoPanel(props: BuiltinFilePanelProps) {
+  return <MediaPanel {...props} kind="video" />;
 }
 
-function AudioPanel({ file }: BuiltinFilePanelProps) {
-  return <MediaPanel file={file} kind="audio" />;
+function AudioPanel(props: BuiltinFilePanelProps) {
+  return <MediaPanel {...props} kind="audio" />;
 }
 
-/** Loads the whole file, then plays it with the device's player. */
-function MediaPanel({ file, kind }: { file: PluginFile; kind: "video" | "audio" }) {
+/** Plays the file with the device's player, while it is still on its way where that works. */
+function MediaPanel({
+  file,
+  media: source,
+  mediaMoment,
+  host,
+  kind,
+}: BuiltinFilePanelProps & { kind: "video" | "audio" }) {
   const { t } = useTranslation();
-  const url = useFileUrl(file);
-  const [unplayableUrl, setUnplayableUrl] = useState<string | null>(null);
-  if (url.status === "loading") return <FilePanelLoading />;
-  if (url.status === "error") return <FilePanelError message={url.error.message} />;
-  if (unplayableUrl === url.url) {
+  const connected = useHostRuntimeIsConnected(host.id);
+  const { media, reportUnplayable, quality, chooseQuality } = useMediaUrl({
+    file,
+    source,
+    moment: mediaMoment,
+    connected,
+  });
+  if (media.status === "loading") return <FilePanelLoading />;
+  if (media.status === "error") return <FilePanelError message={media.error.message} />;
+  if (media.status === "unplayable") {
     return <FilePanelError message={t("panels.file.failedToLoadPreview")} />;
   }
   return (
-    <MediaPlayer
-      url={url.url}
-      kind={kind}
-      testID={`${kind}-file-preview`}
-      onError={setUnplayableUrl}
-    />
+    <View style={styles.container}>
+      {quality ? <QualityBar quality={quality} onChoose={chooseQuality} /> : null}
+      <MediaPlayer
+        url={media.url}
+        pieces={media.pieces}
+        kind={kind}
+        moment={mediaMoment}
+        testID={`${kind}-file-preview`}
+        onError={reportUnplayable}
+      />
+    </View>
   );
 }
 
@@ -113,7 +132,7 @@ function PdfPanel({ file }: BuiltinFilePanelProps) {
   if (url.status === "error") return <FilePanelError message={url.error.message} />;
   return (
     <View style={styles.container}>
-      <DocumentFrame url={url.url} testID="pdf-file-preview" />
+      <PdfPages url={url.url} fileName={file.name} />
     </View>
   );
 }
@@ -153,7 +172,7 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[4],
   },
   errorText: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.base,
     textAlign: "center",
   },

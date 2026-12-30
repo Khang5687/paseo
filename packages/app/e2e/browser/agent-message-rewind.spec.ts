@@ -23,6 +23,8 @@ import {
   primeAdditionalPage,
   resetSeededPageState,
 } from "../support/helpers/archive-tab";
+import { rewindConversationAt } from "../support/helpers/rewind-flow";
+import { reloadAgentFromTabMenu } from "../support/helpers/workspace-tabs";
 
 async function completeSubmittedTurn(
   page: Page,
@@ -40,12 +42,6 @@ async function completeSubmittedTurn(
   await expect(page.getByText("(end of synthetic stream)", { exact: true }).last()).toBeVisible();
   await expect(userMessage).toHaveAttribute("aria-busy", "false");
   return userMessage;
-}
-
-async function rewindConversation(page: Page, userMessage: Locator, prompt: string): Promise<void> {
-  await userMessage.getByText(prompt, { exact: true }).hover();
-  await userMessage.getByRole("button", { name: "Rewind to this message", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Rewind conversation", exact: true }).click();
 }
 
 async function expectTurnCompletesNormally(
@@ -73,12 +69,6 @@ async function expectPrompts(page: Page, prompts: string[]): Promise<void> {
   const messages = page.getByTestId("user-message");
   await expect(messages).toHaveCount(prompts.length);
   await expect(messages).toContainText(prompts);
-}
-
-async function reloadAgentFromTabMenu(page: Page, agentId: string): Promise<void> {
-  const tabId = `workspace-tab-agent_${agentId}`;
-  await page.getByTestId(tabId).filter({ visible: true }).first().click({ button: "right" });
-  await page.getByTestId(`workspace-tab-context-agent_${agentId}-reload-agent`).click();
 }
 
 async function archiveAgentByClosingTab(
@@ -159,7 +149,10 @@ test.describe("Agent message rewind", () => {
       rewindCompletion.clearTimelineStreamCount();
 
       await test.step("the rewind stays pending until the daemon answers", async () => {
-        const rewind = rewindConversation(page, userMessage, rewoundPrompt);
+        const rewind = rewindConversationAt(
+          userMessage,
+          userMessage.getByText(rewoundPrompt, { exact: true }),
+        );
         await rewindCompletion.waitForDelayedResponse();
         await expect(page.getByTestId("rewind-menu-conversation")).toBeDisabled();
         expect(rewindCompletion.timelineStreamCount()).toBe(0);
@@ -211,7 +204,7 @@ test.describe("Agent message rewind", () => {
       await expectComposerVisible(page);
       await completeSubmittedTurn(page, agent, keptPrompt);
       const rewound = await completeSubmittedTurn(page, agent, rewoundPrompt);
-      await rewindConversation(page, rewound, rewoundPrompt);
+      await rewindConversationAt(rewound, rewound.getByText(rewoundPrompt, { exact: true }));
       await expectPrompts(page, [keptPrompt]);
       await completeSubmittedTurn(page, agent, nextPrompt);
       await expectPrompts(page, [keptPrompt, nextPrompt]);
@@ -266,7 +259,10 @@ test.describe("Agent message rewind", () => {
       await expect(userMessage).toBeVisible();
       await expectAgentReadyToInterrupt(page);
 
-      await rewindConversation(page, userMessage, prompt);
+      // The chat still works, so the rewind asks first.
+      const confirmed = page.waitForEvent("dialog").then((dialog) => dialog.accept());
+      await rewindConversationAt(userMessage, userMessage.getByText(prompt, { exact: true }));
+      await confirmed;
 
       await expect(page.getByText(rewindError, { exact: true })).toBeVisible();
       await expectAgentReadyToInterrupt(page);
@@ -302,7 +298,7 @@ test.describe("Agent message rewind", () => {
         30_000,
       );
 
-      await rewindConversation(page, userMessage, prompt);
+      await rewindConversationAt(userMessage, userMessage.getByText(prompt, { exact: true }));
 
       await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
       await expectComposerText(page, prompt);

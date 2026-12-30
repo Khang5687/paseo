@@ -19,6 +19,9 @@ const CONSOLE_PROMPT = /^\s*\$ ?(.*)$/;
 const CONSOLE_CONTINUATION_PREFIX = /^\s*> ?/;
 const COMMENT_LINE = /^\s*#/;
 const PASSWORD_PROMPT = /\[sudo\] password for|password:|passphrase/i;
+/** A line that ends by asking (`:`, `?` or `>`) and names a secret or says the answer stays hidden. */
+const SECRET_PROMPT =
+  /\b(?:password|passcode|secret|token|pin|(?:api|access|private|secret|2fa|recovery) (?:key|code)|hidden|(?:not|won't|will not) (?:be )?(?:shown|show|echoed|displayed)|no echo)\b.*[:?>]\s*$/i;
 
 /**
  * The command a fence runs, or null when the fence is not a runnable shell block. Untagged
@@ -60,7 +63,7 @@ function consoleCommandLines(lines: readonly string[]): string[] {
 }
 
 /**
- * The keystrokes that run a command in an interactive POSIX shell and leave its timing and
+ * The keystrokes that run a command in a fresh interactive POSIX shell and leave its timing and
  * exit status in the terminal text.
  *
  * - The first line turns on comments for zsh, which ignores `#` at its prompt by default.
@@ -68,16 +71,34 @@ function consoleCommandLines(lines: readonly string[]): string[] {
  * - The `{ }` group makes the shell read every line before running any, so a command that
  *   reads stdin (sudo, a confirmation) cannot swallow the lines after it, and one status
  *   covers the whole block.
- * - The start and status lines are plain text stamped with the host's clock, so a card that
- *   reattaches after the command ended reads both from the captured screen. Every wrapper
- *   line carries the nonce so the card can hide it.
+ * - The start and status lines are text stamped with the host's clock, so a card that
+ *   reattaches after the command ended reads both from the captured screen. They are printed
+ *   hidden (SGR 8): a capture keeps them, a person sees `$ <title>` and the output.
+ * - The group clears the terminal first, which takes the echo of this wrapper away.
+ * - Ctrl-C drops the rest of the typed line, so the status is also printed from the shell's next
+ *   prompt (bash and zsh). An INT trap cannot do it: with one set, the shell runs the lines after
+ *   the command Ctrl-C killed. The function runs once. Its name starts with `_paseo_precmd`, which
+ *   Paseo's bash integration takes for its own prompt hook and not for a command he typed.
+ * - With the status goes the shell integration's own "command finished" code (OSC 633;D), so the
+ *   host looks once for the end of a run it watches (docs/run-tells.md), in any shell.
  */
-export function buildRunInput(command: string, nonce: string): string {
+export function buildRunInput(command: string, nonce: string, title: string): string {
+  const shown = `'${title.replaceAll("'", "'\\''")}'`;
   const lines = [
     `: ${nonce}; setopt interactive_comments 2>/dev/null`,
-    `{ printf '[start %s] %s\\n' "$(date +%s)" ${nonce}`,
+    [
+      "{ _paseo_precmd_run() { set -- $?",
+      "unset -f _paseo_precmd_run",
+      "PROMPT_COMMAND=${PROMPT_COMMAND#_paseo_precmd_run; }",
+      `printf '\\n\\033[8m[exit %s %s] %s\\033[m\\n\\033]633;D;%s\\007' "$1" "$(date +%s)" ${nonce} "$1"`,
+      'return "$1"; }',
+      'PROMPT_COMMAND="_paseo_precmd_run; ${PROMPT_COMMAND-}"',
+      `if [ -n "\${ZSH_VERSION-}" ]; then eval 'precmd_functions+=(_paseo_precmd_run)'; fi`,
+      // The title too: the shell integration would show this wrapper as the running program.
+      `printf '\\033[H\\033[2J\\033[3J\\033]2;%s\\007$ %s\\n\\033[8m[start %s] %s\\033[m\\n' ${shown} ${shown} "$(date +%s)" ${nonce}`,
+    ].join("; "),
     ...command.split("\n"),
-    `}; printf '\\n[exit %s %s] %s\\n' "$?" "$(date +%s)" ${nonce}`,
+    `}; _paseo_precmd_run ${nonce}`,
   ];
   return `${lines.join("\r")}\r`;
 }
@@ -96,6 +117,16 @@ export interface RunOutput {
   screen: boolean;
 }
 
+function startLinePattern(nonce: string): RegExp {
+  return new RegExp(`^\\[start (\\d+)\\] ${nonce}$`);
+}
+
+/** Whether the shell has read the whole typed command and begun to run it. */
+export function hasRunStarted(lines: readonly string[], nonce: string): boolean {
+  const startLine = startLinePattern(nonce);
+  return lines.some((line) => startLine.test(line));
+}
+
 /**
  * Reads a run's output from the terminal's captured text.
  *
@@ -112,7 +143,7 @@ export function readRunOutput(input: {
   settled: boolean;
 }): RunOutput {
   const { lines, nonce, complete, settled } = input;
-  const startLine = new RegExp(`^\\[start (\\d+)\\] ${nonce}$`);
+  const startLine = startLinePattern(nonce);
   const statusLine = new RegExp(`^\\[exit (\\d+) (\\d+)\\] ${nonce}$`);
   let echoEnd = -1;
   let statusIndex = -1;
@@ -132,6 +163,9 @@ export function readRunOutput(input: {
     if (start) startedAt = Number(start[1]);
     if (line.includes(nonce)) echoEnd = index;
   }
+  // The shell still shows the typed wrapper: it has not started the command yet.
+  if (echoEnd !== -1 && startedAt === null && exitCode === null)
+    return { lines: [], exitCode, durationSeconds, screen: false };
   if (echoEnd === -1 && complete) {
     if (!settled) return { lines: [], exitCode, durationSeconds, screen: false };
     // The command cleared the screen or switched to the alternate one. Show what it drew;
@@ -174,6 +208,7 @@ export function readRunPrompt(lines: readonly string[], screen = false): RunProm
     if (PASSWORD_PROMPT.test(line))
       return { kind: "password", sudo: /\[sudo\]/i.test(line), named: true };
     if (CONFIRM_PROMPT.test(line)) return { kind: "confirm" };
+    if (SECRET_PROMPT.test(line)) return { kind: "password", sudo: false, named: false };
   }
   return null;
 }
@@ -181,7 +216,8 @@ export function readRunPrompt(lines: readonly string[], screen = false): RunProm
 /**
  * The pty's echo flag beats the printed line when the host reads it (`secretInput` from a
  * capture). The text guess decides only when the pty cannot tell: raw mode (a password asked
- * inside ssh or tmux) or a host without the reading.
+ * inside ssh or tmux, or by a script under sudo, which runs it in a pty of its own) or a host
+ * without the reading.
  */
 export function resolveRunPrompt(input: {
   lines: readonly string[];
@@ -208,14 +244,6 @@ export function commandRisk(command: string): CommandRisk {
     return "admin";
   if (RECURSIVE_DELETE.test(command)) return "deletes";
   return null;
-}
-
-/** `3s`, `2m 05s`, `1h 02m`: compact enough for a status line on a phone. */
-export function formatRunDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
-  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
 const AGENT_OUTPUT_LIMIT = 8000;
@@ -252,19 +280,4 @@ function longestBacktickRun(text: string): number {
   let longest = 0;
   for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
   return longest;
-}
-
-/** Short random token that marks one run's wrapper lines in the terminal. */
-export function createRunNonce(): string {
-  return `paseo-run-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-/** Stable identity of a fence's text inside one message. */
-export function hashCode(code: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < code.length; index += 1) {
-    hash ^= code.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16);
 }

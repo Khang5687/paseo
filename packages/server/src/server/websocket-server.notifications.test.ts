@@ -25,10 +25,12 @@ import type { AgentManager } from "./agent/agent-manager.js";
 import type { AgentStorage } from "./agent/agent-storage.js";
 import type { DownloadTokenStore } from "./file-download/token-store.js";
 import type { DaemonConfigStore } from "./daemon-config-store.js";
-import type { ScheduleService } from "./schedule/service.js";
 import type { CheckoutDiffManager } from "./checkout-diff-manager.js";
 import { asInternals, createStub } from "./test-utils/class-mocks.js";
-import { createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
+import {
+  asScheduleService,
+  createProviderSnapshotManagerStub,
+} from "./test-utils/session-stubs.js";
 import {
   createPushNotifications,
   type PushNotificationSender,
@@ -65,12 +67,15 @@ vi.mock("./session.js", () => ({
   },
 }));
 
-import { createTestProjectConfigResources } from "./test-utils/session-stubs.js";
+import type { SpendWarningEvent } from "./spend/tracker.js";
+import { createTestServerAuth, createTestServerResources } from "./test-utils/session-stubs.js";
 import { VoiceAssistantWebSocketServer } from "./websocket-server.js";
 
 interface WebSocketServerInternals {
-  sessions: Map<unknown, unknown>;
+  sessions: Map<unknown, { session: unknown }>;
+  heardFromClient(ws: unknown, session: unknown): void;
   broadcastAgentAttention(params: AgentAttentionEvent): Promise<void>;
+  broadcastSpendWarning(event: SpendWarningEvent): Promise<void>;
 }
 
 function createLogger() {
@@ -122,6 +127,7 @@ function createServer(
       lastUserMessageAt: new Date(),
     })),
     getLastAssistantMessage: vi.fn(async () => null),
+    whenRepliesSettled: vi.fn(async () => {}),
     getMetricsSnapshot: vi.fn(() => ({
       total: 0,
       byLifecycle: {},
@@ -138,6 +144,7 @@ function createServer(
     onChange: vi.fn(() => () => {}),
   };
 
+  const serverResources = createTestServerResources();
   const server = new VoiceAssistantWebSocketServer(
     createStub<HTTPServer>({}),
     createStub<pino.Logger>(createLogger()),
@@ -151,10 +158,10 @@ function createServer(
     "/tmp/paseo-test",
     createStub<DaemonConfigStore>(daemonConfigStore),
     null,
-    { allowedOrigins: new Set(), ...createTestProjectConfigResources() },
+    { allowedOrigins: new Set(), ...serverResources },
     createWorkspaceAutoNameStub(),
     createWorkspaceRuntimeStore(),
-    undefined,
+    createTestServerAuth({ database: serverResources.database }),
     undefined,
     undefined,
     undefined,
@@ -162,7 +169,7 @@ function createServer(
     undefined,
     undefined,
     undefined,
-    createStub<ScheduleService>({}),
+    asScheduleService(),
     createStub<CheckoutDiffManager>({
       subscribe: vi.fn(),
       scheduleRefreshForCwd: vi.fn(),
@@ -291,6 +298,23 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
 
     expect(unsubscribed.send).not.toHaveBeenCalled();
     expect(pushNotifications.sent).toHaveLength(1);
+  });
+
+  it.each([
+    ["Pause it for a plain chat", {}, undefined, ["spend_warning"]],
+    ["Put on hold for a main agent", { role: "main" }, undefined, ["spend_warning_main"]],
+    ["nothing for a chat on hold", { role: "main" }, "agent-1", []],
+  ])("the spend warning offers %s", async (_name, labels, pausedBy, categories) => {
+    const { server, pushNotifications } = createServer({ getAgent: () => ({ labels, pausedBy }) });
+    await asInternals<WebSocketServerInternals>(server).broadcastSpendWarning({
+      agentId: "agent-1",
+      workspaceId: undefined,
+      title: "Chat",
+      spentUsd: 6,
+      windowMinutes: 60,
+      perTurnUsd: null,
+    });
+    expect(pushNotifications.sent.map((push) => push.categoryId)).toEqual(categories);
   });
 
   it("does not emit agent_attention_required when session suppresses the agent workspace", async () => {
@@ -504,6 +528,74 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+  it("does not alert a question another chat has open", async () => {
+    const reply = "Passing it on.\n\n❓ **Q12** - **Strip icons**: round or square?";
+    const { server, pushNotifications } = createServer({
+      getAgent: vi.fn(() => ({
+        workspaceId: WORKSPACE_ID,
+        pendingPermissions: new Map(),
+        config: { title: null },
+        lastUserMessageAt: new Date(),
+        elsewhereQuestions: [
+          {
+            label: "Q12",
+            line: "❓ **Q12** - **Strip icons**: round or square?",
+            agentId: "agent-2",
+            title: "Sidebar chat",
+            waiting: { id: "Q12", label: "Q12" },
+          },
+        ],
+      })),
+      getLastAssistantMessage: vi.fn(async () => reply),
+    });
+
+    await asInternals<WebSocketServerInternals>(server).broadcastAgentAttention({
+      agentId: "agent-1",
+      provider: "claude",
+      reason: "finished",
+      finishedTurnId: "turn-1",
+      attentionTimestamp: new Date(),
+    });
+
+    expect(pushNotifications.sent.map((payload) => payload.title)).toEqual(["Agent finished"]);
+    expect(pushNotifications.sent[0].data.question).toBeUndefined();
+  });
+
+  it("pushes once when the watched chat finished several times before the phone was found gone", async () => {
+    const attentionTimestamp = new Date();
+    const { server, pushNotifications } = createServer({
+      getAgent: () => ({
+        workspaceId: WORKSPACE_ID,
+        pendingPermissions: new Map(),
+        config: { title: null },
+        lastUserMessageAt: new Date(),
+        attention: { requiresAttention: true, attentionReason: "finished", attentionTimestamp },
+      }),
+    });
+    const internals = asInternals<WebSocketServerInternals>(server);
+    const activity = {
+      deviceType: "mobile" as const,
+      appVisible: true,
+      focusedAgentId: "agent-1",
+      lastActivityAt: new Date(),
+    };
+    const ws = connectClient(server, activity);
+    const finished: AgentAttentionEvent = {
+      agentId: "agent-1",
+      provider: "claude",
+      reason: "finished",
+      attentionTimestamp,
+    };
+    for (let turn = 0; turn < 3; turn += 1) await internals.broadcastAgentAttention(finished);
+    expect(pushNotifications.sent).toEqual([]);
+
+    activity.appVisible = false;
+    internals.heardFromClient(ws, internals.sessions.get(ws)!.session);
+    await vi.waitFor(() => expect(pushNotifications.sent).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pushNotifications.sent).toHaveLength(1);
+  });
+
   it("alerts a question in the reply as a question, under the needs-input switch", async () => {
     const reply = [
       "Built it.",

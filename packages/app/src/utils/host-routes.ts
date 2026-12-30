@@ -239,6 +239,19 @@ export function decodeWorkspaceIdFromPathSegment(workspaceIdSegment: string): st
   return normalizeWorkspaceId(decoded);
 }
 
+export type WorkspaceLink =
+  /** The route has no workspace part yet: a native leaf mounts before its params land. */
+  | { kind: "pending" }
+  /** The link is cut off or wrong; the page says so instead of staying empty. */
+  | { kind: "broken" }
+  | { kind: "workspace"; workspaceId: string };
+
+export function readWorkspaceLink(workspaceIdSegment: string): WorkspaceLink {
+  if (!trimNonEmpty(workspaceIdSegment)) return { kind: "pending" };
+  const workspaceId = decodeWorkspaceIdFromPathSegment(workspaceIdSegment);
+  return workspaceId ? { kind: "workspace", workspaceId } : { kind: "broken" };
+}
+
 export function encodeFilePathForPathSegment(filePath: string): string {
   const normalized = trimNonEmpty(filePath);
   if (!normalized) {
@@ -446,21 +459,43 @@ export function buildSavedRoute() {
   return "/saved" as const;
 }
 
-/** One saved file, opened from this device's copy. */
-export function buildSavedFileRoute(input: { serverId: string; path: string }) {
+/** One saved file, opened from this device's copy, at a line when given one. */
+export function buildSavedFileRoute(input: {
+  serverId: string;
+  path: string;
+  lineStart?: number;
+  lineEnd?: number;
+}) {
+  const { serverId, path, lineStart, lineEnd } = input;
   return {
     pathname: "/saved/file" as const,
-    params: { serverId: input.serverId, path: input.path },
+    params: {
+      serverId,
+      path,
+      ...(lineStart ? { lineStart: String(lineStart) } : {}),
+      ...(lineEnd ? { lineEnd: String(lineEnd) } : {}),
+    },
   };
 }
-interface NewWorkspaceRouteOptions {
+
+export function buildPluginsRoute() {
+  return "/plugins" as const;
+}
+
+export interface NewWorkspaceRouteOptions {
   serverId?: string;
   sourceDirectory?: string;
   displayName?: string;
   projectId?: string;
   draftId?: string;
+  /** The unsent words the form shows, when they are not the ones kept for the project it names. */
+  draftKey?: string;
+  /** The project picked in the form since, written by `encodePickedProject`. */
+  picked?: string;
   /** Starts the workspace with no project. */
   noProject?: boolean;
+  /** What the composer starts on, written by `formatLaunchTarget`. Omit to use the saved choice. */
+  launch?: string;
 }
 
 function buildNewWorkspaceSearch(options: NewWorkspaceRouteOptions): string {
@@ -481,8 +516,17 @@ function buildNewWorkspaceSearch(options: NewWorkspaceRouteOptions): string {
   if (options.draftId) {
     params.set("draftId", options.draftId);
   }
+  if (options.draftKey) {
+    params.set("draftKey", options.draftKey);
+  }
+  if (options.picked) {
+    params.set("picked", options.picked);
+  }
   if (options.noProject) {
     params.set("noProject", "1");
+  }
+  if (options.launch) {
+    params.set("launch", options.launch);
   }
   return params.toString();
 }
@@ -577,6 +621,14 @@ export function normalizeHostSectionSlug(value: string): HostSectionSlug | null 
   return LEGACY_HOST_SECTION_SLUGS[value] ?? null;
 }
 
+export function isPluginsPathname(pathname: string): boolean {
+  return pathname === "/plugins" || pathname.startsWith("/plugins/");
+}
+
+export function isSettingsPathname(pathname: string | null | undefined): boolean {
+  return pathname === "/settings" || Boolean(pathname?.startsWith("/settings/"));
+}
+
 export function buildSettingsRoute() {
   return "/settings" as const;
 }
@@ -591,6 +643,14 @@ export function buildClientHostSettingsRoute(serverId: string) {
     throw new Error("buildClientHostSettingsRoute requires a non-empty serverId");
   }
   return `/settings/device-hosts/${encodeSegment(normalized)}` as const;
+}
+
+/** Whether the path is one of the settings pages about this host. */
+export function isHostSettingsPathname(pathname: string, serverId: string): boolean {
+  return (
+    pathname === buildClientHostSettingsRoute(serverId) ||
+    pathname.startsWith(`${buildSettingsHostRoute(serverId)}/`)
+  );
 }
 
 export function buildSettingsHostRoute(serverId: string) {
@@ -629,6 +689,21 @@ export function buildProviderSettingsRoute(serverId: string, providerId: string)
     throw new Error("buildProviderSettingsRoute requires a serverId and providerId");
   }
   return `/settings/hosts/${encodeSegment(serverId)}/providers/${encodeSegment(providerId)}` as const;
+}
+
+/**
+ * A null `profileId` is the page for a new profile. A stored id can be any string, so the new
+ * profile's path sits outside the collection that ids are appended to.
+ */
+export function buildAgentProfileSettingsRoute(serverId: string, profileId: string | null) {
+  if (!serverId.trim()) {
+    throw new Error("buildAgentProfileSettingsRoute requires a serverId");
+  }
+  const host = `/settings/hosts/${encodeSegment(serverId)}` as const;
+  if (profileId === null) {
+    return `${host}/new-agent-profile` as const;
+  }
+  return `${host}/agent-profiles/${encodeSegment(profileId)}` as const;
 }
 
 export function normalizeProjectSettingsRouteId(value: string | string[] | undefined): string {

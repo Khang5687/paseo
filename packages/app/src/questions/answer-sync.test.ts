@@ -20,6 +20,7 @@ import { answersThisWording } from "@getpaseo/protocol/question-version";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { answerOnCard, buildAnswerMessage } from "./answer-message";
 import { questionAnswerScopeKey, saveQuestionAnswer, useQuestionAnswerStore } from "./answer-store";
+import { hostReadsGoWithPick } from "./host-reads-go-with-pick";
 import { sendQuestionAnswers } from "./send-answers";
 
 const serverId = "sync-host";
@@ -34,6 +35,8 @@ const runtime = vi.hoisted(() => ({
 vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: () => ({
     getSnapshot: () => runtime.snapshot,
+    getClient: () => (runtime.snapshot as { client: unknown } | null)?.client ?? null,
+    subscribe: () => () => {},
     subscribeAll: (listener: () => void) => {
       runtime.listeners.add(listener);
       return () => runtime.listeners.delete(listener);
@@ -50,12 +53,18 @@ class Host {
   delay = 0;
   /** From before versions: takes any answer, and hands it back without its version. */
   knowsVersions = true;
+  /** `features.questionGoWithPick`; a host without it gets the pick after "yes:". */
+  readsGoWithPick = true;
+  /** The last message that arrived. */
+  received = "";
   /** How often the agent asked Q1 with new words. */
   asked = 0;
   /** What the host held for Q1 when a message arrived. */
   heldAtMessage: string | undefined;
 
   readonly client = {
+    isConnected: true,
+    getLastServerInfoMessage: () => null,
     setAgentQuestionAnswer: async (input: { questionId: string; answer: AgentQuestionAnswer }) => {
       if (!this.online) throw new Error("Transport not connected");
       if (this.delay > 0) await new Promise((resolve) => setTimeout(resolve, this.delay));
@@ -66,6 +75,7 @@ class Host {
     // The message asks back, so Q1 stays open; like the host, drop the answer it carried.
     sendAgentMessage: async (_agentId: string, message: string) => {
       await new Promise((resolve) => setTimeout(resolve, 200));
+      this.received = message;
       const held = this.answers.get("Q1");
       this.heldAtMessage = held?.text;
       if (!held?.text || !message.endsWith(held.text)) return;
@@ -126,7 +136,7 @@ class Host {
         serverId,
         hostname: null,
         version: null,
-        features: { questionAnswers: true },
+        features: { questionAnswers: true, questionGoWithPick: this.readsGoWithPick },
       });
       this.sendAgent();
     }
@@ -166,8 +176,11 @@ function messageForQ1(host: Host) {
   const local =
     useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(serverId, agentId)]?.Q1;
   return (
-    buildAnswerMessage([host.questions()[0]], (question) => answerOnCard(question, local, false))
-      ?.text ?? null
+    buildAnswerMessage(
+      [host.questions()[0]],
+      (question) => answerOnCard(question, local, false),
+      hostReadsGoWithPick(serverId),
+    )?.text ?? null
   );
 }
 
@@ -186,7 +199,6 @@ async function typeAndSend(input: {
     await vi.advanceTimersByTimeAsync(pause);
   }
   const sending = sendQuestionAnswers({
-    client: host.client as unknown as Parameters<typeof sendQuestionAnswers>[0]["client"],
     serverId,
     agentId,
     questions: host.questions(),
@@ -201,7 +213,7 @@ async function typeAndSend(input: {
     typed("Q1", input.during[0]);
   }
   await vi.advanceTimersByTimeAsync(5_000);
-  expect(await sending).toBe(true);
+  expect(await sending).toBe("sent");
   return host;
 }
 
@@ -229,6 +241,32 @@ describe("answers given while the host is away", () => {
     host.setConnection(true);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(host.answers.get("Q1")?.text).toBe("written on the train");
+  });
+});
+
+describe("Go with pick", () => {
+  it.each([
+    [true, `Q1 (Title Q1) go with the agent's pick "plan 0"`],
+    [false, `Q1 (Title Q1) yes: the agent's pick "plan 0"`],
+  ])("sends a host the line it takes (reads go with: %s)", async (readsGoWithPick, line) => {
+    const host = new Host();
+    host.readsGoWithPick = readsGoWithPick;
+    await openApp(host, null);
+    host.setConnection(true);
+    takePick();
+    const sending = sendQuestionAnswers({
+      serverId,
+      agentId,
+      questions: host.questions(),
+      answerFor: (question) =>
+        useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(serverId, agentId)]?.[
+          question.id
+        ],
+      activeTurnBehavior: "steer",
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await sending).toBe("sent");
+    expect(host.received).toBe(line);
   });
 });
 
@@ -331,7 +369,9 @@ it("rule: a pick goes only to the question he read, also when its host is old or
       if (!host.online) host.setConnection(true);
       await vi.advanceTimersByTimeAsync(1_000);
       expect(messageForQ1(host)).toBe(
-        answered === host.asked ? `Q1 (Title Q1) yes: plan ${answered}` : null,
+        answered === host.asked
+          ? `Q1 (Title Q1) go with the agent's pick "plan ${answered}"`
+          : null,
       );
     }),
   );

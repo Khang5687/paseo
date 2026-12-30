@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, expect } from "../support/fixtures";
 import {
@@ -33,8 +33,15 @@ import {
   startIsolatedHostDaemon,
 } from "../support/helpers/isolated-host-daemon";
 import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
+import {
+  expectNewWorkspaceDraft,
+  fillNewWorkspaceDraft,
+  openGlobalNewWorkspaceComposer,
+  openNewWorkspaceProjectPickerWithShortcut,
+} from "../support/helpers/new-workspace";
 import { expectOpenedProject } from "../support/helpers/project-picker-ui";
 import { connectSeedClient } from "../support/helpers/seed-client";
+import { getE2EDaemonHome } from "../support/helpers/daemon-port";
 import { getServerId } from "../support/helpers/server-id";
 import { createTempDirectory } from "../support/helpers/workspace";
 
@@ -221,7 +228,7 @@ test.describe("Add project sheet", () => {
       });
       await openAddProjectFlow(page);
       await chooseAddProjectHost(page, droppingHost.serverId);
-      await addProjectFlowInput(page).fill(homedir());
+      await addProjectFlowInput(page).fill(droppingHost.home);
 
       await droppingHost.close();
       await expect(page.getByTestId("add-project-flow-error")).toHaveText(
@@ -229,7 +236,7 @@ test.describe("Add project sheet", () => {
         { timeout: 30_000 },
       );
       await expect(addProjectFlowHostTrigger(page)).toContainText("Dropping Host");
-      await expect(addProjectFlowInput(page)).toHaveValue(homedir());
+      await expect(addProjectFlowInput(page)).toHaveValue(droppingHost.home);
       await expect(addProjectFlowSubmit(page)).toBeDisabled();
     } finally {
       await droppingHost.close();
@@ -260,10 +267,30 @@ test.describe("Add project sheet", () => {
     await expectProjectHasNoWorkspaces(projectId);
   });
 
+  test("words typed in the New workspace form go to the project added from it", async ({
+    page,
+    projectPickerFixture,
+  }) => {
+    await gotoAppShell(page);
+    await openGlobalNewWorkspaceComposer(page);
+    await fillNewWorkspaceDraft(page, "words for the added project");
+    await openNewWorkspaceProjectPickerWithShortcut(page);
+    await page.getByTestId("new-workspace-project-picker-add-project").click();
+    await addProjectFlowInput(page).fill(projectPickerFixture.fuzzyQuery);
+    await expect(addProjectFlow(page)).toContainText(projectPickerFixture.projectName, {
+      timeout: 30_000,
+    });
+    await addProjectFlowSubmit(page).click();
+
+    const projectId = await expectOpenedProject(page, projectPickerFixture.projectName);
+    projectPickerFixture.rememberProjectId(projectId);
+    await expectNewWorkspaceDraft(page, "words for the added project");
+  });
+
   test("keyboard navigation keeps the selected row inside the visible results", async ({
     page,
   }) => {
-    const parentDirectory = await mkdtemp(path.join(homedir(), "paseo-e2e-scroll-"));
+    const parentDirectory = await mkdtemp(path.join(getE2EDaemonHome(), "paseo-e2e-scroll-"));
     const rowPath = (index: number) =>
       path.join(parentDirectory, `scroll-probe-${String(index).padStart(2, "0")}`);
     const rowName = (index: number) => path.basename(rowPath(index));
@@ -303,7 +330,7 @@ test.describe("Add project sheet", () => {
   test("Enter on a focused result adds that folder, not the one picked before", async ({
     page,
   }) => {
-    const parentDirectory = await mkdtemp(path.join(homedir(), "paseo-e2e-focus-"));
+    const parentDirectory = await mkdtemp(path.join(getE2EDaemonHome(), "paseo-e2e-focus-"));
     const firstPath = path.join(parentDirectory, "focus-probe-a");
     const secondPath = path.join(parentDirectory, "focus-probe-b");
     let projectId: string | null = null;
@@ -335,7 +362,7 @@ test.describe("Add project sheet", () => {
   test("Enter while a new search runs does not open a row from the previous search", async ({
     page,
   }) => {
-    const parentDirectory = await mkdtemp(path.join(homedir(), "paseo-e2e-stale-"));
+    const parentDirectory = await mkdtemp(path.join(getE2EDaemonHome(), "paseo-e2e-stale-"));
     try {
       await mkdir(path.join(parentDirectory, "stale-probe-a"));
       await gotoAppShell(page);
@@ -388,7 +415,7 @@ test.describe("Add project sheet", () => {
   test("a row picked during a search is not replaced by the answer's first row", async ({
     page,
   }) => {
-    const parentDirectory = await mkdtemp(path.join(homedir(), "paseo-e2e-dropped-pick-"));
+    const parentDirectory = await mkdtemp(path.join(getE2EDaemonHome(), "paseo-e2e-dropped-pick-"));
     try {
       await Promise.all([
         mkdir(path.join(parentDirectory, "previous-probe")),
@@ -415,7 +442,9 @@ test.describe("Add project sheet", () => {
   });
 
   test("Enter in Location while a new search runs keeps the current location", async ({ page }) => {
-    const parentDirectory = await mkdtemp(path.join(homedir(), "paseo-e2e-stale-location-"));
+    const parentDirectory = await mkdtemp(
+      path.join(getE2EDaemonHome(), "paseo-e2e-stale-location-"),
+    );
     try {
       await mkdir(path.join(parentDirectory, "stale-probe-a"));
       await gotoAppShell(page);

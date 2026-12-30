@@ -14,7 +14,7 @@ async function expectOneAskingDot(item: Locator): Promise<void> {
   const dot = item.getByTestId("sidebar-project-status-dot-needs_input");
   await expect(dot).toHaveCount(1, { timeout: 60_000 });
   await expect(dot).toHaveCSS("background-color", ASKING_DOT_PURPLE);
-  await expect(item).toHaveAttribute("aria-label", /Asking you: 1/);
+  await expect(item).toHaveAttribute("aria-label", /Needs you: 1/);
 }
 
 // The strip only appears with two or more projects, so every test seeds two.

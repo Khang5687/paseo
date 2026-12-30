@@ -5,9 +5,8 @@
     "packages/app/src/components/sidebar/phone/internal/floating-controls.browser.test.tsx"
   ],
   "e2e": [
-    "packages/app/e2e/browser/plugin-sidebar-items.spec.ts",
-    "packages/app/e2e/browser/sidebar-nav-settings.spec.ts",
-    "packages/app/e2e/browser/sidebar-settings-places.spec.ts",
-    "packages/app/e2e/browser/usage-modal.spec.ts"
+    "packages/app/e2e/browser/plugin-workspace-surfaces.spec.ts",
+    "packages/app/e2e/browser/sidebar-chrome-navigation.spec.ts",
+    "packages/app/e2e/browser/usage.spec.ts"
   ]
 }

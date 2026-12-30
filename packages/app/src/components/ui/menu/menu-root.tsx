@@ -22,6 +22,7 @@ import {
   useMenuState,
   type MenuCompactMode,
 } from "./menu-context";
+import type { Rect } from "../anchor";
 import { isWeb } from "@/constants/platform";
 
 /**
@@ -36,14 +37,29 @@ export function MenuRoot({
   defaultOpen,
   onOpenChange,
   compactMode,
+  startsInField,
+  triggerRef,
+  anchorRect,
   children,
 }: PropsWithChildren<{
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   compactMode?: MenuCompactMode;
+  /** Opens with the cursor in one of its own fields, so the keyboard stays up. */
+  startsInField?: boolean;
+  triggerRef?: React.RefObject<View | null>;
+  anchorRect?: Rect | null;
 }>): ReactElement {
-  const value = useMenuState({ open, defaultOpen, onOpenChange, compactMode });
+  const value = useMenuState({
+    open,
+    defaultOpen,
+    onOpenChange,
+    compactMode,
+    startsInField,
+    triggerRef,
+    anchorRect,
+  });
   return <MenuContextProvider value={value}>{children}</MenuContextProvider>;
 }
 
@@ -58,6 +74,8 @@ type TriggerStyleProp = StyleProp<ViewStyle> | ((state: MenuTriggerState) => Sty
 export interface MenuTriggerProps extends Omit<PressableProps, "style" | "children"> {
   style?: TriggerStyleProp;
   children: ReactNode | ((state: MenuTriggerState) => ReactNode);
+  /** Asked at each press. A press it refuses does nothing. */
+  allowsPress?: (event: GestureResponderEvent) => boolean;
 }
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
@@ -88,10 +106,12 @@ export function useMenuTrigger({
   ref,
   disabled = false,
   onPress,
+  allowsPress,
 }: {
   ref?: Ref<View>;
   disabled?: boolean;
   onPress?: PressableProps["onPress"];
+  allowsPress?: MenuTriggerProps["allowsPress"];
 } = {}): MenuTriggerBinding {
   const ctx = useMenuContext("MenuTrigger");
   const { triggerRef, open, setOpen } = ctx;
@@ -104,55 +124,86 @@ export function useMenuTrigger({
   );
   const handlePress = useCallback(
     (event: GestureResponderEvent) => {
-      if (disabled) return;
+      if (disabled || allowsPress?.(event) === false) return;
       onPress?.(event);
       setOpen(!open);
     },
-    [disabled, onPress, open, setOpen],
+    [allowsPress, disabled, onPress, open, setOpen],
   );
   const webProps = useMemo(() => (isWeb ? ({ "aria-expanded": open } as const) : null), [open]);
   return { ref: handleRef, onPress: handlePress, open, webProps };
 }
 
+export interface MenuTriggerButtonProps extends MenuTriggerProps {
+  open: boolean;
+}
+
+/**
+ * Trigger button shared by `MenuTrigger` (inside a mounted `MenuRoot`) and lazy menus that keep
+ * their trigger mounted while `MenuRoot` mounts only when opened.
+ */
+export const MenuTriggerButton = forwardRef<View, MenuTriggerButtonProps>(
+  function MenuTriggerButton(
+    { children, disabled, style, accessibilityState, onPress, open, ...props },
+    forwardedRef,
+  ): ReactElement {
+    const pressableStyle = useCallback(
+      ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => {
+        if (typeof style === "function") {
+          return style({ pressed, hovered, open });
+        }
+        return style;
+      },
+      [style, open],
+    );
+
+    const renderChildren = useCallback(
+      ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => {
+        const state: MenuTriggerState = { pressed, hovered, open };
+        return typeof children === "function" ? children(state) : children;
+      },
+      [children, open],
+    );
+    const resolvedAccessibilityState = useMemo(
+      () => ({ ...accessibilityState, disabled: Boolean(disabled), expanded: open }),
+      [accessibilityState, open, disabled],
+    );
+    const webProps = useMemo(() => (isWeb ? ({ "aria-expanded": open } as const) : null), [open]);
+
+    return (
+      <Pressable
+        {...props}
+        {...webProps}
+        ref={forwardedRef}
+        collapsable={false}
+        disabled={disabled}
+        accessibilityState={resolvedAccessibilityState}
+        onPress={onPress}
+        style={pressableStyle}
+      >
+        {renderChildren}
+      </Pressable>
+    );
+  },
+);
+
 export const MenuTrigger = forwardRef<View, MenuTriggerProps>(function MenuTrigger(
-  { children, disabled, style, accessibilityState, onPress, ...props },
+  { disabled, onPress, allowsPress, ...props },
   forwardedRef,
 ): ReactElement {
-  const trigger = useMenuTrigger({ ref: forwardedRef, disabled: Boolean(disabled), onPress });
-  const pressableStyle = useCallback(
-    ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => {
-      if (typeof style === "function") {
-        return style({ pressed, hovered, open: trigger.open });
-      }
-      return style;
-    },
-    [style, trigger.open],
-  );
-
-  const renderChildren = useCallback(
-    ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => {
-      const state: MenuTriggerState = { pressed, hovered, open: trigger.open };
-      return typeof children === "function" ? children(state) : children;
-    },
-    [children, trigger.open],
-  );
-  const resolvedAccessibilityState = useMemo(
-    () => ({ ...accessibilityState, disabled: Boolean(disabled), expanded: trigger.open }),
-    [accessibilityState, trigger.open, disabled],
-  );
-
+  const trigger = useMenuTrigger({
+    ref: forwardedRef,
+    disabled: Boolean(disabled),
+    onPress,
+    allowsPress,
+  });
   return (
-    <Pressable
+    <MenuTriggerButton
       {...props}
-      {...trigger.webProps}
       ref={trigger.ref}
-      collapsable={false}
       disabled={disabled}
-      accessibilityState={resolvedAccessibilityState}
       onPress={trigger.onPress}
-      style={pressableStyle}
-    >
-      {renderChildren}
-    </Pressable>
+      open={trigger.open}
+    />
   );
 });

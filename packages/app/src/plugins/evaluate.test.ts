@@ -129,11 +129,13 @@ describe("evaluatePluginClientBundle", () => {
           plugin.addAttachmentSource({ id: "issues", title: "Issues", icon: "Blocks", pickerTitle: "Attach issue", searchPlaceholder: "Search", search: { name: "issues.search", input: {}, output: {} } }),
           plugin.addTheme({ id: "night", name: "Night", appearance: "dark", colors: { background: "#000", foreground: "#fff", raised: "#111", control: "#222", border: "#333", mutedForeground: "#aaa", ring: "#555" } }),
           plugin.addChatFooterItem({ id: "footer", Component }),
+          plugin.addCodeBlockRenderer({ id: "table", languages: ["csv"], render() { return null; } }),
           plugin.addTimelineTransformer({ id: "transformer", query: { itemType: "tool_call" }, transform() { return { items: [] }; } }),
           plugin.addTimelineRenderer({ kind: "card", version: 1, schema, Component }),
           plugin.onNotificationOpen(function handleOpen() {}),
           plugin.addSidebarView({ id: "view", title: "View", Component }),
           plugin.sidebarView.subscribe(function handleViewChange() {}),
+          plugin.addMarkdownMatcher({ id: "issue", pattern: /\\bENG-\\d+\\b/, onPress() {} }),
         ];
       `),
       {
@@ -165,10 +167,12 @@ describe("evaluatePluginClientBundle", () => {
         plugin.attachmentSources,
         plugin.themes,
         plugin.chatFooterItems,
+        plugin.codeBlockRenderers,
         plugin.timelineTransformers,
         plugin.timelineRenderers,
         plugin.notificationOpenHandlers,
         plugin.sidebarViews,
+        plugin.markdownMatchers,
       ].every((items) => items.length === 1),
     ).toBe(true);
     expect(pillCount).toBe(1);
@@ -190,20 +194,90 @@ describe("evaluatePluginClientBundle", () => {
         plugin.attachmentSources,
         plugin.themes,
         plugin.chatFooterItems,
+        plugin.codeBlockRenderers,
         plugin.timelineTransformers,
         plugin.timelineRenderers,
         plugin.notificationOpenHandlers,
         plugin.sidebarViews,
+        plugin.markdownMatchers,
       ].every((items) => items.length === 0),
     ).toBe(true);
     expect(pillCount).toBe(0);
     Reflect.deleteProperty(globalThis, "__pluginRemovals");
   });
 
-  it.each(["tool_call", "notification"])("collects %s transformers and renderers", (itemType) => {
+  const matcher = (fields: string) => bundle(`plugin.addMarkdownMatcher({ ${fields} });`);
+  const validPattern = `id: "issue", pattern: /\\bENG-\\d+\\b/, onPress() {}`;
+
+  it("compiles Markdown matchers and removes them on cleanup", async () => {
     const plugin = evaluatePluginClientBundle(
-      "reports",
-      bundle(`
+      "matchers",
+      matcher(`${validPattern}, style: { color: "statusWarning", underline: true }`),
+    );
+    expect(plugin.markdownMatchers).toMatchObject([
+      { id: "issue", style: { color: "statusWarning", underline: true } },
+    ]);
+    expect(plugin.markdownMatchers[0]?.pattern.matchesText("ENG-12")).toBe(true);
+    await plugin.cleanup();
+    expect(plugin.markdownMatchers).toEqual([]);
+  });
+
+  it.each(["", "null", `"issue"`])(
+    "says what addMarkdownMatcher takes when it is called with (%s)",
+    (contribution) => {
+      expect(() =>
+        evaluatePluginClientBundle(
+          "matchers",
+          bundle(`plugin.addMarkdownMatcher(${contribution});`),
+        ),
+      ).toThrow("addMarkdownMatcher takes { id, pattern, onPress }");
+    },
+  );
+
+  it.each([
+    [`id: "Issue", pattern: /ENG/, onPress() {}`, "Invalid Markdown matcher id: Issue"],
+    [`id: "issue", pattern: /ENG/`, 'Markdown matcher "issue" has no onPress'],
+    [
+      `id: "issue", pattern: "ENG", onPress() {}`,
+      'Markdown matcher "issue": pattern must be a RegExp',
+    ],
+    [`id: "issue", pattern: /ENG.*/, onPress() {}`, 'Markdown matcher "issue": '],
+    [`id: "issue", pattern: /\\d+-[A-Z]+/, onPress() {}`, 'Markdown matcher "issue": '],
+    [`${validPattern}, style: "bold"`, 'Markdown matcher "issue": style must be an object'],
+    [
+      `${validPattern}, style: { color: "#ff0000" }`,
+      'Markdown matcher "issue": style.color must be a theme color name',
+    ],
+    [
+      `${validPattern}, style: { backgroundColor: "toString" }`,
+      'Markdown matcher "issue": style.backgroundColor must be a theme color name',
+    ],
+    [
+      `${validPattern}, style: { underline: "yes" }`,
+      'Markdown matcher "issue": style.underline must be a boolean',
+    ],
+  ])("rejects the Markdown matcher { %s }", (fields, message) => {
+    expect(() => evaluatePluginClientBundle("matchers", matcher(fields))).toThrow(message);
+  });
+
+  it("rejects a duplicate Markdown matcher id", () => {
+    expect(() =>
+      evaluatePluginClientBundle(
+        "matchers",
+        bundle(`
+          plugin.addMarkdownMatcher({ ${validPattern} });
+          plugin.addMarkdownMatcher({ ${validPattern} });
+        `),
+      ),
+    ).toThrow("Duplicate Markdown matcher: issue");
+  });
+
+  it.each(["tool_call", "notification", "provider_switch"])(
+    "collects %s transformers and renderers",
+    (itemType) => {
+      const plugin = evaluatePluginClientBundle(
+        "reports",
+        bundle(`
         function Card() { return null; }
         const schema = { safeParse(value) { return { success: true, data: value }; } };
         plugin.addTimelineTransformer({
@@ -218,15 +292,16 @@ describe("evaluatePluginClientBundle", () => {
           Component: Card,
         });
       `),
-    );
+      );
 
-    expect(plugin.timelineTransformers.map(({ id, query }) => ({ id, query }))).toEqual([
-      { id: "test-report", query: { itemType } },
-    ]);
-    expect(plugin.timelineRenderers.map(({ kind, version }) => ({ kind, version }))).toEqual([
-      { kind: "test-report", version: 1 },
-    ]);
-  });
+      expect(plugin.timelineTransformers.map(({ id, query }) => ({ id, query }))).toEqual([
+        { id: "test-report", query: { itemType } },
+      ]);
+      expect(plugin.timelineRenderers.map(({ kind, version }) => ({ kind, version }))).toEqual([
+        { kind: "test-report", version: 1 },
+      ]);
+    },
+  );
 
   it("warns and skips only the timeline transformer with an unknown item type", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -374,10 +449,14 @@ describe("evaluatePluginClientBundle", () => {
         function Item() { return null; }
         function useLate() { return 2; }
         plugin.addNeedsYouItem({ id: "tasks", title: " Tasks ", icon: "Blocks", useCount: useLate, Component: Item });
+        plugin.addNeedsYouItem({ id: "sends", title: "Sends", icon: "Blocks", everyHost: true, useCount: useLate, Component: Item });
       `),
     );
-    expect(plugin.needsYouItems?.map(({ id, title }) => ({ id, title }))).toEqual([
-      { id: "tasks", title: "Tasks" },
+    expect(
+      plugin.needsYouItems?.map(({ id, title, everyHost }) => ({ id, title, everyHost })),
+    ).toEqual([
+      { id: "tasks", title: "Tasks", everyHost: false },
+      { id: "sends", title: "Sends", everyHost: true },
     ]);
     expect(plugin.needsYouItems?.[0]?.useCount({} as never)).toBe(2);
 
@@ -390,6 +469,53 @@ describe("evaluatePluginClientBundle", () => {
         `),
       ),
     ).toThrow("Needs you item tasks has no useCount");
+  });
+
+  it("collects needs you links and rejects one that cannot open or note anything", () => {
+    const link = (fields: string) =>
+      evaluatePluginClientBundle("example", bundle(`plugin.addNeedsYouLink({ ${fields} });`));
+    const plugin = link(
+      `id: "sends", title: " Sends ", icon: "Send", screenId: "sends", everyHost: true, useNote: () => "2 scheduled"`,
+    );
+    expect(plugin.needsYouLinks).toMatchObject([
+      { id: "sends", title: "Sends", screenId: "sends", everyHost: true },
+    ]);
+    expect(plugin.needsYouLinks?.[0]?.useNote?.({} as never)).toBe("2 scheduled");
+    expect(plugin.needsYouItems).toEqual([]);
+
+    expect(() => link(`id: "sends", title: "Sends", icon: "Send", screenId: ""`)).toThrow(
+      "needs you link screen id",
+    );
+    expect(() =>
+      link(`id: "sends", title: "Sends", icon: "Send", screenId: "sends", useNote: "2"`),
+    ).toThrow("Needs you link sends useNote is not a function");
+  });
+
+  it("collects composer cards and rejects duplicate and malformed ones", () => {
+    const plugin = evaluatePluginClientBundle(
+      "example",
+      bundle(`
+        function Card() { return null; }
+        plugin.addComposerCard({ id: "review", Component: Card });
+      `),
+    );
+    expect(plugin.composerCards?.map(({ id }) => id)).toEqual(["review"]);
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`
+          function Card() { return null; }
+          plugin.addComposerCard({ id: "review", Component: Card });
+          plugin.addComposerCard({ id: "review", Component: Card });
+        `),
+      ),
+    ).toThrow("Duplicate composer card: review");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`plugin.addComposerCard({ id: "review", Component: "card" });`),
+      ),
+    ).toThrow("Composer card review is not a component");
   });
 
   it("collects project rail items and rejects duplicate and malformed ones", () => {
@@ -450,10 +576,14 @@ describe("evaluatePluginClientBundle", () => {
         const remove = plugin.addComposerPillItem({ id: "inbox", title: " Inbox ", Component: Item });
         remove();
         plugin.addComposerPillItem({ id: "inbox", title: " Inbox ", Component: Item });
+        plugin.addComposerPillItem({ id: "sends", title: "Sends", asksUser: true, Component: Item });
       `),
     );
-    expect(plugin.composerPillItems.map(({ id, title }) => ({ id, title }))).toEqual([
-      { id: "inbox", title: "Inbox" },
+    expect(
+      plugin.composerPillItems.map(({ id, title, asksUser }) => ({ id, title, asksUser })),
+    ).toEqual([
+      { id: "inbox", title: "Inbox", asksUser: false },
+      { id: "sends", title: "Sends", asksUser: true },
     ]);
 
     const item = (fields: string) =>
@@ -1780,5 +1910,59 @@ describe("actions and keybindings", () => {
         `),
       ),
     ).toThrow("Duplicate chat footer item: dup");
+  });
+});
+
+describe("code block renderer registration", () => {
+  it("registers a code block renderer with its own copy of the fence languages", () => {
+    const plugin = evaluatePluginClientBundle(
+      "tables",
+      bundle(`
+        const languages = ["CSV", "tsv"];
+        plugin.addCodeBlockRenderer({ id: "table", languages, render() { return null; } });
+        languages.push("json");
+      `),
+    );
+    expect(plugin.codeBlockRenderers).toEqual([
+      { id: "table", languages: ["CSV", "tsv"], render: expect.any(Function) },
+    ]);
+  });
+
+  const NEEDS_LANGUAGES = "Code block renderer table needs languages";
+  it.each([
+    [`id: "Table", languages: ["csv"], render`, "Invalid code block renderer id: Table"],
+    [`id: " ", languages: ["csv"], render`, "Invalid code block renderer id"],
+    [`id: "table", render`, NEEDS_LANGUAGES],
+    [`id: "table", languages: "csv", render`, NEEDS_LANGUAGES],
+    [`id: "table", languages: [], render`, NEEDS_LANGUAGES],
+    [`id: "table", languages: ["csv", ""], render`, NEEDS_LANGUAGES],
+    [`id: "table", languages: ["   "], render`, NEEDS_LANGUAGES],
+    [`id: "table", languages: [1], render`, NEEDS_LANGUAGES],
+    [`id: "table", languages: Array(1), render`, NEEDS_LANGUAGES],
+    [`id: "table", languages: ["csv", , "tsv"], render`, NEEDS_LANGUAGES],
+    [`id: "table", languages: ["csv"]`, "Code block renderer table has no render function"],
+    [
+      `id: "table", languages: ["csv"], render: "table"`,
+      "Code block renderer table has no render function",
+    ],
+  ])("rejects a malformed code block renderer: %s", (fields, message) => {
+    expect(() =>
+      evaluatePluginClientBundle(
+        "tables",
+        bundle(`function render() { return null; } plugin.addCodeBlockRenderer({ ${fields} });`),
+      ),
+    ).toThrow(message);
+  });
+
+  it("rejects a code block renderer id until the one holding it is removed", () => {
+    const register = `plugin.addCodeBlockRenderer({ id: "table", languages: ["csv"], render() { return null; } })`;
+    expect(() => evaluatePluginClientBundle("tables", bundle(`${register}; ${register};`))).toThrow(
+      "Duplicate code block renderer: table",
+    );
+    const plugin = evaluatePluginClientBundle(
+      "tables",
+      bundle(`const remove = ${register}; remove(); ${register};`),
+    );
+    expect(plugin.codeBlockRenderers.map((renderer) => renderer.id)).toEqual(["table"]);
   });
 });

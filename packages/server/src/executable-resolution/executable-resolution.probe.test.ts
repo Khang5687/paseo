@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -12,7 +13,9 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { setProcessSpawnBackend } from "@getpaseo/plugin/internal/process-backend";
 import { isPlatform } from "../test-utils/platform.js";
+import { createProcessLauncher } from "../process-launcher/index.js";
 import { probeExecutable } from "./executable-resolution.js";
 
 const timeoutMs = 1000;
@@ -177,6 +180,38 @@ describe("probeExecutable", () => {
         const pid = Number(readFileSync(pidFile, "utf8"));
         expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
       }
+    },
+  );
+
+  test("a launcher that gets no answer in time does not make the executable missing", async () => {
+    setProcessSpawnBackend({
+      ...createProcessLauncher({ mode: "direct" }),
+      execFile: async () => {
+        throw Object.assign(new Error("no stdio sockets"), { code: "ETIMEDOUT" });
+      },
+    });
+    try {
+      await expect(probeExecutable("/bin/sh", timeoutMs)).resolves.toBe(true);
+    } finally {
+      setProcessSpawnBackend(null);
+    }
+  });
+
+  test.skipIf(isPlatform("win32"))(
+    "checks the executable on disk when the version probe runs out of descriptors",
+    () => {
+      // Limit only the child so the test cannot exhaust the runner's descriptors.
+      const descriptorLimit = "128";
+      execFileSync("/bin/sh", [
+        "-c",
+        `ulimit -n ${descriptorLimit} && exec "$@"`,
+        "probe",
+        process.execPath,
+        "--import",
+        "tsx",
+        path.join(import.meta.dirname, "test-utils/probe-emfile.ts"),
+        descriptorLimit,
+      ]);
     },
   );
 });

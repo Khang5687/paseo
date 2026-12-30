@@ -125,8 +125,7 @@ function modelVariantKey(input: Omit<BuildDiffDocumentModelInput, "reuseFrom">):
     input.viewportWidth,
     typographyKey(input.typography),
     paletteKey(input.palette),
-    input.labels.binary,
-    input.labels.tooLarge,
+    input.labels,
   ]);
 }
 

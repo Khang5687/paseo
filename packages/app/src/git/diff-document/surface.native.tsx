@@ -1,4 +1,10 @@
-import { Canvas, Group, Picture, type SkPicture } from "@shopify/react-native-skia";
+import {
+  Canvas,
+  Group,
+  Picture,
+  SkiaPictureView,
+  type SkPicture,
+} from "@shopify/react-native-skia";
 import {
   useCallback,
   useEffect,
@@ -34,6 +40,7 @@ import { useKeyboardShift } from "@/keyboard/shift";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 import { DocumentFileHeader } from "./document-file-header";
+import { diffStatusLabels } from "./status-labels";
 import {
   diffInteractionWindowTop,
   diffMaterializationWindow,
@@ -53,8 +60,10 @@ import {
   buildDiffDocumentModel,
   captureScrollAnchor,
   resolveRelayoutScrollTop,
+  resolveScrollTarget,
   retainReusableModels,
   shouldApplyRelayoutScroll,
+  type DiffScrollTarget,
 } from "./model";
 import {
   buildNativeCanvasSlabs,
@@ -78,6 +87,7 @@ import {
   type NativeTextLayout,
   type NativeHeaderTextLayout,
 } from "./text.native";
+import { useDiffFocusRequest } from "./use-focus-request";
 import type {
   DiffDocumentModel,
   DiffFileSection,
@@ -103,14 +113,21 @@ export function DiffSurface(props: DiffSurfaceProps) {
     dependencies: readonly unknown[];
     models: ReturnType<typeof buildDiffDocumentModel>[];
   } | null>(null);
-  const consumedFocusRef = useRef<string | null>(null);
   const externalScrollStateRef = props.scrollStateRef;
-  const pendingScrollRestoreRef = useRef<number | null>(
+  const scrollTargetRef = useRef<DiffScrollTarget | null>(
     externalScrollStateRef && externalScrollStateRef.current.verticalOffset > 0
-      ? externalScrollStateRef.current.verticalOffset
+      ? { offset: externalScrollStateRef.current.verticalOffset }
       : null,
   );
-  const scrollTop = useSharedValue(externalScrollStateRef?.current.verticalOffset ?? 0);
+  const releaseScrollTarget = useCallback(() => {
+    scrollTargetRef.current = null;
+  }, []);
+  // The view stays at the top while a saved offset waits for the files above it.
+  const scrollTop = useSharedValue(
+    props.files.some((file) => file.isArriving)
+      ? 0
+      : (externalScrollStateRef?.current.verticalOffset ?? 0),
+  );
   const syncScrollOffset = useCallback(
     (nextTop: number) => {
       if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = nextTop;
@@ -180,10 +197,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
       measureText: measurement,
       palette: props.palette,
       reviewActions,
-      labels: {
-        binary: t("workspace.git.diff.binaryFile"),
-        tooLarge: t("workspace.git.diff.tooLarge"),
-      },
+      labels: diffStatusLabels(t),
       materializationWindow: diffMaterializationWindow(fileWindowTop, viewport.height),
       materializationAnchor: previousModelRef.current
         ? captureScrollAnchor(previousModelRef.current, scrollTop.get())
@@ -265,9 +279,14 @@ export function DiffSurface(props: DiffSurfaceProps) {
     [fileWindowTop, model.files, viewport.height],
   );
 
-  const scrollHandler = useAnimatedScrollHandler((event) => {
-    scrollTop.value = event.contentOffset.y;
-    scheduleOnRN(syncScrollOffset, event.contentOffset.y);
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollTop.value = event.contentOffset.y;
+      scheduleOnRN(syncScrollOffset, event.contentOffset.y);
+    },
+    onBeginDrag: () => {
+      scheduleOnRN(releaseScrollTarget);
+    },
   });
 
   const layout = useCallback((event: LayoutChangeEvent) => {
@@ -277,16 +296,19 @@ export function DiffSurface(props: DiffSurfaceProps) {
   const contentInsetBottom = props.contentInsetBottom ?? 0;
   useLayoutEffect(() => {
     const previous = previousModelRef.current;
-    const pendingRestore = pendingScrollRestoreRef.current;
-    if (pendingRestore !== null && model.height > 0 && viewport.width > 0) {
-      const target = Math.min(
-        pendingRestore,
+    const target =
+      scrollTargetRef.current && model.height > 0 && viewport.width > 0
+        ? resolveScrollTarget(model, scrollTargetRef.current)
+        : null;
+    if (target) {
+      const nextScrollTop = Math.min(
+        target.scrollTop,
         maxDiffScrollTop(model.height, viewport.height, contentInsetBottom),
       );
-      scrollTop.value = target;
-      scrollRef.current?.scrollTo({ y: target, animated: false });
-      syncScrollOffset(target);
-      pendingScrollRestoreRef.current = null;
+      scrollTop.value = nextScrollTop;
+      scrollRef.current?.scrollTo({ y: nextScrollTop, animated: false });
+      syncScrollOffset(nextScrollTop);
+      if (target.isSettled) scrollTargetRef.current = null;
     } else if (previous && previous !== model) {
       const nextScrollTop = resolveRelayoutScrollTop(previous, model, scrollTop.value);
       if (shouldApplyRelayoutScroll(scrollTop.value, nextScrollTop)) {
@@ -306,28 +328,26 @@ export function DiffSurface(props: DiffSurfaceProps) {
     syncHorizontalOffsets(retained);
   }, [horizontalOffsets, props.files, syncHorizontalOffsets]);
 
-  const mode = props.mode;
-  const editing = mode.kind === "working" && Boolean(mode.reviewActions?.editor);
+  const editing = props.mode.kind === "working" && Boolean(props.mode.reviewActions?.editor);
   const revealEditor = useRevealReviewEditor({ rootRef, scrollRef, scrollTop, editing });
-  const collapsedFilePaths = props.collapsedFilePaths;
-  const onToggleFile = props.onToggleFile;
-  useEffect(() => {
-    if (mode.kind !== "working") return;
-    const focusPath = mode.focusPath;
-    if (!focusPath) return;
-    const requestKey = `${mode.focusRequestId ?? "initial"}:${focusPath}`;
-    if (consumedFocusRef.current === requestKey) return;
-    if (collapsedFilePaths.has(focusPath)) onToggleFile(focusPath);
-    const file = model.files.find((entry) => entry.path === focusPath);
-    if (file) {
-      pendingScrollRestoreRef.current = null;
+  const isArriving = props.files.some((file) => file.isArriving);
+  const scrollToFile = useCallback(
+    (file: DiffFileSection) => {
+      scrollTargetRef.current = isArriving ? { path: file.path } : null;
       scrollTop.value = file.top;
       scrollRef.current?.scrollTo({ y: file.top, animated: false });
       syncScrollOffset(file.top);
-      consumedFocusRef.current = requestKey;
-      mode.onFocusConsumed?.(requestKey);
-    }
-  }, [collapsedFilePaths, mode, model.files, onToggleFile, scrollTop, syncScrollOffset]);
+      return true;
+    },
+    [isArriving, scrollTop, syncScrollOffset],
+  );
+  useDiffFocusRequest({
+    mode: props.mode,
+    files: model.files,
+    collapsedFilePaths: props.collapsedFilePaths,
+    onToggleFile: props.onToggleFile,
+    scrollToFile,
+  });
   const contentStyle = useMemo(
     () => ({
       minHeight: Math.max(model.height, viewport.height) + contentInsetBottom,
@@ -533,9 +553,7 @@ function NativeCanvasFileHeader({
   if (headerHeight === 0) return null;
   return (
     <Animated.View style={[style, stickyStyle]}>
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Picture picture={picture} />
-      </Canvas>
+      <StillPicture picture={picture} />
       <DocumentFileHeader
         file={file}
         selectedPath={selectedPath}
@@ -760,9 +778,7 @@ function NativeCanvasSlabView({
   const splitClipWidth = columnWidth - file.gutterWidth - CODE_LEFT_PADDING;
   return (
     <View pointerEvents="none" style={style} testID={`git-diff-canvas-${slab.key}`}>
-      <Canvas style={StyleSheet.absoluteFill}>
-        <Picture picture={pictures.fixed} />
-      </Canvas>
+      <StillPicture picture={pictures.fixed} />
       <NativeSlabCode
         picture={pictures.content.unified}
         path={slab.path}
@@ -794,10 +810,23 @@ function NativeCanvasSlabView({
           />
         </>
       ) : null}
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Picture picture={pictures.gutter} />
-      </Canvas>
+      <StillPicture picture={pictures.gutter} />
     </View>
+  );
+}
+
+// What a Canvas asks for by default. The view passes it on, but its types leave it out.
+const STILL_VIEW = { colorSpace: "p3" };
+
+/** A drawing that never moves. A Canvas would keep a list of drawing commands for it as well. */
+function StillPicture({ picture }: { picture: SkPicture }) {
+  return (
+    <SkiaPictureView
+      {...STILL_VIEW}
+      pointerEvents="none"
+      style={StyleSheet.absoluteFill}
+      picture={picture}
+    />
   );
 }
 
@@ -834,13 +863,19 @@ function NativeSlabCode({
     }),
     [clipWidth, clipX, height],
   );
+  const drawing = useMemo(
+    () => (
+      <Group transform={pictureTransform}>
+        <Picture picture={picture} />
+      </Group>
+    ),
+    [picture, pictureTransform],
+  );
   if (clipWidth <= 0 || height <= 0) return null;
   return (
     <View pointerEvents="none" style={clipStyle}>
       <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Group transform={pictureTransform}>
-          <Picture picture={picture} />
-        </Group>
+        {drawing}
       </Canvas>
     </View>
   );

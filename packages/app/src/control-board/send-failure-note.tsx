@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { BOARD } from "./board-colors";
 import { Lamp } from "./parts";
 import type { SendFailure } from "./place-store";
+import { boardText } from "./text-size";
 
 /** On the card of a chat the last SEND did not reach: his answers are safe, and why it failed. */
 export function SendFailureNote({
@@ -28,7 +29,7 @@ export function SendFailureNote({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   note: {
     flexDirection: "row",
     gap: 10,
@@ -49,13 +50,13 @@ const styles = StyleSheet.create({
   },
   title: {
     color: BOARD.text,
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 20),
     fontWeight: "600",
   },
   reason: {
     color: BOARD.red,
-    fontSize: 14,
-    lineHeight: 19,
+    fontSize: boardText(theme, 14),
+    lineHeight: boardText(theme, 19),
   },
-});
+}));

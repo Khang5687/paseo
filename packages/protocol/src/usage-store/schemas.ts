@@ -230,6 +230,47 @@ export const UsageStoreSourceSchema = z.object({
 });
 export type UsageStoreSource = z.infer<typeof UsageStoreSourceSchema>;
 
+/** A stretch of time in which one login's week limit rose by at least one point (1%). */
+export const UsageStoreLimitStepSchema = z.object({
+  startMs: z.number(),
+  endMs: z.number(),
+  /**
+   * List-price dollars the login spent on the limit's models in the stretch; null when the store
+   * holds no such request, so whatever raised the limit was not recorded.
+   */
+  costUsd: z.number().nullable(),
+  /** How far the limit rose, in points; at least 1. */
+  points: z.number(),
+  /** Share of the limit left at the end. */
+  leftPct: z.number(),
+  /** Finished agent runs on the limit's models at work at once, of all logins; the stretch's mean. */
+  agents: z.number(),
+});
+export type UsageStoreLimitStep = z.infer<typeof UsageStoreLimitStepSchema>;
+
+/** What one login's week limit bought, oldest step first, over the last 14 days. */
+export const UsageStoreLimitLoginSchema = z.object({
+  /** The store's account label. */
+  account: z.string(),
+  /** "Max 20x"; empty when the store does not know it. */
+  plan: z.string(),
+  steps: z.array(UsageStoreLimitStepSchema),
+});
+export type UsageStoreLimitLogin = z.infer<typeof UsageStoreLimitLoginSchema>;
+
+/** One week limit, login by login. */
+export const UsageStoreLimitValueSchema = z.object({
+  /** `fable` is the Claude plan's own week limit for Fable; `claude` counts every Claude model. */
+  limit: z.enum(["claude", "fable", "chatgpt"]),
+  /** Always empty; daemons without `logins` sent all logins added up, which says nothing. */
+  steps: z.array(UsageStoreLimitStepSchema),
+  /** Empty when the store does not say which login paid for any request of this plan. */
+  logins: z.array(UsageStoreLimitLoginSchema).optional(),
+  /** Dollars on the limit's models per hour that no login with readings can be charged for. */
+  unknownLogin: z.array(z.object({ hourMs: z.number(), costUsd: z.number() })).optional(),
+});
+export type UsageStoreLimitValue = z.infer<typeof UsageStoreLimitValueSchema>;
+
 export const UsageStoreReportSchema = z.object({
   periods: z.object({
     today: UsageStoreBreakdownSchema,
@@ -256,6 +297,8 @@ export const UsageStoreReportSchema = z.object({
   sources: z.array(UsageStoreSourceSchema),
   /** Sent by daemons with `features.usageTaps`. */
   taps: UsageStoreTapsSchema.optional(),
+  /** One entry per week limit in the store. Absent from daemons that do not work it out. */
+  limitValue: z.array(UsageStoreLimitValueSchema).optional(),
 });
 export type UsageStoreReport = z.infer<typeof UsageStoreReportSchema>;
 

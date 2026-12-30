@@ -1,4 +1,4 @@
-import type pino from "pino";
+import type { DaemonCaller } from "../server/authorization/index.js";
 import type {
   OwnedSubscription,
   SessionDelivery,
@@ -40,7 +40,6 @@ import {
 import type { TerminalReplayMetadata } from "./terminal-replay.js";
 import type { TerminalSession } from "./terminal.js";
 import type { TerminalManager, TerminalsChangedEvent } from "./terminal-manager.js";
-import { TerminalRenameUnsupportedError } from "./terminal-rename-error.js";
 import { applyTerminalSize } from "./terminal-size-ownership.js";
 import {
   applyTerminalPalette,
@@ -88,7 +87,10 @@ type SnapshotSendResult =
   | { shouldContinue: false }
   | { shouldContinue: true; replay: TerminalReplayMetadata | null };
 
+import type pino from "pino";
+
 export interface TerminalSessionControllerOptions {
+  getCaller?: () => DaemonCaller | undefined;
   terminalManager: TerminalManager | null;
   emit: (msg: SessionOutboundMessage) => void;
   hasBinaryChannel: () => boolean;
@@ -97,6 +99,8 @@ export interface TerminalSessionControllerOptions {
   sessionLogger: pino.Logger;
   isScriptTerminal?: (terminal: TerminalSession) => boolean;
   subscribeTerminalMetadata?: (listener: () => void) => () => void;
+  isTerminalAllowed?: (terminal: { workspaceId?: string; cwd?: string }) => boolean;
+  isDirectoryAllowed?: (input: { workspaceId?: string; cwd?: string }) => boolean;
   listTerminalWorkspaceRefs?: () => Promise<readonly TerminalWorkspaceRef[]>;
   listTerminalWorkspaceRoots?: () => Promise<readonly string[]>;
   // Drives the snapshot catch-up fallback: a keeping-up client reports ~0 and
@@ -106,6 +110,10 @@ export interface TerminalSessionControllerOptions {
   // Bytes queued on the client transport but not yet sent, or null when the
   // transport exposes no backpressure signal (e.g. the multiplexed relay socket).
   getClientBufferedAmount?: (source: object) => number | null;
+  /** A client asked to close this terminal; called before it closes. */
+  onClosing?: (terminalId: string) => void;
+  /** A client typed into this terminal. */
+  onInput?: (terminalId: string, data: string) => void;
   /** Where Run logs go (`terminal.run_log.save`); null turns the request down. */
   runLogDir?: string | null;
 }
@@ -278,6 +286,7 @@ export class TerminalSessionController {
         if (!text) {
           return;
         }
+        this.options.onInput?.(activeStream.terminalId, text);
         terminal.send({ type: "input", data: text });
         return;
       }
@@ -382,6 +391,12 @@ export class TerminalSessionController {
         await subscription?.refresh?.catch(() => undefined);
       },
       `terminal-directory:${terminalSubscriptionKey(msg.cwd, msg.workspaceId)}`,
+      this.options.isDirectoryAllowed && (msg.cwd !== undefined || msg.workspaceId !== undefined)
+        ? {
+            allow: () =>
+              this.options.isDirectoryAllowed!({ cwd: msg.cwd, workspaceId: msg.workspaceId }),
+          }
+        : undefined,
     );
     subscription = {
       cwd: msg.cwd,
@@ -625,7 +640,10 @@ export class TerminalSessionController {
         throw new Error(`Workspace ${workspaceId} is not active or does not exist`);
       }
 
+      const caller = this.options.getCaller?.();
       const session = await this.terminalManager.createTerminal({
+        ...(caller ? { origin: { source: "client" as const, caller } } : {}),
+        id: msg.terminalId,
         cwd: msg.cwd,
         workspaceId,
         name: msg.name,
@@ -720,6 +738,7 @@ export class TerminalSessionController {
     try {
       const capture = await this.terminalManager.captureTerminal(msg.terminalId, {
         stripAnsi: true,
+        joinWrapped: true,
       });
       const path = await saveRunLog({
         dir,
@@ -767,12 +786,7 @@ export class TerminalSessionController {
         { err: error, terminalId: msg.terminalId },
         "Failed to rename terminal",
       );
-      respond(
-        false,
-        error instanceof TerminalRenameUnsupportedError
-          ? error.message
-          : "Unable to rename terminal",
-      );
+      respond(false, "Unable to rename terminal");
     }
   }
 
@@ -832,6 +846,9 @@ export class TerminalSessionController {
         await stream.snapshotTask;
       },
       `terminal-output:${msg.terminalId}`,
+      this.options.isTerminalAllowed
+        ? { allow: () => this.options.isTerminalAllowed!(session) }
+        : undefined,
     );
     // COMPAT(ownedSubscriptions): added in v0.8.0, remove after 2027-03-09 once client floor >= v0.8.0.
     if (!ownership.isModern(owner.source) && msg.restore?.size) {
@@ -899,11 +916,13 @@ export class TerminalSessionController {
       return;
     }
 
+    if (msg.message.type === "input") this.options.onInput?.(msg.terminalId, msg.message.data);
     session.send(msg.message);
   }
 
   private killTracked(terminalId: string, options?: { emitExit: boolean }): void {
     this.detachStream(terminalId, { emitExit: options?.emitExit ?? true });
+    this.options.onClosing?.(terminalId);
     this.terminalManager?.killTerminal(terminalId);
   }
 
@@ -912,6 +931,7 @@ export class TerminalSessionController {
     if (this.terminalManager) {
       try {
         this.detachStream(msg.terminalId, { emitExit: true });
+        this.options.onClosing?.(msg.terminalId);
         await this.terminalManager.killTerminalAndWait(msg.terminalId);
         success = true;
       } catch (error) {
@@ -964,6 +984,7 @@ export class TerminalSessionController {
         start: msg.start,
         end: msg.end,
         stripAnsi: msg.stripAnsi,
+        joinWrapped: msg.joinWrapped,
       });
       this.emit({
         type: "capture_terminal_response",

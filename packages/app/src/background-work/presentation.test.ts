@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, constantFrom, date, property } from "fast-check";
 import { expect, test } from "vitest";
 import {
   backgroundWorkCount,
@@ -6,6 +7,41 @@ import {
   listedBackgroundWork,
   tallyBackgroundWork,
 } from "./presentation";
+
+test("rule: a pull request the chat only watches is listed, and never counts as running", () => {
+  const day = date({
+    min: new Date("2026-01-01"),
+    max: new Date("2027-01-01"),
+    noInvalidDate: true,
+  });
+  assertProperty(
+    property(
+      array(constantFrom("shell", "watch"), { maxLength: 6 }),
+      array(day, { maxLength: 3 }),
+      (work, heartbeats) => {
+        const shells = work.filter((kind) => kind === "shell").length;
+        const watches = work.length - shells;
+        const runs = heartbeats.map((at) => at.toISOString()).toSorted();
+
+        const items = [
+          ...work.map((kind) => ({ kind, ...(kind === "watch" ? { idle: true } : {}) })),
+          ...runs.map((nextRunAt) => ({ kind: "heartbeat", nextRunAt, idle: true })),
+        ];
+        const listed = listedBackgroundWork(items);
+        const expected = { running: shells, scheduled: 0, idle: watches, nextRunAt: null };
+        const summary = {
+          count: items.length,
+          ...(shells === items.length ? {} : { runningCount: shells }),
+          ...(runs.length > 0 ? { heartbeatCount: runs.length, nextRunAt: runs[0] } : {}),
+        };
+        expect(tallyBackgroundWork(listed, summary)).toEqual(expected);
+        expect(listed).toHaveLength(work.length);
+        // The same before the list has come.
+        expect(tallyBackgroundWork(null, summary)).toEqual(expected);
+      },
+    ),
+  );
+});
 
 test("shows descriptions and commands once, with useful fallbacks", () => {
   expect(

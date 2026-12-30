@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { hermesVersion, readTree, treeHash } from "./fork-js-bundle.mjs";
-import { metroTmpDir } from "./fork-metro-cache.mjs";
+import { metroTmpDir, transformPackages } from "./fork-metro-cache.mjs";
 
 let dir;
 beforeEach(() => {
@@ -57,4 +57,67 @@ test("metroTmpDir changes with the Babel config, not with app code, and drops un
   utimesSync(first, lastWeek, lastWeek);
   assert.equal(metroTmpDir(root, base), second);
   assert.equal(existsSync(first), false);
+});
+
+test("transformPackages follows what a transformer needs, from where it is installed", () => {
+  const lock = (versions) => ({
+    packages: Object.fromEntries(
+      Object.entries(versions).map(([key, [version, dependencies]]) => [
+        `${key}`,
+        { version, dependencies },
+      ]),
+    ),
+  });
+  const packages = {
+    "node_modules/metro": ["1", { helper: "*" }],
+    "node_modules/helper": ["1"],
+    "node_modules/metro/node_modules/helper": ["2", { deep: "*" }],
+    "node_modules/deep": ["3"],
+    "node_modules/react": ["19", { other: "*" }],
+    "node_modules/other": ["1"],
+    "packages/app/node_modules/babel-preset-expo": ["57"],
+  };
+  const names = transformPackages(lock(packages)).map((one) => one.split(" ")[0]);
+  assert.deepEqual(names, [
+    "node_modules/deep@3",
+    "node_modules/metro@1",
+    "node_modules/metro/node_modules/helper@2",
+    "node_modules/react@19",
+    "packages/app/node_modules/babel-preset-expo@57",
+  ]);
+});
+
+test("metroTmpDir changes with a transformer or its patch, not with other packages", () => {
+  const base = path.join(dir, "cache");
+  mkdirSync(path.join(dir, "repo"));
+  const root = path.join(dir, "repo");
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  const lock = (metro, three) =>
+    write(
+      "repo/package-lock.json",
+      JSON.stringify({
+        packages: {
+          "node_modules/metro": { version: metro },
+          "node_modules/three": { version: three },
+        },
+      }),
+    );
+  const seen = [];
+  const add = () => seen.push(metroTmpDir(root, base));
+  lock("1", "1");
+  add();
+  lock("1", "2");
+  write("repo/patches/three+1.0.0.patch", "1");
+  write("repo/packages/app/package.json", JSON.stringify({ dependencies: { three: "2" } }));
+  metroTmpDir(root, base);
+  write("repo/packages/app/package.json", JSON.stringify({ scripts: { a: "1" } }));
+  add();
+  write("repo/patches/metro+1.0.0.patch", "1");
+  add();
+  write("repo/scripts/postinstall-patches.mjs", 'patchPrefix: "metro+"');
+  add();
+  lock("2", "2");
+  add();
+  assert.equal(seen[1], seen[0]);
+  assert.equal(new Set(seen).size, 4);
 });

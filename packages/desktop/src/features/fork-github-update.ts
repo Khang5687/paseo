@@ -16,12 +16,12 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import {
-  parseForkFeed,
-  resolveForkUpdate,
-  type ForkFeed,
-  type ForkFeedBuild,
-  type ForkUpdateChange,
+import log from "electron-log/main";
+import type {
+  ForkFeed,
+  ForkFeedBuild,
+  ForkUpdateChange,
+  ForkUpdateResolution,
 } from "@getpaseo/server/fork-updates";
 import {
   forkSmokeCommand,
@@ -50,6 +50,11 @@ const OUTPUT_TAIL_CHARS = 1_500;
 // macOS background priority (efficiency cores, throttled disk) for the background download's
 // unpack and checks.
 const MAC_LOW_PRIORITY = ["/usr/sbin/taskpolicy", "-b"];
+
+interface FeedAnswer {
+  feed: ForkFeed;
+  resolution: ForkUpdateResolution;
+}
 
 /** The feed's answer in the shape the app already reads from a build host. */
 export interface ForkGithubStatus {
@@ -132,7 +137,7 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
   const failedPath = path.join(dir, "update-failed.json");
   const swapPath = path.join(dir, "github-swap.sh");
 
-  let feed: ForkFeed | null = null;
+  let latest: FeedAnswer | null = null;
   let run: ForkUpdateRun = { status: "idle" };
   let prefetchRun: ForkPrefetchRun = { status: "idle" };
   let download: { buildId: string; promise: Promise<void> } | null = null;
@@ -148,17 +153,31 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
     ready: prefetchRun.status === "running" ? null : readReady(readyPath),
   });
 
-  const newestMacBuild = (): ForkFeedBuild | null =>
-    feed ? resolveForkUpdate(feed, { platform: "mac", sha: input.build.sha }).newest : null;
+  const newestMacBuild = (): ForkFeedBuild | null => latest?.resolution.newest ?? null;
 
-  async function fetchFeed(): Promise<ForkFeed | null> {
+  // It brings zod along, which the app must not load while it starts (desktop-startup.test.ts).
+  // A failure here is a broken app, not a missing network, so it gets its own line in the log.
+  const loadFeedReader = () =>
+    import("@getpaseo/server/fork-updates").catch((error: unknown) => {
+      log.error(
+        "[fork-update] The update code did not load; this app cannot update itself.",
+        error,
+      );
+      return null;
+    });
+
+  async function fetchFeed(): Promise<FeedAnswer | null> {
+    const reader = await loadFeedReader();
+    if (!reader) return null;
     try {
       const response = await fetchImpl(input.feedUrl, {
         signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
         headers: { accept: "application/json" },
       });
       if (!response.ok) return null;
-      return parseForkFeed(await response.text());
+      const feed = reader.parseForkFeed(await response.text());
+      const installed = { platform: "mac", sha: input.build.sha } as const;
+      return { feed, resolution: reader.resolveForkUpdate(feed, installed) };
     } catch {
       return null;
     }
@@ -278,26 +297,25 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
     rmSync(launchedPath, { force: true });
     rmSync(failedPath, { force: true });
     writeFileSync(swapPath, FORK_SWAP_SCRIPT, { mode: 0o755 });
-    const log = openSync(logPath, "w");
+    const swapLog = openSync(logPath, "w");
     try {
       const child = spawn(
         "/bin/bash",
         [swapPath, String(input.pid), ready.app, input.bundlePath, build.sha, build.id, dir],
-        { detached: true, stdio: ["ignore", log, log], env: input.env ?? process.env },
+        { detached: true, stdio: ["ignore", swapLog, swapLog], env: input.env ?? process.env },
       );
       child.unref();
     } finally {
-      closeSync(log);
+      closeSync(swapLog);
     }
     await input.quit();
   }
 
   return {
     async status(): Promise<ForkGithubStatus | null> {
-      const next = await fetchFeed();
-      if (next) feed = next;
-      if (!feed) return null;
-      const resolution = resolveForkUpdate(feed, { platform: "mac", sha: input.build.sha });
+      latest = (await fetchFeed()) ?? latest;
+      if (!latest) return null;
+      const { feed, resolution } = latest;
       const newest = resolution.newest;
       return {
         status: {

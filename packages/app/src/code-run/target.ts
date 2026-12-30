@@ -9,6 +9,8 @@ export interface FenceRunRequest {
 export interface FenceInfo {
   language: string | null;
   request: FenceRunRequest;
+  /** `tell=agent`: the box's switch "Tell the agent when it ends" starts on. */
+  tell: boolean;
 }
 
 /** `key=value`, `key="value with spaces"` or `key='value'`. */
@@ -25,14 +27,23 @@ export function parseFenceInfo(
   const info = [language, meta].filter(Boolean).join(" ").trim();
   const first = info.split(/\s+/)[0] ?? "";
   const request: FenceRunRequest = { host: null, cwd: null };
+  let tell = false;
   for (const match of info.matchAll(INFO_OPTION)) {
     const value = (match[2] ?? match[3] ?? match[4] ?? "").trim();
     if (value === "") continue;
     const key = match[1].toLowerCase();
     if (key === "host") request.host = value;
     else if (key === "cwd") request.cwd = value;
+    else if (key === "tell") tell = value.toLowerCase() === "agent";
   }
-  return { language: first !== "" && !first.includes("=") ? first : null, request };
+  return { language: first !== "" && !first.includes("=") ? first : null, request, tell };
+}
+
+const KNOWN_OPTION = /\b(?:host|cwd|tell)=/i;
+
+/** Cheap check before parsing: only a message that may hold one of the options splits on web. */
+export function mayHaveFenceOption(markdown: string): boolean {
+  return KNOWN_OPTION.test(markdown);
 }
 
 export function hasRunRequest(request: FenceRunRequest): boolean {

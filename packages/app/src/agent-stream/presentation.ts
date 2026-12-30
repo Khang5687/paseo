@@ -11,6 +11,7 @@ import {
 } from "@/tool-calls/detail-level/projection";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import { legacyAgentNotificationToolCall } from "@getpaseo/protocol/paseo-tool-presentation/index";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
   finalizeActiveThoughts,
@@ -31,11 +32,16 @@ interface PresentationInput {
   autoExpandReasoning?: boolean;
   /** User messages whose collapsed turn the reader opened. */
   expandedTurnHostIds: ReadonlySet<string>;
-  /** User messages whose turn ended with a tool call or group open and stays as it ran. */
-  unfoldedTurnHostIds?: ReadonlySet<string>;
+  /**
+   * Segment keys and call IDs of turns that are over but stay as they ran; see
+   * turn-collapse/disclosure.ts.
+   */
+  unfoldedCallIds?: ReadonlySet<string>;
   isTurnActive: boolean;
   activeTurnId?: string | null;
   hasPendingPermission?: boolean;
+  /** True when older rows exist above the loaded timeline. */
+  hasOlderHistory?: boolean;
 }
 
 export interface StreamPresentation extends ToolCallDetailProjection {
@@ -64,7 +70,7 @@ const NO_COLLAPSED_TURNS: StreamPresentation["turns"] = collapseTurns({
   tail: [],
   isLatestTurnOpen: false,
   expandedHostIds: NO_HOSTS,
-  unfoldedHostIds: NO_HOSTS,
+  unfoldedCallIds: NO_HOSTS,
   getGroupedCalls: () => undefined,
   previousSummaryRowsByHostId: new Map(),
 });
@@ -109,9 +115,9 @@ export function createStreamPresentation() {
     const cached = userMessageCache.get(item);
     if (cached) return cached;
 
-    // Show only the words of a spoken message (Voice mode or the message box mic).
-    const spokenWords = unwrapSpokenInput(item.text);
-    const projected = spokenWords === null ? item : { ...item, text: spokenWords };
+    // Show only the words of a spoken message (Voice mode or the message box mic) or a script's.
+    const words = unwrapSpokenInput(item.text) ?? unwrapScriptMessage(item.text);
+    const projected = words === null ? item : { ...item, text: words };
     userMessageCache.set(item, projected);
     return projected;
   }
@@ -140,8 +146,9 @@ export function createStreamPresentation() {
   let historyGroupHosts: ReadonlyMap<string, string> = new Map();
   let collapsedSource: StreamItem[] | undefined;
   let collapsedIsLatestTurnOpen = false;
+  let collapsedHasOlderHistory = false;
   let collapsedExpandedHostIds: ReadonlySet<string> | undefined;
-  let collapsedUnfoldedHostIds: ReadonlySet<string> | undefined;
+  let collapsedUnfoldedCallIds: ReadonlySet<string> | undefined;
   let collapsed: TurnCollapse | undefined;
 
   function presentRows(item: StreamItem): StreamItem[] {
@@ -157,6 +164,7 @@ export function createStreamPresentation() {
             timestamp: item.timestamp,
             text: message.text,
             sender: message.sender,
+            ...(message.ownerRelay ? { ownerRelay: message.ownerRelay } : {}),
           },
         ];
       }
@@ -179,26 +187,30 @@ export function createStreamPresentation() {
       input.isTurnActive,
       input.activeTurnId,
     );
+    const hasOlderHistory = Boolean(input.hasOlderHistory);
     if (
       !collapsed ||
       collapsedSource !== projection.tail ||
       collapsedIsLatestTurnOpen !== isLatestTurnOpen ||
+      collapsedHasOlderHistory !== hasOlderHistory ||
       collapsedExpandedHostIds !== input.expandedTurnHostIds ||
-      collapsedUnfoldedHostIds !== (input.unfoldedTurnHostIds ?? NO_HOSTS)
+      collapsedUnfoldedCallIds !== (input.unfoldedCallIds ?? NO_HOSTS)
     ) {
       collapsed = collapseTurns({
         tail: projection.tail,
         isLatestTurnOpen,
+        hasOlderHistory,
         expandedHostIds: input.expandedTurnHostIds,
-        unfoldedHostIds: input.unfoldedTurnHostIds ?? NO_HOSTS,
+        unfoldedCallIds: input.unfoldedCallIds ?? NO_HOSTS,
         getGroupedCalls: (itemId) => projection.groupsByHostId.get(itemId)?.run.calls,
         previousSummaryRowsByHostId:
           collapsed?.summaryRowsByHostId ?? NO_COLLAPSED_TURNS.summaryRowsByHostId,
       });
       collapsedSource = projection.tail;
       collapsedIsLatestTurnOpen = isLatestTurnOpen;
+      collapsedHasOlderHistory = hasOlderHistory;
       collapsedExpandedHostIds = input.expandedTurnHostIds;
-      collapsedUnfoldedHostIds = input.unfoldedTurnHostIds ?? NO_HOSTS;
+      collapsedUnfoldedCallIds = input.unfoldedCallIds ?? NO_HOSTS;
     }
     const { tail, ...turns } = collapsed;
     if (turns.nestedItemIds.size === 0) return { ...projection, tail, turns };
@@ -273,8 +285,8 @@ export function createStreamPresentation() {
           if (result.turns.nestedItemIds.has(id)) return undefined;
           const groupHost = liveGroupHosts.get(id) ?? retainedGroupHosts.get(id) ?? id;
           return (
-            result.turns.hostIdByHiddenRowId.get(id) ??
-            result.turns.hostIdByHiddenRowId.get(groupHost) ??
+            result.turns.replacementRowIdByHiddenRowId.get(id) ??
+            result.turns.replacementRowIdByHiddenRowId.get(groupHost) ??
             (groupHost === id ? undefined : groupHost)
           );
         },

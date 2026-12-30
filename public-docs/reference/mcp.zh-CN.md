@@ -260,13 +260,13 @@ Paseo 全部 71 个内置工具的完整参考，分为两个作用域：
 :::entry[`get_agent_activity` — 获取整理后的 Agent 时间线摘要 {#get_agent_activity}]
 **作用域**：`both` · **分组**：`orchestration` · **权限**：`workspace.read`
 
-返回近期时间线条目的整理摘要（`{ agentId, updateCount, currentModeId, content }`）。
+返回近期时间线条目的整理摘要（`{ agentId, updateCount?, currentModeId, content }`）。省略 `limit` 时默认返回最新的 200 条。仅当旧版远程主机返回截断窗口且未报告总数时，会省略 `updateCount`。
 
-| 参数       | 类型     | 必填 | 说明                                                |
-| ---------- | -------- | ---- | --------------------------------------------------- |
-| `agentId`  | `string` | 是   | 完整 Agent UUID 或唯一 ID 前缀。                    |
-| `limit`    | `number` | 否   | 可选最多返回的活动条数（最近优先）。                |
-| `serverId` | `string` | 否   | 来自 `list_hosts` 的目标主机 ID；省略表示当前主机。 |
+| 参数       | 类型     | 必填 | 说明                                                                     |
+| ---------- | -------- | ---- | ------------------------------------------------------------------------ |
+| `agentId`  | `string` | 是   | 完整 Agent UUID 或唯一 ID 前缀。                                         |
+| `limit`    | `number` | 否   | 最多返回的近期活动条数。省略时默认为 200；传入更大的数字可获取更多条目。 |
+| `serverId` | `string` | 否   | 来自 `list_hosts` 的目标主机 ID；省略表示当前主机。                      |
 
 :::
 
@@ -539,11 +539,11 @@ Paseo 全部 71 个内置工具的完整参考，分为两个作用域：
 :::entry[`inspect_schedule` — 查看定时任务详情 {#inspect_schedule}]
 **作用域**：`both` · **分组**：`schedules` · **权限**：`automation.manage`
 
-返回新 Agent 定时任务的配置与完整运行历史。
+返回新 Agent 定时任务，或调用方 Agent 自己的某个 heartbeat（包括已结束的）的配置与完整运行历史。
 
-| 参数 | 类型     | 必填 | 说明          |
-| ---- | -------- | ---- | ------------- |
-| `id` | `string` | 是   | 定时任务 ID。 |
+| 参数 | 类型     | 必填 | 说明                      |
+| ---- | -------- | ---- | ------------------------- |
+| `id` | `string` | 是   | 定时任务或 heartbeat ID。 |
 
 :::
 

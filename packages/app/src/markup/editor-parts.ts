@@ -4,11 +4,7 @@ import { deleteAttachments } from "@/attachments/service";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { PhotoEditorDictation } from "@/composer/photo-editor/types";
 import { useIsDictationReady } from "@/hooks/use-is-dictation-ready";
-import {
-  useHostRuntimeAgentDirectoryStatus,
-  useHostRuntimeClient,
-  useHostRuntimeIsConnected,
-} from "@/runtime/host-runtime";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 
 // What the chat's Mark up (host.tsx) and the board pad (pad.tsx) share around the photo editor.
 
@@ -62,9 +58,8 @@ export function useEditorPhoto(input: {
 
 /** The chat's voice typing, for talk-while-you-point on a picture marked for `agentId`. */
 export function useEditorDictation(serverId: string, agentId: string): PhotoEditorDictation {
-  const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const agentDirectoryStatus = useHostRuntimeAgentDirectoryStatus(serverId);
-  const ready = useIsDictationReady({ serverId, isConnected, agentDirectoryStatus });
-  return useMemo(() => ({ client, agentId, ready }), [agentId, client, ready]);
+  const isDictationReady = useIsDictationReady({ serverId });
+  const ready = isDictationReady && isConnected;
+  return useMemo(() => ({ serverId, agentId, ready }), [agentId, ready, serverId]);
 }

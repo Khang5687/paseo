@@ -17,6 +17,7 @@ import { gpuProblem } from "./scene/gpu";
 import { useSceneStore } from "./scene/scene-store";
 import { StreetReadout } from "./scene/street-readout";
 import { useStepBack } from "./step-back";
+import { boardText } from "./text-size";
 
 // Board settings (docs/control-board.md): per device, behind the strip's settings key. The two
 // switches are toggle switches with a bat lever, ON up and OFF down, like the mock-up's.
@@ -299,14 +300,14 @@ export function BoardSettingsPanel({
 
 const SHEET_BOTTOM = 96;
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   sheetScroll: {
     flexGrow: 0,
     flexShrink: 1,
   },
   groupHint: {
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
     paddingLeft: 4,
     paddingTop: 6,
   },
@@ -359,7 +360,7 @@ const styles = StyleSheet.create({
   sheetTitle: {
     flex: 1,
     color: BOARD.text,
-    fontSize: 20,
+    fontSize: boardText(theme, 20),
     fontWeight: "700",
     paddingLeft: 4,
   },
@@ -375,11 +376,11 @@ const styles = StyleSheet.create({
   },
   switchLabel: {
     color: "#d4d4dc",
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
   },
   switchHint: {
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   toggle: {
     width: 56,
@@ -390,7 +391,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     textAlign: "center",
-    fontSize: 9,
+    fontSize: boardText(theme, 9),
     fontWeight: "800",
     letterSpacing: 1.1,
     color: "#6f707a",
@@ -476,10 +477,10 @@ const styles = StyleSheet.create({
   },
   stepText: {
     color: "#8f8f99",
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
     fontWeight: "700",
   },
   stepTextOn: {
     color: "#ffffff",
   },
-});
+}));

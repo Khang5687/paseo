@@ -1,3 +1,13 @@
+import {
+  assert as assertProperty,
+  constantFrom,
+  oneof,
+  option,
+  property,
+  record,
+  string,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -11,6 +21,40 @@ const COMPACT_MODES = [
   { name: "remote", description: "Server compaction", usage: "[focus]" },
   { name: "snapcompact", description: "Archive history onto images" },
 ];
+
+test("rule: the app gets every alias and choice a command has in OMP", () => {
+  const word = oneof(
+    constantFrom("compact", "goal", "c", "skill:đọc", "⚡"),
+    string({ minLength: 1 }),
+  );
+  const words = option(uniqueArray(word, { maxLength: 4 }), { nil: undefined });
+  const choice = record(
+    { name: word, description: string({ minLength: 1 }), usage: string({ minLength: 1 }) },
+    { requiredKeys: ["name"] },
+  );
+  const command = record({
+    name: word,
+    aliases: words,
+    subcommands: option(uniqueArray(choice, { selector: ({ name }) => name, maxLength: 4 }), {
+      nil: undefined,
+    }),
+  });
+  const commands = uniqueArray(command, { selector: ({ name }) => name, maxLength: 6 });
+  assertProperty(
+    property(commands, (offered) => {
+      const menu = mapOmpAvailableCommandsUpdate({
+        type: "available_commands_update",
+        commands: offered,
+      });
+      for (const { name, aliases = [], subcommands = [] } of offered) {
+        const entry = menu?.find((item) => item.name === name);
+        expect(entry?.aliases ?? []).toEqual(aliases);
+        // A command Paseo knows itself keeps its own choices when OMP names none.
+        if (subcommands.length > 0) expect(entry?.subcommands).toEqual(subcommands);
+      }
+    }),
+  );
+});
 
 describe("OMP slash command mapper", () => {
   test("maps command updates and preserves input hints", () => {
@@ -131,13 +175,19 @@ describe("resolveOmpCompactRequest", () => {
     });
   });
 
-  test("keeps focus text and plain compaction on the compact RPC", () => {
-    expect(resolveOmpCompactRequest(undefined, COMPACT_MODES)).toEqual({ kind: "rpc" });
-    expect(resolveOmpCompactRequest("softly keep tests", COMPACT_MODES)).toEqual({
-      kind: "rpc",
-      customInstructions: "softly keep tests",
+  test("sends plain compaction and focus text the same way, so Stop can reach them", () => {
+    expect(resolveOmpCompactRequest(undefined, COMPACT_MODES)).toEqual({
+      kind: "prompt",
+      message: "/compact",
     });
-    // An OMP that advertises no modes treats every argument as focus text.
+    expect(resolveOmpCompactRequest("softly keep tests", COMPACT_MODES)).toEqual({
+      kind: "prompt",
+      message: "/compact softly keep tests",
+    });
+  });
+
+  test("uses the compact RPC when OMP advertises no modes", () => {
+    expect(resolveOmpCompactRequest(undefined, [])).toEqual({ kind: "rpc" });
     expect(resolveOmpCompactRequest("snapcompact", [])).toEqual({
       kind: "rpc",
       customInstructions: "snapcompact",

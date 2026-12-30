@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -28,6 +36,16 @@ import {
   syncOutcome,
   timesInput,
 } from "./fork-build-lib.mjs";
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  option,
+  property,
+  record,
+  stringMatching,
+} from "./property-tests.mjs";
 
 function repoWith(files) {
   const root = mkdtempSync(path.join(os.tmpdir(), "fork-build-lib-"));
@@ -496,15 +514,46 @@ test("a check of the tree that still runs is found, so it is joined and not star
 });
 
 test("only ready entries under Open are in the next build", () => {
-  const entry = (pr, status) =>
+  const withStatus = (pr, status) =>
     `### #${pr} feat/x\n\n- status: ${status}\n- note: status: ready\n\n`;
-  const handoff = `# Handoff\n\n## Open\n\n${entry(12, "ready")}${entry(7, "ready")}${entry(9, "wip")}${entry(8, "blocked: ready soon")}## Merged\n\n${entry(3, "ready")}`;
+  const handoff = `# Handoff\n\n## Open\n\n${withStatus(12, "ready")}${withStatus(7, "ready")}${withStatus(9, "wip")}${withStatus(8, "blocked: ready soon")}## Merged\n\n${withStatus(3, "ready")}`;
   assert.deepEqual(readyPrs(handoff), [7, 12]);
 });
 
+const entry = (pr, lines) =>
+  `### #${pr} feat/x-${pr}\n\n${lines.map((line) => `- ${line}`).join("\n")}\n`;
+const handoffOf = (...entries) => `# Handoff\n\n## Open\n\n${entries.join("\n")}\n## Merged\n`;
+
+test("ready PRs come after the ones they are stacked on or say they follow", () => {
+  const text = handoffOf(
+    entry(9, ["status: ready", "stacked on: none", "note: merge after #12, both edit CLAUDE.md"]),
+    entry(12, ["status: ready", "stacked on: #15"]),
+    entry(15, ["status: ready"]),
+  );
+  assert.deepEqual(readyPrs(text), [15, 12, 9]);
+});
+
+test("a PR stacked on one that is not ready waits; one that only follows it does not", () => {
+  const text = handoffOf(
+    entry(3, ["status: wip"]),
+    entry(4, ["status: ready", "stacked on: #3 (needs its RPC)"]),
+    entry(5, ["status: ready", "stacked on: #2", "note: merge after #3"]),
+  );
+  // #2 has no entry: it is on main already.
+  assert.deepEqual(readyPrs(text), [5]);
+});
+
+test("a circle in the notes still lists both PRs once", () => {
+  const text = handoffOf(
+    entry(3, ["status: ready", "note: merge after #4"]),
+    entry(4, ["status: ready", "note: merge after #3"]),
+  );
+  assert.deepEqual(readyPrs(text).toSorted(), [3, 4]);
+});
+
 test("a --checked build takes the checked PRs only while main and the ready list still hold them", () => {
-  const entry = (pr) => `### #${pr} feat/x\n\n- status: ready\n\n`;
-  const handoff = `## Open\n\n${entry(12)}${entry(7)}${entry(9)}## Merged\n`;
+  const ready = (pr) => `### #${pr} feat/x\n\n- status: ready\n\n`;
+  const handoff = `## Open\n\n${ready(12)}${ready(7)}${ready(9)}## Merged\n`;
   const passed = { base: "aaa", prs: [7, 12], runUrl: "u" };
   assert.deepEqual(checkedSet({ passed, base: "aaa", handoff }), {
     prs: [7, 12],
@@ -513,7 +562,7 @@ test("a --checked build takes the checked PRs only while main and the ready list
   });
   assert.match(checkedSet({ passed, base: "bbb", handoff }).problem, /main moved/);
   assert.match(checkedSet({ passed: null, base: "aaa", handoff }).problem, /no merge/);
-  const blocked = `## Open\n\n${entry(7)}## Merged\n`;
+  const blocked = `## Open\n\n${ready(7)}## Merged\n`;
   assert.match(checkedSet({ passed, base: "aaa", handoff: blocked }).problem, /#12/);
 });
 
@@ -533,6 +582,9 @@ test("only a fork build's own check that still runs holds the others back", () =
   assert.equal(checksByTurn([...others, build]).build, build);
   const ended = run("2026-12-22T201942Z tree abc", "completed");
   assert.equal(checksByTurn([...others, ended]).build, null);
+  const joined = { ...others[0], databaseId: 7 };
+  assert.equal(checksByTurn([joined], 7).build, joined);
+  assert.equal(checksByTurn([joined], 8).build, null);
 });
 
 test("the times input keeps the longest files and stays under GitHub's limit", () => {
@@ -568,4 +620,122 @@ test("a failed typecheck from the fast job is reported and fails the check", () 
   });
   assert.equal(outcome.ok, false);
   assert.match(outcome.report, /typecheck FAILED/);
+});
+
+/** Real programs take their time, so a property stops here also when asked for more runs. */
+const WITH_PROGRAMS = { interruptAfterTimeLimit: 60_000 };
+
+test("rule: a sync that needs help tells the Paseo manager, however long it sits idle, and starts nobody", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-sync-nightly-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const checkout = path.join(root, "paseo");
+  const home = path.join(root, "home");
+  const upstream = path.join(root, "upstream");
+  const git = (...args) => {
+    const identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    execFileSync("git", ["-C", checkout, ...identity, ...args], { stdio: "pipe" });
+  };
+  mkdirSync(path.join(checkout, "scripts"), { recursive: true });
+  mkdirSync(home);
+  for (const name of ["fork-sync-nightly.mjs", "fork-build-lib.mjs", "fork-lib.mjs"]) {
+    copyFileSync(path.join(import.meta.dirname, name), path.join(checkout, "scripts", name));
+  }
+  writeFileSync(path.join(checkout, "package.json"), '{"version":"0.1.0"}');
+  git("init", "--quiet", "--initial-branch=main");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "main");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  execFileSync("git", ["clone", "--quiet", "--bare", checkout, upstream], { stdio: "pipe" });
+  // A release this fork lacks is told on any day of the week.
+  execFileSync("git", ["-C", upstream, "tag", "v9.9.9"]);
+  git("remote", "add", "upstream", upstream);
+  const cli = path.join(root, "paseo-cli");
+  const calls = path.join(root, "calls");
+  writeFileSync(
+    cli,
+    `#!/bin/sh\nif [ "$1" = ls ]; then cat ${root}/agents.json; else echo "$1 $2" >>${calls}; fi\n`,
+    {
+      mode: 0o755,
+    },
+  );
+
+  const chat = record({
+    status: constantFrom("running", "idle", "closed", "error", "initializing"),
+    archivedAt: constantFrom(null, "2026-12-01T00:00:00Z"),
+  });
+  assertProperty(
+    property(array(chat, { maxLength: 4 }), constantFrom(1, 2), (chats, exit) => {
+      const agents = chats.map((one, index) => ({ id: `agent-${index}`, ...one }));
+      writeFileSync(path.join(root, "agents.json"), JSON.stringify(agents));
+      writeFileSync(calls, "");
+      rmSync(path.join(home, ".paseo-fork-sync"), { recursive: true, force: true });
+      mkdirSync(path.join(home, ".paseo-fork-sync"));
+
+      const nightly = path.join(checkout, "scripts/fork-sync-nightly.mjs");
+      const result = spawnSync("node", [nightly, "--assume-exit", String(exit)], {
+        cwd: checkout,
+        encoding: "utf8",
+        env: { ...process.env, HOME: home, PASEO_CLI: cli },
+      });
+
+      const manager = agents.find(({ archivedAt }) => archivedAt === null);
+      const output = result.stdout + result.stderr;
+      assert.equal(readFileSync(calls, "utf8"), manager ? `send ${manager.id}\n` : "", output);
+      // Told once, or tried again the next night.
+      const told = path.join(home, ".paseo-fork-sync/last-notified");
+      assert.equal(existsSync(told), manager !== undefined, output);
+    }),
+    { ...WITH_PROGRAMS, numRuns: 25 },
+  );
+});
+
+test("rule: a build in the background gets the settings it was given, and nothing else of the shell", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-build-bg-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync("git", ["init", "--quiet", root]);
+  mkdirSync(path.join(root, "bin"));
+  const started = path.join(root, "started");
+  writeFileSync(
+    path.join(root, "bin/systemd-run"),
+    `#!/bin/bash\nfor arg; do [[ $arg == -- ]] && break; printf '%s\\0' "$arg"; done >${started}\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(path.join(root, "bin/systemctl"), "#!/bin/sh\n", { mode: 0o755 });
+  const value = option(stringMatching(/^[\w./: =-]{1,20}$/));
+  const given = record({
+    PASEO_HOME: value,
+    PASEO_HOST: value,
+    PASEO_LISTEN: value,
+    E2E_WORKERS: option(integer({ min: 1, max: 16 }).map(String)),
+  });
+  // Any of these would tie the build to the shell or the chat that asked for it.
+  const ofTheShell = record({
+    SSH_CONNECTION: value,
+    SSH_TTY: value,
+    PASEO_AGENT_ID: value,
+    NODE_OPTIONS: option(constantFrom("--no-warnings")),
+  });
+  const set = (values) => Object.entries(values).filter(([, text]) => text !== null);
+  assertProperty(
+    property(given, ofTheShell, (settings, shell) => {
+      const script = path.join(import.meta.dirname, "fork-build-bg.mjs");
+      const result = spawnSync("node", [script, "--notify", "me", "--pr", "1", "--dry-run"], {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          HOME: root,
+          PATH: `${root}/bin:${process.env.PATH}`,
+          ...Object.fromEntries([...set(settings), ...set(shell)]),
+        },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const passedOn = readFileSync(started, "utf8")
+        .split("\0")
+        .filter((arg) => arg.startsWith("--setenv="))
+        .map((arg) => arg.slice("--setenv=".length));
+      const wanted = set(settings).map(([name, text]) => `${name}=${text}`);
+      assert.deepEqual(passedOn.sort(), ["SHELL=/bin/bash", ...wanted].sort());
+    }),
+    { ...WITH_PROGRAMS, numRuns: 25 },
+  );
 });

@@ -1,15 +1,19 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { StyleSheet } from "react-native-unistyles";
 import { ScreenHeader } from "./screen-header";
 import { ScreenTitle } from "./screen-title";
-import { CompactHeader } from "./compact-header";
+import { CompactHeader, WideHeaderBarGroups } from "./compact-header";
 import { SidebarMenuToggle } from "./sidebar-menu-toggle";
+import { useToolbarStyle } from "@/components/ui/toolbar-chrome";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { VisitHistoryButtons } from "@/navigation/visit-history/buttons";
+import type { VerticalBarGroupSpec } from "@/window-layout";
 
 interface MenuHeaderProps {
   title?: string;
   rightContent?: ReactNode;
+  barGroups?: readonly VerticalBarGroupSpec<ReactNode>[];
+  verticalBarActive?: boolean;
   borderless?: boolean;
   /** Off on a page that draws a Back of its own, so the screen never has two. */
   showsVisitHistory?: boolean;
@@ -19,25 +23,44 @@ interface MenuHeaderProps {
 export function MenuHeader({
   title,
   rightContent,
+  barGroups,
+  verticalBarActive,
   borderless,
   showsVisitHistory = true,
   testID,
 }: MenuHeaderProps) {
   const isCompact = useIsCompactFormFactor();
+  const toolbarStyle = useToolbarStyle();
+  const wideRight = useMemo(
+    () =>
+      rightContent || barGroups?.length ? (
+        <WideHeaderBarGroups rightContent={rightContent} barGroups={barGroups} />
+      ) : undefined,
+    [barGroups, rightContent],
+  );
   if (isCompact) {
-    return <CompactHeader navigation="menu" title={title} actions={rightContent} testID={testID} />;
+    return (
+      <CompactHeader
+        navigation="menu"
+        title={title}
+        actions={rightContent}
+        barGroups={barGroups}
+        verticalBarActive={verticalBarActive}
+        testID={testID}
+      />
+    );
   }
   return (
     <ScreenHeader
       left={
         <>
-          <SidebarMenuToggle />
+          <SidebarMenuToggle pill />
           {showsVisitHistory ? <VisitHistoryButtons /> : null}
           {title && <ScreenTitle>{title}</ScreenTitle>}
         </>
       }
-      right={rightContent}
-      leftStyle={styles.left}
+      right={wideRight}
+      leftStyle={toolbarStyle === "pill" ? undefined : styles.left}
       borderless={borderless}
       testID={testID}
     />

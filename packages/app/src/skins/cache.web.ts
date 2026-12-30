@@ -161,9 +161,7 @@ async function loadOriginalBytes(original: SkinOriginal): Promise<Uint8Array<Arr
   }
   const response = await fetch(original.uri);
   if (!response.ok) {
-    throw new Error(
-      i18n.t("settings.appearance.background.problems.readFailed", { status: response.status }),
-    );
+    throw new Error(i18n.t("settings.appearance.background.problems.readFailed"));
   }
   return readBlobBytes(await response.blob());
 }

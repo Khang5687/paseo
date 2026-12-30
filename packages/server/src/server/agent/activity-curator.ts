@@ -1,11 +1,19 @@
-import type { AgentTimelineItem, ToolCallTimelineItem } from "./agent-sdk-types.js";
+import type {
+  AgentTimelineItem,
+  CompactionTimelineItem,
+  ToolCallTimelineItem,
+} from "./agent-sdk-types.js";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
-import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 import { isLikelyExternalToolName } from "@getpaseo/protocol/tool-name-normalization";
 import { legacyAgentNotificationToolCall } from "@getpaseo/protocol/paseo-tool-presentation/index";
 import { isTimelineTurnTrigger } from "@getpaseo/protocol/timeline-turn";
 import { buildToolCallDisplayModel } from "@getpaseo/protocol/tool-call-display";
-import { projectTimelineRows, selectItemsByProjectedLimit } from "./timeline-projection.js";
+import {
+  isAssistantStreamInterruption,
+  projectTimelineRows,
+  type ProjectedTimelineRow,
+} from "./timeline-projection.js";
+import type { TimelineHead, TimelineWalkBackOptions } from "./timeline/index.js";
 
 const DEFAULT_MAX_ITEMS = 0;
 const MAX_TOOL_INPUT_CHARS = 400;
@@ -97,6 +105,25 @@ export function projectAgentActivityItems(
     item,
   }));
   return projectTimelineRows({ rows, mode: "projected" }).map((entry) => entry.item);
+}
+
+/**
+ * For a reader walking history newest page first: give it each older page, and it returns how many
+ * projected entries no older row can change. Only text joins older rows: while the oldest entry
+ * read so far is text, it and the notices before it stay open and are projected again.
+ */
+export function createSettledActivityCounter(): (olderItems: AgentTimelineItem[]) => number {
+  let open: AgentTimelineItem[] = [];
+  let settled = 0;
+  return (olderItems) => {
+    const projected = projectAgentActivityItems(olderItems.concat(open));
+    const oldest = projected.findIndex((item) => !isAssistantStreamInterruption(item));
+    const type = projected[oldest]?.type;
+    const canJoin = type === "assistant_message" || type === "reasoning";
+    open = canJoin ? projected.slice(0, oldest + 1) : [];
+    settled += projected.length - open.length;
+    return settled;
+  };
 }
 
 function shouldIncludeItem(item: AgentTimelineItem, options?: ActivityCuratorOptions): boolean {
@@ -204,7 +231,7 @@ export function curateProjectedActivityEntries(
         break;
       case "compaction":
         // A compaction opens a marker when it starts and closes it when it ends.
-        if (item.status === "completed") entries.push(activityEntry("[Compacted]"));
+        if (item.status === "completed") entries.push(activityEntry(describeCompaction(item)));
         break;
       case "provider_switch":
         entries.push(
@@ -225,6 +252,42 @@ function curateAgentActivityEntries(
   return curateProjectedActivityEntries(collapsed, options);
 }
 
+export const DEFAULT_AGENT_ACTIVITY_LIMIT = 200;
+const AGENT_ACTIVITY_WALK_BATCH_SIZE = 200;
+
+export function normalizeAgentActivityLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isFinite(limit) && Math.floor(limit) > 0
+    ? Math.floor(limit)
+    : DEFAULT_AGENT_ACTIVITY_LIMIT;
+}
+
+function formatActivityEntries(entries: readonly ActivityEntry[]): string {
+  return entries.length > 0
+    ? entries.map((entry) => entry.text).join("\n")
+    : "No activity to display.";
+}
+
+function formatActivityCountHeader(input: {
+  shownProjected: number;
+  totalProjected?: number;
+  hasOlder: boolean;
+  limit: number;
+}): string {
+  const { shownProjected, totalProjected, hasOlder, limit } = input;
+  if (totalProjected !== undefined) {
+    const noun = totalProjected === 1 ? "activity" : "activities";
+    if (shownProjected < totalProjected) {
+      return `Showing ${shownProjected} of ${totalProjected} ${noun} (limited to ${limit})`;
+    }
+    return `Showing all ${totalProjected} ${noun}`;
+  }
+  const noun = shownProjected === 1 ? "activity" : "activities";
+  if (hasOlder) {
+    return `Showing latest ${shownProjected} ${noun} (limited to ${limit}; older activities exist)`;
+  }
+  return `Showing all ${shownProjected} ${noun}`;
+}
+
 /**
  * Convert normalized agent timeline items into a concise text summary.
  */
@@ -232,86 +295,78 @@ export function curateAgentActivity(
   timeline: AgentTimelineItem[],
   options?: ActivityCuratorOptions,
 ): string {
-  const entries = curateAgentActivityEntries(timeline, options);
-  return entries.length > 0
-    ? entries.map((entry) => entry.text).join("\n")
-    : "No activity to display.";
+  return formatActivityEntries(curateAgentActivityEntries(timeline, options));
 }
 
-export function summarizeAgentActivity(timeline: AgentTimelineItem[], limit?: number) {
-  const selection = selectItemsByProjectedLimit({
-    items: timeline,
-    direction: "tail",
-    limit: limit ?? 0,
+export function formatRecentAgentActivity(input: {
+  items: readonly AgentTimelineItem[];
+  hasOlder: boolean;
+  totalProjected: number;
+  limit: number;
+}): { updateCount: number; content: string };
+export function formatRecentAgentActivity(input: {
+  items: readonly AgentTimelineItem[];
+  hasOlder: boolean;
+  totalProjected?: number;
+  limit: number;
+}): { updateCount?: number; content: string };
+export function formatRecentAgentActivity(input: {
+  items: readonly AgentTimelineItem[];
+  hasOlder: boolean;
+  totalProjected?: number;
+  limit: number;
+}): { updateCount?: number; content: string } {
+  const shownProjected = input.items.length;
+  let exactTotal: number | undefined;
+  if (input.totalProjected !== undefined) {
+    exactTotal = Math.max(input.totalProjected, shownProjected);
+  } else if (!input.hasOlder) {
+    exactTotal = shownProjected;
+  }
+  const countHeader = formatActivityCountHeader({
+    shownProjected,
+    totalProjected: exactTotal,
+    hasOlder: input.hasOlder,
+    limit: input.limit,
   });
-  const { totalProjected, shownProjected } = selection;
-  const noun = totalProjected === 1 ? "activity" : "activities";
-  const countHeader =
-    limit && shownProjected < totalProjected
-      ? `Showing ${shownProjected} of ${totalProjected} ${noun} (limited to ${limit})`
-      : `Showing all ${totalProjected} ${noun}`;
+  const body = formatActivityEntries(curateProjectedActivityEntries(input.items));
   return {
-    updateCount: timeline.length,
-    content: `${countHeader}\n\n${curateAgentActivity(selection.items)}`,
+    // COMPAT(timelineTotalCount): added in v0.22.5, remove after 2027-06-26 once remote daemons
+    // emit totalCount on fetch_agent_timeline_response. When an older host truncates without
+    // reporting totalCount, omit updateCount instead of reporting the window size as a total.
+    ...(exactTotal !== undefined ? { updateCount: exactTotal } : {}),
+    content: `${countHeader}\n\n${body}`,
   };
+}
+
+export async function summarizeRecentAgentActivity(input: {
+  head: Pick<TimelineHead, "size" | "epoch" | "retirementCount">;
+  walkBack: (options?: TimelineWalkBackOptions) => AsyncIterable<ProjectedTimelineRow>;
+  limit?: number;
+}): Promise<{ updateCount: number; content: string }> {
+  const effectiveLimit = normalizeAgentActivityLimit(input.limit);
+  const collected: ProjectedTimelineRow[] = [];
+  const walkOptions: TimelineWalkBackOptions = {
+    batchSize: Math.min(effectiveLimit, AGENT_ACTIVITY_WALK_BATCH_SIZE),
+    expected: { epoch: input.head.epoch, retirementCount: input.head.retirementCount },
+  };
+  for await (const row of input.walkBack(walkOptions)) {
+    collected.push(row);
+    if (collected.length >= effectiveLimit) break;
+  }
+  collected.reverse();
+  return formatRecentAgentActivity({
+    items: collected.map((row) => row.item),
+    hasOlder: collected.length < input.head.size,
+    totalProjected: input.head.size,
+    limit: effectiveLimit,
+  });
 }
 
 interface ForkCursorBoundary {
   timelineEpoch: string;
+  head?: Pick<TimelineHead, "epoch" | "retirementCount">;
   cursor: { epoch: string; seq: number };
-}
-
-function selectForkContextRows(input: {
-  rows: readonly AgentTimelineRow[];
-  cursorBoundary?: ForkCursorBoundary | null;
-  boundaryMessageId?: string | null;
-}): {
-  items: AgentTimelineItem[];
-  boundaryCursor: { epoch: string; seq: number } | null;
-  boundaryMessageId: string | null;
-  boundarySeq: number | null;
-} {
-  const projectedRows = projectTimelineRows({ rows: input.rows, mode: "projected" });
-  const boundaryCursor = input.cursorBoundary?.cursor ?? null;
-  const boundaryMessageId = input.boundaryMessageId?.trim() || null;
-  if (!boundaryCursor && !boundaryMessageId) {
-    return {
-      items: projectedRows.map((entry) => entry.item),
-      boundaryCursor: null,
-      boundaryMessageId: null,
-      boundarySeq: null,
-    };
-  }
-
-  if (
-    input.cursorBoundary &&
-    input.cursorBoundary.cursor.epoch !== input.cursorBoundary.timelineEpoch
-  ) {
-    throw new Error("Selected timeline position is no longer available.");
-  }
-  const boundaryIndex = boundaryCursor
-    ? projectedRows.findIndex((row) => row.seqEnd === boundaryCursor.seq)
-    : projectedRows.findLastIndex(
-        (row) => row.item.type === "assistant_message" && row.item.messageId === boundaryMessageId,
-      );
-  if (boundaryIndex < 0) {
-    throw new Error(
-      boundaryCursor
-        ? "Selected timeline position is no longer available."
-        : "Selected assistant message is no longer available.",
-    );
-  }
-  const boundarySeq = projectedRows[boundaryIndex].seqEnd;
-  // Only tool calls and plugin cards fold later updates into an earlier row, and a fork doesn't
-  // copy plugin cards. So the only row that spans the checkpoint and still reaches the fork is a
-  // tool call.
-  const items = projectedRows.flatMap((row) => {
-    if (row.seqEnd <= boundarySeq) return [row.item];
-    if (row.seqStart > boundarySeq || row.item.type !== "tool_call") return [];
-    return [toolCallAtCheckpoint(row.item)];
-  });
-
-  return { items, boundaryCursor, boundaryMessageId, boundarySeq };
 }
 
 /**
@@ -323,43 +378,28 @@ function toolCallAtCheckpoint(item: ToolCallTimelineItem): ToolCallTimelineItem 
   return { ...item, status: "running", error: null };
 }
 
-/**
- * Where a native fork cuts the provider session for a fork boundary. The cut is the first user
- * message after the boundary (null keeps the whole session). compactedRows are the timeline rows
- * the source's last completed compaction folded away; a fork of the provider session no longer
- * carries them verbatim.
- */
-export function resolveForkCutPoint(input: {
-  rows: readonly AgentTimelineRow[];
-  cursorBoundary?: ForkCursorBoundary | null;
-  boundaryMessageId?: string | null;
-}): { cutBeforeMessageId: string | null; compactedRows: AgentTimelineRow[] } {
-  const { boundarySeq } = selectForkContextRows(input);
-  const projected = projectTimelineRows({ rows: input.rows, mode: "projected" });
-  let cutBeforeMessageId: string | null = null;
-  if (boundarySeq !== null) {
-    const next = projected.find(
-      (row) => row.seqStart > boundarySeq && row.item.type === "user_message",
-    );
-    if (next && next.item.type === "user_message") {
-      const submittedByPaseo = next.item.clientMessageId === next.item.messageId;
-      if (submittedByPaseo && !next.providerMessageId) {
-        throw new Error("The provider has not acknowledged the message after this point yet.");
-      }
-      cutBeforeMessageId = next.providerMessageId ?? next.item.messageId ?? null;
-      if (!cutBeforeMessageId) {
-        throw new Error("The message after this point has no provider message id.");
-      }
-    }
+function forkItemAtBoundary(
+  row: ProjectedTimelineRow,
+  boundarySeq: number | null,
+): AgentTimelineItem | null {
+  if (boundarySeq === null || row.seqEnd <= boundarySeq) {
+    return row.item;
   }
-  const compaction = projected.findLast(
-    (row) =>
-      row.item.type === "compaction" &&
-      row.item.status === "completed" &&
-      (boundarySeq === null || row.seqEnd <= boundarySeq),
-  );
-  const compactedRows = compaction ? input.rows.filter((row) => row.seq < compaction.seqStart) : [];
-  return { cutBeforeMessageId, compactedRows };
+  // Only tool calls and plugin cards fold later updates into an earlier row, and a fork doesn't
+  // copy plugin cards. So the only row that spans the checkpoint and still reaches the fork is a
+  // tool call.
+  if (row.seqStart > boundarySeq || row.item.type !== "tool_call") {
+    return null;
+  }
+  return toolCallAtCheckpoint(row.item);
+}
+
+function describeCompaction(item: CompactionTimelineItem): string {
+  if (item.outcome === "canceled") return "[Compaction canceled]";
+  if (item.outcome === "failed") {
+    return item.reason ? `[Compaction failed: ${item.reason}]` : "[Compaction failed]";
+  }
+  return "[Compacted]";
 }
 
 function trimContextMetadata(value: string | null | undefined): string | null {
@@ -384,57 +424,268 @@ function buildForkContextText(input: {
   return `<chat-history-summary>\n${header.join("\n")}\n\n${input.body}\n</chat-history-summary>`;
 }
 
-function fitForkContextEntries(entries: ActivityEntry[], budget: number): string {
-  const length = entries.reduce((total, entry) => total + entry.text.length + 1, -1);
-  if (length <= budget) return entries.map((entry) => entry.text).join("\n");
+/**
+ * Owns the single character-budget calculation and retained-item count for fork context curation.
+ * Rows are fed newest-first as the timeline walks backward; once adding an entry would exceed
+ * `budget`, older entries are omitted, any kept tail beyond the omission-banner budget is evicted
+ * (or the single newest entry is middle-truncated), and the walk can stop immediately.
+ */
+class ForkContextBudget {
+  private readonly kept: Array<{ text: string; rowId: number }> = [];
+  private keptLength = 0;
+  private visitedRows = 0;
+  private nextRowId = 0;
+  private omitted = false;
+  private readonly omittedBudget: number;
 
-  const selected: string[] = [];
-  let remaining = budget - FORK_HISTORY_OMITTED.length;
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const text = entries[index]!.text;
-    const size = text.length + (selected.length > 0 ? 1 : 0);
-    if (size > remaining) {
-      if (selected.length === 0) {
-        const marker = "\n[Message truncated]\n";
-        const available = remaining - marker.length;
-        const head = Math.ceil(available / 2);
-        selected.push(text.slice(0, head) + marker + text.slice(-(available - head)));
-      }
-      break;
-    }
-    selected.push(text);
-    remaining -= size;
+  constructor(private readonly budget: number) {
+    this.omittedBudget = budget - FORK_HISTORY_OMITTED.length;
   }
-  return FORK_HISTORY_OMITTED + selected.toReversed().join("\n");
+
+  get full(): boolean {
+    return this.omitted;
+  }
+
+  /**
+   * Number of selected items when the whole checkpoint fits in budget, or the exact number of
+   * distinct items retained in the attachment after omission/eviction.
+   */
+  get itemCount(): number {
+    if (!this.omitted) return this.visitedRows;
+    const retained = new Set<number>();
+    for (const entry of this.kept) retained.add(entry.rowId);
+    return retained.size;
+  }
+
+  addRow(entries: readonly ActivityEntry[]): boolean {
+    if (this.omitted) return false;
+    this.nextRowId += 1;
+    const rowId = this.nextRowId;
+    if (entries.length === 0) {
+      this.visitedRows += 1;
+      return true;
+    }
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      if (!this.addEntry(entries[index]!.text, rowId)) {
+        return false;
+      }
+    }
+    this.visitedRows += 1;
+    return true;
+  }
+
+  private addEntry(text: string, rowId: number): boolean {
+    const nextLength = this.keptLength + (this.kept.length > 0 ? 1 : 0) + text.length;
+    if (nextLength <= this.budget) {
+      this.kept.push({ text, rowId });
+      this.keptLength = nextLength;
+      return true;
+    }
+
+    this.omitted = true;
+    const newest = this.kept[0] ?? { text, rowId };
+    while (this.kept.length > 0 && this.keptLength > this.omittedBudget) {
+      const dropped = this.kept.pop()!;
+      this.keptLength -= dropped.text.length + (this.kept.length > 0 ? 1 : 0);
+    }
+    if (this.kept.length === 0) {
+      const marker = "\n[Message truncated]\n";
+      const available = Math.max(0, this.omittedBudget - marker.length);
+      const head = Math.ceil(available / 2);
+      const tail = available - head;
+      this.kept.push({
+        text: newest.text.slice(0, head) + marker + (tail > 0 ? newest.text.slice(-tail) : ""),
+        rowId: newest.rowId,
+      });
+    }
+    return false;
+  }
+
+  render(): string {
+    if (this.kept.length === 0) return "No chat history to display.";
+    const body = this.kept
+      .map((entry) => entry.text)
+      .toReversed()
+      .join("\n");
+    return this.omitted ? FORK_HISTORY_OMITTED + body : body;
+  }
 }
 
-export function buildAgentForkContextAttachment(input: {
-  rows: readonly AgentTimelineRow[];
+const FORK_CURATOR_OPTIONS: ActivityCuratorOptions = {
+  maxItems: 0,
+  labelAssistantMessages: true,
+  includeKinds: FORK_CONTEXT_KINDS,
+  includeExternalToolInput: false,
+};
+
+class ForkBoundaryState {
+  boundarySeq: number | null;
+  found: boolean;
+
+  constructor(
+    readonly cursor: { epoch: string; seq: number } | null,
+    readonly messageId: string | null,
+  ) {
+    this.boundarySeq = cursor ? cursor.seq : null;
+    this.found = !cursor && !messageId;
+  }
+
+  visit(row: ProjectedTimelineRow, budgetFull: boolean): "stop" | "skip" | "include" {
+    if (this.cursor) {
+      if (row.seqEnd === this.cursor.seq) {
+        this.found = true;
+      }
+      if (budgetFull) return this.found ? "stop" : "skip";
+      return "include";
+    }
+    if (this.messageId && !this.found) {
+      if (row.item.type !== "assistant_message" || row.item.messageId !== this.messageId) {
+        return "skip";
+      }
+      this.found = true;
+      this.boundarySeq = row.seqEnd;
+      return "include";
+    }
+    return budgetFull ? "stop" : "include";
+  }
+}
+
+function openForkBoundary(input: {
+  cursorBoundary?: ForkCursorBoundary | null;
+  boundaryMessageId?: string | null;
+}): ForkBoundaryState {
+  const { cursorBoundary } = input;
+  if (cursorBoundary && cursorBoundary.cursor.epoch !== cursorBoundary.timelineEpoch) {
+    throw new Error("Selected timeline position is no longer available.");
+  }
+  return new ForkBoundaryState(
+    cursorBoundary?.cursor ?? null,
+    input.boundaryMessageId?.trim() || null,
+  );
+}
+
+function requireForkBoundary(boundary: ForkBoundaryState): void {
+  if (boundary.found) return;
+  throw new Error(
+    boundary.cursor
+      ? "Selected timeline position is no longer available."
+      : "Selected assistant message is no longer available.",
+  );
+}
+
+/** Finds the first user message after a fork boundary and the compaction that ends before it. */
+class ForkCutScan {
+  /** User messages newer than the row being visited, newest first. */
+  private readonly laterPrompts: ProjectedTimelineRow[] = [];
+  private compactionSeq: number | null = null;
+
+  constructor(private readonly boundary: ForkBoundaryState) {}
+
+  /** Rows come newest first. Returns false once no older row can change the result. */
+  visit(row: ProjectedTimelineRow): boolean {
+    this.boundary.visit(row, false);
+    if (row.item.type === "user_message") this.laterPrompts.push(row);
+    const { boundarySeq, found } = this.boundary;
+    if (
+      this.compactionSeq === null &&
+      row.item.type === "compaction" &&
+      row.item.status === "completed" &&
+      // One that failed or was stopped folded nothing away.
+      !row.item.outcome &&
+      (boundarySeq === null ? found : row.seqEnd <= boundarySeq)
+    ) {
+      this.compactionSeq = row.seqStart;
+    }
+    return !found || this.compactionSeq === null;
+  }
+
+  result(): { cutBeforeMessageId: string | null; compactedBeforeSeq: number | null } {
+    return {
+      cutBeforeMessageId: this.cutBeforeMessageId(),
+      compactedBeforeSeq: this.compactionSeq,
+    };
+  }
+
+  private cutBeforeMessageId(): string | null {
+    const { boundarySeq } = this.boundary;
+    if (boundarySeq === null) return null;
+    const next = this.laterPrompts.findLast((row) => row.seqStart > boundarySeq);
+    if (next?.item.type !== "user_message") return null;
+    const submittedByPaseo = next.item.clientMessageId === next.item.messageId;
+    if (submittedByPaseo && !next.providerMessageId) {
+      throw new Error("The provider has not acknowledged the message after this point yet.");
+    }
+    const messageId = next.providerMessageId ?? next.item.messageId ?? null;
+    if (!messageId) {
+      throw new Error("The message after this point has no provider message id.");
+    }
+    return messageId;
+  }
+}
+
+/**
+ * Where a native fork cuts the provider session for a fork boundary. The cut is the first user
+ * message after the boundary (null keeps the whole session). `compactedBeforeSeq` is where the
+ * source's last completed compaction starts (null without one): a fork of the provider session no
+ * longer carries the rows before it verbatim.
+ */
+export async function resolveForkCutPoint(input: {
+  walkBack: (options?: TimelineWalkBackOptions) => AsyncIterable<ProjectedTimelineRow>;
+  cursorBoundary?: ForkCursorBoundary | null;
+  boundaryMessageId?: string | null;
+}): Promise<{ cutBeforeMessageId: string | null; compactedBeforeSeq: number | null }> {
+  const boundary = openForkBoundary(input);
+  const scan = new ForkCutScan(boundary);
+  // The message after the boundary decides the cut, so the walk starts at the newest row.
+  const { head } = input.cursorBoundary ?? {};
+  for await (const row of input.walkBack(head ? { expected: head } : {})) {
+    if (!scan.visit(row)) break;
+  }
+  requireForkBoundary(boundary);
+  return scan.result();
+}
+
+export async function buildAgentForkContextAttachment(input: {
+  walkBack: (options?: TimelineWalkBackOptions) => AsyncIterable<ProjectedTimelineRow>;
   cursorBoundary?: ForkCursorBoundary | null;
   boundaryMessageId?: string | null;
   agentTitle?: string | null;
   cwd?: string | null;
-}): {
+}): Promise<{
   attachment: TextAgentAttachment;
   itemCount: number;
   boundaryCursor: { epoch: string; seq: number } | null;
   boundaryMessageId: string | null;
-} {
-  const selected = selectForkContextRows({
-    rows: input.rows,
-    cursorBoundary: input.cursorBoundary,
-    boundaryMessageId: input.boundaryMessageId,
-  });
-  const entries = curateProjectedActivityEntries(selected.items, {
-    maxItems: 0,
-    labelAssistantMessages: true,
-    includeKinds: FORK_CONTEXT_KINDS,
-    includeExternalToolInput: false,
-  });
+}> {
+  const boundary = openForkBoundary(input);
+  const { cursor: boundaryCursor, messageId: boundaryMessageId } = boundary;
+
   const metadata = { agentTitle: input.agentTitle, cwd: input.cwd };
-  const budget = MAX_FORK_CONTEXT_CHARS - buildForkContextText({ body: "", ...metadata }).length;
-  const body =
-    entries.length > 0 ? fitForkContextEntries(entries, budget) : "No chat history to display.";
+  const budget = new ForkContextBudget(
+    MAX_FORK_CONTEXT_CHARS - buildForkContextText({ body: "", ...metadata }).length,
+  );
+
+  const walkOptions: TimelineWalkBackOptions = {
+    ...(boundaryCursor ? { beforeSeq: boundaryCursor.seq + 1 } : {}),
+    ...(input.cursorBoundary?.head ? { expected: input.cursorBoundary.head } : {}),
+  };
+
+  for await (const row of input.walkBack(walkOptions)) {
+    const step = boundary.visit(row, budget.full);
+    if (step === "stop") break;
+    if (step === "skip") continue;
+
+    const item = forkItemAtBoundary(row, boundary.boundarySeq);
+    if (!item) continue;
+
+    budget.addRow(curateProjectedActivityEntries([item], FORK_CURATOR_OPTIONS));
+    if (budget.full && boundary.found) {
+      break;
+    }
+  }
+
+  requireForkBoundary(boundary);
+
   return {
     attachment: {
       type: "text",
@@ -442,13 +693,13 @@ export function buildAgentForkContextAttachment(input: {
       contextKind: "chat_history",
       title: "Chat history",
       text: buildForkContextText({
-        body,
+        body: budget.render(),
         agentTitle: input.agentTitle,
         cwd: input.cwd,
       }),
     },
-    itemCount: selected.items.length,
-    boundaryCursor: selected.boundaryCursor,
-    boundaryMessageId: selected.boundaryMessageId,
+    itemCount: budget.itemCount,
+    boundaryCursor,
+    boundaryMessageId,
   };
 }

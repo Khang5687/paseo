@@ -64,6 +64,9 @@ const TERTIARY_TEXT_FLOOR = 2.55;
 // step from that border toward the foreground so focus stays legible without borrowing `surface4`.
 const BORDER_FOCUS_STEP = 1.3;
 
+// WCAG 1.4.11: what identifies a control needs 3:1 against what is next to it.
+const CONTROL_BORDER_FLOOR = 3;
+
 // 3-rung translucent border ladder calibrated against `surface0` so seams, interactive/floating
 // control edges, and focused frames keep a consistent calm weight across the sidebar, page, and
 // raised surfaces without per-theme hex overrides.
@@ -178,6 +181,21 @@ export function deriveBorderLadder({
         )
       : translucentStep(surface0, foreground, BORDER_STEPS[scheme].borderFocus),
   };
+}
+
+/**
+ * The outline of an empty control, such as a checkbox: without it nothing shows that the control is
+ * there. Muted text, or the foreground in a theme whose muted text is fainter than this on a
+ * hovered row (`surface2`), the hardest place for it.
+ */
+export function deriveControlBorder(
+  tint: { surface0: string; surface2: string; foregroundMuted: string },
+  foreground: string,
+): string {
+  const row = paintHexOver(tint.surface0, tint.surface2);
+  return contrastRatio(row, paintHexOver(row, tint.foregroundMuted)) >= CONTROL_BORDER_FLOOR
+    ? tint.foregroundMuted
+    : foreground;
 }
 
 /** The neutral fills that sit on the page background. */

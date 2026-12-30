@@ -1,10 +1,16 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useIndicatorMotion } from "@/components/indicator-motion";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { BOARD } from "./board-colors";
+import { ElapsedText } from "./elapsed-text";
+import { formatElapsedMinutes } from "./model";
+import { Pulse } from "./pulse";
+import { FLASH, SLOW_FLASH } from "./pulse-cycles";
+import { MINUTE_MS, useNow } from "./use-now";
+import { boardText } from "./text-size";
 
 // The board's hardware (docs/control-board.md): metal panels with a screw in each corner,
 // engraved labels, lamps, lit readout windows and annunciator lenses.
@@ -69,44 +75,62 @@ export function Engraved({
   );
 }
 
-/** A lit number in a recessed window: wait timers, the clock. */
+/** A lit text in a recessed window: the clock. */
 export function Readout({
   children,
-  tone = "ask",
   textStyle,
   style,
   testID,
 }: {
   children: ReactNode;
-  tone?: "ask" | "green";
   textStyle?: StyleProp<TextStyle>;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }): ReactElement {
   return (
     <View style={[styles.window, style]}>
-      <Text
-        style={[styles.lcd, tone === "green" ? styles.lcdGreen : null, textStyle]}
-        testID={testID}
-      >
+      <Text style={[styles.lcd, textStyle]} testID={testID}>
         {children}
       </Text>
     </View>
   );
 }
 
-/** Lit half the time while `flashing`: a second a beat, two with reduce motion. */
-function useFlashDim(flashing: boolean): boolean {
-  const motion = useIndicatorMotion();
-  const [dim, setDim] = useState(false);
-  const period = motion === "resting" ? 1000 : 500;
-  useEffect(() => {
-    setDim(false);
-    if (!flashing) return;
-    const timer = setInterval(() => setDim((current) => !current), period);
-    return () => clearInterval(timer);
-  }, [flashing, period]);
-  return flashing && dim;
+/** The time since `since` in minutes, all of them turning over with the board's clock. */
+export function MinutesText({
+  since,
+  style,
+}: {
+  since: number;
+  style?: StyleProp<TextStyle>;
+}): ReactElement {
+  return <Text style={style}>{formatElapsedMinutes(useNow(MINUTE_MS) - since)}</Text>;
+}
+
+/**
+ * The time since `since` in a recessed window: how long a chat waits or works. Only one timer on
+ * screen counts `seconds`, that of the chat in the big area.
+ */
+export function ElapsedReadout({
+  since,
+  seconds = false,
+  tone = "ask",
+  textStyle,
+}: {
+  since: number;
+  seconds?: boolean;
+  tone?: "ask" | "green";
+  textStyle?: StyleProp<TextStyle>;
+}): ReactElement {
+  const Timer = seconds ? ElapsedText : MinutesText;
+  return (
+    <View style={styles.window}>
+      <Timer
+        since={since}
+        style={[styles.lcd, tone === "green" ? styles.lcdGreen : null, textStyle]}
+      />
+    </View>
+  );
 }
 
 type AnnunciatorTone = "ask" | "green" | "amber";
@@ -149,7 +173,8 @@ export function Annunciator({
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
   const lit = count > 0;
-  const dim = useFlashDim(flashing && lit);
+  const resting = useIndicatorMotion() === "resting";
+  const flash = resting ? SLOW_FLASH : FLASH;
   const litText = lit ? styles[LIT_TEXT[tone]] : null;
   const caseStyle = [
     styles.annunciator,
@@ -157,29 +182,31 @@ export function Annunciator({
     lit ? styles[HALO[tone]] : null,
   ];
   const lens = (
-    <View style={[styles.lens, lit ? styles[LENS[tone]] : null, dim ? styles.lensDim : null]}>
-      <Text
-        style={[
-          styles.annunciatorCount,
-          isCompact ? styles.annunciatorCountCompact : null,
-          litText,
-        ]}
-      >
-        {count}
-      </Text>
-      <View style={[styles.annunciatorFoot, isCompact ? styles.annunciatorFootCompact : null]}>
+    <Pulse cycle={flashing && lit ? flash : null} style={FILL}>
+      <View style={[styles.lens, lit ? styles[LENS[tone]] : null]}>
         <Text
           style={[
-            styles.annunciatorLabel,
-            isCompact ? styles.annunciatorLabelCompact : null,
+            styles.annunciatorCount,
+            isCompact ? styles.annunciatorCountCompact : null,
             litText,
           ]}
-          numberOfLines={1}
         >
-          {label}
+          {count}
         </Text>
+        <View style={[styles.annunciatorFoot, isCompact ? styles.annunciatorFootCompact : null]}>
+          <Text
+            style={[
+              styles.annunciatorLabel,
+              isCompact ? styles.annunciatorLabelCompact : null,
+              litText,
+            ]}
+            numberOfLines={1}
+          >
+            {label}
+          </Text>
+        </View>
       </View>
-    </View>
+    </Pulse>
   );
   if (onPress) {
     return (
@@ -221,6 +248,7 @@ export function HostChip({ label, small = false }: { label: string; small?: bool
 }
 
 const FLASHING_DATASET = { flashing: "true" };
+const FILL = { flex: 1 };
 const SCREW = 7;
 const SCREW_INSET = 5;
 
@@ -280,7 +308,7 @@ const styles = StyleSheet.create((theme) => ({
   screwBottomRight: { bottom: SCREW_INSET, right: SCREW_INSET },
   engraved: {
     color: BOARD.engraved,
-    fontSize: 11,
+    fontSize: boardText(theme, 11),
     fontWeight: "800",
     letterSpacing: 1.5,
     textTransform: "uppercase",
@@ -300,7 +328,7 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.lcd,
     fontFamily: theme.fontFamily.mono,
     fontVariant: ["tabular-nums"],
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     textShadowColor: BOARD.lcdGlow,
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 7,
@@ -311,15 +339,19 @@ const styles = StyleSheet.create((theme) => ({
   },
   annunciator: {
     flex: 1,
-    height: 72,
+    height: boardText(theme, 72),
     borderRadius: 9,
     padding: 4,
     backgroundColor: BOARD.annunciatorCase,
     boxShadow:
       "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55)",
   },
+  // A lamp takes the room its name needs, so "Done or failed" is whole on a narrow phone.
   annunciatorCompact: {
-    height: 58,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: "auto",
+    height: boardText(theme, 58),
   },
   annunciatorAskHalo: {
     boxShadow: `inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px ${theme.colors.signature}4d`,
@@ -346,9 +378,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.signature,
     boxShadow: "inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px rgba(20,8,60,0.55)",
   },
-  lensDim: {
-    opacity: 0.32,
-  },
   lensGreen: {
     backgroundColor: BOARD.greenLens,
     boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.greenLensEdge}`,
@@ -364,33 +393,34 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: 8,
     fontFamily: theme.fontFamily.mono,
     fontVariant: ["tabular-nums"],
-    fontSize: 28,
+    fontSize: boardText(theme, 28),
     fontWeight: "600",
     color: BOARD.annunciatorDark,
   },
   annunciatorCountCompact: {
-    fontSize: 21,
+    fontSize: boardText(theme, 21),
     paddingTop: 6,
   },
   annunciatorFoot: {
-    height: 21,
+    height: boardText(theme, 21),
     alignItems: "center",
     justifyContent: "center",
     borderTopWidth: 1,
     borderTopColor: "rgba(0,0,0,0.3)",
   },
   annunciatorFootCompact: {
-    height: 18,
+    height: boardText(theme, 18),
   },
   annunciatorLabel: {
-    fontSize: 10.5,
+    fontSize: boardText(theme, 10.5),
     fontWeight: "800",
     letterSpacing: 1.4,
     textTransform: "uppercase",
     color: BOARD.annunciatorLabelDark,
   },
   annunciatorLabelCompact: {
-    fontSize: 9,
+    // Larger, and the three names do not fit beside each other.
+    fontSize: Math.min(boardText(theme, 9), 10),
     letterSpacing: 1,
   },
   litAskText: {
@@ -414,7 +444,7 @@ const styles = StyleSheet.create((theme) => ({
   chip: {
     flexDirection: "row",
     alignItems: "center",
-    height: 22,
+    minHeight: boardText(theme, 22),
     paddingHorizontal: 9,
     borderRadius: 11,
     backgroundColor: BOARD.chip,
@@ -422,7 +452,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   chipSmall: {
-    height: 18,
+    minHeight: boardText(theme, 18),
     paddingHorizontal: 7,
   },
   chipIcon: {
@@ -435,10 +465,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   chipText: {
     color: BOARD.chipText,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
     fontWeight: "600",
   },
   chipTextSmall: {
-    fontSize: 10.5,
+    fontSize: boardText(theme, 10.5),
   },
 }));

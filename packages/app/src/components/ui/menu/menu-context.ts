@@ -39,6 +39,8 @@ export interface MenuContextValue {
   anchorRect: Rect | null;
   setAnchorRect: (rect: Rect | null) => void;
   presentation: MenuPresentation;
+  /** A phone is narrower than some rows' words, and the end can be what matters most. */
+  labelLines: 1 | 2;
   path: MenuPath;
   openSub: (sub: { id: string; depth: number }) => void;
   closeSub: (depth: number) => void;
@@ -104,34 +106,42 @@ export function useMenuState({
   defaultOpen,
   onOpenChange,
   compactMode = "popover",
+  startsInField = false,
+  triggerRef: externalTriggerRef,
+  anchorRect: controlledAnchorRect,
 }: {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   compactMode?: MenuCompactMode;
+  /** Opens with the cursor in one of its own fields, so the keyboard stays up. */
+  startsInField?: boolean;
+  /** External trigger ref when the trigger stays mounted outside a lazy-mounted menu root. */
+  triggerRef?: React.RefObject<View | null>;
+  /** Point anchor supplied up front when a context menu mounts already open. */
+  anchorRect?: Rect | null;
 }): MenuContextValue {
-  const triggerRef = useRef<View>(null);
-  const [anchorRect, setAnchorRect] = useState<Rect | null>(null);
+  const internalTriggerRef = useRef<View>(null);
+  const triggerRef = externalTriggerRef ?? internalTriggerRef;
+  const [internalAnchorRect, setInternalAnchorRect] = useState<Rect | null>(null);
+  const anchorRect = controlledAnchorRect !== undefined ? controlledAnchorRect : internalAnchorRect;
   const [path, setPath] = useState<MenuPath>(MENU_ROOT_PATH);
   const isCompact = useIsCompactFormFactor();
   const presentation: MenuPresentation = isCompact && compactMode === "sheet" ? "sheet" : "popover";
+  const labelLines = isCompact ? 2 : 1;
 
-  const [isOpen, setIsOpenState] = useControllableOpenState({ open, defaultOpen, onOpenChange });
-  useDismissKeyboardOnOpen(isOpen);
+  const [isOpen, setOpen] = useControllableOpenState({ open, defaultOpen, onOpenChange });
+  // A menu always reopens on its root page, against a freshly measured anchor. Clearing per-open
+  // state whenever `isOpen` is false covers both uncontrolled closes and controlled target switches
+  // in one place.
+  if (!isOpen) {
+    if (path.length > 0) setPath(MENU_ROOT_PATH);
+    if (controlledAnchorRect === undefined && internalAnchorRect !== null) {
+      setInternalAnchorRect(null);
+    }
+  }
+  useDismissKeyboardOnOpen(isOpen, !startsInField);
   useDismissibleOverlay(isOpen, () => setOpen(false));
-
-  // A menu always reopens on its root page, against a freshly measured anchor. Keeping either
-  // would reopen the surface three levels deep, or at the coordinates of the last right click.
-  const setOpen = useCallback(
-    (next: boolean) => {
-      if (!next) {
-        setPath(MENU_ROOT_PATH);
-        setAnchorRect(null);
-      }
-      setIsOpenState(next);
-    },
-    [setIsOpenState],
-  );
 
   const selectItem = useCallback(
     (onSelect: (() => void) | undefined, closeOnSelect: boolean) => {
@@ -182,8 +192,9 @@ export function useMenuState({
       selectItem,
       triggerRef,
       anchorRect,
-      setAnchorRect,
+      setAnchorRect: setInternalAnchorRect,
       presentation,
+      labelLines,
       path,
       openSub,
       closeSub,
@@ -194,8 +205,10 @@ export function useMenuState({
       isOpen,
       setOpen,
       selectItem,
+      triggerRef,
       anchorRect,
       presentation,
+      labelLines,
       path,
       openSub,
       closeSub,

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet } from "react-native-unistyles";
@@ -9,8 +9,16 @@ import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { usePageGutter } from "@/styles/page-gutter";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
-import { buildSpendView, type SpendChatRow, type SpendPeriod, type SpendProjectRow } from "./model";
+import {
+  buildSpendView,
+  describeSpendAnswer,
+  type SpendChatRow,
+  type SpendPeriod,
+  type SpendProjectRow,
+} from "./model";
 import { useSpendReports } from "./use-spend-reports";
 
 /**
@@ -25,28 +33,32 @@ export function SpendScreen(): ReactElement {
 
 function SpendScreenContent(): ReactElement {
   const { t } = useTranslation();
+  const contentStyle = usePageGutter(styles.scrollContent);
   const [period, setPeriod] = useState<SpendPeriod>("today");
   const [drillKey, setDrillKey] = useState<string | null>(null);
-  const { reports, loading, failedHosts, unsupportedHosts } = useSpendReports();
+  const hosts = useSpendReports();
+  const { reports, awayHosts, failedHosts, unsupportedHosts } = hosts;
   const today = useMemo(() => buildSpendView(reports, "today"), [reports]);
   const week = useMemo(() => buildSpendView(reports, "week"), [reports]);
   const view = period === "today" ? today : week;
+  const answer = describeSpendAnswer(hosts, view);
+  const amountsKnown = reports.length > 0;
   const drilled = drillKey ? (view.projects.find((row) => row.key === drillKey) ?? null) : null;
 
   const options = useMemo<SegmentedControlOption<SpendPeriod>[]>(
     () => [
       {
         value: "today",
-        label: t("spend.today", { amount: formatUsd(today.totalUsd) }),
+        label: t("spend.today", { amount: amountsKnown ? formatUsd(today.totalUsd) : "–" }),
         testID: "spend-tab-today",
       },
       {
         value: "week",
-        label: t("spend.week", { amount: formatUsd(week.totalUsd) }),
+        label: t("spend.week", { amount: amountsKnown ? formatUsd(week.totalUsd) : "–" }),
         testID: "spend-tab-week",
       },
     ],
-    [t, today.totalUsd, week.totalUsd],
+    [amountsKnown, t, today.totalUsd, week.totalUsd],
   );
   const handleBack = useCallback(() => setDrillKey(null), []);
   const title = drilled
@@ -58,13 +70,14 @@ function SpendScreenContent(): ReactElement {
   return (
     <View style={styles.container} testID="spend-screen">
       <MenuHeader title={title} />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView style={styles.scroll} contentContainerStyle={contentStyle}>
         <SegmentedControl
           options={options}
           value={period}
           onValueChange={setPeriod}
           size="sm"
           testID="spend-tabs"
+          style={styles.tabs}
         />
         {drilled ? (
           <Button
@@ -78,9 +91,14 @@ function SpendScreenContent(): ReactElement {
             {t("spend.allProjects")}
           </Button>
         ) : null}
-        {rows.length === 0 && !loading ? (
+        {answer === "none" ? (
           <Text style={styles.empty} testID="spend-empty">
             {period === "today" ? t("spend.emptyToday") : t("spend.emptyWeek")}
+          </Text>
+        ) : null}
+        {answer === "unknown" ? (
+          <Text style={styles.empty} testID="spend-not-known">
+            {t("settingsHelp.spend.notKnown")}
           </Text>
         ) : null}
         <View style={styles.rows}>
@@ -100,6 +118,11 @@ function SpendScreenContent(): ReactElement {
         {!drilled && view.unknownChats > 0 ? (
           <Text style={styles.note} testID="spend-unknown">
             {t("spend.unknown", { count: view.unknownChats })}
+          </Text>
+        ) : null}
+        {awayHosts.length > 0 ? (
+          <Text style={styles.note} testID="spend-hosts-away">
+            {t("settingsHelp.spend.hostsAway", { hosts: awayHosts.join(", ") })}
           </Text>
         ) : null}
         {failedHosts.length > 0 ? (
@@ -145,9 +168,7 @@ function SpendProjectLine({
       highlightStyle={styles.rowPressed}
       testID={`spend-project-${project.projectId ?? "none"}`}
     >
-      <Text style={styles.name} numberOfLines={1}>
-        {project.name ?? t("spend.noProject")}
-      </Text>
+      <RowName>{project.name ?? t("spend.noProject")}</RowName>
       <SpendBar usd={project.usd} maxUsd={maxUsd} />
       <Text style={styles.amount}>{formatUsd(project.usd)}</Text>
     </PressHighlight>
@@ -172,12 +193,20 @@ function SpendChatLine({ chat, maxUsd }: { chat: SpendChatRow; maxUsd: number })
       highlightStyle={styles.rowPressed}
       testID={`spend-chat-${chat.agentId}`}
     >
-      <Text style={styles.name} numberOfLines={1}>
-        {chat.archived ? t("spend.archivedChat", { title }) : title}
-      </Text>
+      <RowName>{chat.archived ? t("spend.archivedChat", { title }) : title}</RowName>
       <SpendBar usd={chat.usd} maxUsd={maxUsd} />
       <Text style={styles.amount}>{formatUsd(chat.usd)}</Text>
     </PressHighlight>
+  );
+}
+
+/** A row's name, as wide in every row, so that the bars start on one line. */
+function RowName({ children }: { children: ReactNode }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
+  return (
+    <Text style={[styles.name, isCompact ? styles.nameCompact : styles.nameWide]} numberOfLines={1}>
+      {children}
+    </Text>
   );
 }
 
@@ -190,12 +219,15 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minHeight: 0,
   },
+  // As wide as the tabs, like every other tab switch.
+  tabs: {
+    alignSelf: "flex-start",
+  },
   scrollContent: {
     width: "100%",
     maxWidth: 760,
     alignSelf: "center",
     gap: theme.spacing[3],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },
@@ -220,9 +252,14 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface2,
   },
   name: {
-    width: { xs: 112, md: 180 },
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
+  },
+  nameCompact: {
+    width: 112,
+  },
+  nameWide: {
+    width: 180,
   },
   bar: {
     flex: 1,

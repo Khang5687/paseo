@@ -14,14 +14,16 @@ import {
 } from "@/agent-commands/cache";
 import { shareCheckoutDiff } from "@/git/diff-sharing";
 import { orderCheckoutDiffFiles } from "@/git/diff-order";
+import { accessStatusQueryKey } from "@/data/access-status";
 import { daemonConfigQueryKey } from "@/data/daemon-config";
 import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
+import { hostConnectivityQueryKeys } from "@/data/host-connectivity";
 import { type ProviderSnapshotCache } from "@/data/provider-snapshot-cache";
 import {
   normalizeProvidersSnapshotCwd,
-  fetchProvidersSnapshot,
   providersSnapshotQueryKey,
   providersSnapshotQueryRoot,
+  replaceProvidersSnapshotFetch,
 } from "@/data/providers-snapshot";
 import { normalizeWorkspacePath } from "@/utils/workspace-identity";
 
@@ -33,6 +35,10 @@ type StatusMessage = Extract<SessionOutboundMessage, { type: "status" }>;
 type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminals_changed" }>;
 type CheckoutDiffCachePayload = CheckoutDiffSnapshot;
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
+
+const FRAME_MS = 16;
+/** How long the list of changed files waits for the first file, to come on screen together. */
+const FIRST_FILE_MS = 500;
 
 interface CheckoutDiffCompare {
   mode: "uncommitted" | "base" | "all";
@@ -47,6 +53,8 @@ interface CheckoutDiffRoute {
   subscriptionId: string;
   cwd: string;
   compare: CheckoutDiffCompare;
+  /** Keep the list and the first screen of files current, for a panel that is about to open. */
+  firstScreenOnly: boolean;
 }
 
 interface CheckoutDiffRegistration extends CheckoutDiffRoute {
@@ -139,6 +147,7 @@ export function checkoutDiffPushRoute(input: {
   subscriptionId: string;
   cwd: string;
   compare: CheckoutDiffCompare;
+  firstScreenOnly?: boolean;
 }): ServerDataQueryMeta {
   return {
     serverData: {
@@ -148,6 +157,7 @@ export function checkoutDiffPushRoute(input: {
       subscriptionId: input.subscriptionId,
       cwd: input.cwd,
       compare: input.compare,
+      firstScreenOnly: input.firstScreenOnly === true,
     },
   };
 }
@@ -189,11 +199,10 @@ export async function applyProvidersSnapshotUpdate(input: {
   const cwd = normalizeProvidersSnapshotCwd(snapshot.cwd);
   const queryKey = providersSnapshotQueryKey(input.serverId, cwd);
   const cached = input.queryClient.getQueryCache().find({ queryKey, exact: true });
-  // Only a screen showing this directory is worth a download. A cached but unobserved
-  // directory refetches on its next mount; one this client never opened needs nothing.
+  // Only a screen showing this directory, or a caller waiting on its fetch, is worth a download.
+  // A cached directory with neither refetches on its next mount; one never opened needs nothing.
   if (!cached) return;
-  if (!cached.isActive()) {
-    await input.queryClient.cancelQueries({ queryKey, exact: true });
+  if (!cached.isActive() && cached.state.fetchStatus === "idle") {
     await input.queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
     await invalidateCommandsForDirectory({
       queryClient: input.queryClient,
@@ -203,24 +212,7 @@ export async function applyProvidersSnapshotUpdate(input: {
     return;
   }
   const previous = input.queryClient.getQueryData<{ entries: ProviderSnapshotEntry[] }>(queryKey);
-  let announcement: typeof snapshot | undefined = snapshot;
-  void input.queryClient.cancelQueries({ queryKey, exact: true });
-  const current = await input.queryClient.fetchQuery({
-    queryKey,
-    staleTime: 0,
-    structuralSharing: false,
-    retry: false,
-    queryFn: ({ signal }) => {
-      const incoming = announcement;
-      announcement = undefined;
-      return fetchProvidersSnapshot({
-        ...input,
-        cwd,
-        snapshot: incoming,
-        signal,
-      });
-    },
-  });
+  const current = await replaceProvidersSnapshotFetch({ ...input, cwd, announcement: snapshot });
   void invalidateCommandsForProviderChange({
     queryClient: input.queryClient,
     serverId: input.serverId,
@@ -299,6 +291,7 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
   const events = input.client.observeEvents([
     "providers_snapshot_update",
     "status.daemon_config_changed",
+    "status.server_info",
   ]);
   events.subscribe({
     snapshot: () => {},
@@ -313,12 +306,18 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
           /* Query state owns fetch failures; reconnect/refetch repairs them. */
         });
       }
-      if (message.type === "status")
+      if (message.type === "status") {
+        applyServerInfoStatus({
+          queryClient: input.queryClient,
+          serverId: input.serverId,
+          message,
+        });
         applyDaemonConfigStatus({
           queryClient: input.queryClient,
           serverId: input.serverId,
           message,
         });
+      }
     },
   });
 
@@ -363,20 +362,48 @@ function reconcileCheckoutDiffSubscriptions(input: {
       head: mode === "base" ? { kind: "rev", rev: "HEAD" } : { kind: "worktree" },
       mergeBase: mode !== "uncommitted",
       ignoreWhitespace,
+      ...(desired.firstScreenOnly ? { firstScreenOnly: true } : {}),
     });
     const registration = { ...desired, subscription };
     input.active.set(key, registration);
+    const apply = (state: DiffState) => {
+      if (input.active.get(key) !== registration) return;
+      const snapshot = checkoutDiffSnapshot(desired.cwd, state);
+      setCheckoutDiffPayload({
+        activeCheckoutDiffSubscriptions: input.active,
+        queryClient: input.queryClient,
+        serverId: input.serverId,
+        subscriptionId: key,
+        payload: {
+          ...snapshot,
+          files: orderCheckoutDiffFiles(snapshot.files),
+          ...(desired.firstScreenOnly ? { isFirstScreenOnly: true } : {}),
+        },
+      });
+    };
+    let arrivals: DiffState | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let isListAlone = false;
+    const applyArrivals = () => {
+      timer = null;
+      if (arrivals) apply(arrivals);
+      arrivals = null;
+    };
     subscription.subscribe({
       snapshot: (state) => {
-        if (input.active.get(key) !== registration) return;
-        const snapshot = checkoutDiffSnapshot(desired.cwd, state);
-        setCheckoutDiffPayload({
-          activeCheckoutDiffSubscriptions: input.active,
-          queryClient: input.queryClient,
-          serverId: input.serverId,
-          subscriptionId: key,
-          payload: { ...snapshot, files: orderCheckoutDiffFiles(snapshot.files) },
-        });
+        if (state.phase !== "loading") {
+          arrivals = null;
+          apply(state);
+          return;
+        }
+        // One screen update takes every file that came in the same frame. A timer, not an animation
+        // frame: a hidden page gets no frames.
+        arrivals = state;
+        const hasFiles = state.files.length > 0;
+        if (timer !== null && !(isListAlone && hasFiles)) return;
+        if (timer !== null) clearTimeout(timer);
+        isListAlone = !hasFiles;
+        timer = setTimeout(applyArrivals, hasFiles ? FRAME_MS : FIRST_FILE_MS);
       },
       update: () => {},
       error: (error) => {
@@ -424,6 +451,19 @@ function reconcileTerminalSubscriptions(input: {
   }
 }
 
+// The host sends its server info again when who can connect changes. The message carries no access
+// policy and can equal the last one, so every arrival makes the access status out of date.
+function applyServerInfoStatus(input: {
+  queryClient: QueryClient;
+  serverId: string;
+  message: StatusMessage;
+}): void {
+  if (input.message.payload.status !== "server_info") {
+    return;
+  }
+  void input.queryClient.invalidateQueries({ queryKey: accessStatusQueryKey(input.serverId) });
+}
+
 function applyDaemonConfigStatus(input: {
   queryClient: QueryClient;
   serverId: string;
@@ -437,9 +477,9 @@ function applyDaemonConfigStatus(input: {
     daemonConfigQueryKey(input.serverId),
     payload.config,
   );
-  void input.queryClient.invalidateQueries({
-    queryKey: daemonPairingOfferQueryKey(input.serverId),
-  });
+  for (const queryKey of hostConnectivityQueryKeys(input.serverId)) {
+    void input.queryClient.invalidateQueries({ queryKey });
+  }
 }
 
 function setCheckoutDiffPayload(input: {
@@ -517,7 +557,8 @@ function getActiveServerDataRoute(
     .map((observer) => getServerDataRoute({ meta: observer.options.meta }))
     .filter((route): route is ServerDataRoute => route !== null);
   if (observerRoutes.length > 0) {
-    return observerRoutes.find((route) => route.enabled && route.serverId === serverId) ?? null;
+    const wanted = observerRoutes.filter((route) => route.enabled && route.serverId === serverId);
+    return wanted.find((route) => !isFirstFileRoute(route)) ?? wanted[0] ?? null;
   }
   const route = getServerDataRoute(query);
   if (route) {
@@ -528,6 +569,10 @@ function getActiveServerDataRoute(
     queryKey: query.queryKey,
     serverId,
   });
+}
+
+function isFirstFileRoute(route: ServerDataRoute): boolean {
+  return route.domain === "checkoutDiff" && route.firstScreenOnly;
 }
 
 function getActiveRouteForQueryKey(input: {
@@ -645,6 +690,7 @@ function readServerDataRoute(value: Record<string, unknown>): ServerDataRoute | 
       subscriptionId,
       cwd,
       compare,
+      firstScreenOnly: value.firstScreenOnly === true,
     };
   }
 
@@ -698,7 +744,8 @@ function areCheckoutDiffRoutesEqual(
     left.cwd === right.cwd &&
     left.compare.mode === right.compare.mode &&
     left.compare.baseRef === right.compare.baseRef &&
-    left.compare.ignoreWhitespace === right.compare.ignoreWhitespace
+    left.compare.ignoreWhitespace === right.compare.ignoreWhitespace &&
+    left.firstScreenOnly === right.firstScreenOnly
   );
 }
 

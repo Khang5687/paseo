@@ -1,0 +1,5 @@
+{
+  "pr": 487,
+  "title": "fix(scripts): ask again for a build artifact GitHub does not hand out yet",
+  "tests": ["scripts/fork-artifacts.test.mjs"]
+}

@@ -14,5 +14,5 @@
     "packages/server/src/server/websocket-server.relay-reconnect.test.ts",
     "packages/app/src/i18n/resources.test.ts"
   ],
-  "e2e": ["packages/app/e2e/browser/settings-host-page.spec.ts"]
+  "e2e": ["packages/app/e2e/browser/settings.spec.ts"]
 }

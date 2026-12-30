@@ -20,7 +20,10 @@ declare global {
 }
 
 function longPrompt(name: string) {
-  return Array.from({ length: 40 }, (_, line) => `${name} line ${line + 1}`).join("\n");
+  return Array.from(
+    { length: 40 },
+    (_, line) => `${name} line ${line + 1} @"docs/notes-${line + 1}.md"`,
+  ).join("\n");
 }
 
 async function recordPreviewFrames(page: Page) {
@@ -82,6 +85,15 @@ test.describe("long user message preview", () => {
 
       await page.reload();
       await expectPaintedCollapsedFromFirstFrame(page, "Opened prompt");
+
+      const message = page.getByTestId("user-message").filter({ hasText: "Opened prompt line 1" });
+      await expect(message.getByTestId("prompt-token-pill")).toHaveCount(40);
+      await message.getByRole("button", { name: "Show more" }).click();
+      // Opening keeps the top of the message in place, so its end can open below the window.
+      await message.getByRole("button", { name: "Show less" }).scrollIntoViewIfNeeded();
+      await expect(message.getByTestId("prompt-token-pill").last()).toBeInViewport();
+      await message.getByRole("button", { name: "Show less" }).click();
+      await expect(message.getByRole("button", { name: "Show more" })).toBeVisible();
     } finally {
       await agent.cleanup();
     }
@@ -130,10 +142,10 @@ test.describe("long user message preview", () => {
       await openAgentRoute(page, agent);
       await expectAgentIdle(page);
 
-      await page.getByRole("button", { name: "Preview second", exact: true }).click();
+      await page.getByRole("tab", { name: "Preview second", exact: true }).click();
       await agent.client.sendAgentMessage(agent.agentId, longPrompt("Hidden prompt"));
       await agent.client.waitForFinish(agent.agentId, 30_000);
-      await page.getByRole("button", { name: "Preview first", exact: true }).click();
+      await page.getByRole("tab", { name: "Preview first", exact: true }).click();
       await expectPaintedCollapsedFromFirstFrame(page, "Hidden prompt");
     } finally {
       await agent.cleanup();

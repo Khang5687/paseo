@@ -18,14 +18,18 @@ import {
 } from "@/background-work/script-job";
 import { useSessionStore } from "@/stores/session-store";
 import { BOARD } from "./board-colors";
-import { formatElapsed } from "./model";
+import { formatElapsedMinutes } from "./model";
 import { Lamp } from "./parts";
 import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView } from "./view-parts";
+import { boardText } from "./text-size";
 
 // The running long script on the strip (docs/control-board.md, docs/script-jobs.md): any running
 // script job on any host, as a lit readout with its title, elapsed time and bar. It is a key that
 // opens the job's log in the big area. No Stop key.
+
+/** How often the bar and the words beside it catch up; they speak in minutes. */
+const PROGRESS_STEP_MS = 10_000;
 
 export interface BoardScriptJob {
   key: string;
@@ -120,16 +124,14 @@ export function useRunningScriptJobs(): { jobs: BoardScriptJob[]; readers: React
 
 export function ScriptJobReadout({
   jobs,
-  large = false,
   onOpen,
 }: {
   jobs: readonly BoardScriptJob[];
-  large?: boolean;
   /** Opens the first job's log in the big area. */
   onOpen: (key: string) => void;
 }): ReactElement | null {
   const { t } = useTranslation();
-  const now = useNow();
+  const now = useNow(PROGRESS_STEP_MS);
   const first = jobs[0];
   const firstKey = first?.key ?? null;
   const handlePress = useCallback(() => {
@@ -137,20 +139,19 @@ export function ScriptJobReadout({
   }, [firstKey, onOpen]);
   if (!first) return null;
   const progress = scriptJobProgress(first.item, now);
-  const elapsed = formatElapsed(now - Date.parse(first.item.startedAt));
   return (
     <PressHighlight
       onPress={handlePress}
       accessibilityRole="button"
       accessibilityLabel={t("board.openLog", { title: first.item.description ?? "" })}
-      style={[styles.readout, large ? styles.readoutLarge : null]}
+      style={styles.readout}
       highlightStyle={styles.readoutPressed}
       testID="board-script-job"
     >
       <Lamp on tone="green" />
       <View style={styles.text}>
         <View style={styles.titleRow}>
-          <Text style={[styles.title, large ? styles.titleLarge : null]} numberOfLines={1}>
+          <Text style={styles.title} numberOfLines={1}>
             {first.item.description ?? ""}
           </Text>
           {jobs.length > 1 ? (
@@ -160,7 +161,7 @@ export function ScriptJobReadout({
         </View>
         <View style={styles.barRow}>
           {progress.fraction === null ? null : (
-            <View style={[styles.track, large ? styles.trackLarge : null]}>
+            <View style={styles.track}>
               <View
                 style={[
                   styles.fill,
@@ -170,15 +171,17 @@ export function ScriptJobReadout({
               />
             </View>
           )}
-          <Text style={[styles.label, large ? styles.labelLarge : null]} numberOfLines={1}>
+          <Text style={styles.label} numberOfLines={1}>
             {progress.label}
           </Text>
         </View>
       </View>
-      <View style={[styles.window, large ? styles.windowLarge : null]}>
-        <Text style={[styles.elapsed, large ? styles.elapsedLarge : null]}>{elapsed}</Text>
+      <View style={styles.window}>
+        <Text style={styles.elapsed}>
+          {formatElapsedMinutes(now - Date.parse(first.item.startedAt))}
+        </Text>
       </View>
-      <Text style={[styles.chevron, large ? styles.chevronLarge : null]}>›</Text>
+      <Text style={styles.chevron}>›</Text>
     </PressHighlight>
   );
 }
@@ -193,10 +196,11 @@ export function ScriptLogView({
 }: {
   job: BoardScriptJob;
   phone: boolean;
-  onClose: () => void;
+  /** Null on the wide board, whose head has Close. */
+  onClose: (() => void) | null;
 }): ReactElement {
   const { t, i18n } = useTranslation();
-  const now = useNow();
+  const now = useNow(PROGRESS_STEP_MS);
   const { item } = job;
   const progress = scriptJobProgress(item, now);
   const lines = item.outputTail ?? NO_LINES;
@@ -212,7 +216,7 @@ export function ScriptLogView({
     <View style={phone ? styles.logViewPhone : styles.logView} testID="board-script-log">
       <BigViewHead title={t("board.scriptLog")} onClose={onClose} />
       <View style={styles.logHead}>
-        <Text style={styles.titleLarge} numberOfLines={2}>
+        <Text style={[styles.title, styles.titleLarge]} numberOfLines={2}>
           {item.description ?? ""}
         </Text>
         <View style={styles.barRow}>
@@ -227,9 +231,9 @@ export function ScriptLogView({
               />
             </View>
           )}
-          <Text style={styles.labelLarge}>{progress.label}</Text>
+          <Text style={[styles.label, styles.labelLarge]}>{progress.label}</Text>
           <View style={styles.window}>
-            <Text style={styles.elapsed}>{formatElapsed(now - startedAt.getTime())}</Text>
+            <Text style={styles.elapsed}>{formatElapsedMinutes(now - startedAt.getTime())}</Text>
           </View>
         </View>
         <Text style={styles.label}>
@@ -271,11 +275,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   chevron: {
     color: BOARD.muted,
-    fontSize: 20,
+    fontSize: boardText(theme, 20),
     fontWeight: "500",
-  },
-  chevronLarge: {
-    fontSize: 28,
   },
   logView: {
     flex: 1,
@@ -291,12 +292,12 @@ const styles = StyleSheet.create((theme) => ({
   },
   summary: {
     color: BOARD.text,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
   },
   logPath: {
     color: BOARD.muted,
     fontFamily: theme.fontFamily.mono,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   logWindow: {
     padding: 12,
@@ -311,11 +312,8 @@ const styles = StyleSheet.create((theme) => ({
   logText: {
     color: BOARD.lcdGreen,
     fontFamily: theme.fontFamily.mono,
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  readoutLarge: {
-    gap: 14,
+    fontSize: boardText(theme, 12.5),
+    lineHeight: boardText(theme, 18),
   },
   text: {
     flexShrink: 1,
@@ -331,15 +329,15 @@ const styles = StyleSheet.create((theme) => ({
   title: {
     flexShrink: 1,
     color: BOARD.text,
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
     fontWeight: "600",
   },
   titleLarge: {
-    fontSize: 20,
+    fontSize: boardText(theme, 20),
   },
   more: {
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   barRow: {
     flexDirection: "row",
@@ -371,10 +369,10 @@ const styles = StyleSheet.create((theme) => ({
   label: {
     flexShrink: 1,
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   labelLarge: {
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
   },
   window: {
     paddingHorizontal: 7,
@@ -383,20 +381,13 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.window,
     boxShadow: BOARD.windowShadow,
   },
-  windowLarge: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
   elapsed: {
     color: BOARD.lcdGreen,
     fontFamily: theme.fontFamily.mono,
     fontVariant: ["tabular-nums"],
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
     textShadowColor: BOARD.lcdGreenGlow,
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 7,
-  },
-  elapsedLarge: {
-    fontSize: 24,
   },
 }));

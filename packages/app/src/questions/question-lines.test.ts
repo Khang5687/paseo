@@ -45,6 +45,18 @@ describe("splitQuestionLines", () => {
     ]);
   });
 
+  it("marks a ❓ line another chat has open, and keeps the question readable", () => {
+    const asked = "❓ **Q654** - **Storage**: SQLite or Postgres?";
+    const reply = ["Passing it on.", "", asked, "", "➡️ SQLite"].join("\n");
+    expect(
+      splitQuestionLines(reply, false, { ...WITHDRAW_ONLY, elsewhereLines: new Set([asked]) }),
+    ).toEqual([
+      { kind: "markdown", text: "Passing it on." },
+      { kind: "elsewhere", line: asked },
+      { kind: "markdown", text: `${asked}\n\n➡️ SQLite` },
+    ]);
+  });
+
   it("turns ⏸️ lines into one held group only when the host holds questions", () => {
     const reply = [
       "OK, making a demo page first.",

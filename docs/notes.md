@@ -4,7 +4,7 @@ A note is text the owner attaches to a selection in a chat or a terminal. A wait
 
 ## Where notes live
 
-Notes live on the daemon that owns the chat or terminal, in `$PASEO_HOME/notes.json` ([data-model.md](data-model.md#6a-notes)). A note made on a remote host's agent is stored on that host, and that host watches its event. The app never keeps its own copy beyond the last list it received.
+Notes live on the daemon that owns the chat or terminal, in `$PASEO_HOME/notes.json` ([data-model.md](data-model.md#notes)). A note made on a remote host's agent is stored on that host, and that host watches its event. The app never keeps its own copy beyond the last list it received.
 
 Each note stores a copy of the selected text (`quote`) next to its `anchor`. The anchor is only good enough to jump back: chat offsets are positions in the rendered text of one message fragment, and terminal lines shift as scrollback is trimmed. Views locate a note by its anchor first and fall back to searching for the quote.
 

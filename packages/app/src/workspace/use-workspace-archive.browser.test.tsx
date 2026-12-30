@@ -241,6 +241,7 @@ async function mountArchiveHook(input: {
   agents?: Agent[];
   /** The host checks archives itself and answers inspect with these warnings. */
   hostWarnings?: WorkspaceArchiveWarning[];
+  isHostAway?: boolean;
   /** The host's answers to successive archive requests. Defaults to archived. */
   archiveResponses?: ArchivePayload[];
 }) {
@@ -275,7 +276,7 @@ async function mountArchiveHook(input: {
     error: null,
   }));
   const client = {
-    isConnected: true,
+    isConnected: !input.isHostAway,
     getLastServerInfoMessage: () => null,
     supportsBackgroundWorkspaces: () => false,
     on: () => () => {},
@@ -358,6 +359,24 @@ async function mountArchiveHook(input: {
       useSessionStore.getState().sessions[SERVER_ID]?.workspaces.has(WORKSPACE_ID) === true,
   };
 }
+
+it("names the host that is away, and asks nothing", async () => {
+  const confirmSpy = vi.spyOn(window, "confirm");
+  const { trigger, inspectWorkspaceArchive, archiveWorkspace } = await mountArchiveHook({
+    workspaceKind: "worktree",
+    hostWarnings: [],
+    isHostAway: true,
+  });
+
+  await act(async () => {
+    trigger();
+  });
+
+  await expect.element(page.getByText("Local is not connected")).toBeVisible();
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(inspectWorkspaceArchive).not.toHaveBeenCalled();
+  expect(archiveWorkspace).not.toHaveBeenCalled();
+});
 
 describe("useWorkspaceArchive running-agent confirmations", () => {
   // Fork: every archive asks first; with nothing to warn about, the plain archive question.
@@ -483,13 +502,33 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
       name: "other-branch",
     };
 
-    const unregisterNavRef = registerWorkspaceRouteNavigationRef({
-      addListener: () => () => {},
+    const rootState = {
+      index: 0,
+      routes: [
+        {
+          name: "h/[serverId]",
+          params: { serverId: SERVER_ID },
+          state: {
+            index: 0,
+            routes: [
+              {
+                name: "workspace/[workspaceId]/index",
+                params: { serverId: SERVER_ID, workspaceId: other.id },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const nav = {
       isReady: () => true,
-      getCurrentRoute: () => ({
-        name: "workspace/[workspaceId]/index",
-        params: { serverId: SERVER_ID, workspaceId: other.id },
-      }),
+      getRootState: () => rootState,
+      getState: () => rootState,
+      addListener: () => () => {},
+    };
+    const unregisterNavRef = registerWorkspaceRouteNavigationRef({
+      ...nav,
+      current: nav,
     } as never);
 
     const runtime = getHostRuntimeStore() as unknown as {
@@ -541,11 +580,15 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
                 activeChat={null}
                 scripts={NOOP_SCRIPTS}
                 showCreateBrowserTab={false}
-                createTerminalDisabled={false}
                 canReopenClosedTab={false}
                 onReopenClosedTab={NOOP}
                 onCreateTerminal={NOOP}
                 onCreateBrowser={NOOP}
+                onCreateDraft={NOOP}
+                soleChat={null}
+                onCloseTab={NOOP}
+                onReloadAgent={NOOP}
+                onCopyResumeCommand={NOOP}
                 currentBranchName={null}
                 showWorkspaceSetup={false}
                 importAgentDisabled={false}
@@ -554,6 +597,7 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
                 onCopyWorkspacePath={NOOP}
                 onCopyBranchName={NOOP}
                 onOpenSetupTab={NOOP}
+                onRenameTab={NOOP}
               />
             </OverlayTestProviders>
           </MenuTestProviders>,

@@ -32,6 +32,11 @@ export function takeMessageJump(serverId: string, agentId: string): MessageJump 
   return jump;
 }
 
+/** Whether a jump into this chat waits to be taken. */
+export function hasMessageJump(serverId: string, agentId: string): boolean {
+  return pending?.serverId === serverId && pending.agentId === agentId;
+}
+
 export function subscribeMessageJumps(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

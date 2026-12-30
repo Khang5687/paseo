@@ -11,9 +11,9 @@ const LANDED_FADE_STEPS = 8;
 
 /**
  * Takes the jump a search result asked for when this chat is the one showing: the matched
- * message is scrolled to and its words marked, and the mark then fades away. Native has no find
- * bar, so a jump that asks for find lands on its best match too. Returns the mark's opacity,
- * 0 once nothing is marked.
+ * message is scrolled to and its words marked, and the mark then fades away. A jump that asks for
+ * find opens it on the query instead, to step through every match. Returns the mark's opacity: 1
+ * while find is open, 0 once nothing is marked.
  */
 export function useLandedMark(input: {
   model: ChatFindModel;
@@ -31,6 +31,11 @@ export function useLandedMark(input: {
     const take = () => {
       const jump = takeMessageJump(serverId, agentId);
       if (!jump) return;
+      if (jump.find) {
+        model.open();
+        model.setQuery(jump.find);
+        return;
+      }
       setOpacity(1);
       model.land({ query: jump.needle, epoch: jump.epoch, seq: jump.seq, role: jump.role });
     };
@@ -39,9 +44,14 @@ export function useLandedMark(input: {
   }, [active, agentId, model, serverId]);
 
   const landed = opacity > 0;
-  const { phase, selectedItemId } = state;
+  const { open, phase, selectedItemId } = state;
   useEffect(() => {
     if (!landed) return;
+    // Opening find takes the mark over.
+    if (open) {
+      setOpacity(0);
+      return;
+    }
     // A match that never showed has nothing to fade.
     if (phase === "error" || (phase === "ready" && !selectedItemId)) {
       setOpacity(0);
@@ -71,7 +81,7 @@ export function useLandedMark(input: {
       clearTimeout(hold);
       clearInterval(fade);
     };
-  }, [landed, model, phase, reducedMotion, selectedItemId]);
+  }, [landed, model, open, phase, reducedMotion, selectedItemId]);
 
-  return opacity;
+  return open ? 1 : opacity;
 }

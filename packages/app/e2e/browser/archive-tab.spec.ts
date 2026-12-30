@@ -256,7 +256,6 @@ test.describe("Subagent tab close policy", () => {
         },
       ]);
 
-      page.once("dialog", (dialog) => void dialog.accept());
       await selectWorkspaceAgentTab(page, child.id);
       await closeActiveAgentWithShortcut(page, child.id);
 

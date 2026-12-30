@@ -13,9 +13,11 @@ import {
 } from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { en } from "@/i18n/resources/en";
 import {
   answerAfterChange,
+  answerInWords,
   buildAnswerMessage,
   buildCopyAnswersText,
   isQuestionAnswered,
@@ -40,8 +42,11 @@ const questions = [
 ];
 
 // The real English words, filled in the way i18next does.
-const t = (key: "questions.pill" | "questions.pillNotSent", { count }: { count: number }) => {
-  const name = key === "questions.pill" ? "pill" : "pillNotSent";
+const t = (
+  key: "questions.pill" | "questions.pillShort" | "questions.pillNotSent",
+  { count }: { count: number },
+) => {
+  const name = key.slice("questions.".length) as "pill" | "pillShort" | "pillNotSent";
   const form = count === 1 ? "one" : "other";
   return en.questions[`${name}_${form}` as const].replace("{{count}}", String(count));
 };
@@ -76,7 +81,7 @@ it("rule: an answer I take back is not sent, on any of my devices, and my files 
         expect(card.files).toEqual(files);
         // This device against the host's older copy, and another device's older copy against it.
         for (const shown of [card, resolveAnswer(card, before), resolveAnswer(before, card)]) {
-          const lines = buildAnswerMessage([question("Q1", "Shape", "square")], () => shown);
+          const lines = buildAnswerMessage([question("Q1", "Shape", "square")], () => shown, true);
           if (answer === "") {
             expect(lines).toBeNull();
             continue;
@@ -100,6 +105,9 @@ describe("the pill above the composer", () => {
     );
     expect(openQuestionsPillText(questions, () => undefined, t)).toBe(
       "3 open questions · Q100 · Q101 · Q104",
+    );
+    expect(openQuestionsPillText(questions, () => undefined, t, { isShort: true })).toBe(
+      "3 questions",
     );
   });
 });
@@ -141,11 +149,11 @@ describe("buildAnswerMessage", () => {
         files: [{ id: "u1", fileName: "order.png", mimeType: "image/png", size: 3, path: "/u1" }],
       },
     };
-    const message = buildAnswerMessage(questions, (entry) => answers[entry.id]);
+    const message = buildAnswerMessage(questions, (entry) => answers[entry.id], true);
     expect(message?.text).toBe(
       [
         "Q100 (Strip icons) round, like the avatars",
-        "Q104 (Sidebar order) yes: newest first [files: order.png]",
+        'Q104 (Sidebar order) go with the agent\'s pick "newest first" [files: order.png]',
       ].join("\n"),
     );
     // The skipped card stays open: the message does not name it.
@@ -153,18 +161,63 @@ describe("buildAnswerMessage", () => {
     expect(message?.files.map((file) => file.id)).toEqual(["u1"]);
   });
 
+  describe("spoken answers", () => {
+    const said: AgentQuestionAnswer = { pick: false, text: "round", spoken: true, updatedAt: 1 };
+    const typed: AgentQuestionAnswer = { pick: false, text: "round", updatedAt: 1 };
+    const send = (...answers: AgentQuestionAnswer[]) =>
+      buildAnswerMessage(
+        questions.slice(0, answers.length),
+        (entry) => answers[questions.indexOf(entry)],
+        true,
+      );
+
+    it("tells the agent which answers may be misheard, and copies the plain words", () => {
+      expect(send(typed, typed)?.agentText).toBe(send(typed, typed)?.text);
+
+      const all = send(said, said);
+      expect(all?.agentText).toBe(wrapSpokenInput(all?.text ?? "", "dictation"));
+
+      const mixed = send(typed, said);
+      const label = questions[1].label ?? "";
+      expect(mixed?.agentText).toContain(`misheard or missing: ${label}.`);
+      expect(mixed?.text).toBe(send(typed, typed)?.text);
+    });
+
+    const typedWhenLabelled = (entry: AgentOpenQuestion) => (entry.label ? typed : said);
+    it("names one without a label by its place, never by a title that can name a question", () => {
+      const message = buildAnswerMessage(
+        [question("Q1", "Font", null), question("t:same", "Same as Q3?", null, null)],
+        typedWhenLabelled,
+        true,
+      );
+      expect(message?.agentText.split("<instruction>")[1]).toContain(": answer 2.");
+      expect(message?.agentText.split("<instruction>")[1]).not.toContain("Q3");
+    });
+
+    it("stay marked while he edits them, until none of the words is left", () => {
+      expect(answerInWords(said, "round, not square").spoken).toBe(true);
+      expect(answerInWords(said, "").spoken).toBeUndefined();
+      expect(answerInWords(typed, "round").spoken).toBeUndefined();
+      expect(togglePick(said).spoken).toBeUndefined();
+    });
+  });
+
   it("sends nothing while no card is answered, and treats blank text as unanswered", () => {
     expect(
-      buildAnswerMessage(questions, () => ({ pick: false, text: "  ", updatedAt: 1 })),
+      buildAnswerMessage(questions, () => ({ pick: false, text: "  ", updatedAt: 1 }), true),
     ).toBeNull();
   });
 
   it("names a question without a label by its title", () => {
-    const message = buildAnswerMessage([question("ship-it", "Ship it", null, null)], () => ({
-      pick: true,
-      text: "",
-      updatedAt: 1,
-    }));
+    const message = buildAnswerMessage(
+      [question("ship-it", "Ship it", null, null)],
+      () => ({
+        pick: true,
+        text: "",
+        updatedAt: 1,
+      }),
+      true,
+    );
     expect(message?.text).toBe("(Ship it) yes");
   });
 });
@@ -181,18 +234,18 @@ describe("buildCopyAnswersText", () => {
     const other = [question("Q200", "Beta layout", "grid")];
     expect(
       buildCopyAnswersText([
-        { title: "Alpha chat", messages: [buildAnswerMessage(questions, answerFor)] },
-        { title: "Quiet chat", messages: [buildAnswerMessage(other, () => undefined)] },
-        { title: "Beta chat", messages: [buildAnswerMessage(other, answerFor)] },
+        { title: "Alpha chat", messages: [buildAnswerMessage(questions, answerFor, true)] },
+        { title: "Quiet chat", messages: [buildAnswerMessage(other, () => undefined, true)] },
+        { title: "Beta chat", messages: [buildAnswerMessage(other, answerFor, true)] },
       ]),
     ).toBe(
       [
         "Alpha chat",
         "Q100 (Strip icons) round, like the avatars",
-        "Q104 (Sidebar order) yes: newest first",
+        'Q104 (Sidebar order) go with the agent\'s pick "newest first"',
         "",
         "Beta chat",
-        "Q200 (Beta layout) yes: grid",
+        'Q200 (Beta layout) go with the agent\'s pick "grid"',
       ].join("\n"),
     );
   });
@@ -212,7 +265,7 @@ describe("taking an answer back", () => {
     expect(cleared).toEqual({ pick: false, text: "", files: [file] });
     const answer = { ...togglePick(picked), updatedAt: 2 };
     expect(isQuestionAnswered(answer)).toBe(false);
-    expect(buildAnswerMessage(questions, () => answer)).toBeNull();
+    expect(buildAnswerMessage(questions, () => answer, true)).toBeNull();
   });
 
   it("a lit pick tapped again is taken back; an unlit one is picked", () => {

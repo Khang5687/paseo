@@ -1,6 +1,11 @@
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { ComposerStatusLine } from "@/composer/status-line";
+import { ComposerTrackBar } from "@/composer/tracks";
 import { useNativeSplashHold } from "@/native-splash";
 import {
+  AfterWorkspaceSwitch,
+  loadingSwitchContent,
+  SWITCH_ERROR_CONTENT,
   useSwitchDestination,
   useSwitchDestinationReport,
   type FirstContent,
@@ -19,7 +24,6 @@ import React, {
   useEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,17 +33,23 @@ import invariant from "tiny-invariant";
 import { shallow, useShallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useAgentStreamTail } from "@/agent-stream/use-agent-stream-tail";
-import { AgentStreamView, type AgentStreamViewHandle } from "@/agent-stream/view";
+import { useMountedAgentTimeline } from "@/timeline/use-mounted-agent-timeline";
+import {
+  AgentStreamView,
+  hasSynchronousInitialStreamPlacement,
+  type AgentStreamViewHandle,
+} from "@/agent-stream/view";
 import { CHAT_COLUMN_RAIL_DATASET, ChatColumnRailSurface } from "@/chat-rail";
 import { ArchivedAgentCallout } from "@/components/archived-agent-callout";
 import { ComposerDock } from "@/composer/dock";
+import { WorkspaceFileDropZone } from "@/attachments/workspace-file-dnd";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { RetainedChatContent } from "./retained-chat-content";
 import { ChatTerminalDrawerHost } from "@/terminal-drawer/chat-terminal-drawer";
 import { Composer } from "@/composer";
 import type { ComposerInputMode } from "@/composer/input-mode";
-import { AgentCommandsProvider } from "@/agent-commands";
+import { AgentCommandsProvider, useHandOffDraftPrompt } from "@/agent-commands";
 import { CodeRunComposerProvider } from "@/code-run/scope";
 import {
   useComposerEditingSession,
@@ -69,8 +79,9 @@ import { COMPACT_CONTENT_WIDTH, useIsCompactFormFactor } from "@/constants/layou
 import { isNative, isWeb } from "@/constants/platform";
 import { hasSoftwareKeyboard } from "@/keyboard";
 import { useAgentAttentionClear } from "@/hooks/use-agent-attention-clear";
+import { useCommittedKeyGuard } from "@/hooks/use-committed-key-guard";
 import {
-  useAgentInputDraft,
+  useLiveAgentInputDraft,
   type AgentInputDraft,
   type AgentInputDraftWithSync,
 } from "@/composer/draft/input-draft";
@@ -85,20 +96,26 @@ import {
   useAgentScreenStateMachine,
   type AgentScreenReadySyncState,
 } from "@/hooks/use-agent-screen-state-machine";
-import { confirmArchive } from "@/utils/archive-confirm";
+import { archiveChatByCommand } from "@/client-slash-commands/archive-chat";
 import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { useForkAgent } from "@/hooks/use-fork-agent";
 import { useToast } from "@/contexts/toast-context";
 import { useWorkspaceArchiveUndoRestoringAgent } from "@/workspace/archive-undo";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { reconcileMissingAgentStateWithPresentAgent } from "@/panels/agent-panel-load-state";
+import { resolveHistoryPresentation } from "@/panels/history-presentation";
 import { TimelineSyncStatus } from "@/timeline/sync-status";
-import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
+import { resolveTurnPresentation, TURN_LIVENESS_IDLE } from "@/timeline/turn-liveness";
+import { usePaneContext, usePaneFocus, usePaneTarget } from "@/panels/pane-context";
+import { useReturnToPaneTab } from "@/panels/use-return-to-pane-tab";
+import type { DictationTarget } from "@/dictation";
 import type { PaneHost } from "@/panels/panel-manifest";
 import { useAgentFactsLine } from "@/panels/agent-facts-line";
 import { PaneSubtitle } from "@/panels/pane-subtitle";
 import { definePanel } from "@/panels/panel-registry";
+import { withoutRequestDetails } from "@/utils/error-messages";
 import { RenderProfile } from "@/utils/render-profiler";
 import { buildDraftPanelDescriptor } from "@/panels/draft-panel-descriptor";
 import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
@@ -115,10 +132,14 @@ import {
   deriveRouteBottomAnchorIntent,
   deriveRouteBottomAnchorRequest,
 } from "@/screens/agent/agent-ready-screen-bottom-anchor";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
 import { AgentTracks } from "@/panels/agent-tracks";
-import { ComposerStatusLine } from "@/composer/status-line";
+import { PluginComposerCards } from "@/plugins";
+import { ComposerQueuePill } from "@/composer/queue/pill";
+import { QueueMessageBoxProvider } from "@/composer/queue/message-box";
+import { AgentStatusLine } from "@/composer/last-seen/agent-status-line";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { ParentAgentCallout, useParentAgentId } from "@/subagents/parent";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -128,8 +149,9 @@ import {
   selectAgentTimelineState,
   selectAgentTimelineTurnPresentation,
   type Agent,
-  type SessionState,
+  type SessionStateWithoutStream,
   useSessionStore,
+  useSessionStreamStore,
 } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
@@ -142,10 +164,11 @@ import { useActionHandler } from "@/actions";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import type { Theme } from "@/styles/theme";
 import type { PendingPermission } from "@/types/shared";
-import type { StreamItem } from "@/types/stream";
+import { holdsOnlyUnsentRows, type StreamItem } from "@/types/stream";
 import type { ViewedTimelineStatus, ViewedTimelineUiBridge } from "@/timeline/viewed-timeline-sync";
 import { getInitDeferred, getInitKey } from "@/utils/agent-initialization";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { watchdog } from "@/watchdog";
 import { applyLegacyDaemonWorkspaceOwnership } from "@/workspace/legacy-daemon-workspaces";
 import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { buildDraftAgentSetup, type ClientSlashCommand } from "@/client-slash-commands";
@@ -237,6 +260,16 @@ function selectChatAgentState(
   };
 }
 
+export function useChatAgentState(serverId: string, agentId: string | undefined) {
+  // The outgoing focus cleanup writes to the store before React swaps subscriptions.
+  // Keep the old and new agent selectors' snapshots separate during that overlap.
+  return useStoreWithEqualityFn(
+    useSessionStore,
+    (state) => selectChatAgentState(state, serverId, agentId),
+    shallow,
+  );
+}
+
 function buildChatAgentFromState(
   state: ChatAgentStateShape,
   projectPlacement: Agent["projectPlacement"] | null,
@@ -263,22 +296,20 @@ function buildChatAgentFromState(
   };
 }
 
-const SWITCH_ERROR_CONTENT: FirstContent = { kind: "usable", view: "error" };
-const SWITCH_DRAFT_CONTENT: FirstContent = { kind: "usable", view: "draft" };
-const SWITCH_CHAT_CONTENT: FirstContent = { kind: "usable", view: "chat" };
-const SWITCH_SYNC_WAIT: FirstContent = { kind: "waiting", reason: "sync" };
-const SWITCH_PLACEMENT_WAIT: FirstContent = { kind: "waiting", reason: "placement" };
-const SWITCH_CACHE_WAIT: FirstContent = { kind: "waiting", reason: "cache" };
-const SWITCH_AGENT_WAIT: FirstContent = { kind: "waiting", reason: "agent" };
+const SWITCH_DRAFT_CONTENT: FirstContent = { kind: "fallthrough", view: "draft" };
+const SWITCH_CHAT_CONTENT: FirstContent = { kind: "fallthrough", view: "chat" };
 
 function resolveReadyChatSwitchContent(input: {
   showHistorySyncOverlay: boolean;
   isInitialHistoryHidden: boolean;
+  /** Nothing on this device can draw the conversation; only the host can. */
+  awaitsHostHistory: boolean;
   showHistorySyncError: boolean;
   hasDraft: boolean;
 }): FirstContent {
-  if (input.showHistorySyncOverlay) return SWITCH_SYNC_WAIT;
-  if (input.isInitialHistoryHidden) return SWITCH_PLACEMENT_WAIT;
+  if (input.showHistorySyncOverlay || input.isInitialHistoryHidden) {
+    return loadingSwitchContent(input.awaitsHostHistory ? "host" : "cache");
+  }
   if (input.showHistorySyncError) return SWITCH_ERROR_CONTENT;
   if (input.hasDraft) return SWITCH_DRAFT_CONTENT;
   return SWITCH_CHAT_CONTENT;
@@ -305,7 +336,7 @@ function AgentLoadErrorView({ message, onRetry }: { message: string; onRetry: ()
     <View style={styles.container} testID="agent-load-error">
       <View style={styles.errorContainer}>
         <Text style={styles.errorText}>{t("agentPanel.states.failedToLoad")}</Text>
-        <Text style={styles.statusText}>{message}</Text>
+        <Text style={styles.statusText}>{withoutRequestDetails(message)}</Text>
         <View style={styles.errorAction}>
           <Button variant="secondary" onPress={onRetry} testID="agent-load-error-retry">
             {t("common.actions.retry")}
@@ -313,6 +344,27 @@ function AgentLoadErrorView({ message, onRetry }: { message: string; onRetry: ()
         </View>
       </View>
     </View>
+  );
+}
+
+/** A chat still loading, or that the host cannot give. An archived one keeps its line, and its way back. */
+function NotReadyConversation({
+  serverId,
+  surface,
+  children,
+}: {
+  serverId: string;
+  surface: ConversationSurface;
+  children: ReactNode;
+}) {
+  const archivedNotice = surfaceArchivedNotice(surface);
+  if (archivedNotice === null) return children;
+  return (
+    <ChatSurface serverId={serverId} disabled fullscreen={false}>
+      {children}
+      {archivedNotice}
+      {null}
+    </ChatSurface>
   );
 }
 
@@ -364,7 +416,7 @@ function renderChatAgentNonReadyView(args: {
  * must not fall through to another record; undefined means no placement has arrived yet.
  */
 function selectAgentProjectPlacement(
-  state: { sessions: Record<string, SessionState> },
+  state: { sessions: Record<string, SessionStateWithoutStream> },
   serverId: string,
   agentId: string | null | undefined,
 ): Agent["projectPlacement"] {
@@ -400,6 +452,16 @@ export type ConversationSurface =
       readsAgent: boolean;
       /** Makes this embed the one that owns the composer's keys. */
       claimFocus: () => void;
+      /**
+       * The host around the embed shows what the agent asks and says whose chat it is, so the
+       * conversation is the timeline alone: no permission cards, and nothing in place of a composer.
+       */
+      timelineOnly: boolean;
+      /**
+       * Set while the chat is archived with its workspace and is only being read: it stands where the
+       * composer would, and nothing in the chat acts on the agent.
+       */
+      archivedNotice: ReactNode;
     };
 
 export interface EmbeddedComposer {
@@ -429,9 +491,19 @@ function surfaceShowsTrack(surface: ConversationSurface, hasActiveComposer: bool
   return hasActiveComposer && surface.kind === "pane";
 }
 
+function surfaceIsTimelineOnly(surface: ConversationSurface): boolean {
+  return surface.kind === "embed" && surface.timelineOnly;
+}
+
+function surfaceArchivedNotice(surface: ConversationSurface): ReactNode {
+  return surface.kind === "embed" ? surface.archivedNotice : null;
+}
+
+/** Whether the surface has a composer, or the archived line in its place. */
 function surfaceShowsComposer(surface: ConversationSurface): boolean {
   // The workspace sheet is for looking; Open as tab brings the agent back with its composer.
-  return surface.kind === "pane" ? surface.host !== "sheet" : surface.composer !== null;
+  if (surface.kind === "pane") return surface.host !== "sheet";
+  return surface.composer !== null || surface.archivedNotice !== null;
 }
 
 /**
@@ -439,7 +511,9 @@ function surfaceShowsComposer(surface: ConversationSurface): boolean {
  * first prompt creates the agent and the tab retargets. The agent gates are idle for a draft.
  */
 export function AgentConversationPanel() {
-  const { workspace, target, openFileInWorkspace, tabId, host } = usePaneContext();
+  const { workspace, commands, tabId, host } = usePaneContext();
+  const { openFileInWorkspace } = commands;
+  const target = usePaneTarget();
   const { isInteractive } = usePaneFocus();
   const isCompact = useIsCompactFormFactor();
   const openOutsideDirectory = useOpenOutsideWorkspaceFolder(workspace.serverId);
@@ -551,6 +625,9 @@ type AgentLookupState =
   | { tag: "not_found"; message: string }
   | { tag: "error"; message: string };
 
+const IDLE_AGENT_LOOKUP: AgentLookupState = { tag: "idle" };
+const IDLE_MISSING_AGENT: AgentScreenMissingState = { kind: "idle" };
+
 export function AgentPanelContent({
   serverId,
   workspace,
@@ -573,6 +650,7 @@ export function AgentPanelContent({
   const resolvedServerId = serverId.trim() || undefined;
   const daemons = useHosts();
   const runtimeServerId = resolvedServerId ?? "";
+  useMountedAgentTimeline(runtimeServerId, resolvedAgentId);
   const runtimeClient = useHostRuntimeClient(runtimeServerId);
   const runtimeIsConnected = useHostRuntimeIsConnected(runtimeServerId);
   const runtimeConnectionStatus = useHostRuntimeConnectionStatus(runtimeServerId);
@@ -660,17 +738,24 @@ function AgentPanelBody({
     (state) => selectAgentProjectPlacement(state, serverId, agentId),
     (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
   );
-  const agentState = useSessionStore(
-    useShallow((state) => selectChatAgentState(state, serverId, agentId)),
+  const agentState = useChatAgentState(serverId, agentId);
+  const [lookupState, setLookupState] = useKeyedState<AgentLookupState>(
+    `${serverId}:${agentId ?? ""}`,
+    IDLE_AGENT_LOOKUP,
   );
-  const [lookupState, setLookupState] = useState<AgentLookupState>({ tag: "idle" });
   const lookupAttemptTokenRef = useRef(0);
-  const retryAgentLookup = useCallback(() => setLookupState({ tag: "idle" }), []);
+  const retryAgentLookup = useCallback(() => setLookupState(IDLE_AGENT_LOOKUP), [setLookupState]);
 
+  // A lookup still in flight for the last agent must not answer for this one.
   useEffect(() => {
     lookupAttemptTokenRef.current += 1;
-    setLookupState({ tag: "idle" });
   }, [agentId, serverId]);
+
+  // A failed lookup waits for Retry, or for the host to come back.
+  useEffect(() => {
+    if (!isConnected) return;
+    setLookupState((current) => (current.tag === "error" ? IDLE_AGENT_LOOKUP : current));
+  }, [isConnected, setLookupState]);
 
   useEffect(() => {
     if (!agentId) {
@@ -685,7 +770,7 @@ function AgentPanelBody({
     if (!client || !isConnected || !hasSession) {
       return;
     }
-    if (lookupState.tag === "loading" || lookupState.tag === "not_found") {
+    if (lookupState.tag !== "idle") {
       return;
     }
 
@@ -721,14 +806,31 @@ function AgentPanelBody({
         }
         setLookupState({ tag: "error", message });
       });
-  }, [agentId, agentState.id, client, hasSession, isConnected, lookupState.tag, serverId]);
+  }, [
+    agentId,
+    agentState.id,
+    client,
+    hasSession,
+    isConnected,
+    lookupState.tag,
+    serverId,
+    setLookupState,
+  ]);
 
   if (lookupState.tag === "not_found") {
-    return <AgentNotFoundView />;
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        <AgentNotFoundView />
+      </NotReadyConversation>
+    );
   }
 
   if (lookupState.tag === "error") {
-    return <AgentLoadErrorView message={lookupState.message} onRetry={retryAgentLookup} />;
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        <AgentLoadErrorView message={lookupState.message} onRetry={retryAgentLookup} />
+      </NotReadyConversation>
+    );
   }
 
   const agent: AgentScreenAgent | null =
@@ -753,7 +855,11 @@ function AgentPanelBody({
       : null;
 
   if (target.kind === "agent" && !agent) {
-    return <AgentLoadingView serverId={serverId} agentId={target.agentId} />;
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        <AgentLoadingView serverId={serverId} agentId={target.agentId} />
+      </NotReadyConversation>
+    );
   }
 
   return (
@@ -796,14 +902,12 @@ function AgentLoadingState({
   useNativeSplashHold(isPaneVisible && wait.source === "cache");
   useSwitchDestinationReport(
     reportWait ? switchDestination : null,
-    wait.source === "cache" ? SWITCH_CACHE_WAIT : SWITCH_AGENT_WAIT,
+    loadingSwitchContent(wait.source),
   );
-  const hideSpinner = switchDestination !== null;
-  if (wait.source === "cache") return <LoadingState testID={testID} hideSpinner={hideSpinner} />;
+  if (wait.source === "cache") return <LoadingState testID={testID} />;
   return (
     <LoadingState
       testID={testID}
-      hideSpinner={hideSpinner}
       accessibilityLabel={
         wait.waitingFor === "agent"
           ? t("agentPanel.states.loadingAgent")
@@ -859,7 +963,10 @@ function ChatAgentContent({
   const tabId = surface.id;
   const agentId = resolveConversationAgentId(target);
   const isPaneVisible = useRetainedPanelActive();
-  const { api: toastApi, toast: toastState, dismiss: dismissToast } = useToastHost();
+  // One tab's conversation. Its timeline and toasts are replaced when the pane shows another one;
+  // a draft keeps the key when its tab retargets to the agent.
+  const conversationKey = `${workspace?.key ?? serverId}:${tabId}`;
+  const { api: toastApi, toast: toastState, dismiss: dismissToast } = useToastHost(conversationKey);
   const { isArchivingAgent } = useArchiveAgent();
   const streamViewRef = useRef<AgentStreamViewHandle>(null);
   const initAttemptTokenRef = useRef(0);
@@ -867,9 +974,7 @@ function ChatAgentContent({
     routeKey: string;
     reason: "initial-entry" | "resume";
   } | null>(null);
-  const agentState = useSessionStore(
-    useShallow((state) => selectChatAgentState(state, serverId, agentId)),
-  );
+  const agentState = useChatAgentState(serverId, agentId);
   const projectPlacement = useStoreWithEqualityFn(
     useSessionStore,
     (state) => selectAgentProjectPlacement(state, serverId, agentId),
@@ -881,24 +986,32 @@ function ChatAgentContent({
   const historySyncGeneration = useSessionStore(
     (state) => state.sessions[serverId]?.historySyncGeneration ?? 0,
   );
-  const { replicaTimelineStatus, hasImmediatelyRevealableHistory } = useSessionStore(
-    useShallow((state) => {
-      if (!agentId) {
+  const { replicaTimelineStatus, hasOnlyUnsentRows, hasImmediatelyRevealableHistory } =
+    useSessionStreamStore(
+      useShallow((state) => {
+        if (!agentId) {
+          return {
+            replicaTimelineStatus: "cold" as const,
+            hasOnlyUnsentRows: false,
+            hasImmediatelyRevealableHistory: false,
+          };
+        }
+        const timeline = selectAgentTimelineState(state.sessions[serverId], agentId);
         return {
-          replicaTimelineStatus: "cold" as const,
-          hasImmediatelyRevealableHistory: false,
+          replicaTimelineStatus: timeline.status,
+          hasOnlyUnsentRows:
+            timeline.status === "painted" &&
+            holdsOnlyUnsentRows(
+              timeline.items,
+              state.sessions[serverId]?.agentStreamHead.get(agentId) ?? EMPTY_STREAM_ITEMS,
+            ),
+          hasImmediatelyRevealableHistory:
+            timeline.status === "painted" ||
+            (timeline.status === "synced" &&
+              (timeline.older === "none" || (isNative && timeline.items.length > 0))),
         };
-      }
-      const timeline = selectAgentTimelineState(state.sessions[serverId], agentId);
-      return {
-        replicaTimelineStatus: timeline.status,
-        hasImmediatelyRevealableHistory:
-          timeline.status === "painted" ||
-          (timeline.status === "synced" &&
-            (timeline.older === "none" || (isNative && timeline.items.length > 0))),
-      };
-    }),
-  );
+      }),
+    );
   const hasAppliedAuthoritativeHistory = replicaTimelineStatus === "synced";
   const agentHistorySyncGeneration = useSessionStore((state) =>
     agentId ? (state.sessions[serverId]?.agentHistorySyncGeneration?.get(agentId) ?? -1) : -1,
@@ -930,19 +1043,14 @@ function ChatAgentContent({
     findActiveCreateHandoff({ pendingByDraftId: state.pendingByDraftId, serverId, agentId }),
   );
   const hasSession = useSessionStore((state) => Boolean(state.sessions[serverId]));
-  const [missingAgentState, setMissingAgentState] = useState<AgentScreenMissingState>({
-    kind: "idle",
-  });
+  const [missingAgentState, setMissingAgentState] = useKeyedState<AgentScreenMissingState>(
+    `${serverId}:${agentId ?? ""}`,
+    IDLE_MISSING_AGENT,
+  );
 
   const hasHydratedHistoryBefore =
     hasAppliedAuthoritativeHistory || replicaTimelineStatus === "painted";
 
-  const focusRequest = useWorkspaceLayoutStore((state) => {
-    const request = state.focusRequest;
-    return workspace !== null && request?.workspaceKey === workspace.key && request.tabId === tabId
-      ? request
-      : null;
-  });
   const reportAttentionError = useCallback(
     (error: unknown) => {
       toastApi.error(toErrorMessage(error));
@@ -958,7 +1066,8 @@ function ChatAgentContent({
     attentionReason: agentState.attentionReason,
     isUnseen: agentState.isUnseen,
     isScreenFocused: surfaceClearsAttention(surface, isPaneFocused),
-    focusRequest,
+    workspaceKey: workspace?.key ?? null,
+    tabId,
     onError: reportAttentionError,
   });
   const isArchivingCurrentAgent = Boolean(agentId && isArchivingAgent({ serverId, agentId }));
@@ -1013,6 +1122,7 @@ function ChatAgentContent({
       visibilityCatchUpError,
       continuity,
       hasHydratedHistoryBefore,
+      hasOnlyUnsentRows,
     },
   });
 
@@ -1050,10 +1160,10 @@ function ChatAgentContent({
   }, [agentId]);
 
   const retryAgentLoad = useCallback(() => {
-    setMissingAgentState({ kind: "idle" });
+    setMissingAgentState(IDLE_MISSING_AGENT);
     if (!agentId || !viewedTimelineSync) return;
     viewedTimelineSync.retryVisibleAgentTimeline(agentId);
-  }, [agentId, viewedTimelineSync]);
+  }, [agentId, setMissingAgentState, viewedTimelineSync]);
 
   const retryTimelineSync = useCallback(() => {
     if (!agentId || !viewedTimelineSync) return;
@@ -1062,7 +1172,6 @@ function ChatAgentContent({
 
   useEffect(() => {
     initAttemptTokenRef.current += 1;
-    setMissingAgentState({ kind: "idle" });
   }, [agentId, serverId]);
 
   useEffect(() => {
@@ -1153,6 +1262,7 @@ function ChatAgentContent({
     isPaneVisible,
     missingAgentState.kind,
     serverId,
+    setMissingAgentState,
     viewedTimelineSync,
     visibilityCatchUpStatus,
   ]);
@@ -1179,16 +1289,18 @@ function ChatAgentContent({
     effectiveAgent,
     onRetryLoad: retryAgentLoad,
   });
-  if (nonReadyView) return nonReadyView;
+  if (nonReadyView) {
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        {nonReadyView}
+      </NotReadyConversation>
+    );
+  }
   const showHistorySyncOverlay = shouldCoverHistorySync(viewState, hasImmediatelyRevealableHistory);
-  const showHistorySyncError = viewState.tag === "ready" && viewState.sync.status === "sync_error";
-  const isRetryingHistorySync =
-    viewState.tag === "ready" &&
-    viewState.sync.status === "sync_error" &&
-    viewState.sync.isRetrying;
 
   return (
     <ChatAgentReadyContent
+      conversationKey={conversationKey}
       serverId={serverId}
       workspace={workspace}
       agentId={agentId ?? tabId}
@@ -1207,10 +1319,10 @@ function ChatAgentContent({
       streamViewRef={streamViewRef}
       handleComposerHeightChange={handleComposerHeightChange}
       handleMessageSent={handleMessageSent}
-      timelineSync={isPaneVisible && viewState.tag === "ready" ? viewState.sync : null}
+      sync={viewState.tag === "ready" ? viewState.sync : null}
+      hasHistory={viewState.tag === "ready" && viewState.hasHistory}
+      isPaneVisible={isPaneVisible}
       showHistorySyncOverlay={showHistorySyncOverlay}
-      showHistorySyncError={showHistorySyncError}
-      isRetryingHistorySync={isRetryingHistorySync}
       cwd={agentState.cwd ?? ""}
       retryTimelineSync={retryTimelineSync}
       onAttentionInputFocus={attentionController.clearOnInputFocus}
@@ -1228,6 +1340,7 @@ function useDraftHistoryControl({
   composerActive,
   isPaneFocused,
   draft,
+  toast,
 }: {
   serverId: string;
   agentId: string;
@@ -1235,6 +1348,7 @@ function useDraftHistoryControl({
   composerActive: boolean;
   isPaneFocused: boolean;
   draft: Pick<AgentInputDraftWithSync, "isHydrated" | "showRemoteText">;
+  toast: ToastApi;
 }) {
   const draftSync = useAgentDraftSync({
     serverId,
@@ -1243,17 +1357,34 @@ function useDraftHistoryControl({
     enabled: composerActive && isPaneFocused && draft.isHydrated,
     showRemoteText: draft.showRemoteText,
   });
-  return useMemo(
-    () =>
-      draftSync.history.length > 0 ? (
-        <DraftHistoryControl history={draftSync.history} onRestore={draftSync.restore} />
-      ) : null,
-    [draftSync.history, draftSync.restore],
+  const hasHistory = draftSync.history.length > 0;
+  // The chat is drawn by now, so a button that comes later may not push its last lines up.
+  const [wasThereAtOpening] = useKeyedState(draftKey, hasHistory);
+  const isLate = hasHistory && !wasThereAtOpening;
+  const { restore } = draftSync;
+  const handleRestore = useCallback(
+    (snapshotId: string) =>
+      void restore(snapshotId).catch((error) => toast.error(toErrorMessage(error))),
+    [restore, toast],
   );
+  const control = useMemo(
+    () =>
+      hasHistory ? (
+        <DraftHistoryControl
+          key={draftKey}
+          history={draftSync.history}
+          onRestore={handleRestore}
+          isOverChat={isLate}
+        />
+      ) : null,
+    [draftKey, draftSync.history, handleRestore, hasHistory, isLate],
+  );
+  return { control, isLate };
 }
 
 // oxlint-disable-next-line complexity
 const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
+  conversationKey,
   serverId,
   workspace,
   agentId,
@@ -1272,10 +1403,10 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   streamViewRef,
   handleComposerHeightChange,
   handleMessageSent,
-  timelineSync,
+  sync,
+  hasHistory,
+  isPaneVisible,
   showHistorySyncOverlay,
-  showHistorySyncError,
-  isRetryingHistorySync,
   retryTimelineSync,
   cwd,
   onAttentionInputFocus,
@@ -1283,6 +1414,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   onOpenWorkspaceFile,
   onOpenWorkspaceDirectory,
 }: {
+  conversationKey: string;
   serverId: string;
   workspace: WorkspaceRef | null;
   /** The agent's id, or the tab id while a draft has no agent yet. */
@@ -1302,10 +1434,10 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   streamViewRef: React.RefObject<AgentStreamViewHandle | null>;
   handleComposerHeightChange: (height: number) => void;
   handleMessageSent: () => void;
-  timelineSync: AgentScreenReadySyncState | null;
+  sync: AgentScreenReadySyncState | null;
+  hasHistory: boolean;
+  isPaneVisible: boolean;
   showHistorySyncOverlay: boolean;
-  showHistorySyncError: boolean;
-  isRetryingHistorySync: boolean;
   retryTimelineSync: () => void;
   cwd: string;
   onAttentionInputFocus: () => void;
@@ -1315,38 +1447,51 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
 }) {
   const { t } = useTranslation();
   const showsComposer = draft !== null || surfaceShowsComposer(surface);
+  const timelineOnly = surfaceIsTimelineOnly(surface);
+  const archivedNotice = surfaceArchivedNotice(surface);
+  const isReadingArchived = archivedNotice !== null;
   // The dock lays out fullscreen for the same session the composer edits in.
   const composerEditingSession = useComposerEditingSession("chat");
   const isComposerFullscreen = useComposerFullscreen(composerEditingSession);
-
   const isWorkspaceRestoring = useWorkspaceArchiveUndoRestoringAgent({
     workspace,
     agentId,
   });
-  const hasActiveComposer = !agentState.archivedAt && !isArchivingCurrentAgent;
+  const hasActiveComposer =
+    !agentState.archivedAt && !isArchivingCurrentAgent && !isReadingArchived;
   const showsTrack = surfaceShowsTrack(surface, hasActiveComposer);
   const focusRestoredComposer = useStableEvent(() => {
     if (isPaneFocused && showsComposer && hasActiveComposer) {
       composerEditingSession.focus();
     }
   });
+  // A rewind can answer after this pane has moved to another agent. What it puts back is bound
+  // to the agent it started on: that agent's draft always, the view only while it still shows it.
+  const isAgentShown = useCommittedKeyGuard(`${workspace?.key ?? serverId}:${agentId}`);
   const handleRewindComplete = useCallback(
     (restoredComposerText: boolean) => {
+      if (!isAgentShown()) return;
       streamViewRef.current?.scrollToBottom("rewind");
       if (restoredComposerText) {
         // Defer focus so the editor can apply the restored draft and the menu can start closing.
-        requestAnimationFrame(focusRestoredComposer);
+        requestAnimationFrame(() => {
+          if (isAgentShown()) focusRestoredComposer();
+        });
       }
     },
-    [focusRestoredComposer, streamViewRef],
+    [focusRestoredComposer, isAgentShown, streamViewRef],
+  );
+  const handlePageChat = useCallback(
+    (direction: 1 | -1) => streamViewRef.current?.scrollByPage(direction),
+    [streamViewRef],
   );
   const hasAgentComposer = showsComposer && hasActiveComposer && !draft;
   const parentAgentId = useParentAgentId(serverId, agentId);
   // With a composer the parent is a pill above it; without one, the box takes the composer's place.
   const parentPillAgentId = showsComposer ? parentAgentId : null;
   const agentDraftKey = buildDraftStoreKey({ serverId, agentId });
-  const rawAgentInputDraft = useAgentInputDraft({ draftKey: agentDraftKey });
-  const draftHistoryControl = useDraftHistoryControl({
+  const rawAgentInputDraft = useLiveAgentInputDraft(agentDraftKey);
+  const { control: draftHistoryControl, isLate: isDraftHistoryLate } = useDraftHistoryControl({
     serverId,
     agentId,
     draftKey: agentDraftKey,
@@ -1354,21 +1499,31 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     composerActive: hasAgentComposer,
     isPaneFocused,
     draft: rawAgentInputDraft,
+    toast: toastApi,
   });
-  // On the phone the tracks and the draft history share one line on the composer's top edge
-  // instead of floating over the transcript in two rows.
+  // The tracks and the draft history share one row: on the phone a line on the composer's top edge,
+  // on a wide window the row that floats over the transcript.
   const tracksInStatusLine = useIsCompactFormFactor() && hasAgentComposer && showsTrack;
-  const composerTopAccessory = useMemo(
-    () =>
-      tracksInStatusLine ? (
-        <ComposerStatusLine trailing={draftHistoryControl}>
-          <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
-        </ComposerStatusLine>
-      ) : (
-        draftHistoryControl
-      ),
-    [agentId, draftHistoryControl, parentPillAgentId, tracksInStatusLine],
-  );
+  const composerTopAccessory = useMemo(() => {
+    if (!tracksInStatusLine) return null;
+    return (
+      <AgentStatusLine
+        serverId={serverId}
+        agentId={agentId}
+        trailing={draftHistoryControl}
+        isTrailingLate={isDraftHistoryLate}
+      >
+        <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
+      </AgentStatusLine>
+    );
+  }, [
+    agentId,
+    draftHistoryControl,
+    isDraftHistoryLate,
+    parentPillAgentId,
+    serverId,
+    tracksInStatusLine,
+  ]);
   // Stabilize the agentInputDraft object identity so that memo(AgentComposerSection) can bail out
   // when only toast state changes (which does not affect any draft field).
   const {
@@ -1376,6 +1531,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     editText,
     replaceText,
     restoreIfEmpty,
+    returnDraft,
     textReplacement,
     attachments,
     setAttachments,
@@ -1391,6 +1547,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       editText,
       replaceText,
       restoreIfEmpty,
+      returnDraft,
       textReplacement,
       attachments,
       setAttachments,
@@ -1405,6 +1562,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       editText,
       replaceText,
       restoreIfEmpty,
+      returnDraft,
       textReplacement,
       attachments,
       setAttachments,
@@ -1415,9 +1573,10 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       composerState,
     ],
   );
-  const parentCallout = parentAgentId ? (
-    <ParentAgentCallout serverId={serverId} parentAgentId={parentAgentId} />
-  ) : null;
+  const parentCallout =
+    parentAgentId && !timelineOnly ? (
+      <ParentAgentCallout serverId={serverId} parentAgentId={parentAgentId} />
+    ) : null;
   const agentComposerSection = showsComposer ? (
     <RenderProfile id={`AgentComposerSection:${agentId}`}>
       <AgentComposerSection
@@ -1436,128 +1595,163 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         onAttentionPromptSend={onAttentionPromptSend}
         onComposerHeightChange={handleComposerHeightChange}
         onMessageSent={handleMessageSent}
+        onPageChat={handlePageChat}
         composerTopAccessory={composerTopAccessory}
       />
     </RenderProfile>
   ) : (
     parentCallout
   );
+  const conversationComposerSection = isReadingArchived ? archivedNotice : agentComposerSection;
   const composerSection = draft ? (
     <DraftComposerSection
+      // A draft's form and composer belong to that draft alone.
+      key={`${serverId}:${draft.draftId}`}
       serverId={serverId}
       draft={draft}
       isPaneFocused={isPaneFocused}
       editingSession={composerEditingSession}
     />
   ) : (
-    agentComposerSection
+    conversationComposerSection
   );
-  const isInitialHistoryLoading =
-    routeBottomAnchorRequest?.reason === "initial-entry" &&
-    !hasCachedHistory &&
-    !showHistorySyncError;
-  const {
-    isHidden: isInitialHistoryHidden,
-    onVisibilityChange: handleInitialHistoryVisibilityChange,
-  } = useInitialHistoryOverlay(agentId, { isInitialHistoryLoading, draft, showHistorySyncError });
-  const switchDestination = useSwitchDestination();
-  const readySwitchContent = resolveReadyChatSwitchContent({
+  const historyPresentation = useHistoryPresentation({
+    serverId,
+    agentId,
+    draft,
+    sync,
+    hasHistory,
+    isPaneVisible,
+    isInitialEntry: routeBottomAnchorRequest?.reason === "initial-entry",
+    hasCachedHistory,
     showHistorySyncOverlay,
-    isInitialHistoryHidden,
-    showHistorySyncError,
-    hasDraft: draft !== null,
   });
-  useSwitchDestinationReport(switchDestination, readySwitchContent);
   const handleAttentionInteraction = useCallback(() => {
     onAttentionInputFocus();
     return false;
   }, [onAttentionInputFocus]);
+  // The list places itself at the newest message once, when it mounts, so it mounts with its
+  // messages. Mounted empty, it counts as placed before there is anything to place.
   const streamContent = (
     <View
-      style={animatedStaticStyles.content}
+      testID={`agent-chat-${agentId}`}
+      aria-busy={!historyPresentation.isHistoryShown}
+      style={
+        historyPresentation.hidesChatItself
+          ? animatedStaticStyles.contentUnderCover
+          : animatedStaticStyles.content
+      }
       pointerEvents="box-none"
       onStartShouldSetResponderCapture={handleAttentionInteraction}
     >
-      {showsComposer ? null : <SheetAgentFacts serverId={serverId} agentId={agentId} />}
-      <RenderProfile id={`AgentStreamSection:${agentId}`}>
-        <AgentStreamSection
-          streamViewRef={streamViewRef}
-          serverId={serverId}
-          workspace={workspace}
-          agentId={agentId}
-          agent={effectiveAgent}
-          draft={draft}
-          routeBottomAnchorRequest={routeBottomAnchorRequest}
-          hasAppliedAuthoritativeHistory={hasAppliedAuthoritativeHistory}
-          isInitialHistoryLoading={isInitialHistoryLoading}
-          revealInitialHistory={hasCachedHistory || showHistorySyncError}
-          reservesTrack={showsTrack && !tracksInStatusLine}
-          onInitialHistoryVisibilityChange={handleInitialHistoryVisibilityChange}
-          toast={toastApi}
-          onOpenWorkspaceFile={onOpenWorkspaceFile}
-          onOpenWorkspaceDirectory={onOpenWorkspaceDirectory}
-        />
-      </RenderProfile>
+      {showsComposer || timelineOnly ? null : (
+        <SheetAgentFacts serverId={serverId} agentId={agentId} />
+      )}
+      {draft || hasHistory ? (
+        <RenderProfile id={`AgentStreamSection:${agentId}`}>
+          <AgentStreamSection
+            // The list and its scroll state belong to one conversation. Everything around it
+            // rebinds in place.
+            key={conversationKey}
+            streamViewRef={streamViewRef}
+            serverId={serverId}
+            workspace={workspace}
+            agentId={agentId}
+            agent={effectiveAgent}
+            draft={draft}
+            routeBottomAnchorRequest={routeBottomAnchorRequest}
+            hasAppliedAuthoritativeHistory={hasAppliedAuthoritativeHistory}
+            isInitialHistoryLoading={historyPresentation.isInitialHistoryLoading}
+            revealInitialHistory={historyPresentation.revealInitialHistory}
+            suppressInitialHide={historyPresentation.suppressInitialHide}
+            reservesTrack={showsTrack && !tracksInStatusLine}
+            hidesPermissionCards={timelineOnly || isReadingArchived}
+            readOnly={isReadingArchived}
+            isArchived={isReadingArchived || agentState.archivedAt !== null}
+            onInitialHistoryVisibilityChange={historyPresentation.onInitialHistoryVisibilityChange}
+            toast={toastApi}
+            onOpenWorkspaceFile={onOpenWorkspaceFile}
+            onOpenWorkspaceDirectory={onOpenWorkspaceDirectory}
+          />
+        </RenderProfile>
+      ) : null}
       {showsTrack && !draft && !tracksInStatusLine ? (
-        <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
+        <AgentTracks
+          agentId={agentId}
+          parentAgentId={parentPillAgentId}
+          trailing={draftHistoryControl}
+        />
       ) : null}
     </View>
   );
 
   // Empty space stays box-none so a tap there reaches the dock background, which closes the
   // keyboard. A new agent's draft has no list to claim it.
+  // The history covers live inside this container so they hide only the chat stream and keep the
+  // composer visible and interactive.
   const dockContent = (
     <View style={styles.contentContainer} pointerEvents="box-none">
       {streamContent}
 
-      {showHistorySyncError ? (
-        <TimelineSyncErrorCallout isRetrying={isRetryingHistorySync} onRetry={retryTimelineSync} />
-      ) : null}
+      <ChatHistoryStatus
+        serverId={serverId}
+        agentId={agentId}
+        sync={sync}
+        historyReplacement={historyPresentation.historyReplacement}
+        showHistorySyncOverlay={showHistorySyncOverlay}
+        showInitialHistoryOverlay={historyPresentation.showInitialHistoryOverlay}
+        onRetry={retryTimelineSync}
+      />
     </View>
   );
 
   const dockOverlay = (
-    <>
-      <ChatHistoryLoadingOverlay
-        serverId={serverId}
-        agentId={agentId}
-        showHistorySyncOverlay={showHistorySyncOverlay}
-        showInitialHistoryOverlay={isInitialHistoryHidden}
-      />
-
-      <TimelineSyncStatus sync={timelineSync} toast={toast} onDismiss={dismiss} />
-    </>
+    <TimelineSyncStatus
+      serverId={serverId}
+      agentId={agentId}
+      sync={historyPresentation.syncStatus}
+      toast={toast}
+      onDismiss={dismiss}
+    />
   );
 
   const dock = (
-    <ChatSurface
-      serverId={serverId}
-      disabled={isArchivingCurrentAgent}
-      fullscreen={isComposerFullscreen}
-    >
-      {dockContent}
-      {composerSection}
-      {dockOverlay}
-    </ChatSurface>
+    <QueueMessageBoxProvider>
+      <ChatSurface
+        serverId={serverId}
+        disabled={isArchivingCurrentAgent || isReadingArchived}
+        fullscreen={isComposerFullscreen}
+      >
+        {dockContent}
+        {composerSection}
+        {dockOverlay}
+      </ChatSurface>
+    </QueueMessageBoxProvider>
   );
 
-  const restoreRewoundDraft = useStableEvent((rewoundDraft: DraftInput) => {
-    if (composerEditingSession.hasAttachments()) return false;
-    return agentInputDraft.restoreIfEmpty(rewoundDraft);
-  });
+  // Not a stable event: each agent's callback writes to its own draft.
+  const restoreRewoundDraft = useCallback(
+    (rewoundDraft: DraftInput) => {
+      if (composerEditingSession.hasAttachments()) return false;
+      return restoreIfEmpty(rewoundDraft);
+    },
+    [composerEditingSession, restoreIfEmpty],
+  );
   const content = (
     <RewindComposerRestoreProvider
       restoreIfEmpty={restoreRewoundDraft}
       onRewindComplete={handleRewindComplete}
     >
       {hasAgentComposer ? (
-        <RewindCommandCenterRegistration
-          serverId={serverId}
-          agentId={agentId}
-          capabilities={agentState.capabilities}
-          timelineSync={timelineSync}
-          enabled={isPaneFocused}
-        />
+        <AfterWorkspaceSwitch key={`${serverId}:${agentId}`}>
+          <RewindCommandCenterRegistration
+            serverId={serverId}
+            agentId={agentId}
+            capabilities={agentState.capabilities}
+            timelineSync={historyPresentation.timelineSync}
+            enabled={isPaneFocused}
+          />
+        </AfterWorkspaceSwitch>
       ) : null}
       <View style={styles.root}>
         {dock}
@@ -1566,7 +1760,6 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
           <View style={styles.archivingOverlay} testID="agent-archiving-overlay">
             <ThemedLoadingSpinner size="large" uniProps={foregroundColorMapping} />
             <Text style={styles.archivingTitle}>{t("agentPanel.states.archivingTitle")}</Text>
-            <Text style={styles.archivingSubtitle}>{t("agentPanel.states.archivingSubtitle")}</Text>
           </View>
         ) : null}
       </View>
@@ -1576,39 +1769,127 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     enabled: hasAgentComposer,
     serverId,
     agentId,
+    workspace,
     editingSession: composerEditingSession,
     children: content,
   });
 });
 
-function useInitialHistoryOverlay(
-  agentId: string,
-  {
+/**
+ * What a chat shows while its history gets onto the screen, and what it tells a switch cover above
+ * it. The cover and the chat's own loading layers never hide the same content twice.
+ */
+function useHistoryPresentation({
+  serverId,
+  agentId,
+  draft,
+  sync,
+  hasHistory,
+  isPaneVisible,
+  isInitialEntry,
+  hasCachedHistory,
+  showHistorySyncOverlay,
+}: {
+  serverId: string;
+  agentId: string;
+  draft: DraftConversation | null;
+  sync: AgentScreenReadySyncState | null;
+  hasHistory: boolean;
+  isPaneVisible: boolean;
+  isInitialEntry: boolean;
+  hasCachedHistory: boolean;
+  showHistorySyncOverlay: boolean;
+}) {
+  const showHistorySyncError = sync?.status === "sync_error";
+  const historyReplacement = hasHistory ? null : resolveHistoryReplacement(sync);
+  const isHistoryUnavailable = historyReplacement !== null;
+  const isInitialHistoryLoading =
+    isInitialEntry && !hasCachedHistory && !showHistorySyncError && !isHistoryUnavailable;
+  const hasArtBehind = useArtBehindContent();
+  // A hidden pane reports no sync progress, but keeps what it shows in place of history.
+  const timelineSync = isPaneVisible ? sync : null;
+  const { isRevealed, onVisibilityChange: onInitialHistoryOverlayVisibilityChange } =
+    useInitialHistoryReveal(agentId);
+  const switchDestination = useSwitchDestination();
+  // The destination exists exactly while the switch cover is up.
+  const isSwitchCovering = switchDestination !== null;
+  const isHistorySourceHost = useSessionStore(
+    (state) => selectAgentLoadingWait(state.sessions[serverId], agentId).source === "host",
+  );
+  const awaitsHostHistory = !hasCachedHistory && isHistorySourceHost;
+  const presentationInput = {
+    isNative,
+    hasSynchronousInitialPlacement: hasSynchronousInitialStreamPlacement(),
     isInitialHistoryLoading,
-    draft,
+    hasDraft: draft !== null,
     showHistorySyncError,
-  }: {
-    isInitialHistoryLoading: boolean;
-    draft: DraftConversation | null;
-    showHistorySyncError: boolean;
-  },
-) {
-  // Native lists are transparent until placed, even when the replica is already warm.
-  const waitForVisibility = isNative ? !draft && !showHistorySyncError : isInitialHistoryLoading;
-  const [revealedAgentId, setRevealedAgentId] = useState<string | null>(null);
-  const onVisibilityChange = useCallback(
-    (visible: boolean) => {
-      setRevealedAgentId((current) => {
-        if (visible) return agentId;
-        return current === agentId ? null : current;
-      });
-    },
-    [agentId],
+    isHistoryUnavailable,
+    showHistorySyncOverlay,
+    isSwitchCovering,
+    awaitsHostHistory,
+  };
+  const presentation = resolveHistoryPresentation({
+    ...presentationInput,
+    isRevealed,
+  });
+  // At a launch the saved messages are here and only need placing: no spinner between splash and chat.
+  useNativeSplashHold(hasCachedHistory && presentation.showInitialHistoryOverlay);
+  const resolveContent = (isHidden: boolean) =>
+    resolveReadyChatSwitchContent({
+      showHistorySyncOverlay,
+      isInitialHistoryHidden: isHidden,
+      awaitsHostHistory,
+      showHistorySyncError,
+      hasDraft: draft !== null,
+    });
+  const onInitialHistoryVisibilityChange = useStableEvent((visible: boolean) => {
+    if (visible && switchDestination) watchdog?.workspaceSwitch.listReady(switchDestination.id);
+    onInitialHistoryOverlayVisibilityChange(visible);
+    if (!switchDestination) return;
+    const nextPresentation = resolveHistoryPresentation({
+      ...presentationInput,
+      isRevealed: visible,
+    });
+    const nextContent = resolveContent(nextPresentation.isInitialHistoryHidden);
+    if (nextContent.kind === "fallthrough") {
+      switchDestination.present(nextContent);
+    }
+  });
+  useSwitchDestinationReport(
+    switchDestination,
+    resolveContent(presentation.isInitialHistoryHidden),
   );
   return {
-    isHidden: waitForVisibility && revealedAgentId !== agentId,
-    onVisibilityChange,
+    onInitialHistoryVisibilityChange,
+    suppressInitialHide: presentation.suppressInitialHide,
+    showInitialHistoryOverlay: presentation.showInitialHistoryOverlay,
+    isHistoryShown: presentation.isHistoryShown,
+    // The covers are see-through over a background picture, so they hide nothing.
+    hidesChatItself: hasArtBehind && presentation.isHistoryCovered,
+    historyReplacement,
+    isInitialHistoryLoading,
+    revealInitialHistory: hasCachedHistory || showHistorySyncError,
+    timelineSync,
+    syncStatus: presentation.showsSyncStatus ? timelineSync : null,
   };
+}
+
+/** The state the pane shows where a chat's history would be, while none of it has arrived. */
+type HistoryReplacement = Extract<
+  AgentScreenReadySyncState,
+  { status: "reconnecting" } | { status: "sync_error" }
+>;
+
+function resolveHistoryReplacement(
+  sync: AgentScreenReadySyncState | null,
+): HistoryReplacement | null {
+  if (sync?.status === "reconnecting" || sync?.status === "sync_error") return sync;
+  return null;
+}
+
+function useInitialHistoryReveal(agentId: string) {
+  const [isRevealed, onVisibilityChange] = useKeyedState(agentId, false);
+  return { isRevealed, onVisibilityChange };
 }
 
 function ChatHistoryLoadingOverlay({
@@ -1623,8 +1904,6 @@ function ChatHistoryLoadingOverlay({
   showInitialHistoryOverlay: boolean;
 }) {
   const { t } = useTranslation();
-  const switchDestination = useSwitchDestination();
-  const hideSpinner = switchDestination !== null;
   if (showHistorySyncOverlay) {
     return (
       <View style={styles.historySyncOverlay}>
@@ -1642,7 +1921,6 @@ function ChatHistoryLoadingOverlay({
       <View style={[styles.historySyncOverlay, styles.initialHistoryOverlay]}>
         <LoadingState
           testID="agent-initial-fill"
-          hideSpinner={hideSpinner}
           accessibilityLabel={t("agentPanel.states.loadingHistory")}
         />
       </View>
@@ -1651,16 +1929,79 @@ function ChatHistoryLoadingOverlay({
   return null;
 }
 
+/**
+ * What the pane says about the history over the chat stream. A chat with none of its history
+ * gets a cover in its place, so it never claims to have no messages.
+ */
+function ChatHistoryStatus({
+  serverId,
+  agentId,
+  sync,
+  historyReplacement,
+  showHistorySyncOverlay,
+  showInitialHistoryOverlay,
+  onRetry,
+}: {
+  serverId: string;
+  agentId: string;
+  sync: AgentScreenReadySyncState | null;
+  historyReplacement: HistoryReplacement | null;
+  showHistorySyncOverlay: boolean;
+  showInitialHistoryOverlay: boolean;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation();
+  if (historyReplacement?.status === "reconnecting") {
+    return (
+      <View style={styles.historySyncOverlay} testID="agent-history-offline">
+        <ThemedLoadingSpinner size="small" uniProps={foregroundMutedColorMapping} />
+        <Text style={styles.statusText}>{t("agentPanel.states.reconnecting")}</Text>
+      </View>
+    );
+  }
+  if (historyReplacement?.status === "sync_error") {
+    return (
+      <View style={styles.historySyncOverlay}>
+        <TimelineSyncErrorCallout
+          title={t("agentPanel.states.failedToLoad")}
+          detail={historyReplacement.message && withoutRequestDetails(historyReplacement.message)}
+          isRetrying={historyReplacement.isRetrying}
+          onRetry={onRetry}
+        />
+      </View>
+    );
+  }
+  return (
+    <>
+      {sync?.status === "sync_error" ? (
+        <TimelineSyncErrorCallout
+          title={t("agentPanel.states.timelineSyncFailed")}
+          isRetrying={sync.isRetrying}
+          onRetry={onRetry}
+        />
+      ) : null}
+      <ChatHistoryLoadingOverlay
+        serverId={serverId}
+        agentId={agentId}
+        showHistorySyncOverlay={showHistorySyncOverlay}
+        showInitialHistoryOverlay={showInitialHistoryOverlay}
+      />
+    </>
+  );
+}
+
 function wrapAgentCommandProvider({
   enabled,
   serverId,
   agentId,
+  workspace,
   editingSession,
   children,
 }: {
   enabled: boolean;
   serverId: string;
   agentId: string;
+  workspace: WorkspaceRef | null;
   editingSession: ComposerEditingSession;
   children: ReactNode;
 }) {
@@ -1668,6 +2009,7 @@ function wrapAgentCommandProvider({
     <AgentCommandsProvider
       serverId={serverId}
       agentId={agentId}
+      workspaceId={workspace?.workspaceId ?? null}
       editingSession={editingSession}
       enabled={enabled}
     >
@@ -1695,7 +2037,11 @@ function ChatSurface({
     <OverlayDismissalScope>
       <ChatColumnRailSurface serverId={serverId}>
         <FileDropZone style={styles.container} disabled={disabled}>
-          <ComposerDock fullscreen={fullscreen}>{children}</ComposerDock>
+          <WorkspaceFileDropZone style={styles.container} disabled={disabled}>
+            <ComposerDock fullscreen={fullscreen} coversForContent>
+              {children}
+            </ComposerDock>
+          </WorkspaceFileDropZone>
         </FileDropZone>
       </ChatColumnRailSurface>
     </OverlayDismissalScope>
@@ -1703,9 +2049,14 @@ function ChatSurface({
 }
 
 function TimelineSyncErrorCallout({
+  title,
+  detail,
   isRetrying,
   onRetry,
 }: {
+  title: string;
+  /** The host's own words, when the callout is all the chat has to show. */
+  detail?: string | null;
   isRetrying: boolean;
   onRetry: () => void;
 }) {
@@ -1714,9 +2065,10 @@ function TimelineSyncErrorCallout({
     <View style={styles.timelineSyncCalloutRail} dataSet={CHAT_COLUMN_RAIL_DATASET}>
       <View style={styles.timelineSyncCalloutContent}>
         <View style={styles.timelineSyncCallout} testID="agent-timeline-sync-error">
-          <Text style={styles.timelineSyncCalloutText}>
-            {t("agentPanel.states.timelineSyncFailed")}
-          </Text>
+          <View style={styles.timelineSyncCalloutCopy}>
+            <Text style={styles.timelineSyncCalloutText}>{title}</Text>
+            {detail ? <Text style={styles.timelineSyncCalloutText}>{detail}</Text> : null}
+          </View>
           <Button
             variant="secondary"
             onPress={onRetry}
@@ -1751,7 +2103,11 @@ const AgentStreamSection = memo(function AgentStreamSection({
   hasAppliedAuthoritativeHistory,
   isInitialHistoryLoading,
   revealInitialHistory,
+  suppressInitialHide,
   reservesTrack,
+  hidesPermissionCards,
+  readOnly,
+  isArchived,
   onInitialHistoryVisibilityChange,
   toast,
   onOpenWorkspaceFile,
@@ -1767,13 +2123,18 @@ const AgentStreamSection = memo(function AgentStreamSection({
   hasAppliedAuthoritativeHistory: boolean;
   isInitialHistoryLoading: boolean;
   revealInitialHistory: boolean;
+  suppressInitialHide: boolean;
   /** Whether the composer's track bar sits over the bottom of the stream. */
   reservesTrack: boolean;
+  hidesPermissionCards: boolean;
+  readOnly: boolean;
+  isArchived: boolean;
   onInitialHistoryVisibilityChange?: (visible: boolean) => void;
   toast: ReturnType<typeof useToastHost>["api"];
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
   onOpenWorkspaceDirectory?: (directoryPath: string) => void;
 }) {
+  const { t } = useTranslation();
   const isCompactFormFactor = useIsCompactFormFactor();
   // The track bar's space is reserved whenever the bar is mounted, pills or not: pills come and go
   // every turn, and the transcript must not jump with them.
@@ -1795,7 +2156,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
     useShallow((state) =>
       agentId
         ? selectAgentTimelineTurnPresentation(state.sessions[serverId], agentId)
-        : { isActive: false, isCancelling: false, startedAt: null, turnId: null },
+        : resolveTurnPresentation(TURN_LIVENESS_IDLE, false),
     ),
   );
   const streamItems = streamItemsRaw ?? EMPTY_STREAM_ITEMS;
@@ -1861,10 +2222,14 @@ const AgentStreamSection = memo(function AgentStreamSection({
       context={agent}
       streamItems={streamItems}
       pendingPermissions={pendingPermissions}
+      hidesPermissionCards={hidesPermissionCards}
+      readOnly={readOnly}
+      emptyText={isArchived ? t("agentPanel.archived.noMessages") : undefined}
       routeBottomAnchorRequest={routeBottomAnchorRequest}
       isAuthoritativeHistoryReady={hasAppliedAuthoritativeHistory}
       isInitialHistoryLoading={isInitialHistoryLoading}
       revealInitialHistory={revealInitialHistory}
+      suppressInitialHide={suppressInitialHide}
       onInitialHistoryVisibilityChange={onInitialHistoryVisibilityChange}
       bottomOverlayTailClearance={bottomOverlayTailClearance}
       bottomOverlayControlClearance={bottomOverlayControlClearance}
@@ -1889,15 +2254,18 @@ function DraftComposerSection({
   isPaneFocused: boolean;
   editingSession: ComposerEditingSession;
 }) {
-  const { workspace, openImportSheet, retargetCurrentTab } = usePaneContext();
+  const { workspace, commands } = usePaneContext();
+  const { openImportSheet, retargetCurrentTab } = commands;
+  const handOffDraftPrompt = useHandOffDraftPrompt();
   const handleCreated = useCallback(
     (agentSnapshot: Parameters<typeof normalizeAgentSnapshot>[0]) => {
       const normalized = normalizeAgentSnapshot(agentSnapshot, serverId);
       const agent = applyLegacyDaemonWorkspaceOwnership({ serverId, agent: normalized });
       getHostRuntimeStore().acceptAgentSnapshot(serverId, agent);
+      handOffDraftPrompt(agentSnapshot.id);
       retargetCurrentTab({ kind: "agent", agentId: agentSnapshot.id });
     },
-    [retargetCurrentTab, serverId],
+    [handOffDraftPrompt, retargetCurrentTab, serverId],
   );
 
   return (
@@ -1931,6 +2299,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
   onAttentionPromptSend,
   onComposerHeightChange,
   onMessageSent,
+  onPageChat,
   composerTopAccessory,
 }: {
   agentId?: string;
@@ -1948,6 +2317,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
   onAttentionPromptSend: () => void;
   onComposerHeightChange: (height: number) => void;
   onMessageSent: () => void;
+  onPageChat: (direction: 1 | -1) => void;
   composerTopAccessory: ReactNode;
 }) {
   if (!agentId) {
@@ -1956,6 +2326,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
   if (archivedAt) {
     return (
       <ArchivedAgentCallout
+        key={`${serverId}:${agentId}`}
         serverId={serverId}
         agentId={agentId}
         isWorkspaceRestoring={isWorkspaceRestoring}
@@ -1978,6 +2349,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
     onAttentionPromptSend,
     onComposerHeightChange,
     onMessageSent,
+    onPageChat,
   };
   if (surface.kind === "embed") {
     return surface.composer ? (
@@ -1999,6 +2371,7 @@ interface AgentComposerProps {
   onAttentionPromptSend: () => void;
   onComposerHeightChange: (height: number) => void;
   onMessageSent: () => void;
+  onPageChat: (direction: 1 | -1) => void;
 }
 
 /** What differs between the composer of a workspace tab and that of an embed. */
@@ -2010,8 +2383,10 @@ interface AgentComposerSurfaceProps {
   autoFocus: boolean;
   inputMode?: ComposerInputMode;
   placeholder?: string;
+  namesSubagent?: boolean;
   /** Sits on the composer's top edge: the phone's composer status line. */
   topAccessory?: ReactNode;
+  pinnedCards?: ReactNode;
 }
 
 function AgentComposer({
@@ -2026,6 +2401,7 @@ function AgentComposer({
   onAttentionPromptSend,
   onComposerHeightChange,
   onMessageSent,
+  onPageChat,
   workspaceId,
   onClientSlashCommand,
   attachmentScopeKeys,
@@ -2033,7 +2409,9 @@ function AgentComposer({
   autoFocus,
   inputMode,
   placeholder,
+  namesSubagent,
   topAccessory,
+  pinnedCards,
 }: AgentComposerProps & AgentComposerSurfaceProps) {
   const isRewinding = useIsRewinding(serverId, agentId);
   const isCompactFormFactor = useIsCompactFormFactor();
@@ -2041,17 +2419,25 @@ function AgentComposer({
     COMPACT_CONTENT_WIDTH,
     { initialIsBelow: isCompactFormFactor },
   );
+  const returnToTab = useReturnToPaneTab();
+  const dictationTarget = useMemo<DictationTarget>(() => {
+    const draftKey = buildDraftStoreKey({ serverId, agentId });
+    return { key: draftKey, sendsTo: draftKey, open: returnToTab };
+  }, [agentId, returnToTab, serverId]);
   return (
     <View style={animatedStaticStyles.inputAreaWrapper} onLayout={onInputAreaLayout}>
       <OwnerDraftsIntake serverId={serverId} agentId={agentId} ready={agentInputDraft.isHydrated} />
       <Composer
         agentId={agentId}
+        dictationTarget={dictationTarget}
         serverId={serverId}
         workspaceId={workspaceId}
         blurOnSubmit={hasSoftwareKeyboard}
         isPaneFocused={isPaneFocused}
         textSource={agentInputDraft.textSource}
         onChangeText={agentInputDraft.editText}
+        onReplaceText={agentInputDraft.replaceText}
+        onReturnDraft={agentInputDraft.returnDraft}
         textReplacement={agentInputDraft.textReplacement}
         attachments={agentInputDraft.attachments}
         attachmentScopeKeys={attachmentScopeKeys}
@@ -2069,11 +2455,14 @@ function AgentComposer({
         onAttentionPromptSend={onAttentionPromptSend}
         onComposerHeightChange={onComposerHeightChange}
         onMessageSent={onMessageSent}
+        onPageChat={onPageChat}
         onClientSlashCommand={onClientSlashCommand}
         inputMode={inputMode}
         placeholder={placeholder}
+        namesSubagent={namesSubagent}
         isCompactLayout={isCompactComposerLayout}
         topAccessory={topAccessory}
+        pinnedCards={pinnedCards}
       />
     </View>
   );
@@ -2083,7 +2472,8 @@ function AgentComposer({
 function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode }) {
   const { agentId, serverId, cwd } = props;
   const isCompactFormFactor = useIsCompactFormFactor();
-  const { workspace, tabId, retargetCurrentTab } = usePaneContext();
+  const { workspace, tabId, commands } = usePaneContext();
+  const { retargetCurrentTab } = commands;
   const openInSidePane = useSettings((settings) => settings.openInSidePane);
   const { archiveAgent } = useArchiveAgent();
   const toast = useToast();
@@ -2136,23 +2526,23 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
         return;
       }
 
-      if (!(await confirmArchive({ subject: "agent", name: agent.title }))) {
-        return;
-      }
-
-      unpinWorkspaceAgent(workspace.key, agentId);
-
-      if (command.kind === "replace-agent-with-draft") {
-        retargetCurrentTab({
-          kind: "draft",
-          draftId: generateDraftId(),
-          setup: buildDraftAgentSetup(agent),
-        });
-      } else {
-        closeWorkspaceTab(workspace.key, tabId);
-      }
-
-      await archiveAgent({ serverId, agentId });
+      await archiveChatByCommand({
+        serverId,
+        agent,
+        leaveChat: () => {
+          unpinWorkspaceAgent(workspace.key, agentId);
+          if (command.kind === "replace-agent-with-draft") {
+            retargetCurrentTab({
+              kind: "draft",
+              draftId: generateDraftId(),
+              setup: buildDraftAgentSetup(agent),
+            });
+          } else {
+            closeWorkspaceTab(workspace.key, tabId);
+          }
+        },
+        archive: () => archiveAgent({ serverId, agentId }),
+      });
     },
     [
       agentId,
@@ -2168,6 +2558,17 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
     ],
   );
 
+  const pinnedCards = useMemo(
+    () => (
+      <PluginComposerCards
+        serverId={serverId}
+        workspaceId={workspace.workspaceId}
+        agentId={agentId}
+      />
+    ),
+    [agentId, serverId, workspace.workspaceId],
+  );
+
   return (
     <AgentComposer
       {...props}
@@ -2176,6 +2577,8 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
       attachmentScopeKeys={attachmentScopeKeys}
       onOpenWorkspaceAttachment={handleOpenWorkspaceAttachment}
       autoFocus
+      namesSubagent
+      pinnedCards={pinnedCards}
     />
   );
 }
@@ -2211,17 +2614,28 @@ function EmbeddedAgentComposer({
         await openSideTopics({ serverId, workspaceId: agent.workspaceId, agentId, question: args });
         return;
       }
-      if (command.kind === "replace-agent-with-draft") {
-        if (!agent.workspaceId) {
-          throw new Error("This agent has no workspace to start a draft in");
-        }
-        navigateToWorkspace({
-          serverId,
-          workspaceId: agent.workspaceId,
-          target: { kind: "draft", draftId: generateDraftId(), setup: buildDraftAgentSetup(agent) },
-        });
+      const { workspaceId: draftWorkspaceId } = agent;
+      const startsDraft = command.kind === "replace-agent-with-draft";
+      if (startsDraft && !draftWorkspaceId) {
+        throw new Error("This agent has no workspace to start a draft in");
       }
-      await archiveAgent({ serverId, agentId });
+      await archiveChatByCommand({
+        serverId,
+        agent,
+        leaveChat: () => {
+          if (!startsDraft || !draftWorkspaceId) return;
+          navigateToWorkspace({
+            serverId,
+            workspaceId: draftWorkspaceId,
+            target: {
+              kind: "draft",
+              draftId: generateDraftId(),
+              setup: buildDraftAgentSetup(agent),
+            },
+          });
+        },
+        archive: () => archiveAgent({ serverId, agentId }),
+      });
     },
     [agentId, archiveAgent, serverId],
   );
@@ -2239,15 +2653,31 @@ function EmbeddedAgentComposer({
     { enabled: surface.isActive },
   );
 
+  // No tracks stand above an embed, so what he queues here has a line of its own.
+  const topAccessory = useMemo(
+    () => (
+      <ComposerStatusLine trailing={null}>
+        <ComposerTrackBar>
+          <ComposerQueuePill serverId={serverId} agentId={agentId} holds="messages" />
+          <ComposerQueuePill serverId={serverId} agentId={agentId} holds="notes" />
+        </ComposerTrackBar>
+      </ComposerStatusLine>
+    ),
+    [agentId, serverId],
+  );
+
   return (
-    <AgentComposer
-      {...props}
-      workspaceId={workspaceId}
-      onClientSlashCommand={handleClientSlashCommand}
-      autoFocus={false}
-      inputMode={options.inputMode}
-      placeholder={options.placeholder}
-    />
+    <QueueMessageBoxProvider>
+      <AgentComposer
+        {...props}
+        workspaceId={workspaceId}
+        onClientSlashCommand={handleClientSlashCommand}
+        autoFocus={false}
+        inputMode={options.inputMode}
+        placeholder={options.placeholder}
+        topAccessory={topAccessory}
+      />
+    </QueueMessageBoxProvider>
   );
 }
 
@@ -2316,7 +2746,7 @@ function AgentSessionUnavailableState({
             <Text style={styles.statusText}>
               {isPreparingSession
                 ? t("agentPanel.unavailable.showSoon")
-                : t("agentPanel.unavailable.showWhenOnline")}
+                : t("agentPanel.unavailable.showWhenOnline", { serverLabel })}
             </Text>
           </>
         ) : (
@@ -2325,7 +2755,7 @@ function AgentSessionUnavailableState({
               {t("agentPanel.unavailable.reconnectingTo", { serverLabel })}
             </Text>
             <Text style={styles.offlineDescription}>
-              {t("agentPanel.unavailable.showAgainWhenReachable")}
+              {t("agentPanel.unavailable.showAgainWhenReachable", { serverLabel })}
             </Text>
             {lastError ? <Text style={styles.offlineDetails}>{lastError}</Text> : null}
           </>
@@ -2347,6 +2777,10 @@ const foregroundColorMapping = (theme: Theme) => ({
 const animatedStaticStyles = RNStyleSheet.create({
   content: {
     flex: 1,
+  },
+  contentUnderCover: {
+    flex: 1,
+    opacity: 0,
   },
   inputAreaWrapper: {
     width: "100%",
@@ -2392,6 +2826,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[2],
     paddingHorizontal: theme.spacing[4],
   },
+  timelineSyncCalloutCopy: {
+    flexShrink: 1,
+  },
   timelineSyncCalloutText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
@@ -2402,7 +2839,7 @@ const styles = StyleSheet.create((theme) => ({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     alignItems: "center",
     justifyContent: "center",
     zIndex: 40,
@@ -2427,11 +2864,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.foreground,
-    textAlign: "center",
-  },
-  archivingSubtitle: {
-    fontSize: theme.fontSize.base,
-    color: theme.colors.foregroundMuted,
     textAlign: "center",
   },
   loadingText: {

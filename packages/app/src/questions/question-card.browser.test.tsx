@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import {
   array,
   assert as assertProperty,
+  asyncProperty,
   commands,
   constant,
   constantFrom,
@@ -20,8 +21,10 @@ import type {
   AgentQuestionAnswer,
   AgentQuestionAnswerFile,
 } from "@getpaseo/protocol/messages";
-import { i18n as testI18n } from "@/i18n/i18next";
+import { i18n as testI18n, loadLocale } from "@/i18n/i18next";
+import { LANGUAGE_OPTIONS, type SupportedLocale } from "@/i18n/locales";
 import { useSessionStore, type Agent } from "@/stores/session-store";
+import { spoken } from "@/test-utils/spoken-dictation";
 import { buildAnswerMessage } from "./answer-message";
 import { useQuestionAnswerStore } from "./answer-store";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
@@ -59,15 +62,30 @@ vi.mock("@/runtime/host-runtime", () => ({
     subscribeAll: () => () => {},
   }),
   useHostRuntimeClient: () => null,
+  useHosts: () => [],
 }));
 
 // A card only shows and saves answers. What sends them loads the whole composer.
 vi.mock("@/questions/send-answers", () => ({ sendQuestionAnswers: vi.fn() }));
 vi.mock("@/composer/input/state", () => ({ resolveSendNowBehavior: vi.fn() }));
-vi.mock("@/composer/outbox/model", () => ({ isTransientSendError: vi.fn() }));
-vi.mock("@/contexts/toast-context", () => ({ useToast: vi.fn() }));
-vi.mock("@/hooks/use-settings", () => ({ useAppSettings: vi.fn() }));
+const toast = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock("@/contexts/toast-context", () => ({ useToast: () => toast }));
+// Opening a chat loads the whole workspace, and no test here does it.
+vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: vi.fn() }));
+vi.mock("@/hooks/use-settings", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useAppSettings: () => ({ settings: { muteAudioWhileDictating: false } }),
+}));
 vi.mock("@/usage-store/taps", () => ({ recordTap: vi.fn() }));
+
+// A mic and a speech engine the test drives, under the real dictation store.
+vi.mock("@/dictation/app-store", async () => ({
+  dictationStore: (await import("@/test-utils/spoken-dictation")).spoken.store,
+}));
+const voiceMode = vi.hoisted(() => ({ on: false }));
+vi.mock("@/contexts/voice-context", () => ({
+  useVoiceRuntimeOptional: () => ({ getSnapshot: () => ({ isVoiceMode: voiceMode.on }) }),
+}));
 
 const PHONE_WIDTH = { width: 340 };
 
@@ -91,7 +109,7 @@ function Cards() {
 /** The words Send would take now. It stays on the screen when the cards leave. */
 function SendLine() {
   const { questions, answers } = useOpenQuestionAnswers(serverId, agentId);
-  const message = buildAnswerMessage(questions, (question) => answers.get(question.id));
+  const message = buildAnswerMessage(questions, (question) => answers.get(question.id), true);
   return <div data-testid="send">{message?.text ?? ""}</div>;
 }
 
@@ -121,7 +139,8 @@ function open(question: Partial<AgentOpenQuestion> = {}) {
 }
 
 const find = (testID: string) => container.querySelector<HTMLElement>(`[data-testid="${testID}"]`);
-const field = () => find("open-question-Q1-text") as HTMLInputElement | HTMLTextAreaElement | null;
+const field = (id = "Q1") =>
+  find(`open-question-${id}-text`) as HTMLInputElement | HTMLTextAreaElement | null;
 
 function tap(testID: string) {
   const button = find(testID);
@@ -129,8 +148,8 @@ function tap(testID: string) {
   act(() => button.click());
 }
 
-function type(text: string) {
-  const input = field();
+function type(text: string, id?: string) {
+  const input = field(id);
   if (!input) throw new Error("the card shows no field");
   const proto =
     input instanceof HTMLTextAreaElement
@@ -181,6 +200,39 @@ afterEach(() => {
   container.remove();
 });
 
+it("rule: with several questions open, no two buttons or fields sound the same", () => {
+  assertProperty(
+    property(
+      array(constantFrom("answered", "typed", "open"), { minLength: 2, maxLength: 5 }),
+      (states) => {
+        open();
+        const questions = states.map((_, index) => ({
+          id: `Q${index + 1}`,
+          label: `Q${index + 1}`,
+          // The titles may be the same; the number is not.
+          title: "Theme",
+          body: "Which one?",
+          pick: "dark blue",
+          askedAt: "2026-12-20T00:00:00Z",
+        }));
+        const agent = { id: agentId, serverId, openQuestions: questions } as unknown as Agent;
+        act(() => useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]])));
+        states.forEach((state, index) => {
+          if (state === "answered") tap(`open-question-Q${index + 1}-pick`);
+          if (state === "typed") type("round, like the avatars", `Q${index + 1}`);
+        });
+        // The paperclip is a stand-in here, with no name of its own.
+        const names = [...container.querySelectorAll("button, [role=button], textarea, input")]
+          .filter((element) => element.getAttribute("data-testid") !== "attach")
+          .map((element) => element.getAttribute("aria-label") ?? element.textContent);
+        expect(names.length).toBeGreaterThanOrEqual(states.length);
+        expect(new Set(names).size).toBe(names.length);
+      },
+    ),
+    { numRuns: 20 },
+  );
+});
+
 describe("a question card that leaves the screen", () => {
   it("leaves half-typed words out of Send", () => {
     open();
@@ -198,6 +250,101 @@ describe("a question card that leaves the screen", () => {
     expect(field()).toBeNull();
     expect(find("send")?.textContent).toBe("");
     expect(saved()?.text).toBe("round, like the avatars");
+  });
+});
+
+describe("speaking an answer", () => {
+  const spokenKey = `question:${serverId}:${agentId}:Q1`;
+  const named = (name: string) => {
+    const button = container.querySelector<HTMLElement>(`[aria-label="${name}"]`);
+    if (!button) throw new Error(`${name} is not on the card`);
+    return button;
+  };
+
+  async function startTalking() {
+    tap("open-question-Q1-text-mic");
+    await act(() => spoken.whenStatus(spokenKey, "recording"));
+    act(() => spoken.talk());
+  }
+
+  async function stopTalking(heard: string | null) {
+    spoken.hear(heard);
+    act(() => named("Insert transcription").click());
+    await act(() => spoken.whenStatus(spokenKey, heard === null ? "failed" : "idle"));
+  }
+
+  afterEach(async () => {
+    voiceMode.on = false;
+    toast.error.mockClear();
+    await act(() => spoken.reset());
+  });
+
+  it("puts the words behind the typed ones, as words he can still change, and Send takes them", async () => {
+    open();
+    act(() =>
+      root.render(
+        <>
+          <SendLine />
+          <Cards />
+        </>,
+      ),
+    );
+    type("round,");
+    await startTalking();
+    // The recording stands in the field's place, and only puts words in: nothing here sends.
+    expect(field()).toBeNull();
+    expect(container.querySelector('[aria-label="Insert transcription and send"]')).toBeNull();
+    await stopTalking("like the avatars");
+    expect(field()?.value).toBe("round, like the avatars");
+    expect(find("open-question-Q1-answered")).toBeNull();
+    expect(find("send")?.textContent).toBe("Q1 (Theme) round, like the avatars");
+    expect(saved()?.spoken).toBe(true);
+    type("round");
+    expect(saved()).toMatchObject({ text: "round", spoken: true });
+    pressEnter();
+    expect(find("open-question-Q1-answered")).not.toBeNull();
+    expect(saved()?.spoken).toBe(true);
+  });
+
+  it("leaves the field as it was when he throws the recording away", async () => {
+    open();
+    type("round,");
+    await startTalking();
+    act(() => named("Cancel dictation").click());
+    await act(() => spoken.whenStatus(spokenKey, "idle"));
+    expect(field()?.value).toBe("round,");
+    expect(saved()?.spoken).toBeUndefined();
+  });
+
+  it("keeps the card open under a recording when the pick is taken, and the words win", async () => {
+    open();
+    await startTalking();
+    tap("open-question-Q1-pick");
+    expect(find("open-question-Q1-answered")).toBeNull();
+    await stopTalking("no, light");
+    expect(field()?.value).toBe("no, light");
+    expect(saved()?.pick).toBe(false);
+  });
+
+  it("still has a failed recording when the card comes back, and Retry gives the words", async () => {
+    open();
+    await startTalking();
+    await stopTalking(null);
+    act(() => root.render(null));
+    act(() => root.render(<Cards />));
+    expect(field()).toBeNull();
+    spoken.hear("light");
+    act(() => named("Retry dictation").click());
+    await act(() => spoken.whenStatus(spokenKey, "idle"));
+    expect(field()?.value).toBe("light");
+  });
+
+  it("starts nothing while Voice mode is on, and says why", () => {
+    voiceMode.on = true;
+    open();
+    tap("open-question-Q1-text-mic");
+    expect(toast.error).toHaveBeenCalledWith("Turn Voice mode off first, then speak your answer.");
+    expect(spoken.status(spokenKey)).toBe("idle");
   });
 });
 
@@ -344,6 +491,42 @@ describe("the field for his own words", () => {
   });
 });
 
+describe("whose words a pick is", () => {
+  const LOCALES = LANGUAGE_OPTIONS.flatMap(({ value }) => (value === "system" ? [] : value));
+  async function readsIn(locale: SupportedLocale) {
+    await act(async () => void (await testI18n.changeLanguage(locale)));
+  }
+  function sendLine() {
+    act(() => root.render(<SendLine />));
+    return find("send")?.textContent;
+  }
+  afterEach(() => readsIn("en"));
+
+  it("rule: the pick stands as the agent's own on the card, once, in every language", async () => {
+    await Promise.all(LOCALES.map(loadLocale));
+    const pick = constantFrom("I put it on the Omen", "Yes: A, one key", "Yes, start now", "no");
+    await assertProperty(
+      asyncProperty(constantFrom(...LOCALES), pick, async (locale, said) => {
+        await readsIn(locale);
+        const mine = testI18n.t("questions.myPick");
+        open({ pick: said });
+        const text = container.textContent ?? "";
+        expect(text).toContain(`➡️ **${mine}** ${said}`);
+        expect(text.split(mine)).toHaveLength(2);
+
+        // Once he took it, "my" would be his.
+        tap("open-question-Q1-pick");
+        const folded = find("open-question-Q1-answered")?.textContent ?? "";
+        expect(folded).toContain(`· ${testI18n.t("questions.agentPick", { pick: said })}`);
+        expect(folded).not.toContain(mine);
+        // The agent reads English, whatever language he reads.
+        expect(sendLine()).toBe(`Q1 (Theme) go with the agent's pick "${said}"`);
+      }),
+      { numRuns: 40 },
+    );
+  });
+});
+
 describe("Markdown on a question card", () => {
   it("shows a title and a picked answer as words, without their marks", () => {
     open({ title: "Keep `main`?", pick: "**yes**, keep [it](https://paseo.sh)" });
@@ -382,7 +565,7 @@ describe("Markdown on a question card", () => {
         expect(plainText()).not.toMatch(marks);
         expect(container.textContent).toContain(source(body));
         tap("open-question-Q1-pick");
-        expect(plainText()).toContain(`${plain(title)} · ${plain(pick)}`);
+        expect(plainText()).toContain(`${plain(title)} · Agent's pick: ${plain(pick)}`);
         expect(plainText()).not.toMatch(marks);
       }),
       { numRuns: 25 },

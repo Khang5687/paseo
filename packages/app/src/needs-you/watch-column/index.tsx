@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { ScrollView, Text, View } from "react-native";
-import { router, type Href } from "expo-router";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import Inbox from "lucide-react-native/icons/inbox";
@@ -11,6 +10,7 @@ import { ScreenHeader } from "@/components/headers/screen-header";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { ProjectStatusKindDot } from "@/components/sidebar/project-status-dots";
 import { Button } from "@/components/ui/button";
+import { MovedPressGuard } from "@/components/ui/moved-press-guard";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { isWeb } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
@@ -24,9 +24,10 @@ import {
 } from "@/stores/navigation-active-workspace-store";
 import type { Theme } from "@/styles/theme";
 import { WindowChromeRegion } from "@/utils/desktop-window";
-import { buildNeedsYouRoute } from "@/utils/host-routes";
 import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "../chat-cards";
 import { chatLabel, openChatInput, type NeedsYouChat } from "../model";
+import { openNeedsYou } from "../open";
+import { useWorkspaceDotBucket } from "@/workspace-status";
 import { OwnerTodosSection } from "../owner-todos";
 import { countAnswers, useAnswerFor } from "../send-every-chat";
 import { useAnswerableChats, useOwnerTodos, useWorkingChats } from "../use-needs-you";
@@ -71,18 +72,25 @@ function WatchColumnContent(): ReactElement {
     () => splitOpenChat(chats, openChatKey),
     [chats, openChatKey],
   );
-  const waitingTodos = useMemo(() => listWaitingTodos(todos, others), [others, todos]);
+  const waitingTodos = useMemo(
+    () => listWaitingTodos(todos, others, openChatKey),
+    [openChatKey, others, todos],
+  );
   const { total, answered } = useMemo(() => countAnswers(others, answerFor), [answerFor, others]);
 
   return (
-    <View
+    <MovedPressGuard
       style={styles.column}
       role="complementary"
       aria-label={t("needsYou.watch.title")}
       testID="watch-column"
     >
       <WatchHeader />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={styles.heading}>{t("needsYou.watch.needsYou", { total: waitingCount })}</Text>
         <ChatListNotice empty={chats.length === 0} />
         {openChat ? <OpenChatLine chat={openChat} /> : null}
@@ -111,12 +119,8 @@ function WatchColumnContent(): ReactElement {
           inColumn
         />
       ) : null}
-    </View>
+    </MovedPressGuard>
   );
-}
-
-function openNeedsYouPage() {
-  router.push(buildNeedsYouRoute() as Href);
 }
 
 function WatchHeader(): ReactElement {
@@ -132,7 +136,7 @@ function WatchHeader(): ReactElement {
     () => (
       <>
         <HeaderToggleButton
-          onPress={openNeedsYouPage}
+          onPress={openNeedsYou}
           tooltipLabel={t("needsYou.watch.openPage")}
           tooltipKeys={NO_SHORTCUT}
           tooltipSide="bottom"
@@ -180,12 +184,13 @@ export function WatchColumnShowButton(): ReactElement | null {
 
 function OpenChatLine({ chat }: { chat: NeedsYouChat }): ReactElement {
   const { t } = useTranslation();
+  const bucket = useWorkspaceDotBucket(chat.serverId, chat.workspaceId);
   const handleOpen = useCallback(() => {
     navigateToWorkspace(openChatInput(chat));
   }, [chat]);
   return (
     <WatchRow
-      dot="needsInput"
+      dot={bucket === "needs_command" ? "command" : "needsInput"}
       title={chatLabel(chat)}
       meta={t("needsYou.watch.openNow")}
       selected
@@ -225,7 +230,7 @@ function WatchRow({
   onPress,
   testID,
 }: {
-  dot: "needsInput" | "running";
+  dot: "needsInput" | "command" | "running";
   title: string;
   meta: string;
   selected: boolean;

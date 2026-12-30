@@ -85,6 +85,30 @@ test("edits a Markdown file in its Preview and saves only the changed bytes", as
   );
 });
 
+// Skill files start this way. Only the app's own bundle showed the crash, so it is checked here.
+test("opens and edits a Markdown file that starts with properties", async ({
+  page,
+  withWorkspace,
+}) => {
+  test.setTimeout(90_000);
+  const content = "---\nname: demo\ndescription: First\n---\n\n# Demo\n\nBody text.\n";
+  const workspace = await withWorkspace({ prefix: "markdown-properties-" });
+  const notesPath = path.join(workspace.repoPath, "notes.md");
+  await writeFile(notesPath, content);
+  await workspace.navigateTo();
+  await openFileExplorer(page);
+  await openFileFromExplorer(page, "notes.md");
+  const editor = markdownEditor(page);
+  await expect(editor).toContainText("Body text.");
+  await expect(editor.locator(".om-props")).toContainText("description");
+  await page.screenshot({ path: test.info().outputPath("markdown-properties.png") });
+
+  await editor.locator(".om-prop-value", { hasText: "First" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" one");
+  await expectSaved(page, notesPath, content.replace("First", "First one"));
+});
+
 test.describe("on a phone", () => {
   test.use({ hasTouch: true, isMobile: true });
 

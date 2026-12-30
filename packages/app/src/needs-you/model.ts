@@ -1,16 +1,21 @@
 import type {
   AgentOpenQuestion,
   AgentOwnerTodo,
+  AgentOwnerTodoCommand,
   AgentQuestionAnswer,
 } from "@getpaseo/protocol/messages";
 import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
+import type { HostReach } from "@/hosts/host-reach";
+import { answerKey } from "@/questions/answer-store";
 import { hostSupportsFeature } from "@/runtime/host-features";
-import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import type { NavigateToWorkspaceInput } from "@/stores/navigation-active-workspace-store";
 import type { SessionState, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
+import { isWorkspaceActivityRoot } from "@/utils/workspace-agent-activity";
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
+import { listAskers } from "@/workspace-status/asking-chats";
+import { commandName, pendingCommands } from "./command-steps";
 
 /** The parts of a host's session Needs you reads. */
 export type NeedsYouSessionInput = Pick<
@@ -48,6 +53,10 @@ export interface NeedsYouChat {
    * They are run from "Your to-dos", not from a card here.
    */
   waitingCommands: string[];
+  /** Who asks. The sidebar row's mark stands for the first; "Open chat" goes there. */
+  askers?: string[];
+  /** What each of `waitingCommands` does, or its C-number; absent when it waits on none. */
+  waitingCommandNames?: string[];
   /** He is typing here, or a card holds words he has not sent: the chat keeps its place. */
   inHand?: true;
   /** It stopped waiting (its agent went to work) and is listed only because it is in his hand. */
@@ -78,14 +87,22 @@ export function questionKey(serverId: string, agentId: string, questionId: strin
   return `${serverId}:${agentId}:${questionId}`;
 }
 
-/** Where "Open chat" goes: a chat can hold several agents, so to the one that asks. */
+/**
+ * Where "Open chat" goes: a chat can hold several agents, so to the one its sidebar row names, at
+ * the end of its chat, where the question or the command is. Else to one that has a card here.
+ */
 export function openChatInput(
-  chat: Pick<NeedsYouChat, "serverId" | "workspaceId" | "questionGroups" | "permissions">,
+  chat: Pick<
+    NeedsYouChat,
+    "serverId" | "workspaceId" | "questionGroups" | "permissions" | "askers"
+  >,
 ): NavigateToWorkspaceInput {
-  const agentId = chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId;
+  const agentId =
+    chat.askers?.[0] ?? chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId;
   return {
     serverId: chat.serverId,
     workspaceId: chat.workspaceId,
+    latest: true,
     ...(agentId ? { target: { kind: "agent", agentId } } : {}),
   };
 }
@@ -131,7 +148,7 @@ export function listOwnerTodos(
     if (!hostSupportsFeature(session.serverInfo, "ownerTodos")) continue;
     for (const [workspaceId, workspace] of session.workspaces) {
       if (workspace.background || workspace.archivingAt) continue;
-      for (const agentId of session.threadAgents.get(workspaceId)?.agentIds ?? []) {
+      for (const agentId of askingAgentIds(session, workspaceId)) {
         const agent = session.agents.get(agentId);
         for (const todo of agent?.ownerTodos ?? []) {
           rows.push(toOwnerTodoRow({ serverId, workspaceId, agentId, workspace, agent, todo }));
@@ -141,6 +158,20 @@ export function listOwnerTodos(
   }
   // Stable: one reply's items keep the order the agent wrote them in.
   return rows.sort((a, b) => a.todo.listedAt.localeCompare(b.todo.listedAt));
+}
+
+/**
+ * The to-dos in play, and the old ones, which no reply has listed for 7 days and which every list
+ * folds away at its bottom (owner decision Q643). The host decides which are old.
+ */
+export function splitOldTodos(rows: readonly OwnerTodoRow[]): {
+  current: OwnerTodoRow[];
+  old: OwnerTodoRow[];
+} {
+  return {
+    current: rows.filter((row) => !row.todo.old),
+    old: rows.filter((row) => row.todo.old),
+  };
 }
 
 /**
@@ -186,36 +217,49 @@ function toOwnerTodoRow(input: {
   };
 }
 
-/** The C-numbers the rows name, in list order, each once: "C35", "C36". */
-export function waitingCommandLabels(rows: readonly OwnerTodoRow[]): string[] {
-  return [
-    ...new Set(rows.flatMap((row) => (row.todo.commands ?? []).map((command) => command.label))),
-  ];
+/**
+ * The chat's agents that may ask the owner for something. One on hold asks for nothing until it is
+ * resumed (docs/pause.md); its questions and to-dos stay readable in the chat itself. A hidden one
+ * reports to the agent that started it.
+ */
+function askingAgentIds(
+  session: Pick<SessionState, "agents" | "threadAgents">,
+  workspaceId: string,
+): string[] {
+  return (session.threadAgents.get(workspaceId)?.agentIds ?? []).filter((agentId) => {
+    const agent = session.agents.get(agentId);
+    return !agent?.pausedBy && !agent?.background;
+  });
 }
 
-function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId: string): boolean {
+/** Since when the chat waits on the owner (null when nobody said); undefined when it does not. */
+function waitsSince(
+  serverId: string,
+  session: NeedsYouSessionInput,
+  workspaceId: string,
+): Date | null | undefined {
   const workspace = session.workspaces.get(workspaceId);
-  if (!workspace || workspace.background || workspace.archivingAt) return false;
-  const status = deriveEffectiveWorkspaceStatus({
+  if (!workspace || workspace.background || workspace.archivingAt) return undefined;
+  const { status, enteredAt } = deriveEffectiveWorkspaceStatus({
     serverId,
     workspace,
     workspaceAgentActivity: session.workspaceAgentActivity,
-  }).status;
-  if (status === "needs_input") return true;
+  });
+  if (status === "needs_input") return enteredAt;
   // A chat has one status, and an unread error wins over open questions there: its dot is red.
   // What it asks waits on him all the same.
-  return (
+  const failedAsking =
     status === "failed" &&
     (openQuestionGroups(session, workspaceId).length > 0 ||
-      waitingCommandLabelsOf(session, workspaceId).length > 0)
-  );
+      waitingCommandsOf(session, workspaceId).length > 0);
+  return failedAsking ? enteredAt : undefined;
 }
 
 function openQuestionGroups(
   session: NeedsYouSessionInput,
   workspaceId: string,
 ): NeedsYouQuestionGroup[] {
-  return (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap((agentId) => {
+  return askingAgentIds(session, workspaceId).flatMap((agentId) => {
     const questions = (session.agents.get(agentId)?.openQuestions ?? []).filter(
       (question) => !isQuestionHeld(question),
     );
@@ -223,14 +267,32 @@ function openQuestionGroups(
   });
 }
 
-function waitingCommandLabelsOf(session: NeedsYouSessionInput, workspaceId: string): string[] {
+function waitingCommandsOf(
+  session: NeedsYouSessionInput,
+  workspaceId: string,
+): AgentOwnerTodoCommand[] {
   if (!hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) return [];
-  const labels = (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap((agentId) =>
-    waitingCommandTodos(session.agents.get(agentId)?.ownerTodos).flatMap((todo) =>
-      (todo.commands ?? []).map((command) => command.label),
+  return pendingCommands(
+    askingAgentIds(session, workspaceId).flatMap(
+      (agentId) => session.agents.get(agentId)?.ownerTodos ?? [],
     ),
   );
-  return [...new Set(labels)];
+}
+
+/** The chats the sidebar row's mark stands for, in its order, so both lead to the same one. */
+function askersOf(session: NeedsYouSessionInput, workspaceId: string): string[] {
+  const askers = listAskers(session, workspaceId);
+  if (askers.length > 0) return askers;
+  // A failed chat's row is red, for its error; the command it left still waits on him.
+  if (!hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) return [];
+  return askingAgentIds(session, workspaceId).filter((agentId) => {
+    const agent = session.agents.get(agentId);
+    return (
+      agent !== undefined &&
+      isWorkspaceActivityRoot(agent, session.agents) &&
+      waitingCommandTodos(agent.ownerTodos).length > 0
+    );
+  });
 }
 
 /** When the newest of the questions was asked, in ms. */
@@ -249,7 +311,7 @@ export function countNeedsYouChats(
   let count = 0;
   for (const [serverId, session] of Object.entries(sessions)) {
     for (const workspaceId of session.workspaces.keys()) {
-      if (isWaiting(serverId, session, workspaceId)) count += 1;
+      if (waitsSince(serverId, session, workspaceId) !== undefined) count += 1;
     }
   }
   return count;
@@ -273,14 +335,17 @@ export function listNeedsYouChats(
   for (const [serverId, session] of Object.entries(sessions)) {
     for (const [workspaceId, workspace] of session.workspaces) {
       if (workspace.background || workspace.archivingAt) continue;
-      const waiting = isWaiting(serverId, session, workspaceId);
+      const since = waitsSince(serverId, session, workspaceId);
+      const waiting = since !== undefined;
       if (!waiting && !isInHand) continue;
       const questionGroups = openQuestionGroups(session, workspaceId);
       const inHand = questionGroups.some((group) =>
         group.questions.some((question) => isInHand?.(serverId, group.agentId, question)),
       );
       if (!waiting && !inHand) continue;
-      const inChat = new Set(session.threadAgents.get(workspaceId)?.agentIds ?? []);
+      const inChat = new Set(askingAgentIds(session, workspaceId));
+      const commands = waitingCommandsOf(session, workspaceId);
+      const askers = askersOf(session, workspaceId);
       chats.push({
         key: `${serverId}:${workspaceId}`,
         serverId,
@@ -288,20 +353,56 @@ export function listNeedsYouChats(
         projectId: workspace.projectId,
         projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
         title: workspace.title ?? workspace.name,
-        waitingSince: waiting
-          ? (workspace.statusEnteredAt?.getTime() ?? null)
-          : lastAskedAt(questionGroups),
+        waitingSince: waiting ? (since?.getTime() ?? null) : lastAskedAt(questionGroups),
         questionGroups,
         permissions: [...session.pendingPermissions.values()].filter((permission) =>
           inChat.has(permission.agentId),
         ),
-        waitingCommands: waitingCommandLabelsOf(session, workspaceId),
+        ...(askers.length > 0 ? { askers } : {}),
+        waitingCommands: commands.map((command) => command.label),
+        ...(commands.length > 0 ? { waitingCommandNames: commands.map(commandName) } : {}),
         ...(inHand ? { inHand } : {}),
         ...(waiting ? {} : { kept: true }),
       });
     }
   }
   return chats.sort(compareWaitingSince);
+}
+
+/**
+ * The chats without the questions whose answers wait on this device for their host. A chat with
+ * nothing else to ask leaves the list; its host still counts it as waiting until it is back.
+ * `onTheWay` holds the cards by `answerKey`.
+ */
+export function withoutAnswersOnTheWay(
+  chats: NeedsYouChat[],
+  onTheWay: ReadonlySet<string>,
+): NeedsYouChat[] {
+  if (onTheWay.size === 0) return chats;
+  return chats.flatMap((chat) => {
+    const questionGroups = chat.questionGroups.flatMap((group) => {
+      const questions = group.questions.filter(
+        (question) => !onTheWay.has(answerKey(chat.serverId, group.agentId, question.id)),
+      );
+      return questions.length > 0 ? [{ ...group, questions }] : [];
+    });
+    if (questionGroups.length > 0 || chat.questionGroups.length === 0) {
+      return [withoutAnsweredAskers({ ...chat, questionGroups }, chat)];
+    }
+    const asksMore = chat.permissions.length > 0 || chat.waitingCommands.length > 0;
+    return asksMore ? [withoutAnsweredAskers({ ...chat, questionGroups }, chat)] : [];
+  });
+}
+
+/** Once he answered all an agent asked, "Open chat" goes on to the next one that asks. */
+function withoutAnsweredAskers(chat: NeedsYouChat, before: NeedsYouChat): NeedsYouChat {
+  const cards = [...chat.questionGroups, ...chat.permissions];
+  const isAnswered = (asker: string) =>
+    before.questionGroups.some(({ agentId }) => agentId === asker) &&
+    !cards.some(({ agentId }) => agentId === asker);
+  const left = chat.askers?.filter((asker) => !isAnswered(asker)) ?? [];
+  // Nobody and no card left: what still waits is a command of an agent he answered.
+  return left.length > 0 || cards.length > 0 ? { ...chat, askers: left } : chat;
 }
 
 /** Since when each shown chat waits, as the page last placed it. */
@@ -329,9 +430,7 @@ export function holdPlaces(
 /** One host as the chat list sees it. */
 export interface ListedHost {
   label: string;
-  status: HostRuntimeConnectionStatus;
-  /** Its first connection since the app opened has not ended yet, well or badly. */
-  connectingFirst: boolean;
+  reach: HostReach;
   /** Its chats arrived on this connection. */
   listed: boolean;
 }
@@ -350,10 +449,8 @@ export function chatListState(
 ): ChatListState {
   const loading =
     !hostListLoaded ||
-    hosts.some((host) => host.connectingFirst || (host.status === "online" && !host.listed));
-  const away = hosts
-    .filter((host) => !host.connectingFirst && host.status !== "online")
-    .map((host) => host.label);
+    hosts.some(({ reach, listed }) => reach === "opening" || (reach === "here" && !listed));
+  const away = hosts.filter(({ reach }) => reach === "away").map(({ label }) => label);
   if (loading) return { whenEmpty: "loading", away };
   return { whenEmpty: away.length === 0 ? "nothingWaits" : null, away };
 }
@@ -370,7 +467,7 @@ export function listHeldQuestionChats(
   for (const [serverId, session] of Object.entries(sessions)) {
     for (const [workspaceId, workspace] of session.workspaces) {
       if (workspace.background || workspace.archivingAt) continue;
-      const held = (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap((agentId) =>
+      const held = askingAgentIds(session, workspaceId).flatMap((agentId) =>
         (session.agents.get(agentId)?.openQuestions ?? []).filter(isQuestionHeld),
       );
       if (held.length === 0) continue;

@@ -1,0 +1,9 @@
+{
+  "pr": 747,
+  "title": "test(app): tap in a sheet only once it rests",
+  "tests": [],
+  "e2e": [
+    "packages/app/e2e/browser/bottom-sheet-reopen.spec.ts",
+    "packages/app/e2e/browser/open-questions-bar.spec.ts"
+  ]
+}

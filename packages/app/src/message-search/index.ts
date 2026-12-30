@@ -13,4 +13,9 @@ export {
   type MessageSearchFacets,
   type MessageSearchFilters,
 } from "./internal/filters";
-export { subscribeMessageJumps, takeMessageJump, type MessageJump } from "./internal/jump";
+export {
+  hasMessageJump,
+  subscribeMessageJumps,
+  takeMessageJump,
+  type MessageJump,
+} from "./internal/jump";

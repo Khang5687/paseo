@@ -1,7 +1,9 @@
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { expect, test, type Page } from "../support/fixtures";
 import { primeAdditionalPage } from "../support/helpers/archive-tab";
+import { composerLocator } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { waitForSettledRow } from "../support/helpers/sheet-layout";
 
 // The questions bar: an agent's ❓ questions become cards above the composer, one Send answers the
 // answered ones in one message, and a half answer shows on a second device. Driven by taps.
@@ -28,7 +30,7 @@ const QUESTIONS_REPLY = [
 
 // What Send would send for Q100 (picked) and Q104 (typed), which Copy answers must match.
 const EXPECTED_COPY = [
-  "Q100 (Strip icons) yes: square icons with the project letter",
+  'Q100 (Strip icons) go with the agent\'s pick "square icons with the project letter"',
   "Q104 (Sidebar order) round chips first",
 ].join("\n");
 
@@ -52,11 +54,72 @@ async function seedQuestions(prefix: string) {
   return workspace;
 }
 
+/**
+ * On a phone the questions slide up in a sheet. A tap before the sheet rests is aimed at a button
+ * that moves on, and Playwright scrolls the list by itself when it tries such a tap again.
+ */
+async function tapQuestionsPill(page: Page) {
+  await page.getByTestId("open-questions-pill").tap();
+  await waitForSettledRow(page.getByTestId("open-questions-send"));
+}
+
 async function openQuestions(page: Page) {
   const pill = page.getByTestId("open-questions-pill");
   await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
   await pill.click();
   await expect(page.getByTestId("open-question-Q100")).toBeVisible();
+}
+
+const MANY = 8;
+const MANY_QUESTIONS_REPLY = Array.from({ length: MANY }, (_, index) =>
+  [
+    `❓ **Q${200 + index}** - **Part ${index + 1}**: ${"which way do we go here, and why? ".repeat(index + 1)}`,
+    "",
+    "➡️ the first way, because it is the smaller change",
+  ].join("\n"),
+).join("\n\n---\n\n");
+
+// Short windows stand in for what the keyboard leaves, which a test browser does not have.
+for (const { width, height, touch } of [
+  { width: 390, height: 844, touch: true },
+  { width: 390, height: 500, touch: true },
+  { width: 820, height: 1180, touch: true },
+  { width: 1440, height: 900, touch: false },
+]) {
+  test.describe(`the row with Send at ${width}x${height}`, () => {
+    test.use({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
+
+    test("stays whole on the screen however far he scrolls the questions", async ({ page }) => {
+      const workspace = await seedMockAgentWorkspace({
+        repoPrefix: "open-questions-row-",
+        title: "Questions row",
+        initialPrompt: "Plan it all.",
+        featureValues: { mockAssistantResponses: [MANY_QUESTIONS_REPLY] },
+      });
+      try {
+        await workspace.client.waitForFinish(workspace.agentId, 30_000);
+        await openAgentRoute(page, workspace);
+        const pill = page.getByTestId("open-questions-pill");
+        await expect(pill).toContainText(`${MANY} open questions`, { timeout: 30_000 });
+        await pill.click();
+        const send = page.getByTestId("open-questions-send");
+        const summary = page.getByTestId("open-questions-summary");
+        await waitForSettledRow(send);
+        await waitForSettledRow(summary);
+
+        // The last card scrolls all the way out from under the row.
+        const last = page.getByTestId(`open-question-Q${199 + MANY}-pick`);
+        await last.scrollIntoViewIfNeeded();
+        await last.click();
+        await expect(summary).toHaveText(`1 of ${MANY} answered · ${MANY - 1} stay open`);
+        await waitForSettledRow(send);
+        await send.click({ trial: true });
+        await page.screenshot({ path: test.info().outputPath("send-row.png") });
+      } finally {
+        await workspace.cleanup();
+      }
+    });
+  });
 }
 
 test.describe("phone width", () => {
@@ -70,7 +133,7 @@ test.describe("phone width", () => {
       await openAgentRoute(page, workspace);
       const pill = page.getByTestId("open-questions-pill");
       await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
-      await pill.tap();
+      await tapQuestionsPill(page);
 
       await page.getByTestId("open-question-Q100-pick").tap();
       await expect(page.getByTestId("open-question-Q100-answered")).toBeVisible();
@@ -89,7 +152,7 @@ test.describe("phone width", () => {
       await page.getByTestId("open-questions-send").tap();
       const sent = page.getByTestId("user-message").filter({ hasText: "Q100 (Strip icons)" });
       await expect(sent).toContainText(
-        "Q100 (Strip icons) yes: square icons with the project letter",
+        'Q100 (Strip icons) go with the agent\'s pick "square icons with the project letter"',
       );
       await expect(sent).toContainText("Q104 (Sidebar order) round chips first");
       await expect(sent).not.toContainText("Q101");
@@ -99,6 +162,44 @@ test.describe("phone width", () => {
         timeout: 30_000,
       });
       await page.screenshot({ path: test.info().outputPath("questions-bar-phone-after.png") });
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+});
+
+test.describe("phone width, All picks", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("takes every pick at one tap, keeps the words he typed, and sends nothing", async ({
+    page,
+  }) => {
+    const workspace = await seedQuestions("open-questions-all-picks-");
+    try {
+      await openAgentRoute(page, workspace);
+      const pill = page.getByTestId("open-questions-pill");
+      await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
+      await tapQuestionsPill(page);
+
+      const words = page.getByTestId("open-question-Q104-text");
+      await words.fill("round chips first");
+      const allPicks = page.getByTestId("open-questions-all-picks");
+      await page.screenshot({ path: test.info().outputPath("all-picks-before.png") });
+      await allPicks.tap();
+      await expect(page.getByTestId("open-question-Q100-answered")).toBeVisible();
+      await expect(page.getByTestId("open-question-Q101-answered")).toBeVisible();
+      await expect(words).toHaveValue("round chips first");
+      await expect(page.getByTestId("open-questions-summary")).toHaveText(
+        "3 of 3 answered · 0 stay open",
+      );
+      await expect(allPicks).toBeDisabled();
+      await page.screenshot({ path: test.info().outputPath("all-picks-after.png") });
+      await expect(page.getByTestId("user-message").filter({ hasText: "Q100" })).toHaveCount(0);
+
+      await page.getByTestId("open-questions-send").tap();
+      const sent = page.getByTestId("user-message").filter({ hasText: "Q100 (Strip icons)" });
+      await expect(sent).toContainText("Q101 (Needs you icon) go with the agent's pick \"top of");
+      await expect(sent).toContainText("Q104 (Sidebar order) round chips first");
     } finally {
       await workspace.cleanup();
     }
@@ -117,7 +218,7 @@ test.describe("phone width, taking an answer back", () => {
       await openAgentRoute(page, workspace);
       const pill = page.getByTestId("open-questions-pill");
       await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
-      await pill.tap();
+      await tapQuestionsPill(page);
 
       await page.getByTestId("open-question-Q100-pick").tap();
       await expect(page.getByTestId("open-question-Q100-answered")).toBeVisible();
@@ -165,8 +266,12 @@ test.describe("phone width, taking an answer back", () => {
       const field = page.getByTestId("open-question-Q104-text");
       await field.fill("round chips first");
       await field.press("Enter");
-      await page.getByTestId("open-question-Q104-change").tap();
-      await expect(page.getByTestId("open-question-Q104-text")).toHaveValue("round chips first");
+      // The sheet shrinks to the folded card, so the button moves: a tap may land beside it.
+      await expect(async () => {
+        await page.getByTestId("open-question-Q104-change").tap({ timeout: 2_000 });
+        await expect(field).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+      await expect(field).toHaveValue("round chips first");
       await expect(summary).toHaveText("1 of 3 answered · 2 stay open");
     } finally {
       await other.close();
@@ -200,6 +305,24 @@ test("Copy answers copies what Send would send and leaves every question open", 
     );
     await expect(page.getByTestId("user-message").filter({ hasText: "Q100" })).toHaveCount(0);
     await expect(copy).toHaveText("Copy answers", { timeout: 5_000 });
+
+    // Pasted right behind other words they still get lines of their own, and answer their questions.
+    await page.keyboard.press("Escape");
+    const box = composerLocator(page);
+    await box.click();
+    await box.pressSequentially("see what we can do");
+    await box.press("ControlOrMeta+v");
+    await box.press("Enter");
+    await expect(page.getByTestId("user-message").last()).toContainText("see what we can do");
+    await expect(page.getByTestId("open-questions-pill")).toHaveText(/1 open question/);
+    await workspace.client.waitForAgentUpsert(
+      workspace.agentId,
+      (snapshot) =>
+        (snapshot as Pick<AgentSnapshotPayload, "openQuestions">).openQuestions
+          ?.map((question) => question.id)
+          .join() === "Q101",
+      30_000,
+    );
   } finally {
     await workspace.cleanup();
   }

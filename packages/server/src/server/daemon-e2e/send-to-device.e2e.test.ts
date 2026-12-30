@@ -2,7 +2,11 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
+import { createPaseoApi } from "@getpaseo/client";
+import { DaemonClient as SharedDaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { createHostChannelTransport } from "@getpaseo/client/node";
 import { DaemonClient } from "../test-utils/daemon-client.js";
+import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import type { PushPayload } from "../push/index.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
@@ -87,6 +91,58 @@ test("a file sent to a desktop app arrives on its open connection", async () => 
   });
   expect(pushes).toEqual([]);
 });
+
+test("an app that comes through another host is one device, however often it reconnects", async () => {
+  const origin = await createTestPaseoDaemon();
+  const open: Array<{ close(): Promise<void> }> = [];
+  const serverId = ctx.daemon.daemon.getServerId()!;
+  try {
+    // One launch of the Mac app: a new session on its own host, and a route from there to here.
+    const launch = async (installId?: string) => {
+      const own = new DaemonClient({ url: `ws://127.0.0.1:${origin.port}/ws` });
+      open.push(own);
+      await own.connect();
+      const { hosts } = createPaseoApi(own);
+      if ((await hosts.list()).hosts.length === 0) {
+        await hosts.add({ connection: `127.0.0.1:${ctx.daemon.port}` });
+      }
+      await expect
+        .poll(async () => (await hosts.list()).hosts[0]?.status, { timeout: 15000 })
+        .toBe("online");
+      const app = new SharedDaemonClient({
+        url: "ws://routed-host/ws",
+        clientId: "cid_mac",
+        reconnect: { enabled: false },
+        transportFactory: createHostChannelTransport(own, serverId, "cid_mac", null),
+      });
+      open.push(app);
+      await app.connect();
+      await app.registerFileDevice({
+        name: "Mac app",
+        kind: "desktop",
+        ...(installId ? { installId } : {}),
+      });
+      return app;
+    };
+
+    await launch("cid_mac");
+    const desktop = collectSent(await launch("cid_mac"));
+    await desktop.ready;
+    const macs = await ctx.client.listFileDevices();
+    expect(macs).toMatchObject([{ deviceId: "cid_mac", name: "Mac app", reachable: true }]);
+
+    await ctx.client.sendFileToDevice({ deviceId: "cid_mac", path: clip });
+    expect(await waitFor(() => desktop.received[0])).toMatchObject({ type: "files.sent" });
+
+    // An app from before install ids still registers, but each launch has another client id here.
+    for (const old of [await launch(), await launch()]) await collectSent(old).ready;
+    const names = (await ctx.client.listFileDevices()).map((device) => device.name);
+    expect(names).toEqual(["Mac app", "Mac app", "Mac app"]);
+  } finally {
+    for (const client of open.toReversed()) await client.close();
+    await origin.close();
+  }
+}, 60000);
 
 test("a file sent to a phone goes out as a push naming the file, not as bytes", async () => {
   await phone.registerFileDevice({

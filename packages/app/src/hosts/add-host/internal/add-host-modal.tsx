@@ -18,21 +18,17 @@ import Form from "lucide-react-native/icons/form";
 import Link from "lucide-react-native/icons/link";
 import Link2 from "lucide-react-native/icons/link-2";
 import type { HostProfile } from "@/types/host-connection";
-import { useHosts, useHostMutations, type LinkPairingResult } from "@/runtime/host-runtime";
-import { buildConnectionFailureCopy } from "@/components/connection-failure-copy";
+import { useHosts, useHostMutations } from "@/runtime/host-runtime";
+import type { AddHostSession } from "./model";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { getIsElectron, isWeb } from "@/constants/platform";
-import {
-  canRecoverWithPassword,
-  resolveHostRefusal,
-  type HostRefusalPresentation,
-} from "@/hosts/host-refusal";
+import { resolveHostRefusal, type HostRefusalPresentation } from "@/hosts/host-refusal";
 import { HostRefusalInlineAlert } from "@/hosts/host-refusal-body";
 import { useHardwareKeyboardPresent } from "@/keyboard/availability";
-import { getConnectionHelloRejection } from "@/utils/test-daemon-connection";
 import {
   canSwitchToForm,
   commitHost,
@@ -46,32 +42,20 @@ import {
   promptForPassword,
   resolveConnection,
   switchMode,
-  uriHostLabel,
+  resolveFriendlyHostName,
+  changesTarget,
   type DirectConnectionForm,
   type DirectConnectionInput,
-  type DirectConnectionLabels,
   type DirectConnectionMode,
   type DirectConnectionUri,
   type ResolvedDirectConnection,
   type TextSelection,
 } from "./direct-connection";
+import { connectionLabels, describeConnectionProblem } from "./connection-problem";
 
-const FLEX_ONE_STYLE = { flex: 1 } as const;
 // The sheet's default first stop (65%) cuts off Password on phones about 690dp tall or shorter.
 // 80% fits the whole form above Cancel and Connect down to 640dp.
 const SNAP_POINTS = ["80%", "92%"];
-
-interface DirectConnectionFailureLabels extends DirectConnectionLabels {
-  invalidConnection: string;
-  failedToConnect: (endpoint: string) => string;
-  noAdditionalDetails: (detail: string) => string;
-  timedOut: string;
-  refused: string;
-  hostNotFound: string;
-  hostUnreachable: string;
-  tlsError: string;
-  unableToConnect: string;
-}
 
 const styles = StyleSheet.create((theme) => ({
   modeBody: {
@@ -111,13 +95,8 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.accent,
     borderColor: theme.colors.accent,
   },
-  footer: {
-    flex: 1,
-    flexDirection: "row",
-    gap: theme.spacing[3],
-  },
   error: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.base,
   },
 }));
@@ -132,24 +111,17 @@ export interface AddHostModalProps {
     hostname: string | null;
     isNewHost: boolean;
   }) => void;
+  attempt: AddHostSession["attempt"];
 }
 
-export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostModalProps) {
-  return (
-    <AddHostModalContent
-      key={String(visible)}
-      visible={visible}
-      onClose={onClose}
-      onCancel={onCancel}
-      onSaved={onSaved}
-    />
-  );
+export function AddHostModal(props: AddHostModalProps) {
+  return <AddHostModalContent key={String(props.visible)} {...props} />;
 }
 
-function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostModalProps) {
+function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: AddHostModalProps) {
   const { t } = useTranslation();
   const daemons = useHosts();
-  const { probeAndUpsertDirectConnection, beginLinkPairing } = useHostMutations();
+  const { beginLinkPairing } = useHostMutations();
   const [linkPairing] = useState(() => beginLinkPairing());
   const isMobile = useIsCompactFormFactor();
   const keyboardPresent = useHardwareKeyboardPresent();
@@ -168,23 +140,6 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
   const [formBodyHeight, setFormBodyHeight] = useState<number | null>(null);
 
   const connectIcon = useMemo(() => <ThemedLink2 size={16} />, []);
-  const directConnectionLabels = useMemo<DirectConnectionFailureLabels>(
-    () => ({
-      hostRequired: t("pairing.direct.errors.hostRequired"),
-      invalidPort: t("pairing.direct.errors.invalidPort"),
-      emptyInvite: t("pairing.direct.errors.emptyInvite"),
-      invalidConnection: t("pairing.direct.errors.invalidConnection"),
-      failedToConnect: (endpoint) => t("pairing.direct.errors.failedToConnect", { endpoint }),
-      noAdditionalDetails: (detail) => t("pairing.direct.errors.noAdditionalDetails", { detail }),
-      timedOut: t("pairing.direct.errors.timedOut"),
-      refused: t("pairing.direct.errors.refused"),
-      hostNotFound: t("pairing.direct.errors.hostNotFound"),
-      hostUnreachable: t("pairing.direct.errors.hostUnreachable"),
-      tlsError: t("pairing.direct.errors.tlsError"),
-      unableToConnect: t("pairing.direct.errors.unableToConnect"),
-    }),
-    [t],
-  );
   const header = useMemo<SheetHeader>(() => ({ title: t("pairing.direct.title") }), [t]);
 
   const formAvailable = canSwitchToForm(input);
@@ -219,75 +174,47 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
     (onCancel ?? onClose)();
   }, [isSaving, onCancel, onClose]);
 
+  const hostName = useCallback(
+    (link: string) => resolveFriendlyHostName(link, daemons) ?? t("pairing.unknownHost"),
+    [daemons, t],
+  );
+
   const commitInput = useCallback(
     (next: DirectConnectionInput) => {
-      if (next.mode !== input.mode) {
-        setFocusModeBody(keyboardPresent || fieldFocused.current);
+      const switchedMode = next.mode !== input.mode;
+      if (switchedMode) setFocusModeBody(keyboardPresent || fieldFocused.current);
+      // What was said about the last mode or link does not apply to another one.
+      if (switchedMode || changesTarget(input, next)) {
         setErrorMessage("");
         setRefusalPresentation(null);
       }
       setInput(next);
     },
-    [input.mode, keyboardPresent],
+    [input, keyboardPresent],
   );
 
   const connect = useCallback(
-    async (connection: ResolvedDirectConnection) => {
-      // A connection that redeems an invite goes through the pairing flow, which remembers a refused invite.
-      const outcome = (result: LinkPairingResult) =>
-        result.status === "cancelled" ? null : result;
-      if (connection.kind === "relay") {
-        return outcome(await linkPairing.submit(connection.link, connection.password));
-      }
-      if (connection.invite) {
-        return outcome(
-          await linkPairing.submitDirectInvite(
-            { endpoint: connection.endpoint, useTls: connection.useTls, invite: connection.invite },
-            connection.password,
-          ),
-        );
-      }
-      return probeAndUpsertDirectConnection({
-        endpoint: connection.endpoint,
-        useTls: connection.useTls,
-        ...(connection.password ? { password: connection.password } : {}),
-      });
-    },
-    [linkPairing, probeAndUpsertDirectConnection],
-  );
-
-  const describeFailure = useCallback(
-    (connection: ResolvedDirectConnection, error: unknown) => {
-      if (connection.kind === "relay") {
-        return error instanceof Error ? error.message : directConnectionLabels.invalidConnection;
-      }
-      const {
-        title,
-        detail,
-        raw: rawDetail,
-      } = buildConnectionFailureCopy({
-        endpoint: connection.uri,
-        error,
-        labels: directConnectionLabels,
-      });
-      if (rawDetail && detail && rawDetail !== detail) {
-        return `${title}\n${detail}\n${t("pairing.direct.errors.details", { detail: rawDetail })}`;
-      }
-      return detail ? `${title}\n${detail}` : title;
-    },
-    [directConnectionLabels, t],
+    (connection: ResolvedDirectConnection) =>
+      attempt((signal) => {
+        if (connection.kind === "relay") {
+          return linkPairing.submit(connection.link, connection.password, signal);
+        }
+        const { endpoint, useTls, invite } = connection;
+        const target = { endpoint, useTls, invite };
+        return linkPairing.submitDirect(target, connection.password, signal);
+      }),
+    [attempt, linkPairing],
   );
 
   const handleSave = useCallback(async () => {
     if (isSaving) return;
 
+    const labels = connectionLabels(t);
     let connection: ResolvedDirectConnection;
     try {
-      connection = resolveConnection(input, directConnectionLabels);
+      connection = resolveConnection(input, labels);
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : directConnectionLabels.invalidConnection,
-      );
+      setErrorMessage(error instanceof Error ? error.message : labels.invalidConnection);
       return;
     }
 
@@ -295,54 +222,54 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
       setIsSaving(true);
       setErrorMessage("");
       setRefusalPresentation(null);
-      const result = await connect(connection);
-      if (!result) return;
-      const { profile, serverId, hostname } = result;
-      const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
-      onSaved?.({ profile, serverId, hostname, isNewHost });
-      handleClose();
-    } catch (error) {
-      const rejection = getConnectionHelloRejection(error);
-      if (rejection) {
-        const targetHostName =
-          connection.kind === "relay"
-            ? (uriHostLabel(connection.link) ?? "host")
-            : connection.endpoint;
-        setRefusalPresentation(
-          resolveHostRefusal({
-            rejection,
-            hostName: targetHostName,
-            t,
-            canUpdateApp: getIsElectron(),
-            canScanQr: !isWeb,
-          }),
-        );
-        // URI mode has no Password field, so a password refusal asks for it here.
-        if (input.mode === "uri" && canRecoverWithPassword(rejection)) {
-          setInput((current) => promptForPassword(current));
+      const outcome = await connect(connection);
+      switch (outcome.status) {
+        case "cancelled":
+          return;
+        case "connected": {
+          const { profile, serverId, hostname } = outcome;
+          const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
+          onSaved?.({ profile, serverId, hostname, isNewHost });
+          handleClose();
+          return;
         }
-        return;
-      }
-      const message = describeFailure(connection, error);
-      setErrorMessage(message);
-      if (connection.kind === "direct" && !isMobile) {
-        Alert.alert(t("pairing.direct.errors.failedTitle"), message);
+        case "password_required":
+        case "refused": {
+          const link = connection.kind === "relay" ? connection.link : connection.uri;
+          setRefusalPresentation(
+            resolveHostRefusal({
+              rejection: outcome.rejection,
+              hostName: hostName(link),
+              t,
+              canUpdateApp: getIsElectron(),
+              canScanQr: !isWeb,
+            }),
+          );
+          // URI mode has no Password field, so a password refusal asks for it here.
+          if (input.mode === "uri" && outcome.status === "password_required") {
+            setInput((current) => promptForPassword(current));
+          }
+          return;
+        }
+        case "failed": {
+          const attempted =
+            connection.kind === "relay"
+              ? { link: connection.link }
+              : { endpoint: connection.endpoint };
+          const message = describeConnectionProblem(attempted, outcome.error, t);
+          setErrorMessage(message);
+          if (connection.kind === "direct" && !isMobile) {
+            Alert.alert(t("pairing.direct.errors.failedTitle"), message);
+          }
+          return;
+        }
+        default:
+          outcome satisfies never;
       }
     } finally {
       setIsSaving(false);
     }
-  }, [
-    connect,
-    daemons,
-    describeFailure,
-    directConnectionLabels,
-    handleClose,
-    input,
-    isMobile,
-    isSaving,
-    onSaved,
-    t,
-  ]);
+  }, [connect, daemons, handleClose, hostName, input, isMobile, isSaving, onSaved, t]);
 
   const handleSubmit = useCallback(() => {
     void handleSave();
@@ -382,17 +309,11 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
 
   const footer = useMemo(
     () => (
-      <View style={styles.footer}>
-        <Button
-          style={FLEX_ONE_STYLE}
-          variant="secondary"
-          onPress={handleCancel}
-          disabled={isSaving}
-        >
+      <SheetActions>
+        <Button variant="secondary" onPress={handleCancel} disabled={isSaving}>
           {t("pairing.direct.actions.cancel")}
         </Button>
         <Button
-          style={FLEX_ONE_STYLE}
           variant="default"
           onPress={handleSubmit}
           disabled={isSaving}
@@ -401,7 +322,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
         >
           {isSaving ? t("pairing.direct.actions.connecting") : t("pairing.direct.actions.connect")}
         </Button>
-      </View>
+      </SheetActions>
     ),
     [connectIcon, handleCancel, handleSubmit, isSaving, t],
   );
@@ -436,6 +357,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
         <View key="uri" style={uriBodyStyle}>
           <DirectUriFields
             input={input}
+            promptHostName={hostName(input.uri)}
             isSaving={isSaving}
             fieldEvents={fieldEvents}
             onChange={commitInput}
@@ -443,7 +365,11 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
         </View>
       )}
 
-      {errorMessage ? <Text style={styles.error}>{errorMessage}</Text> : null}
+      {errorMessage ? (
+        <Text style={styles.error} testID="direct-host-error">
+          {errorMessage}
+        </Text>
+      ) : null}
       {refusalPresentation ? (
         <HostRefusalInlineAlert presentation={refusalPresentation} testID="direct-host-refusal" />
       ) : null}
@@ -787,11 +713,14 @@ function DirectFormFields({
 
 function DirectUriFields({
   input,
+  promptHostName,
   isSaving,
   fieldEvents,
   onChange,
 }: {
   input: DirectConnectionUri;
+  /** Names the host in the password prompt. */
+  promptHostName: string;
   isSaving: boolean;
   fieldEvents: FieldEvents;
   onChange: (next: DirectConnectionInput) => void;
@@ -829,7 +758,7 @@ function DirectUriFields({
       </Field>
 
       {input.prompt ? (
-        <Field label={t("pairing.hostPassword.title", { host: input.prompt.host })}>
+        <Field label={t("pairing.hostPassword.title", { host: promptHostName })}>
           <FormTextInput
             testID="direct-uri-password-input"
             accessibilityLabel={t("pairing.hostPassword.label")}

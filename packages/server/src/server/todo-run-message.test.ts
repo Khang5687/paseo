@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AgentTodoRanRequest } from "@getpaseo/protocol/messages";
 import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
-import { promptWithRunResults, todoRunResult, withRunResults } from "./todo-run-message.js";
+import {
+  commandRunResult,
+  promptWithRunResults,
+  todoRunResult,
+  withRunResults,
+} from "./todo-run-message.js";
 
 const AT = "2026-12-22T00:00:00.000Z";
 
@@ -73,6 +78,44 @@ describe("todoRunResult", () => {
   });
 });
 
+describe("commandRunResult", () => {
+  const command = { text: "/opt/type-login shop --code", cNumber: null };
+
+  it("names a command without a C-number by its program and cleans its output", () => {
+    const result = commandRunResult(
+      { runId: "r", exitCode: 1, lines: ["\u001b[31mno login\u001b[0m\r", ""] },
+      command,
+      AT,
+    );
+    expect(result).toEqual({
+      id: "r",
+      label: "type-login shop",
+      command: "/opt/type-login shop --code",
+      exitCode: 1,
+      lines: ["no login"],
+      at: AT,
+    });
+  });
+
+  it("goes by the C-number alone when the chat gave the command one", () => {
+    const result = commandRunResult(
+      { runId: "r", exitCode: 0, lines: [] },
+      { ...command, cNumber: "C7" },
+      AT,
+    );
+    expect(result).toEqual({ id: "r", label: "C7", exitCode: 0, lines: [], at: AT });
+  });
+
+  it("tells the agent a stopped run was stopped, not that it failed", () => {
+    const result = commandRunResult({ runId: "r", lines: [] }, command, AT);
+    expect(result.stopped).toBe(true);
+    const text = withRunResults("", [result]);
+    expect(text).toContain("ran this command, stopped:");
+    expect(text).not.toContain("exit");
+    expect(splitTodoRunResults(text).runs[0]?.exitCode).toBeNull();
+  });
+});
+
 describe("withRunResults", () => {
   const ok = todoRunResult(
     { label: "C41", exitCode: 0, runId: "a", output: { lines: ["freed 1.6 GB"] } },
@@ -104,17 +147,17 @@ describe("withRunResults", () => {
     });
   });
 
-  it("adds the same text to a prompt with images as its own block", () => {
-    const prompt = promptWithRunResults(
-      [
-        { type: "text", text: "look" },
-        { type: "image", data: "x", mimeType: "image/png" },
-      ],
-      [ok],
-    );
-    expect(prompt).toEqual([
-      { type: "text", text: "look" },
-      { type: "image", data: "x", mimeType: "image/png" },
+  it("adds the same text to the owner's words in a prompt with images", () => {
+    const note = { type: "text", mimeType: "text/plain", text: "[Image #1]: /tmp/x.png" } as const;
+    const image = { type: "image", data: "x", mimeType: "image/png" } as const;
+    const words = { type: "text", text: "[Image #1]", placeholders: ["[Image #1]"] } as const;
+    expect(
+      promptWithRunResults([{ ...words, placeholders: ["[Image #1]"] }, note, image], [ok]),
+    ).toEqual([{ ...words, text: withRunResults("[Image #1]", [ok]) }, note, image]);
+    // A picture sent without a word: the results are the only text.
+    expect(promptWithRunResults([note, image], [ok])).toEqual([
+      note,
+      image,
       { type: "text", text: withRunResults("", [ok]) },
     ]);
   });

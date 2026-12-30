@@ -1,4 +1,3 @@
-import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import { solveShellLayout } from "@/shell-layout/solver";
 import type { ShellIntent, ViewportSnapshot } from "@/shell-layout/types";
 import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
@@ -42,17 +41,21 @@ export function splitOpenChat(
   };
 }
 
-/** The to-dos that make the listed chats wait. Plain to-dos stay on the Needs you page. */
+/**
+ * The to-dos that make the listed chats wait, and every other chat's old ones that name a command.
+ * Plain to-dos stay on the Needs you page.
+ */
 export function listWaitingTodos(
   todos: readonly OwnerTodoRow[],
   chats: readonly NeedsYouChat[],
+  openChatKey: string | null,
 ): OwnerTodoRow[] {
   const waiting = new Set(
     chats.filter((chat) => chat.waitingCommands.length > 0).map((chat) => chat.key),
   );
-  return todos.filter(
-    (row) =>
-      waiting.has(`${row.serverId}:${row.workspaceId}`) &&
-      waitingCommandTodos([row.todo]).length > 0,
-  );
+  return todos.filter((row) => {
+    if (!row.todo.commands?.length) return false;
+    const chatKey = `${row.serverId}:${row.workspaceId}`;
+    return row.todo.old ? chatKey !== openChatKey : waiting.has(chatKey);
+  });
 }

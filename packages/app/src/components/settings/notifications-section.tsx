@@ -13,6 +13,8 @@ import {
   setNotificationPluginMuted,
   type NotificationEventKey,
 } from "@/components/settings/notifications-model";
+import { nativeReadyAtPush } from "../../../modules/paseo-ready-at-push";
+import { AlertsBlockedNotice } from "@/components/settings/alerts-blocked-notice";
 import { Alert } from "@/components/ui/alert";
 import { Switch } from "@/components/ui/switch";
 import { DesktopNotificationsSection } from "@/desktop/components/desktop-notifications-section";
@@ -160,6 +162,11 @@ export function NotificationsSection() {
     [updateSettings],
   );
 
+  const handleReadyAtPushChange = useCallback(
+    (readyAtPush: boolean) => void updateSettings({ readyAtPush }),
+    [updateSettings],
+  );
+
   const handleEventChange = useCallback(
     (eventKey: NotificationEventKey, enabled: boolean) => {
       void updateSettings((current) => ({
@@ -251,9 +258,24 @@ export function NotificationsSection() {
                   testID="notifications-hide-previews-switch"
                 />
               </SettingsRow>
+              {nativeReadyAtPush ? (
+                <SettingsRow
+                  label={t("settings.notifications.readyAtPush.label")}
+                  hint={t("settings.notifications.readyAtPush.description")}
+                >
+                  <Switch
+                    value={settings.readyAtPush}
+                    onValueChange={handleReadyAtPushChange}
+                    disabled={!preferences.enabled}
+                    accessibilityLabel={t("settings.notifications.readyAtPush.label")}
+                    testID="notifications-ready-at-push-switch"
+                  />
+                </SettingsRow>
+              ) : null}
             </View>
           ) : null}
         </SettingsCard>
+        {preferences.enabled ? <AlertsBlockedNotice /> : null}
         {showLegacyHostHint ? (
           <Alert
             size="sm"

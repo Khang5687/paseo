@@ -1,5 +1,48 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  oneof,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 import { openWork, replyNow, retireBlock } from "./reply-sections.js";
+
+const leftItem = constantFrom("Me: rerun the check", "You: answer Q3", "Me: fix `npm test`").map(
+  (text) => ({ item: text, lines: [`- ${text}`] }),
+);
+const commandToRun = record({
+  number: integer({ min: 1, max: 99 }),
+  bold: constantFrom("", "**"),
+  indent: constantFrom("", "  "),
+  fence: constantFrom("```", "~~~~"),
+  code: array(constantFrom("agent-home update", "- not an item", "Goal: not a goal", "", "``"), {
+    minLength: 1,
+    maxLength: 4,
+  }),
+}).map(({ number, bold, indent, fence, code }) => ({
+  item: null,
+  lines: [
+    `${bold}C${number}: updates the Omen${bold}`,
+    `${indent}${fence}bash`,
+    ...code.map((line) => `${indent}${line}`),
+    `${indent}${fence}`,
+  ],
+}));
+
+test("rule: the project page's Left line is what is left, never a command or its code marks", () => {
+  assertProperty(
+    property(array(oneof(leftItem, commandToRun), { maxLength: 6 }), (blocks) => {
+      const reply = ["Goal: ship it.", "", "Left to do:", ...blocks.flatMap(({ lines }) => lines)];
+      expect(replyNow(reply.join("\n"))).toEqual({
+        goal: "ship it.",
+        left: blocks.flatMap(({ item }) => (item === null ? [] : [item])),
+      });
+    }),
+  );
+});
 
 // The same cases as agent-home's archive guard (hooks/archive-guard/hook.test.ts), so both read a
 // reply the same way.
@@ -77,6 +120,15 @@ describe("replyNow", () => {
       left: [],
     });
     expect(replyNow("Left to do\n- a")).toEqual({ goal: null, left: ["a"] });
+  });
+
+  test("a command under Left to do stays out, one still being written too", () => {
+    const reply = ["Left to do:", "- You: run C91", "C91: updates the Omen", "```bash", "make"];
+    expect(replyNow(reply.join("\n"))?.left).toEqual(["You: run C91"]);
+    expect(replyNow([...reply, "```", "- Me: check it"].join("\n"))?.left).toEqual([
+      "You: run C91",
+      "Me: check it",
+    ]);
   });
 
   test("the last Goal line wins", () => {

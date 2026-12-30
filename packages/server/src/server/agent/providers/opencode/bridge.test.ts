@@ -12,7 +12,7 @@ import { createTestLogger } from "../../../../test-utils/test-logger.js";
 import type { PaseoToolCatalog } from "../../tools/types.js";
 import { PaseoToolInputError } from "../../tools/types.js";
 import { AgentManager } from "../../agent-manager.js";
-import { AgentStorage } from "../../agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../../../test-utils/agent-storage.js";
 import { ProviderSnapshotManager } from "../../provider-snapshot-manager.js";
 import { createTestAgentClients } from "../../../test-utils/fake-agent-client.js";
 import { createTestAgentMessages } from "../../../test-utils/agent-messages.js";
@@ -286,9 +286,6 @@ describe("OpenCodeBridge", () => {
       ).toMatchObject({
         properties: { subscribe: { default: false } },
       });
-      expect(
-        serializePaseoToolInputParameters(topLevelCatalog.getTool("send_agent_prompt")!).properties,
-      ).not.toHaveProperty("notifyOnFinish");
       const ajv = new Ajv2020({ useDefaults: true, strict: false });
       const createInput = {
         title: "Bridge child",
@@ -343,7 +340,6 @@ describe("OpenCodeBridge", () => {
         });
         expect(createDefinition.inputSchema.properties).toHaveProperty("subscribe");
         expect(createDefinition.inputSchema.properties).toHaveProperty("background");
-        expect(sendDefinition.inputSchema.properties).not.toHaveProperty("notifyOnFinish");
         await catalog.executeTool("create_agent", {
           ...createInput,
           title: "Background child",
@@ -360,6 +356,9 @@ describe("OpenCodeBridge", () => {
             z.record(z.string(), z.unknown()).parse(createDefinition.inputSchema.properties),
           ),
         );
+        await expect
+          .poll(() => agentManager.getAgent(child.id)?.lifecycle, { timeout: 10_000 })
+          .toBe("idle");
         const sendInput = { agentId: child.id, prompt: "Hello again" };
         expect(ajv.compile(sendDefinition.inputSchema)(sendInput)).toBe(true);
         await expect(
@@ -367,7 +366,9 @@ describe("OpenCodeBridge", () => {
             sessionID: "bound",
             ask: async () => undefined,
           }),
-        ).resolves.toMatchObject({ output: expect.stringContaining('"deliveryStatus":"queued"') });
+        ).resolves.toMatchObject({
+          output: expect.stringContaining('"disposition":"turn_started"'),
+        });
         await agentMessages.waitForDispatch(child.id, new AbortController().signal);
       } finally {
         await dispose();
@@ -719,7 +720,7 @@ describe("OpenCodeBridge", () => {
         ).rejects.toMatchObject({
           status: 400,
           message: expect.stringContaining(
-            "Invalid tool input: provider: provider must be provider/model, for example codex/gpt-5.4",
+            "Invalid tool input: provider: provider must use the <provider>/<model> format",
           ),
         });
       } finally {

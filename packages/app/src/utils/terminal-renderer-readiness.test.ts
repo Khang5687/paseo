@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { array, assert as assertProperty, boolean, property, record } from "fast-check";
+import { describe, expect, it, test } from "vitest";
 
 import {
   applyTerminalRendererReadyChange,
@@ -6,11 +7,45 @@ import {
   shouldShowTerminalLoadingOverlay,
 } from "./terminal-renderer-readiness";
 
+test("rule: a phone receives only the terminal that is on the screen", () => {
+  assertProperty(
+    property(
+      array(
+        record({ isWorkspaceFocused: boolean(), isPanelActive: boolean(), isReady: boolean() }),
+        { maxLength: 8 },
+      ),
+      boolean(),
+      (terminals, isAppVisible) => {
+        const received = terminals.flatMap(({ isReady, ...terminal }, index) => {
+          const terminalStreamKey = `scope:${index}`;
+          return (
+            resolveTerminalStreamTarget({
+              ...terminal,
+              terminalId: `${index}`,
+              terminalStreamKey,
+              rendererReadyStreamKey: isReady ? terminalStreamKey : null,
+              isAppVisible,
+              streamHiddenTabs: false,
+            }) ?? []
+          );
+        });
+        const onScreen = terminals.flatMap((terminal, index) =>
+          isAppVisible && terminal.isWorkspaceFocused && terminal.isPanelActive && terminal.isReady
+            ? [`${index}`]
+            : [],
+        );
+        expect(received).toEqual(onScreen);
+      },
+    ),
+  );
+});
+
 describe("terminal-renderer-readiness", () => {
   it("preserves the attach loader even after the renderer is ready", () => {
     expect(
       shouldShowTerminalLoadingOverlay({
         isWorkspaceFocused: true,
+        isReconnecting: false,
         hasStreamError: false,
         isAttaching: true,
         rendererReadyStreamKey: "scope:terminal-1",
@@ -23,6 +58,7 @@ describe("terminal-renderer-readiness", () => {
     expect(
       shouldShowTerminalLoadingOverlay({
         isWorkspaceFocused: true,
+        isReconnecting: false,
         hasStreamError: false,
         isAttaching: false,
         rendererReadyStreamKey: null,
@@ -35,6 +71,7 @@ describe("terminal-renderer-readiness", () => {
     expect(
       shouldShowTerminalLoadingOverlay({
         isWorkspaceFocused: true,
+        isReconnecting: false,
         hasStreamError: false,
         isAttaching: false,
         rendererReadyStreamKey: "scope:terminal-1",
@@ -47,8 +84,22 @@ describe("terminal-renderer-readiness", () => {
     expect(
       shouldShowTerminalLoadingOverlay({
         isWorkspaceFocused: true,
+        isReconnecting: false,
         hasStreamError: true,
         isAttaching: true,
+        rendererReadyStreamKey: null,
+        terminalStreamKey: "scope:terminal-1",
+      }),
+    ).toBe(false);
+  });
+
+  it("does not cover the last output while the host reconnects", () => {
+    expect(
+      shouldShowTerminalLoadingOverlay({
+        isWorkspaceFocused: true,
+        isReconnecting: true,
+        hasStreamError: false,
+        isAttaching: false,
         rendererReadyStreamKey: null,
         terminalStreamKey: "scope:terminal-1",
       }),
@@ -85,6 +136,10 @@ describe("terminal-renderer-readiness", () => {
 
   it("does not attach the stream before the matching renderer is ready", () => {
     expect(resolveTerminalStreamTarget({ ...onScreen, rendererReadyStreamKey: null })).toBeNull();
+  });
+
+  it("does not attach the stream while creation is still pending", () => {
+    expect(resolveTerminalStreamTarget({ ...onScreen, isCreationPending: true })).toBeNull();
   });
 
   it("attaches the stream after the matching renderer is ready", () => {

@@ -31,7 +31,11 @@ interface SeedProjectDescriptor {
  * prefer those wrappers over reaching for this client directly.
  */
 export interface SeedDaemonClient {
+  closeAgentQuestions: import("@getpaseo/client/internal/daemon-client").DaemonClient["closeAgentQuestions"];
   fetchAgentTimeline: import("@getpaseo/client/internal/daemon-client").DaemonClient["fetchAgentTimeline"];
+  addAgentRunResult: import("@getpaseo/client/internal/daemon-client").DaemonClient["addAgentRunResult"];
+  listAgentQueue: import("@getpaseo/client/internal/daemon-client").DaemonClient["listAgentQueue"];
+  withdrawAgentQueueItem: import("@getpaseo/client/internal/daemon-client").DaemonClient["withdrawAgentQueueItem"];
   patchDaemonConfig(
     config: import("@getpaseo/protocol/messages").MutableDaemonConfigPatch,
   ): Promise<{ config: import("@getpaseo/protocol/messages").MutableDaemonConfig }>;
@@ -80,6 +84,8 @@ export interface SeedDaemonClient {
     label: { name: string; color: "red" };
     assigned: boolean;
   }): Promise<unknown>;
+  listWorkspaceLabels(): Promise<{ labels: { name: string }[] }>;
+  deleteWorkspaceLabel(input: { name: string }): Promise<unknown>;
   listProjects(): Promise<{ projects: SeedProjectDescriptor[] }>;
   createWorkspace(input: {
     source:
@@ -106,7 +112,7 @@ export interface SeedDaemonClient {
   listArchivedWorkspaces(options: {
     limit: number;
     includeBackground?: boolean;
-  }): Promise<{ workspaces: { projectId: string }[] }>;
+  }): Promise<{ workspaces: { projectId: string; workspaceId: string }[] }>;
   /**
    * Force the daemon to recompute its git snapshot and diff for a checkout,
    * mirroring the UI's manual refresh. Tests use this to make an out-of-band
@@ -184,7 +190,10 @@ export interface SeedDaemonClient {
       firstPromptPreview?: string | null;
     }>;
   }>;
-  updateAgent(agentId: string, updates: { name?: string }): Promise<void>;
+  updateAgent(
+    agentId: string,
+    updates: { name?: string; labels?: Record<string, string> },
+  ): Promise<void>;
   setAgentMode(agentId: string, modeId: string): Promise<unknown>;
   waitForAgentUpsert(
     agentId: string,
@@ -206,7 +215,6 @@ export interface SeedDaemonClient {
       activeTurnBehavior?: "interrupt" | "steer" | "queue";
     },
   ): Promise<void>;
-  listAgentQueue(agentId: string): Promise<import("@getpaseo/client").PaseoAgentQueueState>;
   listAgentBackgroundWork(
     agentId: string,
   ): Promise<import("@getpaseo/client").PaseoAgentBackgroundWorkItem[]>;
@@ -233,6 +241,7 @@ export interface SeedDaemonClient {
     timeout?: number,
   ): Promise<{ status: string; final?: { lastError?: string | null } | null }>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
+  setAgentPaused(agentId: string, paused: boolean): Promise<void>;
   refreshAgent(agentId: string): Promise<unknown>;
   fetchAgent(options: { agentId: string }): Promise<{
     agent: {
@@ -240,6 +249,7 @@ export interface SeedDaemonClient {
       status: string;
       archivedAt?: string | null;
       pendingPermissions: Array<{ id: string }>;
+      runTells?: Array<{ block: string; tell: boolean }>;
     };
   } | null>;
   getLastServerInfoMessage(): {
@@ -268,6 +278,7 @@ export interface SeedDaemonClient {
   onTerminalStreamEvent(
     handler: (event: { terminalId: string; type: string; data?: Uint8Array }) => void,
   ): () => void;
+  restartServer(reason?: string): Promise<unknown>;
   killTerminal(terminalId: string): Promise<{ error: string | null }>;
   /** Writes the agent's synced draft, as a client's composer does. A cleared draft leaves a snapshot. */
   setAgentDraft(input: {
@@ -276,7 +287,7 @@ export interface SeedDaemonClient {
     attachments: [];
     updatedAt: number;
     baseRevision: number | null;
-  }): Promise<{ state: { draft: { revision: number } | null } | null }>;
+  }): Promise<{ state: { draft: { revision: number; text: string } | null } | null }>;
   scheduleCreate(input: {
     name?: string;
     prompt: string;

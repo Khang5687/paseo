@@ -22,7 +22,10 @@ import {
   type WorkspaceStateBucket,
 } from "@getpaseo/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
-import { countWaitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
+import {
+  countWaitingCommandTodos,
+  waitingCommandTodos,
+} from "@getpaseo/protocol/owner-todo-commands";
 import { countUnheldQuestions, isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { projectSnoozeField } from "./project-snooze.js";
 import { expandUserPath, isSameOrDescendantPath } from "./path-utils.js";
@@ -78,6 +81,9 @@ interface WorkspaceStatusHolder {
   runningSubagentCount?: number;
   /** Something here waits on the user for more than a command: a question, permission or prompt. */
   asksMoreThanCommands?: boolean;
+  /** The chats that ask, and whether an agent in a terminal does, which shows in no chat. */
+  askingAgentIds?: string[];
+  terminalAsks?: boolean;
 }
 
 interface WorkspaceBucketTimestampEntry {
@@ -442,6 +448,17 @@ export function matchesWorkspaceFilterFields(input: {
   return { matched: true, matchClass: null };
 }
 
+function describeAskers(holder: WorkspaceStatusHolder | undefined): {
+  agentIds: string[];
+  terminal: boolean;
+} {
+  // Sorted, so the same chats in another order are not news.
+  return {
+    agentIds: [...(holder?.askingAgentIds ?? [])].sort(),
+    terminal: holder?.terminalAsks === true,
+  };
+}
+
 export class WorkspaceDirectory {
   /**
    * Per-workspace last-seen winning bucket + entered-at. Persists across
@@ -643,8 +660,9 @@ export class WorkspaceDirectory {
       if (holder?.runningSubagentCount) {
         descriptor.runningSubagentCount = holder.runningSubagentCount;
       }
-      if (descriptor.status === "needs_input" && !holder?.asksMoreThanCommands) {
-        descriptor.commandsOnly = true;
+      if (descriptor.status === "needs_input") {
+        if (!holder?.asksMoreThanCommands) descriptor.commandsOnly = true;
+        descriptor.askedBy = describeAskers(holder);
       }
     }
 
@@ -673,6 +691,8 @@ export class WorkspaceDirectory {
         !agent.background &&
         this.deps.isProviderVisibleToClient(agent.provider),
     );
+    const activeAgentsById = new Map(activeAgents.map((agent) => [agent.id, agent] as const));
+    const resolveRoot = createWorkspaceRootResolver((id) => activeAgentsById.get(id));
     const statusHolders = new Map<string, WorkspaceStatusHolder>(
       input.records.map((workspace) => [
         workspace.workspaceId,
@@ -681,6 +701,7 @@ export class WorkspaceDirectory {
     );
     this.applyAgentBucketContributions({
       activeAgents,
+      resolveRoot,
       descriptorsByWorkspaceId: statusHolders,
     });
     const activityEntriesByWorkspaceId = this.applyTerminalContributions(
@@ -689,6 +710,8 @@ export class WorkspaceDirectory {
     );
     this.applySubagentContributions({
       activeAgents,
+      activeAgentsById,
+      resolveRoot,
       providerSubagentActivity,
       statusHolders,
     });
@@ -752,11 +775,13 @@ export class WorkspaceDirectory {
   // running because of them. The client shows the count beside it.
   private applySubagentContributions(params: {
     activeAgents: AgentSnapshotPayload[];
+    activeAgentsById: ReadonlyMap<string, AgentSnapshotPayload>;
+    resolveRoot: (agent: AgentSnapshotPayload) => AgentSnapshotPayload | null;
     providerSubagentActivity: ProviderSubagentWorkspaceActivity[];
     statusHolders: Map<string, WorkspaceStatusHolder>;
   }): void {
-    const { activeAgents, providerSubagentActivity, statusHolders } = params;
-    const activeAgentsById = new Map(activeAgents.map((agent) => [agent.id, agent] as const));
+    const { activeAgents, activeAgentsById, resolveRoot, providerSubagentActivity, statusHolders } =
+      params;
     const runningCountByWorkspaceId = new Map<string, number>();
     const countRunning = (workspaceId: string | undefined) => {
       if (!workspaceId || !statusHolders.has(workspaceId)) {
@@ -772,7 +797,7 @@ export class WorkspaceDirectory {
       if (!isAgentBusy(agent)) {
         continue;
       }
-      const workspaceAgent = resolveWorkspaceRootAgent(agent, activeAgentsById);
+      const workspaceAgent = resolveRoot(agent);
       if (workspaceAgent && workspaceAgent.id !== agent.id) {
         countRunning(workspaceAgent.workspaceId);
       }
@@ -786,7 +811,7 @@ export class WorkspaceDirectory {
       if (!parent) {
         continue;
       }
-      countRunning(resolveWorkspaceRootAgent(parent, activeAgentsById)?.workspaceId);
+      countRunning(resolveRoot(parent)?.workspaceId);
     }
 
     for (const [workspaceId, count] of runningCountByWorkspaceId) {
@@ -811,12 +836,13 @@ export class WorkspaceDirectory {
   // are handled by `applySubagentContributions`.
   private applyAgentBucketContributions(params: {
     activeAgents: AgentSnapshotPayload[];
+    resolveRoot: (agent: AgentSnapshotPayload) => AgentSnapshotPayload | null;
     descriptorsByWorkspaceId: Map<string, WorkspaceStatusHolder>;
   }): void {
-    const { activeAgents, descriptorsByWorkspaceId } = params;
-    const activeAgentsById = new Map(activeAgents.map((agent) => [agent.id, agent] as const));
+    const { activeAgents, resolveRoot, descriptorsByWorkspaceId } = params;
+
     for (const agent of activeAgents) {
-      const workspaceAgent = resolveWorkspaceRootAgent(agent, activeAgentsById);
+      const workspaceAgent = resolveRoot(agent);
       if (!workspaceAgent) {
         continue;
       }
@@ -833,6 +859,7 @@ export class WorkspaceDirectory {
         waitingCommandCount: countWaitingCommandTodos(agent.ownerTodos),
         backgroundWork: agent.backgroundWork,
         waitingOn: agent.waitingOn,
+        onHold: Boolean(agent.pausedBy),
       };
       const bucket = deriveAgentStateBucket(bucketInput);
 
@@ -845,8 +872,9 @@ export class WorkspaceDirectory {
         continue;
       }
       recordWorkspaceBucket(existing, bucket);
-      if (bucket === "needs_input" && !isAgentWaitingOnlyOnCommands(bucketInput)) {
-        existing.asksMoreThanCommands = true;
+      if (bucket === "needs_input") {
+        (existing.askingAgentIds ??= []).push(agent.id);
+        if (!isAgentWaitingOnlyOnCommands(bucketInput)) existing.asksMoreThanCommands = true;
       }
     }
   }
@@ -876,7 +904,10 @@ export class WorkspaceDirectory {
       }
       recordWorkspaceBucket(existing, bucket);
       // An agent in a terminal that asks for input asks a question, not a command.
-      if (bucket === "needs_input") existing.asksMoreThanCommands = true;
+      if (bucket === "needs_input") {
+        existing.asksMoreThanCommands = true;
+        existing.terminalAsks = true;
+      }
       const entries = activityEntriesByWorkspaceId.get(workspaceId) ?? [];
       entries.push({ bucket, changedAtIso: new Date(activity.changedAt).toISOString() });
       activityEntriesByWorkspaceId.set(workspaceId, entries);
@@ -984,6 +1015,7 @@ export class WorkspaceDirectory {
           waitingCommandCount: countWaitingCommandTodos(agent.ownerTodos),
           backgroundWork: agent.backgroundWork,
           waitingOn: agent.waitingOn,
+          onHold: Boolean(agent.pausedBy),
         });
         return derived === winningBucket;
       })
@@ -997,9 +1029,7 @@ export class WorkspaceDirectory {
         // command to-dos since the newest was listed. Held questions do not wait on the user.
         const lastAsked = [
           agent.openQuestions?.findLast((question) => !isQuestionHeld(question))?.askedAt,
-          ...(agent.ownerTodos ?? [])
-            .filter((todo) => (todo.commands?.length ?? 0) > 0)
-            .map((todo) => todo.listedAt),
+          ...waitingCommandTodos(agent.ownerTodos).map((todo) => todo.listedAt),
         ]
           .filter((value): value is string => typeof value === "string")
           .sort()
@@ -1784,25 +1814,54 @@ export function resolveWorkspaceRootAgent(
   agent: AgentSnapshotPayload,
   activeAgentsById: ReadonlyMap<string, AgentSnapshotPayload>,
 ): AgentSnapshotPayload | null {
-  const seen = new Set<string>([agent.id]);
+  return walkWorkspaceParents(agent, (id) => activeAgentsById.get(id));
+}
+
+type LookupAgent = (id: string) => AgentSnapshotPayload | undefined;
+
+// Each resolver belongs to one active-agent snapshot.
+export function createWorkspaceRootResolver(lookup: LookupAgent) {
+  const roots = new Map<string, AgentSnapshotPayload | null>();
+  return (agent: AgentSnapshotPayload) => walkWorkspaceParents(agent, lookup, roots);
+}
+
+function walkWorkspaceParents(
+  agent: AgentSnapshotPayload,
+  lookup: LookupAgent,
+  roots?: Map<string, AgentSnapshotPayload | null>,
+): AgentSnapshotPayload | null {
+  let seen: Set<string> | undefined;
   let current = agent;
+  let root: AgentSnapshotPayload | null;
 
   while (true) {
+    const cached = roots?.get(current.id);
+    if (cached !== undefined) {
+      root = cached;
+      break;
+    }
     const parentAgentId = getParentAgentIdFromLabels(current.labels);
     if (!parentAgentId) {
-      return current;
+      root = current;
+      break;
     }
-    if (seen.has(parentAgentId)) {
-      return null;
+    if (parentAgentId === current.id || seen?.has(parentAgentId)) {
+      root = null;
+      break;
     }
-    const parent = activeAgentsById.get(parentAgentId);
+    const parent = lookup(parentAgentId);
     // A parent this daemon does not have, such as one on another host, leaves `current` as the root.
     if (!parent || parent.workspaceId !== current.workspaceId) {
-      return current;
+      root = current;
+      break;
     }
-    seen.add(parentAgentId);
+    (seen ??= new Set()).add(current.id);
     current = parent;
   }
+  if (roots && seen) {
+    for (const id of seen) roots.set(id, root);
+  }
+  return root;
 }
 
 export interface WorkspaceObservationPriorityInput {

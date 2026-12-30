@@ -8,11 +8,11 @@ nav: 语音
 
 Paseo 内置语音支持，既可以在 Composer 中口述输入提示词，也可以通过免手动语音模式与编程环境对话。
 
-语音功能采用本地优先设计。你可以完全在本地使用 ONNX 模型完成语音识别与合成，也可以按使用位置单独配置 OpenAI（或任意 OpenAI 兼容端点），或为朗读和收听选择 ElevenLabs。语音模式的推理与编排会直接复用主机上已安装并完成认证的任意 Agent Provider。
+语音功能采用本地优先设计。你可以完全在本地使用 ONNX 模型完成语音识别与合成，也可以按使用位置单独配置 OpenAI（或任意 OpenAI 兼容端点），或为朗读和收听选择 ElevenLabs 或 Mistral Voxtral。语音模式的推理与编排会直接复用主机上已安装并完成认证的任意 Agent Provider。
 
 ## 工作原理 {#how-voice-works}
 
-- **语音输入与输出**：听写语音转文字（`features.dictation.stt`）、语音模式聆听（`features.voiceMode.stt`）以及语音模式朗读（`features.voiceMode.tts`）各自独立选择 `local`、`openai` 或 `elevenlabs`。轮次检测始终在本地。
+- **语音输入与输出**：听写语音转文字（`features.dictation.stt`）、语音模式聆听（`features.voiceMode.stt`）以及语音模式朗读（`features.voiceMode.tts`）各自独立选择 `local`、`openai`、`elevenlabs` 或 `mistral`。轮次检测始终在本地。
 - **本地语音运行时**：默认在 CPU 上运行的 ONNX 模型。
 - **语音模式对话**：聊天自己的 Agent，以语音提示词重新加载。它通过调用 [`speak`](/docs/reference/mcp#speak) 工具出声回答。
 - **工具路径**：`speak` 属于 [Paseo 工具](/docs/reference/mcp)。有原生工具接口的 Provider（OMP）直接获得它；其他 Provider 通过 Paseo MCP 服务器获得它。
@@ -144,6 +144,12 @@ Paseo 默认以 1.2 倍速朗读回答。在 **设置 > 语音 > 朗读速度** 
 
 使用 ElevenLabs 时，速度同样从下一句开始生效；0.7x 到 1.2x 的限制见 [ElevenLabs 语音选项](#elevenlabs-voice-option)。
 
+## 听写跟随语音模式 {#dictation-follows-voice-mode}
+
+除非你为听写单独设置，消息框里的听写使用与语音模式聆听相同的语音转文字。在 **设置 > 语音 > 听写 > 语音转文字** 中，它对应第一个选项，也是默认值：**与语音模式相同**。它沿用语音模式聆听的全部设置：Provider、模型、语言；使用 ElevenLabs Scribe 或 Mistral Voxtral 时，还包括词表和背后的本地模型。修改聆听设置，听写也随之改变，语音模式关闭时同样如此。只有麦克风的录音方式保持独立。
+
+在配置中，这对应不设置 `features.dictation.stt`，或设为 `{ "provider": "voice" }`（`PASEO_DICTATION_STT_PROVIDER=voice`）。在那里填写任何其他 Provider，听写就会像以前一样使用自己的语音转文字。听写跟随语音模式时，仅用于听写的环境变量 `PASEO_DICTATION_LOCAL_STT_MODEL` 和 `PASEO_DICTATION_LANGUAGE` 让位于语音模式的对应变量。
+
 ## 本地语音 {#local-speech}
 
 本地语音默认使用 `parakeet-tdt-0.6b-v2-int8` 作为语音转文字模型，使用 `kokoro-en-v0_19`（`speakerId: 0`）作为文字转语音模型。
@@ -208,7 +214,7 @@ Paseo 默认以 1.2 倍速朗读回答。在 **设置 > 语音 > 朗读速度** 
       "stt": {
         "provider": "openai",
         "apiKey": "sk-...",
-        "model": "gpt-4o-mini-transcribe"
+        "model": "gpt-transcribe"
       }
     },
     "voiceMode": {
@@ -217,12 +223,12 @@ Paseo 默认以 1.2 倍速朗读回答。在 **设置 > 语音 > 朗读速度** 
         "provider": "openai",
         "apiKey": "sk-...",
         "baseUrl": "https://api.openai.com/v1",
-        "model": "gpt-4o-transcribe",
+        "model": "gpt-transcribe",
         "language": "en"
       },
       "tts": {
         "provider": "openai",
-        "apiKey": "sk-...",
+        "baseUrl": "https://your-server/v1",
         "model": "tts-1",
         "voice": "alloy"
       }
@@ -240,7 +246,11 @@ Paseo 默认以 1.2 倍速朗读回答。在 **设置 > 语音 > 朗读速度** 
 
 本地 TTS 的 `numThreads`（1 到 32）设置朗读时使用的 CPU 线程数。未设置时，Paseo 使用 CPU 核心数的一半，最少 2、最多 6。线程越多，开口越快：在 12 核主机上，用 6 个线程代替 2 个，首个声音的等待时间从约 3.4 秒降到约 2 秒。
 
-已保存的内联 `apiKey` 或 `baseUrl` 优先于环境变量。若未保存内联值，语音转文字会依次读取 `OPENAI_STT_API_KEY` 和 `OPENAI_STT_BASE_URL`，文字转语音会依次读取 `OPENAI_TTS_API_KEY` 和 `OPENAI_TTS_BASE_URL`，两者最终都会退回到 `OPENAI_API_KEY` 和 `OPENAI_BASE_URL`。这些凭据仅用于 Paseo 语音流量。
+OpenAI 已于 2027 年 1 月 6 日停用托管的文字转语音服务（`api.openai.com` 上的 `/v1/audio/speech`）。当 `features.voiceMode.tts` 使用 `provider: "openai"` 时，Paseo 要求配置自定义的非 OpenAI `baseUrl`（直接写在站点配置中，或通过 `OPENAI_TTS_BASE_URL` / `OPENAI_BASE_URL` 设置）。未配置自定义 `baseUrl` 的旧 `config.json` 仍可正常加载，但 Paseo 会将文字转语音标记为不可用，直到你切换为 `local` 或设置 OpenAI 兼容服务器 URL。
+
+已保存的内联 `apiKey` 或 `baseUrl` 优先于环境变量。当已保存的 `baseUrl` 指向自定义 OpenAI 兼容服务器（除 `api.openai.com` 外的任何主机）时，Paseo 仅使用该站点保存的 `apiKey`（不会回退到 `OPENAI_STT_API_KEY`、`OPENAI_TTS_API_KEY` 或 `OPENAI_API_KEY`），不发送 `OpenAI-Organization` 和 `OpenAI-Project`，并且允许不配置 API 密钥。若未保存内联 `baseUrl`，语音转文字会检查 `OPENAI_STT_BASE_URL`，文字转语音会检查 `OPENAI_TTS_BASE_URL`，两者最终都会回退到 `OPENAI_BASE_URL`；通过环境变量指定的自定义 URL 可以使用环境变量密钥，也可以无密钥运行。对于 `api.openai.com` 的语音转文字，Paseo 会读取 `OPENAI_STT_API_KEY`，最终回退到 `OPENAI_API_KEY`。
+
+在 `api.openai.com` 上，语音转文字默认使用 `gpt-transcribe`，并会在运行时将即将下线的模型 ID（`whisper-1`、`gpt-4o-transcribe`、`gpt-4o-mini-transcribe` 及带日期的快照）升级为 `gpt-transcribe`，不会修改 `config.json`。在自定义 `baseUrl` 服务器上，Paseo 会原样保留所配置的 `model`（省略时默认为 `whisper-1`）。这些凭据仅用于 Paseo 语音流量。
 
 旧版 `providers.openai` 配置会自动加载到缺少内联值的 OpenAI 使用位置，并在下次保存时迁移为内联结构。如果没有可接收该密钥的 OpenAI 使用位置，旧密钥会被丢弃并记录警告。
 
@@ -248,7 +258,7 @@ Paseo 默认以 1.2 倍速朗读回答。在 **设置 > 语音 > 朗读速度** 
 
 - 听写 STT：`/v1/audio/transcriptions`
 - 语音模式 STT：`/v1/audio/transcriptions`
-- 语音模式 TTS：`/v1/audio/speech`
+- 语音模式 TTS（需要自定义 OpenAI 兼容 `baseUrl`）：`/v1/audio/speech`
 
 ## ElevenLabs 语音选项 {#elevenlabs-voice-option}
 
@@ -293,6 +303,36 @@ ElevenLabs Scribe（v3 Live）可以负责收听：语音模式中你说的话�
 - **`language`** 指定一种语言，例如 `"en"`。不设置时由 Scribe 自动识别。
 - **语音追踪会记录每一轮由谁听写。** `stt.final` 带有 `provider`；Scribe 出错后由本地模型听写的一轮会多一行 `stt.fallback`，写明原因。
 
+## Mistral Voxtral 选项 {#mistral-voxtral-option}
+
+Mistral 的 Voxtral（realtime 3.1）也可以负责收听：语音模式和消息框里的听写。它是流式的，实时文字照常工作。它收听英语和越南语。Mistral 按发送的音频收费，每小时约 $0.48。
+
+在 **设置 > 语音 > 收听**（语音模式）或 **语音转文字**（听写）中选择 **Voxtral**，也可以把 `features.voiceMode.stt.provider` 或 `features.dictation.stt.provider` 设为 `"mistral"`（或设置 `PASEO_VOICE_STT_PROVIDER=mistral`、`PASEO_DICTATION_STT_PROVIDER=mistral`）。主机版本支持后该选项才会出现。
+
+```json
+{
+  "features": {
+    "voiceMode": {
+      "stt": { "provider": "mistral", "keyterms": ["Throwback32"] }
+    }
+  }
+}
+```
+
+- **它需要主机环境中的 `MISTRAL_VIBE_API_KEY`**，与“整理我的话”使用同一个密钥。守护进程找不到密钥时，设置中会显示“缺少 API 密钥”，在此之前由本地模型收听。
+- **本地模型随时待命。** 如果 Voxtral 出错（没有网络、密钥被拒绝、返回错误）或 4 秒内没有任何回应，这一轮会改由本地模型从第一个词开始听写。之后 Paseo 会在 30 秒内继续使用本地模型，再尝试 Voxtral。选择 Voxtral 会下载本地模型，让它随时可用。
+- **`keyterms`** 是 Voxtral 应该预期的额外词语，会加到与 Scribe 相同的内置列表后面。
+- **`language`** 指定一种语言，例如 `"en"`，代替默认的英语和越南语组合。
+- **语音追踪同样会记录每一轮由谁听写。**
+
+Voxtral 也可以作为朗读声音（TTS 3.1）。在 **设置 > 语音 > 朗读** 中选择 **Voxtral**，或把 `features.voiceMode.tts.provider` 设为 `"mistral"`（或设置 `PASEO_VOICE_TTS_PROVIDER=mistral`）。它使用同一个 `MISTRAL_VIBE_API_KEY`。Mistral 的价格约为每百万字符 13 美元。
+
+- **所有语言使用同一个声音。** 默认是 Rob；设置页列出 Mistral 的预设音色。`config.json` 中的 `voice` 也可以填写保存在你 Mistral 工作区里的音色。
+- **很短的越南语句子可能读得含混**，多见于极短或夹杂很多英语单词的句子。在我们的测试中，在 `provider` 旁设置 `"model": "voxtral-mini-tts-3-0"` 读越南语好得多。
+- **开口比 ElevenLabs 晚**，每句通常晚 0.5 到 1.5 秒。
+- **本地语音随时待命。** 如果 Voxtral 出错或 3 秒内没有音频，Paseo 会用本地声音读这一句，并在之后 30 秒内继续使用本地声音。语音记录中会有一行带原因的 `tts.fallback`。
+- **朗读速度仍然有效**：Paseo 在不改变音调的情况下加快或放慢音频。
+
 ## 语音朗读的内容 {#what-voice-reads-aloud}
 
 Paseo 会在文字送入语音引擎之前先清理它。围栏代码块会被替换成“Code block”这几个词（每条消息只说一次），文件路径缩短为最后一段，URL 缩短为主机名。行内代码保留其中的词。聊天记录保留原文。语音提示词还会要求 Agent 先给出答案，最多三句短句，并把代码和路径留在屏幕上。
@@ -303,6 +343,24 @@ Paseo 会在文字送入语音引擎之前先清理它。围栏代码块会被�
 - **权限提示**：会朗读并提示“Answer it on screen”。语音永远不会批准或拒绝它们，因为听错的一声“yes”不应该执行命令。如果你在提示等待时开口，Paseo 会提醒你在屏幕上回答；你的话不会发给 Agent，提示也会保持打开。
 
 每个聊天同一时间只能在一台设备上使用语音模式。第二台设备尝试启动时会看到“此聊天的语音已在另一台设备上开启”。
+
+## 长时间说话 {#long-talks}
+
+你可以一口气说上几分钟。使用本地语音时，Paseo 会在你说话的同时分段转成文字，所以停下后约一秒文字就准备好了；语音面板会随时显示目前已识别的内容。如果你在一句话中途关闭语音，或者文字一直没有出来，录音会保留在主机上（见[语音记录](#the-voice-trace)）。
+
+如果你已经说了 10 秒，而 Paseo 还没有得到任何文字，手机会振动，Paseo 会说一次 “I'm not getting your words.”。继续之前请检查麦克风或耳机。可以在 **设置 > 语音 > 收不到文字时提醒** 中关闭，或将 `features.voiceMode.noTextWarning` 设为 `false`。主机运行支持该功能的版本后，才会出现这一行。
+
+麦克风被唤醒时，手机会在播放唤醒提示音的同时短促振动一下。
+
+## 语音记录 {#the-voice-trace}
+
+主机会记下每一轮语音和消息框中的每一次听写：听到了什么、麦克风音量多大、你停顿了多久、提示音有没有播放，以及你的话去了哪里。在主机上运行 `paseo voice trace <agentId>` 查看，每轮一行；或运行 `paseo voice events <agentId>` 查看每个步骤。记录保留 14 天，并且不会离开主机。
+
+默认还会保留每一轮的录音，方便你回放识别有误的那一轮。可以在 **设置 > 语音 > 保留每轮录音** 中关闭，或将 `features.voiceMode.traceAudio` 设为 `false`。录音总量上限为 5 GB，先删除最旧的。主机运行支持该功能的版本后，才会出现这一行。
+
+文字始终没有出来的一轮会显示为 `lost`，并附上原因。运行 `paseo voice recover <agentId>` 可以把最近的一轮重新转成文字；用 `--turn <id>` 选择其他轮次，用 `--send` 把文字发送给 Agent。
+
+在消息框中，失败的听写会把录音保留在你的设备上，直到你点按重试或 X，即使关闭应用也不会丢失。几秒钟的听写如果没有得到任何文字，现在会说明原因（“The mic sent only silence” 或 “Speech-to-text heard no words”），而不是让输入框保持空白。
 
 ## 转录提示词 {#transcription-prompt}
 

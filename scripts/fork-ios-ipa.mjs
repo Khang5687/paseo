@@ -5,8 +5,10 @@
 // swapping files is enough; the store on the phone signs it. See "JavaScript-only builds" in
 // docs/fork-updates.md. fork-build.mjs runs it, then fork-ios-publish.mjs once the check is green.
 //
-//   node scripts/fork-ios-ipa.mjs --out <dir>   writes <dir>/Paseo.ipa and <dir>/info.json
+//   node scripts/fork-ios-ipa.mjs --out <dir>   writes <dir>/Paseo.ipa
 //   --base <dir>   use the IPA and paseo-ios-source.json in this folder instead of the release
+//   --js <dir>     use the JavaScript GitHub made from this commit (fork-apps.mjs)
+//   --plan         only say what it would do, with the exit codes below
 //
 // Exit codes: 0 made, 5 no phone file changed since the published build, 6 it needs a full build
 // (fork-ios-ipa.yml on GitHub's macOS runners; the reason is printed), 1 something failed.
@@ -32,19 +34,25 @@ import {
   IOS_DISPLAY_NAME,
   IOS_SOURCE_NAME,
   planIos,
+  readIpaInfo,
 } from "./fork-ios-publish.mjs";
 import { bundleApp, hermesVersion, readTree } from "./fork-js-bundle.mjs";
 import { runGh } from "./fork-mac-publish.mjs";
-import { nativeChanges, nativeKey, uncommitted } from "./fork-native-key.mjs";
+import { nativeChanges, uncommitted } from "./fork-native-key.mjs";
 import { REPO } from "./fork-release-lib.mjs";
 import { sha256File } from "./fork-updates-feed.mjs";
 import { readEntries, readEntry, rewriteZip } from "./fork-zip.mjs";
 
 const { values: args } = parseArgs({
-  options: { out: { type: "string" }, base: { type: "string" } },
+  options: {
+    out: { type: "string" },
+    base: { type: "string" },
+    js: { type: "string" },
+    plan: { type: "boolean", default: false },
+  },
 });
-if (!args.out) {
-  process.stderr.write("usage: node scripts/fork-ios-ipa.mjs --out <dir> [--base <dir>]\n");
+if (!args.out && !args.plan) {
+  process.stderr.write("usage: node scripts/fork-ios-ipa.mjs --plan | --out <dir>\n");
   process.exit(2);
 }
 
@@ -75,7 +83,9 @@ function runningOnGithub() {
         "displayTitle",
       ]),
     );
-    if (runs.length > 0) return `"${runs[0].displayTitle}" is ${status} on GitHub`;
+    // A test- run publishes nothing.
+    const run = runs.find(({ displayTitle }) => !displayTitle.includes(" test-"));
+    if (run) return `"${run.displayTitle}" is ${status} on GitHub`;
   }
   return null;
 }
@@ -106,8 +116,8 @@ const base = previous?.paseoFork?.sha;
 if (!base) fullBuild(plan.reason);
 const known = spawnSync("git", ["cat-file", "-e", `${base}^{commit}`], { cwd: root }).status === 0;
 if (!known) fullBuild(`the published build's commit ${base} is not in this clone`);
-if (nativeKey(root, base) !== nativeKey(root, sha)) {
-  const changed = nativeChanges(root, base, sha);
+const changed = nativeChanges(root, base, sha, "ios");
+if (changed.length > 0) {
   fullBuild(
     `${changed.length} native input(s) changed since ${base.slice(0, 9)}: ${changed.slice(0, 5).join(", ")}`,
   );
@@ -116,6 +126,7 @@ if (!args.base) {
   const running = runningOnGithub();
   if (running) fullBuild(running);
 }
+if (args.plan) stop(0, `only JavaScript changed since ${base.slice(0, 9)}`);
 
 const ipa = args.base
   ? path.join(
@@ -129,18 +140,7 @@ const bundleName = names.find((name) => /^Payload\/[^/]+\.app\/main\.jsbundle$/.
 if (!bundleName) throw new Error(`${ipa} has no main.jsbundle`);
 const app = bundleName.slice(0, -"main.jsbundle".length);
 
-// Info.plist is binary, which Node cannot read; the source's version and permissions come from it.
-const info = JSON.parse(
-  execFileSync(
-    "python3",
-    [
-      "-c",
-      "import json, plistlib, sys; json.dump(plistlib.loads(sys.stdin.buffer.read()), sys.stdout)",
-    ],
-    { input: readEntry(shell, `${app}Info.plist`), encoding: "utf8" },
-  ),
-);
-checkInfo(info);
+checkInfo(readIpaInfo(shell));
 
 const work = mkdtempSync(path.join(os.tmpdir(), "fork-ios-ipa-"));
 try {
@@ -152,7 +152,13 @@ try {
     PASEO_FORK_BUILD_SHA: sha,
     PASEO_IGNORE_SECRETS: "1",
   };
-  const made = bundleApp({ root, platform: "ios", out: path.join(work, "js"), env, timer, log });
+  const made = args.js
+    ? {
+        bundle: path.join(args.js, "bundle.hbc"),
+        assets: path.join(args.js, "assets"),
+        appConfig: path.join(args.js, "app.config"),
+      }
+    : bundleApp({ root, platform: "ios", out: path.join(work, "js"), env, timer, log });
   const bundle = readFileSync(made.bundle);
   if (hermesVersion(bundle) !== hermesVersion(readEntry(shell, bundleName))) {
     fullBuild("the bytecode version changed");
@@ -175,7 +181,6 @@ try {
       drop: (name) => name.startsWith(`${app}assets/`) && !name.endsWith("/"),
       add,
     });
-    writeFileSync(path.join(args.out, "info.json"), `${JSON.stringify(info)}\n`);
   });
   if (!args.base) {
     // This IPA is the next build's base once it is published, so it needs no download then.

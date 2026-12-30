@@ -1,0 +1,14 @@
+{
+  "pr": 792,
+  "title": "feat(app): Commit asks before it takes new files",
+  "tests": [
+    "packages/app/src/git/actions-store.test.ts",
+    "packages/app/src/git/commit-new-files/sheet.browser.test.tsx",
+    "packages/client/src/daemon-client.test.ts",
+    "packages/server/src/server/session/checkout/checkout-session.test.ts",
+    "packages/server/src/server/session/checkout/git-metadata-generator.test.ts",
+    "packages/server/src/utils/checkout-git.test.ts",
+    "packages/server/src/utils/git-new-files.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/commit-new-files.spec.ts"]
+}

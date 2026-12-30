@@ -299,18 +299,21 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     id: "workspace-waiting-next-cmd-j-mac",
     actionId: "paseo/workspace.waiting.next",
     combo: "Cmd+J",
+    repeat: false,
     when: { mac: true, desktop: true, commandCenter: false },
   },
   {
     id: "workspace-waiting-next-ctrl-j-non-mac",
     actionId: "paseo/workspace.waiting.next",
     combo: "Ctrl+J",
+    repeat: false,
     when: { mac: false, desktop: true, commandCenter: false, terminal: false },
   },
   {
     id: "workspace-waiting-next-alt-j-web",
     actionId: "paseo/workspace.waiting.next",
     combo: "Alt+J",
+    repeat: false,
     when: { desktop: false, commandCenter: false },
   },
   // --- Fast MRU workspace switcher ---
@@ -384,7 +387,7 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     combo: "Alt+Shift+]",
     when: { mac: true, desktop: false, commandCenter: false },
   },
-  // --- Pane management (mac only) ---
+  // --- Pane management (mac only, except maximize) ---
   {
     id: "workspace-pane-split-right-cmd-backslash",
     actionId: "paseo/workspace.pane.split.right",
@@ -445,6 +448,22 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     combo: "Cmd+Alt+Shift+ArrowDown",
     when: { mac: true, commandCenter: false },
   },
+  // Bound on every platform, unlike its pane siblings: Settings only lists a row for a platform that
+  // has a binding, so a mac-only default would leave nothing to rebind elsewhere.
+  {
+    id: "workspace-pane-maximize-toggle-cmd-shift-enter",
+    actionId: "paseo/workspace.pane.maximize.toggle",
+    combo: "Cmd+Shift+Enter",
+    repeat: false,
+    when: { mac: true, commandCenter: false },
+  },
+  {
+    id: "workspace-pane-maximize-toggle-ctrl-shift-enter-non-mac",
+    actionId: "paseo/workspace.pane.maximize.toggle",
+    combo: "Ctrl+Shift+Enter",
+    repeat: false,
+    when: { mac: false, commandCenter: false, terminal: false },
+  },
   {
     id: "workspace-pane-close-cmd-shift-w",
     actionId: "paseo/workspace.pane.close",
@@ -452,7 +471,9 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     when: { mac: true, commandCenter: false },
   },
   // --- New terminal ---
-  // Keep the binding ids stable so saved overrides from the former Cmd/Ctrl+Shift+T defaults survive.
+  // Cmd/Ctrl+J is "next workspace waiting on you" and Ctrl+` the chat terminal drawer, so this
+  // keeps Ctrl+Shift+`. Keep the binding ids stable so saved overrides from the former
+  // Cmd/Ctrl+Shift+T defaults survive.
   {
     id: "workspace-terminal-new-cmd-shift-t-mac",
     actionId: "paseo/workspace.terminal.new",
@@ -593,6 +614,29 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     actionId: "paseo/capture.plain-background",
     combo: "Cmd+Shift+2",
     when: { mac: true, desktop: true, commandCenter: false },
+  },
+  // --- Find in the open chat ---
+  // Terminals and browser panes have their own Find on this key. On a Mac Ctrl+F stays the text
+  // caret's.
+  {
+    id: "agent-find-cmd-f-mac",
+    actionId: "paseo/agent.find",
+    combo: "Cmd+F",
+    when: {
+      mac: true,
+      commandCenter: false,
+      focusScope: ["message-input", "editable", "other"],
+    },
+  },
+  {
+    id: "agent-find-ctrl-f-non-mac",
+    actionId: "paseo/agent.find",
+    combo: "Ctrl+F",
+    when: {
+      mac: false,
+      commandCenter: false,
+      focusScope: ["message-input", "editable", "other"],
+    },
   },
   // --- Message input ---
   {

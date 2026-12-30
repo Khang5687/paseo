@@ -5,9 +5,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PortalProvider } from "@gorhom/portal";
 import { page } from "vitest/browser";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { AccessAccountsSnapshot } from "@getpaseo/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { AgentStreamView, type AgentStreamViewProps } from "@/agent-stream/view";
+import { estimateInitialStreamItemHeight } from "@/agent-stream/initial-row-estimate";
+import { useAccountDirectory } from "@/accounts";
 import type { ToastApi } from "@/components/toast-host";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
@@ -26,9 +29,13 @@ import {
   type ComposerSendClient,
   type MessageSubmissionWriter,
 } from "@/composer/actions";
+import { getHostRuntimeStore, type HostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import { DEFAULT_APP_SETTINGS, type ChatDisplay } from "@/hooks/use-settings";
+import { HostRuntimeStoreProvider, type HostRuntimeStore } from "@/runtime/host-runtime";
+import { connectHostRuntime, createConnectedHostClient } from "@/test/connected-host";
+import { releasable } from "@/test/releasable";
 
 void testI18n;
 
@@ -49,28 +56,31 @@ const noopToast: ToastApi = {
 const STREAM_FRAME_STYLE = { width: 760, height: 520 };
 const SCROLLABLE_FRAME_STYLE = { width: 760, height: 420 };
 
+const PANE_FOCUS = createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true });
+
+function streamTree(node: ReactNode): ReactNode {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <PortalProvider>
+        <CoreRegistriesProvider>
+          <ToastApiProvider api={noopToast}>
+            <PaneFocusProvider value={PANE_FOCUS}>
+              <View style={STREAM_FRAME_STYLE}>{node}</View>
+              <FloatingPanelPortalHost />
+            </PaneFocusProvider>
+          </ToastApiProvider>
+        </CoreRegistriesProvider>
+      </PortalProvider>
+    </QueryClientProvider>
+  );
+}
+
 function mountStream(node: ReactNode): HTMLDivElement {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
   queryClient = new QueryClient();
-  const focus = createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true });
-  act(() =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <PortalProvider>
-          <CoreRegistriesProvider>
-            <ToastApiProvider api={noopToast}>
-              <PaneFocusProvider value={focus}>
-                <View style={STREAM_FRAME_STYLE}>{node}</View>
-                <FloatingPanelPortalHost />
-              </PaneFocusProvider>
-            </ToastApiProvider>
-          </CoreRegistriesProvider>
-        </PortalProvider>
-      </QueryClientProvider>,
-    ),
-  );
+  act(() => root.render(streamTree(node)));
   return container;
 }
 
@@ -93,7 +103,12 @@ function userPrompt(id: string, text: string): UserMessageItem {
   };
 }
 
-function shellTool(id: string, command: string, output = "done"): ToolCallItem {
+function shellTool(
+  id: string,
+  command: string,
+  output = "done",
+  status: "completed" | "running" = "completed",
+): ToolCallItem {
   return {
     kind: "tool_call",
     id,
@@ -105,7 +120,7 @@ function shellTool(id: string, command: string, output = "done"): ToolCallItem {
         provider: "codex",
         callId: id,
         name: "Bash",
-        status: "completed",
+        status,
         error: null,
         detail: {
           type: "shell",
@@ -140,6 +155,7 @@ function baseProps(
       isCancelling: false,
       startedAt: isActive ? new Date("2026-04-20T00:00:00.000Z") : null,
       turnId: isActive ? "turn-1" : null,
+      isAwaitingMessages: false,
     },
     isAuthoritativeHistoryReady: true,
   };
@@ -203,25 +219,7 @@ describe("AgentStreamView flat live turn", () => {
   });
 
   function renderLive(props: AgentStreamViewProps) {
-    const focus = createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true });
-    act(() =>
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <PortalProvider>
-            <CoreRegistriesProvider>
-              <ToastApiProvider api={noopToast}>
-                <PaneFocusProvider value={focus}>
-                  <View style={STREAM_FRAME_STYLE}>
-                    <AgentStreamView {...props} />
-                  </View>
-                  <FloatingPanelPortalHost />
-                </PaneFocusProvider>
-              </ToastApiProvider>
-            </CoreRegistriesProvider>
-          </PortalProvider>
-        </QueryClientProvider>,
-      ),
-    );
+    act(() => root.render(streamTree(<AgentStreamView {...props} />)));
   }
 
   it("keeps live turn rows stable as work arrives, folds Turn 1 once on steer, and keeps Turn 2 flat", async () => {
@@ -288,6 +286,31 @@ describe("AgentStreamView flat live turn", () => {
     }
   });
 
+  it("shows a failed turn as an error with its reason, and offers to try again", async () => {
+    const agentId = "agent-failed-turn";
+    const items = [
+      userPrompt("u1", "Fix webhook timeout"),
+      assistantReply("half", "Reading the webhook"),
+      assistantReply("failure", "[System Error] You've hit your usage limit\n\ncode: 429"),
+    ];
+    useSessionStore.getState().initializeSession("host-a", {} as DaemonClient);
+    useSessionStore.getState().setAgentStreamState("host-a", agentId, { tail: items, head: [] });
+    try {
+      mountStream(<AgentStreamView {...baseProps(agentId, items, [], false)} />);
+      const failure = page.getByRole("status").filter({ hasText: "The agent stopped" });
+      await expect
+        .element(failure)
+        .toHaveTextContent("The agent stopped: You've hit your usage limit");
+      expect(container.textContent).not.toContain("code: 429");
+      await failure.getByRole("button", { name: "Show details" }).click();
+      await expect.element(failure).toHaveTextContent("code: 429");
+      await expect.element(failure.getByRole("button", { name: "Try again" })).toBeVisible();
+      expect(container.textContent).not.toContain("[System Error]");
+    } finally {
+      act(() => useSessionStore.getState().clearSession("host-a"));
+    }
+  });
+
   it("folds a finished turn once, from the same flat rows it ran as", async () => {
     const agentId = "agent-flat-fold";
     const prompt = userPrompt("u1", "Fix webhook timeout");
@@ -305,6 +328,21 @@ describe("AgentStreamView flat live turn", () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain("Increased the webhook delivery timeout.");
     });
+  });
+
+  it("stops the shimmer of a call that never reported its end once the chat stops working", async () => {
+    const agentId = "agent-stopped-call";
+    const prompt = userPrompt("u1", "Fix webhook timeout");
+    const call = shellTool("c1", "npm test", "", "running");
+    const shimmer = () => container.querySelector('[data-testid="label-shimmer"]');
+
+    mountStream(<AgentStreamView {...baseProps(agentId, [prompt, call], [], true)} />);
+    await vi.waitFor(() => expect(shimmer()).not.toBeNull());
+
+    renderLive(baseProps(agentId, [prompt, call], [], false));
+
+    expect(container.textContent).toContain("npm test");
+    expect(shimmer()).toBeNull();
   });
 
   it("leaves a turn as it ran when the reader had a tool call open at turn end", async () => {
@@ -337,6 +375,78 @@ describe("AgentStreamView flat live turn", () => {
 
     for (const sample of samples) expect(sample).toEqual(baseline);
     expect(container.querySelector('[data-testid="turn-summary"]')).toBeNull();
+  });
+
+  it("keeps a running segment unfolded when steered in the same runtime turn with a tool open", async () => {
+    const agentId = "agent-flat-open-steer";
+    const prompt = userPrompt("u1", "Fix webhook timeout");
+    const call1 = shellTool("c1", "cat src/webhooks.ts", "WEBHOOK_RETRY_LIMIT=5");
+    const lead = assistantReply("a1", "Checking the webhook config first.");
+    const steer: StreamItem = {
+      ...userPrompt("u2", "Also check the retry limit"),
+      timestamp: new Date("2026-04-20T00:00:04.000Z"),
+    };
+    const call2 = shellTool("c2", "rg retry src", "retry=3");
+
+    mountStream(<AgentStreamView {...baseProps(agentId, [prompt, call1, lead], [], true)} />);
+    const toolButton = container.querySelector(
+      '[data-testid="tool-call-badge"] [role="button"]',
+    ) as HTMLElement;
+    expect(toolButton).not.toBeNull();
+    act(() => toolButton.click());
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("WEBHOOK_RETRY_LIMIT=5");
+    });
+
+    // Steer with a second prompt sharing turn-1: segment 1 must stay unfolded with call1 open.
+    renderLive(baseProps(agentId, [prompt, call1, lead, steer, call2], [], true));
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Also check the retry limit");
+    });
+    expect(container.textContent).toContain("WEBHOOK_RETRY_LIMIT=5");
+    expect(container.querySelector('[data-testid="turn-summary"]')).toBeNull();
+  });
+
+  it("keeps a promptless steered segment unfolded after loading its original prompt, and folds the steered segment on finish", async () => {
+    const agentId = "agent-flat-open-promptless-steer";
+    const prompt = userPrompt("u1", "Fix webhook timeout");
+    const call1 = shellTool("c1", "cat src/webhooks.ts", "WEBHOOK_RETRY_LIMIT=5");
+    const lead = assistantReply("a1", "Checking the webhook config first.");
+    const steer: StreamItem = {
+      ...userPrompt("u2", "Also check the retry limit"),
+      timestamp: new Date("2026-04-20T00:00:04.000Z"),
+    };
+    const call2 = shellTool("c2", "rg retry src", "retry=3");
+    const finalReply = assistantReply("a2", "Verified both settings.");
+
+    // Start without the opening prompt (split live turn) and open call1.
+    mountStream(<AgentStreamView {...baseProps(agentId, [call1, lead], [], true)} />);
+    const toolButton = container.querySelector(
+      '[data-testid="tool-call-badge"] [role="button"]',
+    ) as HTMLElement;
+    expect(toolButton).not.toBeNull();
+    act(() => toolButton.click());
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("WEBHOOK_RETRY_LIMIT=5");
+    });
+
+    // Steer within the same runtime turn while the opening prompt is still off-page.
+    renderLive(baseProps(agentId, [call1, lead, steer, call2], [], true));
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Also check the retry limit");
+    });
+    expect(container.textContent).toContain("WEBHOOK_RETRY_LIMIT=5");
+    expect(container.querySelector('[data-testid="turn-summary"]')).toBeNull();
+
+    // Load the original prompt and finish the turn: segment 1 stays unfolded with call1 open,
+    // while steered segment 2 folds cleanly behind its summary.
+    renderLive(baseProps(agentId, [prompt, call1, lead, steer, call2, finalReply], [], false));
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Fix webhook timeout");
+      expect(container.textContent).toContain("Verified both settings.");
+    });
+    expect(container.textContent).toContain("WEBHOOK_RETRY_LIMIT=5");
+    expect(container.querySelectorAll('[data-testid="turn-summary"]').length).toBe(1);
   });
 
   it("leaves a turn as it ran when the reader had a tool group open at turn end", async () => {
@@ -532,7 +642,7 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
 
   const SHELL_COMMAND = "gh pr merge 13145";
 
-  it("collapses the finished turn after the reader scrolled up 100px during the live turn", async () => {
+  it("keeps the finished turn open while the reader is 100px up, and folds it back at the end", async () => {
     const history = historyTurns(12);
     const { prompt, calls, finalReply } = liveTurnItems();
     const agentId = "agent-scrolled-100";
@@ -552,13 +662,14 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     renderStream(baseProps(agentId, [...history, prompt, ...calls, finalReply], [], false));
     await nextFrames();
 
-    expect(container.textContent).not.toContain(SHELL_COMMAND);
+    expect(container.querySelector('[data-testid="tool-call-group"]')).not.toBeNull();
     const anchorAfter = viewportTopOfFirstVisibleHistoryRow(scroll);
     expect(anchorAfter.text).toBe(anchorBefore.text);
     expect(Math.abs(anchorAfter.top - anchorBefore.top)).toBeLessThanOrEqual(1);
 
     scrollToBottom(scroll);
     await nextFrames();
+    expect(container.querySelector('[data-testid="tool-call-group"]')).toBeNull();
     expect(container.textContent).not.toContain(SHELL_COMMAND);
     expect(container.textContent).toContain("Merged the release and archived the workspace.");
   });
@@ -608,7 +719,7 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     for (const sample of samples) expect(Math.abs(sample - baseline)).toBeLessThanOrEqual(1);
   });
 
-  it("holds the history row above the turn still on every frame of the fold while scrolled up", async () => {
+  it("holds the history row above the turn still on every frame of the turn's end while scrolled up", async () => {
     const history = historyTurns(12);
     const { running } = runningTurnWithMidReply();
     const agentId = "agent-fold-scrolled-up";
@@ -631,11 +742,16 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
       measure,
     );
 
-    expect(container.textContent).not.toContain(SHELL_COMMAND);
+    expect(container.querySelector('[data-testid="tool-call-group"]')).not.toBeNull();
     for (const sample of samples) expect(Math.abs(sample - anchor.top)).toBeLessThanOrEqual(1);
+
+    scrollToBottom(scroll);
+    await nextFrames();
+    expect(container.querySelector('[data-testid="tool-call-group"]')).toBeNull();
+    expect(container.textContent).not.toContain(SHELL_COMMAND);
   });
 
-  it("lands on the turn's prompt when the fold removes the row the scrolled-up reader was on", async () => {
+  it("holds the message the scrolled-up reader is on when its turn ends", async () => {
     const history = historyTurns(12);
     const { running } = runningTurnWithMidReply();
     const agentId = "agent-fold-reading-folded";
@@ -643,27 +759,24 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     mountScrollable(baseProps(agentId, [...history, ...running], [], true));
     await nextFrames();
     const scroll = chatScroll();
-    // An intermediate message of the running turn is in view; the fold removes it.
+    // An intermediate message of the running turn is in view. It folds with the turn.
+    const midReply = "The merge needs the archive step first.";
     scrollUpBy(scroll, 120);
     await nextFrames();
-    expect(container.textContent).toContain("The merge needs the archive step first.");
+    const before = viewportRelativeBottom(scroll, midReply);
 
     const samples = await sampleFrames(
       () => renderStream(baseProps(agentId, [...history, ...running], [], false)),
-      () => {
-        const viewport = scroll.getBoundingClientRect();
-        const rect = rectOfText("Ship the release");
-        return { top: rect.top - viewport.top, bottom: rect.bottom - viewport.top };
-      },
+      () => viewportRelativeBottom(scroll, midReply),
     );
+    for (const sample of samples) expect(Math.abs(sample - before)).toBeLessThanOrEqual(1);
 
-    expect(container.textContent).not.toContain("The merge needs the archive step first.");
-    const settled = samples.at(-1)!;
-    expect(settled.top).toBeGreaterThanOrEqual(-1);
-    expect(settled.bottom).toBeLessThanOrEqual(scroll.clientHeight);
+    scrollToBottom(scroll);
+    await nextFrames();
+    expect(container.textContent).not.toContain(midReply);
   });
 
-  it("collapses the finished turn after a 5px upward brush followed by tool calls that push past the scroll-to-bottom threshold", async () => {
+  it("folds the finished turn at the end after a 5px upward brush and tool calls that push past the scroll-to-bottom threshold", async () => {
     const history = historyTurns(12);
     const { prompt, calls, finalReply } = liveTurnItems();
     const midReply = runningTurnWithMidReply().running[3]!;
@@ -684,7 +797,7 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
 
     renderStream(baseProps(agentId, [...history, prompt, ...work, finalReply], [], false));
     await nextFrames();
-    expect(container.textContent).not.toContain(SHELL_COMMAND);
+    expect(container.textContent).toContain(SHELL_COMMAND);
 
     scrollToBottom(scroll);
     await nextFrames();
@@ -722,7 +835,11 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     act(() => {
       const store = useSessionStore.getState();
       store.initializeSession("host-a", null, 0);
-      store.setAgentTimelineHasNewer("host-a", new Map([[agentId, true]]));
+      store.applyDiscardedTimelineResponse("host-a", agentId, {
+        newer: true,
+        synchronized: false,
+        acknowledgedClientMessageIds: [],
+      });
     });
     await nextFrames();
 
@@ -805,6 +922,10 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
           rejectSend = reject;
         });
       },
+      switchAgentProvider: () => Promise.reject(new Error("Unexpected provider switch")),
+      switchAgentProviderAndSendLegacy: () =>
+        Promise.reject(new Error("Unexpected provider switch")),
+      listAgentQueue: async () => ({ items: [] }),
       uploadFile: async () => ({ requestId: "req-1", file: null, error: null }),
       getLastServerInfoMessage: () => null,
     };
@@ -826,6 +947,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
         tail = next.tail;
         head = next.head;
       },
+      changeText: () => {},
       accept: () => {},
       reject: (_agentId, clientMessageId) => {
         const next = removeSubmittedUserMessage({ tail, head, clientMessageId });
@@ -995,6 +1117,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
           isCancelling: false,
           startedAt: new Date("2026-04-20T00:00:05.000Z"),
           turnId: canonicalTurnId,
+          isAwaitingMessages: false,
         },
       });
       const frame2 = measureRows();
@@ -1117,6 +1240,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
         isCancelling: false,
         startedAt: new Date("2026-04-20T00:00:05.000Z"),
         turnId: "turn-2",
+        isAwaitingMessages: false,
       },
     });
     const frame2 = measureRows();
@@ -1242,6 +1366,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
         isCancelling: false,
         startedAt: new Date("2026-04-20T00:00:05.000Z"),
         turnId: canonicalTurnId,
+        isAwaitingMessages: false,
       },
     });
     const frame2 = measureRows();
@@ -1252,6 +1377,10 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
 
   it("passes the resolved absolute directory path when opening an inline directory link", async () => {
     const onOpenWorkspaceDirectory = vi.fn();
+    // A folder is told from a file by asking the host.
+    const connection = vi
+      .spyOn(getHostRuntimeStore(), "getSnapshot")
+      .mockReturnValue({ connectionStatus: "online" } as HostRuntimeSnapshot);
     useSessionStore.getState().clearSession("host-a");
     useSessionStore.getState().initializeSession("host-a", {
       listDirectory: async (_cwd: string, path: string) => ({ path, entries: [] }),
@@ -1279,7 +1408,186 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
         expect(onOpenWorkspaceDirectory).toHaveBeenCalledWith("/repo/app/src");
       });
     } finally {
+      connection.mockRestore();
       useSessionStore.getState().clearSession("host-a");
     }
+  });
+});
+
+describe("AgentStreamView history row renders", () => {
+  const HOST = "host-accounts";
+  const OWNER = { id: "owner", label: "Robin", avatarRevision: null, service: false };
+  const SECOND = { id: "second", label: "Alex", avatarRevision: null, service: false };
+  let publishAccounts: ((accounts: AccessAccountsSnapshot["accounts"]) => void) | null = null;
+  let hostRuntime: HostRuntimeStore;
+
+  // A host with accounts, whose account list arrives when the test says so.
+  beforeEach(async () => {
+    const observeAccessAccounts: DaemonClient["observeAccessAccounts"] = (listener) => {
+      const subscriptionId = "accounts";
+      type Ready = Awaited<ReturnType<DaemonClient["observeAccessAccounts"]>["ready"]>;
+      let resolveReady: (first: Ready) => void = () => {};
+      const ready = new Promise<Ready>((resolve) => {
+        resolveReady = resolve;
+      });
+      publishAccounts = (accounts) => {
+        listener?.({ accounts });
+        resolveReady({ requestId: "accounts-request", subscriptionId, accounts });
+      };
+      return {
+        subscriptionId,
+        ready,
+        subscribe: () => () => {},
+        ...releasable(() => {
+          publishAccounts = null;
+        }),
+      };
+    };
+    hostRuntime = await connectHostRuntime({
+      serverId: HOST,
+      client: createConnectedHostClient({
+        serverId: HOST,
+        features: { daemonAccounts: true },
+        answers: { observeAccessAccounts },
+      }),
+    });
+    globalThis.__PASEO_RENDER_PROFILE_ENABLED__ = true;
+    globalThis.__PASEO_RENDER_PROFILE_REASONS__ = {};
+    // Runs after the stream is unmounted.
+    return () => {
+      globalThis.__PASEO_RENDER_PROFILE_ENABLED__ = false;
+      globalThis.__PASEO_RENDER_PROFILE_REASONS__ = {};
+      hostRuntime.dispose();
+      useSessionStore.getState().clearSession(HOST);
+    };
+  });
+
+  /** How many times a prompt's row has rendered. */
+  function promptRowRenders(): number {
+    return globalThis.__PASEO_RENDER_PROFILE_REASONS__?.["StreamRow:user_message"]?.render ?? 0;
+  }
+
+  function thread(history: StreamItem[], head: StreamItem[]): AgentStreamViewProps {
+    const props = baseProps("agent-rows", history, head, head.length > 0);
+    return { ...props, serverId: HOST, context: { ...props.context, serverId: HOST } };
+  }
+
+  /** Reads the same directory stream as the chat, to show when the chat has it. */
+  function AccountCount() {
+    const directory = useAccountDirectory(HOST, true);
+    return <div data-testid="account-count">{directory?.snapshot?.accounts.length ?? 0}</div>;
+  }
+
+  function show(props: AgentStreamViewProps) {
+    const view = (
+      <HostRuntimeStoreProvider store={hostRuntime}>
+        <AgentStreamView {...props} />
+        <AccountCount />
+      </HostRuntimeStoreProvider>
+    );
+    if (container?.isConnected) {
+      act(() => root.render(streamTree(view)));
+    } else {
+      mountStream(view);
+    }
+  }
+
+  async function receiveAccounts(accounts: AccessAccountsSnapshot["accounts"]) {
+    await expect.poll(() => publishAccounts).not.toBeNull();
+    act(() => publishAccounts?.(accounts));
+    await expect
+      .element(page.getByTestId("account-count"))
+      .toHaveTextContent(String(accounts.length));
+  }
+
+  it("keeps mounted history rows when a solo host's account list arrives", async () => {
+    const prompt = userPrompt("u1", "Fix webhook timeout");
+    show(thread([prompt, assistantReply("a1", "Done.")], []));
+    await expect.poll(() => container.textContent).toContain("Done.");
+    const rendersOnMount = promptRowRenders();
+    expect(rendersOnMount).toBeGreaterThan(0);
+
+    await receiveAccounts([OWNER]);
+
+    expect(promptRowRenders()).toBe(rendersOnMount);
+  });
+
+  it("keeps mounted history rows while the live turn grows", async () => {
+    // The only prompt is in history, so every prompt row render counted here is a history row.
+    const history = [userPrompt("u1", "Fix webhook timeout"), assistantReply("a1", "Done.")];
+    show(thread(history, [assistantReply("a2", "Looking.")]));
+    await expect.poll(() => container.textContent).toContain("Looking.");
+    await receiveAccounts([OWNER]);
+    const rendersBeforeGrowth = promptRowRenders();
+    expect(rendersBeforeGrowth).toBeGreaterThan(0);
+
+    show(thread(history, [assistantReply("a2", "Looking. Found")]));
+    show(thread(history, [assistantReply("a2", "Looking. Found it.")]));
+
+    await expect.poll(() => container.textContent).toContain("Found it.");
+    expect(promptRowRenders()).toBe(rendersBeforeGrowth);
+  });
+
+  it("reveals the reply being written without a render of its row for each arrival", async () => {
+    const agentId = "agent-live-reply";
+    const history = [userPrompt("u1", "Fix webhook timeout")];
+    const write = (text: string) =>
+      useSessionStore
+        .getState()
+        .setAgentStreamState(HOST, agentId, { head: [assistantReply("a1", text)] });
+    const showTurn = (isActive: boolean) =>
+      show({
+        ...baseProps(agentId, history, [], isActive),
+        serverId: HOST,
+        streamHead: undefined,
+      });
+    const rowRenders = () =>
+      globalThis.__PASEO_RENDER_PROFILE_REASONS__?.["StreamRow:assistant_message"]?.render ?? 0;
+    act(() => {
+      useSessionStore.getState().setAgentStreamState(HOST, agentId, { tail: history });
+      write("Looking.");
+    });
+    showTurn(true);
+    await expect.poll(() => container.textContent).toContain("Looking.");
+    await receiveAccounts([OWNER]);
+    const rendersBefore = rowRenders();
+    expect(rendersBefore).toBeGreaterThan(0);
+
+    write("Looking. Found");
+    write("Looking. Found it.");
+    await expect.poll(() => container.textContent).toContain("Found it.");
+    expect(rowRenders()).toBe(rendersBefore);
+
+    // The turn ends in the same moment as its last words.
+    act(() => write("Looking. Found it. Mended."));
+    showTurn(false);
+    expect(container.textContent).toContain("Mended.");
+  });
+
+  it("estimates a collapsed long prompt at the height its row draws", async () => {
+    const prompt = userPrompt("u1", "Check the retry limit.\n\n".repeat(60));
+    show(thread([prompt, assistantReply("a1", "Done.")], []));
+    await expect.poll(() => container.textContent).toContain("Done.");
+    const rowTop = (testId: string) =>
+      page.getByTestId(testId).element().getBoundingClientRect().top;
+    const drawn = rowTop("assistant-message") - rowTop("user-message");
+
+    const estimate = estimateInitialStreamItemHeight(prompt, STREAM_FRAME_STYLE.width) ?? 0;
+
+    expect(Math.abs(estimate - drawn)).toBeLessThanOrEqual(8);
+  });
+
+  it("redraws history rows with authors once the account list shows a shared host", async () => {
+    const prompt: UserMessageItem = {
+      ...userPrompt("u1", "Fix webhook timeout"),
+      author: { accountId: "second", label: "Alex" },
+    };
+    show(thread([prompt, assistantReply("a1", "Done.")], []));
+    await expect.poll(() => container.textContent).toContain("Done.");
+    expect(container.textContent).not.toContain("Alex");
+
+    await receiveAccounts([OWNER, SECOND]);
+
+    await expect.poll(() => container.textContent).toContain("Alex");
   });
 });

@@ -2,6 +2,8 @@ import { generateMessageId } from "@/types/stream";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
 export const NEW_WORKSPACE_DRAFT_KEY = "new-workspace";
+// Not under `new-workspace:`, whose other keys are legacy chat drafts.
+const NEW_WORKSPACE_TERMINAL_DRAFT_KEY = "new-workspace-terminal";
 const WORKSPACE_TAB_DRAFT_PREFIX = "draft:";
 const NEW_WORKSPACE_FORK_DRAFT_PREFIX = `${NEW_WORKSPACE_DRAFT_KEY}:draft:`;
 const NEW_WORKSPACE_PROJECT_DRAFT_PREFIX = `${NEW_WORKSPACE_DRAFT_KEY}:project:`;
@@ -10,10 +12,10 @@ export function generateDraftId(): string {
   return `draft_${generateMessageId()}`;
 }
 
-// The draft belongs to the project the screen was opened for (the sidebar "+",
-// the project's "New workspace" row, the shortcut from an active workspace), so
-// each project keeps its own unsent prompt. Changing project or host inside the
-// screen only retargets the submission; the key stays with the entry project.
+// Each project keeps its own unsent prompt. The draft belongs to the project the
+// form shows: the one the screen was opened for (the sidebar "+", the project's
+// "New workspace" row, the shortcut from an active workspace), or the one picked
+// in it since, which takes the words along (`screens/new-workspace/picked-project`).
 export function buildNewWorkspaceDraftKey(input: {
   draftId?: string;
   serverId?: string;
@@ -30,6 +32,14 @@ export function buildNewWorkspaceDraftKey(input: {
     return `${NEW_WORKSPACE_PROJECT_DRAFT_PREFIX}${serverId}\u0000${projectRef}`;
   }
   return NEW_WORKSPACE_DRAFT_KEY;
+}
+
+/** The terminal prompt beside the chat prompt that `buildNewWorkspaceDraftKey` names. */
+export function buildNewWorkspaceTerminalDraftKey(draftId?: string): string {
+  const explicitDraftId = draftId?.trim();
+  return explicitDraftId
+    ? `${NEW_WORKSPACE_TERMINAL_DRAFT_KEY}:${explicitDraftId}`
+    : NEW_WORKSPACE_TERMINAL_DRAFT_KEY;
 }
 
 export function isLegacyNewWorkspaceDraftKey(draftKey: string): boolean {
