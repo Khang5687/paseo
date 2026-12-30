@@ -151,7 +151,7 @@ const flip = async () => {
 };
 const tapWords = async (words) => {
   for (let left = 10; left > 0; left -= 1) {
-    const found = (await ask("texts")).find((one) => one.words === words && one.box[3] > 0 && one.box[1] > 60 && one.box[1] < 740);
+    const found = (await ask("texts")).find((one) => (words instanceof RegExp ? words.test(one.words) : one.words === words) && one.box[3] > 0 && one.box[1] > 60 && one.box[1] < 740);
     if (found) {
       const [x, y, w, h] = found.box;
       shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
@@ -173,6 +173,13 @@ async function learn({ variant, say, film, has, waitFor, back }) {
     await sleep(2500);
     if (!(await has(testID))) await tap("send-card-line");
     await waitFor(testID);
+  };
+  /** A send that goes on without him has no open card: over its pill, and the list when it opens one. */
+  const openFromPill = async () => {
+    if (await has("send-card")) return;
+    await tapWords(/^Send (after job|soon|in |at |\d)/);
+    if (!(await has("send-card"))) await tap("work-row-open");
+    await waitFor("send-card");
   };
   const one = [{ text: "Hi Jordan, the new price list for December is here.", files: [PDF] }];
 
@@ -246,13 +253,18 @@ async function learn({ variant, say, film, has, waitFor, back }) {
     await tap("send-card-main");
     await sleep(2000);
     await say("m2-yes-given");
-    if (!(await has("send-card"))) await tap("send-card-line");
+    await openFromPill();
     await say("m3-open-again");
     await post("/fill", { v: 4, profile: "personal", id, values: { total: "12.4M" }, files: [], refused: null, give_up: null });
-    await sleep(4000);
+    await sleep(6000);
+    await openFromPill();
     await say("m4-counts-down");
-    await sleep(42_000);
-    await say("m5-sent");
+    await flip();
+    await say("m5-off-still-counts-down");
+    await flip();
+    await tap("send-card-quiet"); // Send now
+    await sleep(4000);
+    await say("m6-sent");
     expectKept(4, "an early yes");
   });
 
@@ -269,10 +281,11 @@ async function learn({ variant, say, film, has, waitFor, back }) {
     if (!no.includes("no PNG or JPEG")) throw new Error("a fake picture was taken");
     copyFileSync(`${OUT}/${variant}-r1-promised.png`, "/tmp/files/chart.png");
     await handIn("/tmp/files/chart.png");
-    await sleep(5000);
-    if (!(await has("send-card"))) await tap("send-card-line");
+    await sleep(6000);
+    await openFromPill();
     await say("r2-counts-down");
-    await sleep(42_000);
+    await tap("send-card-quiet"); // Send now
+    await sleep(4000);
     console.log("last sent:", readFileSync("/tmp/fake-chat/sent.jsonl", "utf8").trim().split("\n").at(-1));
   });
 

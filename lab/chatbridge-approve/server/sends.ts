@@ -31,7 +31,7 @@ import { digestOf, hashFile, type SendBinding } from "./digest";
 import { foreignWords, putIn, readFill, tooMuch, type FillRequest } from "./fill";
 import { noticeFor } from "./notices";
 import type { OwnerEdit } from "./owner-edits";
-import { filesOf, isPngOrJpeg, markOf, type SendMessage, type SendRecord, type SendStore } from "./store";
+import { filesOf, isPngOrJpeg, markOf, type Attachment, type SendMessage, type SendRecord, type SendStore } from "./store";
 import { clockOf, dueAfter } from "./when";
 import type { YesBook } from "./yes";
 
@@ -594,9 +594,9 @@ export class Sends {
     return `your yes ran out at ${clockOf(job?.validUntil ?? 0, this.options.now())}`;
   }
 
-  /** Takes in the files that changed on the agent's side since his yes, and names them. */
+  /** Takes in the files that changed on the agent's side since his yes, and names them. All of them or none. */
   private takeNewerFiles(record: SendRecord, now: number): string[] | "in-work" {
-    const names: string[] = [];
+    const newer: { message: SendMessage; at: number; file: Attachment }[] = [];
     for (const message of unsentOf(record)) {
       for (const [at, file] of message.attachments.entries()) {
         const mark = file.off || file.path === null ? null : markOf(file.from);
@@ -607,15 +607,18 @@ export class Sends {
           file.fromMark = mark;
           continue;
         }
-        if (file.later && file.kind === "image" && !isPngOrJpeg(file.from)) {
-          throw new Error(`${file.name} changed after your yes and is no picture any more. The card has the one from before`);
-        }
-        const newer = this.store.stage(record.id, record.messages.indexOf(message), at, file.kind, file.from);
-        message.attachments[at] = { ...newer, later: file.later };
-        names.push(file.name);
+        newer.push({ message, at, file });
       }
     }
-    return names;
+    const spoiled = newer.find(({ file }) => file.later && file.kind === "image" && !isPngOrJpeg(file.from));
+    if (spoiled) {
+      throw new Error(`${spoiled.file.name} changed after your yes and is no picture any more. The card still has what you saw`);
+    }
+    for (const { message, at, file } of newer) {
+      const copy = this.store.stage(record.id, record.messages.indexOf(message), at, file.kind, file.from);
+      message.attachments[at] = { ...copy, later: file.later };
+    }
+    return newer.map(({ file }) => file.name);
   }
 
   private putAway(record: SendRecord): Refusal | null {

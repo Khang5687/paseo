@@ -67,7 +67,7 @@ function PictureTile({
 }: TileProps & { cardId: string; message: number; index: number; alone: boolean }) {
   const load = useRpc(previewImage);
   const { data } = useQuery({
-    queryKey: ["chatbridge-preview", cardId, message, index],
+    queryKey: ["chatbridge-preview", cardId, message, index, file.sha256],
     queryFn: () => load({ id: cardId, message, index }),
     staleTime: Infinity,
     enabled: file.path !== null,

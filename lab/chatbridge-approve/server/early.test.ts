@@ -242,6 +242,35 @@ describe("send when done", () => {
       assert.deepEqual(went(), [["chart.png"], []]);
     });
 
+    it("a newer picture has another sha256 on the card, so the app does not show the old one", async () => {
+      await ask({ later: ["chart.png"], job });
+      await tap("when-done");
+      await handIn(png("chart.png", "v1"));
+      await later(0);
+      const [before] = card().messages[0].attachments;
+      clock += 3 * MINUTE;
+      png("chart.png", "v2");
+      await later(7 * MINUTE);
+      const [now] = card().messages[0].attachments;
+      assert.match(card().error ?? "", /chart\.png changed after your yes, and this is the new one/);
+      assert.equal(now.path, before.path);
+      assert.notEqual(now.sha256, before.sha256);
+    });
+
+    it("one spoiled picture keeps the newer files out as well", async () => {
+      await ask({ later: ["a.png", "b.png"], job });
+      await tap("when-done");
+      await handIn(png("a.png", "a seen"), png("b.png", "b seen"));
+      await later(0);
+      clock += 3 * MINUTE;
+      png("a.png", "a newer");
+      file("b.png", "half a file");
+      await later(7 * MINUTE);
+      assert.match(card().error ?? "", /b\.png changed after your yes and is no picture any more. The card still has what you saw/);
+      await tap("send");
+      assert.deepEqual(sender.runs[0]?.job.images.map((path) => readFileSync(path, "latin1").slice(8)), ["a seen", "b seen"]);
+    });
+
     it("spoiled after the yes, it comes back to him with the picture he saw", async () => {
       await ask({ later: ["chart.png"], job });
       await tap("when-done");

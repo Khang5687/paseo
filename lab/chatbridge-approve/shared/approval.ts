@@ -22,6 +22,8 @@ const attachment = z.object({
   size: z.number().nullable(),
   /** The plugin's own copy on the host, which is what goes out. Null for a file that comes with the job. */
   path: z.string().nullable(),
+  /** Of that copy. A newer file takes the same place and the same path. */
+  sha256: z.string().nullable(),
   /** The agent hands it in when its job is done. */
   later: z.boolean(),
 });

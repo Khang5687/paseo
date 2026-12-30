@@ -92,8 +92,8 @@ export function toCard(r: SendRecord): SendCard {
         : [
             {
               ...{ index, text, agentText: originalText, filled, state, parts, partsSent: msgIds.length },
-              attachments: attachments.flatMap(({ off, kind, name, size, path, later }, at) =>
-                off ? [] : [{ index: at, kind, name, size, path, later }],
+              attachments: attachments.flatMap(({ off, kind, name, size, path, sha256, later }, at) =>
+                off ? [] : [{ index: at, kind, name, size, path, sha256, later }],
               ),
             },
           ],
