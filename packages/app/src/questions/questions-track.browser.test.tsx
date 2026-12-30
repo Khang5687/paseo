@@ -618,7 +618,7 @@ it.each(TWO_ROOMS)(
   async (name, room) => {
     const asked = cards(8);
     // Longer than the next by what stays of a card when it folds.
-    asked[0]!.body += "And why? ".repeat(name === "a phone" ? 12 : 16);
+    asked[0]!.body += "And why? ".repeat(name === "a phone" ? 18 : 16);
     await openPanel(asked, room);
     const hand = name === "a phone" ? "touch" : "mouse";
     if (hand === "touch") await setTouch(true);
