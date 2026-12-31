@@ -27,7 +27,14 @@ const MAYBE_SLEPT_MS = process.platform === "linux" ? Infinity : 10_000;
 const DETAIL_CHARS = 160;
 
 /** Synchronous work that can grow with the data. A kind may run inside another. */
-export type WorkKind = "database" | "request" | "send" | "providerOutput" | "agentEvent" | "git";
+export type WorkKind =
+  | "database"
+  | "request"
+  | "send"
+  | "providerOutput"
+  | "agentEvent"
+  | "git"
+  | "fileChanges";
 
 interface WorkTotal {
   count: number;

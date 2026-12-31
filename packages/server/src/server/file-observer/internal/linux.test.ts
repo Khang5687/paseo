@@ -111,7 +111,7 @@ test("an ignore update drains classifications queued below the new excluded root
     onRootChange?.("rename", "tracked.txt");
     expect(backend.getDiagnostics().pendingClassificationCount).toBeGreaterThan(0);
     ignoreGenerated = true;
-    await backend.updateIgnore();
+    await backend.updateIgnore([]);
     expect(backend.getDiagnostics().pendingClassificationCount).toBeLessThanOrEqual(1);
     await expect.poll(() => delivered.includes(tracked)).toBe(true);
   } finally {
@@ -623,13 +623,20 @@ async function createRoot(subdirectories = 0): Promise<string> {
   return root;
 }
 
+/** `rewalk` is the walk of a folder that was ignored until then. */
 async function watchRoot(observer: FileObserver, root: string) {
   const delivered = new Set<string>();
-  const subscription = await observer.subscribe(root, (error, events) => {
-    if (error) throw error;
-    for (const event of events) delivered.add(event.path);
-  });
-  return { subscription, delivered };
+  const ignored = join(root, "ignored");
+  await mkdir(ignored);
+  const subscription = await observer.subscribe(
+    root,
+    (error, events) => {
+      if (error) throw error;
+      for (const event of events) delivered.add(event.path);
+    },
+    { ignore: [ignored] },
+  );
+  return { subscription, delivered, rewalk: () => subscription.updateIgnore([]) };
 }
 
 async function writeFiles(root: string, count: number): Promise<string[]> {
@@ -637,6 +644,49 @@ async function writeFiles(root: string, count: number): Promise<string[]> {
   await Promise.all(files.map((file) => writeFile(file, "x")));
   return files;
 }
+
+test.skipIf(process.platform !== "linux")(
+  "a changed ignore list walks only the folders that came back",
+  async () => {
+    const root = await createRoot(20);
+    const outside = await createRoot(3);
+    const back = join(root, "back");
+    // An ignored folder whose parent is a link now: walking it would leave the tree.
+    const linked = join(root, "linked", "dir-0");
+    await mkdir(join(back, "below"), { recursive: true });
+    await symlink(outside, join(root, "linked"));
+    const delivered = new Set<string>();
+    const fs = createObservedFs();
+    const observer = createBudgetedObserver({ walks: 2, events: 2 }, fs);
+    try {
+      const subscription = await observer.subscribe(
+        root,
+        (error, events) => {
+          if (error) throw error;
+          for (const event of events) delivered.add(event.path);
+        },
+        { ignore: [back, linked] },
+      );
+      expect(observer.getDiagnostics().nativeHandleCount).toBe(21);
+
+      fs.readdirs.length = 0;
+      await subscription.updateIgnore([back, linked, join(root, "dir-0")]);
+      expect(fs.readdirs).toEqual([]);
+      expect(observer.getDiagnostics().nativeHandleCount).toBe(20);
+
+      await subscription.updateIgnore([join(root, "dir-0")]);
+      expect(fs.readdirs).toEqual([back, join(back, "below")]);
+      expect(observer.getDiagnostics().nativeHandleCount).toBe(22);
+
+      const [edited] = await writeFiles(join(back, "below"), 1);
+      const [untouched] = await writeFiles(join(root, "dir-19"), 1);
+      await expect.poll(() => delivered.has(edited) && delivered.has(untouched)).toBe(true);
+    } finally {
+      await observer.close();
+      await Promise.all([root, outside].map((path) => rm(path, { recursive: true, force: true })));
+    }
+  },
+);
 
 test.skipIf(process.platform !== "linux")(
   "one observer caps concurrent walk and event fs calls across all of its roots",
@@ -650,9 +700,7 @@ test.skipIf(process.platform !== "linux")(
 
       // Park the calls so that every root has asked for a permit before any is returned.
       fs.hold("walk", tmpdir());
-      const rewalks = watched.map(({ subscription }, index) =>
-        subscription.updateIgnore([join(roots[index], "dir-0")]),
-      );
+      const rewalks = watched.map(({ rewalk }) => rewalk());
       await expect.poll(() => observer.getDiagnostics().reconciliationInFlightCount).toBe(6);
       fs.releaseHeld();
       await Promise.all(rewalks);
@@ -684,11 +732,11 @@ test.skipIf(process.platform !== "linux")(
       const busyRoot = await watchRoot(observer, busy);
       const queuedRoot = await watchRoot(observer, queued);
       fs.hold("walk", busy);
-      const busyRewalk = busyRoot.subscription.updateIgnore([join(busy, "ignored")]);
+      const busyRewalk = busyRoot.rewalk();
       await expect.poll(() => observer.getDiagnostics().reconciliationInFlightCount).toBe(1);
 
       fs.readdirs.length = 0;
-      const queuedRewalk = queuedRoot.subscription.updateIgnore([join(queued, "ignored")]);
+      const queuedRewalk = queuedRoot.rewalk();
       // Both rewalks are running, so the second one is waiting for the walk permit.
       await expect.poll(() => observer.getDiagnostics().reconciliationInFlightCount).toBe(2);
       await queuedRoot.subscription.unsubscribe();
@@ -707,8 +755,8 @@ test.skipIf(process.platform !== "linux")(
       // Dropped waiters leave no permit behind.
       fs.releaseHeld();
       await busyRewalk;
-      const next = await watchRoot(observer, queued);
-      await next.subscription.unsubscribe();
+      const next = await observer.subscribe(queued, () => undefined);
+      await next.unsubscribe();
     } finally {
       fs.releaseHeld();
       await observer.close();
@@ -759,7 +807,7 @@ test.skipIf(process.platform !== "linux")(
       const rewalkingRoot = await watchRoot(observer, rewalking);
       const liveRoot = await watchRoot(observer, live);
       fs.hold("walk", rewalking);
-      const rewalk = rewalkingRoot.subscription.updateIgnore([join(rewalking, "ignored")]);
+      const rewalk = rewalkingRoot.rewalk();
       await expect.poll(() => observer.getDiagnostics().reconciliationInFlightCount).toBe(1);
 
       // A file moved in reports only a rename, which is delivered once it has been classified.
@@ -796,11 +844,11 @@ test.skipIf(process.platform !== "linux")(
     try {
       const firstRoot = await watchRoot(firstObserver, first);
       firstFs.hold("walk", first);
-      const rewalk = firstRoot.subscription.updateIgnore([join(first, "ignored")]);
+      const rewalk = firstRoot.rewalk();
       await expect.poll(() => firstObserver.getDiagnostics().reconciliationInFlightCount).toBe(1);
 
       const secondRoot = await watchRoot(secondObserver, second);
-      await secondRoot.subscription.updateIgnore([join(second, "ignored")]);
+      await secondRoot.rewalk();
 
       firstFs.releaseHeld();
       await rewalk;

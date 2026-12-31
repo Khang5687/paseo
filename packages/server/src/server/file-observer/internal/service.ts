@@ -128,7 +128,7 @@ function createObserverMetrics(): ObserverMetrics {
   };
 }
 
-function emptyDiagnostics(): FileObserverDiagnostics {
+export function emptyDiagnostics(): FileObserverDiagnostics {
   return {
     activeObservationCount: 0,
     nativeHandleCount: 0,
