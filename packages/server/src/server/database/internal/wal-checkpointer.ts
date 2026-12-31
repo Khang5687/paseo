@@ -3,9 +3,13 @@ import type { Logger } from "pino";
 
 const BUSY_TIMEOUT_MS = 5000;
 const SYNC_INTERVAL_MS = 1000;
-const CHECKPOINT_AFTER_MS = 30_000;
-/** Well below the page count at which the daemon thread would checkpoint by itself. */
+const CHECKPOINT_AFTER_MS = 5 * 60_000;
 const CHECKPOINT_AFTER_PAGES = 4000;
+/** The disk is quiet when for `QUIET_MS` no sync took longer than `QUICK_SYNC_MS`. */
+const QUICK_SYNC_MS = 20;
+const QUIET_MS = 10_000;
+/** Below the page count at which the daemon thread would checkpoint by itself. */
+const CHECKPOINT_ON_BUSY_DISK_AFTER_PAGES = 12_000;
 const MAX_BACKOFF_MS = 30_000;
 const DEGRADED_FAILURE_THRESHOLD = 5;
 const STOP_TIMEOUT_MS = 2000;
@@ -39,8 +43,8 @@ type WorkerMessage =
  * event loop: a sync or a checkpoint is one synchronous call. Transient errors back off up to
  * `maxBackoffMs` and keep retrying instead of exiting permanently, resetting backoff on recovery.
  *
- * `data_version` changes when another connection commits. The WAL is long when its frame number
- * `checkpointAfterPages` carries the salt of the WAL's header: frames left from before the last
+ * `data_version` changes when another connection commits. The WAL holds a number of pages when the
+ * frame of that number carries the salt of the WAL's header: frames left from before the last
  * restart carry an older one (https://sqlite.org/fileformat2.html#walformat). SQLite takes no
  * locks on the WAL file, so closing this descriptor drops none.
  */
@@ -50,38 +54,65 @@ const fs = require("node:fs");
 const state = new Int32Array(workerData.state);
 let connection;
 let wal;
-let frameOffset = 0;
+let frameSize = 0;
 let syncedVersion;
 let checkpointedVersion;
 let pendingSince;
+let wasDue = false;
+let slowSyncAt;
+let quiet = false;
 
 function saltAt(position) {
   const salt = Buffer.alloc(8);
   return fs.readSync(wal, salt, 0, 8, position) === 8 ? salt : null;
 }
 
-function isLong() {
-  const salt = saltAt(frameOffset + 8);
+function holds(pages) {
+  const salt = saltAt(32 + (pages - 1) * frameSize + 8);
   return salt !== null && salt.equals(saltAt(16));
+}
+
+function syncWal(due) {
+  const startedAt = performance.now();
+  if (due) {
+    // What the daemon thread will wait for: SQLite syncs the header with fsync, which also takes
+    // the new modification time to the disk.
+    const now = new Date();
+    fs.futimesSync(wal, now, now);
+    fs.fsyncSync(wal);
+  } else {
+    fs.fdatasyncSync(wal);
+  }
+  const endedAt = performance.now();
+  if (!due) return;
+  if (endedAt - startedAt > workerData.quickSyncMs) slowSyncAt = endedAt;
+  quiet = endedAt - slowSyncAt >= workerData.quietMs;
 }
 
 function keepOnDisk() {
   const version = connection.prepare("PRAGMA data_version").get().data_version;
   if (version === checkpointedVersion) return;
   pendingSince ??= performance.now();
-  if (performance.now() - pendingSince >= workerData.checkpointAfterMs || isLong()) {
-    const result = connection.prepare("PRAGMA wal_checkpoint(PASSIVE)").get();
-    // Busy means another connection is checkpointing. It then answers -1 for both counts.
-    if (!result.busy && result.checkpointed === result.log) {
-      checkpointedVersion = version;
-      pendingSince = undefined;
-      return;
-    }
+  const due =
+    performance.now() - pendingSince >= workerData.checkpointAfterMs ||
+    holds(workerData.checkpointAfterPages);
+  if (due && !wasDue) {
+    // Earlier syncs say nothing about the disk now.
+    slowSyncAt = performance.now();
+    quiet = false;
   }
-  // Also when a reader holds the checkpoint back, which then may not have synced the WAL.
-  if (version !== syncedVersion) {
-    fs.fdatasyncSync(wal);
+  wasDue = due;
+  if (version !== syncedVersion || (due && !quiet)) {
+    syncWal(due);
     syncedVersion = version;
+  }
+  if (!due || !(quiet || holds(workerData.checkpointOnBusyDiskAfterPages))) return;
+  const result = connection.prepare("PRAGMA wal_checkpoint(PASSIVE)").get();
+  // Busy means another connection is checkpointing. It then answers -1 for both counts.
+  if (!result.busy && result.checkpointed === result.log) {
+    checkpointedVersion = version;
+    pendingSince = undefined;
+    wasDue = false;
   }
 }
 
@@ -98,7 +129,7 @@ try {
       if (!pragmasApplied) {
         connection.exec(workerData.pragmas);
         const pageSize = connection.prepare("PRAGMA page_size").get().page_size;
-        frameOffset = 32 + (workerData.checkpointAfterPages - 1) * (24 + pageSize);
+        frameSize = 24 + pageSize;
         wal = fs.openSync(workerData.path + "-wal", "r+");
         pragmasApplied = true;
       }
@@ -159,6 +190,13 @@ export interface WalCheckpointerInput {
   /** A checkpoint is due when commits have waited this long, or the WAL has this many pages. */
   checkpointAfterMs?: number;
   checkpointAfterPages?: number;
+  /**
+   * A due checkpoint waits until for `quietMs` since it fell due no sync took longer than `quickSyncMs`, or until the
+   * WAL has this many pages.
+   */
+  quickSyncMs?: number;
+  quietMs?: number;
+  checkpointOnBusyDiskAfterPages?: number;
   maxBackoffMs?: number;
   degradedThreshold?: number;
   busyTimeoutMs?: number;
@@ -171,9 +209,10 @@ export interface WalCheckpointerInput {
  * passive checkpoint takes no lock a writer needs, so it runs alongside the daemon's writes.
  *
  * The first write after a finished checkpoint restarts the WAL, and SQLite syncs the new header on
- * the writer's thread, which waits as long as the disk is busy. So checkpoints are rare, and the
- * worker syncs the WAL in between. While degraded and retrying with backoff, `DaemonDatabase`'s
- * `OFF_THREAD_AUTOCHECKPOINT_BACKSTOP_PAGES` (10,000) bounds WAL growth without handing checkpoints
+ * the writer's thread, which waits as long as the disk is busy. Without that sync a power cut could
+ * mix old and new frames. So checkpoints are rare and wait until the disk is quiet, and the worker
+ * syncs the WAL in between. While the worker fails and backs off, `DaemonDatabase`'s
+ * `OFF_THREAD_AUTOCHECKPOINT_BACKSTOP_PAGES` bounds WAL growth without handing checkpoints
  * permanently back to the daemon thread.
  */
 export class WalCheckpointer {
@@ -195,6 +234,10 @@ export class WalCheckpointer {
         intervalMs,
         checkpointAfterMs: input.checkpointAfterMs ?? CHECKPOINT_AFTER_MS,
         checkpointAfterPages: input.checkpointAfterPages ?? CHECKPOINT_AFTER_PAGES,
+        quickSyncMs: input.quickSyncMs ?? QUICK_SYNC_MS,
+        quietMs: input.quietMs ?? QUIET_MS,
+        checkpointOnBusyDiskAfterPages:
+          input.checkpointOnBusyDiskAfterPages ?? CHECKPOINT_ON_BUSY_DISK_AFTER_PAGES,
         maxBackoffMs,
         degradedThreshold,
         busyTimeoutMs: input.busyTimeoutMs ?? BUSY_TIMEOUT_MS,

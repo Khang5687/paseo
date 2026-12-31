@@ -25,8 +25,7 @@ export class UsageStoreSession {
   dispatch(msg: SessionInboundMessage, source?: object): Promise<void> | undefined {
     if (msg.type === "usage_store.get_report.request") return this.handleReport(msg, source);
     if (msg.type === "usage_store.record_taps.request") {
-      this.handleRecordTaps(msg, source);
-      return Promise.resolve();
+      return this.handleRecordTaps(msg, source);
     }
     return undefined;
   }
@@ -53,7 +52,7 @@ export class UsageStoreSession {
     this.deps.emit({ type: "usage_store.get_report.response", payload }, source);
   }
 
-  private handleRecordTaps(msg: RecordTapsRequest, source?: object): void {
+  private async handleRecordTaps(msg: RecordTapsRequest, source?: object): Promise<void> {
     let payload: Extract<
       SessionOutboundMessage,
       { type: "usage_store.record_taps.response" }
@@ -61,7 +60,7 @@ export class UsageStoreSession {
     try {
       payload = {
         requestId: msg.requestId,
-        accepted: this.deps.taps.record(msg.taps),
+        accepted: await this.deps.taps.record(msg.taps),
         error: null,
       };
     } catch (error) {

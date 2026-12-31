@@ -2240,7 +2240,7 @@ export class VoiceAssistantWebSocketServer {
     this.forkUpdates.stop();
     await this.scriptJobs.close();
     this.usageStore.close();
-    this.usageTaps.close();
+    await this.usageTaps.close();
     await this.spendTracker.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
