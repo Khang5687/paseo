@@ -38,6 +38,7 @@ import {
   memo,
 } from "react";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import * as Haptics from "expo-haptics";
 import { useTranslation } from "react-i18next";
 import type { Theme } from "@/styles/theme";
 import {
@@ -98,6 +99,7 @@ import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import { getIsElectron, isWeb } from "@/constants/platform";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { useKeepMessageBoxInView } from "@/composer/dock";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { applyOrDeferLayoutUpdate, useLayoutCommitDeferral } from "@/utils/layout-commit-deferral";
