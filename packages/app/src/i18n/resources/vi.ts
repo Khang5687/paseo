@@ -473,6 +473,7 @@ export const vi: TranslationResources = {
     },
     model: {
       unknown: "Model không rõ",
+      standingInFor: "Đang thay cho {{model}}",
     },
     features: {
       title: "Tính năng",
@@ -2599,6 +2600,7 @@ export const vi: TranslationResources = {
     allModels: "Tất cả model ({{count}})",
     olderTag: "Cũ hơn",
     allModelsTag: "Tất cả model",
+    cannotBeUsedNow: "Hiện không dùng được",
   },
   providerCatalog: {
     title: "Thêm provider",
