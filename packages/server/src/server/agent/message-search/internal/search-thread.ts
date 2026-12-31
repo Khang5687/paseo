@@ -31,6 +31,8 @@ export class SearchThread {
   private readonly waiting = new Map<number, Waiting>();
   private lastId = 0;
   private idle: ReturnType<typeof setTimeout> | undefined;
+  /** The idle thread's end, which `close` waits for too. */
+  private ending: Promise<unknown> | undefined;
 
   constructor(private readonly path: string) {}
 
@@ -51,7 +53,7 @@ export class SearchThread {
   /** Ends the thread and its connection, after the query it is in. Waiting searches fail. */
   async close(): Promise<void> {
     clearTimeout(this.idle);
-    await this.worker?.terminate();
+    await (this.worker?.terminate() ?? this.ending);
   }
 
   private start(): Worker {
@@ -63,7 +65,6 @@ export class SearchThread {
       stderr: true,
     });
     worker.stderr.resume();
-    worker.unref();
     const ended = (error: unknown) => {
       if (this.worker !== worker) return;
       this.worker = null;
@@ -81,6 +82,8 @@ export class SearchThread {
       else waiting.resolve(answer.value);
       if (this.waiting.size === 0) this.endWhenIdle(worker);
     });
+    // Last, because a "message" listener makes the thread hold the process again.
+    worker.unref();
     return worker;
   }
 
@@ -88,7 +91,7 @@ export class SearchThread {
     clearTimeout(this.idle);
     this.idle = setTimeout(() => {
       this.worker = null;
-      void worker.terminate();
+      this.ending = worker.terminate();
     }, IDLE_MS);
     this.idle.unref();
   }

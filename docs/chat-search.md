@@ -58,7 +58,7 @@ Gate: `server_info.features.messageSearchCopies` on the target, checked by the s
 
 One result per chat, ordered by the chat's newest matching message, since recency compares across hosts and ranks do not. The shown hit is the chat's best ranked match, as a one-line snippet with the matched ranges, plus how many other messages matched. `hit.seq` is the message's last seq, the same anchor chat find returns, and `hit.epoch` is the wire epoch for the asking client. Filters on chat fields (archived, provider, project, status, labels) apply after matching; author and date apply in SQL.
 
-The hits of all chats on a page come from one query. Ranking reads every match in the index, however few chats are asked for, so a query per chat took seconds for a common word. Every query of a search reads the whole index, and waits for the disk when the index is not in memory, so these queries run on a thread with its own read-only connection (`internal/search-thread.ts`), never on the daemon's. It ends after a minute without a search.
+The hits of all chats on a page come from one query. Ranking reads every match in the index, however few chats are asked for, so a query per chat took seconds for a common word. Every query of a search reads the whole index, and waits for the disk when the index is not in memory, so these queries run on a thread with its own read-only connection (`internal/search-thread.ts`), never on the daemon's. It ends after a minute without a search. On a disk where SQLite cannot use WAL mode, indexing waits for a query that runs, on the daemon's thread.
 
 ## In the app
 
