@@ -12,7 +12,7 @@ import type {
   OutputSchema,
   CommandError,
 } from "../../output/index.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { lookup } from "mime-types";
 import { parseDuration } from "../../utils/duration.js";
@@ -417,6 +417,23 @@ export function waitsForFinish(
   return options.wait !== false && !options.background && !options.detach;
 }
 
+function sameFolder(left: string, right: string): boolean {
+  try {
+    return realpathSync(left) === realpathSync(right);
+  } catch {
+    return resolve(left) === resolve(right);
+  }
+}
+
+// The daemon starts an agent in its workspace's folder, or in the folder of the agent that asked,
+// so only the created agent says whether --cwd was used.
+function noteUnusedCwd(requestedCwd: string | undefined, agentCwd: string): void {
+  if (requestedCwd === undefined || sameFolder(requestedCwd, agentCwd)) return;
+  console.error(
+    `--cwd ${requestedCwd} was not used: the agent runs in ${agentCwd}, the folder of its workspace.`,
+  );
+}
+
 function parseWaitTimeoutOption(waitTimeout: string | undefined): number {
   if (!waitTimeout) return 0;
   try {
@@ -652,6 +669,7 @@ export async function runRunCommand(
             env: requestEnv,
             labels: Object.keys(labels).length > 0 ? labels : undefined,
           });
+          noteUnusedCwd(options.cwd, structuredAgent.cwd);
         } else {
           await client.sendMessage(structuredAgent.id, structuredPrompt);
         }
@@ -722,6 +740,7 @@ export async function runRunCommand(
       env: requestEnv,
       labels: Object.keys(labels).length > 0 ? labels : undefined,
     });
+    noteUnusedCwd(options.cwd, agent.cwd);
 
     // Default run behavior is foreground: wait for completion unless --no-wait is set.
     if (waitsForFinish(options)) {
