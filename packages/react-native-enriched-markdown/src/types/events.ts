@@ -22,6 +22,11 @@ export interface ImagePressEvent {
   altText: string;
 }
 
+export interface TextPressEvent {
+  /** The rendered text from its start to the end of the tapped line. */
+  text: string;
+}
+
 export interface TaskListItemPressEvent {
   index: number;
   checked: boolean;

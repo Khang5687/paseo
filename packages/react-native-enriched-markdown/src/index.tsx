@@ -2,6 +2,7 @@ export type {
   MarkdownRenderers,
   CodeBlockRendererProps,
   BlockquoteRendererProps,
+  ImageRendererProps,
   LinkRendererProps,
 } from './types/MarkdownRenderers';
 export type { LinkVariantStyle, LinkPillStyle } from './types/MarkdownStyle';
@@ -37,6 +38,7 @@ export type {
   LinkLongPressEvent,
   LinkContextMenuEvent,
   ImagePressEvent,
+  TextPressEvent,
   TaskListItemPressEvent,
   CopyPressEvent,
   LatexErrorEvent,

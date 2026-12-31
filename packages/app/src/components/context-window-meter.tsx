@@ -18,7 +18,7 @@ import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import { useHostReportsUsage } from "@/usage";
 import type { Theme } from "@/styles/theme";
-import { TOOLBAR_DISC_SIZE, type ToolbarRing } from "@/components/ui/control-geometry";
+import { toolbarDiscSize, type ToolbarRing } from "@/components/ui/control-geometry";
 import { ContextWindowDetails } from "./context-window-details";
 import { DetailsSheet } from "./details-sheet";
 import { formatContextPercentage } from "./context-window-meter.utils";
@@ -313,6 +313,7 @@ export function ContextWindowMeter({
       </HoverCardTrigger>
       <HoverCardContent
         placement="top"
+        alignment="end"
         offset={8}
         role="dialog"
         accessibilityLabel={t("contextWindow.title")}
@@ -335,14 +336,14 @@ export function ContextWindowMeter({
 
 const styles = StyleSheet.create((theme) => ({
   container: {
-    width: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    width: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     borderRadius: theme.borderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
   containerWithLabel: {
-    height: TOOLBAR_DISC_SIZE,
+    height: toolbarDiscSize(theme),
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",

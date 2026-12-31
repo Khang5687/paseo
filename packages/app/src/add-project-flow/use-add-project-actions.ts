@@ -5,6 +5,7 @@ import { pickDirectory } from "@/desktop/pick-directory";
 import { getOpenProjectFailureReason, registerProjectDescriptor } from "@/hooks/open-project";
 import { useCloneGithubProject, useOpenProject } from "@/hooks/use-open-project";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
+import { moveDraftToProject } from "@/screens/new-workspace/picked-project";
 import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -40,10 +41,12 @@ type SubmissionOutcome =
  */
 export function useAddProjectActions(input: {
   hostId: string | null;
+  /** The draft of the New workspace form the flow was opened from. */
+  formDraftKey?: string;
   setState: Dispatch<SetStateAction<AddProjectFlowState>>;
   onClose: () => void;
 }): AddProjectActions {
-  const { hostId, setState, onClose } = input;
+  const { hostId, formDraftKey, setState, onClose } = input;
   const client = useHostRuntimeClient(hostId ?? "");
   const openProject = useOpenProject(hostId);
   const cloneGithubProject = useCloneGithubProject(hostId);
@@ -83,16 +86,16 @@ export function useAddProjectActions(input: {
       }
       onClose();
       usePanelStore.getState().showMobileAgent();
-      router.navigate(
-        buildNewWorkspaceRoute({
-          serverId,
-          projectId: outcome.project.projectId,
-          sourceDirectory: outcome.project.projectRootPath,
-          displayName: outcome.project.projectDisplayName,
-        }),
-      );
+      const project = {
+        serverId,
+        projectId: outcome.project.projectId,
+        sourceDirectory: outcome.project.projectRootPath,
+        displayName: outcome.project.projectDisplayName,
+      };
+      if (formDraftKey) moveDraftToProject({ from: formDraftKey, project });
+      router.navigate(buildNewWorkspaceRoute(project));
     },
-    [onClose, setState],
+    [formDraftKey, onClose, setState],
   );
 
   const openFolder = useCallback(

@@ -23,23 +23,25 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTriggerButton,
 } from "@/components/ui/dropdown-menu";
+import { MESSAGE_ACTION_SLOP, useTouchSlop } from "@/components/ui/touch-slop";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import type { Theme } from "@/styles/theme";
-import type { UserMessageItem } from "@/types/stream";
+import type { UserMessageImageAttachment, UserMessageItem } from "@/types/stream";
 import { useRewindAgentMutation } from "./use-rewind-agent-mutation";
 import {
+  getRewindMenuItems,
   hasRewindCapabilities,
   type RewindMode,
-  useRewindMenuItems,
 } from "./use-rewind-capabilities";
 
 interface UserMessageRewindMenuProps {
   serverId?: string;
   agentId?: string;
   messageId?: string;
+  clientMessageId?: string;
   client?: DaemonClient | null;
-  images: UserMessageItem["images"];
+  images: readonly UserMessageImageAttachment[];
   attachments: UserMessageItem["attachments"];
   capabilities: AgentCapabilityFlags;
   rewoundText: string;
@@ -84,6 +86,7 @@ function RewindMenuTrigger({
   if (finePointer && !mountTooltip) {
     setMountTooltip(true);
   }
+  const touchSlop = useTouchSlop(MESSAGE_ACTION_SLOP);
 
   const triggerStyle = useMemo(
     () => [styles.trigger, isLocked ? styles.triggerDisabled : null],
@@ -100,13 +103,17 @@ function RewindMenuTrigger({
         onPress={onPress}
         open={isOpen}
         style={triggerStyle}
+        hitSlop={touchSlop.hitSlop}
         testID={`${testID}-trigger`}
       >
         {({ hovered, open }) => (
-          <ThemedUndo2
-            size={16}
-            uniProps={hovered || open ? foregroundColorMapping : foregroundMutedColorMapping}
-          />
+          <>
+            <ThemedUndo2
+              size={16}
+              uniProps={hovered || open ? foregroundColorMapping : foregroundMutedColorMapping}
+            />
+            {touchSlop.area}
+          </>
         )}
       </DropdownMenuTriggerButton>
     </View>
@@ -152,7 +159,7 @@ function RewindMenuPopover({
   testID: string;
 }) {
   const { t } = useTranslation();
-  const items = useRewindMenuItems(capabilities);
+  const items = useMemo(() => getRewindMenuItems(capabilities, t), [capabilities, t]);
   const isLocked = isPending || pendingMode !== null;
 
   const handleSelect = useCallback(
@@ -175,7 +182,7 @@ function RewindMenuPopover({
     <DropdownMenu open={isOpen} onOpenChange={onOpenChange} triggerRef={triggerRef}>
       <DropdownMenuContent align="end" minWidth={220} side="bottom" testID={`${testID}-content`}>
         <View style={styles.warningHeader}>
-          <Text style={styles.warningText}>{t("rewind.warning")}</Text>
+          <Text style={styles.warningText}>{t("consequences.rewind.note")}</Text>
         </View>
         <DropdownMenuSeparator />
         {items.map((item) => (
@@ -200,6 +207,7 @@ function UserMessageRewindPopover({
   serverId,
   agentId,
   messageId,
+  clientMessageId,
   client,
   images,
   attachments,
@@ -226,6 +234,7 @@ function UserMessageRewindPopover({
     agentId,
     client,
     messageId,
+    clientMessageId,
     images,
     attachments,
   });
@@ -255,6 +264,7 @@ export const UserMessageRewindMenu = memo(function UserMessageRewindMenu({
   serverId,
   agentId,
   messageId,
+  clientMessageId,
   client,
   images,
   attachments,
@@ -298,6 +308,7 @@ export const UserMessageRewindMenu = memo(function UserMessageRewindMenu({
           serverId={serverId}
           agentId={agentId}
           messageId={messageId}
+          clientMessageId={clientMessageId}
           client={client}
           images={images}
           attachments={attachments}

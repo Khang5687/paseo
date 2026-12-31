@@ -31,7 +31,8 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     minHeight: 0,
-    backgroundColor: theme.colors.surface0,
+    // Fork skins: a canvas token, so skin art shows behind the pane. Without a skin it is surface0.
+    backgroundColor: theme.colors.canvas,
     overflow: "hidden",
   },
 }));

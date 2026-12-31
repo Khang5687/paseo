@@ -8,10 +8,7 @@ export async function createWorkspaceTabs(page: Page, count: number) {
 }
 
 function workspaceTabs(page: Page) {
-  return page
-    .getByTestId("workspace-tabs-scroll")
-    .getByRole("button")
-    .and(page.locator("[aria-selected]"));
+  return page.getByTestId("workspace-tabs-scroll").getByRole("tab");
 }
 
 export async function openWorkspaceTabTarget(page: Page, target: "Diff" | "Agent") {

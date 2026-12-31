@@ -1,4 +1,14 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constant,
+  constantFrom,
+  oneof,
+  record,
+} from "fast-check";
 import { describe, expect, it, vi } from "vitest";
+import { DaemonRpcError } from "@getpaseo/client";
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import {
   ACCESS_PERMISSION_PRESETS,
@@ -11,6 +21,7 @@ import { en } from "@/i18n/resources/en";
 import {
   INVITE_EXPIRES_IN_MS,
   INVITE_ROLE_CAPABILITIES,
+  inviteAccountErrorOf,
   openInviteForm,
   type InviteEndpoints,
   type InviteFlow,
@@ -190,6 +201,91 @@ const OWNER_PERMISSIONS = [...ACCESS_PERMISSION_PRESETS.owner];
 const ME = accountWithDevices("acct_me", "Me", "cred_laptop");
 const ALEX = accountWithDevices("acct_alex", "Alex", "cred_alex");
 
+const NO_ACCOUNT = new DaemonRpcError({
+  requestId: "req_1",
+  requestType: "access.status.get.request",
+  code: "permission_denied",
+  error: "Authenticated daemon account is required",
+});
+
+it("rule: when the host will not let me invite, the form says why and never just keeps loading", async () => {
+  const answer = oneof(
+    record({
+      about: constant("account" as const),
+      id: constantFrom("acct_me", null),
+      error: constantFrom(null, NO_ACCOUNT, new Error("Host disconnected"), new Error("Busy")),
+    }),
+    record({
+      about: constant("endpoints" as const),
+      endpoints: constantFrom(EVERYTHING, RELAY_ONLY, null),
+    }),
+  );
+  await assertProperty(
+    asyncProperty(
+      constantFrom(CONNECT_SELF, INVITE_SOMEONE),
+      array(answer, { minLength: 1, maxLength: 10 }),
+      async (flow, answers) => {
+        const known: { account: string | null; error: Error | null; reachable: boolean } = {
+          account: null,
+          error: null,
+          reachable: false,
+        };
+        const forMe = flow === CONNECT_SELF;
+        const harness = openForm({ flow, currentAccountId: null, endpoints: null });
+        for (const step of answers) {
+          if (step.about === "account") {
+            // The host names the account or says why it will not, never both.
+            known.error = step.error;
+            known.account = step.error ? null : step.id;
+            harness.model.applyCurrentAccount(
+              known.account,
+              step.error && inviteAccountErrorOf(step.error),
+            );
+          } else {
+            harness.model.applyEndpoints(step.endpoints);
+            known.reachable = step.endpoints !== null;
+          }
+          // My device needs no form: its invite is on the way as soon as the host allows it.
+          if (harness.requests.length > 0) {
+            expect(forMe && known.account !== null && known.reachable).toBe(true);
+            return;
+          }
+        }
+        // Only an invite for my own device names my account. A device with no account may invite nobody.
+        const refusal = forMe || known.error === NO_ACCOUNT ? known.error : null;
+        const why =
+          refusal === NO_ACCOUNT
+            ? { kind: "noAccount" }
+            : { kind: "failed", message: refusal?.message };
+        const state = harness.model.getState();
+        expect(state.submitError).toEqual(refusal ? why : null);
+        expect(state.loading).toBe(
+          !refusal && (!known.reachable || (forMe && known.account === null)),
+        );
+        if (state.loading || refusal) expect(state.canSubmit).toBe(false);
+        if (refusal) await harness.model.submit();
+        expect(harness.requests).toEqual([]);
+      },
+    ),
+  );
+});
+
+it("says to pair the device first when this connection has no account, and recovers once it has one", async () => {
+  const harness = openForm({ currentAccountId: null });
+  harness.model.setName("Sam");
+  harness.model.applyCurrentAccount(null, inviteAccountErrorOf(NO_ACCOUNT));
+  expect(harness.model.getState()).toMatchObject({
+    loading: false,
+    submitError: { kind: "noAccount" },
+    canSubmit: false,
+  });
+  await harness.model.submit();
+  expect(harness.requests).toEqual([]);
+
+  harness.model.applyCurrentAccount("acct_me");
+  expect(harness.model.getState()).toMatchObject({ submitError: null, canSubmit: true });
+});
+
 describe("role selector capabilities", () => {
   it("pairs each Collaborator permission with its exact allow/deny/host mark and copy", () => {
     const collaborator = INVITE_ROLE_CAPABILITIES.collaborator;
@@ -320,7 +416,7 @@ describe("Connect another device", () => {
     expect(harness.requests).toEqual([]);
     expect(harness.model.getState()).toMatchObject({ step: "creating", retry: "hidden" });
 
-    harness.model.applyCurrentAccount(null, "Failed to read account");
+    harness.model.applyCurrentAccount(null, { kind: "failed", message: "Failed to read account" });
     expect(harness.requests).toEqual([]);
     expect(harness.model.getState()).toMatchObject({
       step: "form",

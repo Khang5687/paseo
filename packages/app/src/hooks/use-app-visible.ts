@@ -34,7 +34,7 @@ if (isWeb && typeof document !== "undefined") {
   window.addEventListener("blur", notify);
 }
 
-function subscribeToVisibility(listener: () => void): () => void {
+export function subscribeToAppVisible(listener: () => void): () => void {
   visibilityListeners.add(listener);
   return () => visibilityListeners.delete(listener);
 }
@@ -53,7 +53,7 @@ function getActiveVisibilitySnapshot(): boolean {
 }
 
 export function useAppVisible(): boolean {
-  return useSyncExternalStore(subscribeToVisibility, getVisibilitySnapshot, getVisibilitySnapshot);
+  return useSyncExternalStore(subscribeToAppVisible, getVisibilitySnapshot, getVisibilitySnapshot);
 }
 
 export function useAppActivelyVisible(): boolean {

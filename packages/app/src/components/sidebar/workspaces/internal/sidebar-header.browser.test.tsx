@@ -29,7 +29,7 @@ const PLAIN_PROJECT_HEADER: Header = {
   level: "group",
   title: "Alpha",
   label: "Alpha",
-  mark: { kind: "icon", viewKey: "alpha", uri: null, status: "failed" },
+  mark: { kind: "icon", viewKey: "alpha", uri: null, status: "failed", waiting: false },
   fold: { kind: "project", viewKey: "alpha" },
   collapsed: false,
   chevron: "trailing",

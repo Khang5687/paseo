@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Animated, Easing } from "react-native";
+import { INDICATOR_STEP_MS } from "./steps";
 
 // The clock counts time in spans this long: a linear timing of one unit per millisecond, which the
 // native driver reads off the frame's timestamp. Only the end of a span comes back to the JS
@@ -15,9 +16,10 @@ const SPAN_MS = 10 * 60 * 1000;
 
 // The clock starts on a frame and advances a whole frame at a time, so at 60, 90 and 120 Hz a step
 // that is a whole number of frames long would turn over exactly on a frame, and rounding would
-// decide frame by frame which side of the step it fell on. Turning each step over this fraction of
-// a step early puts the turn between two frames at all three rates.
-const STEP_LEAD = 1 / 8;
+// decide frame by frame which side of the step it fell on. Turning each step over this much early
+// puts the turn between two frames at all three rates. It is the same for every cycle, however long
+// its steps are: half a frame at 120 Hz, and a whole one would fall on a frame again.
+const STEP_LEAD_MS = INDICATOR_STEP_MS / 8;
 
 /**
  * Milliseconds for which the clock has run, counted on the UI thread by React Native's native
@@ -119,7 +121,7 @@ export function createIndicatorClock(
   return {
     cycle(periodMs, { steps, phase = "shared" } = {}) {
       const stepMs = steps ? periodMs / steps : 0;
-      const lead = stepMs * STEP_LEAD;
+      const lead = steps ? STEP_LEAD_MS : 0;
       // Shift by a whole number of steps, forwards, so the position never goes negative.
       const shift = phase === "own" ? periodMs - (currentStepStartMs(stepMs || 1) % periodMs) : 0;
       const position = Animated.modulo(Animated.add(elapsedMs, lead + shift), periodMs);

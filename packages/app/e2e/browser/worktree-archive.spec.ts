@@ -24,6 +24,7 @@ import {
 } from "../support/helpers/sidebar";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import {
+  acceptArchivePrompt,
   answerArchiveWarning,
   expectDirectoryPresence,
   pressArchiveShortcut,
@@ -50,6 +51,17 @@ function gitActionsArchiveButton(page: Page) {
 async function clickRowArchiveButton(page: Page, workspaceId: string): Promise<void> {
   await workspaceRow(page, workspaceId).hover();
   await rowArchiveButton(page, workspaceId).click();
+}
+
+/** Fork: every archive asks first, so a clean worktree's plain question is accepted. */
+async function archiveFromRow(page: Page, workspaceId: string): Promise<void> {
+  acceptArchivePrompt(page);
+  await clickRowArchiveButton(page, workspaceId);
+}
+
+async function archiveFromGitActions(page: Page): Promise<void> {
+  acceptArchivePrompt(page);
+  await gitActionsArchiveButton(page).click();
 }
 
 function rowArchivePendingIndicator(page: Page, workspaceId: string) {
@@ -315,15 +327,17 @@ test.describe("Worktree archive and risk warnings", () => {
     await clickArchiveWorkspaceMenuItem(page, first.workspaceId);
 
     await expectWorkspaceAbsentFromSidebar(page, first.workspaceId);
-    expect(warnings).toEqual([]);
+    // Fork: every archive asks first; this plain question warns of nothing.
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain(UNCOMMITTED_FILE_WARNING);
     expect(existsSync(dirtyFile)).toBe(true);
     await waitForWorkspaceInSidebar(page, { serverId: getServerId(), workspaceId: sibling.id });
 
     await clickArchiveWorkspaceMenuItem(page, sibling.id);
 
-    await expect.poll(() => warnings).toHaveLength(1);
-    expect(warnings[0]).toContain(`Archive "Second workspace"?`);
-    expect(warnings[0]).toContain(UNCOMMITTED_FILE_WARNING);
+    await expect.poll(() => warnings).toHaveLength(2);
+    expect(warnings[1]).toContain(`Archive "Second workspace"?`);
+    expect(warnings[1]).toContain(UNCOMMITTED_FILE_WARNING);
     await expectWorkspaceAbsentFromSidebar(page, sibling.id);
     await expectDirectoryPresence(first.workspaceDirectory, false);
     createdWorktreeDirectories.delete(first.workspaceDirectory);
@@ -420,7 +434,7 @@ test.describe("Worktree archive and risk warnings", () => {
     await expect(row.getByTestId("workspace-status-indicator-done")).toBeVisible();
 
     inspectRequest.arm();
-    await clickRowArchiveButton(page, worktree.workspaceId);
+    await archiveFromRow(page, worktree.workspaceId);
     await inspectRequest.waitForHeld();
     try {
       await expect(rowArchivePendingIndicator(page, worktree.workspaceId)).toBeVisible();
@@ -453,6 +467,7 @@ test.describe("Worktree archive and risk warnings", () => {
     await expect(row.getByTestId("project-status-badge")).toHaveCount(0);
 
     inspectRequest.arm();
+    acceptArchivePrompt(page);
     await row.hover();
     await rowArchiveButton(page, worktree.workspaceId).click();
     await inspectRequest.waitForHeld();
@@ -517,7 +532,7 @@ test.describe("Worktree archive and risk warnings", () => {
       const worktree = await createWorktree("archive-left-behind", teardownRepo.path);
       await openSidebarRow(page, worktree.workspaceId);
 
-      await clickRowArchiveButton(page, worktree.workspaceId);
+      await archiveFromRow(page, worktree.workspaceId);
 
       await expectWorkspaceAbsentFromSidebar(page, worktree.workspaceId);
       await expect(page.getByTestId("app-toast-message")).toContainText(
@@ -535,7 +550,7 @@ test.describe("Worktree archive and risk warnings", () => {
     const openedRoute = await archiveWhileOpeningAnotherWorkspace(
       page,
       "archive-risk-switch-row",
-      (worktree) => clickRowArchiveButton(page, worktree.workspaceId),
+      (worktree) => archiveFromRow(page, worktree.workspaceId),
     );
     await expectAppRoute(page, openedRoute);
   });
@@ -546,7 +561,7 @@ test.describe("Worktree archive and risk warnings", () => {
     const openedRoute = await archiveWhileOpeningAnotherWorkspace(
       page,
       "archive-risk-switch-git",
-      () => gitActionsArchiveButton(page).click(),
+      () => archiveFromGitActions(page),
     );
     await expectAppRoute(page, openedRoute);
   });
@@ -580,7 +595,7 @@ test.describe("Worktree archive and risk warnings", () => {
       "archive-risk-repeat-shortcut",
     );
 
-    await clickRowArchiveButton(page, worktree.workspaceId);
+    await archiveFromRow(page, worktree.workspaceId);
     await inspectRequest.waitForHeld();
     try {
       await pressArchiveShortcut(page);
@@ -624,7 +639,7 @@ test.describe("Worktree archive and risk warnings", () => {
     await workspaceRow(page, worktree.workspaceId).click();
     await expectAppRoute(page, buildHostWorkspaceRoute(getServerId(), worktree.workspaceId));
 
-    await gitActionsArchiveButton(page).click();
+    await archiveFromGitActions(page);
 
     await expect.poll(() => new URL(page.url()).pathname).toBe("/new");
     await expectWorkspaceAbsentFromSidebar(page, worktree.workspaceId);

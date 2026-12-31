@@ -31,7 +31,7 @@ export function ArchivedGlyph({ size, strokeWidth }: { size: number; strokeWidth
 
 /** Hover and selection bring an archived row forward, so the open one still reads as selected. */
 export function archivedRowRecedes(backdrop: SidebarSurfaceBackdrop): boolean {
-  return backdrop === "surfaceSidebar" || backdrop === "surface0";
+  return backdrop === "canvasSidebar" || backdrop === "surfaceSidebar" || backdrop === "surface0";
 }
 
 export const archivedMarkStyles = StyleSheet.create({

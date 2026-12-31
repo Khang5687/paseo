@@ -1,0 +1,5 @@
+{
+  "pr": 780,
+  "title": "perf(server): folders that wait for the forge no longer hold up the others",
+  "tests": ["packages/server/src/server/workspace-git-service.test.ts"]
+}

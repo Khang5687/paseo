@@ -963,9 +963,7 @@ describe("git-actions-policy", () => {
     );
     const action = actions.secondary.find((entry) => entry.id === "pull-and-push");
 
-    expect(action?.unavailableMessage).toBe(
-      "Commit or stash local changes before pulling and pushing.",
-    );
+    expect(action?.unavailableMessage).toBe("Commit local changes before pulling and pushing.");
   });
 
   it("hides Git actions for a non-Git workspace", () => {

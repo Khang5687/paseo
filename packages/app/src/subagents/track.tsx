@@ -31,13 +31,20 @@ import { getPanelManifest } from "@/panels/panel-manifest";
 import { useSheetPanePage } from "@/screens/workspace/sheet-pane";
 import type { SheetTab } from "@/stores/workspace-layout-store";
 import { isFinishedSubagent } from "./archive-finished";
-import type { PaseoSubagentRow, SubagentRow } from "./select";
+import {
+  useSubagentsOfRow,
+  type PaseoSubagentRow,
+  type ProviderSubagentRow,
+  type SubagentRow,
+} from "./select";
 import type { ArchiveFinishedStatus } from "./use-archive-finished";
 import { isInOtherWorkspace, selectSubagentMetaItems } from "./workspace-meta";
 import {
+  buildChildCountLabel,
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
   countFinishedSubagents,
+  withoutParentName,
 } from "./track-presentation";
 
 const ThemedArchive = withUnistyles(Archive);
@@ -72,7 +79,10 @@ const IDLE_ARCHIVE_FINISHED_STATUS: ArchiveFinishedStatus = { kind: "idle" };
 
 const ROW_ICON_SIZE = 14;
 
-function useRowPresentation(row: SubagentRow, serverId: string): WorkspaceTabPresentation {
+export function useSubagentRowPresentation(
+  row: SubagentRow,
+  serverId: string,
+): WorkspaceTabPresentation {
   const icon = useProviderIcon(row.provider, serverId);
   const data = buildSubagentRowPresentationData(row);
   return {
@@ -261,9 +271,11 @@ function SubagentsTrackRow({
   const revealsWithoutHover = useRevealsWithoutHover();
   const rowServerId = row.kind === "paseo" ? row.address.serverId : serverId;
   const hostLabel = useHosts().find((host) => host.serverId === rowServerId)?.label ?? rowServerId;
-  const presentation = useRowPresentation(row, rowServerId);
+  const presentation = useSubagentRowPresentation(row, rowServerId);
   const displayLabel =
-    presentation.titleState === "loading" ? t("common.states.loading") : presentation.label;
+    presentation.titleState === "loading"
+      ? t("common.states.loading")
+      : withoutParentName(presentation.label);
   const showProviderArchive =
     row.kind === "provider" && isFinishedSubagent(row) && Boolean(onArchiveProviderSubagent);
   const handlePress = useCallback(() => {
@@ -290,7 +302,8 @@ function SubagentsTrackRow({
       <>
         <WorkspaceTabIcon presentation={presentation} backdrop={active ? "surface2" : "surface1"} />
         <View style={styles.rowText}>
-          <Text style={styles.rowTitle} numberOfLines={1}>
+          {/* A phone leaves the name half of the width, and siblings differ at its end. */}
+          <Text style={styles.rowTitle} numberOfLines={isCompact ? 2 : 1}>
             {displayLabel}
           </Text>
           {row.kind === "paseo" ? (
@@ -304,10 +317,14 @@ function SubagentsTrackRow({
                 hostLabel={hostLabel}
                 compact={isCompact}
               />
-              <PaseoSubagentFacts serverId={rowServerId} agentId={row.id} />
+              <PaseoSubagentFacts serverId={rowServerId} row={row} />
             </>
           ) : (
-            <SubagentFacts rowId={row.id} text={presentation.subtitle} />
+            <ProviderSubagentFacts
+              serverId={rowServerId}
+              row={row}
+              subtitle={presentation.subtitle}
+            />
           )}
         </View>
         {row.kind === "paseo" || showProviderArchive ? (
@@ -432,12 +449,31 @@ function selectProjectId(workspace: { projectId: string | null }): string | null
 }
 
 /** The same facts line the agent's sheet shows when it opens without its composer. */
-function PaseoSubagentFacts({ serverId, agentId }: { serverId: string; agentId: string }) {
-  const text = useAgentFactsLine(serverId, agentId);
-  return <SubagentFacts rowId={agentId} text={text} />;
+function PaseoSubagentFacts({ serverId, row }: { serverId: string; row: PaseoSubagentRow }) {
+  const facts = useAgentFactsLine(serverId, row.id);
+  return <SubagentFacts rowId={row.id} text={useWithChildCount(serverId, row, facts)} />;
 }
 
-function SubagentFacts({ rowId, text }: { rowId: string; text: string | null }) {
+function ProviderSubagentFacts({
+  serverId,
+  row,
+  subtitle,
+}: {
+  serverId: string;
+  row: ProviderSubagentRow;
+  subtitle: string;
+}) {
+  return <SubagentFacts rowId={row.id} text={useWithChildCount(serverId, row, subtitle)} />;
+}
+
+/** The count goes first: the line is cut at its end, most of all on a phone. */
+function useWithChildCount(serverId: string, row: SubagentRow, facts: string | null): string {
+  const { t } = useTranslation();
+  const count = buildChildCountLabel(t, useSubagentsOfRow(serverId, row));
+  return [count, facts].filter(Boolean).join(" · ");
+}
+
+function SubagentFacts({ rowId, text }: { rowId: string; text: string }) {
   if (!text) return null;
   return (
     <Text style={styles.rowFacts} numberOfLines={1} testID={`subagents-track-row-facts-${rowId}`}>

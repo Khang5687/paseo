@@ -7,7 +7,6 @@ import { I18nextProvider } from "react-i18next";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
 import { SettingsLeaveGuard } from "@/components/settings/unsaved-changes";
 import { ToastProvider } from "@/contexts/toast-context";
@@ -20,7 +19,17 @@ import ProjectSettingsScreen from "@/screens/project-settings-screen";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/session-store";
-import { createConnectedHostClient, createHostConnection } from "@/test/connected-host";
+import { dropSettingsEdit } from "@/settings-edits";
+import { createHostConnection } from "@/test/connected-host";
+import {
+  clearProjectSession,
+  createFakeClient,
+  PROJECT_ID,
+  REPO_ROOT,
+  SEEDED_PROJECT,
+  seedProjectSession,
+  SERVER_ID,
+} from "@/test/project-settings-host";
 import { seedSessionWorkspaces } from "@/test/seed-session";
 
 beforeEach(() => {
@@ -28,105 +37,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
 
-const SERVER_ID = "srv-project-settings";
-const PROJECT_ID = "prj-settings-1";
-const REPO_ROOT = "/repo/paseo";
 const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
-
-const SEEDED_PROJECT = {
-  projectId: PROJECT_ID,
-  projectKey: PROJECT_ID,
-  projectDisplayName: "paseo",
-  projectCustomName: null,
-  projectRootPath: REPO_ROOT,
-  projectKind: "git" as const,
-};
-
-function createFakeClient(options?: {
-  connection?: ReturnType<typeof createHostConnection>;
-  projectRemoveSupported?: boolean;
-  removeProjectImpl?: (projectId: string) => Promise<{ removedWorkspaceIds: string[] }>;
-}): {
-  connection: ReturnType<typeof createHostConnection>;
-  client: DaemonClient;
-  readProjectConfig: ReturnType<typeof vi.fn<DaemonClient["readProjectConfig"]>>;
-  removeProject: ReturnType<typeof vi.fn<DaemonClient["removeProject"]>>;
-  renameProject: ReturnType<typeof vi.fn<DaemonClient["renameProject"]>>;
-  writeProjectConfig: ReturnType<typeof vi.fn<DaemonClient["writeProjectConfig"]>>;
-} {
-  const connection = options?.connection ?? createHostConnection();
-  const removeProject = vi.fn<DaemonClient["removeProject"]>(
-    options?.removeProjectImpl ?? (async () => ({ removedWorkspaceIds: [] })),
-  );
-  const renameProject = vi.fn<DaemonClient["renameProject"]>(async (_projectId, customName) => ({
-    customName,
-  }));
-  const readProjectConfig = vi.fn<DaemonClient["readProjectConfig"]>(async () => ({
-    ok: true,
-    requestId: "req-1",
-    repoRoot: REPO_ROOT,
-    config: {},
-    revision: { mtimeMs: 1, size: 2 },
-  }));
-  const writeProjectConfig = vi.fn<DaemonClient["writeProjectConfig"]>(async (input) => ({
-    ok: true,
-    requestId: "write-1",
-    repoRoot: REPO_ROOT,
-    config: input.config,
-    revision: { mtimeMs: 2, size: 3 },
-  }));
-  const client = createConnectedHostClient({
-    serverId: SERVER_ID,
-    connection,
-    features: {
-      projectRemove: options?.projectRemoveSupported ?? true,
-    },
-    answers: {
-      listProjects: async () => ({
-        requestId: "projects",
-        projects: [SEEDED_PROJECT],
-        sync: { generation: "g", headSeq: 1, mode: "snapshot" as const, removals: [] },
-      }),
-      readProjectConfig,
-      writeProjectConfig,
-      renameProject,
-      removeProject,
-    },
-  });
-  return {
-    connection,
-    client,
-    readProjectConfig,
-    removeProject,
-    renameProject,
-    writeProjectConfig,
-  };
-}
-
-async function seedProjectSession(input: {
-  client: DaemonClient;
-  projectRemoveSupported?: boolean;
-}): Promise<void> {
-  const runtime = getHostRuntimeStore();
-  await runtime.upsertDirectConnection({
-    serverId: SERVER_ID,
-    endpoint: "127.0.0.1:1",
-    existingClient: input.client,
-  });
-  await expect.poll(() => runtime.getSnapshot(SERVER_ID)?.connectionStatus).toBe("online");
-  act(() => {
-    useSessionStore.getState().updateSessionServerInfo(SERVER_ID, {
-      serverId: SERVER_ID,
-      hostname: "localhost",
-      version: "0.23.0",
-      features: {
-        projectRemove: input.projectRemoveSupported ?? true,
-      },
-    });
-    runtime.acceptProjectSnapshot(SERVER_ID, SEEDED_PROJECT);
-    seedSessionWorkspaces(SERVER_ID, new Map(), [SEEDED_PROJECT]);
-  });
-}
 
 const Stack = createRealStack();
 
@@ -199,11 +110,8 @@ afterEach(async () => {
     act(() => entry.root.unmount());
     entry.container.remove();
   }
-  await getHostRuntimeStore().removeHost(SERVER_ID);
-  act(() => {
-    useSessionStore.getState().clearSession(SERVER_ID);
-  });
-  queryClient.clear();
+  await clearProjectSession();
+  dropSettingsEdit(`project-config::${SERVER_ID}::${REPO_ROOT}`);
 });
 
 async function mountProjectSettings(options?: {
@@ -793,11 +701,19 @@ describe("ProjectSettingsScreen remove project", () => {
     expect(getSaveButton().getAttribute("aria-disabled")).toBe("true");
     expect(getSetupInput().value).toBe("npm run offline-draft");
 
-    // Explicit Reload adopts the newer host revision and clears the stale callout.
+    // Explicit Reload asks first, then adopts the newer host revision and clears the stale callout.
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const reloadButton = container.querySelector<HTMLElement>(
       '[data-testid="stale-callout-action-0"]',
     );
     if (!reloadButton) throw new Error("Missing stale-callout reload button");
+    await act(async () => {
+      reloadButton.click();
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(getSetupInput().value).toBe("npm run offline-draft");
+
+    confirm.mockReturnValue(true);
     await act(async () => {
       reloadButton.click();
     });
@@ -910,6 +826,7 @@ describe("ProjectSettingsScreen remove project", () => {
       .not.toBeNull();
 
     // Reload fails with a transport error -> draft is NOT wiped and retryable error callout shows.
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     readProjectConfig.mockRejectedValueOnce(new Error("Connection timed out"));
     const reloadButton = container.querySelector<HTMLElement>(
       '[data-testid="stale-callout-action-0"]',

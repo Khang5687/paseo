@@ -1,0 +1,5 @@
+{
+  "pr": 566,
+  "title": "fix(app): keep SEND from bringing back an agent closed with /clear or /exit",
+  "tests": ["packages/app/src/control-board/reply-box.browser.test.tsx"]
+}

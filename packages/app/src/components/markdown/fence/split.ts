@@ -2,11 +2,20 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Definition, Root, RootContent } from "mdast";
 import type { ReactElement } from "react";
 import { endsInOpenFence } from "../streaming-stabilize";
-import { codeFencePhase, type CodeFenceRegistry } from "./registry";
+import { codeFencePhase, type CodeFence, type CodeFenceRegistry } from "./registry";
 
 export type CodeFenceSegment =
   | { kind: "markdown"; key: string; source: string }
   | { kind: "fence"; key: string; element: ReactElement };
+
+/** A fence no renderer draws, as its Markdown spells it. */
+export interface PlainFence extends CodeFence {
+  /** The info string after the language, or null. */
+  meta: string | null;
+}
+
+/** Draws a fence no renderer took, or returns null to leave it in its Markdown fragment. */
+export type DrawPlainFence = (fence: PlainFence) => ReactElement | null;
 
 function escapePattern(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -27,16 +36,21 @@ function serializeDefinition(node: Definition): string {
 }
 
 /**
- * Splits Markdown around the fences a renderer draws, for engines that cannot replace a code block
- * themselves. Every other fence stays inside its Markdown fragment.
+ * Splits Markdown around the fences a renderer or `drawPlainFence` draws, for engines that cannot
+ * replace a code block themselves. Every other fence stays inside its Markdown fragment.
  */
 export function splitCodeFences(
   markdown: string,
-  { registry, streaming }: { registry: CodeFenceRegistry; streaming: boolean },
+  {
+    registry,
+    streaming,
+    drawPlainFence = null,
+  }: { registry: CodeFenceRegistry; streaming: boolean; drawPlainFence?: DrawPlainFence | null },
   parse: (source: string) => Root = fromMarkdown,
 ): CodeFenceSegment[] {
   const whole: CodeFenceSegment[] = [{ kind: "markdown", key: "markdown:start", source: markdown }];
-  if (!opensFenceIn(markdown, registry.languages())) return whole;
+  const mayHavePlainFence = drawPlainFence !== null && /```|~~~/.test(markdown);
+  if (!mayHavePlainFence && !opensFenceIn(markdown, registry.languages())) return whole;
 
   const segments: CodeFenceSegment[] = [];
   const definitions = new Map<string, Definition>();
@@ -66,11 +80,13 @@ export function splitCodeFences(
     }
     const ordinal = String(codeBlocks++);
     const end = node.position!.end.offset!;
-    const element = registry.render({
+    const fence = {
       code: node.value,
       language: node.lang ?? "",
       phase: codeFencePhase({ inOpenFence, endsDocument: end >= contentEnd }),
-    });
+    };
+    const element =
+      registry.render(fence) ?? drawPlainFence?.({ ...fence, meta: node.meta ?? null });
     if (!element) return;
     pushMarkdown(node.position!.start.offset!);
     segments.push({ kind: "fence", key: `fence:${ordinal}`, element });

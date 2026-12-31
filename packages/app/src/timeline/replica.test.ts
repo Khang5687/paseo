@@ -14,7 +14,7 @@ import {
   type ReplicaSqliteConnection,
   type SqliteValue,
 } from "@/runtime/replica-cache/row-store-sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type {
   AgentSnapshotPayload,
@@ -33,11 +33,17 @@ import {
   selectAgentTurnPresentation,
   selectLoadedTimelineEnd,
   useSessionStore,
+  useSessionStreamStore,
 } from "@/stores/session-store";
 import { useCreateFlowStore, type PendingCreateAttempt } from "@/stores/create-flow-store";
+import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import type { StreamItem } from "@/types/stream";
-import type { AgentStreamReducerEvent } from "./session-stream-reducers";
+import { announcedNews } from "./news";
+import {
+  OFF_SCREEN_STREAM_FLUSH_DELAY_MS,
+  type AgentStreamReducerEvent,
+} from "./session-stream-reducers";
 import {
   planTimelineTailFetch,
   type ProjectedTimelineForwardFetchPlan,
@@ -124,6 +130,7 @@ function createOwner(
   observe?: ViewedTimelineOwnerPorts["observe"],
   checksFreshness = false,
   afterPaint?: AfterPaintScheduler,
+  whenRevealed?: ViewedTimelineOwnerPorts["whenRevealed"],
 ): ViewedTimelineOwner {
   return createTestTimelineOwner({
     serverId: SERVER_ID,
@@ -133,6 +140,7 @@ function createOwner(
     observe,
     canCheckFreshness: () => checksFreshness,
     afterPaint,
+    whenRevealed,
   });
 }
 
@@ -295,6 +303,7 @@ describe("viewed timeline persistence", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
+      liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
         afterPaint: afterPaintScheduler,
@@ -850,6 +859,167 @@ describe("viewed timeline persistence", () => {
     owner.dispose();
   });
 
+  describe("a chat read ahead", () => {
+    const reply = (seq: number, text: string) =>
+      ({
+        provider: "codex",
+        item: { type: "assistant_message", text, messageId: `reply-${seq}` },
+        timestamp: `2026-08-26T10:00:0${seq}.000Z`,
+        seqStart: seq,
+        seqEnd: seq,
+        sourceSeqRanges: [{ startSeq: seq, endSeq: seq }],
+        collapsed: [],
+      }) as TimelineResponsePayload["entries"][number];
+    const page = (
+      direction: "after" | "tail",
+      entries: TimelineResponsePayload["entries"],
+      hasNewer = false,
+    ) =>
+      projectedPage({
+        direction,
+        epoch: "epoch-1",
+        startSeq: entries[0].seqStart,
+        endSeq: entries.at(-1)!.seqEnd,
+        maxSeq: 9,
+        hasNewer,
+        entries,
+      });
+
+    /** An owner over a cache, and a host that answers with the given pages in turn. */
+    function reader(answers: TimelineResponsePayload[], stored?: CachedTimeline) {
+      useSessionStore.getState().initializeSession(SERVER_ID, null);
+      const saved: CachedTimeline[] = stored ? [stored] : [];
+      const asked: unknown[] = [];
+      const owner = createOwner({
+        readTimeline: async () => saved.at(-1),
+        readTimelineSync: () => saved.at(-1) ?? null,
+        commitTimeline: (_serverId, _agentId, timeline) => saved.push(timeline),
+      });
+      const readAhead = (onAnswer: () => void = () => undefined) =>
+        owner.readAhead(AGENT_ID, async (request) => {
+          asked.push(request.direction === "after" ? request.cursor.seq : "tail");
+          onAnswer();
+          return answers.shift()!;
+        });
+      const savedTexts = () =>
+        saved.at(-1)?.items.flatMap((entry) => ("text" in entry ? [entry.text] : []));
+      const open = () => {
+        owner.replaceVisibleAgentIds("workspace", [AGENT_ID]);
+        applySynced(AGENT_ID, 5);
+      };
+      return { owner, asked, saved, readAhead, savedTexts, open };
+    }
+
+    it("saves the last page of a new chat, then only what came after it, and shows neither", async () => {
+      const chat = reader([
+        page("tail", [reply(2, "Working.")]),
+        page("after", [reply(3, "Done.")]),
+      ]);
+
+      await chat.readAhead();
+      expect(chat.savedTexts()).toEqual(["Working."]);
+      expect(chat.saved.at(-1)).toMatchObject({
+        range: { startSeq: 2, endSeq: 2 },
+        hasOlder: true,
+      });
+
+      await chat.readAhead();
+      expect(chat.asked).toEqual(["tail", 2]);
+      expect(chat.savedTexts()).toEqual(["Working.", "Done."]);
+      expect(chat.saved.at(-1)).toMatchObject({
+        range: { startSeq: 2, endSeq: 3 },
+        hasOlder: true,
+      });
+      expect(shownAssistantTexts()).toEqual([]);
+      chat.owner.dispose();
+    });
+
+    it("saves the open turn of a chat that asks, so it does not look finished", async () => {
+      const chat = reader([page("tail", [reply(2, "May I?")])]);
+      const agent = normalizeAgentSnapshot(agentPayload(AGENT_ID), SERVER_ID);
+      const turn = {
+        phase: "open" as const,
+        turnId: "turn-1",
+        startedAt: new Date("2026-08-26T09:59:00.000Z"),
+        cancellationRequestId: null,
+      };
+      useSessionStore.getState().setAgents(SERVER_ID, new Map([[AGENT_ID, { ...agent, turn }]]));
+
+      await chat.readAhead();
+      expect(chat.saved.at(-1)?.unsettledTurn).toEqual({
+        turnId: turn.turnId,
+        startedAt: turn.startedAt,
+      });
+      chat.owner.dispose();
+    });
+
+    it("leaves a chat in memory alone when it is opened, or gets rows, during the read", async () => {
+      const chat = reader([
+        page("after", [reply(3, "Read ahead.")]),
+        page("after", [reply(3, "Read ahead.")]),
+      ]);
+      chat.owner.applyTimelineResponse(page("tail", [reply(2, "Old.")]));
+
+      const opens = () => chat.owner.replaceVisibleAgentIds("workspace", [AGENT_ID]);
+      await chat.readAhead(opens);
+      expect(shownAssistantTexts()).toEqual(["Old."]);
+
+      chat.owner.replaceVisibleAgentIds("workspace", []);
+      const getsRows = () =>
+        void chat.owner.applyTimelineResponse(page("after", [reply(3, "Live.")]));
+      await chat.readAhead(getsRows);
+      expect(shownAssistantTexts()).toEqual(["Old.", "Live."]);
+      expect(chat.asked).toEqual([2, 2]);
+      chat.owner.dispose();
+    });
+
+    it("keeps what is saved when the answer is empty", async () => {
+      const empty = { ...page("tail", [reply(2, "Gone.")]), entries: [] };
+      const chat = reader([empty]);
+
+      await chat.readAhead();
+      expect(chat.saved).toEqual([]);
+      chat.owner.dispose();
+    });
+
+    it("takes the last page when too much is new", async () => {
+      const chat = reader([
+        page("tail", [reply(2, "Old.")]),
+        page("after", [reply(3, "Next.")], true),
+        page("tail", [reply(8, "Latest.")]),
+      ]);
+
+      await chat.readAhead();
+      await chat.readAhead();
+      expect(chat.asked).toEqual(["tail", 2, "tail"]);
+      expect(chat.savedTexts()).toEqual(["Latest."]);
+      chat.owner.dispose();
+    });
+
+    it("brings a chat opened before up to date in memory", async () => {
+      const chat = reader([page("after", [reply(3, "News.")])]);
+      chat.owner.applyTimelineResponse(page("tail", [reply(2, "Old.")]));
+      expect(shownAssistantTexts()).toEqual(["Old."]);
+
+      await chat.readAhead();
+      expect(chat.asked).toEqual([2]);
+      expect(shownAssistantTexts()).toEqual(["Old.", "News."]);
+      chat.owner.dispose();
+    });
+
+    it("drops the answer when the chat is opened meanwhile, and asks nothing while it is open", async () => {
+      const chat = reader([page("tail", [reply(2, "Late.")])]);
+
+      await chat.readAhead(chat.open);
+      const commits = chat.saved.length;
+      await chat.readAhead();
+      expect(chat.asked).toEqual(["tail"]);
+      expect(chat.saved).toHaveLength(commits);
+      expect(chat.savedTexts() ?? []).not.toContain("Late.");
+      chat.owner.dispose();
+    });
+  });
+
   it("applies and persists authoritative pages inside the owner", () => {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     const keys: string[] = [];
@@ -1109,6 +1279,32 @@ describe("conversation rewind through the owner", () => {
     });
     expect(viewed()).toEqual(["C"]);
     expect(outcome).toBe("stale");
+    owner.dispose();
+  });
+
+  it("refuses a page read ahead once the chat has grown, and takes it before that", () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    const owner = createOwner({ readTimeline: async () => undefined, commitTimeline: () => {} });
+    loadTheEndOfB(owner);
+    const pageReadAhead = { ...pageServedBeforeTheRewind, mergeWindow: true };
+    owner.applyStreamEvent(AGENT_ID, {
+      event: {
+        type: "timeline",
+        provider: "codex",
+        item: { type: "user_message", text: "C", messageId: "c" },
+      } as AgentStreamEventPayload,
+      seq: 6,
+      epoch: "epoch-1",
+      timestamp: new Date("2026-08-26T10:00:06.000Z"),
+    });
+    owner.flushStreamAgent(AGENT_ID);
+
+    expect(owner.applyTimelineResponse(pageReadAhead, { readAhead: true })).toBe("stale");
+    expect(viewed()).toEqual(["more of B", "C"]);
+
+    const servedNow = { ...pageReadAhead, window: { minSeq: 1, maxSeq: 6, nextSeq: 7 } };
+    expect(owner.applyTimelineResponse(servedNow, { readAhead: true })).toBe("applied");
+    expect(viewed()).toContain("reply A");
     owner.dispose();
   });
 
@@ -1426,7 +1622,7 @@ describe("the turn footer changes together with its messages", () => {
     const commits: { footer: Footer; replies: string[] }[] = [
       { footer: footer(), replies: replies() },
     ];
-    const stop = useSessionStore.subscribe(() => {
+    const stop = useSessionStreamStore.subscribe(() => {
       commits.push({ footer: footer(), replies: replies() });
     });
     return { commits, stop };
@@ -1627,6 +1823,7 @@ describe("the turn footer changes together with its messages", () => {
       isCancelling: false,
       startedAt: OPEN_TURN.startedAt,
       turnId: "turn-1",
+      isAwaitingMessages: true,
     });
     owner.dispose();
   });
@@ -1674,7 +1871,7 @@ describe("the turn footer changes together with its messages", () => {
   type Answer = "current" | "behind";
 
   // A chat whose subscribes wait for the test to answer them, and whose fetches are recorded.
-  function createCheckedChat(cachedReply: string | null) {
+  function createCheckedChat(cachedReply: string | null, options = { waitsForScreen: false }) {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     useSessionStore.getState().applyAgentTimelineResponseState(SERVER_ID, AGENT_ID, {
       items: cachedReply ? [item("reply-1", cachedReply, 4)] : [],
@@ -1688,6 +1885,13 @@ describe("the turn footer changes together with its messages", () => {
     const unanswered: ((answer: Answer, beforeAnswer?: () => void) => void)[] = [];
     let fetches = 0;
     let finishFetch = () => {};
+    let showScreen = () => {};
+    const whenRevealed = (work: () => void) => {
+      showScreen = work;
+      return () => {
+        showScreen = () => {};
+      };
+    };
     const owner = createOwner(
       { readTimeline: async () => undefined, commitTimeline: () => undefined },
       undefined,
@@ -1708,6 +1912,8 @@ describe("the turn footer changes together with its messages", () => {
         release: async () => undefined,
       }),
       true,
+      undefined,
+      options.waitsForScreen ? whenRevealed : undefined,
     );
     const answer = async (value: Answer, beforeAnswer?: () => void) => {
       await expect.poll(() => unanswered.length).toBeGreaterThan(0);
@@ -1719,7 +1925,14 @@ describe("the turn footer changes together with its messages", () => {
       await answer("current");
       await expect.poll(() => owner.getAgentTimelineStatus(AGENT_ID)).toBe("ready");
     };
-    return { owner, answer, open, fetchCount: () => fetches, finishFetch: () => finishFetch() };
+    return {
+      owner,
+      answer,
+      open,
+      showScreen: () => showScreen(),
+      fetchCount: () => fetches,
+      finishFetch: () => finishFetch(),
+    };
   }
 
   function leaveAndReturn(owner: ViewedTimelineOwner, way: "reconnect" | "foreground"): void {
@@ -1762,6 +1975,60 @@ describe("the turn footer changes together with its messages", () => {
       chat.owner.dispose();
     },
   );
+
+  it("a row that comes while the answer waits for the chat to be on screen is drawn after it", async () => {
+    const chat = createCheckedChat("Half", { waitsForScreen: true });
+    agentIsRunning();
+    chat.owner.setConnected(true);
+    chat.owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+    await chat.answer("current");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("checking");
+
+    const reply = (text: string, seq: number) => {
+      chat.owner.applyStreamEvent(AGENT_ID, {
+        event: {
+          type: "timeline",
+          provider: "claude",
+          turnId: OPEN_TURN.turnId,
+          item: { type: "assistant_message", text, messageId: "reply-1" },
+        },
+        seq,
+        epoch: "epoch-1",
+        timestamp: new Date("2026-08-26T10:00:01.000Z"),
+      });
+      chat.owner.flushStreamAgent(AGENT_ID);
+    };
+    reply(" five", 5);
+    // A chat in two subscriptions gets a row twice.
+    reply(" six", 6);
+    reply(" six", 6);
+    expect(chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("ready");
+    expect(replies().join("")).toBe("Half five six");
+
+    chat.showScreen();
+    reply(" seven", 7);
+    expect(replies().join("")).toBe("Half five six seven");
+    expect(chat.fetchCount()).toBe(0);
+    chat.owner.dispose();
+  });
+
+  it("a notification's chat asks for its news at once, and only that one time", async () => {
+    const chat = createCheckedChat("Done.");
+    idleSnapshotArrives();
+    announcedNews.add(SERVER_ID, AGENT_ID);
+    chat.owner.setConnected(true);
+    chat.owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+    await expect.poll(() => chat.fetchCount()).toBe(1);
+    chat.finishFetch();
+    await expect.poll(() => chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("ready");
+
+    leaveAndReturn(chat.owner, "reconnect");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(chat.fetchCount()).toBe(1);
+    expect(chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("reattaching");
+    chat.owner.dispose();
+  });
 
   it("freshness check: an idle row carried by the current answer settles the footer in the same step", async () => {
     const chat = createCheckedChat("Done.");
@@ -2097,6 +2364,7 @@ describe("create handoff lifetime", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
+      liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
         afterPaint: afterPaintScheduler,
@@ -2236,6 +2504,7 @@ function openChat(
   const owner = createViewedTimelineOwner({
     serverId: SERVER_ID,
     replica,
+    liveScope: "opened",
     replaceDemandedAgentIds: () => undefined,
     applyTurnLiveness: () => undefined,
     ports: {
@@ -2987,6 +3256,7 @@ describe("timeline memory lifetime", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
+      liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
         afterPaint: afterPaintScheduler,
@@ -3098,6 +3368,123 @@ describe("timeline memory lifetime", () => {
     expect(timelineStatus(ACTIVE)).toBe("synced");
     expect(timelineStatus(OTHER)).toBe("synced");
     expect(host.fetches).toEqual([ACTIVE, OTHER]);
+  });
+
+  describe("rows of a chat that is not on screen", () => {
+    function say(owner: ViewedTimelineOwner, agentId: string, text: string, seq: number) {
+      owner.applyStreamEvent(agentId, {
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: { type: "assistant_message", text, messageId: "reply" },
+        },
+        seq,
+        epoch: "epoch-1",
+        timestamp: new Date("2026-08-26T10:01:00.000Z"),
+      });
+    }
+
+    function rowsOf(agentId: string): StreamItem[] {
+      const session = useSessionStore.getState().sessions[SERVER_ID];
+      return [
+        ...(session?.agentStreamTail.get(agentId) ?? []),
+        ...(session?.agentStreamHead.get(agentId) ?? []),
+      ];
+    }
+
+    const textOf = (row: StreamItem) => ("text" in row ? row.text : row.kind);
+
+    function liveText(agentId: string): string {
+      return rowsOf(agentId)
+        .flatMap((entry) => (entry.kind === "assistant_message" ? [entry.text] : []))
+        .join("|");
+    }
+
+    async function openTwoChats() {
+      const host = openHost([ACTIVE, OTHER]);
+      host.owner.setActive(true);
+      host.view([OTHER]);
+      await expect.poll(() => timelineStatus(OTHER)).toBe("synced");
+      host.view([ACTIVE]);
+      await expect.poll(() => timelineStatus(ACTIVE)).toBe("synced");
+      vi.useFakeTimers();
+      return host;
+    }
+
+    afterEach(() => vi.useRealTimers());
+
+    it("wait for each other while another chat keeps writing", async () => {
+      const host = await openTwoChats();
+      say(host.owner, OTHER, "one", 2);
+      say(host.owner, ACTIVE, "seen", 2);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(liveText(ACTIVE)).toContain("seen");
+      say(host.owner, OTHER, " two", 3);
+      say(host.owner, ACTIVE, " more", 3);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}`);
+
+      await vi.advanceTimersByTimeAsync(OFF_SCREEN_STREAM_FLUSH_DELAY_MS);
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}|one two`);
+    });
+
+    it("are there at once when the chat comes on screen", async () => {
+      const host = await openTwoChats();
+      say(host.owner, OTHER, "news", 2);
+      host.view([OTHER]);
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}|news`);
+    });
+
+    it("are there at once when the app comes back", async () => {
+      const host = await openTwoChats();
+      host.owner.setActive(false);
+      say(host.owner, ACTIVE, "news", 2);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(liveText(ACTIVE)).toBe(`history of ${ACTIVE}`);
+      host.hold(ACTIVE);
+      host.owner.setActive(true);
+      expect(liveText(ACTIVE)).toBe(`history of ${ACTIVE}|news`);
+    });
+
+    it("are committed when the link drops, so the next one asks for no row twice", async () => {
+      const host = await openTwoChats();
+      say(host.owner, OTHER, "news", 2);
+      host.owner.setConnected(false);
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}|news`);
+    });
+
+    it("are committed when the turn ends", async () => {
+      const host = await openTwoChats();
+      say(host.owner, OTHER, "answer", 2);
+      host.owner.applyStreamEvent(OTHER, {
+        event: { type: "turn_completed", provider: "codex" },
+        seq: undefined,
+        epoch: undefined,
+        timestamp: new Date("2026-08-26T10:02:00.000Z"),
+      });
+      expect(liveText(OTHER)).toBe(`history of ${OTHER}|answer`);
+    });
+
+    it("are committed when the chat leaves the screen before its next frame", async () => {
+      const host = await openTwoChats();
+      say(host.owner, ACTIVE, "late", 2);
+      host.view([OTHER]);
+      expect(liveText(ACTIVE)).toBe(`history of ${ACTIVE}|late`);
+    });
+
+    it("stay above a message sent to the chat from elsewhere", async () => {
+      const host = await openTwoChats();
+      useSessionStore.getState().setViewedTimelineSync(SERVER_ID, host.owner);
+      say(host.owner, OTHER, "before", 2);
+      createMessageSubmissionWriter(SERVER_ID).begin(OTHER, {
+        kind: "user_message",
+        id: "sent",
+        clientMessageId: "sent",
+        text: "my words",
+        timestamp: new Date("2026-08-26T10:03:00.000Z"),
+      });
+      expect(rowsOf(OTHER).map(textOf)).toEqual([`history of ${OTHER}`, "before", "my words"]);
+    });
   });
 
   it("releases a hidden chat's timeline when its agent is archived", async () => {

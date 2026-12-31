@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { View, type ViewStyle } from "react-native";
+import { useYieldEdge } from "@/components/resize-handle/yield-edge";
 import { suspendBrowserSurfacePointerEvents } from "@/desktop/browser/resident-webviews";
 import { useDragEscapeOverlay } from "../escape-overlay";
 import {
@@ -136,6 +137,7 @@ const TEXT_INPUT_DESCENDANT_SELECTOR =
   "input, textarea, select, [contenteditable='true'], [contenteditable='']";
 
 const INTERACTIVE_DESCENDANT_SELECTOR = `${TEXT_INPUT_DESCENDANT_SELECTOR}, button`;
+const PRESSABLE_DESCENDANT_SELECTOR = "button, [role='tab']";
 const DRAG_IGNORED_DESCENDANT_SELECTOR = "[data-dnd-ignore='true']";
 
 function matchesDescendantSelector(
@@ -173,8 +175,8 @@ export function isInteractiveHandleDescendant(
   );
 }
 
-function isButtonDescendant(hostEl: Element, target: EventTarget | null): boolean {
-  return matchesDescendantSelector(hostEl, target, "button");
+function isPressableDescendant(hostEl: Element, target: EventTarget | null): boolean {
+  return matchesDescendantSelector(hostEl, target, PRESSABLE_DESCENDANT_SELECTOR);
 }
 
 function useWebKeyboardBinding(
@@ -198,13 +200,13 @@ function useWebKeyboardBinding(
     const onKeyDown = (e: KeyboardEvent) => {
       const kb = keyboardRef.current;
       if (!kb || ignoreTarget(el, e.target)) return;
-      // On non-handle rows (such as a tab chip button), Enter activates the button until lifted;
+      // On non-handle rows (such as a tab chip), Enter presses the chip until lifted;
       // Space lifts the item, and once lifted Enter or Space commits the drop.
       if (
         !liftButtonOnEnter &&
         e.key === "Enter" &&
         !kb.isLifted?.() &&
-        isButtonDescendant(el, e.target)
+        isPressableDescendant(el, e.target)
       ) {
         return;
       }
@@ -258,6 +260,11 @@ export function PointerDriverHost(props: PointerDriverHostProps): ReactElement {
   } = props;
   const ref = useRef<View>(null);
   const detachRef = useRef<(() => void) | null>(null);
+  const yieldEdge = useYieldEdge();
+  const yieldEdgeRef = useRef(yieldEdge);
+  useLayoutEffect(() => {
+    yieldEdgeRef.current = yieldEdge;
+  }, [yieldEdge]);
   const preserveActiveRef = useRef(preserveActiveOnUnmount);
   useLayoutEffect(() => {
     preserveActiveRef.current = preserveActiveOnUnmount;
@@ -267,6 +274,7 @@ export function PointerDriverHost(props: PointerDriverHostProps): ReactElement {
       session,
       {
         capturePointer: (pid) => {
+          yieldEdgeRef.current();
           const el = ref.current;
           if (!isEl(el) || typeof el.setPointerCapture !== "function") return () => {};
           try {

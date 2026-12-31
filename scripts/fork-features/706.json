@@ -1,0 +1,5 @@
+{
+  "pr": 706,
+  "title": "feat(server): log what held the event loop at each long stop",
+  "tests": ["packages/server/src/server/stop-recorder.test.ts"]
+}

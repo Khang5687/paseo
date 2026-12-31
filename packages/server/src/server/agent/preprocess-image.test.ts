@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import photon from "@silvia-odwyer/photon-node";
+import { measureMainThreadWork } from "../../test-utils/main-thread-work.js";
 import {
   preprocessImage,
   preprocessImages,
@@ -415,6 +416,28 @@ describe("resource ceilings", () => {
     });
 
     expect(decode(result.data).width).toBe(MAX_IMAGE_DIMENSION);
+  });
+
+  test("leaves the daemon thread free while it clamps", async () => {
+    const image = { data: makePng(4864, 2524, "noise"), mimeType: "image/png" };
+    await preprocessImage({ image });
+
+    const { result, blockingMs } = await measureMainThreadWork("clamp", () =>
+      preprocessImage({ image }),
+    );
+
+    expect(decode(result.data).width).toBeLessThanOrEqual(MAX_IMAGE_DIMENSION);
+    expect(blockingMs).toBeLessThan(200);
+  });
+
+  test("gives up on a picture that takes too long and goes on with the next one", async () => {
+    const images = [{ data: makePng(4864, 2524, "noise"), mimeType: "image/png" }];
+
+    const stuck = preprocessImages({ images, limits: { timeoutMs: 1 } });
+    const next = preprocessImages({ images });
+
+    await expect(stuck).rejects.toBeInstanceOf(ImageDecodeError);
+    expect(await next).toHaveLength(1);
   });
 
   test("exposes a byte ceiling below the 5MB provider limit", () => {

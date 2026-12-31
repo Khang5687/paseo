@@ -37,4 +37,20 @@ object TestAstFactory {
       attributes = mapOf("isTask" to "true", "taskChecked" to checked.toString()),
       children = children.toList(),
     )
+
+  /** A table whose first row is its head; each row is its cells. */
+  fun table(vararg rows: List<MarkdownASTNode>): MarkdownASTNode {
+    fun row(
+      cells: List<MarkdownASTNode>,
+      type: NodeType,
+    ) = MarkdownASTNode(NodeType.TableRow, children = cells.map { MarkdownASTNode(type, children = listOf(it)) })
+    return MarkdownASTNode(
+      NodeType.Table,
+      children =
+        listOf(
+          MarkdownASTNode(NodeType.TableHead, children = listOf(row(rows.first(), NodeType.TableHeaderCell))),
+          MarkdownASTNode(NodeType.TableBody, children = rows.drop(1).map { row(it, NodeType.TableCell) }),
+        ),
+    )
+  }
 }

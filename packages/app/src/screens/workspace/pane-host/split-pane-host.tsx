@@ -42,6 +42,8 @@ export interface SplitPaneHostProps {
    * place of its tab rail; above a split it carries workspace controls only.
    */
   renderCompactHeader: (paneTabs: WorkspaceCompactHeaderTabs | null) => ReactNode;
+  /** Shown below the header in place of the tab rail and panels while the tabs are not known. */
+  placeholder: ReactNode;
   /** The exact width of the pane. */
   availableWidth: number;
   maximized: boolean;
@@ -73,6 +75,7 @@ export function SplitPaneHost({
   ownsWorkspaceHeader,
   renderMainHeader,
   renderCompactHeader,
+  placeholder,
   availableWidth,
   maximized,
   canMaximize,
@@ -114,6 +117,8 @@ export function SplitPaneHost({
     () => onToggleMaximized(paneId),
     [onToggleMaximized, paneId],
   );
+  // A split before the tabs are known would store a layout that the host's chats are missing from.
+  const canSplit = !focusModeEnabled && !placeholder;
   const compactHeaderActions = useMemo(
     () => ({
       ...(compact
@@ -121,8 +126,8 @@ export function SplitPaneHost({
         : {
             pane: {
               id: paneId,
-              splitRight: focusModeEnabled ? undefined : handleSplitRight,
-              splitDown: focusModeEnabled ? undefined : handleSplitDown,
+              splitRight: canSplit ? handleSplitRight : undefined,
+              splitDown: canSplit ? handleSplitDown : undefined,
               toggleMaximized: canMaximize ? handleToggleMaximized : undefined,
               maximized,
             },
@@ -134,7 +139,7 @@ export function SplitPaneHost({
     [
       compact,
       paneId,
-      focusModeEnabled,
+      canSplit,
       handleSplitRight,
       handleSplitDown,
       canMaximize,
@@ -172,41 +177,47 @@ export function SplitPaneHost({
         {compact && hideCompactHeader ? null : (
           <AdaptiveWorkspaceChrome compactHeader={compactHeader}>
             {ownsWorkspaceHeader ? renderMainHeader() : null}
-            <WindowChromeRegion corners={focusModeEnabled ? "both" : "none"}>
-              <TitlebarDragSurface style={styles.paneTabsDragSurface}>
-                <WindowChromeSafeArea placement="inline" style={styles.paneTabs}>
-                  <WorkspaceTabs
-                    paneId={paneId}
-                    isFocused={isFocused && isWorkspaceFocused}
-                    tabs={paneTabs}
-                    activeTabId={activeTabDescriptor?.tabId ?? null}
-                    showPaneSplitActions={!focusModeEnabled}
-                    showPaneMaximizeAction={canMaximize}
-                    paneMaximized={maximized}
-                    onTogglePaneMaximized={handleToggleMaximized}
-                    onSplitRight={handleSplitRight}
-                    onSplitDown={handleSplitDown}
-                    focusModeEnabled={focusModeEnabled}
-                    availableWidth={availableWidth}
-                  />
-                </WindowChromeSafeArea>
-              </TitlebarDragSurface>
-            </WindowChromeRegion>
+            {placeholder ? null : (
+              <WindowChromeRegion corners={focusModeEnabled ? "both" : "none"}>
+                <TitlebarDragSurface style={styles.paneTabsDragSurface}>
+                  <WindowChromeSafeArea placement="inline" style={styles.paneTabs}>
+                    <WorkspaceTabs
+                      paneId={paneId}
+                      isFocused={isFocused && isWorkspaceFocused}
+                      tabs={paneTabs}
+                      activeTabId={activeTabDescriptor?.tabId ?? null}
+                      showPaneSplitActions={!focusModeEnabled}
+                      showPaneMaximizeAction={canMaximize}
+                      paneMaximized={maximized}
+                      onTogglePaneMaximized={handleToggleMaximized}
+                      onSplitRight={handleSplitRight}
+                      onSplitDown={handleSplitDown}
+                      focusModeEnabled={focusModeEnabled}
+                      availableWidth={availableWidth}
+                    />
+                  </WindowChromeSafeArea>
+                </TitlebarDragSurface>
+              </WindowChromeRegion>
+            )}
           </AdaptiveWorkspaceChrome>
         )}
 
         <View style={styles.paneContent}>
-          <WorkspacePanelHost
-            paneId={paneId}
-            tabs={paneTabs}
-            activeTabId={activeTabDescriptor?.tabId ?? null}
-            workspace={workspace}
-            isWorkspaceFocused={isWorkspaceFocused}
-            isPaneFocused={isFocused}
-            onFocusPane={stableOnFocusPane}
-            host="main"
-          />
-          <SplitDropZone paneId={paneId} />
+          {placeholder ?? (
+            <>
+              <WorkspacePanelHost
+                paneId={paneId}
+                tabs={paneTabs}
+                activeTabId={activeTabDescriptor?.tabId ?? null}
+                workspace={workspace}
+                isWorkspaceFocused={isWorkspaceFocused}
+                isPaneFocused={isFocused}
+                onFocusPane={stableOnFocusPane}
+                host="main"
+              />
+              <SplitDropZone paneId={paneId} />
+            </>
+          )}
         </View>
       </WorkspacePaneSurface>
     </RenderProfile>

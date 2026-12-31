@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   sliceProjectedRowsAfter,
   sliceProjectedRowsBefore,
@@ -10,6 +10,7 @@ import type { ProviderSubagentDescriptor } from "../provider-subagents/store.js"
 import type { DaemonDatabase, ReadSql, WriteSql } from "../../database/index.js";
 import { MemoryTimelineBackend } from "./internal/memory-backend.js";
 import {
+  CHANGED_MESSAGES_SQL,
   FIND_DELIVERED_PROMPTS_SQL,
   FIND_DELIVERED_TOOL_CALLS_SQL,
   FIND_LAST_PROMPT_SQL,
@@ -18,9 +19,13 @@ import {
   ROWS_AFTER_UNBOUNDED_SQL,
   ROWS_BEFORE_SQL,
   ROWS_BEFORE_UNBOUNDED_SQL,
+  readTimelineMessageHead,
+  readTimelineMessageHeads,
+  readTimelineMessages,
   SqliteTimelineBackend,
 } from "./internal/sqlite-backend.js";
 import { nextTestDatabasePath } from "../../test-utils/test-database-path.js";
+import { turnsUntil } from "../../test-utils/turns-until.js";
 import {
   DeferredTimelineBackend,
   openTestTimelineDatabase,
@@ -113,6 +118,10 @@ class CountingDatabase implements DaemonDatabase {
     return this.inner.read((sql) => fn(this.counting(sql)));
   }
 
+  flush(): void {
+    this.inner.flush();
+  }
+
   close(): void {
     this.inner.close();
   }
@@ -148,13 +157,113 @@ class CountingDatabase implements DaemonDatabase {
   }
 }
 
+describe("importing a long history", () => {
+  /** Tools that run and end, streamed replies, and a provider switch between two reused call ids. */
+  const history = Array.from({ length: 200 }, (_, index): TimelineEntry[] => [
+    entry({ type: "user_message", text: `ask ${index}`, messageId: `p${index}` }),
+    entry(tool(`call-${index % 150}`, "running")),
+    entry({ type: "assistant_message", text: "a", messageId: `m${index}` }),
+    entry(tool(`call-${index % 150}`, "completed", `done ${index}`)),
+    entry({ type: "assistant_message", text: "b", messageId: `n${index}` }),
+    entry({ type: "assistant_message", text: "c", messageId: `n${index}` }),
+  ]).flat();
+  history.splice(
+    600,
+    0,
+    entry({
+      type: "provider_switch",
+      fromProvider: "claude",
+      toProvider: "omp",
+      fromSessionId: null,
+      toSessionId: null,
+      context: { includedItems: 1, truncated: false, charCount: 1, budgetChars: 100 },
+    }),
+  );
+
+  /** Each look at the clock finds a millisecond gone, so a slice ends after a few entries. */
+  function countTime(): void {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now++);
+  }
+
+  function withoutIdentity(tables: Record<string, unknown[]>): Record<string, unknown[]> {
+    const scopes = tables.timeline_scopes as { epoch: string }[];
+    for (const record of scopes) record.epoch = "e";
+    return tables;
+  }
+
+  it("lets other work run and stores what one commit would", async () => {
+    const whole = openTestTimelineDatabase();
+    new SqliteTimelineBackend(whole).create(scope, { epoch: "e", entries: history });
+
+    const database = openTestTimelineDatabase();
+    const timeline = createStoredAgentTimeline(database);
+    countTime();
+    const headsMeanwhile: number[] = [];
+    const imported = timeline.importHistory(scope, history);
+    const turns = await turnsUntil(imported, () => {
+      headsMeanwhile.push(database.read(readTimelineMessageHeads).length);
+    });
+    vi.restoreAllMocks();
+
+    expect(turns).toBeGreaterThan(100);
+    // A reader that follows every chat must not take the unfinished history for one.
+    expect(Math.max(...headsMeanwhile)).toBe(0);
+    expect(await imported).toMatchObject({ kind: "imported", head: { seq: history.length } });
+    expect(withoutIdentity(dumpTables(database))).toEqual(withoutIdentity(dumpTables(whole)));
+  });
+
+  it("lets other work run when the history stays in memory", async () => {
+    const timeline = createStoredAgentTimeline(openTestTimelineDatabase());
+    countTime();
+    const imported = timeline.importHistory(scope, history, { inMemory: true });
+    const turns = await turnsUntil(imported);
+    vi.restoreAllMocks();
+
+    expect(turns).toBeGreaterThan(50);
+    await imported;
+    const whole = new MemoryTimelineBackend();
+    whole.create(scope, { epoch: "e", entries: history });
+    const rows = await readAllTimelineRows(timeline, scope);
+    expect(rows).toEqual(readAllBackendRows(whole, scope));
+  });
+
+  it("leaves nothing of an import that fails or that a stopped daemon left behind", async () => {
+    const database = openTestTimelineDatabase();
+    const empty = dumpTables(database);
+    const failing = new CountingDatabase(database);
+    let writes = 0;
+    failing.write = (fn) => {
+      if (++writes === 5) throw new Error("disk full");
+      return database.write(fn);
+    };
+    const timeline = new AgentTimeline(new SqliteTimelineBackend(failing));
+    countTime();
+    await expect(timeline.importHistory(scope, history)).rejects.toThrow("disk full");
+    expect(dumpTables(database)).toEqual(empty);
+
+    // From the fifth write on nothing works, the clean-up neither: the daemon was killed.
+    writes = 0;
+    failing.write = (fn) => {
+      if (++writes >= 5) throw new Error("killed");
+      return database.write(fn);
+    };
+    await expect(timeline.importHistory(scope, history)).rejects.toThrow("killed");
+    vi.restoreAllMocks();
+    expect(dumpTables(database).timeline_rows).not.toEqual([]);
+    createStoredAgentTimeline(database);
+    expect(dumpTables(database)).toEqual(empty);
+  });
+});
+
 describe("SQLite timeline backend against the memory backend", () => {
   it("stores the same history and serves the same pages on seeded randomized timelines", () => {
     const random = seededRandom(0x5eed_0001);
     const memory = new MemoryTimelineBackend();
     // Use an in-memory SQLite DB so 4,800 differential transactions do not contend on NTFS fsync;
     // file durability is covered separately in "SQLite timeline durability" below.
-    const sqlite = new SqliteTimelineBackend(openTestTimelineDatabase(":memory:"));
+    const database = openTestTimelineDatabase(":memory:");
+    const sqlite = new SqliteTimelineBackend(database);
     const backends = [memory, sqlite] as const;
     for (let scenario = 0; scenario < 40; scenario++) {
       const scenarioScope: TimelineScope = { agentId: `agent-${scenario}` };
@@ -234,10 +343,12 @@ describe("SQLite timeline backend against the memory backend", () => {
         expect(results[1]).toEqual(results[0]);
       }
       expectSameHistory(memory, sqlite, scenarioScope);
+      expectChangedMessages(memory, database, scenarioScope);
       // Seeding from projected rows, as an import does, keeps both in step too.
       const rows = readAllBackendRows(memory, scenarioScope);
       for (const backend of backends) backend.create(seededScope, { rows, epoch: "e" });
       expectSameHistory(memory, sqlite, seededScope);
+      expectChangedMessages(memory, database, seededScope);
       // Every 5th scenario also exercises an all-retired tail on both backends.
       if (scenario % 5 === 0) {
         for (const backend of backends) {
@@ -249,6 +360,37 @@ describe("SQLite timeline backend against the memory backend", () => {
   }, 15_000);
 });
 
+/** The messages that took an event since any point are the rows whose end reached it. */
+function expectChangedMessages(
+  memory: MemoryTimelineBackend,
+  database: DaemonDatabase,
+  target: TimelineScope,
+): void {
+  const messages = readAllBackendRows(memory, target).filter(
+    ({ item }) => item.type === "user_message" || item.type === "assistant_message",
+  );
+  const next = memory.head(target)!.seq + 1;
+  for (let sinceSeq = 0; sinceSeq <= next; sinceSeq += 1) {
+    for (const afterSeqStart of [-1, Math.floor(next / 2)]) {
+      const changed = database.read((sql) =>
+        readTimelineMessages(sql, {
+          scopeId: readTimelineMessageHead(sql, target.agentId)!.scopeId,
+          sinceSeq,
+          afterSeqStart,
+          limit: 10,
+        }),
+      );
+      expect({ sinceSeq, changed: changed.map((message) => message.seqStart) }).toEqual({
+        sinceSeq,
+        changed: messages
+          .filter((row) => row.seqEnd >= sinceSeq && row.seqStart > afterSeqStart)
+          .slice(0, 10)
+          .map((row) => row.seqStart),
+      });
+    }
+  }
+}
+
 function expectSameHistory(
   memory: MemoryTimelineBackend,
   sqlite: SqliteTimelineBackend,
@@ -258,9 +400,15 @@ function expectSameHistory(
   expect(readAllBackendRows(sqlite, target)).toEqual(readAllBackendRows(memory, target));
   expect(sqlite.retiredRows(target)).toEqual(memory.retiredRows(target));
   expect(sqlite.promptRows(target)).toEqual(memory.promptRows(target));
+  const secondPage = { afterSeq: memory.promptRows(target)[0]?.seqStart ?? 0, limit: 2 };
+  expect(sqlite.promptRows(target, secondPage)).toEqual(memory.promptRows(target, secondPage));
   expect(sqlite.lastItem(target)).toEqual(memory.lastItem(target));
   expect(sqlite.lastAssistantMessage(target)).toEqual(memory.lastAssistantMessage(target));
   const maxSeq = memory.head(target)!.seq;
+  for (const afterSeq of [0, Math.floor(maxSeq / 2)]) {
+    const range = { afterSeq, throughSeq: maxSeq };
+    expect(sqlite.chatMessages(target, range)).toEqual(memory.chatMessages(target, range));
+  }
   for (const cursorSeq of [undefined, Math.floor(maxSeq / 2)]) {
     expect(sqlite.rowsBefore(target, { beforeSeq: cursorSeq, limit: 5 })).toEqual(
       memory.rowsBefore(target, { beforeSeq: cursorSeq, limit: 5 }),
@@ -658,6 +806,68 @@ describe("SQLite timeline reads", () => {
     database.close();
   });
 
+  it("lets other work run while it reads the prompts of a long chat", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+    let mostAtOnce = 0;
+    const countRows = () => {
+      mostAtOnce = Math.max(mostAtOnce, database.rowsRead);
+      database.rowsRead = 0;
+      otherWork = setImmediate(countRows);
+    };
+    database.rowsRead = 0;
+    let otherWork = setImmediate(countRows);
+
+    let settled = false;
+    const reads = timeline.readPromptsInBatches(scope).finally(() => (settled = true));
+    // A message sent meanwhile does not wait for the rest of the list.
+    await timeline.append(scope, [
+      entry({ type: "user_message", text: "late", messageId: "late" }),
+    ]);
+    expect(settled).toBe(false);
+    const outline = await reads;
+    clearImmediate(otherWork);
+
+    expect(outline).toEqual(await timeline.readPrompts(scope));
+    expect(outline.rows).toHaveLength(501);
+    expect(mostAtOnce).toBeLessThanOrEqual(110);
+    await timeline.close();
+    database.close();
+  });
+
+  it("lists only the prompts that are left when history is retired during the read", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+
+    const reads = timeline.readPromptsInBatches(scope);
+    await new Promise((resolve) => setImmediate(resolve));
+    backend.retire(scope, { retireFromSeq: 41, selectChildren: () => [] });
+    const outline = await reads;
+
+    expect(outline).toEqual(await timeline.readPrompts(scope));
+    expect(outline.rows).toHaveLength(10);
+    await timeline.close();
+    database.close();
+  });
+
+  it("finds an accepted prompt without reading the ones before or after it", async () => {
+    const { database, backend } = longHistory();
+    const timeline = new AgentTimeline(backend);
+    const { seq } = backend.head(scope)!;
+    const prompt = (messageId: string) =>
+      ({ type: "user_message", text: messageId, messageId }) as const;
+
+    await timeline.append(scope, [{ ...entry(prompt("refused")), rejected: true }]);
+    expect(await timeline.hasAcceptedPromptAfter(scope, seq)).toBe(false);
+    await timeline.append(scope, [entry(prompt("taken")), entry(prompt("next"))]);
+
+    database.rowsRead = 0;
+    expect(await timeline.hasAcceptedPromptAfter(scope, seq)).toBe(true);
+    expect(database.rowsRead).toBeLessThanOrEqual(4);
+    await timeline.close();
+    database.close();
+  });
+
   it("uses timeline_rows_client_message in EXPLAIN QUERY PLAN for FIND_SUBMITTED_PROMPT_RECORD_SQL", () => {
     const database = openTestTimelineDatabase();
     void new SqliteTimelineBackend(database);
@@ -671,6 +881,27 @@ describe("SQLite timeline reads", () => {
     const details = plan.map((row) => row.detail).join("\n");
     expect(details).toContain("timeline_rows_client_message");
     expect(details).not.toContain("timeline_rows_active");
+    database.close();
+  });
+
+  it("looks up the changed messages one by one instead of reading the chat", () => {
+    const database = openTestTimelineDatabase();
+    void new SqliteTimelineBackend(database);
+    const plan = database.read((sql) =>
+      sql.all<{ detail: string }>(
+        `EXPLAIN QUERY PLAN ${CHANGED_MESSAGES_SQL}`,
+        1,
+        0,
+        1,
+        7,
+        1,
+        7,
+        100,
+      ),
+    );
+    const steps = plan.map((row) => row.detail).filter((step) => step.includes("timeline_rows"));
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toContain("scope_id=? AND seq_start=?");
     database.close();
   });
 
@@ -714,6 +945,35 @@ describe("SQLite timeline reads", () => {
     database.write((sql) => sql.run("UPDATE timeline_rows SET retired_by = 1"));
     expect(backend.findSubmittedPrompt(scope, "c1")).toBeNull();
 
+    database.close();
+  });
+});
+
+describe("reading the messages of a turn", () => {
+  it("does not load the tool output between them", async () => {
+    const database = openTestTimelineDatabase();
+    const backend = new SqliteTimelineBackend(database);
+    const timeline = new AgentTimeline(backend);
+    await timeline.create(scope, { epoch: "e" });
+    await timeline.append(scope, [
+      entry({ type: "user_message", text: "go" }),
+      entry({ type: "assistant_message", text: "first" }),
+      entry(tool("call", "completed")),
+      entry({ type: "assistant_message", text: "last" }),
+    ]);
+    // Loading this row would throw.
+    database.write((sql) =>
+      sql.run("UPDATE timeline_rows SET row = 'not json' WHERE item_type = 'tool_call'"),
+    );
+
+    const messages = await timeline.chatMessages(scope, { afterSeq: 0, throughSeq: 4 });
+
+    expect(messages.map(({ role, text }) => [role, text])).toEqual([
+      ["user", "go"],
+      ["assistant", "first"],
+      ["assistant", "last"],
+    ]);
+    await timeline.close();
     database.close();
   });
 });
@@ -1717,5 +1977,76 @@ describe("timeline write byte bounds", () => {
     expect(after.hasNewer).toBe(false);
 
     raw.close();
+  });
+});
+
+describe("SQLite search through the replies, newest first", () => {
+  beforeEach(() => {
+    // Each look at the clock is a millisecond later, so a batch ends after a few replies.
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now++);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  function hundredReplies() {
+    const backend = new SqliteTimelineBackend(openTestTimelineDatabase());
+    backend.create(scope, { epoch: "e" });
+    const texts = Array.from({ length: 100 }, (_, index) => `reply ${index}`);
+    for (const text of texts) {
+      backend.append(scope, [
+        entry({ type: "user_message", text: `ask for ${text}` }),
+        entry({ type: "assistant_message", text }),
+      ]);
+    }
+    return { backend, newestFirst: texts.toReversed() };
+  }
+
+  it("reads all in order and lets other work run in between", async () => {
+    const { backend, newestFirst } = hundredReplies();
+    const seen: string[] = [];
+    const seenAtTurn: number[] = [];
+    await turnsUntil(
+      backend.scanAssistantMessagesNewestFirst(scope, (text) => {
+        seen.push(text);
+        return false;
+      }),
+      () => seenAtTurn.push(seen.length),
+    );
+
+    expect(seen).toEqual(newestFirst);
+    expect(seenAtTurn.length).toBeGreaterThan(8);
+    expect(seenAtTurn[0]).toBeLessThan(20);
+  });
+
+  it("stops at the first reply that says so", async () => {
+    const { backend, newestFirst } = hundredReplies();
+    const seen: string[] = [];
+    await backend.scanAssistantMessagesNewestFirst(scope, (text) => {
+      seen.push(text);
+      return text === "reply 50";
+    });
+    expect(seen).toEqual(newestFirst.slice(0, 50));
+  });
+
+  it("does not read a reply added while it reads", async () => {
+    const { backend, newestFirst } = hundredReplies();
+    const seen: string[] = [];
+    await backend.scanAssistantMessagesNewestFirst(scope, (text) => {
+      if (seen.push(text) === 1) {
+        backend.append(scope, [entry({ type: "assistant_message", text: "late reply" })]);
+      }
+      return false;
+    });
+    expect(seen).toEqual(newestFirst);
+  });
+
+  it("ends quietly when the chat is deleted while it reads", async () => {
+    const { backend } = hundredReplies();
+    const seen: string[] = [];
+    await backend.scanAssistantMessagesNewestFirst(scope, (text) => {
+      if (seen.push(text) === 1) backend.delete(scope);
+      return false;
+    });
+    expect(seen.length).toBeLessThan(20);
   });
 });

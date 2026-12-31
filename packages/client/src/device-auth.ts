@@ -7,6 +7,11 @@ export {
 } from "@getpaseo/protocol/device-auth-transcript";
 export const ED25519_PRIVATE_KEY_BYTES = 32;
 
+// The first use of a key builds a table of curve points, about 400 ms of an app start on a phone's
+// JS engine. A process uses it about three times, for which this smaller table costs the least:
+// about 900 point additions in all instead of 2,300. Same keys, same signatures, still constant-time.
+ed25519.Point.BASE.precompute(3);
+
 export interface DeviceKeypair {
   readonly alg: "ed25519";
   readonly publicKeyB64: string;

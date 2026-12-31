@@ -17,6 +17,7 @@ import {
   runCommandCenterItem,
   selectCommandCenterTab,
 } from "../support/helpers/command-center";
+import { openTabFromCompactMenu } from "../support/helpers/compact-workspace-scripts";
 import { expectComposerText } from "../support/helpers/composer";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
@@ -199,9 +200,17 @@ async function selectSendingOption(page: Page, setting: string, option: string) 
   ).toBeVisible();
 }
 
+/** The composer takes no key as Send while the message before this one is on its way to the host. */
+async function expectReadyToSend(page: Page) {
+  await expect(
+    page.getByRole("button", { name: /^(Send message|Send and (steer|interrupt)|Queue message)$/ }),
+  ).toBeEnabled();
+}
+
 async function sendDraftWithShortcut(page: Page, draft: string, shortcut: string) {
   const composer = page.getByRole("textbox", { name: "Message agent..." });
   await composer.fill(draft);
+  await expectReadyToSend(page);
   await composer.press(shortcut);
   await expectComposerText(composer, "");
   await expect(page.getByText(draft, { exact: true })).toBeVisible();
@@ -379,6 +388,13 @@ test.describe("Settings navigation and composer integration", () => {
     });
   });
 
+  test("an unknown settings section redirects to General", async ({ page }) => {
+    await gotoAppShell(page);
+    await page.goto("/settings/not-a-page");
+    await expect(page).toHaveURL(/\/settings\/general$/);
+    await expectSettingsHeader(page, "General");
+  });
+
   test("Enter opens the active sidebar host row", async ({ page, withWorkspace }) => {
     await bindCommandCenterToEnter(page);
     const workspace = await withWorkspace({ prefix: "keyboard-host-settings-" });
@@ -515,12 +531,9 @@ test.describe("Settings host page and connections", () => {
       await expectRetiredSidebarSectionsAbsent(page);
     });
 
-    await test.step("restart recovery defaults off and persists opt-in and custom prompt", async () => {
+    await test.step("restart recovery defaults on and persists opt-out and custom prompt", async () => {
       await openSettingsHost(page, serverId);
       await openHostSection(page, serverId, "daemon");
-      await expectRestartRecoveryEnabled(page, false);
-      await setRestartRecoveryEnabled(page, true);
-      await page.reload();
       await expectRestartRecoveryEnabled(page, true);
       await expectRestartRecoveryPrompt(page, "Resume working.");
       await editRestartRecoveryPrompt(page, "Continue the interrupted work.");
@@ -1063,20 +1076,20 @@ test.describe("Settings — compact master-detail", () => {
     const originRow = page.getByTestId(
       `sidebar-workspace-row-${getServerId()}:${origin.workspaceId}`,
     );
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
     const expectContextPreserved = await captureCompactSidebarContext(page);
 
     await openSettingsFromCompactSidebar(page);
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
 
     // Drill into a detail screen, return to Settings root, then open the sidebar over Settings.
     await openSettingsSection(page, "appearance");
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
     await goBackInSettings(page);
     await expectCompactSettingsList(page);
 
     await openCompactSidebarOverSettings(page);
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
     await expectContextPreserved();
 
     // Closing the sidebar reveals Settings right where you left it.
@@ -1088,7 +1101,7 @@ test.describe("Settings — compact master-detail", () => {
 
     // Reopening the sidebar and tapping the originating (highlighted) workspace navigates there cleanly.
     await openCompactSidebarOverSettings(page);
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
     await openCompactWorkspaceFromSidebar(page, origin);
 
     // Re-enter Settings from the sidebar, reopen sidebar over Settings, and tap another workspace.
@@ -1150,17 +1163,17 @@ test.describe("Settings — compact master-detail", () => {
     const workspaceRow = page.getByTestId(
       `sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`,
     );
-    await expect(workspaceRow).toHaveAttribute("aria-selected", "true");
+    await expect(workspaceRow).toHaveAttribute("aria-current", "page");
 
     await openSettingsFromCompactSidebar(page);
-    await expect(workspaceRow).toHaveAttribute("aria-selected", "true");
+    await expect(workspaceRow).toHaveAttribute("aria-current", "page");
 
     await openSettingsSection(page, "appearance");
-    await expect(workspaceRow).toHaveAttribute("aria-selected", "true");
+    await expect(workspaceRow).toHaveAttribute("aria-current", "page");
 
     await goBackInSettings(page);
     await openCompactSidebarOverSettings(page);
-    await expect(workspaceRow).toHaveAttribute("aria-selected", "true");
+    await expect(workspaceRow).toHaveAttribute("aria-current", "page");
     await closeCompactSidebarToSettings(page);
     await openCompactSidebarOverSettings(page);
     await openCompactWorkspaceFromSidebar(page, workspace);
@@ -1181,7 +1194,7 @@ test.describe("Settings — compact master-detail", () => {
     await openCompactSidebarOverSettings(page);
     await expect(
       page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`),
-    ).toHaveAttribute("aria-selected", "false");
+    ).not.toHaveAttribute("aria-current", "page");
     await closeCompactSidebarToSettings(page);
   });
 
@@ -1196,6 +1209,7 @@ test.describe("Settings — compact master-detail", () => {
         agentId: workspace.agentId,
       });
 
+      await openTabFromCompactMenu(page, "new-agent");
       const switcher = page.getByTestId("workspace-tab-switcher-trigger").filter({ visible: true });
       const newAgent = page.getByTestId("workspace-tab-switcher-new-agent");
       await switcher.click();
@@ -1423,6 +1437,21 @@ test("Settings → Shortcuts capture validates, warns on collisions, and runs th
 });
 
 test.describe("Settings i18n", () => {
+  test("language selector switches to Vietnamese and back", async ({ page }) => {
+    test.setTimeout(120_000);
+    await gotoAppShell(page);
+    await openSettings(page);
+    await openSettingsSection(page, "general");
+
+    await page.getByRole("button", { name: "System", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Tiếng Việt - Vietnamese", exact: true }).click();
+    await expect(page.getByText("Ngôn ngữ", { exact: true }).first()).toBeVisible();
+
+    await page.getByRole("button", { name: "Tiếng Việt", exact: true }).click();
+    await page.getByRole("menuitem", { name: "English - tiếng Anh", exact: true }).click();
+    await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
+  });
+
   test("language selector translates General, sidebar, schedules, tooltips, and host sections", async ({
     page,
     withWorkspace,
@@ -1748,10 +1777,10 @@ test.describe("Settings toggle, route focus, and send shortcuts", () => {
       await composer.fill("Follow-up");
       await composer.press("Enter");
       await expectComposerText(composer, "Follow-up\n");
+      await expectReadyToSend(page);
       await composer.press("Control+Enter");
       await expectComposerText(composer, "");
-      await expect(page.getByText("Follow-up", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Send queued message" })).toHaveCount(1);
+      await expect(page.getByTestId("composer-queue-pill")).toHaveText("Next: Follow-up");
     } finally {
       await agent.cleanup();
     }

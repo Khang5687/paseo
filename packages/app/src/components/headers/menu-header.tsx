@@ -6,6 +6,7 @@ import { CompactHeader, WideHeaderBarGroups } from "./compact-header";
 import { SidebarMenuToggle } from "./sidebar-menu-toggle";
 import { useToolbarStyle } from "@/components/ui/toolbar-chrome";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { VisitHistoryButtons } from "@/navigation/visit-history/buttons";
 import type { VerticalBarGroupSpec } from "@/window-layout";
 
 interface MenuHeaderProps {
@@ -14,6 +15,8 @@ interface MenuHeaderProps {
   barGroups?: readonly VerticalBarGroupSpec<ReactNode>[];
   verticalBarActive?: boolean;
   borderless?: boolean;
+  /** Off on a page that draws a Back of its own, so the screen never has two. */
+  showsVisitHistory?: boolean;
   testID?: string;
 }
 
@@ -23,6 +26,7 @@ export function MenuHeader({
   barGroups,
   verticalBarActive,
   borderless,
+  showsVisitHistory = true,
   testID,
 }: MenuHeaderProps) {
   const isCompact = useIsCompactFormFactor();
@@ -51,6 +55,7 @@ export function MenuHeader({
       left={
         <>
           <SidebarMenuToggle pill />
+          {showsVisitHistory ? <VisitHistoryButtons /> : null}
           {title && <ScreenTitle>{title}</ScreenTitle>}
         </>
       }

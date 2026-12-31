@@ -8,6 +8,7 @@ import {
   type MeasuredWidthReader,
 } from "@/hooks/use-measured-width";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import { MODAL_HANDOFF_MS } from "@/constants/modal-handoff";
 import type { ComboboxDesktopPlacement } from "@/components/ui/combobox";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { readCurrentViewportSnapshot } from "@/shell-layout/viewport-context";
@@ -129,6 +130,10 @@ function openAttachmentEntry(
     return;
   }
   beforeRun?.();
+  if (beforeRun && open.opensModal) {
+    setTimeout(open.run, MODAL_HANDOFF_MS);
+    return;
+  }
   open.run();
 }
 

@@ -26,3 +26,9 @@ Use `useRevealsWithoutHover()` (`@/hooks/hover-reveal`), never `isNative`: iPad 
 ## Real Gaps With Floating Panels
 
 When revealed content portals into another layer and the user must point at it, use `HoverCard` (`useHoverSafeZone`). It owns the pointer bridge, single-open-card replacement, and keyboard-focus scroll behavior. Do not roll custom gap timers.
+
+## In the fork
+
+### A trigger that moves away
+
+Only a pointer move closes a `HoverCard`. When the layout slides the trigger out from under a still pointer, as the composer's toolbar does when a run ends and its voice button goes, the browser fires `pointerleave` anyway (failure mode 2), so the trigger has no `pointerleave` handler and the card moves with its trigger.

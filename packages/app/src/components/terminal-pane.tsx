@@ -1,5 +1,4 @@
 import { requestTerminalAutofocus } from "./terminal-autofocus";
-import { getUploadMaxBytes } from "@/attachments/upload-limit";
 import { TerminalFind, type TerminalPaneFindHandle } from "@/terminal/find";
 import type { TerminalCharacterWidths } from "@/terminal/character-widths";
 import { Alert } from "@/components/ui/alert";
@@ -41,7 +40,7 @@ import {
 import { useHostFeatureAvailability } from "@/runtime/host-features";
 import { hasSoftwareKeyboard } from "@/keyboard";
 import { useKeyboardShiftStyle } from "@/keyboard/shift";
-import { useAppActivelyVisible } from "@/hooks/use-app-visible";
+import { useAppActivelyVisible, useAppVisible } from "@/hooks/use-app-visible";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import {
   type TerminalDataInput,
@@ -65,6 +64,7 @@ import {
 import { encodeTerminalPaste, pasteTerminalClipboard } from "@/terminal/runtime/terminal-paste";
 import {
   TerminalFilePasteQueue,
+  TerminalFileTooLargeError,
   terminalFileFromBase64,
   type TerminalFile,
 } from "@/terminal/file-paste";
@@ -75,7 +75,7 @@ import { useFileDrop } from "@/components/file-drop/use-file-drop";
 import type { DroppedItem } from "@/components/file-drop/types";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { getDesktopHost } from "@/desktop/host";
-import { routeTerminalDrop, type TerminalFileReader } from "@/terminal/drop/terminal-file-drop";
+import { routeTerminalDrop } from "@/terminal/drop/terminal-file-drop";
 import { prepareDroppedPathsForTerminal } from "@/terminal/drop/terminal-path";
 import { toErrorMessage } from "@/utils/error-messages";
 import {
@@ -109,12 +109,17 @@ import type {
   TerminalLocalFileLinkTarget,
 } from "./terminal-emulator-contract";
 import { PanelProgressToast } from "./panel-progress-toast";
-import { TerminalFloatingCopyAction, TerminalPasteAction } from "./terminal-copy-paste-actions";
+import {
+  TerminalFloatingAddNoteAction,
+  TerminalFloatingCopyAction,
+  TerminalPasteAction,
+} from "./terminal-copy-paste-actions";
 import {
   createTerminalResizeDebouncer,
   type TerminalResizeRequest,
 } from "./terminal-resize-debouncer";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { isNative, isWeb } from "@/constants/platform";
 import { useKeyboardFocusSurface } from "@/keyboard";
 import {
   applyTerminalRendererReadyChange,
@@ -123,10 +128,20 @@ import {
   type TerminalRendererReadyChange,
 } from "@/utils/terminal-renderer-readiness";
 import { useAppSettings } from "@/hooks/use-settings";
+import { formatFileUploadLimit } from "@/attachments/upload-limit";
 import { classifyForResolution, fetchDaemonResolution } from "@/assistant-file-links/resolver";
+import {
+  TerminalFileLinkMenu,
+  type TerminalFileLinkMenuRequest,
+} from "@/terminal/local-links/terminal-file-link-menu";
 import type { OpenFileDisposition } from "@/workspace/file-open";
+import {
+  TerminalSelectionNoteAction,
+  useTerminalPaneNotes,
+} from "@/terminal/notes/terminal-pane-notes";
 import { shouldRouteWorkspaceUrlToProxiedBrowser } from "@/desktop/browser/proxy";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { useTerminalSecretInput } from "@/terminal/use-terminal-secret-input";
 
 interface TerminalPaneProps {
   serverId: string;
@@ -139,6 +154,8 @@ interface TerminalPaneProps {
   isPaneFocused: boolean;
   onOpenFileExplorer: () => void;
   onOpenPath: (target: TerminalLocalFileLinkTarget, disposition: OpenFileDisposition) => void;
+  /** Replaces the phone swipe that opens the sidebar or the explorer; -1 is a swipe right. */
+  onSwipe?: (delta: 1 | -1) => void;
   onOpenBrowserUrl?: (url: string) => void;
 }
 
@@ -378,13 +395,21 @@ function TerminalPaneLive({
   isPaneFocused,
   onOpenFileExplorer,
   onOpenPath,
+  onSwipe,
   onOpenBrowserUrl,
 }: TerminalPaneProps & { pendingPhase: "waiting" | "creating" | null }) {
   const { t } = useTranslation();
   const retainedPanelActive = useRetainedPanelActive();
   const isAppActivelyVisible = useAppActivelyVisible();
+  const isAppVisible = useAppVisible();
   const { theme } = useUnistyles();
   const { settings } = useAppSettings();
+  const secretInput = useTerminalSecretInput({
+    serverId,
+    workspaceDirectory: cwd,
+    workspaceId,
+    terminalId,
+  });
   const {
     foreground: terminalForeground,
     background: terminalBackground,
@@ -532,7 +557,14 @@ function TerminalPaneLive({
     toast.show(t("workspace.terminal.fileUploaded"), { variant: "success" });
   });
   const reportFilePasteFailure = useStableEvent((error: unknown) => {
-    toast.error(t("workspace.terminal.pasteFileFailed", { reason: toErrorMessage(error) }));
+    const reason =
+      error instanceof TerminalFileTooLargeError
+        ? t("composer.errors.fileTooLarge", {
+            size: formatFileUploadLimit(error.limitBytes),
+            fileName: error.fileName,
+          })
+        : toErrorMessage(error);
+    toast.error(t("workspace.terminal.pasteFileFailed", { reason }));
   });
   const [filePastes] = useState(
     () =>
@@ -604,6 +636,17 @@ function TerminalPaneLive({
   const handleSelectionChange = useCallback((nextHasSelection: boolean) => {
     setHasSelection(nextHasSelection);
   }, []);
+
+  const notes = useTerminalPaneNotes({
+    serverId,
+    cwd,
+    terminalId,
+    workspaceId,
+    emulatorRef,
+    isTerminalPresented,
+    isRendererReady: rendererReadyStreamKey === terminalStreamKey,
+    isAttaching,
+  });
 
   const requestTerminalFocus = useCallback(() => {
     setFocusRequestToken((current) => current + 1);
@@ -887,26 +930,21 @@ function TerminalPaneLive({
     isPendingCreation,
   ]);
 
-  useEffect(() => {
-    const nextTerminalId = resolveTerminalStreamTarget({
-      terminalId,
-      terminalStreamKey,
-      rendererReadyStreamKey,
-      isWorkspaceFocused,
-      isCreationPending: isPendingCreation,
-    });
-    streamControllerRef.current?.setTerminal({
-      terminalId: nextTerminalId,
-    });
-  }, [
-    client,
-    isConnected,
-    isPendingCreation,
-    isWorkspaceFocused,
-    rendererReadyStreamKey,
+  const streamTargetTerminalId = resolveTerminalStreamTarget({
     terminalId,
     terminalStreamKey,
-  ]);
+    rendererReadyStreamKey,
+    isWorkspaceFocused,
+    isPanelActive: retainedPanelActive,
+    isAppVisible,
+    streamHiddenTabs: !isNative,
+    isCreationPending: isPendingCreation,
+  });
+  useEffect(() => {
+    streamControllerRef.current?.setTerminal({
+      terminalId: streamTargetTerminalId,
+    });
+  }, [client, isConnected, streamTargetTerminalId]);
 
   const sendInput = useStableEvent((entry: TerminalInputEntry) => {
     connectionSession.submit(entry);
@@ -984,13 +1022,12 @@ function TerminalPaneLive({
     });
   });
 
-  const pasteFile = useStableEvent((read: TerminalFileReader) => {
+  const handleFilePaste = useStableEvent((file: Promise<TerminalFile | null>) => {
     if (!client || !canPaste) {
       return;
     }
-    const maxUploadBytes = getUploadMaxBytes(client);
-    filePastes.add(read(maxUploadBytes), {
-      maxUploadBytes,
+    filePastes.add(file, {
+      uploadLimitBytes: settings.fileUploadLimitBytes,
       upload: async (upload) => {
         if (!client || !canPaste) {
           throw new Error(t("workspace.terminal.hostDisconnected"));
@@ -1005,10 +1042,6 @@ function TerminalPaneLive({
     });
   });
 
-  const handleFilePaste = useStableEvent((file: Promise<TerminalFile | null>) => {
-    pasteFile(() => file);
-  });
-
   const handleDroppedFiles = useStableEvent((items: DroppedItem[]) => {
     if (!canPaste) {
       return;
@@ -1020,7 +1053,7 @@ function TerminalPaneLive({
       if (delivery.kind === "path") {
         paths.push(delivery.path);
       } else {
-        pasteFile(delivery.read);
+        handleFilePaste(delivery.read());
       }
     }
     if (paths.length > 0) {
@@ -1174,6 +1207,16 @@ function TerminalPaneLive({
     },
     [client, cwd],
   );
+  const [fileLinkMenuRequest, setFileLinkMenuRequest] =
+    useState<TerminalFileLinkMenuRequest | null>(null);
+  // Right click only: on a phone a long press in the terminal selects text.
+  const handleLocalFileLinkContextMenu = useCallback(
+    (target: TerminalLocalFileLinkTarget, point: { x: number; y: number }) => {
+      setFileLinkMenuRequest((current) => ({ id: (current?.id ?? 0) + 1, target, point }));
+    },
+    [],
+  );
+
   const toggleModifier = useCallback(
     (modifier: keyof ModifierState) => {
       setModifiers((current) => ({ ...current, [modifier]: !current[modifier] }));
@@ -1219,15 +1262,23 @@ function TerminalPaneLive({
 
   const handleSwipeRight = useCallback(() => {
     if (!swipeGesturesEnabled) return;
+    if (onSwipe) {
+      onSwipe(-1);
+      return;
+    }
     emulatorRef.current?.blur();
     showMobileAgentList();
-  }, [swipeGesturesEnabled, showMobileAgentList]);
+  }, [swipeGesturesEnabled, onSwipe, showMobileAgentList]);
 
   const handleSwipeLeft = useCallback(() => {
     if (!swipeGesturesEnabled) return;
+    if (onSwipe) {
+      onSwipe(1);
+      return;
+    }
     emulatorRef.current?.blur();
     onOpenFileExplorer();
-  }, [swipeGesturesEnabled, onOpenFileExplorer]);
+  }, [swipeGesturesEnabled, onSwipe, onOpenFileExplorer]);
   const showPasteAction = shouldShowTerminalPasteAction({ hasSoftwareKeyboard });
   const showFloatingCopyAction = shouldShowTerminalFloatingCopyAction({
     hasSelection,
@@ -1316,6 +1367,7 @@ function TerminalPaneLive({
             fontSize={settings.codeFontSize}
             keyboardInset={keyboardInset}
             isKeyboardVisible={isKeyboardVisible}
+            secretInput={secretInput}
             swipeGesturesEnabled={swipeGesturesEnabled}
             onRendererReadyChange={handleRendererReadyChange}
             onSwipeRight={handleSwipeRight}
@@ -1329,8 +1381,10 @@ function TerminalPaneLive({
             onFilePaste={handleFilePaste}
             onInputModeChange={handleInputModeChange}
             onSelectionChange={handleSelectionChange}
+            {...notes.emulatorProps}
             onResolveLocalFileLink={handleResolveLocalFileLink}
             onOpenLocalFileLink={onOpenPath}
+            onLocalFileLinkContextMenu={isWeb ? handleLocalFileLinkContextMenu : undefined}
             onOpenExternalUrl={handleOpenExternalUrl}
             onPendingModifiersConsumed={handlePendingModifiersConsumed}
             pendingModifiers={modifiers}
@@ -1338,6 +1392,14 @@ function TerminalPaneLive({
             resizeRequestToken={resizeRequestToken}
           />
         </View>
+        {cwd && fileLinkMenuRequest ? (
+          <TerminalFileLinkMenu
+            key={fileLinkMenuRequest.id}
+            serverId={serverId}
+            cwd={cwd}
+            request={fileLinkMenuRequest}
+          />
+        ) : null}
 
         <TerminalFind
           key={terminalStreamKey}
@@ -1357,10 +1419,16 @@ function TerminalPaneLive({
 
         {showFloatingCopyAction ? (
           <View pointerEvents="box-none" style={styles.floatingCopyContainer}>
+            <TerminalFloatingAddNoteAction
+              enabled={notes.supportsNotes}
+              hasSelection={hasSelection}
+              onAddNote={notes.addNote}
+            />
             <TerminalFloatingCopyAction hasSelection={hasSelection} onCopy={handleTerminalCopy} />
           </View>
         ) : null}
 
+        <TerminalSelectionNoteAction action={notes.selectionAction} onAddNote={notes.addNote} />
         <PanelProgressToast panel="terminal" progress={isReconnecting ? "reconnecting" : null} />
       </FileDropZone>
 
@@ -1434,6 +1502,8 @@ const styles = StyleSheet.create((theme) => ({
     right: theme.spacing[3],
     bottom: theme.spacing[12],
     zIndex: 2,
+    flexDirection: "row",
+    gap: theme.spacing[2],
   },
   errorRow: {
     paddingHorizontal: theme.spacing[3],
@@ -1443,7 +1513,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
   },
   statusError: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.sm,
   },
   keyboardContainer: {

@@ -1,0 +1,5 @@
+{
+  "pr": 774,
+  "title": "fix(app): the phone renders each arrival of a reply once, not twice",
+  "tests": ["packages/app/src/hooks/use-revealed-text.unpaced.test.tsx"]
+}

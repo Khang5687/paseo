@@ -1,0 +1,8 @@
+{
+  "pr": 380,
+  "title": "fix(app): settle a covered local send copy on an unchanged tail; log send-copy misses",
+  "tests": [
+    "packages/app/src/timeline/session-stream-reducers.test.ts",
+    "packages/app/src/timeline/send-copy-diagnostics.test.ts"
+  ]
+}

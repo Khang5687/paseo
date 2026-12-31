@@ -66,6 +66,7 @@ const timelineOwner: ViewedTimelineOwner = {
   replaceVisibleAgentIds: (key, agentIds) => {
     visibleTimelines[key] = agentIds;
   },
+  isVisible: () => false,
   subscribe: () => () => {},
   getAgentTimelineStatus: () => "ready",
   getAgentTimelineError: () => null,
@@ -75,6 +76,7 @@ const timelineOwner: ViewedTimelineOwner = {
   setConnected: () => {},
   recoverGap: () => {},
   dispose: () => {},
+  readAhead: async () => {},
   applyTimelineResponse: () => "applied",
   applyStreamEvent: () => {},
   flushStreamAgent: () => {},

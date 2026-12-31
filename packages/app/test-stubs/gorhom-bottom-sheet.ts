@@ -53,11 +53,17 @@ export function useBottomSheetModalInternal() {
 // The app imports the internal layout values to compute the visible sheet body. Browser unit tests
 // never render the native sheet, but Vite still validates this module's export surface.
 export const KEYBOARD_STATUS = { SHOWN: "SHOWN" };
+export const ANIMATION_SOURCE = { MOUNT: "MOUNT" };
+export const ANIMATION_STATUS = { STOPPED: "STOPPED" };
+export const SHEET_STATE = { CLOSED: "CLOSED" };
+export const useScrollEventsHandlersDefault = () => ({});
 export function useBottomSheetInternal() {
   return {
     animatedDetentsState: sharedValue({ detents: [] as number[] }),
     animatedKeyboardState: sharedValue({ heightWithinContainer: 0, status: "HIDDEN" }),
     animatedLayoutState: sharedValue({ containerHeight: 0, handleHeight: 0 }),
     animatedPosition: sharedValue(0),
+    animatedAnimationState: sharedValue({ status: "STOPPED", source: "NONE" }),
+    animatedSheetState: sharedValue("EXTENDED"),
   };
 }

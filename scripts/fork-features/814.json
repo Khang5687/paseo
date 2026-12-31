@@ -1,0 +1,5 @@
+{
+  "pr": 814,
+  "title": "test(app): wait for both boxes after a move and its Undo",
+  "tests": ["packages/app/src/subagents/parent/recipient.browser.test.tsx"]
+}

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { DictationTarget } from "@/dictation";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { formatLaunchTarget, type LaunchTarget } from "@/new-workspace-launch/target";
+import { buildNewWorkspaceDraftKey } from "@/stores/draft-keys";
 import { buildNewWorkspaceRoute, type NewWorkspaceRouteOptions } from "@/utils/host-routes";
 
 /**
@@ -25,7 +26,7 @@ export function useNewWorkspaceDictationTarget({
   /** The route this screen is showing. */
   currentRoute: NewWorkspaceRouteOptions;
   /** What the user chose since, which only this screen's state holds. */
-  selection: Omit<NewWorkspaceRouteOptions, "draftId" | "launch">;
+  selection: Omit<NewWorkspaceRouteOptions, "draftId" | "draftKey" | "picked" | "launch">;
   /** See `placementKeyOf`. The route does not carry it. */
   placementKey: string;
 }): DictationTarget {
@@ -38,10 +39,15 @@ export function useNewWorkspaceDictationTarget({
   }, []);
 
   const draftKey = draftKeys[launchTarget.kind];
+  // Changing the host changes the project under a prompt that stays. An address with only that
+  // project would open the project's own draft, and the recording belongs to this one.
+  const namesOwnDraft =
+    draftKeys.chat === buildNewWorkspaceDraftKey({ ...selection, draftId: currentRoute.draftId });
   const routeTo = (target: LaunchTarget) =>
     buildNewWorkspaceRoute({
       ...selection,
       draftId: currentRoute.draftId,
+      draftKey: namesOwnDraft ? undefined : draftKeys.chat,
       launch: formatLaunchTarget(target),
     });
   const sendsTo = `${routeTo(launchTarget)}\n${placementKey}`;

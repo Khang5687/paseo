@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { isWeb } from "@/constants/platform";
+import { useStableEvent } from "@/hooks/use-stable-event";
 
 /**
  * A rename field opens focused with its whole value selected, ready to type over. Spread the
@@ -9,11 +10,14 @@ import { isWeb } from "@/constants/platform";
 export function useSelectOnOpen(visible: boolean, initialValue: string) {
   const inputRef = useRef<EditingTextInputHandle>(null);
 
-  // Web focuses the field as it mounts (`autoFocus`) and selects the value here.
-  const attach = useCallback((input: EditingTextInputHandle | null) => {
+  // Web focuses the field as it mounts (`autoFocus`) and selects the value here. A field that
+  // mounts again with text already typed is not selected: the caret goes to its end.
+  const attach = useStableEvent((input: EditingTextInputHandle | null) => {
     inputRef.current = input;
-    if (isWeb) input?.setSelection({ start: 0, end: input.getText().length });
-  }, []);
+    if (!isWeb || !input) return;
+    const text = input.getText();
+    input.setSelection({ start: text === initialValue ? 0 : text.length, end: text.length });
+  });
 
   // A dialog reopened before it has faded out kept its field, so `autoFocus` does not run again.
   useEffect(() => {

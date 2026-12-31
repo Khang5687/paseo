@@ -1,11 +1,12 @@
-import { memo, useMemo, useState } from "react";
-import { Animated, StyleSheet, Text, View } from "react-native";
+import { memo, useCallback, useMemo, useState } from "react";
+import { Animated, type LayoutChangeEvent, StyleSheet, Text, View } from "react-native";
 import MaskedView from "@react-native-masked-view/masked-view";
 import Svg, { Defs, Rect, Stop, LinearGradient as SvgLinearGradient } from "react-native-svg";
 import { useIndicatorMotion } from "@/components/indicator-motion";
 import { supportsMaskedEffects } from "@/constants/platform";
 import { sharedIndicatorClock, useRunningClock } from "@/components/indicator-motion/clock";
-import { type LabelShimmerProps, getRowSweep, getShimmerCycle } from "./sweep";
+import { isSameMeasurement } from "./measurements";
+import { type LabelShimmerProps, getRowPass, getRowSweep, getShimmerCycle } from "./sweep";
 
 export { useLabelMeasurements } from "./measurements";
 
@@ -43,7 +44,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
   },
-  spacer: {
+  textEnd: {
     flex: 1,
   },
 });
@@ -52,7 +53,8 @@ const styles = StyleSheet.create({
  * Native label shimmer: a gradient band slides behind a mask cut in the shape of the label. The
  * native animation driver moves the band; see `indicator-motion/clock.ts`. The band rides the
  * shared clock, so its steps turn over on the same frames as the status rings', and starts its own
- * pass so the highlight enters from the left when it appears.
+ * pass so the highlight enters from the left when it appears. Once past the text it holds still
+ * until the next pass; see `getRowPass`.
  */
 export const LabelShimmer = memo(function LabelShimmer({
   label,
@@ -79,26 +81,43 @@ export const LabelShimmer = memo(function LabelShimmer({
   const { peakWidth, fromX, toX } = getRowSweep(rowSize.width);
   const { width, height } = rowSize;
 
+  // Where the row's text ends: the mask's last view takes what the text leaves of the row. Not
+  // measured yet, or right to left, it starts at zero; the band then crosses the whole row.
+  const [measuredTextEnd, setTextEnd] = useState(0);
+  const handleTextEndLayout = useCallback((event: LayoutChangeEvent) => {
+    const { x } = event.nativeEvent.layout;
+    setTextEnd((previous) => (isSameMeasurement(previous, x) ? previous : x));
+  }, []);
+  const textEnd = measuredTextEnd || width;
+
   const trackStyle = useMemo(() => [styles.track, { width, height }], [height, width]);
   // Built again each time the band appears, so each appearance begins a new pass.
+  const position = useMemo(
+    () => (sweeping ? sharedIndicatorClock.cycle(durationMs, { steps, phase: "own" }) : null),
+    [durationMs, steps, sweeping],
+  );
   const bandStyle = useMemo(
     () =>
-      sweeping
+      position
         ? [
             styles.band,
             { width: peakWidth, height },
             {
               transform: [
                 {
-                  translateX: sharedIndicatorClock
-                    .cycle(durationMs, { steps, phase: "own" })
-                    .interpolate({ inputRange: [0, durationMs], outputRange: [fromX, toX] }),
+                  translateX: position.interpolate(
+                    getRowPass({
+                      sweep: { peakWidth, fromX, toX },
+                      cycle: { durationMs, steps },
+                      textEnd,
+                    }),
+                  ),
                 },
               ],
             },
           ]
         : null,
-    [durationMs, fromX, height, sweeping, peakWidth, steps, toX],
+    [durationMs, fromX, height, peakWidth, position, steps, textEnd, toX],
   );
   const maskElement = useMemo(
     () => (
@@ -118,12 +137,12 @@ export const LabelShimmer = memo(function LabelShimmer({
           <Text style={[secondaryLabelStyle, MASK_TEXT]} numberOfLines={1}>
             {secondaryLabel}
           </Text>
-        ) : (
-          <View style={styles.spacer} />
-        )}
+        ) : null}
+        <View style={styles.textEnd} onLayout={handleTextEndLayout} />
       </View>
     ),
     [
+      handleTextEndLayout,
       height,
       label,
       labelStyle,

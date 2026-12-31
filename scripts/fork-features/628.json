@@ -1,0 +1,6 @@
+{
+  "pr": 628,
+  "title": "fix(server): a squash into base that hits a conflict leaves the base as it was",
+  "tests": ["packages/server/src/utils/git-open-operation.test.ts"],
+  "e2e": []
+}

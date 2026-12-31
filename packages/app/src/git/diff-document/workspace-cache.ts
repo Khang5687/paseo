@@ -119,13 +119,13 @@ function createTypographyResource(input: TypographyResourceInput): DiffTypograph
 
 function modelVariantKey(input: Omit<BuildDiffDocumentModelInput, "reuseFrom">): string {
   return JSON.stringify([
+    input.hideFileHeaders === true,
     input.layout,
     input.wrapLines,
     input.viewportWidth,
     typographyKey(input.typography),
     paletteKey(input.palette),
-    input.labels.binary,
-    input.labels.tooLarge,
+    input.labels,
   ]);
 }
 

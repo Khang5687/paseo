@@ -1,0 +1,5 @@
+{
+  "pr": 452,
+  "title": "fix(fork): keep the Mac's background update download off the chats' link",
+  "tests": ["scripts/fork-update-checkout.test.mjs"]
+}

@@ -61,11 +61,14 @@ export function PluginComposerPillItems({
   serverId,
   workspaceId,
   agentId,
+  holds,
   fallbackAnchorRef,
 }: {
   serverId: string;
   workspaceId: string;
   agentId: string;
+  /** The items that can ask the user for something, or the others. */
+  holds: "asks" | "rest";
   fallbackAnchorRef?: RefObject<View | null>;
 }) {
   const installed = useInstalledPlugins();
@@ -73,8 +76,9 @@ export function PluginComposerPillItems({
     () =>
       installed
         .filter((plugin) => plugin.serverId === serverId)
-        .flatMap((plugin) => plugin.composerPillItems.map((item) => ({ plugin, item }))),
-    [installed, serverId],
+        .flatMap((plugin) => plugin.composerPillItems.map((item) => ({ plugin, item })))
+        .filter(({ item }) => (item.asksUser === true) === (holds === "asks")),
+    [holds, installed, serverId],
   );
   return targets.map(({ plugin, item }) => (
     <ThemedComposerPillItemHost

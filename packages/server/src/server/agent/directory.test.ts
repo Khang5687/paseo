@@ -727,8 +727,8 @@ test("a scan places a live agent by its live timestamp, once, on its side of the
   const all = await scanAfter(null);
   expect(all.map((agent) => agent.id)).toEqual(["resumed", "newest", "middle", "visible"]);
 
-  const newest = (await all[1]!.load())!;
-  const older = await scanAfter(pager.decode(pager.encode(newest, sort), sort));
+  const [newest] = await history.load([all[1]!]);
+  const older = await scanAfter(pager.decode(pager.encode(newest!, sort), sort));
   expect(older.map((agent) => agent.id)).toEqual(["middle", "visible"]);
 });
 
@@ -763,8 +763,9 @@ test("a scan decodes a record only when it is loaded, and never a subagent it le
     storage: {
       get: async (id) => table.get(id),
       listOrdered: async (query) => table.readOrdered(query),
-      listActive: () => storage.listActive(),
-      listByWorkspaces: (ids) => storage.listByWorkspaces(ids),
+      getMany: async (ids) => new Map(table.getMany(ids).map((agent) => [agent.id, agent])),
+      peek: (id) => table.get(id),
+      listRows: (options) => storage.listRows(options),
       lastUserMessageAtByWorkspace: (ids) => storage.lastUserMessageAtByWorkspace(ids),
     },
   });
@@ -780,9 +781,18 @@ test("a scan decodes a record only when it is loaded, and never a subagent it le
   expect(listed.map((agent) => agent.id)).toEqual(["root-a", "root-b"]);
   expect(decoded).toEqual([]);
 
-  await listed[0]!.load();
+  await history.load([listed[0]!]);
   expect(decoded).toEqual(["root-a"]);
-  await listed[1]!.load();
+  await history.load([listed[1]!]);
   expect(decoded).toEqual(["root-a", "root-b"]);
+
+  decoded.length = 0;
+  const query = { includeArchived: true, archivedOnly: true, limit: 1 };
+  const first = await history.queryAgents(query);
+  expect(first.entries.map(({ agent }) => agent.id)).toEqual(["child-a"]);
+  expect(first).toMatchObject({ totalCount: 4, hasMore: true });
+  const second = await history.queryAgents({ ...query, cursor: first.nextCursor! });
+  expect(second.entries.map(({ agent }) => agent.id)).toEqual(["child-b"]);
+  expect(decoded).toEqual(["child-a", "child-b"]);
   database.close();
 });

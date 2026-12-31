@@ -103,11 +103,10 @@ test("keeps a file added from Changes when an earlier send fails", async ({ page
     await expectFollowUpAttachment(page);
 
     gate.accept();
-    await expect(
-      page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
-    ).toBeVisible();
+    await expect(page.getByTestId("turn-failure")).toContainText("Requested mock prompt rejection");
     await expectFollowUpAttachment(page);
-    await expectComposerText(page, "");
+    // A refused message comes back, next to the file added while it was on its way.
+    await expectComposerText(page, "Send this first.");
   } finally {
     await workspace.cleanup();
   }

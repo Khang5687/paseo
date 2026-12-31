@@ -92,7 +92,9 @@ test.describe("Subagents", () => {
     await expectWorkspaceTabVisible(page, agents.child.id);
   });
 
-  test("detaches a subagent into a focused workspace tab", async ({ page }) => {
+  test("detaching a subagent stays in the parent chat and offers to open the new one", async ({
+    page,
+  }) => {
     const agents = await seedParentWithSubagent(workspace, {
       parentTitle: "Detach parent",
       childTitle: "Detached child",
@@ -108,6 +110,11 @@ test.describe("Subagents", () => {
     await detachSubagentFromTrack(page, agents.child.id);
 
     await expectSubagentRowGone(page, agents.child.id);
+    await expect(page.getByTestId("agent-detached-toast")).toContainText("Detached.");
+    await expectAgentTabActive(page, agents.parent.id);
+
+    await page.getByTestId("agent-detached-toast-open").click();
+    await expect(page.getByTestId("agent-detached-toast")).toHaveCount(0);
     await expectWorkspaceTabVisible(page, agents.child.id);
     await expectAgentTabActive(page, agents.child.id);
   });

@@ -1,0 +1,5 @@
+{
+  "pr": 605,
+  "title": "perf(server): the search index reads only the messages that changed",
+  "tests": ["packages/server/src/server/agent/timeline/sqlite-backend.test.ts"]
+}

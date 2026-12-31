@@ -98,8 +98,8 @@ describe("timeline disclosures hold their row", () => {
     expect(view().getByRole("button", { name: "Show more" })).toBeTruthy();
 
     expect(holds).toEqual([
-      // Show more sits under the text it opens.
-      { rowId: "message-1", triggerEdge: "bottom", appliedBefore: false },
+      // He reads on from the lines above Show more, and closes the message from its end.
+      { rowId: "message-1", triggerEdge: "top", appliedBefore: false },
       { rowId: "message-1", triggerEdge: "bottom", appliedBefore: true },
     ]);
   });

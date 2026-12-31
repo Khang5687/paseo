@@ -11,7 +11,7 @@ import { I18nextProvider } from "react-i18next";
 import { Keyboard, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useCompactSidebarBackHandler } from "@/components/left-sidebar";
 import type { BackPressSource } from "@/components/ui/isolated-bottom-sheet-modal";
 import {
@@ -38,6 +38,7 @@ import {
   type FirstContent,
 } from "@/mobile-panels/switch-cover";
 import { createWorkspaceSwitchCommand } from "@/mobile-panels/workspace-switch";
+import { applySkinSurfaces } from "@/skins/apply-surfaces";
 import { ShellLayoutProvider } from "@/shell-layout/provider";
 import type { ShellIntent } from "@/shell-layout/types";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
@@ -363,6 +364,7 @@ async function mountSwitchNavigationHarness(options?: {
     dismissKeyboard: () => Keyboard.dismiss(),
     closeWorkspaceSidebar: () => usePanelStore.getState().closeWorkspaceSidebar(),
     workspaceExists: () => true,
+    isWorkspaceBuilt: () => false,
     navigateToWorkspace: (dest) => navigateToWorkspace(dest),
   });
 
@@ -409,6 +411,8 @@ async function advanceFrames(ms: number): Promise<void> {
   await act(() => vi.advanceTimersByTimeAsync(ms));
 }
 
+const hideArt = () => act(() => applySkinSurfaces(null));
+
 describe("t=0 compact mobile workspace switch cover", () => {
   it("closes the sidebar and commits the destination workspace immediately at t=0", async () => {
     const h = await mountSwitchNavigationHarness();
@@ -433,6 +437,12 @@ describe("t=0 compact mobile workspace switch cover", () => {
 
     await expect.poll(() => getComputedStyle(h.maskHost()).opacity).toBe("1");
     await expect.poll(() => getComputedStyle(h.indicatorHost()).opacity).toBe("1");
+    // The mask is see-through over a background picture, so the workspace under it hides itself.
+    const deck = h.maskHost().previousElementSibling as HTMLElement;
+    expect(opacityOf(deck)).toBe("1");
+    onTestFinished(hideArt);
+    act(() => applySkinSurfaces({ showBehindSidebar: true, showBehindContent: true }));
+    await expect.poll(() => opacityOf(deck)).toBe("0");
   });
 
   it.each([
@@ -493,9 +503,12 @@ describe("t=0 compact mobile workspace switch cover", () => {
     await advanceFrames(SWITCH_SPINNER_DELAY_MS - 1);
     expect(opacityOf(h.maskHost())).toBe("1");
     expect(opacityOf(h.indicatorHost())).toBe("0");
+    // Only out of the layout does an Android spinner stop drawing frames.
+    expect(getComputedStyle(h.indicatorHost()).display).toBe("none");
 
     await advanceFrames(3 * FRAME_MS);
     expect(opacityOf(h.indicatorHost())).toBe("1");
+    expect(getComputedStyle(h.indicatorHost()).display).toBe("flex");
   });
 
   it("keeps the cover and its running spinner delay when a second tap replaces a ready switch", async () => {
@@ -557,6 +570,7 @@ describe("t=0 compact mobile workspace switch cover", () => {
 
     await expect.poll(() => opacityOf(h.maskHost())).toBe("0");
     expect(opacityOf(h.indicatorHost())).toBe("0");
+    expect(getComputedStyle(h.indicatorHost()).display).toBe("none");
     expect(h.getController().getSnapshot()).toBeNull();
   });
 

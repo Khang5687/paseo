@@ -171,6 +171,28 @@ describe("a send that races Claude waking up on its own", () => {
   });
 });
 
+test("a wake-up Claude began before it queued the first prompt keeps its own turn", async () => {
+  const claude = new FakeClaude();
+  const { session, events } = await connect(claude);
+  const { turnId } = await session.startTurn("ALPHA");
+  await claude.received("ALPHA");
+
+  claude.emit(init, claude.lifecycle("ALPHA", "queued"), says("WAKE"), success);
+  await claude.drained();
+  claude.emit(
+    claude.lifecycle("ALPHA", "started"),
+    init,
+    says("ANSWER"),
+    success,
+    claude.lifecycle("ALPHA", "completed"),
+    idle,
+  );
+  await claude.drained();
+
+  expect(recordedTurns(events).get(turnId)).toEqual(completed("ANSWER"));
+  expect([...recordedTurns(events).values()]).toContainEqual(completed("WAKE"));
+});
+
 test("a prompt an older Claude Code merges into a wake-up still ends", async () => {
   const claude = new FakeClaude();
   const { session, events } = await connect(claude);

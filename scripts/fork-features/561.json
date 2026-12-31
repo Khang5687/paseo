@@ -1,0 +1,10 @@
+{
+  "pr": 561,
+  "title": "fix(app): the board keeps a reply to an archived chat, and its lit keys read on pink and red",
+  "tests": [
+    "packages/app/src/control-board/board-keys.browser.test.tsx",
+    "packages/app/src/control-board/board-typing.browser.test.tsx",
+    "packages/app/src/control-board/question-card.browser.test.tsx",
+    "packages/app/src/control-board/reply-box.browser.test.tsx"
+  ]
+}

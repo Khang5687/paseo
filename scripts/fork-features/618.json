@@ -1,0 +1,9 @@
+{
+  "pr": 618,
+  "title": "feat(app): the iPad and iPhone app says when an update is out",
+  "tests": [
+    "packages/app/src/fork-updates/ios-card.browser.test.tsx",
+    "packages/app/src/fork-updates/ios-update.test.ts",
+    "packages/app/src/fork-updates/own-build.test.ts"
+  ]
+}

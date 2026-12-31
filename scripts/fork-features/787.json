@@ -1,0 +1,21 @@
+{
+  "pr": 787,
+  "title": "feat(app): play a small copy of a video on a slow link",
+  "tests": [
+    "packages/app/src/file-panels/catalog.test.ts",
+    "packages/app/src/file-panels/file/daemon-session.test.ts",
+    "packages/app/src/file-panels/media-player/quality.test.ts",
+    "packages/app/src/file-panels/media-player/use-media-url.test.tsx",
+    "packages/app/src/media-stream/answer.test.ts",
+    "packages/app/src/media-stream/copy-pieces.test.ts",
+    "packages/app/src/media-stream/host-file.test.ts",
+    "packages/app/src/media-stream/link-pace.test.ts",
+    "packages/client/src/daemon-client.test.ts",
+    "packages/desktop/src/app-scheme.test.ts",
+    "packages/protocol/tests/validation/fork-fields.test.ts",
+    "packages/server/src/server/file-explorer/service.test.ts",
+    "packages/server/src/server/session/files/workspace-files-session.test.ts",
+    "packages/server/src/server/small-copies/index.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/media-streaming.spec.ts"]
+}

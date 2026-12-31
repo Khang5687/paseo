@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { KeyboardShortcutContext, KeyboardShortcutInput } from "@/keyboard";
 import type { ShortcutOverrides } from "@/keyboard/shortcut-override-store";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
+import type { NavigateToWorkspaceInput } from "@/stores/navigation-active-workspace-store";
 import type { SidebarShortcutWorkspaceTarget } from "@/utils/sidebar-shortcuts";
+import type { WaitingBoxAddress } from "@/waiting-focus";
+import { rememberStop, type WaitingStop } from "@/waiting-focus/stops";
 import { createAppShellRuns, type AppShell } from "./app-shell-runs";
 import { createCoreRegistries } from "./provider";
 
@@ -29,12 +32,20 @@ interface ShellState {
   hasLastWorkspace?: boolean;
   switcherTakesStep?: boolean;
   projectPickerHost?: boolean;
+  /** The chats each waiting workspace wants him in, by workspace. */
+  waitingStops?: Record<string, WaitingStop[]>;
+  /** The chat he looks at when the test starts. */
+  agentOnScreen?: string;
+  /** Native: a box never has the keyboard. */
+  isNative?: boolean;
   overrides?: ShortcutOverrides;
 }
 
 /** The core registries with the app shell's runs behind them, recording what the shell did. */
 function createShell(state: ShellState = {}) {
   const did: unknown[] = [];
+  let focusedBox: WaitingBoxAddress | null = null;
+  let agentOnScreen = state.agentOnScreen;
   useKeyboardShortcutsStore.setState({
     sidebarShortcutWorkspaceTargets: [...(state.sidebarTargets ?? SIDEBAR_TARGETS)],
   });
@@ -47,7 +58,22 @@ function createShell(state: ShellState = {}) {
       back: () => did.push(["router-back"]),
     },
     selectedWorkspace: () => state.selectedWorkspace ?? null,
-    navigateToWorkspace: (target) => did.push(["navigate-workspace", target]),
+    navigateToWorkspace: (target) => {
+      agentOnScreen = target.target?.kind === "agent" ? target.target.agentId : undefined;
+      did.push(["navigate-workspace", target]);
+    },
+    findWaitingStops: (target) => state.waitingStops?.[target.workspaceId] ?? [],
+    agentIdsOnScreen: () => (agentOnScreen ? [agentOnScreen] : []),
+    boxesTakeKeyboard: !state.isNative,
+    isWaitingBoxHere: (box) => box.agentId === agentOnScreen,
+    isInWaitingBox: (box) => !state.isNative && box === focusedBox,
+    focusWaitingBox: (box) => {
+      focusedBox = box;
+      did.push(["focus-box", box]);
+    },
+    forgetWaitingBox: () => {
+      focusedBox = null;
+    },
     navigateToLastWorkspace: () => {
       did.push(["navigate-last-workspace"]);
       return state.hasLastWorkspace ?? true;
@@ -58,6 +84,7 @@ function createShell(state: ShellState = {}) {
     },
     openProjectPicker: () => did.push(["open-project-picker"]),
     toggleAgentList: () => did.push(["toggle-agent-list"]),
+    showSidebarProject: (projectViewKey) => did.push(["show-sidebar-project", projectViewKey]),
     cycleTheme: () => did.push(["cycle-theme"]),
     dispatch: (actionId) => core.actions.dispatch(actionId),
   };
@@ -71,6 +98,7 @@ function createShell(state: ShellState = {}) {
   return {
     actions: core.actions,
     did,
+    focusedBox: () => focusedBox,
     press: (event: Partial<KeyboardShortcutInput>) => pressKey(core, event),
   };
 }
@@ -106,7 +134,10 @@ beforeEach(() => {
     commandCenterOpen: false,
     shortcutsDialogOpen: false,
     sidebarShortcutWorkspaceTargets: [],
+    sidebarShortcutProjects: [],
+    waitingWorkspaces: [],
   });
+  rememberStop(null);
 });
 
 describe("workspace.navigate.index", () => {
@@ -135,7 +166,7 @@ describe("workspace.navigate.index", () => {
     },
   ])("jumps to the pressed number with a saved literal override $saved", ({ saved, keys }) => {
     const { press, did } = createShell({
-      overrides: { "workspace-navigate-index-ctrl-digit-non-mac": saved },
+      overrides: { "workspace-navigate-index-ctrl-alt-digit-non-mac": saved },
     });
     for (const key of keys) press(key);
     expect(did).toEqual([["navigate-workspace", { serverId: "srv", workspaceId: "ws-3" }]]);
@@ -150,6 +181,224 @@ describe("workspace.navigate.index", () => {
   it("declines when there are no sidebar targets", () => {
     const { actions, did } = createShell({ sidebarTargets: [] });
     expect(actions.dispatch("paseo/workspace.navigate.index", { index: 1 })).toBe(false);
+    expect(did).toEqual([]);
+  });
+});
+
+describe("sidebar.project.navigate.index", () => {
+  beforeEach(() => {
+    useKeyboardShortcutsStore.setState({
+      sidebarShortcutProjects: [
+        { projectViewKey: "proj-a", lastChat: null },
+        { projectViewKey: "proj-b", lastChat: { serverId: "srv", workspaceId: "ws-4" } },
+        { projectViewKey: "proj-c", lastChat: null },
+      ],
+    });
+  });
+
+  it("shows the project at that strip position and reopens its last chat", () => {
+    const { actions, did } = createShell();
+    expect(actions.dispatch("paseo/sidebar.project.navigate.index", { index: 2 })).toBe(true);
+    expect(did).toEqual([
+      ["show-sidebar-project", "proj-b"],
+      ["navigate-workspace", { serverId: "srv", workspaceId: "ws-4" }],
+    ]);
+  });
+
+  it("only changes the list on a phone", () => {
+    const { actions, did } = createShell({ isMobile: true });
+    expect(actions.dispatch("paseo/sidebar.project.navigate.index", { index: 2 })).toBe(true);
+    expect(did).toEqual([["show-sidebar-project", "proj-b"]]);
+  });
+
+  it("only changes the list when the project has no remembered chat", () => {
+    const { actions, did } = createShell();
+    expect(actions.dispatch("paseo/sidebar.project.navigate.index", { index: 1 })).toBe(true);
+    expect(did).toEqual([["show-sidebar-project", "proj-a"]]);
+  });
+
+  it("declines past the last project in the strip", () => {
+    const { actions, did } = createShell();
+    expect(actions.dispatch("paseo/sidebar.project.navigate.index", { index: 4 })).toBe(false);
+    expect(did).toEqual([]);
+  });
+
+  it("runs on Ctrl+digit, and the sidebar row jump moves to Ctrl+Alt+digit", () => {
+    const { press, did } = createShell();
+    press({ key: "2", code: "Digit2", ctrlKey: true });
+    press({ key: "3", code: "Digit3", ctrlKey: true, altKey: true });
+    expect(did).toEqual([
+      ["show-sidebar-project", "proj-b"],
+      ["navigate-workspace", { serverId: "srv", workspaceId: "ws-4" }],
+      ["navigate-workspace", { serverId: "srv", workspaceId: "ws-3" }],
+    ]);
+  });
+
+  it("leaves an AltGr character to the text field", () => {
+    const { press, did } = createShell();
+    press({ key: "{", code: "Digit7", ctrlKey: true, altKey: true });
+    expect(did).toEqual([]);
+  });
+});
+
+describe("workspace.waiting.next", () => {
+  const waitingWorkspaces = [
+    { serverId: "srv", workspaceId: "ws-5" },
+    { serverId: "other", workspaceId: "ws-9" },
+  ];
+
+  it("opens the longest-waiting workspace when the open one is not waiting", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const { actions, did } = createShell();
+    expect(actions.dispatch("paseo/workspace.waiting.next")).toBe(true);
+    expect(did).toEqual([["navigate-workspace", { serverId: "srv", workspaceId: "ws-5" }]]);
+  });
+
+  it("moves past the open waiting workspace to the next one, in any project", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const { actions, did } = createShell({ pathname: "/h/srv/workspace/ws-5" });
+    expect(actions.dispatch("paseo/workspace.waiting.next")).toBe(true);
+    expect(did).toEqual([["navigate-workspace", { serverId: "other", workspaceId: "ws-9" }]]);
+  });
+
+  const permission = { serverId: "srv", agentId: "agent-5", kind: "permission" } as const;
+  const questions = { serverId: "other", agentId: "agent-9", kind: "questions" } as const;
+  const at = (box: WaitingBoxAddress): WaitingStop => ({ agentId: box.agentId, box });
+  const command = (agentId: string): WaitingStop => ({ agentId, box: null });
+  const waitingStops = { "ws-5": [at(permission)], "ws-9": [at(questions)] };
+  const openAt = (workspaceId: string, serverId: string, agentId: string, latest: boolean) => [
+    "navigate-workspace",
+    { serverId, workspaceId, target: { kind: "agent", agentId }, latest },
+  ];
+
+  it("opens the chat that asks, with the keyboard in its box", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const { actions, did } = createShell({ waitingStops });
+    expect(actions.dispatch("paseo/workspace.waiting.next")).toBe(true);
+    expect(did).toEqual([openAt("ws-5", "srv", "agent-5", true), ["focus-box", permission]]);
+  });
+
+  /** Presses the key so many times; the chats it went to. */
+  function pressNext(state: ShellState, times: number) {
+    const shell = createShell({ pathname: "/h/srv/workspace/ws-5", ...state });
+    for (let press = 0; press < times; press += 1) {
+      shell.actions.dispatch("paseo/workspace.waiting.next");
+    }
+    const visited = shell.did.flatMap((step) => {
+      const [what, input] = step as [string, NavigateToWorkspaceInput];
+      return what === "navigate-workspace" && input.target?.kind === "agent"
+        ? [input.target.agentId]
+        : [];
+    });
+    return { visited, focusedBox: shell.focusedBox() };
+  }
+
+  it("goes to a command in another chat of the open workspace, then to the next workspace", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const stops = { "ws-5": [command("runs-c1")], "ws-9": [at(questions)] };
+    const { visited } = pressNext({ waitingStops: stops, agentOnScreen: "done" }, 2);
+    expect(visited).toEqual(["runs-c1", "agent-9"]);
+  });
+
+  it("goes through boxes and commands of the open workspace, wherever he starts", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const stops = { ...waitingStops, "ws-5": [at(permission), command("c1"), command("c2")] };
+    const from = (agentOnScreen: string) =>
+      pressNext({ waitingStops: stops, agentOnScreen }, 4).visited;
+    expect(from("agent-5")).toEqual(["agent-5", "c1", "c2", "agent-9"]);
+    rememberStop(null);
+    // He opened this one himself, so the question he may not have seen still comes first.
+    expect(from("c1")).toEqual(["agent-5", "c1", "c2", "agent-9"]);
+  });
+
+  it("goes round among the commands when no other workspace waits", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces: waitingWorkspaces.slice(0, 1) });
+    const both = { "ws-5": [command("c1"), command("c2")] };
+    expect(pressNext({ waitingStops: both, agentOnScreen: "c1" }, 3).visited).toEqual([
+      "c2",
+      "c1",
+      "c2",
+    ]);
+  });
+
+  it("goes on from chat to chat where no box takes the keyboard", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const both = { ...permission, kind: "questions" } as const;
+    const stops = { ...waitingStops, "ws-5": [at(permission), at(both), command("c1")] };
+    expect(pressNext({ waitingStops: stops, isNative: true }, 3).visited).toEqual([
+      "agent-5",
+      "c1",
+      "agent-9",
+    ]);
+  });
+
+  it("stays put at the only command that waits", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces: waitingWorkspaces.slice(0, 1) });
+    const { actions, did } = createShell({
+      pathname: "/h/srv/workspace/ws-5",
+      waitingStops: { "ws-5": [command("c1")] },
+      agentOnScreen: "c1",
+    });
+    expect(actions.dispatch("paseo/workspace.waiting.next")).toBe(false);
+    expect(did).toEqual([]);
+  });
+
+  it("gives up on the first box when a second press goes to a chat without one", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const stops = { "ws-5": [at(permission)], "ws-9": [command("c1")] };
+    const { visited, focusedBox } = pressNext(
+      { pathname: "/h/srv/workspace/ws-2", waitingStops: stops },
+      1,
+    );
+    expect([visited, focusedBox]).toEqual([["agent-5"], permission]);
+    expect(pressNext({ waitingStops: stops, agentOnScreen: "agent-5" }, 2)).toEqual({
+      visited: ["agent-5", "c1"],
+      focusedBox: null,
+    });
+  });
+
+  it("gives up on the box when he jumps to a workspace by its number", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const { actions, focusedBox } = createShell({ waitingStops });
+    actions.dispatch("paseo/workspace.waiting.next");
+    expect(focusedBox()).toBe(permission);
+    actions.dispatch("paseo/workspace.navigate.index", { index: 1 });
+    expect(focusedBox()).toBeNull();
+  });
+
+  it("goes to the open chat's own box first, then to the next chat", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces });
+    const { actions, did } = createShell({ pathname: "/h/srv/workspace/ws-5", waitingStops });
+    actions.dispatch("paseo/workspace.waiting.next");
+    expect(did).toEqual([openAt("ws-5", "srv", "agent-5", true), ["focus-box", permission]]);
+    actions.dispatch("paseo/workspace.waiting.next");
+    expect(did.slice(2)).toEqual([
+      openAt("ws-9", "other", "agent-9", false),
+      ["focus-box", questions],
+    ]);
+  });
+
+  it("starts at the chat he looks at, then the others in its workspace, then round again", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces: waitingWorkspaces.slice(0, 1) });
+    const second = { serverId: "srv", agentId: "agent-6", kind: "permission" } as const;
+    const third = { serverId: "srv", agentId: "agent-7", kind: "questions" } as const;
+    const { actions, did } = createShell({
+      pathname: "/h/srv/workspace/ws-5",
+      waitingStops: { "ws-5": [at(permission), at(second), at(third)] },
+      agentOnScreen: "agent-6",
+    });
+    for (let press = 0; press < 4; press += 1) actions.dispatch("paseo/workspace.waiting.next");
+    expect(did.filter((step) => Array.isArray(step) && step[0] === "focus-box")).toEqual(
+      [second, third, permission, second].map((box) => ["focus-box", box]),
+    );
+  });
+
+  it("declines when nothing else is waiting", () => {
+    useKeyboardShortcutsStore.setState({
+      waitingWorkspaces: [{ serverId: "srv", workspaceId: "ws-2" }],
+    });
+    const { actions, did } = createShell();
+    expect(actions.dispatch("paseo/workspace.waiting.next")).toBe(false);
     expect(did).toEqual([]);
   });
 });

@@ -136,7 +136,7 @@ function fileChange(file: DiffFileHeader): "added" | "deleted" | "modified" {
   return diffFileChangeKind(file);
 }
 
-function FileHeaderMenu({
+export function FileHeaderMenu({
   file,
   onOpenFile,
   onOpenToSide,

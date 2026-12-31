@@ -245,7 +245,7 @@ describe("PiPaseoToolBridge", () => {
     expect(ok.status).toBe(200);
     const okPayload = (await ok.json()) as PaseoToolResult;
     expect(okPayload.structuredContent).toEqual({ agents: [{ id: "agt_1" }] });
-    expect(okPayload.content[0]?.text).toContain("agents_count=1");
+    expect(okPayload.content[0]?.text).toBe('{"agents":[{"id":"agt_1"}]}');
     expect(receivedInputs[0]).toEqual({
       name: "list_agents",
       input: { includeArchived: true },
@@ -674,7 +674,7 @@ describe("renderPiPaseoToolsExtensionBridge", () => {
 
     const directProfiles = await listProfilesTool.execute("direct-profiles", {});
     expect(directProfiles.isError).not.toBe(true);
-    expect(directProfiles.content[0]?.text).toContain("profiles_count=1");
+    expect(directProfiles.content[0]?.text).toContain('"profiles":[{"id":"prof-1"');
     expect(directProfiles.structuredContent).toEqual({
       profiles: [
         {
@@ -688,7 +688,7 @@ describe("renderPiPaseoToolsExtensionBridge", () => {
     });
 
     const directHosts = await listHostsTool.execute("direct-hosts", {});
-    expect(directHosts.content[0]?.text).toContain("hosts_count=0");
+    expect(directHosts.content[0]?.text).toContain('"hosts":[]');
     expect(directHosts.structuredContent).toEqual({
       self: { serverId: "srv_self", label: "Local Host" },
       hosts: [],

@@ -18,11 +18,23 @@ export function createReviewEditor(key: string, writer: ReviewCommentWriter) {
 
 function buildReviewEditor(key: string, writer: ReviewCommentWriter, onUnused: () => void) {
   let editor: InlineReviewEditorState | null = null;
+  /** Words typed for a line and neither saved nor cancelled, so leaving the line loses nothing. */
+  const unsent = new Map<string, string>();
   const listeners = new Set<() => void>();
+  function releaseIfUnused() {
+    if (!editor && unsent.size === 0 && listeners.size === 0) onUnused();
+  }
   function publish(next: InlineReviewEditorState | null) {
     editor = next;
     listeners.forEach((listener) => listener());
-    if (!editor && listeners.size === 0) onUnused();
+    releaseIfUnused();
+  }
+  function open(next: InlineReviewEditorState) {
+    publish({ ...next, body: unsent.get(unsentKey(next)) ?? next.body });
+  }
+  function finish() {
+    if (editor) unsent.delete(unsentKey(editor));
+    publish(null);
   }
   return {
     getState: () => editor,
@@ -30,18 +42,21 @@ function buildReviewEditor(key: string, writer: ReviewCommentWriter, onUnused: (
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
-        queueMicrotask(() => {
-          if (!editor && listeners.size === 0) onUnused();
-        });
+        queueMicrotask(releaseIfUnused);
       };
     },
-    start: (target: ReviewableDiffTarget) => publish({ target, commentId: null, body: "" }),
+    start: (target: ReviewableDiffTarget) => open({ target, commentId: null, body: "" }),
     edit: (target: ReviewableDiffTarget, comment: ReviewDraftComment) =>
-      publish({ target, commentId: comment.id, body: comment.body }),
+      open({ target, commentId: comment.id, body: comment.body }),
     setBody: (body: string) => {
-      if (editor) publish({ ...editor, body });
+      if (!editor) return;
+      if (body.trim()) unsent.set(unsentKey(editor), body);
+      else unsent.delete(unsentKey(editor));
+      publish({ ...editor, body });
     },
-    cancel: () => publish(null),
+    /** Closes the editor and keeps its words for when the line is opened again. */
+    dismiss: () => publish(null),
+    cancel: finish,
     save: (body: string) => {
       const trimmedBody = body.trim();
       if (!editor || !trimmedBody) return;
@@ -55,13 +70,17 @@ function buildReviewEditor(key: string, writer: ReviewCommentWriter, onUnused: (
           body: trimmedBody,
         },
       });
-      publish(null);
+      finish();
     },
     delete: (id: string) => {
       writer.deleteComment({ key, id });
-      if (editor?.commentId === id) publish(null);
+      if (editor?.commentId === id) finish();
     },
   };
+}
+
+function unsentKey(editor: InlineReviewEditorState): string {
+  return JSON.stringify([editor.target.key, editor.commentId]);
 }
 
 /** An open draft survives presentation remounts; each presentation owns its editor for that draft. */

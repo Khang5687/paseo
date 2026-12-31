@@ -45,19 +45,19 @@ async function leaveFileLink(page: Page): Promise<void> {
 
 async function openLinkedFile(page: Page): Promise<void> {
   await page.getByRole("link", { name: "the guide", exact: true }).click();
-  await expect(page.getByTestId("markdown-preview-frame")).toContainText("Example guide");
+  await expect(page.getByTestId("markdown-live-editor")).toContainText("Example guide");
   await leaveFileLink(page);
 }
 
 async function returnToAgent(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Tooltip regression", exact: true }).click();
+  await page.getByRole("tab", { name: "Tooltip regression", exact: true }).click();
   await expect(page.getByRole("link", { name: "the guide", exact: true })).toBeVisible();
   await leaveFileLink(page);
 }
 
 async function switchToFileTab(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "guide.md", exact: true }).click();
-  await expect(page.getByTestId("markdown-preview-frame")).toContainText("Example guide");
+  await page.getByRole("tab", { name: "guide.md", exact: true }).click();
+  await expect(page.getByTestId("markdown-live-editor")).toContainText("Example guide");
   await leaveFileLink(page);
 }
 
@@ -99,13 +99,13 @@ test("opening an assistant file link dismisses its tooltip over the file tab", a
 
 async function readLinkedGuide(page: Page, linkName: string, content: string): Promise<void> {
   await page.getByRole("link", { name: linkName, exact: true }).click();
-  await expect(page.getByTestId("markdown-preview-frame").filter({ visible: true })).toContainText(
+  await expect(page.getByTestId("markdown-live-editor").filter({ visible: true })).toContainText(
     content,
   );
 }
 
 async function returnToNestedLinks(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Nested file links", exact: true }).click();
+  await page.getByRole("tab", { name: "Nested file links", exact: true }).click();
   await expect(page.getByRole("link", { name: "nested guide", exact: true })).toBeVisible();
 }
 

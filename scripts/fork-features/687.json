@@ -1,0 +1,6 @@
+{
+  "pr": 687,
+  "title": "fix(app): on an iPhone a drag on the output of a run never moves the sheet",
+  "tests": [],
+  "untested": "only an iPhone's own touch handling shows it; it was checked with real touches on the simulator"
+}

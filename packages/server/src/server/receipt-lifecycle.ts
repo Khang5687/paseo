@@ -52,6 +52,8 @@ export interface ReceiptLifecycleOptions {
   importLegacy: (cutoffMs: number, signal: AbortSignal) => Promise<LegacyImportCounts>;
   /** Deletes up to `limit` finished receipts last written before `beforeMs`; returns how many. */
   prune: (beforeMs: number, limit: number) => number;
+  /** Makes what was imported survive a power cut, before the files are put away. */
+  flush: () => void;
   pruneBatchSize: number;
   logger: Logger;
 }
@@ -118,8 +120,9 @@ export class ReceiptLifecycle {
 
   // The database is authoritative from the import on, so a failure here only delays the cleanup.
   private async retireLegacyDirectory(imported: LegacyImport): Promise<void> {
-    const { legacyDirectory, logger } = this.options;
+    const { legacyDirectory, flush, logger } = this.options;
     try {
+      flush();
       await moveToBackup(legacyDirectory);
       // Closed during the rename: the marker stays `pending` and the next start finishes it.
       if (this.closing.signal.aborted) return;

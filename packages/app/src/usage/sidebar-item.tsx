@@ -20,6 +20,7 @@ import {
   type LayoutChangeEvent,
   type PressableStateCallbackType,
 } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
 import { SidebarRowLabel } from "@/components/sidebar/sidebar-header-row";
@@ -775,7 +776,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   // Two lines of values and the gap between them, inside the row's padding.
   triggerTwoLines: {
-    minHeight: 2 * SUMMARY_LINE_HEIGHT + SUMMARY_ROW_GAP + 2 * theme.spacing[1],
+    minHeight: 2 * textLine(theme, SUMMARY_LINE_HEIGHT) + SUMMARY_ROW_GAP + 2 * theme.spacing[1],
   },
   // The plain Usage row's icon and label, on the sidebar rows' gap.
   entry: {
@@ -788,7 +789,7 @@ const styles = StyleSheet.create((theme) => ({
   line: {
     flex: 1,
     minWidth: 0,
-    minHeight: SUMMARY_LINE_HEIGHT,
+    minHeight: textLine(theme, SUMMARY_LINE_HEIGHT),
     flexDirection: "row",
     alignItems: "center",
     overflow: "hidden",
@@ -798,17 +799,17 @@ const styles = StyleSheet.create((theme) => ({
   wrappedLine: {
     flex: 1,
     minWidth: 0,
-    minHeight: 2 * SUMMARY_LINE_HEIGHT + SUMMARY_ROW_GAP,
+    minHeight: 2 * textLine(theme, SUMMARY_LINE_HEIGHT) + SUMMARY_ROW_GAP,
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
     columnGap: theme.spacing[3],
     rowGap: SUMMARY_ROW_GAP,
-    maxHeight: 2 * SUMMARY_LINE_HEIGHT + SUMMARY_ROW_GAP,
+    maxHeight: 2 * textLine(theme, SUMMARY_LINE_HEIGHT) + SUMMARY_ROW_GAP,
     overflow: "hidden",
   },
   group: {
-    height: SUMMARY_LINE_HEIGHT,
+    height: textLine(theme, SUMMARY_LINE_HEIGHT),
     flexDirection: "row",
     alignItems: "center",
   },
@@ -867,7 +868,7 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: SOURCE_TAG_MAX_WIDTH,
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: SUMMARY_LINE_HEIGHT,
+    lineHeight: textLine(theme, SUMMARY_LINE_HEIGHT),
   },
   iconGap: {
     marginLeft: theme.spacing[1.5],
@@ -887,7 +888,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
-    lineHeight: SUMMARY_LINE_HEIGHT,
+    lineHeight: textLine(theme, SUMMARY_LINE_HEIGHT),
     fontVariant: ["tabular-nums"],
   },
   valueLabel: {

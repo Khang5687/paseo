@@ -206,7 +206,7 @@ async function inspectProjectHostsForRemoval(
       }
 
       const client = runtimeStore.getClient(host.serverId);
-      if (!client) {
+      if (!client?.isConnected) {
         return { disconnected: true as const };
       }
 

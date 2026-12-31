@@ -3,7 +3,8 @@ import { readPromptTokens, type PromptLanguage } from "./grammar";
 // How each kind of token is presented. A surface that draws a prompt takes its look from here, so
 // no surface decides for itself what a kind looks like.
 
-export type PromptTokenKind = "file" | "command" | "skill";
+/** `attachment` is an `[Image #N]` / `[File #N]` reference to an image or file in the tray (fork). */
+export type PromptTokenKind = "file" | "command" | "skill" | "attachment";
 
 /** A token as a surface shows it, wherever it sits in the prompt. */
 export type Atom = Readonly<{
@@ -25,6 +26,7 @@ const roles = {
   file: { ink: "foreground", icon: "materialFile", fill: "interactionHighlight" },
   command: { ink: "promptAccent", icon: null, fill: "promptAccentFill" },
   skill: { ink: "promptAccent", icon: null, fill: "promptAccentFill" },
+  attachment: { ink: "foreground", icon: null, fill: "interactionHighlight" },
 } as const satisfies Record<PromptTokenKind, Role>;
 
 /** A token as drawn: its look, and `source`, the exact text it stands for. */

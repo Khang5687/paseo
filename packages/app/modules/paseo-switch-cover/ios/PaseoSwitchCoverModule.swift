@@ -175,6 +175,9 @@ final class SwitchCoverHostView: ExpoView, SwitchCoverEffects, SwitchCoverHost {
   private let maskOverlay = UIView()
   private let spinner = UIActivityIndicatorView(style: .medium)
 
+  /// Set over a background picture, where the cover color is see-through.
+  private var hidesDeckUnderCover = false
+
   private var spinnerWorkItem: DispatchWorkItem?
   private var beforeCommitObserver: CFRunLoopObserver?
 
@@ -203,6 +206,13 @@ final class SwitchCoverHostView: ExpoView, SwitchCoverEffects, SwitchCoverHost {
 
   func setCoverColor(_ color: UIColor) {
     maskOverlay.backgroundColor = color
+    hidesDeckUnderCover = color.cgColor.alpha < 1
+    syncDeckAlpha()
+  }
+
+  /// A solid cover keeps the deck drawn under it, ready in the frame the cover lifts.
+  private func syncDeckAlpha() {
+    deckContainer.alpha = !maskOverlay.isHidden && hidesDeckUnderCover ? 0 : 1
   }
 
   func setSpinnerColor(_ color: UIColor) {
@@ -266,6 +276,7 @@ final class SwitchCoverHostView: ExpoView, SwitchCoverEffects, SwitchCoverHost {
   func showCover() {
     maskOverlay.alpha = 1
     maskOverlay.isHidden = false
+    syncDeckAlpha()
     maskOverlay.isUserInteractionEnabled = true
     maskOverlay.accessibilityViewIsModal = true
     maskOverlay.accessibilityElementsHidden = false
@@ -278,6 +289,7 @@ final class SwitchCoverHostView: ExpoView, SwitchCoverEffects, SwitchCoverHost {
   func hideCover() {
     maskOverlay.alpha = 0
     maskOverlay.isHidden = true
+    syncDeckAlpha()
     maskOverlay.isUserInteractionEnabled = false
     maskOverlay.accessibilityViewIsModal = false
     maskOverlay.accessibilityElementsHidden = true

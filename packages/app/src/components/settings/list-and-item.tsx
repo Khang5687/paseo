@@ -1,7 +1,8 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { PageLayout } from "@/components/page-layout";
+import { PageFooterProvider } from "@/components/page-layout/footer";
 import { Button } from "@/components/ui/button";
 import {
   SETTINGS_LIST_AND_ITEM_MIN_WIDTH,
@@ -128,17 +129,36 @@ export function SettingsListAndItem({
       {item ? (
         <View key={item.key} style={styles.fill}>
           <BesideListContext.Provider value={isSplit}>
-            <PageLayout
-              title={isCompact ? title : undefined}
-              onBack={headerBack}
-              testID={isCompact ? undefined : "settings-detail-scroll-body"}
-            >
+            <ItemPage title={isCompact ? title : undefined} onBack={headerBack}>
               {item.page}
-            </PageLayout>
+            </ItemPage>
           </BesideListContext.Provider>
         </View>
       ) : null}
     </View>
+  );
+}
+
+/** An item's page. What it puts in `PageFooter`, such as its Save, stays on screen below it. */
+function ItemPage({
+  title,
+  onBack,
+  children,
+}: {
+  title: string | undefined;
+  onBack: (() => void) | undefined;
+  children: ReactNode;
+}) {
+  const [footer, setFooter] = useState<ReactNode>(null);
+  return (
+    <PageLayout
+      title={title}
+      onBack={onBack}
+      testID={onBack ? undefined : "settings-detail-scroll-body"}
+      footer={footer}
+    >
+      <PageFooterProvider show={setFooter}>{children}</PageFooterProvider>
+    </PageLayout>
   );
 }
 

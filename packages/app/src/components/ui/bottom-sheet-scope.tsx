@@ -8,7 +8,7 @@ import React, {
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, type ScrollViewProps, type StyleProp, type ViewStyle } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
 
 /**
@@ -31,6 +31,11 @@ export interface SheetScrollMetricsReporter {
   reportLayoutHeight: (height: number) => void;
   reportContentHeight: (height: number) => void;
   remeasure?: () => void;
+}
+
+export interface SheetScrollViewProps extends ScrollViewProps {
+  /** The list may be scrolled before its sheet stands. Else a sheet always opens at the list's top. */
+  opensAnywhere?: boolean;
 }
 
 interface BottomSheetScopeValue {

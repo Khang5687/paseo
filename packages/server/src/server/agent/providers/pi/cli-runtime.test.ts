@@ -438,7 +438,10 @@ describe("PiCliRuntime", () => {
         estimatedTokensAfter: 20_000,
       });
 
-      await expect(compactPromise).resolves.toBeUndefined();
+      await expect(compactPromise).resolves.toMatchObject({
+        tokensBefore: 120_000,
+        estimatedTokensAfter: 20_000,
+      });
     } finally {
       vi.useRealTimers();
       await session.close();
@@ -618,6 +621,16 @@ describe("PiCliRuntime", () => {
     await session.clearQueue();
 
     expect(await clearQueueCommand).toMatchObject({ type: "clear_queue" });
+  });
+
+  test.each([
+    { steering: ["look at this"], followUp: [], waiting: true },
+    { steering: [], followUp: ["later"], waiting: false },
+  ])("withdrawSteers says whether Pi still held a steer: $waiting", async (queue) => {
+    const child = createPiChild();
+    replyToCommands(child, () => ({ steering: queue.steering, followUp: queue.followUp }));
+    const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+    await expect(session.withdrawSteers()).resolves.toBe(queue.waiting);
   });
 
   test("falls back to get_state when get_session_stats is unsupported", async () => {

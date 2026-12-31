@@ -601,7 +601,8 @@ async function subscribeToFileChanges(
 }
 
 function createObserver(): FileObserver {
-  const observer = createFileObserver();
+  // On Linux this is the same backend as without the option, behind its thread.
+  const observer = createFileObserver({ largeTrees: true });
   observers.add(observer);
   return observer;
 }

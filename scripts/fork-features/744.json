@@ -1,0 +1,10 @@
+{
+  "pr": 744,
+  "title": "fix(app): Next for you also goes to a waiting command in the open workspace",
+  "tests": [
+    "packages/app/src/components/sidebar/jump-targets.test.ts",
+    "packages/app/src/core-actions/internal/app-shell-runs.test.ts",
+    "packages/app/src/waiting-focus/find.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/who-asks.spec.ts"]
+}

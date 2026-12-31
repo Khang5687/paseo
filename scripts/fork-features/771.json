@@ -1,0 +1,11 @@
+{
+  "pr": 771,
+  "title": "feat(desktop): marks stand still while another Mac app is in front",
+  "tests": [
+    "packages/app/src/agent-stream/text-reveal.test.ts",
+    "packages/app/src/components/indicator-motion/loop.web.browser.test.tsx",
+    "packages/app/src/desktop/app-behind/listener.browser.test.tsx",
+    "packages/app/src/hooks/use-revealed-text.browser.test.tsx",
+    "packages/desktop/src/window/app-in-front.test.ts"
+  ]
+}

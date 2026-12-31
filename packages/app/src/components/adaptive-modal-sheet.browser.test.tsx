@@ -450,4 +450,18 @@ describe("AdaptiveModalSheet focus in a dialog with a field", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(document.activeElement).toBe(behindTheDialog()));
   });
+
+  it("closes on Escape after a narrower window turned it into a bottom sheet", async () => {
+    await page.viewport(1024, 768);
+    const onClose = vi.fn();
+    mountSheet(renameDialog(true, onClose));
+    await vi.waitFor(() => expect(document.activeElement).toBe(renameField()));
+    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')!;
+
+    await page.viewport(390, 844);
+    await vi.waitFor(() => expect(dialog.isConnected).toBe(false));
+    await userEvent.keyboard("{Escape}");
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

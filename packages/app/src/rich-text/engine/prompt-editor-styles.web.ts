@@ -47,7 +47,7 @@ export function installPromptEditorStyles(): void {
 
 export type PromptEditorLayout = Pick<
   PromptEditorProps,
-  "appearance" | "minHeight" | "maxHeight" | "fullscreen" | "trailingInset"
+  "appearance" | "minHeight" | "maxHeight" | "height" | "fullscreen" | "trailingInset"
 >;
 
 /** Inline style of the editable element. */
@@ -75,6 +75,7 @@ function heightDeclarations(layout: PromptEditorLayout): string[] {
     "flex-shrink: 1",
     `min-height: ${layout.minHeight}px`,
     `max-height: ${layout.maxHeight}px`,
+    ...(layout.height === undefined ? [] : [`height: ${layout.height}px`]),
   ];
 }
 
@@ -82,10 +83,12 @@ const HOST_STYLE: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   flexShrink: 1,
+  // Without it the text's own height is the least, and an editor in a smaller space covers Send.
+  minHeight: 0,
   width: "100%",
 };
 
-const FULLSCREEN_HOST_STYLE: CSSProperties = { ...HOST_STYLE, flex: "1 1 0%", minHeight: 0 };
+const FULLSCREEN_HOST_STYLE: CSSProperties = { ...HOST_STYLE, flex: "1 1 0%" };
 
 /** Inline style of the element that hosts the editable element. */
 export function promptHostStyle({

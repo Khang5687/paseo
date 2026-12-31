@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useLocalQuery } from "@/data/query";
@@ -29,6 +29,7 @@ import {
   MIN_CONTENT_FONT_SIZE,
   MIN_TERMINAL_SCROLLBACK_LINES,
   MIN_UI_BASE_FONT_SIZE,
+  OFFLINE_FILE_LIMITS,
   loadAppSettingsFromStorage as loadAppSettingsFromStoragePure,
   loadSettingsFromStorage as loadSettingsFromStoragePure,
   normalizeAppSettings,
@@ -50,6 +51,7 @@ import {
   type SendShortcut,
   type ServiceUrlBehavior,
   type Settings,
+  type SidebarShortcutsStyle,
   type SidebarWorkspaceTrailing,
   type SettingsDeps,
   type WorkspaceTitleSource,
@@ -76,6 +78,7 @@ export {
   MIN_CONTENT_FONT_SIZE,
   MIN_TERMINAL_SCROLLBACK_LINES,
   MIN_UI_BASE_FONT_SIZE,
+  OFFLINE_FILE_LIMITS,
   parseClampedFontSize,
   parseTerminalScrollbackLines,
   resolveContentMaxWidth,
@@ -97,6 +100,7 @@ export type {
   ServiceUrlBehavior,
   Settings,
   SettingsDeps,
+  SidebarShortcutsStyle,
   SidebarWorkspaceTrailing,
   WorkspaceTitleSource,
 };
@@ -145,6 +149,19 @@ export interface UseSettingsReturn {
 
 type SettingsSelector<TSelected> = (settings: Settings) => TSelected;
 
+let shared: { stored: unknown; settings: AppSettings } | null = null;
+
+/**
+ * The parse walks every setting, and hundreds of mounted components read them, so they share one
+ * parse of each saved object.
+ */
+function readSharedAppSettings(stored: unknown): AppSettings {
+  if (shared === null || shared.stored !== stored) {
+    shared = { stored, settings: normalizeAppSettings(stored) };
+  }
+  return shared.settings;
+}
+
 export function useAppSettings(): UseAppSettingsReturn {
   const queryClient = useQueryClient();
   const { data, isPending, error } = useLocalQuery({
@@ -178,7 +195,7 @@ export function useAppSettings(): UseAppSettingsReturn {
       throw err;
     }
   }, [queryClient]);
-  const settings = useMemo(() => normalizeAppSettings(data), [data]);
+  const settings = readSharedAppSettings(data);
 
   return {
     settings,
@@ -275,4 +292,16 @@ export async function loadAppSettingsFromStorage(deps?: SettingsDeps): Promise<A
 
 export async function loadSettingsFromStorage(deps?: SettingsDeps): Promise<Settings> {
   return loadSettingsFromStoragePure(deps ?? productionDeps);
+}
+
+/** The current app settings outside React, from the shared query cache. */
+export async function getAppSettings(): Promise<AppSettings> {
+  return readSharedAppSettings(
+    await appQueryClient.ensureQueryData({
+      queryKey: APP_SETTINGS_QUERY_KEY,
+      queryFn: () => loadAppSettingsFromStorage(),
+      staleTime: Infinity,
+      gcTime: Infinity,
+    }),
+  );
 }

@@ -1,5 +1,7 @@
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
+import { getSendingClientMessageIds } from "@/composer/submission/model";
+import { findLiveSendCopyNotes, warnSendCopyNotes } from "@/timeline/send-copy-diagnostics";
 import {
   type AgentTimelineState,
   selectAgentTimelineState,
@@ -27,11 +29,18 @@ import {
   reconcileSplitCompactions,
   replaceWithCanonicalStream,
   reduceStreamUpdate,
+  settleCoveredLocalCopy,
 } from "@/types/stream";
 
 // Ceiling for a pending commit. A frame callback normally gets there first; this
 // is the fallback for when nothing is painting.
 const AGENT_STREAM_REDUCER_FLUSH_DELAY_MS = 16 * 3;
+/**
+ * How long the rows of a chat that is not on screen may wait for each other. Every commit runs
+ * every selector of the app, so a commit per frame for a chat nobody sees is most of what an agent
+ * writing in the background costs.
+ */
+export const OFF_SCREEN_STREAM_FLUSH_DELAY_MS = 5_000;
 
 // ---------------------------------------------------------------------------
 // Shared cursor type
@@ -221,6 +230,7 @@ export interface ProcessTimelineResponseInput {
   hasActiveInitDeferred: boolean;
   initRequestDirection: InitRequestDirection;
   sendingClientMessageIds: readonly string[];
+  hostConfirmedClientMessageIds?: readonly string[];
 }
 
 export interface ProcessTimelineResponseOutput {
@@ -513,9 +523,10 @@ function applyTimelineReplacePath(args: {
   currentHead: StreamItem[];
   currentCursor: TimelineCursor | undefined;
   sendingClientMessageIds: readonly string[];
+  hostConfirmedClientMessageIds: readonly string[] | undefined;
 }): TimelinePathResult {
   const { units, payload, isBootstrap, currentTail, currentHead, currentCursor } = args;
-  const { sendingClientMessageIds } = args;
+  const { sendingClientMessageIds, hostConfirmedClientMessageIds } = args;
   // A bootstrap page keeps what already arrived; any other replacement only within its epoch.
   const preserveContinuity = isBootstrap || currentCursor?.epoch === payload.epoch;
   const coverage = acceptTimelinePageCoverage("replace", payload, units, currentCursor);
@@ -531,6 +542,7 @@ function applyTimelineReplacePath(args: {
     previousTail: currentTail,
     previousHead: currentHead,
     sendingClientMessageIds,
+    hostConfirmedClientMessageIds,
     preserveContinuity,
     canonicalCoverage: {
       epoch: payload.epoch,
@@ -559,6 +571,59 @@ function applyTimelineReplacePath(args: {
     acknowledgedClientMessageIds,
   };
 }
+
+/**
+ * A page with nothing new keeps the rows as they are, but still settles local copies of sends
+ * whose host rows it holds: the cursor already covers those rows, so no later page brings them.
+ */
+function applyTimelineDiscardPath(params: {
+  payload: TimelinePayload;
+  units: readonly TimelineUnit[];
+  currentTail: StreamItem[];
+  currentHead: StreamItem[];
+  currentCursor: TimelineCursor | undefined;
+  sendingClientMessageIds: readonly string[];
+}): TimelinePathResult & { commit: ProcessTimelineResponseOutput["commit"] } {
+  const { payload, units, currentTail, currentHead, sendingClientMessageIds } = params;
+  let tail = currentTail;
+  let head = currentHead;
+  const acknowledged = new Set(
+    upsertProjectedRows({
+      tail: currentTail,
+      head: currentHead,
+      rows: materializePage("replace", payload, units, []),
+      loadedEndSeq: payload.window.maxSeq,
+      isLoaded: () => true,
+    }).acknowledgedClientMessageIds.filter((clientMessageId) =>
+      sendingClientMessageIds.includes(clientMessageId),
+    ),
+  );
+  for (const unit of units) {
+    const settled = settleCoveredLocalCopy({
+      tail,
+      head,
+      event: unit.event,
+      timestamp: unit.timestamp,
+      timelineCursor: { epoch: payload.epoch, seq: unit.seqEnd, anchorSeq: unit.seq },
+    });
+    if (settled.settledClientMessageId === null) continue;
+    tail = settled.tail;
+    head = settled.head;
+    acknowledged.add(settled.settledClientMessageId);
+  }
+  return {
+    // Settled copies are new rows to commit; otherwise the page changes nothing.
+    commit: tail === currentTail && head === currentHead ? "discard" : "apply",
+    tail,
+    head,
+    cursor: params.currentCursor,
+    cursorChanged: false,
+    older: "unchanged",
+    sideEffects: [],
+    acknowledgedClientMessageIds: [...acknowledged],
+  };
+}
+
 function selectEntriesOwnedByTimelinePage(
   payload: ProcessTimelineResponseInput["payload"],
 ): TimelineResponseEntry[] {
@@ -664,6 +729,7 @@ export function processTimelineResponse(
     hasActiveInitDeferred,
     initRequestDirection,
     sendingClientMessageIds,
+    hostConfirmedClientMessageIds,
   } = input;
 
   // ------------------------------------------------------------------
@@ -728,25 +794,17 @@ export function processTimelineResponse(
     bootstrapReplace: replace,
   });
   const discard = resumeTailPolicy.kind === "discard";
+  let commit: ProcessTimelineResponseOutput["commit"] = "apply";
   let timelineResult: TimelinePathResult;
   if (discard) {
-    timelineResult = {
-      tail: currentTail,
-      head: currentHead,
-      cursor: currentCursor,
-      cursorChanged: false,
-      older: "unchanged",
-      sideEffects: [],
-      acknowledgedClientMessageIds: upsertProjectedRows({
-        tail: currentTail,
-        head: currentHead,
-        rows: materializePage("replace", payload, timelineUnits, []),
-        loadedEndSeq: payload.window.maxSeq,
-        isLoaded: () => true,
-      }).acknowledgedClientMessageIds.filter((clientMessageId) =>
-        sendingClientMessageIds.includes(clientMessageId),
-      ),
-    };
+    ({ commit, ...timelineResult } = applyTimelineDiscardPath({
+      payload,
+      units: timelineUnits,
+      currentTail,
+      currentHead,
+      currentCursor,
+      sendingClientMessageIds,
+    }));
   } else if (payload.mergeWindow === true) {
     timelineResult = applyTimelinePage({
       payload,
@@ -764,6 +822,7 @@ export function processTimelineResponse(
       currentHead,
       currentCursor,
       sendingClientMessageIds,
+      hostConfirmedClientMessageIds,
     });
   } else {
     const incrementalUnits =
@@ -814,8 +873,6 @@ export function processTimelineResponse(
     timelineResponseComplete;
 
   const initResolution: "resolve" | "reject" | null = shouldResolveDeferredInit ? "resolve" : null;
-  const commit = discard ? "discard" : "apply";
-
   return {
     commit,
     tail: nextTail,
@@ -919,6 +976,8 @@ export type AgentStreamReducerSnapshot = Omit<ProcessAgentStreamEventsInput, "ev
 export interface AgentStreamReducerQueue {
   enqueue: (agentId: string, event: AgentStreamReducerEvent) => void;
   flush: () => void;
+  /** Commits what waits for the chats on screen. Call it when chats come on screen. */
+  flushOnScreen: () => void;
   /** Applies the events that follow the loaded end. Returns whether any are left waiting. */
   flushAgent: (agentId: string) => boolean;
   /**
@@ -942,6 +1001,8 @@ export interface CreateAgentStreamReducerQueueInput {
     appliedEvents: AgentStreamReducerEvent[],
   ) => void;
   recoverGap: (agentId: string, missingAfter: { epoch: string; endSeq: number }) => void;
+  /** Rows of a chat on screen wait for the next frame, those of any other chat for the slow flush. */
+  isOnScreen: (agentId: string) => boolean;
   scheduleFlush: (callback: () => void) => number;
   cancelFlush: (id: number) => void;
 }
@@ -1200,8 +1261,13 @@ export function createAgentStreamReducerQueue(
 ): AgentStreamReducerQueue {
   const queues = new Map<string, AgentEventQueue>();
   let scheduledFlushId: number | null = null;
+  let offScreenTimer: ReturnType<typeof setTimeout> | null = null;
 
   const cancelScheduledFlush = () => {
+    if (offScreenTimer !== null) {
+      clearTimeout(offScreenTimer);
+      offScreenTimer = null;
+    }
     if (scheduledFlushId === null) {
       return;
     }
@@ -1273,14 +1339,29 @@ export function createAgentStreamReducerQueue(
     }
   };
 
+  const flushOnScreen = () => {
+    for (const agentId of Array.from(queues.keys())) {
+      if (input.isOnScreen(agentId)) flushAgent(agentId);
+      // It left the screen after its rows were queued for this frame.
+      else scheduleOffScreenFlush();
+    }
+  };
+
   const scheduleFlush = () => {
     if (scheduledFlushId !== null) {
       return;
     }
     scheduledFlushId = input.scheduleFlush(() => {
       scheduledFlushId = null;
-      flush();
+      flushOnScreen();
     });
+  };
+
+  const scheduleOffScreenFlush = () => {
+    offScreenTimer ??= setTimeout(() => {
+      offScreenTimer = null;
+      flush();
+    }, OFF_SCREEN_STREAM_FLUSH_DELAY_MS);
   };
 
   return {
@@ -1292,9 +1373,11 @@ export function createAgentStreamReducerQueue(
       } else {
         queues.set(agentId, { events: [event], reported: null });
       }
-      scheduleFlush();
+      if (input.isOnScreen(agentId)) scheduleFlush();
+      else scheduleOffScreenFlush();
     },
     flush,
+    flushOnScreen,
     flushAgent,
     gapAnswered,
     discardAgent: forgetQueue,
@@ -1319,6 +1402,7 @@ interface StreamStatePatch {
   acknowledgedClientMessageIds?: readonly string[];
   deliveredQueueMessageIds?: readonly string[];
   taskSnapshot?: TodoEntry[];
+  cursor?: TimelineCursor;
 }
 
 const DELIVERED_TOOL_CALL_PREFIXES = ["paseo-agent-message:", "paseo-change-request:"] as const;
@@ -1378,16 +1462,44 @@ export function deriveAgentStreamTurnLiveness(
   return transitions;
 }
 
+/** Runs before the commit, so the store still holds the submissions and cursor the events met. */
+function noteUnmatchedLiveSendRows(
+  serverId: string,
+  agentId: string,
+  events: readonly AgentStreamReducerEvent[],
+  acknowledgedClientMessageIds: readonly string[],
+): void {
+  const hasOwnSendRow = events.some(
+    ({ event }) =>
+      event.type === "timeline" &&
+      event.item.type === "user_message" &&
+      event.item.clientMessageId !== undefined,
+  );
+  if (!hasOwnSendRow) return;
+  const session = useSessionStore.getState().sessions[serverId];
+  const sendingClientMessageIds = getSendingClientMessageIds(
+    session?.messageSubmissions.get(agentId),
+  );
+  if (sendingClientMessageIds.length === 0) return;
+  const timeline = selectAgentTimelineState(session, agentId);
+  warnSendCopyNotes(
+    findLiveSendCopyNotes({
+      agentId,
+      events,
+      sendingClientMessageIds,
+      acknowledgedClientMessageIds,
+      previousCursor: timeline.status === "synced" ? (timeline.range ?? undefined) : undefined,
+    }),
+  );
+}
+
 export interface CreateSessionAgentStreamReducerQueueInput {
   serverId: string;
   setAgentStreamState: (serverId: string, agentId: string, state: StreamStatePatch) => void;
-  setAgentTimelineCursor: (
-    serverId: string,
-    state: (prev: Map<string, TimelineCursor>) => Map<string, TimelineCursor>,
-  ) => void;
   /** Whether nothing is owed to the chat, so rows it misses have to be asked for. */
   isCaughtUp: (agentId: string) => boolean;
   recoverTimelineGap: (agentId: string, cursor: { epoch: string; endSeq: number }) => void;
+  isOnScreen: (agentId: string) => boolean;
   onCommitted?: (agentId: string) => void;
 }
 
@@ -1455,8 +1567,7 @@ function deriveLoadedHistoryState(input: {
 export function createSessionAgentStreamReducerQueue(
   input: CreateSessionAgentStreamReducerQueueInput,
 ): AgentStreamReducerQueue {
-  const { serverId, setAgentStreamState, setAgentTimelineCursor, isCaughtUp } = input;
-  const { recoverTimelineGap, onCommitted } = input;
+  const { serverId, setAgentStreamState, isCaughtUp, recoverTimelineGap, onCommitted } = input;
 
   return createAgentStreamReducerQueue({
     getSnapshot: (agentId) => {
@@ -1481,8 +1592,12 @@ export function createSessionAgentStreamReducerQueue(
         if (event.type !== "rewind" || seq === undefined || epoch === undefined) continue;
         useSessionStore.getState().recordAgentTimelineRewind(serverId, agentId, { epoch, seq });
       }
+      noteUnmatchedLiveSendRows(serverId, agentId, events, result.acknowledgedClientMessageIds);
       const deliveredQueueMessageIds = extractDeliveredQueueMessageIds(events);
+      const cursor = result.cursorChanged ? result.cursor : null;
+      // One write: every store write runs every selector of the app.
       if (
+        cursor ||
         result.changedTail ||
         result.changedHead ||
         result.acknowledgedClientMessageIds.length > 0 ||
@@ -1497,15 +1612,13 @@ export function createSessionAgentStreamReducerQueue(
             : {}),
           ...(deliveredQueueMessageIds.length > 0 ? { deliveredQueueMessageIds } : {}),
           ...(result.taskSnapshot !== undefined ? { taskSnapshot: result.taskSnapshot } : {}),
+          ...(cursor ? { cursor } : {}),
         });
-      }
-      if (result.cursorChanged && result.cursor) {
-        const nextCursor = result.cursor;
-        setAgentTimelineCursor(serverId, (prev) => new Map(prev).set(agentId, nextCursor));
       }
       onCommitted?.(agentId);
     },
     recoverGap: recoverTimelineGap,
+    isOnScreen: input.isOnScreen,
     scheduleFlush: scheduleAgentStreamReducerFlush,
     cancelFlush: cancelAgentStreamReducerFlush,
   });

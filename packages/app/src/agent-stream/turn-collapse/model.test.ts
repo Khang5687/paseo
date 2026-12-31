@@ -251,6 +251,7 @@ describe("collapseTurns", () => {
       hostId: "final",
       timestamp: at,
       expanded: false,
+      messageCount: 1,
       tools: expect.objectContaining({ commandCount: 2 }),
     });
     expect(result.summaryRowsByHostId.get("final")).toBe(result.tail[1]);

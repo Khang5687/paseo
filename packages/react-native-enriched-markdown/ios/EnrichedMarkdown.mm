@@ -11,6 +11,7 @@
 #import "ENRMPreparedRenderStore.h"
 #import "ENRMTailFadeInAnimator.h"
 #import "ENRMTextInteractionUtils.h"
+#import "ENRMTextPress.h"
 #import "ENRMTextRenderer.h"
 #import "ENRMTextViewSetup.h"
 #import "ENRMUIKit.h"
@@ -133,6 +134,8 @@ static char kENRMSegmentFadeAnimatorKey;
   BOOL _enableLinkPreview;
   BOOL _enableTaskListItemToggle;
   BOOL _enableImagePress;
+  BOOL _enableTextPress;
+  ENRMTextPress *_textPress;
   BOOL _streamingAnimation;
   ENRMTableStreamingMode _tableStreamingMode;
   ENRMCodeBlockStreamingMode _codeBlockStreamingMode;
@@ -222,6 +225,8 @@ static char kENRMSegmentFadeAnimatorKey;
     _enableLinkPreview = YES;
     _enableTaskListItemToggle = YES;
     _enableImagePress = NO;
+    _enableTextPress = NO;
+    _textPress = [[ENRMTextPress alloc] init];
     _dynamicBlockProps = [[ENRMDynamicBlockProps alloc] init];
     _linkContextMenus = [[ENRMLinkContextMenus alloc] init];
     __weak EnrichedMarkdown *weakMenuSelf = self;
@@ -1238,6 +1243,7 @@ static char kENRMSegmentFadeAnimatorKey;
   _enableLinkPreview = newViewProps.enableLinkPreview;
   _enableTaskListItemToggle = newViewProps.enableTaskListItemToggle;
   _enableImagePress = newViewProps.enableImagePress;
+  _enableTextPress = newViewProps.enableTextPress;
 
   // Block gates: mutate the shared box in place. Every existing and future block
   // view reads it live at use-time, so no push into segments is needed.
@@ -1409,6 +1415,7 @@ static char kENRMSegmentFadeAnimatorKey;
   const auto resetProps = std::make_shared<const EnrichedMarkdownProps>();
   _props = resetProps;
   [_renderCoordinator invalidate];
+  [_textPress cancel];
 
   for (RCTUIView *segment in _segmentViews) {
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
@@ -1543,6 +1550,26 @@ Class<RCTComponentViewProtocol> EnrichedMarkdownCls(void)
     emitter->onImagePress({.url = std::string(url.UTF8String ?: ""), .altText = std::string(altText.UTF8String ?: "")});
 }
 
+- (void)emitTextPressOnTextView:(ENRMPlatformTextView *)textView atIndex:(NSUInteger)index
+{
+  auto emitter = std::static_pointer_cast<EnrichedMarkdownEventEmitter const>(_eventEmitter);
+  if (!emitter)
+    return;
+  NSMutableString *through = [NSMutableString string];
+  for (RCTUIView *segment in _segmentViews) {
+    if (![segment isKindOfClass:[EnrichedMarkdownInternalText class]])
+      continue;
+    ENRMPlatformTextView *segmentTextView = ((EnrichedMarkdownInternalText *)segment).textView;
+    NSString *text = ENRMGetAttributedText(segmentTextView).string;
+    if (segmentTextView == textView) {
+      [through appendString:ENRMTextThroughLine(text, index)];
+      emitter->onTextPress({.text = std::string(through.UTF8String ?: "")});
+      return;
+    }
+    [through appendFormat:@"%@\n", text];
+  }
+}
+
 - (void)emitLinkLongPress:(NSString *)url
 {
   auto emitter = std::static_pointer_cast<EnrichedMarkdownEventEmitter const>(_eventEmitter);
@@ -1618,6 +1645,9 @@ Class<RCTComponentViewProtocol> EnrichedMarkdownCls(void)
     return;
   }
 
+  // The link check below clears the selection.
+  BOOL hadSelection = textView.selectedRange.length > 0;
+
   for (RCTUIView *segment in _segmentViews) {
     if ([segment conformsToProtocol:@protocol(ENRMSpoilerCapable)]) {
       id<ENRMSpoilerCapable> spoilerSegment = (id<ENRMSpoilerCapable>)segment;
@@ -1639,7 +1669,18 @@ Class<RCTComponentViewProtocol> EnrichedMarkdownCls(void)
     NSDictionary<NSString *, NSString *> *image = imageAtTapLocation(textView, recognizer);
     if (image) {
       [self emitImagePress:image[@"url"] altText:image[@"altText"]];
+      return;
     }
+  }
+
+  if (_enableTextPress) {
+    __weak EnrichedMarkdown *weakSelf = self;
+    [_textPress tapOnTextView:textView
+                   recognizer:recognizer
+                 hadSelection:hadSelection
+                         emit:^(ENRMPlatformTextView *tapped, NSUInteger index) {
+                           [weakSelf emitTextPressOnTextView:tapped atIndex:index];
+                         }];
   }
 }
 

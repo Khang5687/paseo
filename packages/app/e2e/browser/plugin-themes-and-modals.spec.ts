@@ -268,12 +268,12 @@ test("contributed themes apply across light, dark, and long theme lists, survive
           const selectedRow = page.getByTestId(
             `sidebar-workspace-row-${getServerId()}:${selected.workspaceId}`,
           );
-          await expect(selectedRow).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+          await expect(selectedRow).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
           await expect(selectedRow.getByTestId("sidebar-workspace-timestamp")).toBeVisible();
 
           await selectTheme(page, "Solarized Dark Custom");
           await openAgentRoute(page, selected);
-          await expect(selectedRow).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+          await expect(selectedRow).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
           await expect(selectedRow.getByTestId("sidebar-workspace-timestamp")).toBeVisible();
         });
 

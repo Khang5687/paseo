@@ -1,0 +1,6 @@
+{
+  "pr": 741,
+  "title": "test(app): the sidebar selection test waits for the address",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/sidebar-workspace-actions.spec.ts"]
+}

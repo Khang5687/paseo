@@ -1,5 +1,7 @@
+import { ChangedFileReaderHeader } from "@/changed-file-reader/header";
+import { useChangedFileBeside } from "@/changed-file-reader/store";
 import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
-import type { DiffFileHeader } from "@/git/diff-snapshot";
+import type { ChangedFile, DiffFileHeader } from "@/git/diff-snapshot";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { floatingActionsClearance } from "@/components/ui/floating-action-button";
 import { useState, useCallback, useMemo, type ReactElement, type ReactNode } from "react";
@@ -35,6 +37,8 @@ import { type ParsedDiffFile } from "@/git/use-diff-query";
 import type { ChangesState } from "@/panels/changes/state";
 import { defaultChangesState } from "@/panels/changes/state";
 import { ReviewCommentSheet, ReviewFeedbackAction } from "@/review";
+import { CodeNoteSheet } from "@/code-note/sheet";
+import { useCodeNote } from "@/code-note/use-code-note";
 import {
   DiffDocument,
   diffFocusRequestKey,
@@ -104,7 +108,7 @@ import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { openForgeUrl } from "@/git/open-forge-url";
 import { openWorkspacePullRequest } from "@/workspace-tabs/open-supporting-view";
 import type { WorkspaceRef } from "@/workspace/ref";
-import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useRetainedPanelActive, useRetainedPanelOpensNext } from "@/components/retained-panel";
 import type { PullRequestOpenLocation } from "@/hooks/use-settings";
 
 export type { GitActionId, GitAction, GitActions } from "@/git/policy";
@@ -180,7 +184,13 @@ function useDiscardChangesAction({
     },
     [discardPath],
   );
-  return discardSupported && diffMode === "uncommitted" ? handleDiscardPath : undefined;
+  return discardSupported && diffMode !== "base" ? handleDiscardPath : undefined;
+}
+
+/** The way through the changed files, for the "file" presentation. */
+interface ChangesFileReader {
+  onSelectPath: (path: string) => void;
+  onClose: () => void;
 }
 
 interface ChangesSurfaceProps {
@@ -194,6 +204,7 @@ interface ChangesSurfaceProps {
   onOpenToSide?: (path: string) => void;
   onSelectDiffFile?: (path: string) => void;
   onAddToChat?: (path: string) => void;
+  fileReader?: ChangesFileReader;
   state?: ChangesState;
   onStateChange?: (state: ChangesState) => void;
 }
@@ -359,7 +370,13 @@ export function DiffModeMenu({
   );
 }
 
-type ChangesPresentation = "combined" | "tree" | "diff";
+/** "file" shows the one file at `focusPath`, under a header that steps to the next. */
+type ChangesPresentation = "combined" | "tree" | "diff" | "file";
+
+/** Neither draws the changed files' tree or the commits: the Changes strip has them. */
+function isDiffOnly(presentation: ChangesPresentation): boolean {
+  return presentation === "diff" || presentation === "file";
+}
 
 interface ChangesToolbarRefreshAction {
   isRefreshing: boolean;
@@ -456,7 +473,7 @@ function buildChangesToolbarMode(input: {
     onToggleHideWhitespace: input.onToggleHideWhitespace,
     onToggleWrapLines: input.onToggleWrapLines,
   };
-  if (input.presentation === "diff") {
+  if (isDiffOnly(input.presentation)) {
     return { kind: "diff", options, refresh };
   }
   return {
@@ -1335,6 +1352,7 @@ function ChangesTreeRail({
   files,
   mode,
   onSelectFile,
+  shownPath,
   treeWidth,
   onTreeWidthChange,
   collapsedFolderPaths,
@@ -1345,6 +1363,7 @@ function ChangesTreeRail({
   files: DiffFileHeader[];
   mode: WorkingDiffMode;
   onSelectFile: (path: string) => void;
+  shownPath: string | null;
   treeWidth?: number;
   onTreeWidthChange: (width: number) => void;
   collapsedFolderPaths: string[];
@@ -1358,6 +1377,7 @@ function ChangesTreeRail({
         files={files}
         mode={mode}
         onSelectFile={onSelectFile}
+        shownPath={shownPath}
         collapsedFolderPaths={collapsedFolderPaths}
         onCollapsedFolderPathsChange={onCollapsedFolderPathsChange}
       />
@@ -1373,6 +1393,7 @@ function ChangesBody({
   files,
   mode,
   onSelectFile,
+  shownPath,
   treeWidth,
   onTreeWidthChange,
   collapsedFolderPaths,
@@ -1385,6 +1406,7 @@ function ChangesBody({
   files: DiffFileHeader[];
   mode: WorkingDiffMode;
   onSelectFile: (path: string) => void;
+  shownPath: string | null;
   treeWidth?: number;
   onTreeWidthChange: (width: number) => void;
   collapsedFolderPaths: string[];
@@ -1397,18 +1419,20 @@ function ChangesBody({
         files={files}
         mode={mode}
         onSelectFile={onSelectFile}
+        shownPath={shownPath}
         collapsedFolderPaths={collapsedFolderPaths}
         onCollapsedFolderPathsChange={onCollapsedFolderPathsChange}
       />
     );
   }
-  if (presentation === "diff") return children;
+  if (isDiffOnly(presentation)) return children;
   return (
     <ChangesTreeRail
       shown={desktopTreeVisible && !isMobile && files.length > 0}
       files={files}
       mode={mode}
       onSelectFile={onSelectFile}
+      shownPath={shownPath}
       treeWidth={treeWidth}
       onTreeWidthChange={onTreeWidthChange}
       collapsedFolderPaths={collapsedFolderPaths}
@@ -1434,7 +1458,7 @@ function ChangesCommits({
   onCommitPress: (sha: string) => void;
   onCollapsedChange: (collapsed: boolean) => void;
 }) {
-  if (presentation === "diff") return null;
+  if (isDiffOnly(presentation)) return null;
   return (
     <CommitsSection
       serverId={serverId}
@@ -1515,8 +1539,11 @@ function useDiffDocumentFocusState(input: {
   } | null>(null);
   const [consumedFocusKey, setConsumedFocusKey] = useState<string | null>(null);
   const externalFocusRequest = useMemo(
-    () => (focusPath ? { path: focusPath, revision: focusRequestId ?? 0 } : null),
-    [focusPath, focusRequestId],
+    () =>
+      focusPath && presentation !== "file"
+        ? { path: focusPath, revision: focusRequestId ?? 0 }
+        : null,
+    [focusPath, focusRequestId, presentation],
   );
   const documentFocusRequest =
     localFocusRequest &&
@@ -1547,6 +1574,43 @@ function useDiffDocumentFocusState(input: {
     handleSelectTreeFile,
     onFocusConsumed: setConsumedFocusKey,
   };
+}
+
+/** The file the "file" presentation shows alone, and the files its document gets. */
+function useDocumentFiles(input: {
+  presentation: ChangesPresentation;
+  focusPath?: string;
+  files: ChangedFile[];
+}): { files: ChangedFile[]; onlyPath: string | undefined } {
+  const { files } = input;
+  const onlyPath = input.presentation === "file" ? input.focusPath : undefined;
+  return useMemo(
+    () => ({
+      files: onlyPath === undefined ? files : files.filter((file) => file.path === onlyPath),
+      onlyPath,
+    }),
+    [files, onlyPath],
+  );
+}
+
+function ChangesNotices({
+  forgeSetupMessage,
+  prErrorMessage,
+}: {
+  forgeSetupMessage: string | null;
+  prErrorMessage: string | null;
+}) {
+  return (
+    <>
+      {forgeSetupMessage ? (
+        <View style={styles.forgeSetupCallout} testID="forge-setup-callout">
+          <Text style={styles.forgeSetupCalloutText}>{forgeSetupMessage}</Text>
+        </View>
+      ) : null}
+
+      {prErrorMessage ? <Text style={styles.actionErrorText}>{prErrorMessage}</Text> : null}
+    </>
+  );
 }
 
 function useChangesWorkingMode({
@@ -1685,6 +1749,7 @@ export function ChangesSurface({
   onOpenToSide,
   onSelectDiffFile,
   onAddToChat,
+  fileReader,
   state: changesState,
   onStateChange,
 }: ChangesSurfaceProps) {
@@ -1692,6 +1757,8 @@ export function ChangesSurface({
   const { settings: appSettings } = useAppSettings();
   const { preferences, updatePreferences } = useChangesPreferences();
   const isActive = resolveSurfaceActive(useRetainedPanelActive(), enabled);
+  // In a closed drawer the document stays drawn, so the drawer slides in with code on it.
+  const opensNext = useRetainedPanelOpensNext();
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
   const canUseSplitLayout = isWeb && !isMobile;
@@ -1773,7 +1840,7 @@ export function ChangesSurface({
     selectUncommitted: handleSelectUncommitted,
     selectBase: handleSelectBase,
     selectAll: handleSelectAll,
-    files,
+    files: changedFiles,
     treeFiles,
     diffPayloadError,
     diffTooLarge,
@@ -1786,8 +1853,10 @@ export function ChangesSurface({
     workspace,
     cwd,
     ignoreWhitespace: preferences.hideWhitespace,
-    enabled: isActive,
+    enabled: isActive || opensNext,
   });
+  const { files, onlyPath } = useDocumentFiles({ presentation, focusPath, files: changedFiles });
+  const fileBeside = useChangedFileBeside(workspace.key);
   usePublishWorkingDiffAttachment({
     serverId,
     workspaceId,
@@ -1851,8 +1920,9 @@ export function ChangesSurface({
     onSelectDiffFile,
   });
   const diffScrollStateRef = useDiffScrollStateRef(
-    `${serverId}:${cwd}:${diffMode}:${baseRef ?? ""}:${preferences.hideWhitespace}`,
+    `${serverId}:${cwd}:${diffMode}:${baseRef ?? ""}:${preferences.hideWhitespace}:${onlyPath ?? ""}`,
   );
+  const codeNoteFlow = useCodeNote(workspace);
   const workingMode = useChangesWorkingMode({
     workspace,
     cwd,
@@ -1868,16 +1938,18 @@ export function ChangesSurface({
 
   const { bottom: bottomInset } = useSafeAreaInsets();
   const hasChanges = files.length > 0;
+  // The list comes ahead of the files. Once it is in, each file shows as it arrives.
+  const isListLoading = isDiffLoading && !hasChanges;
   const jumpToFileInset = jumpToFileClearance({
     isCompact: isMobile,
     presentation,
     hasChanges,
-    isDiffLoading,
+    isDiffLoading: isListLoading,
   });
   const showJumpToFile = jumpToFileInset > 0;
   const selectedDiffStat = useMemo(
-    () => computeSelectedDiffStat(files, isDiffLoading),
-    [files, isDiffLoading],
+    () => computeSelectedDiffStat(files, isListLoading),
+    [files, isListLoading],
   );
   const allFilesCollapsed =
     hasChanges && files.every((file) => collapsedFilePaths.includes(file.path));
@@ -1919,11 +1991,11 @@ export function ChangesSurface({
   const diffContent: ReactElement = (
     <View style={styles.diffContainer}>
       <DiffBodyContent
-        active={isActive}
+        active={isActive || opensNext}
         isStatusLoading={isStatusLoading}
         statusErrorMessage={statusErrorMessage}
         notGit={notGit}
-        isDiffLoading={isDiffLoading}
+        isDiffLoading={isListLoading}
         diffErrorMessage={diffErrorMessage}
         diffTooLarge={diffTooLarge}
         hasChanges={hasChanges}
@@ -1934,7 +2006,9 @@ export function ChangesSurface({
         notRepositoryLabel={t("workspace.git.diff.notRepository")}
       >
         <DiffDocument
+          key={onlyPath}
           files={files}
+          hideFileHeaders={onlyPath !== undefined}
           scrollStateRef={diffScrollStateRef}
           contentInsetBottom={floatingActionsClearance(
             [jumpToFileInset, reviewFeedback.clearance],
@@ -1943,6 +2017,7 @@ export function ChangesSurface({
           collapseState={collapseState}
           displayPreferences={sharedDisplayPreferences}
           mode={workingMode}
+          codeNote={codeNoteFlow.circle}
         />
       </DiffBodyContent>
       <ReviewFeedbackAction
@@ -1963,6 +2038,7 @@ export function ChangesSurface({
       files={treeFiles}
       mode={workingMode}
       onSelectFile={handleSelectTreeFile}
+      shownPath={fileBeside}
       treeWidth={instanceState.treeWidth}
       onTreeWidthChange={handleChangesTreeWidth}
       collapsedFolderPaths={instanceState.collapsedFolderPaths}
@@ -2065,6 +2141,29 @@ export function ChangesSurface({
     ],
   );
 
+  const top =
+    fileReader && onlyPath !== undefined ? (
+      <ChangedFileReaderHeader
+        path={onlyPath}
+        files={treeFiles}
+        mode={workingMode}
+        onSelectPath={fileReader.onSelectPath}
+        onClose={fileReader.onClose}
+      />
+    ) : (
+      <>
+        {isGit ? (
+          <ChangesHeader
+            compact={isMobile}
+            repository={changesHeaderModel.repository}
+            comparison={changesHeaderModel.comparison}
+            sidebarSurface={presentation === "tree"}
+          />
+        ) : null}
+        <ChangesNotices forgeSetupMessage={forgeSetupMessage} prErrorMessage={prErrorMessage} />
+      </>
+    );
+
   return (
     <View
       {...{
@@ -2072,22 +2171,7 @@ export function ChangesSurface({
       }}
       style={styles.container}
     >
-      {isGit ? (
-        <ChangesHeader
-          compact={isMobile}
-          repository={changesHeaderModel.repository}
-          comparison={changesHeaderModel.comparison}
-          sidebarSurface={presentation === "tree"}
-        />
-      ) : null}
-
-      {forgeSetupMessage ? (
-        <View style={styles.forgeSetupCallout} testID="forge-setup-callout">
-          <Text style={styles.forgeSetupCalloutText}>{forgeSetupMessage}</Text>
-        </View>
-      ) : null}
-
-      {prErrorMessage ? <Text style={styles.actionErrorText}>{prErrorMessage}</Text> : null}
+      {top}
 
       <View style={styles.diffContainer}>
         {bodyContent}
@@ -2101,7 +2185,9 @@ export function ChangesSurface({
         editor={reviewActions.sheetEditor}
         reviewActions={reviewActions}
         onChangeBody={reviewActions.onChangeEditorBody}
+        onDismiss={reviewActions.onDismissEditor}
       />
+      <CodeNoteSheet flow={codeNoteFlow} />
 
       <ChangesCommits
         presentation={presentation}
@@ -2146,7 +2232,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[3],
     paddingBottom: theme.spacing[1],
     fontSize: theme.fontSize.sm,
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
   },
   forgeSetupCallout: {
     marginHorizontal: theme.spacing[3],
@@ -2192,7 +2278,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   errorText: {
     fontSize: theme.fontSize.base,
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     textAlign: "center",
   },
   emptyContainer: {

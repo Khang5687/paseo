@@ -12,6 +12,7 @@ import Check from "lucide-react-native/icons/check";
 import Plus from "lucide-react-native/icons/plus";
 import Server from "lucide-react-native/icons/server";
 import Settings from "lucide-react-native/icons/settings";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { HostStatusDot } from "@/components/host-status-dot";
 import {
@@ -484,7 +485,7 @@ const styles = StyleSheet.create((theme) => ({
   // centered 16px column aligned to the first line's 18px line-height.
   leadingRailSlot: {
     width: LEADING_RAIL_SIZE,
-    height: 18,
+    height: textLine(theme, 18),
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
@@ -519,7 +520,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     fontSize: theme.fontSize.base,
-    lineHeight: 18,
+    lineHeight: textLine(theme, 18),
     color: theme.colors.foreground,
   },
   hostNameMuted: {
@@ -528,7 +529,7 @@ const styles = StyleSheet.create((theme) => ({
   hostTrailing: {
     flexDirection: "row",
     alignItems: "center",
-    height: 18,
+    height: textLine(theme, 18),
     gap: theme.spacing[2],
     flexShrink: 0,
   },
@@ -566,7 +567,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     fontSize: theme.fontSize.base,
-    lineHeight: 18,
+    lineHeight: textLine(theme, 18),
     color: theme.colors.foreground,
   },
 }));

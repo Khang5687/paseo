@@ -2,6 +2,8 @@ export interface AssistantMessageContentEvent {
   type: string;
   contentIndex?: number;
   delta?: string;
+  /** On `thinking_end`: the block is words for the user, not reasoning. */
+  narration?: boolean;
 }
 
 export interface AssistantMessageContentChunk {
@@ -12,7 +14,13 @@ export interface AssistantMessageContentChunk {
 interface PendingContentBlock {
   chunks: AssistantMessageContentChunk[];
   complete: boolean;
+  /** Characters received so far, released ones included. */
+  length: number;
 }
+
+// Of 5764 narration blocks in one machine's OMP sessions, the longest had 403 characters. A
+// thinking block that grows past this is reasoning, so it streams instead of waiting for its end.
+const MAX_HELD_THINKING_LENGTH = 1000;
 
 // Pi and OMP identify every streamed content block with `contentIndex` and may emit deltas for
 // an earlier index after a later block has already started. Paseo's timeline is append-only, so
@@ -22,6 +30,16 @@ interface PendingContentBlock {
 export class MessageContentStream {
   private readonly blocks = new Map<number, PendingContentBlock>();
   private readonly completedIndexes = new Set<number>();
+  private holdsThinking = false;
+
+  /**
+   * Starts a message. Only the end of a block says whether it was narration, and a timeline row
+   * cannot change its type afterwards, so `holdsThinking` keeps thinking back until then.
+   */
+  begin(options: { holdsThinking: boolean }): void {
+    this.reset();
+    this.holdsThinking = options.holdsThinking;
+  }
 
   update(event: AssistantMessageContentEvent): AssistantMessageContentChunk[] {
     const contentIndex = readContentIndex(event);
@@ -34,7 +52,9 @@ export class MessageContentStream {
       if (contentIndex === null || this.completedIndexes.has(contentIndex)) {
         return [chunk];
       }
-      this.ensureBlock(contentIndex).chunks.push(chunk);
+      const block = this.ensureBlock(contentIndex);
+      block.chunks.push(chunk);
+      block.length += chunk.text.length;
       return this.flushReadyBlocks();
     }
 
@@ -51,6 +71,9 @@ export class MessageContentStream {
       const existing = this.blocks.get(contentIndex);
       if (existing) {
         existing.complete = true;
+        if (event.narration) {
+          for (const chunk of existing.chunks) chunk.type = "text";
+        }
       } else {
         this.completedIndexes.add(contentIndex);
       }
@@ -78,7 +101,7 @@ export class MessageContentStream {
     if (existing) {
       return existing;
     }
-    const block: PendingContentBlock = { chunks: [], complete: false };
+    const block: PendingContentBlock = { chunks: [], complete: false, length: 0 };
     this.blocks.set(contentIndex, block);
     return block;
   }
@@ -88,13 +111,22 @@ export class MessageContentStream {
     while (this.blocks.size > 0) {
       const contentIndex = Math.min(...this.blocks.keys());
       const block = this.blocks.get(contentIndex);
-      if (!block) break;
+      if (!block || this.isHeld(block)) break;
       chunks.push(...block.chunks.splice(0));
       if (!block.complete) break;
       this.blocks.delete(contentIndex);
       this.completedIndexes.add(contentIndex);
     }
     return chunks;
+  }
+
+  private isHeld(block: PendingContentBlock): boolean {
+    return (
+      this.holdsThinking &&
+      !block.complete &&
+      block.length <= MAX_HELD_THINKING_LENGTH &&
+      block.chunks[0]?.type === "thinking"
+    );
   }
 }
 

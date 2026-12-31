@@ -52,7 +52,7 @@ test("keeps the selected workspace visible when switching themes", async ({ page
         await gotoAppShell(page);
         await expect(row).toBeVisible({ timeout: 30_000 });
         await row.click();
-        await expect(row).toHaveAttribute("aria-selected", "true");
+        await expect(row).toHaveAttribute("aria-current", "page");
         await expect(row).toHaveCSS("background-color", selectedColor);
         await page.screenshot({ path: testInfo.outputPath(screenshot), fullPage: true });
       });

@@ -31,7 +31,13 @@ async function observeQueue(
 test("shows the queue the host holds and follows its changes", async () => {
   const held = { held: true, items: [queuedItem("a", { held: true })] };
   const { daemon, model, rowIds } = await observeQueue(held);
-  expect(model.getSnapshot()).toEqual({ status: "ready", ...held, busy: new Set() });
+  expect(model.getSnapshot()).toEqual({
+    status: "ready",
+    ...held,
+    heldReason: null,
+    busy: new Set(),
+    takingBack: new Set(),
+  });
   expect(model.getSnapshot()).toBe(model.getSnapshot());
 
   await daemon.publish("agent", queueOf("b"));
@@ -195,6 +201,71 @@ test("promotes a row with the chosen send behavior", async () => {
       messageId: "b",
       activeTurnBehavior: "interrupt",
     },
+  ]);
+});
+
+// Fork: drag to reorder.
+test("optimistic move shows the row in its new place and keeps it there once the host agrees", async () => {
+  const { daemon, model, rowIds } = await observeQueue(queueOf("a", "b", "c"));
+
+  daemon.holdCommands();
+  const pending = model.move("c", 0);
+  expect(rowIds()).toEqual(["c", "a", "b"]);
+  expect(model.getSnapshot().busy).toEqual(new Set(["c"]));
+
+  daemon.releaseCommands();
+  expect(await pending).toEqual({ done: true });
+  await daemon.settle();
+  expect(rowIds()).toEqual(["c", "a", "b"]);
+  expect(daemon.commands()).toMatchObject([
+    { type: "agent.queue.move.request", agentId: "agent", messageId: "c", toIndex: 0 },
+  ]);
+});
+
+test("a refused move puts the row back", async () => {
+  const { daemon, model, rowIds } = await observeQueue(queueOf("a", "b"));
+
+  daemon.holdCommands();
+  const pending = model.move("b", 0);
+  expect(rowIds()).toEqual(["b", "a"]);
+  await daemon.publish("agent", queueOf("a"));
+  daemon.releaseCommands();
+  expect(await pending).toEqual({ done: false, reason: "not_found" });
+  expect(rowIds()).toEqual(["a"]);
+});
+
+// Fork: pause and resume.
+test("keeps the host's reason for a failed start until he resumes the queue", async () => {
+  const { daemon, model } = await observeQueue({
+    held: true,
+    heldReason: "usage limit reached",
+    items: [queuedItem("a", { held: true })],
+  });
+  expect(model.getSnapshot().heldReason).toBe("usage limit reached");
+  daemon.holdCommands();
+  const resuming = model.setPaused(false);
+  expect(model.getSnapshot()).toMatchObject({ held: false, heldReason: null });
+  daemon.releaseCommands();
+  await resuming;
+});
+
+test("pause shows the queue held at once, and resume releases it", async () => {
+  const { daemon, model } = await observeQueue();
+
+  daemon.holdCommands();
+  const pausing = model.setPaused(true);
+  expect(model.getSnapshot().held).toBe(true);
+  daemon.releaseCommands();
+  expect(await pausing).toBe(true);
+  await daemon.settle();
+  expect(model.getSnapshot().held).toBe(true);
+
+  expect(await model.setPaused(false)).toBe(false);
+  await daemon.settle();
+  expect(model.getSnapshot().held).toBe(false);
+  expect(daemon.commands()).toMatchObject([
+    { type: "agent.queue.set_paused.request", paused: true },
+    { type: "agent.queue.set_paused.request", paused: false },
   ]);
 });
 

@@ -68,6 +68,7 @@ function createBaseInput(): AgentScreenMachineInput {
     visibilityCatchUpStatus: "ready",
     visibilityCatchUpError: null,
     hasHydratedHistoryBefore: false,
+    hasOnlyUnsentRows: false,
   };
 }
 
@@ -469,6 +470,18 @@ describe("deriveAgentScreenViewState", () => {
 
     expect(expectReadyState(creating.state).hasHistory).toBe(true);
     expect(expectReadyState(created.state).hasHistory).toBe(true);
+  });
+
+  it("waits for history again when he takes back the only message of a chat that never loaded", () => {
+    const offline = { ...createBaseInput(), agent: createAgent("agent-1"), isConnected: false };
+    const waiting = deriveAgentScreenViewState({
+      input: { ...offline, hasHydratedHistoryBefore: true, hasOnlyUnsentRows: true },
+      memory: createBaseMemory(),
+    });
+    const takenBack = deriveAgentScreenViewState({ input: offline, memory: waiting.memory });
+
+    expect(expectReadyState(waiting.state).hasHistory).toBe(true);
+    expect(expectReadyState(takenBack.state).hasHistory).toBe(false);
   });
 
   it("renders a known agent on first entry while its history loads", () => {

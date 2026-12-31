@@ -8,11 +8,15 @@ import {
 import { isPaseoDictationDebugEnabled } from "../agent/recordings-debug.js";
 import { Pcm16MonoResampler } from "../agent/pcm16-resampler.js";
 import type {
+  RecordingTranscriber,
   SpeechToTextProvider,
   StreamingTranscriptionSession,
 } from "../speech/speech-provider.js";
+import { describeSttError } from "../speech/providers/cloud/fallback-stt.js";
+import { NO_VOICE_TERMS, voiceTermsTraceFields, type VoiceTerms } from "../speech/voice-terms.js";
 import { toResolver, type Resolvable } from "../speech/provider-resolver.js";
 import { DEFAULT_SILENCE_PEAK_THRESHOLD, pcm16lePeakAbs } from "../speech/audio.js";
+import { MicLevelMeter, VoiceTrace, type VoiceTraceStore } from "../session/voice/voice-trace.js";
 import { readTranscriptionPromptOverride } from "./transcription-prompt.js";
 
 const PCM_CHANNELS = 1;
@@ -28,6 +32,18 @@ const DICTATION_SILENCE_PEAK_THRESHOLD = Number.parseInt(
   process.env.PASEO_DICTATION_SILENCE_PEAK_THRESHOLD ?? String(DEFAULT_SILENCE_PEAK_THRESHOLD),
   10,
 );
+/** A dictation this long that comes back with no words is an error, so its audio is kept. */
+const DICTATION_EMPTY_IS_ERROR_SECONDS = 2;
+/** The trace file for dictation in a draft box that has no agent yet. */
+const DICTATION_TRACE_STEM = "dictation";
+
+/**
+ * The dictation's turn in the trace and its clip name. App ids are `msg_<time>_<random>`, so the
+ * start (what `shortTurnId` keeps) is the same for every dictation over days; the end is not.
+ */
+function dictationTurnId(dictationId: string): string {
+  return dictationId.slice(-8);
+}
 
 function parseNonNegativeNumber(value: string | undefined): number | null {
   if (value === undefined) {
@@ -90,10 +106,14 @@ interface DictationStreamState {
   sessionId: string;
   inputFormat: string;
   stt: StreamingTranscriptionSession;
+  sttSource: SpeechToTextProvider;
+  /** The chat's words, loaded before the first audio goes out; undefined without word files. */
+  chat: { terms: VoiceTerms | undefined };
   inputRate: number;
   outputRate: number;
   resampler: Pcm16MonoResampler | null;
-  debugAudioChunks: Buffer[];
+  /** All audio sent to speech-to-text, kept for the trace, the debug file and the recording pass. */
+  audioChunks: Buffer[];
   debugRecordingPath: string | null;
   debugChunkWriter: DictationDebugChunkWriter | null;
   receivedChunks: Map<number, Buffer>;
@@ -116,6 +136,28 @@ interface DictationStreamState {
   finishSealed: boolean;
   finalSeq: number | null;
   finalTimeout: ReturnType<typeof setTimeout> | null;
+  /** The agent the message box belongs to; null for a draft with no agent yet. */
+  agentId: string | null;
+  trace: VoiceTrace;
+  /** The dictation's id, short, as the trace's turn. */
+  turn: string;
+  micLevel: MicLevelMeter;
+  /** Length of all audio sent to speech-to-text, at `outputRate`. */
+  audioBytes: number;
+  /** Loudest sample of the whole dictation. */
+  maxPeak: number;
+  finishRequestedAt: number | null;
+  /** The provider that heard the newest final segment ("local" after a cloud fallback). */
+  sttProvider: string;
+  /** The provider the dictation started with, and its live model. */
+  liveProvider: string;
+  liveModel: string | undefined;
+  /** Hears the whole recording once it is all here; null when the live text is the answer. */
+  recording: RecordingTranscriber | null;
+  /** The recording's text, or null when the live text stands. Started once. */
+  recordingText: Promise<string | null> | null;
+  /** The text is being made final: late live events change nothing. */
+  finalizing: boolean;
   finalHardCeilingTimeout: ReturnType<typeof setTimeout> | null;
   finalWatchdogIdleMs: number | null;
 }
@@ -151,6 +193,14 @@ export type DictationStreamOutboundMessage =
       };
     };
 
+/** "Clean up my words" for the final text (`session/voice/voice-cleanup.ts`). */
+export interface DictationCleanup {
+  /** The cleaned text, the raw text when cleanup is off or fails, `""` for filler only. */
+  clean(text: string, agentId: string | null, trace: VoiceTrace): Promise<string>;
+  /** How long a clean can take now; the finish timeout the app waits on includes it. */
+  budgetMs(): number;
+}
+
 export class DictationStreamManager {
   private readonly logger: pino.Logger;
   private readonly emit: (msg: DictationStreamOutboundMessage) => void;
@@ -162,6 +212,11 @@ export class DictationStreamManager {
   private readonly finalHardCeilingMs: number;
   private readonly autoCommitSecondsOverride: number | null;
   private readonly onIdle: (() => void) | undefined;
+  private readonly traceStore: VoiceTraceStore | undefined;
+  private readonly cleanup: DictationCleanup | undefined;
+  private readonly wholeRecording: (() => boolean) | undefined;
+  private readonly loadTerms: ((agentId: string | null) => Promise<VoiceTerms>) | undefined;
+  private readonly onFinal: ((agentId: string, text: string) => void) | undefined;
   private readonly streams = new Map<string, DictationStreamState>();
 
   constructor(params: {
@@ -175,14 +230,29 @@ export class DictationStreamManager {
     finalHardCeilingMs?: number;
     autoCommitSeconds?: number;
     onIdle?: () => void;
+    /** The voice trace (`voice-trace.ts`); dictation writes there too. None: nothing is traced. */
+    trace?: VoiceTraceStore;
+    /** Cleans the final text before the app gets it. None: the raw text goes. */
+    cleanup?: DictationCleanup;
+    /** False: a provider that can hear the whole recording is not asked to. None: it is. */
+    wholeRecording?: () => boolean;
+    /** The words speech-to-text should expect in this chat (`speech/voice-terms.ts`). */
+    loadTerms?: (agentId: string | null) => Promise<VoiceTerms>;
+    /** The text a chat's message box was given. */
+    onFinal?: (agentId: string, text: string) => void;
   }) {
     this.onIdle = params.onIdle;
+    this.cleanup = params.cleanup;
+    this.wholeRecording = params.wholeRecording;
+    this.loadTerms = params.loadTerms;
+    this.onFinal = params.onFinal;
     this.logger = params.logger.child({ component: "dictation-stream-manager" });
     this.emit = params.emit;
     this.sessionId = params.sessionId;
     this.resolveStt = toResolver(params.stt);
     this.language = params.language;
     this.finalTimeoutMs = params.finalTimeoutMs ?? DEFAULT_DICTATION_FINAL_TIMEOUT_MS;
+    this.traceStore = params.trace;
     this.finalIdleTimeoutMs = params.finalIdleTimeoutMs ?? DEFAULT_DICTATION_FINAL_IDLE_TIMEOUT_MS;
     this.finalHardCeilingMs = params.finalHardCeilingMs ?? DEFAULT_DICTATION_FINAL_HARD_CEILING_MS;
     this.autoCommitSecondsOverride =
@@ -206,7 +276,11 @@ export class DictationStreamManager {
     if (failures.length) throw new AggregateError(failures, "Dictation cleanup failed");
   }
 
-  public async handleStart(dictationId: string, format: string): Promise<void> {
+  public async handleStart(
+    dictationId: string,
+    format: string,
+    options: { agentId?: string } = {},
+  ): Promise<void> {
     this.cleanupDictationStream(dictationId);
 
     const sttProvider = this.resolveStt();
@@ -229,12 +303,14 @@ export class DictationStreamManager {
     // Keep context opt-in so it does not bias speech or introduce unspoken text.
     const transcriptionPrompt = readTranscriptionPromptOverride(process.env);
 
+    const chat: DictationStreamState["chat"] = { terms: undefined };
     let stt: ReturnType<SpeechToTextProvider["createSession"]>;
     try {
       stt = sttProvider.createSession({
         logger: this.logger.child({ dictationId }),
         language: this.language,
         ...(transcriptionPrompt ? { prompt: transcriptionPrompt } : {}),
+        ...(this.loadTerms ? { terms: () => chat.terms } : {}),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -247,6 +323,13 @@ export class DictationStreamManager {
       this.logger,
     );
 
+    // Under the agent the box belongs to, or "dictation" for a draft with no agent yet.
+    const traceAgentId = options.agentId ?? DICTATION_TRACE_STEM;
+    const trace = new VoiceTrace(this.traceStore, () => traceAgentId);
+    // Every event joins the dictation's turn, so `paseo voice trace` shows it as one row.
+    const turn = dictationTurnId(dictationId);
+    trace.turn = turn;
+
     let resolveConnectSettled!: () => void;
     const connectSettled = new Promise<void>((resolve) => {
       resolveConnectSettled = resolve;
@@ -257,10 +340,12 @@ export class DictationStreamManager {
       sessionId: this.sessionId,
       inputFormat: format,
       stt,
+      sttSource: sttProvider,
+      chat,
       inputRate,
       outputRate: stt.requiredSampleRate,
       resampler: null,
-      debugAudioChunks: [],
+      audioChunks: [],
       debugRecordingPath: null,
       debugChunkWriter,
       receivedChunks: new Map(),
@@ -283,6 +368,20 @@ export class DictationStreamManager {
       finishSealed: false,
       finalSeq: null,
       finalTimeout: null,
+      agentId: options.agentId ?? null,
+      trace,
+      turn,
+      sttProvider: sttProvider.id,
+      liveProvider: sttProvider.id,
+      liveModel: sttProvider.model,
+      recording:
+        this.wholeRecording?.() === false ? null : (sttProvider.recordingTranscriber ?? null),
+      recordingText: null,
+      finalizing: false,
+      micLevel: new MicLevelMeter(),
+      audioBytes: 0,
+      maxPeak: 0,
+      finishRequestedAt: null,
       finalHardCeilingTimeout: null,
       finalWatchdogIdleMs: null,
     };
@@ -306,7 +405,7 @@ export class DictationStreamManager {
       this.maybeFinalizeDictationStream(dictationId);
     });
 
-    stt.on("transcript", ({ segmentId, transcript, isFinal }) => {
+    stt.on("transcript", ({ segmentId, transcript, isFinal, provider, fallbackReason }) => {
       if (!this.isActiveStream(state)) {
         return;
       }
@@ -315,6 +414,8 @@ export class DictationStreamManager {
       if (isFinal) {
         state.finalTranscriptSegmentIds.add(segmentId);
         state.committedBytesBySegmentId.delete(segmentId);
+        if (provider) state.sttProvider = provider;
+        if (fallbackReason) state.trace.event("stt.fallback", { reason: fallbackReason });
       }
 
       if (state.finishRequested && state.awaitingFinalCommit && isFinal) {
@@ -337,6 +438,11 @@ export class DictationStreamManager {
     stt.on("error", (err) => {
       const message = err instanceof Error ? err.message : String(err);
       if (!this.isActiveStream(state)) return;
+      // Every word is in: a socket failing now loses nothing.
+      if (state.finalizing) {
+        this.logger.debug({ dictationId, message }, "Late speech-to-text error ignored");
+        return;
+      }
       if (state.finishRequested && isBufferTooSmallError(message)) {
         if (state.pendingCommitByteQueue.length > 0) {
           state.pendingCommitByteQueue.shift();
@@ -363,6 +469,9 @@ export class DictationStreamManager {
   private async connectStt(state: DictationStreamState): Promise<void> {
     try {
       await state.stt.connect();
+      if (this.loadTerms && this.isActiveStream(state)) {
+        state.chat.terms = await this.loadTerms(state.agentId);
+      }
       if (!this.isActiveStream(state)) {
         return;
       }
@@ -383,6 +492,11 @@ export class DictationStreamManager {
       state.autoCommitBytes =
         autoCommitSeconds > 0 ? Math.max(1, Math.round(autoCommitSeconds * outputRate * 2)) : 0;
       state.sttReady = true;
+      state.trace.event("dictation.start", {
+        dictationId: state.dictationId,
+        format: state.inputFormat,
+        ...this.termsTraceFields(state),
+      });
 
       const previousAckSeq = state.ackSeq;
       if (!this.flushBufferedChunks(state)) {
@@ -412,14 +526,24 @@ export class DictationStreamManager {
 
       let resampled: Buffer;
       try {
+        const level = state.micLevel.add(pcm16, state.inputRate);
+        if (level) state.trace.event("mic.level", { ...level });
         resampled = state.resampler ? state.resampler.processChunk(pcm16) : pcm16;
         if (resampled.length > 0) {
           state.stt.appendPcm16(resampled);
-          if (isPaseoDictationDebugEnabled()) {
-            state.debugAudioChunks.push(resampled);
+          // The trace saves the audio too, for `paseo voice recover`.
+          if (
+            state.recording ||
+            this.traceStore?.audioEnabled() ||
+            isPaseoDictationDebugEnabled()
+          ) {
+            state.audioChunks.push(resampled);
           }
+          state.audioBytes += resampled.length;
           state.bytesSinceCommit += resampled.length;
-          state.peakSinceCommit = Math.max(state.peakSinceCommit, pcm16lePeakAbs(resampled));
+          const peak = pcm16lePeakAbs(resampled);
+          state.peakSinceCommit = Math.max(state.peakSinceCommit, peak);
+          state.maxPeak = Math.max(state.maxPeak, peak);
           this.maybeAutoCommitDictationSegment(state);
         }
       } catch (error) {
@@ -502,6 +626,7 @@ export class DictationStreamManager {
 
     state.finishRequested = true;
     state.finalSeq = finalSeq;
+    state.finishRequestedAt ??= Date.now();
 
     if (
       finalSeq >= 0 &&
@@ -572,6 +697,10 @@ export class DictationStreamManager {
   }
 
   public handleCancel(dictationId: string): void {
+    const state = this.streams.get(dictationId);
+    state?.trace.event("dictation.cancel", {
+      audioMs: Math.round((state.audioBytes / (state.outputRate * 2)) * 1000),
+    });
     this.cleanupDictationStream(dictationId);
   }
 
@@ -595,11 +724,11 @@ export class DictationStreamManager {
     if (state.debugRecordingPath) {
       return state.debugRecordingPath;
     }
-    if (state.debugAudioChunks.length === 0) {
+    if (state.audioChunks.length === 0) {
       return null;
     }
 
-    const pcmBuffer = Buffer.concat(state.debugAudioChunks);
+    const pcmBuffer = Buffer.concat(state.audioChunks);
     const wavBuffer = convertPCMToWavBuffer(
       pcmBuffer,
       state.outputRate,
@@ -647,6 +776,13 @@ export class DictationStreamManager {
       { dictationId, error, retryable, ackSeq: state.ackSeq },
       "Dictation stream failed",
     );
+    // Kept for `paseo voice recover`: the words so far and the audio.
+    state.trace.event("turn.lost", {
+      reason: error,
+      audioMs: Math.round((state.audioBytes / (state.outputRate * 2)) * 1000),
+      text: [...state.transcriptsBySegmentId.values()].join(" ").trim(),
+      audio: state.trace.saveTurnAudio(state.turn, state.audioChunks, state.outputRate),
+    });
     this.emit({
       type: "dictation_stream_error",
       payload: {
@@ -726,15 +862,7 @@ export class DictationStreamManager {
       return;
     }
     state.resolveConnectSettled();
-    if (state.finalTimeout) {
-      clearTimeout(state.finalTimeout);
-      state.finalTimeout = null;
-    }
-    if (state.finalHardCeilingTimeout) {
-      clearTimeout(state.finalHardCeilingTimeout);
-      state.finalHardCeilingTimeout = null;
-    }
-    state.finalWatchdogIdleMs = null;
+    clearFinalizationWatchdog(state);
     this.streams.delete(dictationId);
     try {
       state.stt.close();
@@ -774,11 +902,16 @@ export class DictationStreamManager {
       pendingAudioSeconds * DICTATION_FINAL_TIMEOUT_PER_PENDING_AUDIO_SECOND_MS +
       missingSeqCount * DICTATION_FINAL_TIMEOUT_PER_MISSING_SEQ_MS;
 
-    const timeoutMs = Math.max(
-      this.finalTimeoutMs,
-      this.finalIdleTimeoutMs,
-      Math.min(this.finalHardCeilingMs, this.finalTimeoutMs + extraMs),
-    );
+    // The recording pass and cleanup run after the last transcript, so their time comes on top.
+    const audioSeconds = state.audioBytes / bytesPerSecond;
+    const timeoutMs =
+      Math.max(
+        this.finalTimeoutMs,
+        this.finalIdleTimeoutMs,
+        Math.min(this.finalHardCeilingMs, this.finalTimeoutMs + extraMs),
+      ) +
+      (state.recording?.budgetMs(audioSeconds) ?? 0) +
+      (this.cleanup?.budgetMs() ?? 0);
 
     return {
       timeoutMs,
@@ -792,13 +925,16 @@ export class DictationStreamManager {
     if (state.autoCommitBytes <= 0 || state.bytesSinceCommit < state.autoCommitBytes) {
       return;
     }
+    const seconds = Math.round(state.bytesSinceCommit / (state.outputRate * 2));
     if (state.peakSinceCommit < DICTATION_SILENCE_PEAK_THRESHOLD) {
+      state.trace.event("dictation.silence_cleared", { seconds, peak: state.peakSinceCommit });
       state.stt.clear();
       state.bytesSinceCommit = 0;
       state.peakSinceCommit = 0;
       return;
     }
 
+    state.trace.event("dictation.segment", { seconds, peak: state.peakSinceCommit });
     this.requestDictationCommit(state);
   }
 
@@ -860,6 +996,36 @@ export class DictationStreamManager {
     }
 
     state.finishSealed = true;
+    // All the audio is here: hear it whole while the live transcript finishes.
+    void this.hearRecording(state);
+  }
+
+  private hearRecording(state: DictationStreamState): Promise<string | null> {
+    state.recordingText ??= this.transcribeRecording(state);
+    return state.recordingText;
+  }
+
+  private async transcribeRecording(state: DictationStreamState): Promise<string | null> {
+    const { recording } = state;
+    // Silence is not sent: a model given silence can make words up.
+    if (!recording || state.maxPeak < DICTATION_SILENCE_PEAK_THRESHOLD) return null;
+    const startedAt = Date.now();
+    try {
+      return await recording.transcribe(
+        state.audioChunks,
+        state.outputRate,
+        this.loadTerms ? (state.chat.terms ?? NO_VOICE_TERMS) : undefined,
+      );
+    } catch (error) {
+      const reason = describeSttError(error);
+      const ms = Date.now() - startedAt;
+      this.logger.warn(
+        { dictationId: state.dictationId, reason, ms },
+        "Hearing the whole recording failed; the live text is used",
+      );
+      state.trace.event("stt.batch_failed", { reason, ms });
+      return null;
+    }
   }
 
   private dropUncommittedNonFinalTranscripts(state: DictationStreamState): number {
@@ -880,7 +1046,7 @@ export class DictationStreamManager {
 
   private maybeFinalizeDictationStream(dictationId: string): void {
     const state = this.streams.get(dictationId);
-    if (!state || !state.sttReady || !this.isActiveStream(state)) {
+    if (!state || !state.sttReady || !this.isActiveStream(state) || state.finalizing) {
       return;
     }
 
@@ -913,73 +1079,116 @@ export class DictationStreamManager {
       }
     }
 
-    if (orderedSegmentIds.length === 0) {
-      void (async () => {
-        const debugRecordingPath = await this.maybePersistDictationStreamAudio(dictationId);
-        if (this.streams.get(dictationId) !== state) return;
-        this.emit({
-          type: "dictation_stream_final",
-          payload: {
-            dictationId,
-            text: "",
-            ...(debugRecordingPath ? { debugRecordingPath } : {}),
-          },
-        });
-        if (debugRecordingPath) {
-          this.emit({
-            type: "activity_log",
-            payload: {
-              id: uuidv4(),
-              timestamp: new Date(),
-              type: "system",
-              content: `Saved dictation audio: ${debugRecordingPath}`,
-              metadata: { recordingPath: debugRecordingPath, dictationId },
-            },
-          });
-        }
-        this.cleanupDictationStream(dictationId);
-      })();
-      return;
-    }
-
-    const allTranscriptsReady = orderedSegmentIds.every((segmentId) =>
-      state.finalTranscriptSegmentIds.has(segmentId),
-    );
-    if (!allTranscriptsReady) {
-      return;
-    }
-
     const orderedText = orderedSegmentIds
       .map((segmentId) => state.transcriptsBySegmentId.get(segmentId) ?? "")
       .join(" ")
       .trim();
+    if (orderedSegmentIds.length > 0) {
+      const allTranscriptsReady = orderedSegmentIds.every((segmentId) =>
+        state.finalTranscriptSegmentIds.has(segmentId),
+      );
+      if (!allTranscriptsReady) {
+        return;
+      }
+    }
 
-    void (async () => {
-      const debugRecordingPath = await this.maybePersistDictationStreamAudio(dictationId);
+    void this.finishDictationStream(state, orderedText, orderedSegmentIds.length);
+  }
+
+  private async finishDictationStream(
+    state: DictationStreamState,
+    liveText: string,
+    segments: number,
+  ): Promise<void> {
+    const { dictationId, recording } = state;
+    state.finalizing = true;
+    let recordingText: string | null = null;
+    if (recording) {
+      // Every transcript is in: the wait for them is over, and this has its own time limit.
+      clearFinalizationWatchdog(state);
+      recordingText = await this.hearRecording(state);
       if (this.streams.get(dictationId) !== state) return;
+    }
+    const heard = recordingText ?? liveText;
+
+    // Seconds of talk that came back as nothing is a failure the owner must see, not an empty box:
+    // the app keeps the audio of a failed dictation for Retry.
+    const audioSeconds = state.audioBytes / (state.outputRate * 2);
+    if (!heard && audioSeconds >= DICTATION_EMPTY_IS_ERROR_SECONDS) {
+      const seconds = Math.round(audioSeconds);
+      const error =
+        state.maxPeak < DICTATION_SILENCE_PEAK_THRESHOLD
+          ? `The mic sent only silence for ${seconds} s. Check the mic or headset.`
+          : `Speech-to-text heard no words in ${seconds} s of audio.`;
+      await this.failAndCleanupDictationStream(dictationId, error, true);
+      return;
+    }
+
+    const debugRecordingPath = await this.maybePersistDictationStreamAudio(dictationId);
+    if (this.streams.get(dictationId) !== state) return;
+    const liveModel = state.sttProvider === state.liveProvider ? state.liveModel : undefined;
+    state.trace.event("stt.final", {
+      text: heard,
+      provider: recordingText === null ? state.sttProvider : state.liveProvider,
+      model: recordingText === null ? liveModel : recording?.model,
+      ...(recordingText === null ? {} : { liveText }),
+      audioMs: Math.round(audioSeconds * 1000),
+      waitMs: state.finishRequestedAt === null ? null : Date.now() - state.finishRequestedAt,
+      segments,
+      ...this.termsTraceFields(state),
+      audio: state.trace.saveTurnAudio(state.turn, state.audioChunks, state.outputRate),
+    });
+    let text = heard;
+    if (text && this.cleanup) {
+      // Cleanup has its own time limit too.
+      clearFinalizationWatchdog(state);
+      text = await this.cleanup.clean(text, state.agentId, state.trace);
+      if (this.streams.get(dictationId) !== state) return;
+    }
+    this.deliverFinal(state, text, debugRecordingPath);
+    this.cleanupDictationStream(dictationId);
+  }
+
+  private termsTraceFields(state: DictationStreamState) {
+    return state.chat.terms ? voiceTermsTraceFields(state.sttSource, state.chat.terms) : {};
+  }
+
+  private deliverFinal(
+    state: DictationStreamState,
+    text: string,
+    debugRecordingPath: string | null,
+  ): void {
+    const { dictationId, agentId } = state;
+    if (text && agentId) this.onFinal?.(agentId, text);
+    this.emit({
+      type: "dictation_stream_final",
+      payload: {
+        dictationId,
+        text,
+        ...(debugRecordingPath ? { debugRecordingPath } : {}),
+      },
+    });
+    if (debugRecordingPath) {
       this.emit({
-        type: "dictation_stream_final",
+        type: "activity_log",
         payload: {
-          dictationId,
-          text: orderedText,
-          ...(debugRecordingPath ? { debugRecordingPath } : {}),
+          id: uuidv4(),
+          timestamp: new Date(),
+          type: "system",
+          content: `Saved dictation audio: ${debugRecordingPath}`,
+          metadata: { recordingPath: debugRecordingPath, dictationId },
         },
       });
-      if (debugRecordingPath) {
-        this.emit({
-          type: "activity_log",
-          payload: {
-            id: uuidv4(),
-            timestamp: new Date(),
-            type: "system",
-            content: `Saved dictation audio: ${debugRecordingPath}`,
-            metadata: { recordingPath: debugRecordingPath, dictationId },
-          },
-        });
-      }
-      this.cleanupDictationStream(dictationId);
-    })();
+    }
   }
+}
+
+function clearFinalizationWatchdog(state: DictationStreamState): void {
+  clearTimeout(state.finalTimeout ?? undefined);
+  clearTimeout(state.finalHardCeilingTimeout ?? undefined);
+  state.finalTimeout = null;
+  state.finalHardCeilingTimeout = null;
+  state.finalWatchdogIdleMs = null;
 }
 
 function isBufferTooSmallError(message: string): boolean {

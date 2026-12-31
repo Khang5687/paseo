@@ -143,7 +143,7 @@ const TEST_SAFE_AREA = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
   insets: { top: 0, right: 0, bottom: 0, left: 0 },
 };
-const TEST_GLYPHS = composerToolbarGeometry("touch").glyphs;
+const TEST_GLYPHS = composerToolbarGeometry("touch", false).glyphs;
 const TEST_NOOP = () => {};
 const SWITCH_CHAT_SCROLL_STYLE = { width: 390, height: 400 } as const;
 const SWITCH_CHAT_ROW_STYLE = { width: 390, height: 120 } as const;
@@ -152,6 +152,7 @@ const READY_SWITCH_GATE: WorkspaceGateState = {
   isPaneRouteFocused: true,
   paneFocusSuspended: false,
   visibleAgentIds: [],
+  archivedChat: { kind: "none" },
   actions: {
     onRetryHost: TEST_NOOP,
     onManageHost: TEST_NOOP,
@@ -1260,6 +1261,7 @@ describe("narrowed route-commit subscribers", () => {
         isAgentDataReady: true,
         requiresAttention: false,
         attentionReason: null,
+        isUnseen: false,
         isScreenFocused: true,
         workspaceKey: WS_A.key,
         tabId: "tab-a",

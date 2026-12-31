@@ -3,6 +3,7 @@ import {
   buildAgentForkContextAttachment,
   createSettledActivityCounter,
   curateAgentActivity,
+  resolveForkCutPoint,
 } from "./activity-curator.js";
 import type { AgentTimelineItem } from "./agent-sdk-types.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
@@ -471,6 +472,15 @@ second line'`,
     expect(curateAgentActivity(timeline)).toBe("[User] /compact");
   });
 
+  it("names a compaction that did not finish", () => {
+    const result = curateAgentActivity([
+      { type: "compaction", status: "completed", outcome: "canceled" },
+    ]);
+
+    expect(result).toContain("[Compaction canceled]");
+    expect(result).not.toContain("[Compacted]");
+  });
+
   it("truncates to maxItems", () => {
     const timeline: AgentTimelineItem[] = [
       { type: "user_message", text: "Message 1" },
@@ -889,4 +899,83 @@ it("fails fork cleanly when a rewind happens mid-walk", async () => {
   await expect(buildAgentForkContextAttachment({ walkBack: rewindingWalk })).rejects.toThrow(
     TimelineHistoryChangedError,
   );
+});
+
+describe("fork cut", () => {
+  const rows = [
+    row(1, { type: "user_message", text: "old", messageId: "entry-1" }),
+    row(2, { type: "assistant_message", text: "old reply", messageId: "msg-1" }),
+    row(3, { type: "compaction", status: "completed" }),
+    row(4, { type: "user_message", text: "next", messageId: "entry-2" }),
+    row(5, { type: "assistant_message", text: "next reply", messageId: "msg-2" }),
+  ];
+
+  async function cutPoint(timeline: readonly AgentTimelineRow[], boundaryMessageId?: string) {
+    return await resolveForkCutPoint({
+      walkBack: await seededWalker(timeline),
+      boundaryMessageId,
+    });
+  }
+
+  it("cuts before the first user message after the boundary", async () => {
+    const later = [
+      ...rows,
+      row(6, { type: "user_message", text: "last", messageId: "entry-3" }),
+      row(7, { type: "assistant_message", text: "last reply", messageId: "msg-3" }),
+    ];
+    expect((await cutPoint(later, "msg-1")).cutBeforeMessageId).toBe("entry-2");
+    const atCursor = await resolveForkCutPoint({
+      walkBack: await seededWalker(later),
+      cursorBoundary: { timelineEpoch: "timeline-1", cursor: { epoch: "timeline-1", seq: 2 } },
+    });
+    expect(atCursor.cutBeforeMessageId).toBe("entry-2");
+  });
+
+  it("keeps the whole session when nothing follows the boundary or there is none", async () => {
+    expect((await cutPoint(rows, "msg-2")).cutBeforeMessageId).toBeNull();
+    expect((await cutPoint(rows)).cutBeforeMessageId).toBeNull();
+  });
+
+  it("prefers the provider message id over the timeline message id", async () => {
+    const acknowledged = [
+      rows[0]!,
+      rows[1]!,
+      {
+        ...row(4, {
+          type: "user_message",
+          text: "next",
+          messageId: "client-2",
+          clientMessageId: "client-2",
+        }),
+        providerMessageId: "entry-2",
+      },
+    ];
+    expect((await cutPoint(acknowledged, "msg-1")).cutBeforeMessageId).toBe("entry-2");
+  });
+
+  it("refuses a cut at a message the provider has not acknowledged", async () => {
+    const unacknowledged = [
+      rows[0]!,
+      rows[1]!,
+      row(4, {
+        type: "user_message",
+        text: "next",
+        messageId: "client-2",
+        clientMessageId: "client-2",
+      }),
+    ];
+    await expect(cutPoint(unacknowledged, "msg-1")).rejects.toThrow("has not acknowledged");
+  });
+
+  it("refuses a boundary the history does not have", async () => {
+    await expect(cutPoint(rows, "msg-9")).rejects.toThrow(
+      "Selected assistant message is no longer available.",
+    );
+  });
+
+  it("reports the last compaction only when it precedes the boundary", async () => {
+    expect((await cutPoint(rows, "msg-2")).compactedBeforeSeq).toBe(3);
+    expect((await cutPoint(rows)).compactedBeforeSeq).toBe(3);
+    expect((await cutPoint(rows, "msg-1")).compactedBeforeSeq).toBeNull();
+  });
 });

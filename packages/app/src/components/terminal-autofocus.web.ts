@@ -1,10 +1,12 @@
 import { subscribeOverlays, hasFocusManagingOverlay, getFocusedEditor } from "@/keyboard";
+import { holdsKeyboardAsStandIn, isReturningFocus } from "@/keyboard/focus-return";
 import { getFocusedOverlaySurface } from "@/lib/overlay-root";
 
 function shouldDeferTerminalFocus(): boolean {
   if (hasFocusManagingOverlay() || getFocusedOverlaySurface()) return true;
   const editor = getFocusedEditor();
-  return editor !== null && editor.getClientRects().length > 0;
+  if (!editor || holdsKeyboardAsStandIn(editor)) return false;
+  return editor.getClientRects().length > 0;
 }
 
 export function requestTerminalAutofocus(
@@ -28,7 +30,8 @@ export function requestTerminalAutofocus(
   function handleFocusIn(): void {
     // A dialog can open a focus-trapping menu in a separate portal.
     if (hasFocusManagingOverlay() || originalSurface?.contains(document.activeElement)) return;
-    stopRetrying();
+    if (isReturningFocus()) scheduleRetry();
+    else stopRetrying();
   }
   function scheduleRetry(): void {
     if (retryFrame !== null) return;

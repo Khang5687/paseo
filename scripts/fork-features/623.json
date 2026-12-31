@@ -1,0 +1,10 @@
+{
+  "pr": 623,
+  "title": "feat(app): a new schedule opens with the project and model of the chat you came from",
+  "tests": [
+    "packages/app/src/schedules/schedule-form-model.test.ts",
+    "packages/app/src/schedules/schedule-start.test.ts",
+    "packages/app/src/styles/theme-contrast.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/schedules-project-target.spec.ts"]
+}

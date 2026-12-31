@@ -1,12 +1,39 @@
-import { memo, useEffect, useRef, useState } from "react";
-import { FlatList, Text, View, type ListRenderItem } from "react-native";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  FlatList,
+  Text,
+  View,
+  type CellRendererProps,
+  type LayoutChangeEvent,
+  type ListRenderItem,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { HighlightToken } from "@getpaseo/highlight/themes";
+import { CodeCircleLayer } from "@/code-note/circle-layer.native";
+import type { CodeBand, CodeRowBox } from "@/code-note/model";
+import { CodeNoteSheet } from "@/code-note/sheet";
+import { useCodeNote } from "@/code-note/use-code-note";
 import { syntaxTokenStyleFor } from "@/styles/syntax-token-styles";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
+import type { WorkspaceRef } from "@/workspace/ref";
 import type { EditorVisualTheme } from "../editor/extensions.web";
 import { FilePanelLoading } from "../../loading";
 import type { SourcePresentation } from "./presentation";
+import { pickSourceLines } from "./code-note";
+import { createLineLanding } from "./line-landing";
+import { createRowHeights, type RowHeights } from "./row-heights";
 import { buildSourceLines } from "./source-lines";
 
 interface FileSourceViewProps {
@@ -16,10 +43,24 @@ interface FileSourceViewProps {
   navigationRevision: number;
   presentation: Exclude<SourcePresentation, "unsupported">;
   theme: EditorVisualTheme;
+  /** Where circled lines go as a note. Without it the lines cannot be circled. */
+  workspace?: WorkspaceRef;
 }
 
 /** Lines past the opening line highlighted before the rest of a large file. */
 const FIRST_LINES = 200;
+const GUTTER_WIDTH = 56;
+/** A line that does not wrap, about. */
+const ROW_HEIGHT = 20;
+
+interface DrawnRows {
+  /** Where each drawn line sits in the list's content, by line index. */
+  boxes: Map<number, CodeRowBox>;
+  heights: RowHeights;
+  onMeasured: () => void;
+}
+
+const DrawnRowsContext = createContext<DrawnRows | null>(null);
 
 /**
  * A virtualized, read-only source view. Shows Loading until the lines around the opening line are
@@ -32,9 +73,45 @@ export function FileSourceView({
   location,
   navigationRevision,
   presentation,
+  workspace,
 }: FileSourceViewProps) {
   const listRef = useRef<FlatList<HighlightToken[]>>(null);
   const [lines, setLines] = useState<HighlightToken[][] | null>(null);
+  const [rowBoxes] = useState(() => new Map<number, CodeRowBox>());
+  // With a guess for lines it has drawn, the list would shift them each time it drops some.
+  const [rowHeights] = useState(() => createRowHeights(ROW_HEIGHT));
+  const layoutOfLine = useCallback(
+    (_data: unknown, index: number) => rowHeights.layoutOf(index),
+    [rowHeights],
+  );
+  const viewHeight = useRef(0);
+  const lineCount = useRef(0);
+  const [landing] = useState(() =>
+    createLineLanding({
+      lineCount: () => lineCount.current,
+      viewHeight: () => viewHeight.current,
+      boxOf: (index) => rowBoxes.get(index),
+      scrollNear: (index) =>
+        listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 }),
+      scrollTo: (offset) => listRef.current?.scrollToOffset({ offset, animated: false }),
+    }),
+  );
+  const drawnRows = useMemo(
+    () => ({ boxes: rowBoxes, heights: rowHeights, onMeasured: landing.changed }),
+    [landing, rowBoxes, rowHeights],
+  );
+  const trackHeight = useCallback(
+    (event: LayoutChangeEvent) => {
+      viewHeight.current = event.nativeEvent.layout.height;
+      landing.changed();
+    },
+    [landing],
+  );
+  const scrollTop = useRef(0);
+  const trackScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollTop.current = event.nativeEvent.contentOffset.y;
+  }, []);
+  const readScrollTop = useCallback(() => scrollTop.current, []);
   // Navigating within the file does not rebuild its lines; a new build starts at the latest line.
   const openingLine = useRef(location.lineStart);
   useEffect(() => {
@@ -44,26 +121,118 @@ export function FileSourceView({
     const firstLines = (openingLine.current ?? 1) + FIRST_LINES;
     return buildSourceLines({ content, filename, presentation, firstLines }, setLines);
   }, [content, filename, presentation]);
-  const lineCount = lines?.length ?? 0;
   useEffect(() => {
-    if (!location.lineStart || lineCount === 0) return;
-    listRef.current?.scrollToIndex({
-      index: Math.min(location.lineStart - 1, lineCount - 1),
-      animated: false,
-      viewPosition: 0.5,
-    });
-  }, [lineCount, location.lineStart, navigationRevision]);
+    lineCount.current = lines?.length ?? 0;
+  }, [lines]);
+  // Not on every change of the lines: a file that changes while open stays where the reader is.
+  const hasLines = Boolean(lines?.length);
+  useEffect(() => {
+    if (!location.lineStart || !hasLines) return;
+    landing.start(Math.min(location.lineStart, lineCount.current) - 1);
+    return landing.stop;
+  }, [hasLines, landing, location.lineStart, navigationRevision]);
   if (!lines) return <FilePanelLoading />;
-  return (
+  const list = (
     <FlatList
       ref={listRef}
       data={lines}
       keyExtractor={sourceLineKey}
       initialNumToRender={24}
       windowSize={9}
-      getItemLayout={sourceLineLayout}
+      getItemLayout={layoutOfLine}
       renderItem={renderSourceLine}
+      CellRendererComponent={MeasuredSourceCell}
+      onLayout={trackHeight}
+      onScrollBeginDrag={landing.stop}
+      onScroll={workspace ? trackScroll : undefined}
+      scrollEventThrottle={workspace ? 16 : undefined}
     />
+  );
+  return (
+    <DrawnRowsContext.Provider value={drawnRows}>
+      {workspace ? (
+        <SourceCodeNote
+          workspace={workspace}
+          path={filename}
+          lines={lines}
+          rowBoxes={rowBoxes}
+          scrollOffset={readScrollTop}
+        >
+          {list}
+        </SourceCodeNote>
+      ) : (
+        list
+      )}
+    </DrawnRowsContext.Provider>
+  );
+}
+
+function SourceCodeNote({
+  workspace,
+  path,
+  lines,
+  rowBoxes,
+  scrollOffset,
+  children,
+}: {
+  workspace: WorkspaceRef;
+  path: string;
+  lines: HighlightToken[][];
+  rowBoxes: ReadonlyMap<number, CodeRowBox>;
+  scrollOffset: () => number;
+  children: ReactNode;
+}) {
+  const flow = useCodeNote(workspace);
+  const { onCircle, open } = flow.circle;
+  const pickLines = useCallback(
+    (band: CodeBand) => pickSourceLines({ path, lines, rowBoxes, band }),
+    [lines, path, rowBoxes],
+  );
+  return (
+    <>
+      <CodeCircleLayer
+        gutterWidth={GUTTER_WIDTH}
+        scrollOffset={scrollOffset}
+        pickLines={pickLines}
+        onCircle={onCircle}
+        holdStroke={open}
+      >
+        {children}
+      </CodeCircleLayer>
+      <CodeNoteSheet flow={flow} />
+    </>
+  );
+}
+
+/** A list cell that records where it sits and how tall it is; a wrapped line is taller. */
+function MeasuredSourceCell({
+  index,
+  style,
+  onLayout,
+  children,
+}: CellRendererProps<HighlightToken[]>) {
+  const rows = useContext(DrawnRowsContext);
+  const measure = useCallback(
+    (event: LayoutChangeEvent) => {
+      const { y, height } = event.nativeEvent.layout;
+      rows?.boxes.set(index, { top: y, height });
+      rows?.heights.set(index, height);
+      onLayout?.(event);
+      rows?.onMeasured();
+    },
+    [index, onLayout, rows],
+  );
+  // A dropped row's box goes stale: lines above it may still be measured.
+  useEffect(
+    () => () => {
+      rows?.boxes.delete(index);
+    },
+    [index, rows],
+  );
+  return (
+    <View style={style} onLayout={measure}>
+      {children}
+    </View>
   );
 }
 
@@ -109,10 +278,6 @@ function sourceLineKey(_tokens: HighlightToken[], index: number): string {
   return String(index);
 }
 
-function sourceLineLayout(_data: ArrayLike<HighlightToken[]> | null | undefined, index: number) {
-  return { length: 20, offset: index * 20, index };
-}
-
 const renderSourceLine: ListRenderItem<HighlightToken[]> = ({ item, index }) => (
   <SourceLineView tokens={item} number={index + 1} />
 );
@@ -120,7 +285,7 @@ const renderSourceLine: ListRenderItem<HighlightToken[]> = ({ item, index }) => 
 const styles = StyleSheet.create((theme) => ({
   line: { flexDirection: "row", minHeight: theme.fontSize.code * 1.45 },
   gutter: {
-    width: 56,
+    width: GUTTER_WIDTH,
     paddingRight: theme.spacing[3],
     textAlign: "right",
     color: theme.colors.foregroundMuted,

@@ -1,0 +1,5 @@
+{
+  "pr": 389,
+  "title": "feat(app): show the wide sidebar's shortcuts as icons, with a List / Icons setting",
+  "tests": ["packages/app/src/components/sidebar/sidebar-shortcuts.browser.test.tsx"]
+}

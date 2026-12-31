@@ -3,8 +3,11 @@ import type { ScrollView, View } from "react-native";
 import { getRevealScrollDelta } from "./scroll-reveal";
 
 export interface SheetReveal {
-  /** Whether `target`, somewhere in the sheet's body, is in view. When it is not, scrolls to it. */
-  reveal: (target: View) => Promise<boolean>;
+  /**
+   * Whether `target`, somewhere in the sheet's body, is in view. When it is not, scrolls to it;
+   * `animated: false` for a body that has just come back.
+   */
+  reveal: (target: View, options?: { animated?: boolean }) => Promise<boolean>;
 }
 
 /** What stays above a revealed target, so it does not touch the edge. Less where it would not fit. */
@@ -26,7 +29,7 @@ export function useSheetReveal(
   useImperativeHandle(
     ref,
     () => ({
-      async reveal(target) {
+      async reveal(target, { animated = true } = {}) {
         // A body that does not scroll shows everything.
         if (!scrollRef.current || !viewportRef.current || !contentRef.current) return true;
         const [viewport, content, item] = await Promise.all(
@@ -42,7 +45,7 @@ export function useSheetReveal(
         if (delta === null) return true;
         const margin = Math.min(MARGIN, Math.max(0, viewport.height - item.height));
         const y = Math.max(0, item.top - content.top - margin);
-        scrollRef.current?.scrollTo({ y, animated: true });
+        scrollRef.current?.scrollTo({ y, animated });
         return false;
       },
     }),

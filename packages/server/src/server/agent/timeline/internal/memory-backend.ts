@@ -6,9 +6,11 @@ import type {
   AgentTimelineRow,
 } from "../../agent-timeline-store-types.js";
 import { TimelineProjection, type ProjectedTimelineRow } from "../../timeline-projection.js";
+import { readChatMessages, type ChatMessage } from "../../assistant-message.js";
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   ChildUpdatePlan,
   DeliveryEvidence,
   DeliveryKeys,
@@ -24,7 +26,12 @@ import type {
   TimelineScope,
   TimelineSeed,
 } from "./backend.js";
-import { isPromptRow, UnknownTimelineError, type PromptTimelineRow } from "./backend.js";
+import {
+  isPromptRow,
+  UnknownTimelineError,
+  type PromptPage,
+  type PromptTimelineRow,
+} from "./backend.js";
 import { fetchTimelinePage } from "./fetch-page.js";
 import { buildSourceRow } from "./source-row.js";
 
@@ -70,11 +77,19 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
           buildSourceRow(entry, startSeq + index, timestamp),
         );
     const nextSeq = rows.reduce((next, row) => Math.max(next, row.seq + 1), startSeq);
-    const projection = new TimelineProjection(rows);
+    return this.adopt(scope, new TimelineProjection(rows), nextSeq, seed.epoch);
+  }
+
+  adopt(
+    scope: TimelineScope,
+    projection: TimelineProjection,
+    nextSeq: number,
+    epoch: string = randomUUID(),
+  ): TimelineHead {
     const state: MemoryTimelineState = {
-      epoch: seed.epoch ?? randomUUID(),
+      epoch,
       projection,
-      minSeq: projection.getRows()[0]?.seqStart ?? 0,
+      minSeq: projection.rowsAfter({ limit: 1 })[0]?.seqStart ?? 0,
       nextSeq,
       retired: [],
       retirementCount: 0,
@@ -161,8 +176,12 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
     return this.requireState(scope).projection.isRetired(entry);
   }
 
-  promptRows(scope: TimelineScope): PromptTimelineRow[] {
-    return this.requireState(scope).projection.getRows().filter(isPromptRow).map(cloneRow);
+  promptRows(scope: TimelineScope, page?: PromptPage): PromptTimelineRow[] {
+    const prompts = this.requireState(scope).projection.getRows().filter(isPromptRow);
+    const asked = page
+      ? prompts.filter((row) => row.seqStart > page.afterSeq).slice(0, page.limit)
+      : prompts;
+    return asked.map(cloneRow);
   }
 
   setRewind(scope: TimelineScope, rewind: TimelineRewindIntent | null): TimelineHead {
@@ -315,6 +334,28 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
 
   lastAssistantMessage(scope: TimelineScope, turnId?: string): string | null {
     return this.requireState(scope).projection.getLastAssistantMessage(turnId);
+  }
+
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): string | null {
+    return this.requireState(scope).projection.getLastAssistantMessageSinceUserMessage();
+  }
+
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): ChatMessage[] {
+    return readChatMessages(
+      this.requireState(scope)
+        .projection.getRows()
+        .filter((row) => row.seqStart > range.afterSeq && row.seqStart <= range.throughSeq),
+    );
+  }
+
+  firstUserMessage(scope: TimelineScope): string | null {
+    return this.requireState(scope).projection.getFirstUserMessage();
+  }
+
+  scanAssistantMessagesNewestFirst(scope: TimelineScope, visit: (text: string) => boolean): void {
+    for (const text of this.requireState(scope).projection.iterateAssistantMessagesNewestFirst()) {
+      if (visit(text)) return;
+    }
   }
 
   private describe(state: MemoryTimelineState): TimelineHead {

@@ -89,18 +89,25 @@ export function findFocusedHostWorkspaceRoute(
   };
 }
 
-/** The key of the outermost mounted stack with a matching route, focused or covered. */
-export function findStackKeyWithRoute(
+/** A mounted navigation stack. */
+interface MountedRouteStack {
+  readonly key: string;
+  /** Mounted routes, bottom first. */
+  readonly routes: readonly NavigationRouteLike[];
+}
+
+/** The outermost mounted stack with a matching route, focused or covered. */
+export function findStackWithRoute(
   state: unknown,
   matches: (route: NavigationRouteLike) => boolean,
-): string | null {
+): MountedRouteStack | null {
   if (!isNavigationStateLike(state)) return null;
   const routes = (state.routes as readonly (NavigationRouteLike | null | undefined)[]).filter(
     (route) => !!route && typeof route === "object",
   ) as NavigationRouteLike[];
-  if (typeof state.key === "string" && routes.some(matches)) return state.key;
+  if (typeof state.key === "string" && routes.some(matches)) return { key: state.key, routes };
   for (const route of routes) {
-    const nested = findStackKeyWithRoute(route.state, matches);
+    const nested = findStackWithRoute(route.state, matches);
     if (nested) return nested;
   }
   return null;

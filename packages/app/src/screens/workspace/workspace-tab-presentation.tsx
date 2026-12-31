@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import invariant from "tiny-invariant";
 import { getPanelRegistration, type PanelIconProps } from "@/panels/panel-registry";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
-import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
+import type { StatusDotBucket } from "@/utils/status-dot-color";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { hasUnsavedDraft, useDraftStore } from "@/stores/draft-store";
@@ -25,7 +25,7 @@ export interface WorkspaceTabPresentation {
   showCloseButton: boolean;
   titleState: "ready" | "loading";
   icon: React.ComponentType<PanelIconProps>;
-  statusBucket: SidebarStateBucket | null;
+  statusBucket: StatusDotBucket | null;
 }
 
 interface WorkspaceTabPresentationResolverProps {
@@ -118,7 +118,6 @@ interface WorkspaceTabIconProps {
   active?: boolean;
   size?: number;
   strokeWidth?: number;
-  statusDotBorderColor?: string;
   /**
    * The surface this icon is sitting on, so the running ring can knock out of it. This icon is
    * shared by the desktop tab strip, the tab switcher trigger, the split drag chip and the
@@ -135,18 +134,12 @@ export function WorkspaceTabIcon({
   active = false,
   size = 14,
   strokeWidth,
-  statusDotBorderColor,
   backdrop,
 }: WorkspaceTabIconProps): ReactElement {
   const Icon = presentation.icon;
   const iconColor = active ? styles.iconActive.color : styles.iconInactive.color;
   return (
-    <StatusIcon
-      statusBucket={presentation.statusBucket}
-      size={size}
-      statusDotBorderColor={statusDotBorderColor}
-      backdrop={backdrop}
-    >
+    <StatusIcon statusBucket={presentation.statusBucket} size={size} backdrop={backdrop}>
       <Icon size={size} color={iconColor} strokeWidth={strokeWidth} />
     </StatusIcon>
   );

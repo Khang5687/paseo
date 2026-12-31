@@ -239,6 +239,19 @@ export function decodeWorkspaceIdFromPathSegment(workspaceIdSegment: string): st
   return normalizeWorkspaceId(decoded);
 }
 
+export type WorkspaceLink =
+  /** The route has no workspace part yet: a native leaf mounts before its params land. */
+  | { kind: "pending" }
+  /** The link is cut off or wrong; the page says so instead of staying empty. */
+  | { kind: "broken" }
+  | { kind: "workspace"; workspaceId: string };
+
+export function readWorkspaceLink(workspaceIdSegment: string): WorkspaceLink {
+  if (!trimNonEmpty(workspaceIdSegment)) return { kind: "pending" };
+  const workspaceId = decodeWorkspaceIdFromPathSegment(workspaceIdSegment);
+  return workspaceId ? { kind: "workspace", workspaceId } : { kind: "broken" };
+}
+
 export function encodeFilePathForPathSegment(filePath: string): string {
   const normalized = trimNonEmpty(filePath);
   if (!normalized) {
@@ -416,6 +429,55 @@ export function buildSchedulesRoute() {
   return "/schedules" as const;
 }
 
+export function buildNotesRoute() {
+  return "/notes" as const;
+}
+
+export function buildNeedsYouRoute() {
+  return "/needs-you" as const;
+}
+
+export function buildBoardRoute() {
+  return "/board" as const;
+}
+
+/** Fork: one sidebar project's page (docs/project-page.md), keyed by the project's view key. */
+export function buildProjectPageRoute(viewKey: string) {
+  return `/project?key=${encodeURIComponent(viewKey)}` as const;
+}
+
+export function buildSpendRoute() {
+  return "/spend" as const;
+}
+
+/** Fork: the Agent usage page (docs/usage-page.md). */
+export function buildAgentUsageRoute() {
+  return "/agent-usage" as const;
+}
+
+export function buildSavedRoute() {
+  return "/saved" as const;
+}
+
+/** One saved file, opened from this device's copy, at a line when given one. */
+export function buildSavedFileRoute(input: {
+  serverId: string;
+  path: string;
+  lineStart?: number;
+  lineEnd?: number;
+}) {
+  const { serverId, path, lineStart, lineEnd } = input;
+  return {
+    pathname: "/saved/file" as const,
+    params: {
+      serverId,
+      path,
+      ...(lineStart ? { lineStart: String(lineStart) } : {}),
+      ...(lineEnd ? { lineEnd: String(lineEnd) } : {}),
+    },
+  };
+}
+
 export function buildPluginsRoute() {
   return "/plugins" as const;
 }
@@ -426,6 +488,10 @@ export interface NewWorkspaceRouteOptions {
   displayName?: string;
   projectId?: string;
   draftId?: string;
+  /** The unsent words the form shows, when they are not the ones kept for the project it names. */
+  draftKey?: string;
+  /** The project picked in the form since, written by `encodePickedProject`. */
+  picked?: string;
   /** Starts the workspace with no project. */
   noProject?: boolean;
   /** What the composer starts on, written by `formatLaunchTarget`. Omit to use the saved choice. */
@@ -449,6 +515,12 @@ function buildNewWorkspaceSearch(options: NewWorkspaceRouteOptions): string {
   }
   if (options.draftId) {
     params.set("draftId", options.draftId);
+  }
+  if (options.draftKey) {
+    params.set("draftKey", options.draftKey);
+  }
+  if (options.picked) {
+    params.set("picked", options.picked);
   }
   if (options.noProject) {
     params.set("noProject", "1");

@@ -31,7 +31,7 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
-import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useContentAreaFrameInsets } from "@/shell-layout";
 import { BottomSafeAreaInset } from "@/components/ui/bottom-safe-area-inset";
 import {
@@ -53,6 +53,8 @@ import {
 } from "@/components/adaptive-modal-sheet";
 import { SPACING, type Theme } from "@/styles/theme";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { isWeb } from "@/constants/platform";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useMenuContext, MenuContextProvider } from "./menu-context";
 import { MenuPage } from "./menu-item";
 import { currentPageId, isSubPageOpen } from "./menu-navigation";
@@ -141,7 +143,10 @@ export interface MenuSurfaceProps {
   children: ReactNode;
   /** Sub pages, reachable from a `MenuSubTrigger` on the root page. */
   pages?: readonly MenuPageDefinition[];
-  /** Title shown on the sheet's root page. Sheets always have a header; popovers never do. */
+  /**
+   * Title shown on the sheet's root page. Sheets always have a header; a popover has none of its
+   * own, so a caller that wants a title there renders a `MenuLabel` as its first child.
+   */
   sheetTitle?: string;
   /** Controls on the right of the sheet's root title. */
   sheetTrailing?: ReactNode;
@@ -163,10 +168,22 @@ export interface MenuSurfaceProps {
 }
 
 /**
+ * A menu's content. Every sidebar row has a menu and few are ever opened, so nothing below is
+ * built until the first open: a closed surface would run again each time its panel is hidden or
+ * shown. After that it stays, for its closing animation.
+ */
+export function MenuSurface(props: MenuSurfaceProps): ReactElement | null {
+  const { open } = useMenuContext("MenuSurface");
+  const [used, setUsed] = useState(open);
+  if (open && !used) setUsed(true);
+  return used ? <UsedMenuSurface {...props} /> : null;
+}
+
+/**
  * The open menu. Reads its presentation from the menu root and renders either an anchored
  * popover (plus one flyout per open submenu) or a bottom sheet showing one page at a time.
  */
-export function MenuSurface(props: MenuSurfaceProps): ReactElement | null {
+function UsedMenuSurface(props: MenuSurfaceProps): ReactElement | null {
   const { presentation, open, setOpen, path, prunePages } = useMenuContext("MenuSurface");
   // A closed menu has nothing to take down, so it doesn't follow its panel.
   const active = useRetainedPanelActive({ subscribe: open });
@@ -340,6 +357,7 @@ function MenuPopoverSurface({
               depth={depth}
               anchorRef={getAnchor(page.id)}
               minWidth={minWidth}
+              maxWidth={maxWidth}
               maxHeight={maxHeight}
               scrollable={scrollable}
               testID={testID ? `${testID}-${page.id}` : undefined}
@@ -361,6 +379,7 @@ function MenuFlyout({
   depth,
   anchorRef,
   minWidth,
+  maxWidth,
   maxHeight,
   scrollable,
   testID,
@@ -369,6 +388,7 @@ function MenuFlyout({
   depth: number;
   anchorRef: React.RefObject<View | null> | null;
   minWidth?: number;
+  maxWidth?: number;
   maxHeight?: number;
   scrollable?: boolean;
   testID?: string;
@@ -405,6 +425,7 @@ function MenuFlyout({
       align="start"
       offset={-SUBMENU_OVERLAP}
       minWidth={minWidth}
+      maxWidth={maxWidth}
       maxHeight={maxHeight}
       scrollable={Boolean(pageScrollable)}
       backdrop={false}
@@ -430,6 +451,7 @@ function MenuSheetSurface({
   onDismissed,
 }: MenuSurfaceProps & { onDismissed: () => void }): ReactElement | null {
   const { height: windowHeight } = useWindowDimensions();
+  const { top: topInset } = useSafeAreaInsets();
   const menu = useMenuContext("MenuSurface");
   const { value: surfaceValue } = useSubAnchors();
   const sheetDataSet = useMemo(
@@ -536,6 +558,9 @@ function MenuSheetSurface({
       // sheet up instead, which is the only thing a content-sized sheet can usefully do.
       keyboardBehavior="interactive"
       keyboardBlurBehavior="restore"
+      // The keyboard can push the sheet up as far as it goes. Stop it under the clock.
+      // A fill page never gets that far, and its height is a share of the whole window.
+      topInset={fillPage ? 0 : topInset}
     >
       {renderSheetBody()}
     </IsolatedBottomSheetModal>
@@ -659,7 +684,8 @@ function MenuSheetCanvasBody({
     );
   }, [commitContentHeight, maxHeight, safeAreaInsets.bottom]);
 
-  const tryCommitScroll = useCallback(() => {
+  const commitScroll = useStableEvent(() => {
+    if (scrollCountRef.current === 0) return;
     const {
       frameHeight,
       bodyHeight,
@@ -700,7 +726,30 @@ function MenuSheetCanvasBody({
     metricsRef.current.intrinsicScrollHeight = resolved.intrinsicScrollHeight;
     setIntrinsicScrollMode(resolved.intrinsicScrollHeight);
     commitContentHeight(resolved.height);
-  }, [commitContentHeight, tryCommitStatic]);
+  });
+
+  // React Native Web measures each part of one layout in a timeout of its own, against the page as
+  // it is by then. A height committed after the first part would resize the sheet before the next
+  // one is measured, and the mix of two layouts would never settle. So wait for all of them.
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tryCommitScroll = useCallback(() => {
+    if (!isWeb) {
+      commitScroll();
+      return;
+    }
+    if (commitTimerRef.current !== null) return;
+    commitTimerRef.current = setTimeout(() => {
+      commitTimerRef.current = null;
+      commitScroll();
+    }, 0);
+  }, [commitScroll]);
+  useEffect(
+    () => () => {
+      if (commitTimerRef.current !== null) clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    },
+    [],
+  );
 
   const measureEpochRef = useRef(0);
   const bodyRef = useRef<View | null>(null);
@@ -1039,12 +1088,17 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 0,
     overflow: "hidden",
   },
+  // On a phone a box in a column keeps the height its content had before the sheet had one, and
+  // `flex: 1` there does not say it may shrink. So each box between the sheet and what scrolls
+  // says so; without it the foot of the page is under the end of the screen.
   rawSheetFrameFilled: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawSheetBodyFilled: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawSheetBodyClipped: {

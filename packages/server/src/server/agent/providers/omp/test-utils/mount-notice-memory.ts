@@ -21,8 +21,8 @@ async function closedSession(announce: boolean, id: string) {
     { agentId: id },
   );
   session.subscribe((event) => {
-    if (event.type === "timeline" && event.item.type === "notification") {
-      notices.push(event.item.message);
+    if (event.type === "timeline" && event.item.type === "tool_call") {
+      notices.push(event.item.callId);
     }
   });
   if (announce) runtime.latestSession().emit(notice);
@@ -48,8 +48,8 @@ const retained = {
 const resumed = await client.resumeSession(withNotice.persistence, undefined, { agentId });
 try {
   resumed.subscribe((event) => {
-    if (event.type === "timeline" && event.item.type === "notification") {
-      notices.push(event.item.message);
+    if (event.type === "timeline" && event.item.type === "tool_call") {
+      notices.push(event.item.callId);
     }
   });
   runtime.latestSession().emit(notice);

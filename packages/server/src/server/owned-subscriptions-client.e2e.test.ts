@@ -56,15 +56,8 @@ test("two SDK facades own combined agent lists and disposal preserves the other 
     expect(appUpdates).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ kind: "remove" })]),
     );
-    expect(pluginUpdates).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: "remove",
-          subscriptionId: filtered.subscriptionId,
-          agentId: agent.id,
-        }),
-      ]),
-    );
+    // Its filtered list never held the agent, so there is nothing to take away.
+    expect(pluginUpdates).toEqual([]);
     await plugin.dispose();
     const before = pluginUpdates.length;
     await admin.updateAgent(agent.id, { name: "Still observed" });

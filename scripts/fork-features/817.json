@@ -1,0 +1,10 @@
+{
+  "pr": 817,
+  "title": "fix(protocol): tag spoken messages without the mishearing instruction",
+  "tests": [
+    "packages/app/src/agent-stream/chat-outline/model.test.ts",
+    "packages/app/src/questions/answer-message.test.ts",
+    "packages/protocol/src/voice/spoken-input.test.ts",
+    "packages/server/src/server/agent/text-questions.test.ts"
+  ]
+}

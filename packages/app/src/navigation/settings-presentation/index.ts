@@ -18,7 +18,7 @@ import {
   useIsLastWorkspaceSelectionHydrated,
   useLastWorkspaceServerId,
 } from "@/stores/navigation-active-workspace-store";
-import { settingsPresentation as selection } from "./session";
+import { settingsBack, settingsPresentation as selection } from "./session";
 import {
   attachSettingsNativeTransitions,
   attachSettingsRootBackGuard,
@@ -112,10 +112,12 @@ export function useSettingsContentPresented(isRoot = false) {
       isCompact,
       canOpenSidebar,
       navigation,
+      back: settingsBack,
       isSidebarOpen: isMobileSidebarOpen,
       onOpenSidebar: openMobileSidebar,
     });
   }, [canOpenSidebar, isCompact, isRoot, navigation]);
+  useEffect(() => (isRoot ? settingsBack.leaveSettings : undefined), [isRoot]);
 
   return useCallback(() => {
     presentSettingsWebContent({

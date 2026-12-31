@@ -1,0 +1,11 @@
+{
+  "pr": 232,
+  "title": "feat(voice): mic sleeps after a send and listens for a reply window",
+  "tests": [
+    "packages/server/src/server/session/voice/mic-flow.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/session/voice/send-cue.test.ts",
+    "packages/server/src/server/daemon-config-store.test.ts",
+    "packages/app/src/voice/voice-runtime.test.ts"
+  ]
+}

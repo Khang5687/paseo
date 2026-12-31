@@ -1,0 +1,6 @@
+{
+  "pr": 788,
+  "title": "fix(app): the Android app removes its old update installers by itself",
+  "tests": [],
+  "untested": "Android code; the check runs no Gradle. Its unit test is the Gradle task :paseo-apk-download:testReleaseUnitTest"
+}

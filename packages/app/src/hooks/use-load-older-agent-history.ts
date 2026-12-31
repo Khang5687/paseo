@@ -5,6 +5,7 @@ import { i18n } from "@/i18n/i18next";
 import {
   selectAgentTimelineState,
   useSessionStore,
+  useSessionStreamStore,
   type AgentTimelineCursorState,
 } from "@/stores/session-store";
 import { planTimelineOlderFetch } from "@/timeline/timeline-sync-plan";
@@ -80,7 +81,7 @@ export function useLoadOlderAgentHistory({
   toast?: ToastApi | null;
 }) {
   const { t } = useTranslation();
-  const hasOlder = useSessionStore((state) => {
+  const hasOlder = useSessionStreamStore((state) => {
     const timeline = selectAgentTimelineState(state.sessions[serverId], agentId);
     return timeline.status !== "cold" && timeline.older === "available";
   });
@@ -88,7 +89,7 @@ export function useLoadOlderAgentHistory({
     useSessionStore((state) =>
       state.sessions[serverId]?.agentTimelineOlderFetchInFlight.get(agentId),
     ) === true;
-  const progressKey = useSessionStore((state) => {
+  const progressKey = useSessionStreamStore((state) => {
     const timeline = selectAgentTimelineState(state.sessions[serverId], agentId);
     const cursor = timeline.status === "synced" ? timeline.range : null;
     return cursor ? `${cursor.epoch}:${cursor.startSeq}` : null;

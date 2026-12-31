@@ -1,12 +1,13 @@
 import React, { act, useCallback, useState, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Pressable, Text, View } from "react-native";
+import { preloadMarkdownParser } from "react-native-enriched-markdown";
 import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PortalProvider } from "@gorhom/portal";
 import { router } from "expo-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { z } from "zod";
 import {
@@ -34,6 +35,9 @@ import { emptyPluginContributions } from "../empty-contributions";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+beforeAll(async () => {
+  await preloadMarkdownParser();
+});
 beforeEach(() => vi.stubGlobal("React", React));
 
 interface Mounted {
@@ -360,7 +364,13 @@ describe("PluginChatFooterItems", () => {
       },
       streamItems: [],
       pendingPermissions: new Map(),
-      turnPresentation: { isActive: false, isCancelling: false, startedAt: null, turnId: null },
+      turnPresentation: {
+        isActive: false,
+        isCancelling: false,
+        startedAt: null,
+        turnId: null,
+        isAwaitingMessages: false,
+      },
       isAuthoritativeHistoryReady: true,
     };
 
@@ -419,7 +429,13 @@ describe("AgentStreamView plugin timeline rows and chat footers", () => {
       },
     ],
     pendingPermissions: new Map(),
-    turnPresentation: { isActive: false, isCancelling: false, startedAt: null, turnId: null },
+    turnPresentation: {
+      isActive: false,
+      isCancelling: false,
+      startedAt: null,
+      turnId: null,
+      isAwaitingMessages: false,
+    },
     isAuthoritativeHistoryReady: true,
   };
 

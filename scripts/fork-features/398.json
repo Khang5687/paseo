@@ -1,0 +1,9 @@
+{
+  "pr": 398,
+  "title": "fix(app): give e2e Metro its own cache folder",
+  "tests": [],
+  "e2e": [
+    "packages/app/e2e/browser/sidebar-chrome-navigation.spec.ts",
+    "packages/app/e2e/browser/sidebar-phone-icon-row.spec.ts"
+  ]
+}

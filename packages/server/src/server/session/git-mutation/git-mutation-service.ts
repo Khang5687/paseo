@@ -3,6 +3,7 @@ import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import {
   checkoutResolvedBranch,
   assertCheckoutBranchName,
+  requireNoOpenGitOperation,
   type CheckoutExistingBranchResult,
   type GitMutationRefreshReason,
 } from "../../../utils/checkout-git.js";
@@ -70,6 +71,8 @@ export function createGitMutationService(deps: {
   }
 
   async function ensureCleanWorkingTree(cwd: string): Promise<void> {
+    // Git drops an open merge on a branch switch, without a word when its conflicts are solved.
+    await requireNoOpenGitOperation(cwd, { runGitCommand: runGit });
     const dirty = await isWorkingTreeDirty(cwd);
     if (dirty) {
       throw new Error(
@@ -89,9 +92,14 @@ export function createGitMutationService(deps: {
     }
     try {
       if (options?.invalidateForge) {
-        await workspaceGitService.getSnapshot(cwd, { force: true, includeForge: true, reason });
+        await workspaceGitService.getSnapshot(cwd, {
+          force: true,
+          afterInFlight: true,
+          includeForge: true,
+          reason,
+        });
       } else {
-        await workspaceGitService.getGitSnapshot(cwd, { force: true, reason });
+        await workspaceGitService.getGitSnapshot(cwd, { force: true, afterInFlight: true, reason });
       }
     } catch (error) {
       logger.warn(
@@ -145,10 +153,10 @@ export function createGitMutationService(deps: {
       // remote-tracking ref or branch.autoSetupMerge asks for inheritance, and every later
       // push then reads that upstream and lands the work on the default branch. The worktree
       // path makes the same promise with `git worktree add -b <branch> --no-track <base>`.
-      await runGit(["checkout", "-b", newBranchName, "--no-track", baseBranch], {
-        cwd,
-        timeout: 120_000,
-      });
+      await runGit(
+        ["checkout", "--no-overwrite-ignore", "-b", newBranchName, "--no-track", baseBranch],
+        { cwd, timeout: 120_000 },
+      );
       await notifyGitMutation(cwd, "create-branch");
     },
 

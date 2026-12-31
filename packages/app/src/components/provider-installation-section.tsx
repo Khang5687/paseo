@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -10,7 +10,9 @@ import type {
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { ExternalLink } from "@/components/ui/external-link";
+import { IndependentScrollBoundary } from "@/components/ui/independent-scroll-boundary";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { useFollowOutput } from "@/components/ui/use-follow-output";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import type { Theme } from "@/styles/theme";
 import { openExternalUrl } from "@/utils/open-external-url";
@@ -82,7 +84,9 @@ export function ProviderInstallationSection({
             action={updating || installation?.canUpdate ? action : undefined}
           />
         ) : null}
-        {run ? <UpdateRunRow run={run} updateUrl={installation?.updateUrl} /> : null}
+        {run ? (
+          <UpdateRunRow key={updateRunKey(run)} run={run} updateUrl={installation?.updateUrl} />
+        ) : null}
       </SettingsCard>
     </SettingsSection>
   );
@@ -332,10 +336,14 @@ function readUpdateRun(action: ProviderUpdateAction): UpdateRun | null {
   return { status: update.operation.status, update };
 }
 
+/** A new update starts at its newest line, wherever he read in the one before. */
+function updateRunKey(run: UpdateRun): string {
+  return run.status === "refused" ? "refused" : run.update.operation.id;
+}
+
 function UpdateRunRow({ run, updateUrl }: { run: UpdateRun; updateUrl: string | undefined }) {
   const { t } = useTranslation();
-  const scroll = useRef<ScrollView>(null);
-  const followOutput = useCallback(() => scroll.current?.scrollToEnd({ animated: false }), []);
+  const followOutput = useFollowOutput();
   const update = run.status === "refused" ? null : run.update;
   const output = update?.output.map((entry) => entry.text).join("") ?? "";
   let message: string | undefined;
@@ -358,30 +366,30 @@ function UpdateRunRow({ run, updateUrl }: { run: UpdateRun; updateUrl: string | 
           </Text>
         ) : null}
         {output ? (
-          <ScrollView
-            ref={scroll}
-            style={
-              run.status === "running" ? styles.output : [styles.output, styles.outputAfterResult]
-            }
-            contentContainerStyle={styles.outputContent}
-            onContentSizeChange={followOutput}
-            // Android scrolls a ScrollView nested in the provider sheet only with this flag.
-            nestedScrollEnabled
-          >
-            {update?.truncated ? (
-              <Text style={styles.outputNote}>
-                {t("settings.providers.installation.outputTruncated")}
-              </Text>
-            ) : null}
-            <Text
-              style={styles.outputText}
-              selectable
-              dataSet={CODE_SURFACE_DATASET}
-              testID="provider-update-output"
+          <IndependentScrollBoundary activateOnStart={false} holdsSheet>
+            <ScrollView
+              {...followOutput}
+              style={
+                run.status === "running" ? styles.output : [styles.output, styles.outputAfterResult]
+              }
+              contentContainerStyle={styles.outputContent}
+              nestedScrollEnabled
             >
-              {output}
-            </Text>
-          </ScrollView>
+              {update?.truncated ? (
+                <Text style={styles.outputNote}>
+                  {t("settings.providers.installation.outputTruncated")}
+                </Text>
+              ) : null}
+              <Text
+                style={styles.outputText}
+                selectable
+                dataSet={CODE_SURFACE_DATASET}
+                testID="provider-update-output"
+              >
+                {output}
+              </Text>
+            </ScrollView>
+          </IndependentScrollBoundary>
         ) : null}
         {(run.status === "failed" || run.status === "refused") && updateUrl ? (
           <View style={styles.link}>

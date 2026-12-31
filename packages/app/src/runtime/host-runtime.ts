@@ -68,6 +68,7 @@ import {
 import { resolveAppVersion } from "@/utils/app-version";
 import { resolveAppClientIdentity } from "@/devices/client-info";
 import { getAppDeviceKeyStore, type AppDeviceKeyStore } from "@/devices/device-key-store";
+import { untilSavedScreenShown } from "@/native-splash";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@getpaseo/protocol/connection-offer";
 import {
   HostConfirmations,
@@ -76,11 +77,13 @@ import {
   type LinkSubmission,
 } from "./host-confirmation";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
-import { isWeb } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
 import {
   connectToDaemon,
+  DaemonConnectionTestError,
   defaultDaemonConnectionDependencies,
   getConnectionHelloRejection,
+  growConnectTimeout,
   type DaemonProbeResult,
   probeClient,
 } from "@/utils/test-daemon-connection";
@@ -114,6 +117,7 @@ import {
   type WorkspaceDescriptor,
   type ProjectDescriptor,
 } from "@/stores/session-store";
+import { selectReadAheadChats, timelineReadAhead } from "@/timeline/read-ahead";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { invalidateCheckoutGitQueriesForServer } from "@/git/query-keys";
@@ -143,6 +147,7 @@ import { createReplicaRowStore } from "@/runtime/replica-cache/row-store-factory
 import {
   createTimelineReplica,
   createViewedTimelineOwner,
+  type TimelineLiveScope,
   type TimelineReplica,
   type TimelineFetchOptions,
   type TimelineSettledOutcome,
@@ -315,6 +320,8 @@ export interface HostRuntimeControllerDeps {
     host: HostProfile;
     connection: HostConnection;
     timeoutMs?: number;
+    /** How many tries before this one, in a row, ran out of time. */
+    timeouts?: number;
     invite?: string;
     acceptServerId?: DaemonClientConfig["acceptServerId"];
     deviceKeys: DeviceKeyStore;
@@ -353,7 +360,7 @@ export interface HostRuntimeStartOptions {
   initialConnection?: AdoptedConnection;
 }
 
-const PROBE_TICK_MS = 2_000;
+const PROBE_RETRY_MS = 2_000;
 const PROBE_STEADY_MS = 10_000;
 const PROBE_MAX_BACKOFF_MS = 30_000;
 const PROBE_INACTIVE_WHILE_ONLINE_INITIAL_MS = 120_000;
@@ -364,6 +371,28 @@ const ADAPTIVE_SWITCH_MIN_IMPROVEMENT_RATIO = 0.35;
 const MAX_STALE_TIMELINE_PAGE_ATTEMPTS = 3;
 const ADAPTIVE_SWITCH_CONSECUTIVE_PROBES = 3;
 const CONFIGURED_OVERRIDE_BOOTSTRAP_RETRY_MS = 1_000;
+
+/**
+ * How much work the app keeps doing for hosts while it is not on screen. Phones pay for every
+ * live socket and timeline subscription in battery, and push notifications cover attention while
+ * the app is away. Desktop and browser keep both warm so coming back is instant.
+ */
+export interface HostRuntimeBackgroundPolicy {
+  /** Close host sockets this long after the app leaves the foreground; null keeps them open. */
+  suspendSocketsAfterMs: number | null;
+  timelineLiveScope: TimelineLiveScope;
+}
+
+export const NATIVE_BACKGROUND_POLICY: HostRuntimeBackgroundPolicy = {
+  // Long enough to ride out a notification-shade pull or a quick app switch without a reconnect.
+  suspendSocketsAfterMs: 10_000,
+  timelineLiveScope: "visible",
+};
+
+const DESKTOP_BACKGROUND_POLICY: HostRuntimeBackgroundPolicy = {
+  suspendSocketsAfterMs: null,
+  timelineLiveScope: "opened",
+};
 
 function toActiveConnection(connection: HostConnection): ActiveConnection {
   if (connection.type === "routed")
@@ -679,7 +708,7 @@ function probeIntervalForConnection(
     return inactiveOnlineIntervalMs;
   }
   const age = now - firstSeenAt;
-  if (age < 10_000) return 2_000;
+  if (age < 10_000) return PROBE_RETRY_MS;
   if (age < 30_000) return 5_000;
   if (age < 60_000) return PROBE_STEADY_MS;
   return PROBE_MAX_BACKOFF_MS;
@@ -744,6 +773,10 @@ function buildRuntimeClientTransportConfig(input: {
         host.serverId,
         clientId,
       ),
+      // The origin connection and the origin daemon's host link each run liveness and close
+      // the route on loss. A routed ping queues behind uploads on the slower link, so it would
+      // tear down a healthy route during a large send.
+      livenessHeartbeat: false,
     };
   }
   if (connection.type === "directSocket" || connection.type === "directPipe") {
@@ -822,6 +855,7 @@ export function buildRuntimeClientConfig(input: {
     frameCodecs: createAppFrameCodecs(),
     trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
     logger: createHostLogger(() => host.serverId),
+    holdDataUntil: untilSavedScreenShown,
     providerSnapshots: "wire",
     createPluginClientBundleStore: createHostPluginClientBundleStore,
     ...(isLocalIpcConnection(connection)
@@ -879,10 +913,10 @@ function createDefaultDeps(
       ),
     connectToDaemon: async (input) => {
       const { host, connection, timeoutMs, invite, deviceKeys, signal, getServerId } = input;
-      const { acceptServerId } = input;
+      const { acceptServerId, timeouts } = input;
       if (connection.type === "routed") {
-        const client = new DaemonClient(
-          await buildRoutedProbeClientConfig({
+        const client = new DaemonClient({
+          ...(await buildRoutedProbeClientConfig({
             getOrigin: () => getConnectedOrigin(connection.originServerId),
             serverId: host.serverId,
             capabilities: appCapabilities,
@@ -890,8 +924,9 @@ function createDefaultDeps(
             ...(createSyncPersistence
               ? { syncPersistence: createSyncPersistence(getServerId ?? (() => host.serverId)) }
               : {}),
-          }),
-        );
+          })),
+          livenessHeartbeat: false,
+        });
         try {
           await client.connect();
           return { client, serverId: host.serverId, hostname: null };
@@ -908,8 +943,10 @@ function createDefaultDeps(
           ...(invite ? { invite } : {}),
           ...(acceptServerId ? { acceptServerId } : {}),
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          ...(timeouts ? { timeouts } : {}),
           ...(signal ? { signal } : {}),
           capabilities: appCapabilities,
+          holdDataUntil: untilSavedScreenShown,
           trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
           createPluginClientBundleStore: createHostPluginClientBundleStore,
           ...(createSyncPersistence ? { createSyncPersistence } : {}),
@@ -955,10 +992,17 @@ export class HostRuntimeController {
   private activeClient: DaemonClient | null = null;
   private unsubscribeClientStatus: (() => void) | null = null;
   private unsubscribeClientHandlers: (() => void) | null = null;
-  private probeIntervalHandle: ReturnType<typeof setInterval> | null = null;
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  private probeTimerDueAt = 0;
   private started = false;
+  private autoProbe = true;
+  // Backgrounded: the socket is closed and nothing probes until resume().
+  private suspended = false;
+  private appVisible = true;
   private connectionFirstSeenAt = new Map<string, number>();
   private connectionLastProbedAt = new Map<string, number>();
+  /** Per connection, how many of its last tries in a row ran out of time. */
+  private readonly connectionTimeouts = new Map<string, number>();
   private switchCandidateConnectionId: string | null = null;
   private switchCandidateHitCount = 0;
   private inactiveOnlineProbeBackoffStep = 0;
@@ -1037,11 +1081,67 @@ export class HostRuntimeController {
     if (!this.started) {
       return;
     }
-    if (options?.autoProbe !== false) {
-      this.probeIntervalHandle = setInterval(() => {
-        void this.runProbeCycleNow();
-      }, PROBE_TICK_MS);
+    this.autoProbe = options?.autoProbe !== false;
+    this.scheduleNextProbe();
+  }
+
+  /** One timer to the moment the next connection is due, so nothing wakes the app in between. */
+  private scheduleNextProbe(): void {
+    // The end of a round schedules the next one.
+    if (!this.started || !this.autoProbe || this.suspended || this.probeCycleInFlight) {
+      this.clearProbeTimer();
+      return;
     }
+    const now = performance.now();
+    const untilDueMs = Math.min(
+      ...this.host.connections.map((connection) => this.msUntilProbe(connection, now)),
+    );
+    const waitMs = untilDueMs <= 0 ? PROBE_RETRY_MS : Math.ceil(untilDueMs);
+    // A link that comes and goes gets here each time, and must not push a round back. One that
+    // finds nothing due any more costs a single wake.
+    if (this.probeTimer && this.probeTimerDueAt <= now + waitMs) return;
+    this.clearProbeTimer();
+    if (waitMs === Number.POSITIVE_INFINITY) return;
+    this.probeTimerDueAt = now + waitMs;
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null;
+      void this.runProbeCycleNow();
+    }, waitMs);
+  }
+
+  private clearProbeTimer(): void {
+    if (!this.probeTimer) return;
+    clearTimeout(this.probeTimer);
+    this.probeTimer = null;
+  }
+
+  private msUntilProbe(connection: HostConnection, now: number): number {
+    if (this.refusedConnectionIds.has(connection.id)) return Number.POSITIVE_INFINITY;
+    const isOnline = this.snapshot.connectionStatus === "online";
+    const { activeConnectionId } = this.snapshot;
+    const isActiveOnline = isOnline && connection.id === activeConnectionId;
+    // A round on the connection in use only reads its last ping, for someone who looks. The
+    // client's own ping finds a dead link, and that brings the rounds back. A client closed by a
+    // dropped switch has no ping left.
+    const isLinkAlive = this.activeClient?.getConnectionState().status === "connected";
+    if (!this.appVisible && isActiveOnline && isLinkAlive) return Number.POSITIVE_INFINITY;
+    const lastProbed = this.connectionLastProbedAt.get(connection.id);
+    if (lastProbed === undefined) return 0;
+    const interval = probeIntervalForConnection(
+      this.connectionFirstSeenAt.get(connection.id) ?? now,
+      isActiveOnline,
+      isOnline && activeConnectionId !== null,
+      this.appVisible ? this.inactiveOnlineProbeIntervalMs() : PROBE_INACTIVE_WHILE_ONLINE_MAX_MS,
+      now,
+    );
+    return interval - (now - lastProbed);
+  }
+
+  setAppVisible(visible: boolean): void {
+    if (this.appVisible === visible) return;
+    this.appVisible = visible;
+    this.clearProbeTimer();
+    this.scheduleNextProbe();
   }
 
   async stop(): Promise<void> {
@@ -1050,10 +1150,8 @@ export class HostRuntimeController {
     this.switchRequestVersion += 1;
     this.probeRequestVersion += 1;
     this.started = false;
-    if (this.probeIntervalHandle) {
-      clearInterval(this.probeIntervalHandle);
-      this.probeIntervalHandle = null;
-    }
+    this.suspended = false;
+    this.clearProbeTimer();
     if (this.unsubscribeClientStatus) {
       this.unsubscribeClientStatus();
       this.unsubscribeClientStatus = null;
@@ -1244,6 +1342,9 @@ export class HostRuntimeController {
     const previousHost = this.host;
     this.host = host;
     this.trackConnectionFirstSeen();
+    // The round this update dropped schedules nothing, and the switch below can wait for as long
+    // as its host is away.
+    this.scheduleNextProbe();
     if (adopted) {
       await this.switchToAdoptedClient(adopted);
     } else {
@@ -1264,6 +1365,60 @@ export class HostRuntimeController {
     this.activeClient?.ensureConnected(options);
   }
 
+  /**
+   * Closes the socket and stops probing while the app is in the background. Probing would
+   * otherwise open a fresh socket to every connection on its own schedule.
+   */
+  suspend(): void {
+    if (!this.started || this.suspended) return;
+    this.suspended = true;
+    this.dropProbeCycle();
+    // The first round after resume does not wait for the pause between tries, which grows to 30 s.
+    if (this.snapshot.connectionStatus !== "online") this.connectionLastProbedAt.clear();
+    this.clearProbeTimer();
+    this.activeClient?.suspend();
+  }
+
+  /** Reconnects right away, skipping backoff, and confirms a socket that stayed open still works. */
+  resume(): void {
+    if (this.suspended) {
+      this.suspended = false;
+      this.scheduleNextProbe();
+    }
+    this.activeClient?.ensureConnected({ verify: true });
+  }
+
+  /** Ends the round on its way: its results no longer count, and the next one does not wait for it. */
+  private dropProbeCycle(): void {
+    this.probeRequestVersion += 1;
+    this.probeCycleInFlight = null;
+    this.connectionTimeouts.clear();
+  }
+
+  /** The device joined another network, which carries nothing of the tries on their way. */
+  networkChanged(): void {
+    if (this.snapshot.connectionStatus !== "online") this.dropProbeCycle();
+    this.connectNow({ replaceTry: true });
+  }
+
+  /** He asks for the host: tries now instead of after the backoff. */
+  reconnectNow(): void {
+    // A sign-in on its way is left to finish: on a slow link a new one would start from zero.
+    this.connectNow({ replaceTry: false });
+  }
+
+  private connectNow({ replaceTry }: { replaceTry: boolean }): void {
+    if (!this.started || this.suspended) return;
+    if (replaceTry || this.activeClient?.getConnectionState().status !== "connecting") {
+      this.ensureConnected({ verify: true });
+    }
+    if (this.snapshot.connectionStatus === "online") return;
+    // Each connection waits up to 30 s between tries. One on its way now is left to finish, and
+    // the next one follows at once.
+    this.connectionLastProbedAt.clear();
+    void this.runProbeCycleNow();
+  }
+
   async reconnectVia(originServerId: string): Promise<void> {
     const routes = this.host.connections.filter(
       (connection) =>
@@ -1271,11 +1426,13 @@ export class HostRuntimeController {
         connection.originServerId === originServerId &&
         !this.refusedConnectionIds.has(connection.id),
     );
-    if (routes.length === 0 || !this.started || isHostRuntimeConnected(this.snapshot)) return;
+    // A suspended host stays closed until resume() reconnects it.
+    if (routes.length === 0 || !this.started || this.suspended) return;
+    if (isHostRuntimeConnected(this.snapshot)) return;
     if (routes.some((route) => route.id === this.snapshot.activeConnectionId))
       this.ensureConnected();
     await this.probeCycleInFlight;
-    if (!this.started || this.snapshot.connectionStatus === "online") return;
+    if (!this.started || this.suspended || this.snapshot.connectionStatus === "online") return;
     for (const route of routes) this.connectionLastProbedAt.delete(route.id);
     await this.runProbeCycleNow();
   }
@@ -1396,6 +1553,7 @@ export class HostRuntimeController {
     const cycle = this.runProbeCycle().finally(() => {
       if (this.probeCycleInFlight === cycle) {
         this.probeCycleInFlight = null;
+        this.scheduleNextProbe();
       }
     });
     this.probeCycleInFlight = cycle;
@@ -1419,27 +1577,8 @@ export class HostRuntimeController {
     const now = performance.now();
     const isOnline = this.snapshot.connectionStatus === "online";
     const activeConnectionId = this.snapshot.activeConnectionId;
-    const hasActiveOnlineConnection = isOnline && activeConnectionId !== null;
-
-    const inactiveOnlineIntervalMs = this.inactiveOnlineProbeIntervalMs();
     const connectionsToProbe = orderConnectionsForProbe(
-      this.host.connections.filter((connection) => {
-        if (this.refusedConnectionIds.has(connection.id)) return false;
-        const lastProbed = this.connectionLastProbedAt.get(connection.id);
-        if (lastProbed == null) {
-          return true;
-        }
-        const firstSeen = this.connectionFirstSeenAt.get(connection.id) ?? now;
-        const isActiveOnline = isOnline && connection.id === activeConnectionId;
-        const interval = probeIntervalForConnection(
-          firstSeen,
-          isActiveOnline,
-          hasActiveOnlineConnection,
-          inactiveOnlineIntervalMs,
-          now,
-        );
-        return now - lastProbed >= interval;
-      }),
+      this.host.connections.filter((connection) => this.msUntilProbe(connection, now) <= 0),
       this.host.preferredConnectionId,
     );
 
@@ -1524,7 +1663,7 @@ export class HostRuntimeController {
             connectionId: nextConnectionId,
             expectedProbeVersion: requestVersion,
           });
-        } else if (probeHelloRejection) {
+        } else if (this.refusesEveryConnection(probeHelloRejection)) {
           const message = createHelloRejectedError(probeHelloRejection).message;
           this.applyConnectionEvent({ type: "connect_failed", message });
           this.updateSnapshot({
@@ -1569,6 +1708,14 @@ export class HostRuntimeController {
       });
     };
 
+    // A round waits for its slowest try, so a dead address must not make the tries longer while
+    // another one fails for a different reason and may be back at any moment. A route fails at once
+    // while its own host is away, and a refused address is not tried, so those two say nothing.
+    const timeouts = Math.min(
+      ...this.host.connections
+        .filter(({ id, type }) => type !== "routed" && !this.refusedConnectionIds.has(id))
+        .map(({ id }) => this.connectionTimeouts.get(id) ?? 0),
+    );
     await new Promise<void>((resolve) => {
       const settleProbe = (): void => {
         remaining -= 1;
@@ -1593,9 +1740,11 @@ export class HostRuntimeController {
               const { client, serverId } = await this.deps.connectToDaemon({
                 host: this.host,
                 connection,
+                timeouts,
                 deviceKeys: this.deviceKeys,
                 getServerId: () => this.host.serverId,
               });
+              this.connectionTimeouts.delete(connection.id);
               if (serverId !== this.host.serverId) {
                 if (isPlaceholderServerId(this.host.serverId) && this.onReconcileServerId) {
                   this.onReconcileServerId(this.host.serverId, serverId);
@@ -1650,6 +1799,7 @@ export class HostRuntimeController {
             });
           } catch (error) {
             if (this.isCurrentProbeRequest(requestVersion)) {
+              this.countTimeout(connection.id, error);
               const rejection = getConnectionHelloRejection(error);
               if (rejection) {
                 this.refusedConnectionIds.add(connection.id);
@@ -1671,6 +1821,27 @@ export class HostRuntimeController {
     });
   }
 
+  private countTimeout(connectionId: string, error: unknown): void {
+    if (error instanceof DaemonConnectionTestError && error.timedOut) {
+      const timeouts = this.connectionTimeouts.get(connectionId) ?? 0;
+      this.connectionTimeouts.set(connectionId, timeouts + 1);
+    } else {
+      this.connectionTimeouts.delete(connectionId);
+    }
+  }
+
+  // One refused connection does not speak for the host while another one may still answer: a
+  // route through a restarting local daemon is down for seconds, and showing the password sheet
+  // for the connection that never had the password flashes it.
+  private refusesEveryConnection(
+    rejection: DaemonHelloRejection | null,
+  ): rejection is DaemonHelloRejection {
+    return (
+      rejection !== null &&
+      this.host.connections.every((connection) => this.refusedConnectionIds.has(connection.id))
+    );
+  }
+
   // Evaluates whether a healthy online connection should upgrade to a higher-priority local IPC
   // route immediately, or adaptively switch to a much faster network route after consecutive wins.
   // Adaptive switching counts fresh comparisons only: a streak hit needs a candidate measured in
@@ -1683,6 +1854,9 @@ export class HostRuntimeController {
     requestVersion: number;
   }): Promise<void> {
     const { activeConnection, sampledCandidates, probeByConnectionId, requestVersion } = input;
+    // A switch closes the connection the upload runs on. The upload also slows its pings, so this
+    // comparison says nothing about the route; the next one after it does.
+    if (this.activeClient?.isUploading) return;
     const priorityUpgradeId = selectPriorityUpgradeConnection({
       activeConnection,
       candidates: sampledCandidates,
@@ -1806,7 +1980,9 @@ export class HostRuntimeController {
   }
 
   private resetInactiveOnlineProbeBackoff(): void {
+    if (this.inactiveOnlineProbeBackoffStep === 0) return;
     this.inactiveOnlineProbeBackoffStep = 0;
+    this.scheduleNextProbe();
   }
 
   private resetSwitchCandidate(): void {
@@ -1867,11 +2043,19 @@ export class HostRuntimeController {
     if (!hasChanged) {
       return;
     }
+    const previous = this.snapshot;
     this.snapshot = {
-      ...this.snapshot,
+      ...previous,
       ...preservedPatch,
       serverId: this.host.serverId,
     };
+    // Whether a connection is in use decides how often each one is tried.
+    if (
+      this.snapshot.connectionStatus !== previous.connectionStatus ||
+      this.snapshot.activeConnectionId !== previous.activeConnectionId
+    ) {
+      this.scheduleNextProbe();
+    }
     for (const listener of this.listeners) {
       listener();
     }
@@ -2138,6 +2322,9 @@ export class HostRuntimeController {
 
     const resolveValidTarget = (): HostConnection | null => {
       if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) return null;
+      // An upload may have started while the replacement connected. Only a switch a probe asked for
+      // can wait; a changed password cannot.
+      if (expectedProbeVersion !== undefined && this.activeClient?.isUploading) return null;
       const saved = findConnectionById(this.host, connection.id);
       if (!saved || connectionNeedsNewClient(connection, saved, replacement)) return null;
       return saved;
@@ -2413,6 +2600,15 @@ function admittedWithoutCheckingPassword(client: DaemonClient): boolean {
   );
 }
 
+/** Runs `flush` when the page closes. Returns what stops it, or null where there is no page. */
+function flushBeforeUnload(flush: () => void): (() => void) | null {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return null;
+  window.addEventListener("beforeunload", flush);
+  return () => {
+    window.removeEventListener("beforeunload", flush);
+  };
+}
+
 export class HostRuntimeStore {
   private controllers = new Map<string, HostRuntimeController>();
   private hostObservations = new Map<
@@ -2448,6 +2644,11 @@ export class HostRuntimeStore {
   /** Who is on each host, kept across connections and reloads. */
   readonly accounts: AccountsReplica;
   private readonly revokePushNotifications: typeof revokePushNotifications;
+  private readonly backgroundPolicy: HostRuntimeBackgroundPolicy;
+  private suspendSocketsTimer: ReturnType<typeof setTimeout> | null = null;
+  private appVisible = true;
+  private hiddenAt = 0;
+  private socketHolds = 0;
   private readonly onHostTrustReset: (serverId: string) => void;
   private readonly agentArchiveReconciler: AgentArchiveReconciler;
   private readonly beforeUnloadCleanup: (() => void) | null;
@@ -2458,6 +2659,7 @@ export class HostRuntimeStore {
     replicaRowStore?: ReplicaRowStore;
     appVersion?: string;
     revokePushNotifications?: typeof revokePushNotifications;
+    backgroundPolicy?: HostRuntimeBackgroundPolicy;
     onHostTrustReset?: (serverId: string) => void;
     deviceKeys?: AppDeviceKeyStore;
   }) {
@@ -2474,6 +2676,8 @@ export class HostRuntimeStore {
       );
     this.accounts = createAccountsReplica(this.replicaCache);
     this.revokePushNotifications = input?.revokePushNotifications ?? revokePushNotifications;
+    this.backgroundPolicy =
+      input?.backgroundPolicy ?? (isNative ? NATIVE_BACKGROUND_POLICY : DESKTOP_BACKGROUND_POLICY);
     this.onHostTrustReset =
       input?.onHostTrustReset ?? ((serverId) => pluginExecutionApprovals.clearHost(serverId));
     this.agentArchiveReconciler = createAgentArchiveReconciler({
@@ -2485,17 +2689,7 @@ export class HostRuntimeStore {
         this.getClient(serverId)?.getLastServerInfoMessage(),
       refreshDirectory: (serverId) => this.refreshDirectoryForPendingArchives(serverId),
     });
-    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-      const handleBeforeUnload = () => {
-        this.agentArchiveReconciler.flush();
-      };
-      window.addEventListener("beforeunload", handleBeforeUnload);
-      this.beforeUnloadCleanup = () => {
-        window.removeEventListener("beforeunload", handleBeforeUnload);
-      };
-    } else {
-      this.beforeUnloadCleanup = null;
-    }
+    this.beforeUnloadCleanup = flushBeforeUnload(() => this.agentArchiveReconciler.flush());
   }
 
   // --- Host registry ---
@@ -2687,15 +2881,17 @@ export class HostRuntimeStore {
     connection: HostConnection,
   ): Promise<void> {
     let attempt = 0;
+    let timeouts = 0;
     while (!registryHasConnection(this.hosts, connection)) {
       attempt += 1;
       try {
         await this.probeAndUpsertConnection({
           connection,
-          timeoutMs: DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS,
+          timeoutMs: growConnectTimeout(DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS, timeouts),
         });
         return;
       } catch (error) {
+        if (error instanceof DaemonConnectionTestError && error.timedOut) timeouts += 1;
         if (attempt === 1 || attempt % 10 === 0) {
           console.warn("[HostRuntime] configured bootstrap probe failed", {
             endpoint,
@@ -3477,6 +3673,7 @@ export class HostRuntimeStore {
         onReconcileServerId: (oldId, newId) => this.reconcileServerId(oldId, newId),
         onRelayProtectedSecurityNegotiated: (pin) => void this.pinRelayProtectedSecurity(pin),
       });
+      controller.setAppVisible(this.appVisible);
       this.controllers.set(host.serverId, controller);
       useSessionStore.getState().initializeSession(host.serverId, null);
       this.startDirectory(host.serverId, controller);
@@ -3895,22 +4092,139 @@ export class HostRuntimeStore {
     return earliestServerId;
   }
 
+  /** Connects to one host now, or checks the link it has. */
+  callHost(serverId: string): void {
+    this.controllers.get(serverId)?.ensureConnected({ verify: true });
+  }
+
   ensureConnectedAll(options?: { verify?: boolean }): void {
     for (const controller of this.controllers.values()) {
       controller.ensureConnected(options);
     }
   }
 
+  /** Tries the host now. A host whose socket the app closed stays closed. */
+  reconnectNow(serverId: string): void {
+    this.controllers.get(serverId)?.reconnectNow();
+  }
+
+  networkChanged(): void {
+    for (const controller of this.controllers.values()) controller.networkChanged();
+  }
+
   setAppVisible(visible: boolean): void {
-    // Keep normal reconnect backoff running while hidden, for as long as the OS
-    // lets us execute. Foregrounding bypasses that backoff without closing healthy sockets.
+    this.appVisible = visible;
     if (!visible) {
+      this.hiddenAt = Date.now();
       this.agentArchiveReconciler.flush();
       void this.replicaCache.flush();
+      this.scheduleSocketSuspend();
+      for (const controller of this.controllers.values()) controller.setAppVisible(false);
       return;
     }
 
-    this.ensureConnectedAll({ verify: true });
+    if (this.suspendSocketsTimer) {
+      clearTimeout(this.suspendSocketsTimer);
+      this.suspendSocketsTimer = null;
+    }
+    // Foregrounding bypasses reconnect backoff, reopens suspended sockets, and verifies the
+    // ones that stayed open.
+    for (const controller of this.controllers.values()) {
+      controller.setAppVisible(true);
+      controller.resume();
+    }
+  }
+
+  private scheduleSocketSuspend(): void {
+    const delayMs = this.backgroundPolicy.suspendSocketsAfterMs;
+    // Without a suspend delay, normal reconnect backoff keeps running while hidden for as long
+    // as the OS lets the app execute.
+    if (delayMs === null || this.suspendSocketsTimer) return;
+    this.suspendSocketsTimer = setTimeout(() => {
+      this.suspendSocketsTimer = null;
+      // The last release schedules the suspend again.
+      if (this.socketHolds > 0) return;
+      for (const controller of this.controllers.values()) {
+        controller.suspend();
+      }
+    }, delayMs);
+  }
+
+  /**
+   * Keeps host sockets open after the app leaves the screen until the returned release runs; the
+   * usual suspend delay starts again from the last release. The to-send list holds them while
+   * photos upload (docs/send-in-background.md). Sockets already closed stay closed.
+   */
+  holdSocketsOpen(): () => void {
+    this.socketHolds += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.socketHolds -= 1;
+      if (this.socketHolds === 0 && !this.appVisible) this.scheduleSocketSuspend();
+    };
+  }
+
+  /** Closes them without the usual delay, unless the app is on screen or someone holds them. */
+  closeSocketsNow(): void {
+    if (this.appVisible || this.socketHolds > 0) return;
+    if (this.suspendSocketsTimer) clearTimeout(this.suspendSocketsTimer);
+    this.suspendSocketsTimer = null;
+    for (const controller of this.controllers.values()) controller.suspend();
+  }
+
+  /**
+   * Opens the link to one host while the app is hidden, for the news a push announces, until the
+   * returned function runs. A host reached through another one needs that one too. Links past their usual close go first: Android stops JavaScript before
+   * that time is over, and later cuts the links of an app at rest, so an open one can be dead.
+   */
+  openWhileHidden(serverId: string): () => Promise<void> {
+    this.closeSocketsPastTheirTime();
+    const release = this.holdSocketsOpen();
+    const route = this.getSnapshot(serverId)?.activeConnection;
+    if (route?.type === "routed") this.controllers.get(route.endpoint)?.resume();
+    this.controllers.get(serverId)?.resume();
+    return async () => {
+      // Nothing else saves the news before Android puts the app to rest.
+      if (!this.appVisible) await this.replicaCache.flush();
+      release();
+      this.closeSocketsPastTheirTime();
+    };
+  }
+
+  private closeSocketsPastTheirTime(): void {
+    const delayMs = this.backgroundPolicy.suspendSocketsAfterMs;
+    if (delayMs === null || Date.now() - this.hiddenAt < delayMs) return;
+    this.closeSocketsNow();
+  }
+
+  /**
+   * Waits for the host's link and brings a chat up to date that is not on the screen, with its own
+   * row. A tap on the chat meanwhile joins the question.
+   */
+  async readAgentNews(serverId: string, agentId: string, signal: AbortSignal): Promise<void> {
+    await this.whenOnline(serverId, signal);
+    const directory = this.directorySyncByServer.get(serverId);
+    const timelines = useSessionStore.getState().sessions[serverId]?.viewedTimelineSync;
+    if (!directory || !timelines) throw new Error(`No open session for host ${serverId}`);
+    await timelines.readAhead(agentId, (request) => directory.fetchTimeline(agentId, request));
+  }
+
+  private whenOnline(serverId: string, signal: AbortSignal): Promise<void> {
+    const isOnline = () => isHostRuntimeConnected(this.getSnapshot(serverId));
+    if (isOnline()) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const unsubscribe = this.subscribe(serverId, () => {
+        if (!isOnline()) return;
+        unsubscribe();
+        resolve();
+      });
+      signal.addEventListener("abort", () => {
+        unsubscribe();
+        reject(new Error(`Host ${serverId} did not come online`));
+      });
+    });
   }
 
   runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {
@@ -4012,6 +4326,26 @@ export class HostRuntimeStore {
     return page;
   }
 
+  /**
+   * Reads a page and leaves the chat as it is. The returned function puts the page into the chat,
+   * or a new one when the chat has changed since.
+   */
+  async readAgentTimelineAhead(
+    serverId: string,
+    agentId: string,
+    request: Parameters<DaemonClient["fetchAgentTimeline"]>[1],
+  ): Promise<() => Promise<void>> {
+    const directory = this.directorySyncByServer.get(serverId);
+    if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
+    const page = await directory.fetchTimeline(agentId, request);
+    return async () => {
+      const owner = useSessionStore.getState().sessions[serverId]?.viewedTimelineSync;
+      owner?.flushStreamAgent(agentId);
+      if (owner?.applyTimelineResponse(page, { readAhead: true }) === "applied") return;
+      await this.fetchAgentTimelinePage(serverId, agentId, request);
+    };
+  }
+
   /** Reads the latest rows again and shows them in place of everything the chat has loaded. */
   async replaceAgentTimeline(serverId: string, agentId: string): Promise<void> {
     await this.fetchAgentTimelinePage(serverId, agentId, planTimelineTailFetch(), {
@@ -4032,6 +4366,7 @@ export class HostRuntimeStore {
       serverId,
       replica,
       replaceDemandedAgentIds: (agentIds) => directory.setAgentRouteDemand(agentIds),
+      liveScope: this.backgroundPolicy.timelineLiveScope,
       applyTurnLiveness: (agentId, transitions) =>
         directory.applyAgentTurnLiveness(agentId, transitions),
       ports: {
@@ -4040,15 +4375,58 @@ export class HostRuntimeStore {
           const keepAgents = directory.captureSubscribedAgents(agentIds);
           const observation = ports.observe(agentIds, cursors);
           return {
-            ready: observation.ready.then((answer) => {
-              if (answer?.agents) keepAgents(answer.agents);
-              return answer;
-            }),
+            ready: observation.ready,
+            keepAgents,
             release: () => observation.release(),
           };
         },
       },
     });
+  }
+
+  /**
+   * Reads the last messages of the chats he is likely to open next and saves them on this device.
+   * The host answers from what it holds, so no agent starts for it. Runs until the returned
+   * function is called.
+   */
+  readTimelinesAhead(serverId: string): () => void {
+    const session = () => useSessionStore.getState().sessions[serverId];
+    const reader = timelineReadAhead.start({
+      serverId,
+      candidates: () => {
+        const { agents, viewedTimelineSync } = session() ?? {};
+        return selectReadAheadChats(agents?.values() ?? [], Date.now()).filter(
+          ({ agentId }) => !viewedTimelineSync?.isVisible(agentId),
+        );
+      },
+      isQuiet: () =>
+        Object.values(useSessionStore.getState().sessions).every(
+          ({ initializingAgents }) => ![...initializingAgents.values()].includes(true),
+        ),
+      read: async (agentId) => {
+        const client = this.getClient(serverId);
+        if (!client) throw new Error(`Host ${serverId} is offline`);
+        let chars = 0;
+        await session()?.viewedTimelineSync?.readAhead(agentId, async (request) => {
+          // Straight to the client: a tap must not join this read, wait for it or fail with it.
+          const page = await client.fetchAgentTimeline(agentId, { ...request, storedOnly: true });
+          chars += JSON.stringify(page.entries).length;
+          return page;
+        });
+        return chars;
+      },
+    });
+    let agents = session()?.agents;
+    const stopListening = useSessionStore.subscribe((state) => {
+      const next = state.sessions[serverId]?.agents;
+      if (next === agents) return;
+      agents = next;
+      reader.wake();
+    });
+    return () => {
+      stopListening();
+      reader.stop();
+    };
   }
 
   private emit(serverId: string): void {

@@ -69,6 +69,8 @@ function makeEntry(id: string): SidebarWorkspaceEntry {
     labels: [],
     scripts: [],
     hasRunningScripts: false,
+    nextRunAt: null,
+    waitingOnJob: null,
     archiveHasUncommittedChanges: null,
     archiveUnpushedCommitCount: null,
   };
@@ -93,6 +95,7 @@ function SidebarToastProbe() {
 const noop = () => {};
 // Beside the row's centre, where the row-level clicks land.
 const ARCHIVE_BUTTON_STYLE = { position: "absolute", right: 0, top: 0 } as const;
+const NO_MENU_ACTIONS = {};
 let navigatedKeys: string[] = [];
 let archivedKeys: string[] = [];
 let disabledKeys = new Set<string>();
@@ -136,7 +139,7 @@ const SelectableRowProbe = React.memo(function SelectableRowProbe({
       contextMenuOpen={false}
       onContextMenuOpenChange={noop}
       workspace={entry}
-      workspaceKey={entry.workspaceKey}
+      actions={NO_MENU_ACTIONS}
       enabled={!isSelectionMode}
       accessibilityRole={isSelectionMode ? "checkbox" : "button"}
       aria-checked={isSelectionMode ? isBulkSelected : undefined}

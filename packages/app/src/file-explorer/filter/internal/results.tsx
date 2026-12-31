@@ -153,7 +153,7 @@ const styles = StyleSheet.create((theme) => ({
     textAlign: "center",
   },
   errorText: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.sm,
     textAlign: "center",
   },

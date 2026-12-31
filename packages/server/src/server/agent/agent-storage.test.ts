@@ -6,6 +6,8 @@ import { promises as fs } from "node:fs";
 import { Session as InspectorSession } from "node:inspector/promises";
 import type { HeapProfiler } from "node:inspector";
 
+import pino from "pino";
+
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { openDaemonDatabase, type DaemonDatabase } from "../database/index.js";
 import { interceptDatabase, queryPlan, type RecordedQuery } from "../test-utils/database.js";
@@ -14,6 +16,7 @@ import {
   parseStoredAgentRecord,
   type StoredAgentRecord,
   type AgentOrderPosition,
+  type AgentRow,
 } from "./agent-storage.js";
 import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { buildConfigOverrides, buildSessionConfig } from "../persistence-hooks.js";
@@ -36,9 +39,9 @@ describe("AgentStorage", () => {
     return new AgentStorage(storagePath, logger, database && { database });
   }
 
-  function openDatabase(): DaemonDatabase {
+  function openDatabase(file = ":memory:"): DaemonDatabase {
     const database = openDaemonDatabase({
-      path: ":memory:",
+      path: file,
       modules: [agentStorageSchema],
       logger,
     });
@@ -117,6 +120,135 @@ describe("AgentStorage", () => {
     await reloaded.remove("a");
     expect(await reloaded.listActive()).toEqual([]);
     expect(await reloaded.lastUserMessageAtByWorkspace(["two"])).toEqual(new Map());
+  });
+
+  test("rows of archived agents match their records, whichever way they were read", async () => {
+    // A field left out, null or false reads the same to a list.
+    const setFields = (row: AgentRow) =>
+      Object.fromEntries(Object.entries(row).filter(([, value]) => value != null && value));
+    const rowsOf = async (from: AgentStorage, workspaceIds?: string[]) =>
+      new Map(
+        (await from.listRows({ includeArchived: true, workspaceIds })).map((row) => [
+          row.id,
+          setFields(row),
+        ]),
+      );
+    const archivedAt = "2026-01-03T00:00:00.000Z";
+    const full: StoredAgentRecord = {
+      ...storedRecord("full"),
+      workspaceId: "one",
+      title: "Full",
+      archivedAt,
+      lastStatus: "error",
+      lastActivityAt: "2026-01-02T00:00:00.000Z",
+      lastUserMessageAt: "2026-01-02T00:00:00.000Z",
+      internal: true,
+      background: true,
+      labels: { topic: 'a "quoted" one' },
+      requiresAttention: true,
+      attentionReason: "error",
+      attentionTimestamp: "2026-01-02T00:00:00.000Z",
+      pausedBy: "boss",
+      config: { model: "configured", thinkingOptionId: "high" },
+      runtimeInfo: { provider: "codex", sessionId: null, model: "ran", thinkingOptionId: "low" },
+    };
+    const records = [
+      full,
+      { ...storedRecord("bare"), archivedAt },
+      { ...storedRecord("configured"), archivedAt, config: full.config },
+      {
+        ...storedRecord("ran-without-thinking"),
+        archivedAt,
+        config: full.config,
+        runtimeInfo: { provider: "codex", sessionId: null, thinkingOptionId: null },
+      },
+      { ...storedRecord("active"), workspaceId: "one" },
+    ];
+    expect(await rowsOf(storage)).toEqual(new Map());
+    for (const record of records) await storage.upsert(record);
+    const written = await rowsOf(storage);
+    expect(written.get("full")).toMatchObject({ model: "ran", effectiveThinkingOptionId: "low" });
+    expect(written.get("configured")).toMatchObject({ effectiveThinkingOptionId: "high" });
+    expect(written.get("ran-without-thinking")).not.toHaveProperty("effectiveThinkingOptionId");
+    expect(await rowsOf(openStorage())).toEqual(written);
+    expect([...(await rowsOf(storage, ["one"])).keys()].sort()).toEqual(["active", "full"]);
+
+    await storage.upsert({ ...full, labels: { topic: "changed" } });
+    await storage.upsert({ ...storedRecord("bare"), title: "Restored" });
+    await storage.upsert({ ...storedRecord("active"), archivedAt });
+    await storage.remove("configured");
+    const changed = await rowsOf(storage);
+    expect(changed.get("full")).toMatchObject({ labels: { topic: "changed" } });
+    expect([...changed.keys()].sort()).toEqual(["active", "bare", "full", "ran-without-thinking"]);
+    expect((await storage.listRows()).map((row) => row.id)).toEqual(["bare"]);
+    expect(await rowsOf(openStorage())).toEqual(changed);
+  });
+
+  test("an agent archived or restored while rows are listed is in the list once", async () => {
+    const archivedAt = "2026-01-03T00:00:00.000Z";
+    const moving = { ...storedRecord("moving"), workspaceId: "one" };
+    await storage.upsert(moving);
+    for (let index = 0; index < 60; index++) {
+      await storage.upsert({ ...storedRecord(`old-${index}`), workspaceId: "one", archivedAt });
+    }
+    const options = { workspaceIds: ["one"], includeArchived: true };
+    for (let turns = 0; turns < 40; turns++) {
+      const lister = openStorage();
+      await lister.initialize();
+      // Every other pair of rounds lists while the archived records are still being read.
+      if (turns % 4 < 2) await lister.listRows(options);
+      const listing = lister.listRows(options);
+      for (let turn = 0; turn < turns / 4; turn++) await Promise.resolve();
+      await lister.upsert({ ...moving, archivedAt: turns % 2 === 0 ? archivedAt : null });
+      const ids = (await listing).map((row) => row.id);
+      expect(ids.filter((id) => id === "moving")).toEqual(["moving"]);
+      expect(ids).toHaveLength(61);
+    }
+  });
+
+  test("a damaged record is left out of rows, messages and ordered reads, and logged once", async () => {
+    const archivedAt = "2026-01-03T00:00:00.000Z";
+    const errors: string[] = [];
+    const database = openDatabase();
+    const writer = openStorage(database);
+    for (const id of ["good", "broken-json", "unknown-value"]) {
+      await writer.upsert({ ...storedRecord(id), workspaceId: "one", archivedAt });
+    }
+    database.write((sql) => {
+      sql.run("UPDATE agents SET record_json = '{\"id\":' WHERE id = 'broken-json'");
+      sql.run(
+        "UPDATE agents SET record_json = json_set(record_json, '$.attentionReason', 'new_reason') " +
+          "WHERE id = 'unknown-value'",
+      );
+    });
+    const damaged = new AgentStorage(
+      storagePath,
+      pino({}, { write: (line: string) => errors.push(JSON.parse(line).agentId) }),
+      { database },
+    );
+    for (let list = 0; list < 2; list++) {
+      const rows = await damaged.listRows({ includeArchived: true });
+      expect(rows.map((row) => row.id)).toEqual(["good"]);
+    }
+    expect(errors.sort()).toEqual(["broken-json", "unknown-value"]);
+    expect([...(await damaged.readSearchableMessages(["good", "broken-json"])).keys()]).toEqual([
+      "good",
+    ]);
+    const { rows } = await damaged.listOrdered({
+      key: "updated_at",
+      direction: "desc",
+      archived: "only",
+      excludeSubagents: true,
+      limit: 10,
+    });
+    expect(rows.map((row) => row.id).sort()).toEqual(["good", "unknown-value"]);
+
+    const unreadable = { ...storedRecord("written-later"), workspaceId: "one", archivedAt };
+    Reflect.set(unreadable, "attentionReason", "new_reason");
+    await damaged.upsert(unreadable);
+    expect((await damaged.listRows({ includeArchived: true })).map((row) => row.id)).toEqual([
+      "good",
+    ]);
   });
 
   test("record changes report the stored and the removed record once the cache holds them", async () => {
@@ -977,6 +1109,18 @@ describe("AgentStorage", () => {
     );
   });
 
+  test("a power cut right after the JSON files are put away keeps the agents", async () => {
+    await writeRecordFile("agent.json", { id: "agent" });
+    const live = path.join(tmpDir, "paseo.db");
+    await openStorage(openDatabase(live)).initialize();
+    expect(existsSync(storagePath)).toBe(false);
+    // A power cut can lose the write-ahead log, never what a checkpoint wrote to the file.
+    const after = path.join(tmpDir, "after.db");
+    await fs.copyFile(live, after);
+
+    expect(await openStorage(openDatabase(after)).countAll()).toBe(1);
+  });
+
   test("resumes an import that stopped between batches", async () => {
     await Promise.all(
       Array.from({ length: 2001 }, (_, index) =>
@@ -1196,7 +1340,11 @@ describe("AgentStorage", () => {
       scans[name] = queries.flatMap((query) => tableScans(queryPlan(database, query)));
     }
 
-    expect(scans).toEqual(Object.fromEntries(Object.keys(lookups).map((name) => [name, []])));
+    // Opening the store reads every row once for the ids hidden from agents (docs/hidden-chats.md).
+    expect(scans).toEqual({
+      ...Object.fromEntries(Object.keys(lookups).map((name) => [name, []])),
+      initialize: ["SCAN agents"],
+    });
 
     // The latest prompts come from the index alone, also while some agents are excluded.
     queries.length = 0;

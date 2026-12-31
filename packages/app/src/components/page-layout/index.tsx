@@ -1,10 +1,11 @@
 import { AppearanceText as Text } from "@/appearance/text";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
-import { useCallback, useMemo, useRef, type ReactNode, type Ref } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   Platform,
   ScrollView,
   View,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type PressableStateCallbackType,
@@ -20,6 +21,7 @@ import { withContentDrag } from "@/components/ui/content-drag";
 import { TITLE_GAP } from "@/components/ui/control-geometry";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useDragScrollContainer } from "@/dnd";
+import { KeyboardReservation, KeyboardTranslateView } from "@/keyboard/shift";
 import { ICON_SIZE, SPACING, type Theme } from "@/styles/theme";
 
 export const PAGE_LAYOUT_WIDE_MAX_WIDTH = 1080;
@@ -45,6 +47,8 @@ interface PageLayoutProps {
   actions?: ReactNode;
   /** `wide` for pages that lay content out in a grid, such as a gallery. Defaults to a reading column. */
   width?: "default" | "wide";
+  /** Controls that stay in view under the scrolling content and above the keyboard, such as Save. */
+  footer?: ReactNode;
   /** For a caller that restores where the page was scrolled to. */
   scroll?: Pick<ScrollViewProps, "onScroll" | "onContentSizeChange" | "scrollEventThrottle"> & {
     ref: Ref<ScrollView>;
@@ -67,12 +71,19 @@ export function PageLayout({
   descriptionLines,
   actions,
   width = "default",
+  footer,
   scroll,
   children,
 }: PageLayoutProps) {
   const isCompact = useIsCompactFormFactor();
   const insets = useSafeAreaInsets();
-  const scrollContentStyle = useMemo(() => ({ paddingBottom: insets.bottom }), [insets.bottom]);
+  const scrollInset = footer ? 0 : insets.bottom;
+  const scrollContentStyle = useMemo(() => ({ paddingBottom: scrollInset }), [scrollInset]);
+  const footerInsetStyle = useMemo(() => ({ paddingBottom: insets.bottom }), [insets.bottom]);
+  const [footerHeight, setFooterHeight] = useState(0);
+  const handleFooterLayout = useCallback((event: LayoutChangeEvent) => {
+    setFooterHeight(event.nativeEvent.layout.height);
+  }, []);
   const internalScrollRef = useRef<ScrollView>(null);
   const externalScrollRef = scroll?.ref;
   const setScrollRef = useCallback(
@@ -136,7 +147,7 @@ export function PageLayout({
       {isCompact ? (
         <BackHeader title={title} onBack={onBack} rightContent={actions} />
       ) : (
-        <MenuHeader borderless />
+        <MenuHeader borderless showsVisitHistory={false} />
       )}
       <PageScrollView
         ref={setScrollRef}
@@ -144,8 +155,11 @@ export function PageLayout({
         onContentSizeChange={handleContentSizeChange}
         onLayout={dragScrollProps.onLayout}
         scrollEventThrottle={scroll?.scrollEventThrottle ?? dragScrollProps.scrollEventThrottle}
-        // Leave room for field borders and padding around the focused native input.
-        {...(Platform.OS === "android" ? { bottomOffset: SPACING[4] } : {})}
+        // Leave room for field borders and padding around the focused native input, and for the
+        // footer, which the keyboard lifts over the page.
+        {...(Platform.OS === "android"
+          ? { bottomOffset: SPACING[4] + (footer ? footerHeight : 0) }
+          : {})}
         style={styles.scroll}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={scrollContentStyle}
@@ -158,6 +172,16 @@ export function PageLayout({
           </View>
         </ScrollScope>
       </PageScrollView>
+      {/* Android's scroll view makes its own room for the keyboard. */}
+      {footer && Platform.OS === "ios" ? <KeyboardReservation /> : null}
+      {footer ? (
+        <KeyboardTranslateView
+          style={[styles.footer, footerInsetStyle]}
+          onLayout={handleFooterLayout}
+        >
+          <View style={styles.footerContent}>{footer}</View>
+        </KeyboardTranslateView>
+      ) : null}
     </View>
   );
 }
@@ -265,7 +289,7 @@ const separatorColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted 
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   scroll: {
     flex: 1,
@@ -273,6 +297,19 @@ const styles = StyleSheet.create((theme) => ({
   content: {
     padding: theme.spacing[4],
     paddingTop: theme.spacing[6],
+    width: "100%",
+    maxWidth: 720,
+    alignSelf: "center",
+  },
+  footer: {
+    borderTopWidth: theme.borderWidth[1],
+    borderTopColor: theme.colors.border,
+    // The page scrolls on behind it while the keyboard holds it up.
+    backgroundColor: theme.colors.canvas,
+  },
+  footerContent: {
+    paddingHorizontal: theme.spacing[4],
+    paddingVertical: theme.spacing[3],
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",

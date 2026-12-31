@@ -1,3 +1,4 @@
+import { RowAskerText, type RowAsker } from "@/components/sidebar/row-asker";
 import { sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
 
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
@@ -5,6 +6,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View, type GestureResponderEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import Clock from "lucide-react-native/icons/clock";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import Folder from "lucide-react-native/icons/folder";
 import GitBranch from "lucide-react-native/icons/git-branch";
@@ -13,6 +15,7 @@ import {
   workspaceLabelKey,
   type WorkspaceLabelDefinition,
 } from "@getpaseo/protocol/workspace-labels";
+import { formatNextRunLabel, formatTodoSteps, formatWaitingLabel } from "@/background-work";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { HostBadge, HOST_BADGE_ICON_SIZE } from "@/hosts/host-badge";
 import { WorkspaceLabelChip, WORKSPACE_LABEL_CHIP_INSET } from "@/workspace-labels/chip";
@@ -27,6 +30,7 @@ import {
   usePluginWorkspaceRowBadgeItems,
 } from "@/plugins/workspace-row-badge-items";
 import { DiffStat } from "@/components/diff-stat";
+import { isWeb } from "@/constants/platform";
 import { CheckIndicator } from "./check-indicator";
 import type { CheckSummary, CheckSummaryState } from "./check-summary";
 
@@ -48,6 +52,7 @@ export {
  */
 const META_ICON_SIZE = HOST_BADGE_ICON_SIZE;
 
+const ThemedClock = withUnistyles(Clock);
 const ThemedExternalLink = withUnistyles(ExternalLink);
 const ThemedFolder = withUnistyles(Folder);
 const ThemedGitBranch = withUnistyles(GitBranch);
@@ -69,19 +74,40 @@ const dangerMapping = (theme: Theme) => ({ color: theme.colors.statusDanger });
  * allow. `WorkspaceMetaLine` is the line itself, for a surface that chooses its own items.
  */
 export function WorkspaceMetaRow({
+  asker = null,
   currentBranch,
   projectName,
   hostBadge,
   prHint,
   serviceSummary,
+  nextRunAt = null,
+  waitingOn = null,
+  steps = null,
+  paused = false,
+  onHold = false,
   labels = EMPTY_LABELS,
   workspace = null,
 }: {
+  /**
+   * The chat behind the row's asking mark. It leads the line and takes the width it needs; a fact
+   * after it that no longer fits whole is left out.
+   */
+  asker?: RowAsker | null;
   currentBranch: string | null;
   projectName: string | null;
   hostBadge: HostBadgeModel | null;
   prHint: PrHint | null;
   serviceSummary: WorkspaceServiceSummary | null;
+  /** When a heartbeat next wakes the workspace. Previews have none. */
+  nextRunAt?: string | null;
+  /** The job the working chat waits on ("" when unnamed). Previews have none. */
+  waitingOn?: string | null;
+  /** How far the working chat is through its own to-do list. Previews have none. */
+  steps?: { completed: number; total: number } | null;
+  /** A chat here is paused after its turn (docs/pause.md). Previews have none. */
+  paused?: boolean;
+  /** The paused chat is a main agent on hold with its subagents. */
+  onHold?: boolean;
   labels?: readonly WorkspaceLabelDefinition[];
   /** The real workspace behind the row; previews leave it out and get no plugin items. */
   workspace?: { serverId: string; workspaceId: string } | null;
@@ -93,11 +119,30 @@ export function WorkspaceMetaRow({
     hasHostBadge: hostBadge !== null,
     prHint,
     serviceSummary,
+    nextRunAt,
+    waitingOn,
+    steps,
+    paused,
+    onHold,
     labels,
     visible: rowItems,
     checksDisplay,
   });
-  return <WorkspaceMetaLine items={items} hostBadge={hostBadge} workspace={workspace} />;
+  const line = (
+    <WorkspaceMetaLine
+      items={items}
+      hostBadge={hostBadge}
+      workspace={workspace}
+      wholeItemsOnly={asker !== null}
+    />
+  );
+  if (!asker) return line;
+  return (
+    <View style={styles.askerRow}>
+      <RowAskerText asker={asker} />
+      <View style={styles.afterAsker}>{line}</View>
+    </View>
+  );
 }
 
 /**
@@ -122,18 +167,23 @@ export function WorkspaceMetaLine({
   items,
   hostBadge,
   workspace = null,
+  wholeItemsOnly = false,
 }: {
   items: readonly MetaRowItem[];
   hostBadge: HostBadgeModel | null;
   /** The real workspace behind the line; leave it out and the line gets no plugin items. */
   workspace?: { serverId: string; workspaceId: string } | null;
+  /** Wrap what does not fit, for a parent that shows one line: no item is cut in half. */
+  wholeItemsOnly?: boolean;
 }) {
   const pluginItems = usePluginWorkspaceRowBadgeItems(workspace?.serverId ?? null);
 
   if (items.length === 0 && (!workspace || pluginItems.length === 0)) return null;
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, wholeItemsOnly && styles.rowWrapped]}>
+      {/* Holds the first line, or an item too wide for it would stay there, cut. */}
+      {wholeItemsOnly ? <View /> : null}
       {items.map((item, index) => (
         <MetaItemNode key={item.kind} item={item} hostBadge={hostBadge} leading={index === 0} />
       ))}
@@ -175,7 +225,36 @@ function MetaItemNode({
   if (item.kind === "labels") {
     return <LabelsItem labels={item.labels} leading={leading} />;
   }
+  if (item.kind === "nextRun") {
+    return <NextRunItem at={item.at} />;
+  }
+  if (item.kind === "waiting") {
+    return <WaitingItem title={item.title} />;
+  }
+  if (item.kind === "steps") {
+    return (
+      <View style={styles.waitingItem} testID="sidebar-workspace-steps">
+        <Text style={styles.prText} numberOfLines={1}>
+          {formatTodoSteps(item)}
+        </Text>
+      </View>
+    );
+  }
+  if (item.kind === "paused") {
+    return <PausedItem onHold={item.onHold} />;
+  }
   return <ServiceItem summary={item.summary} />;
+}
+
+function PausedItem({ onHold }: { onHold: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.waitingItem} testID="sidebar-workspace-paused">
+      <Text style={styles.prText} numberOfLines={1}>
+        {onHold ? t("spend.onHold") : t("spend.paused")}
+      </Text>
+    </View>
+  );
 }
 
 function IdentityItem({ kind, name }: { kind: "branch" | "project"; name: string }) {
@@ -354,6 +433,33 @@ function ServiceItem({ summary }: { summary: WorkspaceServiceSummary }) {
   );
 }
 
+/**
+ * When a heartbeat next wakes one of the workspace's chats. A clock, not the running ring: the
+ * row is idle until then, and a ring would say it is working.
+ */
+function NextRunItem({ at }: { at: string }) {
+  const label = formatNextRunLabel(at);
+  return (
+    <View style={styles.item} testID="sidebar-workspace-next-run">
+      <ThemedClock size={META_ICON_SIZE} uniProps={mutedMapping} />
+      <Text style={styles.prText} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+/** Why the status slot shows an hourglass: the chat's turn is blocked on this job. */
+function WaitingItem({ title }: { title: string }) {
+  return (
+    <View style={styles.waitingItem} testID="sidebar-workspace-waiting">
+      <Text style={styles.prText} numberOfLines={1}>
+        {formatWaitingLabel(title)}
+      </Text>
+    </View>
+  );
+}
+
 const successMapping = (theme: Theme) => ({ color: theme.colors.statusSuccess });
 
 const PR_STATE_LABEL_KEYS = {
@@ -374,6 +480,20 @@ const styles = StyleSheet.create((theme) => {
       gap: theme.spacing[2],
       minWidth: 0,
     },
+    rowWrapped: {
+      flexWrap: "wrap",
+    },
+    askerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    afterAsker: {
+      flex: 1,
+      height: metrics.metaLine,
+      // The browser scrolls a `hidden` box to a link inside it that takes the focus, and the line
+      // would show other facts. React Native's types do not know `clip`.
+      overflow: isWeb ? ("clip" as "hidden") : "hidden",
+    },
     item: {
       flexDirection: "row",
       alignItems: "center",
@@ -387,6 +507,13 @@ const styles = StyleSheet.create((theme) => {
       gap: 3,
       minWidth: 0,
       flexShrink: 1,
+    },
+    // A long command shrinks before the identity beside it does.
+    waitingItem: {
+      flexDirection: "row",
+      alignItems: "center",
+      minWidth: 0,
+      flexShrink: 2,
     },
     identityIcon: {
       flexShrink: 0,

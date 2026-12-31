@@ -27,6 +27,8 @@ import { TerminalProfileSchema } from "@getpaseo/protocol/terminal-profile";
 import { parseRelayEndpointInput } from "@getpaseo/protocol/relay-endpoints";
 import { DaemonPermissionSchema } from "@getpaseo/protocol/daemon-permissions";
 import { PaseoServicePortAllocationSchema } from "@getpaseo/protocol/paseo-config-schema";
+import { ProviderFeatureDefaultsSchema } from "@getpaseo/protocol/provider-config";
+import { SpendWarningConfigSchema } from "@getpaseo/protocol/spend/schemas";
 
 const RelayEndpointSchema = z.string().superRefine((value, context) => {
   const parsed = parseRelayEndpointInput(value);
@@ -136,6 +138,27 @@ export const SpeechSttConfigSchema = z.discriminatedUnion("provider", [
       confidenceThreshold: z.number().optional(),
     })
     .strict(),
+  // ElevenLabs Scribe with the local model behind it. The key comes from ELEVENLABS_API_KEY in
+  // the daemon environment, never from this file. `keyterms` are added to the built-in list of
+  // words it should expect (`providers/elevenlabs/stt-config.ts`).
+  z
+    .object({
+      provider: z.literal("elevenlabs"),
+      model: SpeechModelSchema,
+      language: z.string().trim().min(1).optional(),
+      keyterms: z.array(z.string().trim().min(1).max(50)).max(100).optional(),
+    })
+    .strict(),
+  // Mistral Voxtral, the same shape. The key comes from MISTRAL_VIBE_API_KEY in the daemon
+  // environment (`providers/mistral/stt-config.ts`).
+  z
+    .object({
+      provider: z.literal("mistral"),
+      model: SpeechModelSchema,
+      language: z.string().trim().min(1).optional(),
+      keyterms: z.array(z.string().trim().min(1).max(50)).max(100).optional(),
+    })
+    .strict(),
 ]);
 
 export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
@@ -145,6 +168,7 @@ export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
       model: SpeechModelSchema,
       speakerId: z.number().int().optional(),
       speed: z.number().optional(),
+      numThreads: z.number().int().min(1).max(32).optional(),
     })
     .strict(),
   z
@@ -163,14 +187,48 @@ export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
     .describe(
       "OpenAI-compatible text-to-speech server. OpenAI discontinued hosted /v1/audio/speech on api.openai.com (Jan 6, 2027), so a custom non-OpenAI baseUrl is required here or via OPENAI_TTS_BASE_URL / OPENAI_BASE_URL. Existing configs without baseUrl remain readable but TTS is marked unavailable until updated.",
     ),
+  // The API keys come from ELEVENLABS_API_KEY or OPENROUTER_API_KEY in the daemon environment,
+  // never from this file.
+  z
+    .object({
+      provider: z.literal("elevenlabs"),
+      model: SpeechModelSchema,
+      voice: z.string().trim().min(1).optional(),
+    })
+    .strict(),
+  // Mistral Voxtral. The key comes from MISTRAL_VIBE_API_KEY in the daemon environment.
+  z
+    .object({
+      provider: z.literal("mistral"),
+      model: SpeechModelSchema,
+      voice: z.string().trim().min(1).optional(),
+    })
+    .strict(),
+]);
+
+// Dictation can also follow voice mode's speech-to-text, whatever that is ("Same as voice mode",
+// the default when unset). It then has no fields of its own: voice mode's site is used.
+export const DICTATION_STT_FOLLOWS_VOICE = "voice";
+export const DictationSttConfigSchema = z.discriminatedUnion("provider", [
+  ...SpeechSttConfigSchema.options,
+  z.object({ provider: z.literal(DICTATION_STT_FOLLOWS_VOICE) }).strict(),
 ]);
 
 const FeatureDictationSchema = z
   .object({
     enabled: z.boolean().optional(),
-    stt: SpeechSttConfigSchema.optional(),
+    stt: DictationSttConfigSchema.optional(),
+    wholeRecording: z
+      .boolean()
+      .describe(
+        "With ElevenLabs Scribe: when dictation stops, send the whole recording to Scribe v3 and use its text in place of the live text. On unless false.",
+      )
+      .optional(),
   })
   .strict();
+
+export const MIN_SPEECH_SPEED = 0.5;
+export const MAX_SPEECH_SPEED = 2;
 
 const FeatureVoiceModeSchema = z
   .object({
@@ -190,6 +248,55 @@ const FeatureVoiceModeSchema = z
       .strict()
       .optional(),
     tts: SpeechTtsConfigSchema.optional(),
+    // "auto" sends after 1 s of quiet; "over" waits for the spoken word "over".
+    sendMode: z.enum(["auto", "over"]).optional(),
+    // "always" hears every word; "wake" sleeps the mic while the agent works and opens it for
+    // `replyWindowSeconds` after the agent speaks (0 = only a wake opens it). See `mic-flow.ts`.
+    listenMode: z.enum(["always", "wake"]).optional(),
+    replyWindowSeconds: z.number().int().min(0).max(60).optional(),
+    // How fast read-back is spoken, 1 = normal. Every TTS provider maps it to its own speed.
+    speechSpeed: z.number().min(MIN_SPEECH_SPEED).max(MAX_SPEECH_SPEED).optional(),
+    // The short beep before a spoken message goes out. On unless `false`.
+    sendBeep: z.boolean().optional(),
+    // The spoken "I'm not getting your words" and phone buzz when 10 s of talk gave no words.
+    // On unless `false`.
+    noTextWarning: z.boolean().optional(),
+    // The repeating tone the app plays while voice waits for the agent. Off unless `true`.
+    thinkingSound: z.boolean().optional(),
+    // End of talk by a model that hears whether the speaker is finished, not a fixed silence.
+    smartEnd: z.boolean().optional(),
+    // The model that answers "Paseo, ..." questions: "<provider>/<model>".
+    sideHelperModel: z.string().min(3).optional(),
+    // Word files for dictation and voice (`speech/voice-terms.ts`): the shared file's absolute
+    // path, and the project file's path inside a repo (default `.agents/voice-terms.txt`).
+    terms: z
+      .object({
+        sharedFile: z.string().trim().min(1).optional(),
+        projectFile: z.string().trim().min(1).optional(),
+      })
+      .strict()
+      .optional(),
+    // "Hey Jarvis" wakes a sleeping mic and stops the agent's voice. On unless `false`.
+    wakeWord: z.boolean().optional(),
+    // The detector score that counts as "Hey Jarvis" (default 0.3, measured in
+    // docs/realtime-voice.md). Lower wakes more easily and more often by mistake.
+    wakeWordThreshold: z.number().min(0.05).max(0.95).optional(),
+    // Save each voice turn's audio (what speech-to-text heard) next to the voice trace, for
+    // 14 days and at most 5 GB. On unless `false`. See `session/voice/voice-trace.ts`.
+    traceAudio: z.boolean().optional(),
+    // "Clean up my words": one call through OMP's auth gateway cleans spoken words (voice
+    // mode and dictation) before they reach the agent. On unless `enabled` is `false`. OMP
+    // holds the Mistral subscription login, so no key is read here. `provider` stays
+    // backward-compatible with the old direct-Mistral value. See `session/voice/voice-cleanup.ts`.
+    cleanup: z
+      .object({
+        enabled: z.boolean().optional(),
+        provider: z.enum(["mistral", "omp"]).optional(),
+        model: z.string().trim().min(1).optional(),
+        timeoutMs: z.number().int().min(500).max(30_000).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -460,14 +567,67 @@ export const PersistedConfigSchema = z
     pluginsEnabled: z.boolean().optional(),
     plugins: z.record(PluginIdSchema, ConfigPluginSourceSchema).optional(),
     worktrees: WorktreesConfigSchema.optional(),
+    files: z
+      .object({
+        copies: z
+          .object({
+            targetServerId: z
+              .string()
+              .optional()
+              .describe(
+                "Server id of the always-on host this daemon pushes copies of files its agents mention to. Unset: no copies are pushed.",
+              ),
+            keepDays: z
+              .number()
+              .int()
+              .positive()
+              .optional()
+              .describe(
+                "Copies held for other hosts are removed this many days after their last mention. Defaults to 30.",
+              ),
+            maxTotalBytes: z
+              .number()
+              .int()
+              .positive()
+              .optional()
+              .describe("Total size of copies held for other hosts. Defaults to 5 GiB."),
+            maxFileBytes: z
+              .number()
+              .int()
+              .positive()
+              .optional()
+              .describe("Largest single file copied. Defaults to 64 MiB."),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
     agents: z
       .object({
         providers: z.preprocess(normalizeAgentProviders, ProviderOverridesSchema).optional(),
         idleRuntimeCleanup: z.boolean().optional(),
+        draftHistoryRetentionDays: z.number().int().positive().max(3650).optional(),
+        // Fork (docs/spend.md): one push when a chat spends fast. Defaults: on, $5 in 60 min.
+        spendWarning: SpendWarningConfigSchema.strict().optional(),
+        messageSearchBackfill: z.boolean().optional(),
         resumeOnStartup: z.boolean().optional(),
         resumePrompt: z.string().optional(),
         catalogRefreshTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
         metadataGeneration: AgentMetadataGenerationSchema.optional(),
+        featureDefaults: ProviderFeatureDefaultsSchema.optional().describe(
+          'Feature values every new agent starts with, e.g. { "output_style": "Concise" }. A provider\'s own featureDefaults win.',
+        ),
+        askAgent: z
+          .object({
+            maxRounds: z.number().int().positive().optional(),
+            maxOpenThreads: z.number().int().positive().optional(),
+            idleTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
+            replyCharLimit: z.number().int().positive().optional(),
+            replyStoreChars: z.number().int().positive().optional(),
+          })
+          .strict()
+          .optional(),
         skills: z
           .object({ selection: ConfigAgentSkillSelectionSchema.optional() })
           .strict()
@@ -495,6 +655,11 @@ export type PersistedConfig = Omit<PersistedConfigSchemaOutput, "agents"> & {
     providers?: AgentProviderRuntimeSettingsMap;
   };
 };
+
+/** `files.copies` in config.json: where this daemon pushes copies, and limits for copies it holds. */
+export type PersistedFileCopiesConfig = NonNullable<
+  NonNullable<PersistedConfigSchemaOutput["files"]>["copies"]
+>;
 
 const DEFAULT_PERSISTED_CONFIG = PersistedConfigSchema.parse({
   version: 1,
@@ -574,11 +739,16 @@ function normalizeSpeechSite(
   if (kind === "stt" && site.provider === "local") {
     delete site.confidenceThreshold;
   }
+  if (kind === "stt" && site.provider === "voice") {
+    for (const key of Object.keys(site)) if (key !== "provider") delete site[key];
+    return;
+  }
   if (kind === "tts") {
     if (site.provider === "local") delete site.voice;
     if (site.provider === "openai") {
       delete site.speakerId;
       delete site.speed;
+      delete site.numThreads;
     }
   }
   if (site.provider !== "openai" || !legacy) return;

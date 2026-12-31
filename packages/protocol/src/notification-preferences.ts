@@ -55,7 +55,12 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
 };
 
 export type NotificationKind =
-  | { kind: "agent"; reason: "permission" | "error" | "finished" }
+  | {
+      kind: "agent";
+      reason: "permission" | "error" | "finished";
+      /** A finished reply that asks the user something: it counts as "needs input". */
+      question?: boolean;
+    }
   | { kind: "terminal"; reason: "needs_input" | "finished" }
   | { kind: "plugin"; pluginId: string };
 
@@ -155,7 +160,7 @@ export function shouldDeliverNotification(
         case "error":
           return prefs.events.agentError;
         case "finished":
-          return prefs.events.agentFinished;
+          return target.question ? prefs.events.agentPermission : prefs.events.agentFinished;
       }
       break;
     case "terminal":

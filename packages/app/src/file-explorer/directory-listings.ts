@@ -171,6 +171,39 @@ export async function loadExplorerDirectory({
   }
 }
 
+/**
+ * Background re-list for a folder the daemon reported as changed. Unlike
+ * `loadExplorerDirectory` it shows no spinner and no error: a folder that vanished drops
+ * out of its parent's listing, and a failed re-list keeps the old one. An unchanged
+ * listing keeps the same object, so rows do not re-render.
+ */
+export async function reloadExplorerDirectory({
+  readState,
+  updateState,
+  listDirectory,
+}: {
+  readState: () => AgentFileExplorerState | undefined;
+  updateState: UpdateExplorerState;
+  listDirectory: () => Promise<ExplorerDirectory>;
+}): Promise<void> {
+  const generation = readState()?.listingGeneration;
+  if (generation === undefined) return;
+  let directory: ExplorerDirectory;
+  try {
+    directory = await listDirectory();
+  } catch {
+    return;
+  }
+  updateState((state) => {
+    if (state.listingGeneration !== generation) return state;
+    const current = state.directories.get(directory.path);
+    if (reuseUnchangedEntries(current, directory).entries === current?.entries) return state;
+    const directories = new Map(state.directories);
+    directories.set(directory.path, directory);
+    return { ...state, directories };
+  });
+}
+
 /** Refresh invalidates earlier replies as well as listings of collapsed folders. */
 export function invalidateExplorerDirectoryListings(
   updateState: UpdateExplorerState,

@@ -1,0 +1,9 @@
+{
+  "pr": 355,
+  "title": "feat(desktop): screenshot with a plain background through CleanShot X",
+  "tests": [
+    "packages/app/src/plain-capture/controller.test.ts",
+    "packages/app/src/core-actions/internal/core-bindings.test.ts",
+    "packages/desktop/src/features/cleanshot-capture.test.ts"
+  ]
+}

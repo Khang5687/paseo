@@ -1,0 +1,11 @@
+{
+  "pr": 808,
+  "title": "perf(server): a page of listed agents reads its records and workspaces together",
+  "tests": [
+    "packages/server/src/server/agent/directory.test.ts",
+    "packages/server/src/server/hidden-chats/session-view.test.ts",
+    "packages/server/src/server/session.workspaces.test.ts",
+    "packages/server/src/server/session/workspace-provisioning/workspace-provisioning-service.test.ts",
+    "packages/server/src/server/workspace-registry.test.ts"
+  ]
+}

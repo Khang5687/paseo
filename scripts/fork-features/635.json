@@ -1,0 +1,9 @@
+{
+  "pr": 635,
+  "title": "fix(server): a merge, squash or pull never overwrites a file git ignores",
+  "tests": [
+    "packages/server/src/utils/git-ignored-files.test.ts",
+    "packages/server/src/server/session/checkout/checkout-session.test.ts"
+  ],
+  "e2e": []
+}

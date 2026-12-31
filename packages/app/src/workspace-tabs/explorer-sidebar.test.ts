@@ -8,6 +8,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
+import { useChangedFileReaderStore } from "@/changed-file-reader/store";
 import { usePanelStore } from "@/stores/panel-store";
 import {
   collectAllTabs,
@@ -25,6 +26,7 @@ import {
 const WORKSPACE_KEY = "server-1:ws-main";
 
 beforeEach(() => {
+  useChangedFileReaderStore.setState({ available: true, pathByWorkspace: {} });
   useWorkspaceLayoutStore.setState({
     layoutByWorkspace: {},
     explorerSidebarPaneIdByWorkspace: {},
@@ -93,6 +95,28 @@ describe("Explorer sidebar", () => {
             ?.target.kind
         : null;
     expect(activeExplorerTarget).toBe("files");
+  });
+
+  it("gives way to a changed file and comes back when the file closes", () => {
+    const input = { isCompact: false, workspaceKey: WORKSPACE_KEY };
+    openExplorerSidebarView({ ...input, view: "changes" });
+
+    useChangedFileReaderStore.getState().open(WORKSPACE_KEY, "src/a.ts");
+    expect(isExplorerSidebarOpen(input)).toBe(false);
+
+    useChangedFileReaderStore.getState().close(WORKSPACE_KEY);
+    expect(isExplorerSidebarOpen(input)).toBe(true);
+  });
+
+  it("closes the changed file when the toggle asks for the Explorer", () => {
+    const input = { isCompact: false, workspaceKey: WORKSPACE_KEY };
+    openExplorerSidebarView({ ...input, view: "changes" });
+    useChangedFileReaderStore.getState().open(WORKSPACE_KEY, "src/a.ts");
+
+    toggleExplorerSidebar(input);
+
+    expect(isExplorerSidebarOpen(input)).toBe(true);
+    expect(useChangedFileReaderStore.getState().pathByWorkspace).toEqual({});
   });
 
   it("toggles the compact Explorer without changing its selected view", () => {

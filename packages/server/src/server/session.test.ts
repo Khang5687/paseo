@@ -10,6 +10,8 @@ import {
   createTestCreationService,
   createTestProjectConfigResources,
 } from "./test-utils/session-stubs.js";
+import { wrapSpokenInput, type SpokenInputSource } from "@getpaseo/protocol/voice/spoken-input";
+import photon from "@silvia-odwyer/photon-node";
 import { execSync } from "child_process";
 import {
   existsSync,
@@ -103,7 +105,7 @@ interface SessionHandlerInternals {
     images?: Array<{ data: string; mimeType: string }>,
     attachments?: unknown[],
     runOptions?: unknown,
-    options?: { spokenInput?: boolean },
+    options?: { spokenInput?: SpokenInputSource },
   ): Promise<{ ok: true } | { ok: false; error: string }>;
   handleCheckoutMergeRequest(params: unknown): Promise<unknown>;
   handleCheckoutMergeFromBaseRequest(params: unknown): Promise<unknown>;
@@ -155,6 +157,131 @@ test("interruptAgentIfRunning rejects when graceful cancellation is refused", as
   await expect(asSessionInternals(session).interruptAgentIfRunning(agentId)).rejects.toThrow(
     "active run cancellation was not acknowledged",
   );
+});
+
+test("a spoken message steers a running turn and never replaces it", async () => {
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const steerOrReplaceActiveTurn = vi.fn(async () => ({ status: "steered" as const }));
+  const replaceAgentRun = vi.fn();
+  const cancelAgentRun = vi.fn();
+  const session = createSessionForTest({
+    agentStorage: { get: vi.fn(async () => null) },
+    agentManager: {
+      getAgent: vi.fn(() => ({ id: agentId, provider: "codex", lifecycle: "running" })),
+      hasInFlightRun: vi.fn(() => true),
+      tryRunOutOfBand: vi.fn(async () => false),
+      reloadStalePluginSession: vi.fn(async () => {}),
+      waitForAgentClose: vi.fn(async () => {}),
+      ensureInteractiveSession: vi.fn(async () => ({ id: agentId })),
+      steerOrReplaceActiveTurn,
+      replaceAgentRun,
+      cancelAgentRun,
+    },
+  });
+
+  const result = await asSessionInternals(session).handleSendAgentMessage(
+    agentId,
+    "also check the logs",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { spokenInput: "voice" },
+  );
+
+  expect(result).toEqual({ ok: true });
+  expect(steerOrReplaceActiveTurn).toHaveBeenCalledTimes(1);
+  expect(steerOrReplaceActiveTurn.mock.calls[0]).toContain(
+    wrapSpokenInput("also check the logs", "voice"),
+  );
+  expect(replaceAgentRun).not.toHaveBeenCalled();
+  expect(cancelAgentRun).not.toHaveBeenCalled();
+});
+
+test("a Stop and the next sentence wait for a spoken message with a big picture", async () => {
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const events: string[] = [];
+  const session = createSessionForTest({
+    agentStorage: { get: vi.fn(async () => null) },
+    agentManager: {
+      getAgent: vi.fn(() => ({ id: agentId, provider: "codex", lifecycle: "running" })),
+      hasInFlightRun: vi.fn(() => true),
+      tryRunOutOfBand: vi.fn(async () => false),
+      reloadStalePluginSession: vi.fn(async () => {}),
+      waitForAgentClose: vi.fn(async () => {}),
+      ensureInteractiveSession: vi.fn(async () => ({ id: agentId })),
+      steerOrReplaceActiveTurn: vi.fn(async (...args: unknown[]) => {
+        events.push(JSON.stringify(args).includes("look at this") ? "picture" : "next sentence");
+        return { status: "steered" as const };
+      }),
+      cancelAgentRun: vi.fn(async () => {
+        events.push("stop");
+        return { status: "canceled" as const };
+      }),
+    },
+  });
+  const raster = new photon.PhotonImage(new Uint8Array(4000 * 3000 * 4), 4000, 3000);
+  const picture = Buffer.from(raster.get_bytes()).toString("base64");
+  raster.free();
+  const speak = (text: string, images?: Array<{ data: string; mimeType: string }>) =>
+    asSessionInternals(session).handleSendAgentMessage(
+      agentId,
+      text,
+      undefined,
+      images,
+      undefined,
+      undefined,
+      { spokenInput: "voice" },
+    );
+
+  await Promise.all([
+    speak("look at this", [{ data: picture, mimeType: "image/png" }]),
+    session.handleMessage({ type: "cancel_agent_request", agentId, requestId: "stop" }),
+    speak("and this"),
+  ]);
+
+  expect(events).toEqual(["picture", "stop", "next sentence"]);
+});
+
+// Dictation is cleaned in the message box before the owner sees it; what he then sends, typed or
+// edited, goes as he left it.
+test("a sent message is never cleaned, typed or dictated", async () => {
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const clean = vi.fn(async ({ text }: { text: string }) => text.toUpperCase());
+  const steerOrReplaceActiveTurn = vi.fn(async () => ({ status: "steered" as const }));
+  const replaceAgentRun = vi.fn();
+  const session = createSessionForTest({
+    voice: { cleanup: { clean, budgetMs: () => 1000 } },
+    agentStorage: { get: vi.fn(async () => null) },
+    agentManager: {
+      getAgent: vi.fn(() => ({ id: agentId, provider: "codex", lifecycle: "running" })),
+      hasInFlightRun: vi.fn(() => true),
+      tryRunOutOfBand: vi.fn(async () => false),
+      reloadStalePluginSession: vi.fn(async () => {}),
+      waitForAgentClose: vi.fn(async () => {}),
+      ensureInteractiveSession: vi.fn(async () => ({ id: agentId })),
+      steerOrReplaceActiveTurn,
+      replaceAgentRun,
+      cancelAgentRun: vi.fn(),
+    },
+  });
+
+  for (const options of [undefined, { spokenInput: "dictation" as const }]) {
+    await asSessionInternals(session).handleSendAgentMessage(
+      agentId,
+      "um check the logs",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      options,
+    );
+  }
+
+  expect(clean).not.toHaveBeenCalled();
+  const sent = JSON.stringify([replaceAgentRun.mock.calls, steerOrReplaceActiveTurn.mock.calls]);
+  expect(sent).toContain(JSON.stringify("um check the logs").slice(1, -1));
+  expect(sent).toContain(JSON.stringify(wrapSpokenInput("um check the logs", "dictation")));
 });
 
 test("cancel_agent_request reports refusal only through its response", async () => {
@@ -387,9 +514,11 @@ interface SessionForTestBaseOptions {
   pluginRuntime?: SessionOptions["pluginRuntime"];
   orchestrationSkills?: SessionOptions["orchestrationSkills"];
   workspaceLabelService?: WorkspaceLabelService;
+  askThreads?: SessionOptions["askThreads"];
   filesystem?: SessionOptions["filesystem"];
   agentMessages?: SessionOptions["agentMessages"];
   agentQueue?: AgentQueueBackend;
+  isAgentFacing?: SessionOptions["isAgentFacing"];
   messageReceipts?: SessionOptions["messageReceipts"];
 }
 
@@ -414,6 +543,8 @@ function resolveSessionAgentDeps(options: SessionForTestOptions): {
         getAgentLocalWaitingOn: () => 0,
         subscribe: vi.fn(() => () => {}),
         stopPendingResume: async () => {},
+        takeRunResults: async () => [],
+        restoreRunResults: async () => {},
         ...options.agentManager,
       }),
     agentStorage:
@@ -464,6 +595,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     messageReceipts: options.messageReceipts ?? createMessageReceiptsStub(),
     agentMessages: options.agentMessages ?? createAgentMessageDeliveryStub(),
     agentQueue: options.agentQueue,
+    isAgentFacing: options.isAgentFacing,
     creationService: createTestCreationService(),
     ...createTestProjectConfigResources(),
     clientId: options.clientId ?? "test-client",
@@ -498,10 +630,20 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
       existsOnDisk: vi.fn(),
       ...options.projectRegistry,
     },
-    workspaceRegistry: options.workspaceRegistry ?? {
-      listActive: async () => [],
-      get: vi.fn(),
-      list: vi.fn().mockResolvedValue([]),
+    workspaceRegistry: {
+      listProjectIds: async (workspaceIds: readonly string[]) => {
+        const projectIds = new Map<string, string | null>();
+        for (const workspaceId of workspaceIds) {
+          const workspace = await options.workspaceRegistry?.get(workspaceId);
+          if (workspace) projectIds.set(workspaceId, workspace.projectId);
+        }
+        return projectIds;
+      },
+      ...(options.workspaceRegistry ?? {
+        listActive: async () => [],
+        get: vi.fn(),
+        list: vi.fn().mockResolvedValue([]),
+      }),
     },
     workspaceLabelService: options.workspaceLabelService,
     filesystem: options.filesystem,
@@ -527,6 +669,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
       options.providerSnapshotManager ?? createProviderSnapshotManagerStub().manager,
     hubExecutionAgents: options.hubExecutionAgents,
     scriptRuntimeStore: options.scriptRuntimeStore,
+    askThreads: options.askThreads,
     getDaemonTcpPort: options.getDaemonTcpPort,
     getDaemonTcpHost: options.getDaemonTcpHost,
     voice: options.voice,
@@ -554,6 +697,69 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
   if (options.sendToSource) sessionOptions.onMessageToSource = options.sendToSource;
   return new Session(sessionOptions);
 }
+
+test("agent.ask.request keys an anonymous caller by its client id, marks paging clients, and returns the reply page", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const calls: Array<Record<string, unknown>> = [];
+  const reply = {
+    replyId: "r1",
+    round: 1,
+    page: 1,
+    pages: 2,
+    totalChars: 80,
+    expiresAt: "2030-01-01T00:30:00.000Z",
+    nextCursor: "cursor-2",
+  };
+  // Stands in for AskAgentThreads: it answers like the real one, with a page only for a client
+  // that said it understands pages.
+  const askThreads = {
+    act: vi.fn(async (input: Record<string, unknown>) => {
+      calls.push(input);
+      return { answer: "page 1", ...(input.paged ? { reply } : {}) };
+    }),
+  } as unknown as SessionOptions["askThreads"];
+  const session = createSessionForTest({ messages, askThreads, clientId: "client-7" });
+
+  await session.handleMessage({
+    type: "agent.ask.request",
+    agentId: "target",
+    question: "Q",
+    requestId: "ask-paged",
+    replyPaging: {},
+  });
+  await session.handleMessage({
+    type: "agent.ask.request",
+    agentId: "target",
+    question: "",
+    requestId: "ask-read",
+    threadAction: "read",
+    readCursor: "cursor-2",
+    askerAgentId: "agent-9",
+    replyPaging: {},
+  });
+  await session.handleMessage({
+    type: "agent.ask.request",
+    agentId: "target",
+    question: "Q",
+    requestId: "ask-old",
+  });
+
+  expect(calls[0]).toMatchObject({ callerKey: "client:client-7", paged: true });
+  expect(calls[1]).toMatchObject({
+    action: "read",
+    cursor: "cursor-2",
+    askerId: "agent-9",
+    callerKey: "client:client-7",
+    paged: true,
+  });
+  expect(calls[2]).toMatchObject({ paged: false });
+  expect(messages).toMatchObject([
+    { type: "agent.ask.response", payload: { requestId: "ask-paged", reply } },
+    { type: "agent.ask.response", payload: { requestId: "ask-read", reply } },
+    { type: "agent.ask.response", payload: { requestId: "ask-old", answer: "page 1" } },
+  ]);
+  expect(messages[2]).toMatchObject({ payload: { reply: undefined } });
+});
 
 test("routes host-scoped agent skills requests through the daemon owner", async () => {
   const messages: SessionOutboundMessage[] = [];
@@ -2918,11 +3124,13 @@ describe("session checkout merge handling", () => {
     );
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/base-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "merge-to-base",
     });
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       reason: "merge-to-base",
     });
     expect(github.invalidate).toHaveBeenCalledTimes(1);
@@ -3009,6 +3217,7 @@ describe("session checkout merge handling", () => {
     );
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "merge-from-base",
     });
@@ -3127,6 +3336,7 @@ diff --git a/file.txt b/file.txt
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledTimes(1);
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       reason: "commit-changes",
     });
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
@@ -3630,6 +3840,7 @@ diff --git a/file.txt b/file.txt
 
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "create-pr",
     });
@@ -3723,6 +3934,7 @@ describe("session checkout pull request merge", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenNthCalledWith(2, "/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "merge-pr",
     });
@@ -3860,6 +4072,7 @@ describe("session checkout pull request merge", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenNthCalledWith(2, "/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "merge-pr",
     });
@@ -4001,6 +4214,7 @@ describe("session checkout pull request auto-merge", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenNthCalledWith(2, "/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "enable-pr-auto-merge",
     });
@@ -4076,6 +4290,7 @@ describe("session checkout pull request auto-merge", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenNthCalledWith(2, "/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "disable-pr-auto-merge",
     });
@@ -4326,6 +4541,7 @@ describe("session checkout pull and push handling", () => {
     expect(checkoutGitMocks.pullCurrentBranch).toHaveBeenCalledWith("/tmp/request-worktree");
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "pull",
     });
@@ -4361,6 +4577,7 @@ describe("session checkout pull and push handling", () => {
     );
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/request-worktree", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "push",
     });
@@ -4467,6 +4684,7 @@ describe("session checkout status handling", () => {
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledTimes(1);
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/service-worktree", {
       force: true,
+      joinRunning: true,
       reason: "checkout-status-catchup",
     });
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
@@ -4881,6 +5099,7 @@ describe("session checkout switch branch handling", () => {
     });
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "switch-branch",
     });
@@ -5015,6 +5234,7 @@ describe("session checkout rename branch handling", () => {
     );
     expect(workspaceGitService.getSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       includeForge: true,
       reason: "rename-branch",
     });
@@ -5258,9 +5478,11 @@ describe("session stash list handling", () => {
     });
 
     expect(workspaceGitService.listStashes).toHaveBeenCalledTimes(1);
-    expect(workspaceGitService.listStashes).toHaveBeenCalledWith("/tmp/repo", {
-      paseoOnly: true,
-    });
+    expect(workspaceGitService.listStashes).toHaveBeenCalledWith(
+      "/tmp/repo",
+      { paseoOnly: true },
+      { force: true, reason: "stash-list-request" },
+    );
     expect(messages).toContainEqual({
       type: "stash_list_response",
       payload: { cwd: "/tmp/repo", entries, error: null, requestId: "request-stashes" },
@@ -5297,6 +5519,7 @@ describe("session stash mutation handling", () => {
     );
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       reason: "stash-push",
     });
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
@@ -5318,13 +5541,13 @@ describe("session stash mutation handling", () => {
       getSnapshot: vi.fn().mockResolvedValue({}),
     };
     const session = createSessionForTest({ workspaceGitService, messages });
-    gitCommandMocks.runGitCommand.mockResolvedValue({
-      stdout: "",
+    gitCommandMocks.runGitCommand.mockImplementation(async (args: string[]) => ({
+      stdout: args.includes("--show-toplevel") ? "/tmp/repo\n" : "",
       stderr: "",
       exitCode: 0,
       signal: null,
       truncated: false,
-    });
+    }));
 
     await session.handleMessage({
       type: "stash_pop_request",
@@ -5339,6 +5562,7 @@ describe("session stash mutation handling", () => {
     });
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       reason: "stash-pop",
     });
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
@@ -5384,12 +5608,14 @@ describe("session paseo worktree creation handling", () => {
 
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/repo", {
       force: true,
+      afterInFlight: true,
       reason: "create-worktree",
     });
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith(
       "/tmp/paseo/worktrees/new-worktree",
       {
         force: true,
+        afterInFlight: true,
         reason: "create-worktree",
       },
     );
@@ -7744,6 +7970,10 @@ describe("non-agent activeTurnBehavior queue in Session", () => {
       expect(dispatched[0]).toEqual({
         prompt: [
           { type: "text", text: "Approve decision D4" },
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining("[Image #1]:"),
+          }),
           { type: "image", data: "aW1n", mimeType: "image/png" },
         ],
         sessionMode: "plan",
@@ -8395,6 +8625,103 @@ describe("agent.queue RPCs and live updates in Session", () => {
       rmSync(receiptDir, { recursive: true, force: true });
     }
   });
+});
+
+test("an agent's client that follows a chat's queue hears nothing once the owner hides the chat", async () => {
+  const receiptDir = mkdtempSync(join(tmpdir(), "paseo-queue-hidden-"));
+  const agentMessages = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    paseoHome: receiptDir,
+    isRunning: () => true,
+    dispatch: async () => "turn_started",
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const agentQueue = createAgentQueueBackend({ agentMessages });
+  let hidden = false;
+  const enqueue = async (messageId: string) => {
+    await agentMessages.enqueue({
+      recipientId: "agent-1",
+      messageId,
+      text: messageId,
+      activeTurnBehavior: "queue",
+    });
+  };
+  const follow = async (isAgentFacing: boolean) => {
+    const messages: SessionOutboundMessage[] = [];
+    const source = {};
+    const session = createSessionForTest({
+      messages,
+      agentMessages,
+      agentQueue,
+      isAgentFacing: () => isAgentFacing,
+      agentManager: { getAgent: () => undefined },
+      agentStorage: {
+        get: async () => createStoredAgentRecord({ id: "agent-1", cwd: "/tmp/repo" }),
+        isHiddenFromAgents: (id) => hidden && id === "agent-1",
+        hasHiddenChats: () => hidden,
+      },
+    });
+    session.updateClientCapabilities({ owned_subscriptions: true }, source);
+    const ask = (requestId: string) =>
+      session.handleMessage(
+        {
+          type: "agent.queue.sync.request",
+          requestId,
+          args: { agentId: "agent-1" },
+          subscribe: {},
+        },
+        source,
+      );
+    await ask("follow");
+    expect(findByType(messages, "agent.queue.sync.response")?.payload.error).toBeNull();
+    const heard = () => messages.filter((message) => message.type === "agent.queue.update").length;
+    return { session, messages, ask, heard };
+  };
+  const agentClient = await follow(true);
+  const ownerApp = await follow(false);
+
+  try {
+    await enqueue("before");
+    await expect.poll(() => [agentClient.heard(), ownerApp.heard()]).toEqual([1, 1]);
+
+    hidden = true;
+    // The flag is saved before the sessions hear of it.
+    await enqueue("between");
+    await expect.poll(() => ownerApp.heard()).toBe(2);
+    for (const { session } of [agentClient, ownerApp]) session.announceHiddenToAgents("agent-1");
+    await enqueue("after");
+    await expect.poll(() => ownerApp.heard()).toBe(3);
+    expect(agentClient.heard()).toBe(1);
+
+    // A client that asks again is told what it is told about a chat that never was.
+    const asked = agentClient.messages.length;
+    await agentClient.ask("again");
+    expect(agentClient.messages.slice(asked)).toEqual([
+      {
+        type: "rpc_error",
+        payload: {
+          requestId: "again",
+          requestType: "agent.queue.sync.request",
+          error: "Agent not found: agent-1",
+          code: "agent_not_found",
+        },
+      },
+    ]);
+
+    // The follow is over: showing the chat again does not bring it back with a gap.
+    hidden = false;
+    await enqueue("shown");
+    await expect.poll(() => ownerApp.heard()).toBe(4);
+    expect(agentClient.heard()).toBe(1);
+  } finally {
+    await agentClient.session.cleanup();
+    await ownerApp.session.cleanup();
+    agentQueue.close();
+    await agentMessages.close();
+    rmSync(receiptDir, { recursive: true, force: true });
+  }
 });
 
 describe("session agent_update and agent_stream ordering", () => {
@@ -9081,6 +9408,7 @@ describe("session agent_update and agent_stream ordering", () => {
           storedRecord = record;
         },
         listAll: async () => [storedRecord],
+        listArchivedAt: async () => [storedRecord],
       },
       workspaceRegistry: { get: async (id: string) => (id === workspaceId ? workspace : null) },
       projectRegistry: { get: async (id: string) => (id === cwd ? project : null) },
@@ -9345,6 +9673,10 @@ describe("session agent_update and agent_stream ordering", () => {
         getAgent: () => null,
         unarchiveSnapshot: async () => {
           unarchiveAttempts += 1;
+          // reqB's unarchive is the last step before it waits on the agent_update flush.
+          if (unarchiveAttempts >= 2) {
+            markReqBReachedFlush();
+          }
           if (!storedRecord.archivedAt) return false;
           storedRecord = {
             ...storedRecord,
@@ -9362,22 +9694,19 @@ describe("session agent_update and agent_stream ordering", () => {
         getRegisteredProviderIds: () => ["codex"],
       },
       agentStorage: {
-        get: async (id: string) => {
-          if (id !== storedRecord.id) return null;
-          if (unarchiveAttempts >= 2) {
-            markReqBReachedFlush();
-          }
-          return storedRecord;
-        },
+        get: async (id: string) => (id === storedRecord.id ? storedRecord : null),
         upsert: async (record: StoredAgentRecord) => {
           storedRecord = record;
         },
         listAll: async () => [storedRecord],
+        listArchivedAt: async () => [storedRecord],
       },
       workspaceRegistry: {
         get: async (id: string) => {
           if (id !== workspaceId) return null;
-          if (holdPlacementAfterSubscribe) {
+          // The fork's unarchive looks the workspace up before unarchiving; hold only the
+          // agent_update placement that follows reqA's unarchive.
+          if (holdPlacementAfterSubscribe && unarchiveAttempts >= 1) {
             holdPlacementAfterSubscribe = false;
             markEnteredPlacement();
             await blockPlacement;
@@ -9462,6 +9791,7 @@ describe("session agent_update and agent_stream ordering", () => {
         payload: {
           requestId: "req-unarchive-internal",
           agentId: "internal-live",
+          accepted: false,
           error: "Unknown agent 'internal-live'",
         },
       });

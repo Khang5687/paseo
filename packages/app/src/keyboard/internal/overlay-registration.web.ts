@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { returnFocusToMessageBox } from "@/keyboard/focus-return";
 import { overlays, type OverlayEntry, type KeyboardInputEvent } from "./overlays";
 import type { ResolvedOverlayRegistration } from "./overlay-contract";
 type WebOverlayKeyHandler = (event: KeyboardInputEvent) => boolean;
@@ -47,6 +48,8 @@ interface WebOverlayEntry {
   getScope: () => HTMLElement | null;
   getKeyHandler: () => WebOverlayKeyHandler;
   restoreFocus: FocusTarget | null;
+  /** No place of its own to go back to: whatever had focus when it opened. */
+  returnsToOpener: boolean;
   openerElement: Element | null;
   manageFocus: boolean;
   initialFocus: "first-control" | "container";
@@ -365,22 +368,17 @@ function addWebOverlay(entry: WebOverlayEntry): (options?: RemoveWebOverlayOptio
       topAfterRemove = overlays.getTop();
       detachWebOverlayListeners();
     }
-    if (
-      !entry.manageFocus ||
-      options?.restoreFocus === false ||
-      !entry.restoreFocus ||
-      !canRestoreFocusTo(entry.restoreFocus)
-    ) {
-      return;
-    }
+    if (!entry.manageFocus || options?.restoreFocus === false || !entry.restoreFocus) return;
 
     const target = entry.restoreFocus;
     const restore = () => {
       if (
-        overlays.getTop() === topAfterRemove &&
-        shouldRestoreFocusAfterRemoval(removedScope, entry.openerElement, activeAtRemove) &&
-        canRestoreFocusTo(target)
+        overlays.getTop() !== topAfterRemove ||
+        !shouldRestoreFocusAfterRemoval(removedScope, entry.openerElement, activeAtRemove)
       ) {
+        return;
+      }
+      if (canRestoreFocusTo(target)) {
         isRestoringWebOverlayFocus = true;
         try {
           target.focus();
@@ -388,6 +386,13 @@ function addWebOverlay(entry: WebOverlayEntry): (options?: RemoveWebOverlayOptio
           isRestoringWebOverlayFocus = false;
         }
       }
+      // An overlay that names its own place, such as a menu and its trigger, goes nowhere else.
+      if (!entry.returnsToOpener) return;
+      // The opener may be gone, such as the menu row that opened a dialog. The closing overlay can
+      // stay for its animation, so the keyboard has to leave it now.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && removedScope?.contains(active)) active.blur();
+      returnFocusToMessageBox(() => !overlays.hasActive());
     };
 
     if (options?.deferFocusRestore) {
@@ -419,6 +424,7 @@ export function useOverlayKeys({
   const keysRef = useRef(keys);
   keysRef.current = keys;
   const layerRef = useRef(layer);
+  const returnsToOpener = preferredRestoreFocusRef === undefined;
   const keyHandlerRef = useRef(onKeyDown);
   const capturedFocusRef = useRef<Pick<WebOverlayEntry, "restoreFocus" | "openerElement"> | null>(
     null,
@@ -426,6 +432,9 @@ export function useOverlayKeys({
   const removeEntryRef = useRef<((options?: RemoveWebOverlayOptions) => void) | null>(null);
   const detachedRemoveEntryRef = useRef<((options?: RemoveWebOverlayOptions) => void) | null>(null);
   const registeredRef = useRef(false);
+  // The scope node React just detached while the overlay stays active. Its deregistration
+  // waits for the end of the commit so a same-node reattach can cancel it.
+  const pendingDetachRef = useRef<HTMLElement | null>(null);
   const activeRef = useRef(active);
 
   activeRef.current = active;
@@ -473,32 +482,56 @@ export function useOverlayKeys({
       getKeyHandler: () => keyHandlerRef.current,
       restoreFocus: capturedFocusRef.current?.restoreFocus ?? null,
       openerElement: capturedFocusRef.current?.openerElement ?? null,
+      returnsToOpener,
       manageFocus,
       initialFocus,
     };
     removeEntryRef.current = addWebOverlay(entry);
     registeredRef.current = true;
-  }, [initialFocus, manageFocus]);
+  }, [initialFocus, manageFocus, returnsToOpener]);
 
   const setScope = useCallback(
     (node: unknown) => {
       const nextScope =
         typeof HTMLElement !== "undefined" && node instanceof HTMLElement ? node : null;
-      if (!nextScope) {
-        // Detach from the overlay stack before clearing scopeRef so removeEntry records
-        // the departing scope. Focus restoration runs in the layout effect when active
-        // flips false (after React re-enables DOM events and before passive effects run),
-        // or in unmount cleanup if the host unmounts while active.
+      const pendingDetach = pendingDetachRef.current;
+      pendingDetachRef.current = null;
+      const detachScope = () => {
         const removeEntry = removeEntryRef.current;
-        if (removeEntry) {
-          removeEntry({ restoreFocus: false });
-          detachedRemoveEntryRef.current = removeEntry;
-          removeEntryRef.current = null;
-          registeredRef.current = false;
+        removeEntry?.({ restoreFocus: false });
+        detachedRemoveEntryRef.current = removeEntry;
+        removeEntryRef.current = null;
+        registeredRef.current = false;
+      };
+
+      if (!nextScope && activeRef.current) {
+        const detached = scopeRef.current;
+        scopeRef.current = null;
+        if (!detached) {
+          detachScope();
+          return;
         }
+        // A ref callback whose identity changes each render (Unistyles' web elements build a
+        // new one every render) makes React call it with null and then the same node in one
+        // commit. Deregistering here would re-add the overlay on reattach and re-run its
+        // initial focus, pulling focus to the first focusable element after any blur.
+        pendingDetachRef.current = detached;
+        queueMicrotask(() => {
+          if (pendingDetachRef.current !== detached) return;
+          pendingDetachRef.current = null;
+          detachScope();
+        });
+        return;
+      }
+      if (!nextScope) {
+        // Inactive: detach now, before scopeRef clears, so removeEntry records the departing scope.
+        // Focus restoration runs in the layout effect once active is false.
+        detachScope();
         scopeRef.current = null;
         return;
       }
+      // A different node is a new surface: register it afresh, initial focus included.
+      if (pendingDetach && nextScope !== pendingDetach) detachScope();
       scopeRef.current = nextScope;
       // Host refs attach before descendant layout effects and autofocus. Register
       // here so the previous overlay cannot redirect that pending focus.
@@ -519,6 +552,7 @@ export function useOverlayKeys({
   useLayoutEffect(() => {
     return () => {
       const removeEntry = removeEntryRef.current ?? detachedRemoveEntryRef.current;
+      pendingDetachRef.current = null;
       removeEntry?.({ deferFocusRestore: true });
       removeEntryRef.current = null;
       detachedRemoveEntryRef.current = null;

@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.util.Log
 import android.view.View
+import android.widget.TextView
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.uimanager.StateWrapper
@@ -37,8 +38,11 @@ import com.swmansion.enriched.markdown.utils.text.LocalImageLoader
 import com.swmansion.enriched.markdown.utils.text.TailFadeInAnimator
 import com.swmansion.enriched.markdown.utils.text.view.ImagePressHost
 import com.swmansion.enriched.markdown.utils.text.view.SelectionMenuConfig
+import com.swmansion.enriched.markdown.utils.text.view.TextPressHost
 import com.swmansion.enriched.markdown.utils.text.view.applySelectionColors
 import com.swmansion.enriched.markdown.utils.text.view.emitImagePressEvent
+import com.swmansion.enriched.markdown.utils.text.view.emitTextPressEvent
+import com.swmansion.enriched.markdown.utils.text.view.throughLineAt
 import java.util.EnumSet
 
 class EnrichedMarkdown internal constructor(
@@ -47,7 +51,8 @@ class EnrichedMarkdown internal constructor(
   private val preparedStore: PreparedSegmentStore,
   private val localImageLoader: LocalImageAsyncLoader = LocalImageLoader.defaultAsyncLoader,
 ) : ContainerNodeView(context),
-  ImagePressHost {
+  ImagePressHost,
+  TextPressHost {
   constructor(context: Context) : this(context, Parser.shared, PreparedSegmentStore.shared, LocalImageLoader.defaultAsyncLoader)
 
   private enum class DirtyFlag {
@@ -331,6 +336,19 @@ class EnrichedMarkdown internal constructor(
 
   fun setEnableImagePress(enabled: Boolean) {
     imagePressEnabled = enabled
+  }
+
+  override var textPressEnabled: Boolean = false
+
+  override fun emitOnTextPress(
+    textView: TextView,
+    offset: Int,
+  ) {
+    // Text in a table or a quote has no place in the running text.
+    val index = segmentViews.indexOf(textView)
+    if (index < 0) return
+    val before = segmentViews.take(index).filterIsInstance<TextView>().joinToString("") { "${it.text}\n" }
+    emitTextPressEvent(before + textView.text.throughLineAt(offset))
   }
 
   fun setOnTaskListItemPressCallback(callback: ((taskIndex: Int, checked: Boolean, itemText: String) -> Unit)?) {

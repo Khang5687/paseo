@@ -673,6 +673,7 @@ export function createSortableController(initial: SortableControllerConfig) {
     subscribeIndicator: (fn: () => void) => subscribe(indicatorListeners, fn),
 
     isKeyboardLifted: (itemKey: string): boolean => keyboard.getState().activeKey === itemKey,
+    getLiftedKey: (): string | null => keyboard.getState().activeKey,
     hasActiveKeyboardLift: (): boolean => keyboard.getState().activeKey !== null,
     cancelKeyboardLift: () => keyboard.cancel(),
     getAnnouncement: (): string => keyboard.getState().announcement,
