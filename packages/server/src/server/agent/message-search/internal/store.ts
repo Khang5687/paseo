@@ -1,5 +1,6 @@
-import type { DaemonDatabase, SchemaModule, WriteSql } from "../../../database/index.js";
+import type { DaemonDatabase, ReadSql, SchemaModule, WriteSql } from "../../../database/index.js";
 import { foldedWords, foldText } from "./fold.js";
+import { buildSnippet, typoAlternatives, type Snippet } from "./query.js";
 
 /**
  * The search index's own database file. Everything in it is rebuilt from `paseo.db`, so a file
@@ -113,11 +114,13 @@ export interface AgentMatches {
   latestAt: string;
 }
 
-export interface MatchedDoc {
+export interface BestHit {
   seqEnd: number;
   role: "user" | "assistant";
   at: string;
-  text: string;
+  epoch: string;
+  retirementCount: number;
+  snippet: Snippet;
 }
 
 /** A compiled query: an FTS5 expression for terms the trigram index holds, and short terms. */
@@ -128,7 +131,12 @@ export interface CompiledQuery {
 }
 
 export class MessageSearchStore {
-  constructor(private readonly database: DaemonDatabase) {}
+  // Not a parameter property: the search thread of a source run only strips types.
+  private readonly database: DaemonDatabase;
+
+  constructor(database: DaemonDatabase) {
+    this.database = database;
+  }
 
   scopes(host: string = LOCAL_HOST): Map<string, IndexedScope> {
     return this.database.read(
@@ -300,69 +308,104 @@ export class MessageSearchStore {
       ),
     );
   }
+}
+
+/**
+ * The queries of a search. Each reads the whole index, so they run on a thread of their own (see
+ * `search-thread.ts`), and each is one statement, so it sees one state of the index.
+ */
+export class MessageSearchQueries {
+  private readonly sql: Pick<ReadSql, "get" | "all">;
+
+  constructor(sql: Pick<ReadSql, "get" | "all">) {
+    this.sql = sql;
+  }
 
   /** Agents of `host` with a match, newest match first. */
-  matchAgents(query: CompiledQuery, filter: DocFilter, host: string = LOCAL_HOST): AgentMatches[] {
-    return this.database.read((sql) => {
-      const where = whereClause(host, query, filter);
-      return sql
-        .all<{ agent_id: string; count: number; latest_at: string }>(
-          "SELECT d.agent_id, COUNT(*) AS count, MAX(d.at) AS latest_at " +
-            "FROM message_search_fts JOIN message_search_docs d ON d.id = message_search_fts.rowid " +
-            `WHERE ${where.sql} GROUP BY d.agent_id ORDER BY latest_at DESC, d.agent_id`,
-          ...where.params,
-        )
-        .map((row) => ({ agentId: row.agent_id, count: row.count, latestAt: row.latest_at }));
-    });
+  matchAgents(query: CompiledQuery, filter: DocFilter, host: string): AgentMatches[] {
+    const where = whereClause(host, query, filter);
+    return this.sql
+      .all<{ agent_id: string; count: number; latest_at: string }>(
+        "SELECT d.agent_id, COUNT(*) AS count, MAX(d.at) AS latest_at " +
+          "FROM message_search_fts JOIN message_search_docs d ON d.id = message_search_fts.rowid " +
+          `WHERE ${where.sql} GROUP BY d.agent_id ORDER BY latest_at DESC, d.agent_id`,
+        ...where.params,
+      )
+      .map((row) => ({ agentId: row.agent_id, count: row.count, latestAt: row.latest_at }));
   }
 
   /**
    * The best matching message of each agent: highest rank, newest among equals. One query for all
-   * of them, since ranking reads every match in the index, however few agents are asked for.
+   * of them, since ranking reads every match in the index, however few agents are asked for. It
+   * reads each history's epoch too, so a hit's seq and its epoch are one state of the history.
+   * `needles` are the folded terms the snippet marks.
    */
-  bestMatches(
-    agentIds: readonly string[],
-    query: CompiledQuery,
-    filter: DocFilter,
-    host: string = LOCAL_HOST,
-  ): Map<string, MatchedDoc> {
-    return this.database.read((sql) => {
-      const where = whereClause(host, query, filter);
-      const order = query.match ? "message_search_fts.rank, d.at DESC" : "d.at DESC";
-      const best =
-        `SELECT d.id, ROW_NUMBER() OVER (PARTITION BY d.agent_id ORDER BY ${order}) AS place ` +
-        "FROM message_search_fts JOIN message_search_docs d ON d.id = message_search_fts.rowid " +
-        `WHERE ${where.sql} AND d.agent_id IN (SELECT value FROM json_each(?))`;
-      return new Map(
-        sql
-          .all<{ agent_id: string; seq_end: number; role: string; at: string; text: string }>(
-            "SELECT agent_id, seq_end, role, at, text FROM message_search_docs " +
-              `WHERE id IN (SELECT id FROM (${best}) WHERE place = 1)`,
-            ...where.params,
-            JSON.stringify(agentIds),
-          )
-          .map((row) => [
-            row.agent_id,
-            {
-              seqEnd: row.seq_end,
-              role: row.role === "user" ? "user" : "assistant",
-              at: row.at,
-              text: row.text,
-            },
-          ]),
-      );
-    });
+  bestHits(input: {
+    agentIds: readonly string[];
+    query: CompiledQuery;
+    filter: DocFilter;
+    host: string;
+    needles: readonly string[];
+  }): Map<string, BestHit> {
+    const { query } = input;
+    const where = whereClause(input.host, query, input.filter);
+    const order = query.match ? "message_search_fts.rank, d.at DESC" : "d.at DESC";
+    const best =
+      `SELECT d.id, ROW_NUMBER() OVER (PARTITION BY d.agent_id ORDER BY ${order}) AS place ` +
+      "FROM message_search_fts JOIN message_search_docs d ON d.id = message_search_fts.rowid " +
+      `WHERE ${where.sql} AND d.agent_id IN (SELECT value FROM json_each(?))`;
+    return new Map(
+      this.sql
+        .all<{
+          agent_id: string;
+          seq_end: number;
+          role: string;
+          at: string;
+          text: string;
+          epoch: string;
+          retirement_count: number;
+        }>(
+          "SELECT d.agent_id, d.seq_end, d.role, d.at, d.text, s.epoch, s.retirement_count " +
+            "FROM message_search_docs d JOIN message_search_scopes s USING (host, agent_id) " +
+            `WHERE d.id IN (SELECT id FROM (${best}) WHERE place = 1)`,
+          ...where.params,
+          JSON.stringify(input.agentIds),
+        )
+        .map((row) => [
+          row.agent_id,
+          {
+            seqEnd: row.seq_end,
+            role: row.role === "user" ? "user" : "assistant",
+            at: row.at,
+            epoch: row.epoch,
+            retirementCount: row.retirement_count,
+            snippet: buildSnippet(row.text, input.needles),
+          },
+        ]),
+    );
   }
 
-  /** Indexed words near `term`, for typo matching. */
-  words(predicate: (word: string) => boolean): string[] {
-    return this.database.read((sql) => {
-      const found: string[] = [];
-      for (const row of sql.iterate<{ word: string }>("SELECT word FROM message_search_words")) {
-        if (predicate(row.word)) found.push(row.word);
-      }
-      return found;
+  /** The indexed words each term could be a typo of. */
+  typoAlternatives(terms: readonly string[]): Map<string, string[]> {
+    return typoAlternatives(terms, () => {
+      // One text, not a row per word: node:sqlite takes ten times as long to make the rows.
+      const row = this.sql.get<{ words: string | null }>(
+        "SELECT group_concat(word, ' ') AS words " +
+          "FROM (SELECT word FROM message_search_words ORDER BY word)",
+      );
+      return eachWord(row?.words ?? "");
     });
+  }
+}
+
+/** Word by word: a list of them all would take several times the memory of the text. */
+function* eachWord(text: string): Generator<string> {
+  let start = 0;
+  while (start < text.length) {
+    const space = text.indexOf(" ", start);
+    const end = space === -1 ? text.length : space;
+    yield text.slice(start, end);
+    start = end + 1;
   }
 }
 

@@ -1,4 +1,8 @@
-import { fuzzyPolicyForToken, scoreMatch } from "@getpaseo/protocol/search/text-match";
+import {
+  fuzzyPolicyForToken,
+  scoreMatch,
+  type FuzzyPolicy,
+} from "@getpaseo/protocol/search/text-match";
 import { foldText } from "./fold.js";
 import type { CompiledQuery } from "./store.js";
 
@@ -36,31 +40,52 @@ export function compileQuery(
   return { match: indexed.length > 0 ? indexed.join(" AND ") : null, contains };
 }
 
-/** Terms long enough to mistype, each with the indexed words it could be a typo of. */
+/**
+ * Terms long enough to mistype, each with the indexed words it could be a typo of: the first ones
+ * in the order of `readWords`, which is called only when there is such a term.
+ */
 export function typoAlternatives(
   terms: readonly string[],
-  words: (predicate: (word: string) => boolean) => string[],
+  readWords: () => Iterable<string>,
 ): Map<string, string[]> {
   const policies = terms.flatMap((term) => {
     const policy = fuzzyPolicyForToken(term);
-    return policy ? [{ term, policy }] : [];
+    return policy ? [{ term, policy, mayMatch: letterFilter(term, policy) }] : [];
   });
   const alternatives = new Map<string, string[]>();
   if (policies.length === 0) return alternatives;
   for (const { term } of policies) alternatives.set(term, []);
-  words((word) => {
-    for (const { term, policy } of policies) {
+  for (const word of readWords()) {
+    let full = true;
+    for (const { term, policy, mayMatch } of policies) {
       const found = alternatives.get(term)!;
-      if (found.length >= TYPO_CANDIDATES_PER_TERM || word === term) continue;
-      const score = scoreMatch(term, word, { fuzzy: policy, subsequence: false });
-      if (score) found.push(word);
+      if (found.length >= TYPO_CANDIDATES_PER_TERM) continue;
+      full = false;
+      if (word === term || !mayMatch(word)) continue;
+      if (scoreMatch(term, word, { fuzzy: policy, subsequence: false })) found.push(word);
     }
-    return false;
-  });
+    if (full) break;
+  }
   for (const [term, found] of alternatives) {
     if (found.length === 0) alternatives.delete(term);
   }
   return alternatives;
+}
+
+/**
+ * A quick no for most words. An edit takes at most one letter of the term away and a swap takes
+ * none, so a word that lacks more of its letters than that cannot match.
+ */
+function letterFilter(term: string, policy: FuzzyPolicy): (word: string) => boolean {
+  const letters = [...new Set(term)];
+  const mayLack = policy.transpositionsOnly ? 0 : policy.maxEdits;
+  return (word) => {
+    let lacking = 0;
+    for (const letter of letters) {
+      if (!word.includes(letter) && ++lacking > mayLack) return false;
+    }
+    return true;
+  };
 }
 
 export interface Snippet {

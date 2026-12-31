@@ -34,14 +34,16 @@ import {
 import { ChatText, type HeldChat, type HeldMessage } from "./internal/chat-text.js";
 import { queryTerms } from "./internal/fold.js";
 import { MessageIndexer } from "./internal/indexer.js";
-import { buildSnippet, compileQuery, typoAlternatives, type Snippet } from "./internal/query.js";
+import { compileQuery } from "./internal/query.js";
+import { SearchThread } from "./internal/search-thread.js";
 import {
   LOCAL_HOST,
   MessageSearchStore,
   messageSearchSchema,
+  type BestHit,
   type CompiledQuery,
   type DocFilter,
-  type MatchedDoc,
+  type MessageSearchQueries,
 } from "./internal/store.js";
 
 export { INDEX_SIZE_LIMIT_BYTES } from "./internal/backfill.js";
@@ -140,6 +142,7 @@ export class MessageSearch {
     private readonly deps: MessageSearchDeps,
     private readonly database: DaemonDatabase,
     private readonly store: MessageSearchStore,
+    private readonly thread: SearchThread,
   ) {
     this.indexer = new MessageIndexer(deps.timelineDatabase, store);
     this.chatText = new ChatText(store);
@@ -170,7 +173,12 @@ export class MessageSearch {
           modules: [messageSearchSchema],
           logger,
         });
-        return new MessageSearch({ ...deps, logger }, database, new MessageSearchStore(database));
+        return new MessageSearch(
+          { ...deps, logger },
+          database,
+          new MessageSearchStore(database),
+          new SearchThread(indexPath),
+        );
       } catch (error) {
         logger.warn({ err: error, attempt }, "Cannot open the search index; starting a new one");
         await Promise.all(
@@ -193,13 +201,14 @@ export class MessageSearch {
     this.timer = undefined;
     this.copyTimer = undefined;
     this.chatText.release();
+    // First, so that the database closes the file's last connection, which removes the WAL.
+    await this.thread.close();
     this.database.close();
   }
 
   /**
    * Searches this host's chats, or with `sourceServerId` the copy another host pushed here. A
-   * copied chat's fields are as its host last sent them. Each step reads the whole index once, and
-   * the event loop runs between them.
+   * copied chat's fields are as its host last sent them.
    */
   async search(request: SearchRequest): Promise<MessageSearchPage> {
     const host = request.sourceServerId ?? LOCAL_HOST;
@@ -233,8 +242,8 @@ export class MessageSearch {
     const filter = request.filter ?? {};
     const docFilter = toDocFilter(filter);
     const find = async (query: CompiledQuery) => {
-      await this.nextTurn();
-      return this.store.matchAgents(query, docFilter, host).flatMap((match) => {
+      const found = await this.query("matchAgents", query, docFilter, host);
+      return found.flatMap((match) => {
         const chat = chatOf(match.agentId);
         return chat && matchesFilter(chat, filter) ? [{ ...match, chat }] : [];
       });
@@ -244,7 +253,7 @@ export class MessageSearch {
     let needles: string[] = terms;
     let matches = await find(query);
     if (matches.length === 0) {
-      const alternatives = typoAlternatives(terms, (predicate) => this.store.words(predicate));
+      const alternatives = await this.query("typoAlternatives", terms);
       if (alternatives.size > 0) {
         query = compileQuery(terms, alternatives)!;
         needles = [...terms, ...[...alternatives.values()].flat()];
@@ -255,27 +264,17 @@ export class MessageSearch {
     const limit = Math.min(request.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
     const offset = request.cursor ?? 0;
     const page = matches.slice(offset, offset + limit);
-    await this.nextTurn();
-    // Read in one step with the matches, so a hit's seq and its head are one state of the history.
-    const scopes = this.store.scopes(host);
-    const bestMatches = this.store.bestMatches(
-      page.map((match) => match.agentId),
+    const agentIds = page.map((match) => match.agentId);
+    const hits = await this.query("bestHits", {
+      agentIds,
       query,
-      docFilter,
+      filter: docFilter,
       host,
-    );
+      needles,
+    });
     const results = page.flatMap((match) => {
-      const best = bestMatches.get(match.agentId);
-      const scope = scopes.get(match.agentId);
-      if (!best || !scope) return [];
-      return [
-        toResult({
-          chat: match.chat,
-          hit: { ...best, head: { epoch: scope.epoch, retirementCount: scope.retirementCount } },
-          snippet: buildSnippet(best.text, needles),
-          moreCount: match.count - 1,
-        }),
-      ];
+      const hit = hits.get(match.agentId);
+      return hit ? [toResult({ chat: match.chat, hit, moreCount: match.count - 1 })] : [];
     });
     const next = offset + limit;
     return { results, nextCursor: next < matches.length ? next : null, indexing };
@@ -317,6 +316,17 @@ export class MessageSearch {
       await this.findTurn;
       this.assertOpen();
     }
+  }
+
+  /** One query on the search thread, which a closed search never starts again. */
+  private async query<M extends keyof MessageSearchQueries>(
+    method: M,
+    ...args: Parameters<MessageSearchQueries[M]>
+  ): Promise<ReturnType<MessageSearchQueries[M]>> {
+    this.assertOpen();
+    const answer = await this.thread.run(method, ...args);
+    this.assertOpen();
+    return answer;
   }
 
   private async nextTurn(): Promise<void> {
@@ -535,20 +545,19 @@ interface SearchContext {
 
 function toResult(input: {
   chat: SearchChat;
-  hit: MatchedDoc & { head: MessageSearchHead };
-  snippet: Snippet;
+  hit: BestHit;
   moreCount: number;
 }): MessageSearchResult {
   const { hit } = input;
   return {
     ...input.chat,
     hit: {
-      head: hit.head,
+      head: { epoch: hit.epoch, retirementCount: hit.retirementCount },
       seq: hit.seqEnd,
       role: hit.role,
       at: hit.at,
-      snippet: input.snippet.text,
-      ranges: input.snippet.ranges,
+      snippet: hit.snippet.text,
+      ranges: hit.snippet.ranges,
     },
     moreCount: input.moreCount,
   };

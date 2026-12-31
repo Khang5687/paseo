@@ -2,6 +2,7 @@ import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import pLimit from "p-limit";
 import type { Logger } from "pino";
+import { sourceWorkerExecArgv } from "../../utils/source-worker.js";
 import type { ClampedImage, ClampImageJob } from "./clamp-image-worker.js";
 import {
   isAnimatedContainer,
@@ -120,17 +121,6 @@ const CLAMP_ENTRY = new URL(
   import.meta.url,
 );
 
-// tsx registers itself on main threads only, so a source run brings its own loader.
-function sourceExecArgv(): string[] {
-  const loaderUrl = new URL("../../terminal/terminal-ts-loader.mjs", import.meta.url).href;
-  const importSource = `import { register } from "node:module"; register(${JSON.stringify(loaderUrl)});`;
-  return [
-    "--experimental-strip-types",
-    "--import",
-    `data:text/javascript,${encodeURIComponent(importSource)}`,
-  ];
-}
-
 /**
  * Decoding and encoding a big picture takes about a second of computing, so it runs on a thread of
  * its own. The thread ends with the picture, which gives back up to 200 MB of WASM memory.
@@ -139,7 +129,7 @@ function clampOnThread(job: ClampImageJob, timeoutMs = CLAMP_TIMEOUT_MS): Promis
   return new Promise((resolve, reject) => {
     const worker = new Worker(CLAMP_ENTRY, {
       workerData: job,
-      execArgv: FROM_SOURCE ? sourceExecArgv() : [],
+      execArgv: FROM_SOURCE ? sourceWorkerExecArgv() : [],
     });
     worker.once("message", resolve);
     worker.once("error", reject);
